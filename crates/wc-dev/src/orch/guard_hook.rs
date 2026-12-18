@@ -43,7 +43,7 @@ pub fn check_command(cmd: &str) -> Option<&'static str> {
         .is_match(&stripped)
     {
         return Some(
-            "Blocked by PreToolUse hook: use `wc-dev cargo ...` (shares the 2-token jobserver, sccache, and timeout).",
+            "Blocked by PreToolUse hook: use `wc-dev cargo ...` (runs on the machine's CPU tickets with the shared compile cache and timeout).",
         );
     }
     if re!(r#"(?i)(?:rm\s+-[a-z]*r[a-z]*f|Remove-Item[^\n]*-Recurse)[^\n]*(?:player[\\/]|S:[\\/]github[\\/]wow-companion["'\s]*$)"#)

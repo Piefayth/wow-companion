@@ -13,7 +13,6 @@ use rayon::prelude::*;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     env, fs,
-    num::NonZeroUsize,
     os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::Command,
@@ -28,16 +27,10 @@ use std::{
 pub enum Action {
     /// Record both reports and refresh the derived impact coverage cache.
     Run {
-        /// Concurrent workers (WC_TEST_WORKERS, default 3).
-        #[arg(long)]
-        jobs: Option<NonZeroUsize>,
         tests: Vec<String>,
     },
     /// Record missing or stale per-suite coverage into target/wc-dev for `wc-dev impact`.
     Record {
-        /// Concurrent workers (WC_TEST_WORKERS, default 3).
-        #[arg(long)]
-        jobs: Option<NonZeroUsize>,
         /// Re-record even when the cached entry is already fresh.
         #[arg(long)]
         strict: bool,
@@ -45,16 +38,6 @@ pub enum Action {
     },
     /// Rebuild both views from the last recording without running tests.
     Report,
-}
-
-fn worker_count(jobs: Option<NonZeroUsize>) -> Result<usize> {
-    Ok(match jobs {
-        Some(n) => n.get(),
-        None => env::var("WC_TEST_WORKERS")
-            .unwrap_or_else(|_| "3".into())
-            .parse::<NonZeroUsize>()?
-            .get(),
-    })
 }
 
 fn player_addons() -> Result<PathBuf> {
@@ -792,7 +775,9 @@ fn run_suite(
     if id == "load_all.py" {
         cmd.args(["--repo", "--open"]);
     }
+    let held = contain::on_ticket(&mut cmd)?;
     let stats = contain::run(&mut cmd, contain::DEFAULT_TIMEOUT)?;
+    drop(held);
     fs::write(dir.join("stats.json"), serde_json::to_vec(&stats)?)?;
     let ok = stats.exit_code == Some(0);
     let mut status_note = String::new();
@@ -860,10 +845,10 @@ pub fn execute(action: Action) -> Result<bool> {
         .write(true)
         .share_mode(0)
         .open(root.join("lock"))?;
-    let (record_only, strict, jobs, requested) = match action {
+    let (record_only, strict, requested) = match action {
         Action::Report => return report::write(&root),
-        Action::Run { jobs, tests } => (false, true, worker_count(jobs)?, tests),
-        Action::Record { jobs, strict, tests } => (true, strict, worker_count(jobs)?, tests),
+        Action::Run { tests } => (false, true, tests),
+        Action::Record { strict, tests } => (true, strict, tests),
     };
 
     let start = Instant::now();
@@ -953,7 +938,8 @@ pub fn execute(action: Action) -> Result<bool> {
     let next = AtomicUsize::new(0);
     let passed = AtomicBool::new(true);
     let error: Mutex<Option<anyhow::Error>> = Mutex::new(None);
-    let workers = jobs.min(work.len()).max(1);
+    // Every suite waits on its own CPU ticket (`run_suite`), so the budget bounds how many run.
+    let workers = work.len().max(1);
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| {

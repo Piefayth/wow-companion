@@ -1097,10 +1097,15 @@ dependencies = [
  "serde_json",
  "sha1",
  "toml",
+ "wc-tickets",
  "which",
  "windows-sys",
  "wow-companion-settings",
 ]
+
+[[package]]
+name = "wc-tickets"
+version = "0.1.0"
 
 [[package]]
 name = "which"

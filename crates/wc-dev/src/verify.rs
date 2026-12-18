@@ -1,5 +1,5 @@
 //! Prepare shared inputs once, run fast Cargo suites in sequence, then run remaining
-//! independent checks in parallel. All steps share the machine-wide Cargo jobserver.
+//! independent checks in parallel, each on one of the machine's CPU tickets.
 mod inputs;
 #[cfg(test)]
 mod tests;
@@ -14,8 +14,7 @@ use inputs::{Environment, Inputs};
 use rayon::prelude::*;
 use std::{
     collections::BTreeMap,
-    env, fs,
-    num::NonZeroUsize,
+    fs,
     path::{Path, PathBuf},
     process::{self, Command},
     sync::{LazyLock, atomic::{AtomicUsize, Ordering}},
@@ -39,9 +38,6 @@ pub struct Options {
     /// Neither reuse nor publish results.
     #[arg(long)]
     no_cache: bool,
-    /// Concurrent checks (WC_TEST_WORKERS, default 3).
-    #[arg(long)]
-    jobs: Option<NonZeroUsize>,
 }
 
 const TIMEOUT: u32 = contain::DEFAULT_TIMEOUT;
@@ -330,7 +326,7 @@ enum State {
 }
 
 impl Plan {
-    fn schedule(&self, jobs: usize, one: impl Fn(&str) -> State + Sync) -> Result<BTreeMap<&str, State>> {
+    fn schedule(&self, one: impl Fn(&str) -> State + Sync) -> Result<BTreeMap<&str, State>> {
         let mut results = BTreeMap::new();
         for &name in &self.prepare {
             if let Some((_, prereq)) = prepare_edges().find(|&(consumer, prereq)| {
@@ -362,7 +358,9 @@ impl Plan {
         let next = AtomicUsize::new(0);
         std::thread::scope(|scope| -> Result<()> {
             let mut workers = Vec::new();
-            for _ in 0..jobs.min(ready.len()) {
+            // Every check waits on its own CPU ticket (`check`), so the budget, not a worker
+            // count, bounds how many run at once.
+            for _ in 0..ready.len() {
                 workers.push(scope.spawn(|| {
                     let mut done = Vec::new();
                     while let Some(&name) = ready.get(next.fetch_add(1, Ordering::Relaxed)) {
@@ -643,7 +641,11 @@ fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result
         cmd.env("WC_INPUTS", std::path::absolute(&records)?);
     }
     cmd.stdout(output.try_clone()?).stderr(output);
+    // A check computes on one ticket, which its descendants share. A Cargo suite holds none:
+    // its compiles and test binaries take their own, so they are not squeezed through one.
+    let held = if name.starts_with("cargo ") { None } else { contain::on_ticket(&mut cmd)? };
     let stats = contain::run(&mut cmd, TIMEOUT)?;
+    drop(held);
     let ok = passed(&stats);
     let state = if ok { "ok" } else { "FAIL" };
     println!(
@@ -676,7 +678,7 @@ fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result
     if cache {
         if ok {
             let start = Instant::now();
-            match inputs::fingerprints(&records, stats.processes) {
+            match inputs::fingerprints(&records, stats.processes, env) {
                 Ok(inputs) => {
                     println!(
                         "{name} {} inputs in {:.2} ms",
@@ -789,20 +791,13 @@ pub fn run(opts: Options) -> Result<bool> {
     if opts.plan {
         return Ok(true);
     }
-    let jobs = match opts.jobs {
-        Some(n) => n.get(),
-        None => env::var("WC_TEST_WORKERS")
-            .unwrap_or_else(|_| "3".into())
-            .parse::<NonZeroUsize>()?
-            .get(),
-    };
     which::which("cargo").context("Cargo is required")?;
     let python = which::which("python")?;
     ensure!(
         source::git_at(&ui::interface()?, &["rev-parse", "HEAD"])?.trim() == "733304ddcbc8d5253be566457fd2e95f59985d76",
         "Expected the pinned UI source revision from .github/workflows/ci.yml"
     );
-    let results = plan.schedule(jobs, |id| {
+    let results = plan.schedule(|id| {
         check(id, &opts, &python, &env).unwrap_or_else(|e| {
             eprintln!("FAIL {id}: {e:#}");
             State::Fail

@@ -1,16 +1,13 @@
 //! Start suspended, assign the whole tree before user code runs, then measure that job alone.
-//! Every launched process tree inherits CARGO_MAKEFLAGS pointing to the shared Global\ jobserver semaphore.
-use crate::{
-    job::{self, check},
-    queue,
-};
+//! Compiles and test binaries run on the machine's CPU tickets (`wc-tickets`), with sccache behind them.
+use crate::job::{self, check};
 use anyhow::{Context, Result, ensure};
 use wow_companion_settings::{Engine, Settings};
 use std::{
     collections::BTreeMap,
     ffi::{OsString, c_void},
     mem::size_of,
-    net::{Ipv4Addr, TcpListener},
+    net::Ipv4Addr,
     os::windows::{
         io::{AsRawHandle, RawHandle},
         process::CommandExt,
@@ -118,17 +115,9 @@ impl Run {
     pub fn execute_queued(self) -> Result<Stats> {
         self.validate()?;
         let mut command = self.build_command();
-        let slot = queue::enter_queue()?;
-        command.env(queue::QUEUE_HELD_ENV, slot.namespace());
+        let _held = on_ticket(&mut command)?;
         measure(&mut command, self.mem_gb, self.total_gb, self.timeout)
     }
-}
-
-fn cmd_env(cmd: &Command, key: &str) -> Option<OsString> {
-    if let Some((_, value)) = cmd.get_envs().find(|(k, _)| k.eq_ignore_ascii_case(key)) {
-        return value.map(OsString::from);
-    }
-    std::env::var_os(key)
 }
 
 pub(crate) fn timeout_millis(timeout: u32) -> u32 {
@@ -174,7 +163,7 @@ pub fn companion(args: &[String]) -> Result<Command> {
     let (args, env) = companion_plan(args, engine)?;
     let mut cmd = Command::new("cargo");
     cmd.args(args).envs(env);
-    apply_compile_cache(&mut cmd, |k| std::env::var_os(k), default_cache_candidates)?;
+    with_build_env(&mut cmd, |k| std::env::var_os(k))?;
     Ok(cmd)
 }
 
@@ -209,7 +198,7 @@ fn engine() -> Result<Engine> {
 pub fn cargo(args: &[String]) -> Result<Command> {
     let mut cmd = Command::new("cargo");
     cmd.args(plan(args)?);
-    apply_compile_cache(&mut cmd, |k| std::env::var_os(k), default_cache_candidates)?;
+    with_build_env(&mut cmd, |k| std::env::var_os(k))?;
     Ok(cmd)
 }
 
@@ -217,7 +206,7 @@ pub fn cargo(args: &[String]) -> Result<Command> {
 pub fn cargo_with_env(args: &[String], env: &BTreeMap<String, String>) -> Result<Command> {
     let mut cmd = Command::new("cargo");
     cmd.args(plan(args)?).env_clear().envs(env);
-    apply_compile_cache(&mut cmd, |k| env.get(k).map(OsString::from), default_cache_candidates)?;
+    with_build_env(&mut cmd, |k| env.get(k).map(OsString::from))?;
     Ok(cmd)
 }
 
@@ -248,43 +237,133 @@ pub(crate) fn count_cache_resolutions<T>(f: impl FnOnce() -> T) -> (T, usize) {
     (out, count)
 }
 
-fn apply_compile_cache(
+/// Every compile and test binary Cargo starts runs through `wc-tickets` (installed beside this
+/// exe), so the machine's CPU budget bounds them all. Compiles reach sccache behind it: one
+/// shared server per cache folder and set of checkout roots, which it strips from its keys, so
+/// each worktree reuses what any other compiled. An explicit `RUSTC_WRAPPER` runs behind the
+/// tickets instead of sccache; an empty one turns the cache off.
+fn apply_build_env(
     cmd: &mut Command,
+    tickets: &Path,
     env: impl Fn(&str) -> Option<OsString>,
     candidates: impl FnOnce() -> Vec<PathBuf>,
-) -> Result<()> {
+    roots: impl FnOnce() -> Vec<PathBuf>,
+) {
     #[cfg(test)]
     CACHE_RESOLUTIONS.with(|c| c.set(c.get() + 1));
-    if env("RUSTC_WRAPPER").is_some() {
-        return Ok(());
+    cmd.env("RUSTC_WRAPPER", tickets).env(RUNNER_ENV, format!("{} tests", tickets.display()));
+    // Cargo schedules with its own private jobserver; only its wrapped compilers draw tickets. A
+    // cargo holding tokens from the pool its compilers wait on could deadlock.
+    for key in ["CARGO_MAKEFLAGS", "MAKEFLAGS", "MFLAGS"] {
+        cmd.env_remove(key);
     }
-    let Ok(wrapper) = which::which_in("sccache", env("PATH"), ".") else {
-        return Ok(());
+    // Scheduling only: taken from this process, never from a recorded environment.
+    for key in [wc_tickets::PRIORITY_ENV, wc_tickets::PIPE_ENV, wc_tickets::INHERITED_ENV] {
+        if let Some(v) = std::env::var_os(key) {
+            cmd.env(key, v);
+        }
+    }
+    let next = match env("RUSTC_WRAPPER") {
+        Some(w) if w.is_empty() => return,
+        Some(w) if Path::new(&w) != tickets => {
+            cmd.env(wc_tickets::NEXT_WRAPPER_ENV, w);
+            return;
+        }
+        _ => which::which_in("sccache", env("PATH"), ".").ok(),
     };
-    let explicit_dir = env("SCCACHE_DIR").filter(|v| !v.is_empty()).map(PathBuf::from);
-    let cache_dir = match explicit_dir {
+    let Some(sccache) = next else { return };
+    let dir = match env("SCCACHE_DIR").filter(|v| !v.is_empty()).map(PathBuf::from) {
         Some(dir) => dir,
         None => {
-            let system_drive = env("SYSTEMDRIVE")
-                .and_then(|v| v.into_string().ok())
-                .unwrap_or_else(|| "C:".into());
-            let Some(dir) = non_system_cache_dir(&candidates(), &system_drive) else {
-                return Ok(());
-            };
+            let system_drive = env("SYSTEMDRIVE").and_then(|v| v.into_string().ok()).unwrap_or_else(|| "C:".into());
+            let Some(dir) = non_system_cache_dir(&candidates(), &system_drive) else { return };
             dir
         }
     };
-    cmd.env("RUSTC_WRAPPER", wrapper).env("SCCACHE_DIR", cache_dir);
-    // The job kills its sccache server when Cargo exits. Other jobs can share the disk cache
-    // but must not send compiles to that server.
-    if env("SCCACHE_SERVER_PORT").is_none() {
-        let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-        cmd.env("SCCACHE_SERVER_PORT", socket.local_addr()?.port().to_string());
-    }
-    if env("CARGO_INCREMENTAL").is_none() {
-        cmd.env("CARGO_INCREMENTAL", "0");
-    }
+    let basedirs = roots().iter().map(|r| r.display().to_string()).collect::<Vec<_>>().join(";");
+    let port = match env("SCCACHE_SERVER_PORT") {
+        Some(p) => p,
+        None => cache_port(&dir, &basedirs).to_string().into(),
+    };
+    cmd.env(wc_tickets::NEXT_WRAPPER_ENV, sccache)
+        .env("SCCACHE_DIR", dir)
+        .env("SCCACHE_BASEDIRS", basedirs)
+        .env("SCCACHE_SERVER_PORT", port)
+        // Cargo's own incremental builds stay on: crates.io dependencies (never incremental) come
+        // from the cache, and the checkout's own crates rebuild incrementally. Measured on wc-nav
+        // (2026-12-18): an edit-and-rebuild took 2.1 s this way against 5.7 s with incremental
+        // off, while a fresh checkout's first build took 10.4 s against 9.1 s.
+        .env("SCCACHE_ALLOW_INCREMENTAL", "1");
+}
+
+/// Cargo's target runner for this machine's binaries: test binaries run under `wc-tickets tests`.
+const RUNNER_ENV: &str = "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER";
+
+/// One server per cache folder and set of roots: a port derived from both, so builds with the
+/// same roots share a server and a new set of worktrees gets its own (the old one idles out).
+fn cache_port(dir: &Path, basedirs: &str) -> u16 {
+    let h = blake3::hash(format!("{}\0{basedirs}", dir.display()).as_bytes());
+    4300 + u16::from_le_bytes([h.as_bytes()[0], h.as_bytes()[1]]) % 600
+}
+
+/// The `wc-tickets` installed beside this wc-dev.
+fn tickets_exe() -> Result<PathBuf> {
+    let path = std::env::current_exe()?.with_file_name("wc-tickets.exe");
+    // Unit tests only build commands, never run them, so they need no installed wrapper.
+    ensure!(cfg!(test) || path.is_file(), "{} is missing: rebuild with ./crates/wc-dev/bootstrap.ps1", path.display());
+    Ok(path)
+}
+
+/// Every checkout of this repository (`git worktree list`), as sccache's base directories.
+fn worktree_roots() -> Vec<PathBuf> {
+    let Ok(out) = Command::new("git").args(["worktree", "list", "--porcelain"]).output() else { return Vec::new() };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| l.strip_prefix("worktree "))
+        .map(|p| PathBuf::from(p.replace('/', "\\")))
+        .collect()
+}
+
+fn with_build_env(cmd: &mut Command, env: impl Fn(&str) -> Option<OsString>) -> Result<()> {
+    apply_build_env(cmd, &tickets_exe()?, env, default_cache_candidates, worktree_roots);
     Ok(())
+}
+
+/// Start the shared sccache server a command is set up for, outside every job, before the
+/// command runs; otherwise its first compile would start one inside the job, dying with it.
+fn ensure_cache_server(cmd: &Command) {
+    let get = |k: &str| cmd.get_envs().find(|(key, _)| key.eq_ignore_ascii_case(k)).and_then(|(_, v)| v.map(OsString::from));
+    let (Some(sccache), Some(port)) = (get(wc_tickets::NEXT_WRAPPER_ENV), get("SCCACHE_SERVER_PORT")) else { return };
+    let Some(port) = port.to_str().and_then(|p| p.parse::<u16>().ok()) else { return };
+    let up = || std::net::TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), Duration::from_millis(200)).is_ok();
+    if up() {
+        return;
+    }
+    let envs: Vec<(String, OsString)> =
+        ["SCCACHE_DIR", "SCCACHE_BASEDIRS", "SCCACHE_SERVER_PORT", "SCCACHE_ALLOW_INCREMENTAL"].iter().filter_map(|k| Some((k.to_string(), get(k)?))).collect();
+    let envs: Vec<(&str, &std::ffi::OsStr)> = envs.iter().map(|(k, v)| (k.as_str(), v.as_os_str())).collect();
+    if wc_tickets::start_detached(Path::new(&sccache), &["--start-server"], &envs).is_err() {
+        return;
+    }
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !up() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Put `cmd` on one CPU ticket, held until the returned guard drops, which its descendants share
+/// as their jobserver (a `wc-dev queue` job, a verify check, a coverage suite). Under an ancestor
+/// that holds tickets, the command already shares that allotment and takes nothing more.
+pub fn on_ticket(cmd: &mut Command) -> Result<Option<(wc_tickets::Lease, wc_tickets::Exported)>> {
+    if std::env::var_os(wc_tickets::INHERITED_ENV).is_some_and(|v| !v.is_empty()) {
+        return Ok(None);
+    }
+    let tickets = tickets_exe()?;
+    let want = wc_tickets::Want { min: 1, max: 1, priority: wc_tickets::priority() };
+    let lease = wc_tickets::acquire_or_start(&wc_tickets::pipe_name(), want, || wc_tickets::start_detached(&tickets, &["serve"], &[]))?;
+    let exported = lease.export()?;
+    cmd.env(wc_tickets::INHERITED_ENV, &exported.name).env_remove("CARGO_MAKEFLAGS");
+    Ok(Some((lease, exported)))
 }
 
 fn drive_prefix(path: &Path) -> Option<String> {
@@ -317,8 +396,7 @@ pub fn run(cmd: &mut Command, timeout: u32) -> Result<Stats> {
 
 fn measure(cmd: &mut Command, each: usize, total: Option<usize>, timeout: u32) -> Result<Stats> {
     const SUSPENDED: u32 = 4;
-    let _jobserver = queue::open_jobserver_with_env(|k| cmd_env(cmd, k))?;
-    cmd.env(queue::CARGO_MAKEFLAGS_ENV, _jobserver.makeflags());
+    ensure_cache_server(cmd);
     let start = Instant::now();
     let owned = job::create(each, total)?;
     let job = owned.as_raw_handle();
@@ -444,82 +522,68 @@ mod tests {
     }
 
     #[test]
-    fn compile_cache_opt_in_and_overrides() {
+    fn every_compile_and_test_binary_runs_on_tickets_with_a_shared_cache_behind() {
         let dir = std::env::temp_dir().join(format!("wc-dev-cache-unit-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        let fake = dir.join("sccache.cmd");
-        fs::write(&fake, "@echo off\r\n").unwrap();
-
+        fs::write(dir.join("sccache.cmd"), "@echo off\r\n").unwrap();
+        let tickets = PathBuf::from(r"S:\bin\wc-tickets.exe");
+        let roots = vec![PathBuf::from(r"S:\repo"), PathBuf::from(r"S:\wc-pool\slot-1")];
         let envs = |map: &[(&str, &str)], candidates: &[PathBuf]| {
-            let map: HashMap<String, OsString> = map
-                .iter()
-                .map(|(k, v)| (k.to_string(), OsString::from(v)))
-                .collect();
+            let map: HashMap<String, OsString> = map.iter().map(|(k, v)| (k.to_string(), OsString::from(v))).collect();
             let mut cmd = Command::new("cargo");
             let mut discovered = false;
-            apply_compile_cache(&mut cmd, |k| map.get(k).cloned(), || {
+            apply_build_env(&mut cmd, &tickets, |k| map.get(k).cloned(), || {
                 discovered = true;
                 candidates.to_vec()
-            }).unwrap();
+            }, || roots.clone());
             let out = cmd
                 .get_envs()
                 .filter_map(|(k, v)| Some((k.to_string_lossy().into_owned(), v?.to_string_lossy().into_owned())))
                 .collect::<HashMap<_, _>>();
             (out, discovered)
         };
-
         let mixed = [PathBuf::from(r"C:\worktree"), PathBuf::from(r"S:\repo")];
-        let all_system = [
-            PathBuf::from(r"C:\worktree"),
-            PathBuf::from(r"C:\repo"),
-            PathBuf::from(r"C:\bin\wc-dev.exe"),
-        ];
+        let all_system = [PathBuf::from(r"C:\worktree"), PathBuf::from(r"C:\bin\wc-dev.exe")];
+        let path = dir.to_str().unwrap();
 
-        // Absent from PATH: no wrapper, no env changes, no candidate discovery.
-        let (absent, discovered) = envs(&[("PATH", "")], &mixed);
-        assert!(absent.is_empty());
-        assert!(!discovered);
+        // Tickets always; the cache only where sccache is installed.
+        let (bare, discovered) = envs(&[("PATH", "")], &mixed);
+        assert_eq!(bare["RUSTC_WRAPPER"], r"S:\bin\wc-tickets.exe");
+        assert_eq!(bare[RUNNER_ENV], r"S:\bin\wc-tickets.exe tests");
+        assert!(!bare.contains_key(wc_tickets::NEXT_WRAPPER_ENV) && !discovered);
 
-        let path_str = dir.to_str().unwrap();
-        let defaults = [("PATH", path_str), ("SYSTEMDRIVE", "C:")];
+        let defaults = [("PATH", path), ("SYSTEMDRIVE", "C:")];
         let (active, discovered) = envs(&defaults, &mixed);
         assert!(discovered);
-        assert!(active["RUSTC_WRAPPER"].to_ascii_lowercase().ends_with("sccache.cmd"));
+        assert_eq!(active["RUSTC_WRAPPER"], r"S:\bin\wc-tickets.exe");
+        assert!(active[wc_tickets::NEXT_WRAPPER_ENV].to_ascii_lowercase().ends_with("sccache.cmd"));
         assert_eq!(active["SCCACHE_DIR"], r"S:\wc-sccache");
-        assert_eq!(active["CARGO_INCREMENTAL"], "0");
+        assert_eq!(active["SCCACHE_BASEDIRS"], r"S:\repo;S:\wc-pool\slot-1");
+        assert_eq!(active["SCCACHE_ALLOW_INCREMENTAL"], "1");
+        assert!(!active.contains_key("CARGO_INCREMENTAL"), "Cargo's own incremental builds stay on");
+        // The same roots and folder always reach the same server.
+        let (again, _) = envs(&defaults, &mixed);
+        assert_eq!(active["SCCACHE_SERVER_PORT"], again["SCCACHE_SERVER_PORT"]);
+        assert_eq!(active["SCCACHE_SERVER_PORT"], cache_port(Path::new(r"S:\wc-sccache"), r"S:\repo;S:\wc-pool\slot-1").to_string());
+        assert_ne!(cache_port(Path::new(r"S:\wc-sccache"), r"S:\repo"), cache_port(Path::new(r"S:\wc-sccache"), r"S:\repo;S:\x"));
 
-        let port = active["SCCACHE_SERVER_PORT"].parse::<u16>().unwrap();
-        assert_ne!(port, 0);
-        let _server = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
-        let (other, _) = envs(&defaults, &mixed);
-        assert_ne!(active["SCCACHE_SERVER_PORT"], other["SCCACHE_SERVER_PORT"]);
-        assert_eq!(active["SCCACHE_DIR"], other["SCCACHE_DIR"]);
+        // No cache folder off the system drive: tickets only.
+        let (skipped, _) = envs(&defaults, &all_system);
+        assert!(!skipped.contains_key(wc_tickets::NEXT_WRAPPER_ENV) && !skipped.contains_key("SCCACHE_DIR"));
 
-        // Skips default cache activation when all candidate drives match SYSTEMDRIVE.
-        let (skipped, discovered) = envs(&[("PATH", path_str), ("SYSTEMDRIVE", "C:")], &all_system);
-        assert!(discovered);
-        assert!(skipped.is_empty());
-
-        // Explicit empty RUSTC_WRAPPER opts out without discovering candidates.
-        let (opt_out, discovered) = envs(&[("PATH", path_str), ("RUSTC_WRAPPER", "")], &mixed);
-        assert!(opt_out.is_empty());
-        assert!(!discovered);
+        // An empty RUSTC_WRAPPER turns the cache off; a named one runs behind the tickets.
+        let (off, discovered) = envs(&[("PATH", path), ("RUSTC_WRAPPER", "")], &mixed);
+        assert!(!off.contains_key(wc_tickets::NEXT_WRAPPER_ENV) && !discovered);
+        let (named, _) = envs(&[("PATH", path), ("RUSTC_WRAPPER", r"C:\tools\other.exe")], &mixed);
+        assert_eq!(named[wc_tickets::NEXT_WRAPPER_ENV], r"C:\tools\other.exe");
+        assert!(!named.contains_key("SCCACHE_DIR"));
 
         let (custom, discovered) = envs(
-            &[
-                ("PATH", path_str),
-                ("SYSTEMDRIVE", "C:"),
-                ("SCCACHE_DIR", r"C:\explicit-cache"),
-                ("SCCACHE_SERVER_PORT", "4227"),
-                ("CARGO_INCREMENTAL", "1"),
-            ],
+            &[("PATH", path), ("SCCACHE_DIR", r"C:\explicit-cache"), ("SCCACHE_SERVER_PORT", "4227")],
             &all_system,
         );
         assert!(!discovered);
-        assert_eq!(custom["SCCACHE_DIR"], r"C:\explicit-cache");
-        assert!(!custom.contains_key("SCCACHE_SERVER_PORT"));
-        assert!(!custom.contains_key("CARGO_INCREMENTAL"));
-
+        assert_eq!((custom["SCCACHE_DIR"].as_str(), custom["SCCACHE_SERVER_PORT"].as_str()), (r"C:\explicit-cache", "4227"));
         fs::remove_dir_all(&dir).unwrap();
     }
 }

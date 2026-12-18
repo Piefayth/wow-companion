@@ -1,13 +1,11 @@
 //! Reduce the timestamped Python audit stream, then hash files in parallel.
 //! Missing records or inconsistent observations can never produce a reusable pass.
-use crate::queue;
 use anyhow::{Context, Result, bail, ensure};
 use rayon::prelude::*;
 use sha1::{Digest, Sha1};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     env,
-    ffi::OsString,
     fs,
     path::Path,
     time::UNIX_EPOCH,
@@ -16,6 +14,14 @@ use windows_sys::Win32::System::Registry::{RRF_NOEXPAND, RRF_RT_ANY, RegGetValue
 
 pub type Inputs = BTreeMap<String, String>;
 pub type Environment = BTreeMap<String, String>;
+
+/// Scheduling only, and different every run (CPU tickets, jobservers, a card's priority): a
+/// result never depends on them, so they are kept out of what a cached result is keyed on, both
+/// verify's environment and what a check is recorded reading.
+fn scheduling(key: &str) -> bool {
+    let key = key.to_uppercase();
+    key.starts_with("WC_TICKETS_") || ["CARGO_MAKEFLAGS", "MAKEFLAGS", "MFLAGS"].contains(&key.as_str())
+}
 
 pub fn environment() -> Result<Environment> {
     // Skip Windows per-drive CWD pseudo-variables (`=C:`, `=S:`) which Python's os.environ omits.
@@ -26,6 +32,7 @@ pub fn environment() -> Result<Environment> {
     for key in ["WOW_COMPANION_SOURCE_EXE", "WOW_COMPANION_WATCH_SOURCE", "WC_INPUTS"] {
         vars.remove(key);
     }
+    vars.retain(|k, _| !scheduling(k));
     vars.insert("WC_TEST_WORKERS".into(), "1".into());
     // Every check runs the companion verify built for tests, never one the shell names.
     let companion = std::path::absolute(crate::suites::COMPANION.path)?;
@@ -33,8 +40,6 @@ pub fn environment() -> Result<Environment> {
     // Python checks load the prepared library instead of each building it in an unrecorded process.
     let clock = crate::clock::library()?;
     vars.insert(crate::clock::VAR.into(), clock.to_string_lossy().into_owned());
-    let makeflags = queue::jobserver_makeflags_with_env(|k| vars.get(&k.to_uppercase()).map(OsString::from))?;
-    vars.insert(queue::CARGO_MAKEFLAGS_ENV.into(), makeflags);
     Ok(vars)
 }
 
@@ -152,7 +157,9 @@ pub fn unchanged(inputs: &Inputs, env: &Environment) -> bool {
             .all(|(key, value)| current(key, env).is_ok_and(|v| v == *value))
 }
 
-pub fn fingerprints(dir: &Path, processes: u32) -> Result<Inputs> {
+/// The inputs a check was recorded reading. `env` is the environment verify gave it (scheduling
+/// variables aside, added on top), so its whole-environment digest is taken from that.
+pub fn fingerprints(dir: &Path, processes: u32, env: &Environment) -> Result<Inputs> {
     let mut records = Vec::new();
     let mut parents = HashMap::new();
     for file in fs::read_dir(dir)? {
@@ -207,6 +214,7 @@ pub fn fingerprints(dir: &Path, processes: u32) -> Result<Inputs> {
                     continue;
                 }
             }
+            "E" if scheduling(&what) => continue,
             "E" => {
                 let mut p = pid;
                 let mut lineage = HashSet::new();
@@ -225,6 +233,7 @@ pub fn fingerprints(dir: &Path, processes: u32) -> Result<Inputs> {
             _ => bail!("unknown record {kind}"),
         }
         let key = format!("{kind} {what}");
+        let value = if kind == "E*" { current(&key, env)? } else { value.clone() };
         ensure!(
             out.insert(key, value.clone()).is_none_or(|old| old == value),
             "{what} changed while running"

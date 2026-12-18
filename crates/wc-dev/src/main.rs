@@ -22,7 +22,6 @@ mod memo;
 mod orch;
 mod plant;
 mod python;
-mod queue;
 mod rules;
 mod rust;
 mod scan;
@@ -119,7 +118,7 @@ enum Command {
     Run(contain::Run),
     /// Queue a contained command machine-wide via Global\ mutexes (up to 5 parallel jobs, 900 s default timeout; outermost only).
     Queue(contain::Run),
-    /// Run Cargo with compile caching under the shared jobserver and crash timeout. A test run goes on past failing targets.
+    /// Run Cargo with its compiles and test binaries on the machine's CPU tickets, the shared compile cache, and the crash timeout. A test run goes on past failing targets.
     Cargo {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,

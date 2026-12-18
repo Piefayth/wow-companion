@@ -2,7 +2,7 @@ use super::{
     BINARY, CLI, DEV, LINT, NAV, PROVE_RESTORE, Plan, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL,
     WORK_CLOCK, WORKSPACE, WOWSIM_CORE, command, inputs, passed, plan, plan_from_impact,
 };
-use crate::{contain, graph::Set, queue, source, suites};
+use crate::{contain, graph::Set, source, suites};
 use anyhow::{Result, ensure};
 use inputs::{Environment, Inputs};
 use rayon::prelude::*;
@@ -220,7 +220,7 @@ fn commands_and_shared_preparation() -> Result<()> {
             excluded: Set::new(),
         };
         let calls = Mutex::new(Vec::new());
-        let result = p.schedule(2, |name| {
+        let result = p.schedule(|name| {
             calls.lock().unwrap().push(name.to_owned());
             if p.prepare.contains(&name) {
                 State::Fail
@@ -253,7 +253,7 @@ fn commands_and_shared_preparation() -> Result<()> {
         excluded: Set::new(),
     };
     let calls = Mutex::new(Vec::new());
-    let result = p.schedule(2, |name| {
+    let result = p.schedule(|name| {
         calls.lock().unwrap().push(name.to_owned());
         if name == WORK_CLOCK { State::Fail } else { State::Ok }
     })?;
@@ -419,83 +419,74 @@ fn record(script: &Path, env: &Environment) -> Result<Inputs> {
     cmd.current_dir(root()).env("WC_INPUTS", &folder.0);
     let stats = contain::run(&mut cmd, 10)?;
     ensure!(stats.exit_code == Some(0), "fixture failed: {stats:?}");
-    inputs::fingerprints(&folder.0, stats.processes)
+    inputs::fingerprints(&folder.0, stats.processes, env)
 }
 
 #[test]
-fn verify_cargo_resolves_compile_cache_once_against_final_env() -> Result<()> {
+fn verify_cargo_runs_on_tickets_with_the_cache_resolved_once_against_its_env() -> Result<()> {
     let tmp = Scratch::new(&env::temp_dir())?;
     fs::write(tmp.0.join("sccache.cmd"), "@echo off\r\n")?;
     let py = Path::new("python");
     let envs_of = |env: &Environment| -> Result<std::collections::HashMap<String, String>> {
         let (cmd, resolutions) = contain::count_cache_resolutions(|| command(DEV, py, false, env).unwrap());
-        assert_eq!(resolutions, 1, "verify cargo must resolve compile cache exactly once");
+        assert_eq!(resolutions, 1, "verify cargo must resolve its build environment exactly once");
         Ok(cmd
             .get_envs()
             .filter_map(|(k, v)| Some((k.to_string_lossy().into_owned(), v?.to_string_lossy().into_owned())))
             .collect())
     };
+    let tickets = |e: &std::collections::HashMap<String, String>| e["RUSTC_WRAPPER"].to_ascii_lowercase().ends_with("wc-tickets.exe");
 
     let mut with_cache = Environment::new();
     with_cache.insert("PATH".into(), tmp.0.to_string_lossy().into_owned());
     with_cache.insert("SYSTEMDRIVE".into(), "Z:".into());
     let active = envs_of(&with_cache)?;
-    assert!(active["RUSTC_WRAPPER"].to_ascii_lowercase().ends_with("sccache.cmd"));
+    assert!(tickets(&active));
+    assert!(active[wc_tickets::NEXT_WRAPPER_ENV].to_ascii_lowercase().ends_with("sccache.cmd"));
     assert!(active["SCCACHE_DIR"].ends_with(r":\wc-sccache"));
-    assert_eq!(active["CARGO_INCREMENTAL"], "0");
+    assert_eq!(active["SCCACHE_ALLOW_INCREMENTAL"], "1");
 
     let mut without_cache = Environment::new();
     without_cache.insert("PATH".into(), String::new());
     let none = envs_of(&without_cache)?;
-    assert!(!none.contains_key("RUSTC_WRAPPER"));
-    assert!(!none.contains_key("SCCACHE_DIR"));
-    assert!(!none.contains_key("CARGO_INCREMENTAL"));
+    assert!(tickets(&none));
+    assert!(!none.contains_key(wc_tickets::NEXT_WRAPPER_ENV) && !none.contains_key("SCCACHE_DIR"));
 
     let mut opted_out = with_cache.clone();
     opted_out.insert("RUSTC_WRAPPER".into(), String::new());
     let off = envs_of(&opted_out)?;
-    assert_eq!(off["RUSTC_WRAPPER"], "");
-    assert!(!off.contains_key("SCCACHE_DIR"));
-    assert!(!off.contains_key("CARGO_INCREMENTAL"));
+    assert!(tickets(&off), "tickets are not optional; only the cache is");
+    assert!(!off.contains_key(wc_tickets::NEXT_WRAPPER_ENV) && !off.contains_key("SCCACHE_DIR"));
     Ok(())
 }
 
+/// Ticket and jobserver variables differ on every run. A check that reads them, even one that
+/// reads its whole environment, must still be found unchanged against verify's environment.
 #[test]
-fn verify_environment_matches_jobserver_makeflags_for_cache_reuse() -> Result<()> {
-    let tmp = Scratch::new(&env::temp_dir())?;
-    let mut env = inputs::environment()?;
-    let default_makeflags = env
-        .get(queue::CARGO_MAKEFLAGS_ENV)
-        .expect("verify environment must populate CARGO_MAKEFLAGS")
-        .clone();
+fn scheduling_variables_never_change_a_cached_result_s_key() -> Result<()> {
+    let env = inputs::environment()?;
     assert!(
-        default_makeflags.starts_with("--jobserver-auth=Global\\") && default_makeflags.ends_with("-jobserver"),
-        "unexpected default CARGO_MAKEFLAGS: {default_makeflags}"
+        env.keys().all(|k| !k.starts_with("WC_TICKETS_") && !["CARGO_MAKEFLAGS", "MAKEFLAGS", "MFLAGS"].contains(&k.as_str())),
+        "verify's environment kept a scheduling variable"
     );
-
-    let ns = format!("wc-dev-verify-js-{}", std::process::id());
-    env.insert("WC_DEV_QUEUE".into(), ns.clone());
-    let expected = format!("--jobserver-auth=Global\\{ns}-jobserver");
-    env.insert(queue::CARGO_MAKEFLAGS_ENV.into(), expected.clone());
-
-    let probe = tmp.0.join("probe_js.py");
+    let tmp = Scratch::new(&env::temp_dir())?;
+    let probe = tmp.0.join("probe_tickets.py");
     fs::write(
         &probe,
-        format!(
-            "import os\n\
-             assert os.environ['CARGO_MAKEFLAGS'] == {expected:?}\n\
-             _ = dict(os.environ)\n"
-        ),
+        "import os\nassert os.environ['WC_TICKETS_JOBSERVER'] == 'wc-tickets-123-4'\n_ = dict(os.environ)\n",
     )?;
-    let recorded = record(&probe, &env)?;
-    let changed: Vec<_> = recorded
-        .iter()
-        .filter(|(k, v)| !inputs::unchanged(&Inputs::from([(k.to_string(), v.to_string())]), &env))
-        .collect();
-    assert!(
-        inputs::unchanged(&recorded, &env),
-        "recorded E/E* inputs must match verify environment when CARGO_MAKEFLAGS is injected; changed={changed:?}"
-    );
+    let folder = Scratch::new(&env::temp_dir())?;
+    let mut cmd = command(probe.to_str().unwrap(), &which::which("python")?, true, &env)?;
+    cmd.current_dir(root())
+        .env("WC_INPUTS", &folder.0)
+        .env(wc_tickets::INHERITED_ENV, "wc-tickets-123-4")
+        .env("CARGO_MAKEFLAGS", "-j3 --jobserver-auth=wc-tickets-123-4");
+    let stats = contain::run(&mut cmd, 10)?;
+    ensure!(stats.exit_code == Some(0), "probe failed: {stats:?}");
+    let recorded = inputs::fingerprints(&folder.0, stats.processes, &env)?;
+    assert!(recorded.contains_key("E* "), "the probe read its whole environment: {recorded:?}");
+    assert!(!recorded.keys().any(|k| k.starts_with("E WC_TICKETS_") || k == "E CARGO_MAKEFLAGS"), "{recorded:?}");
+    assert!(inputs::unchanged(&recorded, &env), "a scheduling variable leaked into the key: {recorded:?}");
     Ok(())
 }
 

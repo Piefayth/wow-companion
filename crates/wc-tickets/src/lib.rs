@@ -1,0 +1,453 @@
+//! The machine's CPU tickets. One ticket is permission to keep one core busy; a process holds
+//! as many as threads it keeps computing, and only while it computes.
+//!
+//! A broker owns the budget and hands tickets out over a named pipe, one connection per lease,
+//! after the robust-jobserver design (rust-lang/cargo#14102): when a holder exits or is killed,
+//! Windows closes its end, and the broker takes its tickets back. A shared jobserver semaphore
+//! cannot do that, and drains a little with every killed build.
+//!
+//! Tools that speak only the classic jobserver protocol (cargo, rustc) get a private semaphore
+//! holding exactly the tickets their lease was granted (`run`); it dies with them. A holder can
+//! also export its tickets to the children it waits on (`Lease::export`), which then draw from
+//! that allotment instead of the broker, so nested builds cannot deadlock on their ancestors.
+pub mod pool;
+mod win;
+
+pub use pool::Want;
+use pool::{Id, Pool};
+use std::{
+    collections::HashMap,
+    ffi::OsString,
+    fs::{File, OpenOptions},
+    io::{self, Read, Write},
+    path::PathBuf,
+    process::Command,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+/// The broker's pipe name; tests set their own.
+pub const PIPE_ENV: &str = "WC_TICKETS_PIPE";
+/// The priority a process's leases ask with (0 first; the orchestrator sets it from the card).
+pub const PRIORITY_ENV: &str = "WC_TICKETS_PRIORITY";
+/// Most tickets one test binary takes (default: all free).
+pub const TESTS_MAX_ENV: &str = "WC_TICKETS_TESTS_MAX";
+/// Most tickets one wrapped rustc takes for its parallel codegen.
+pub const RUSTC_MAX_ENV: &str = "WC_TICKETS_RUSTC_MAX";
+/// A wrapper `wrap` runs the compiler through (e.g. sccache).
+pub const NEXT_WRAPPER_ENV: &str = "WC_TICKETS_NEXT_WRAPPER";
+/// Where `serve` reads its budget from, if not the default file.
+pub const BUDGET_ENV: &str = "WC_TICKETS_BUDGET_FILE";
+
+pub fn pipe_name() -> String {
+    std::env::var(PIPE_ENV).unwrap_or_else(|_| "wc-tickets".into())
+}
+
+pub fn priority() -> u8 {
+    std::env::var(PRIORITY_ENV).ok().and_then(|p| p.parse().ok()).unwrap_or(2)
+}
+
+/// The one place the budget is set: a file holding a number, read live.
+pub fn budget_file() -> PathBuf {
+    std::env::var_os(BUDGET_ENV).map(PathBuf::from).unwrap_or_else(|| {
+        PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("wc-tickets").join("budget")
+    })
+}
+
+/// The budget file's number, or every core but four (left for the player and the game).
+pub fn read_budget() -> u32 {
+    std::fs::read_to_string(budget_file())
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get() as u32).saturating_sub(4).max(1))
+}
+
+struct Waiter {
+    ready: Arc<win::Owned>,
+    granted: Arc<AtomicU32>,
+}
+
+#[derive(Default)]
+struct Shared {
+    pool: Option<Pool>,
+    waiters: HashMap<Id, Waiter>,
+}
+
+impl Shared {
+    fn pool(&mut self) -> &mut Pool {
+        self.pool.as_mut().expect("pool")
+    }
+
+    /// Hand out whatever can be handed out now.
+    fn pass(&mut self) {
+        for (id, n) in self.pool().grant() {
+            if let Some(w) = self.waiters.remove(&id) {
+                w.granted.store(n, Ordering::SeqCst);
+                win::set(&w.ready);
+            }
+        }
+    }
+}
+
+/// Run the broker on pipe `name` until the process ends. Fails at once if another broker
+/// already serves that name. `budget` is read every half second, so changes apply live.
+pub fn serve(name: &str, budget: impl Fn() -> u32 + Send + 'static) -> io::Result<()> {
+    let first = win::listen(name, true)?;
+    let state = Arc::new(Mutex::new(Shared { pool: Some(Pool::new(budget())), ..Default::default() }));
+    {
+        let state = state.clone();
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_millis(500));
+                let b = budget();
+                let mut s = state.lock().expect("state");
+                if s.pool().budget() != b.max(1) {
+                    s.pool().set_budget(b);
+                    s.pass();
+                }
+            }
+        });
+    }
+    let mut next = Some(first);
+    loop {
+        let pipe = match next.take() {
+            Some(p) => p,
+            None => win::listen(name, false)?,
+        };
+        let mut op = win::Op::new()?;
+        op.connect(&pipe)?;
+        op.finish(&pipe)?;
+        let state = state.clone();
+        std::thread::spawn(move || {
+            let _ = client(&pipe, &state);
+        });
+    }
+}
+
+/// One lease: read its request, wait for its grant or its client to vanish, then wait for the
+/// client to close, and give its tickets back.
+fn client(pipe: &win::Owned, state: &Mutex<Shared>) -> io::Result<()> {
+    let mut buf = [0u8; 128];
+    let mut op = win::Op::new()?;
+    op.read(pipe, &mut buf)?;
+    let n = op.finish(pipe)? as usize;
+    let line = String::from_utf8_lossy(&buf[..n]).into_owned();
+    if line.trim() == "status" {
+        let reply = {
+            let mut s = state.lock().expect("state");
+            let p = s.pool();
+            format!("held {} budget {} waiting {}\n", p.held(), p.budget(), p.waiting())
+        };
+        let mut w = win::Op::new()?;
+        w.write(pipe, reply.as_bytes())?;
+        w.finish(pipe)?;
+        return Ok(());
+    }
+    let Some(want) = parse_want(&line) else {
+        return Ok(());
+    };
+    let ready = Arc::new(win::event()?);
+    let granted = Arc::new(AtomicU32::new(0));
+    let id = {
+        let mut s = state.lock().expect("state");
+        let id = s.pool().ask(want);
+        s.waiters.insert(id, Waiter { ready: ready.clone(), granted: granted.clone() });
+        s.pass();
+        id
+    };
+    // The client sends nothing more, so this read ends only when it closes or dies.
+    let mut byte = [0u8; 1];
+    let mut gone = win::Op::new()?;
+    gone.read(pipe, &mut byte)?;
+    if win::wait_any(&[gone.done.0, ready.0]) == 1 {
+        let reply = format!("granted {}\n", granted.load(Ordering::SeqCst));
+        let mut w = win::Op::new()?;
+        if w.write(pipe, reply.as_bytes()).and_then(|_| w.finish(pipe)).is_ok() {
+            let _ = gone.finish(pipe);
+        } else {
+            gone.cancel(pipe);
+        }
+    }
+    let mut s = state.lock().expect("state");
+    match granted.load(Ordering::SeqCst) {
+        0 => {
+            s.pool().cancel(id);
+            s.waiters.remove(&id);
+        }
+        n => s.pool().release(n),
+    }
+    s.pass();
+    Ok(())
+}
+
+fn parse_want(line: &str) -> Option<Want> {
+    let mut w = line.split_whitespace();
+    (w.next()? == "want").then_some(())?;
+    let min: u32 = w.next()?.parse().ok()?;
+    let max: u32 = w.next()?.parse().ok()?;
+    let priority: u8 = w.next()?.parse().ok()?;
+    Some(Want { min: min.max(1), max: max.max(min.max(1)), priority })
+}
+
+/// Tickets held until dropped (or until the process ends, however it ends).
+pub struct Lease {
+    pub tickets: u32,
+    _pipe: File,
+}
+
+fn open(name: &str) -> io::Result<File> {
+    let path = win::pipe_path(name);
+    loop {
+        match OpenOptions::new().read(true).write(true).open(&path) {
+            Ok(f) => return Ok(f),
+            Err(e) if e.raw_os_error() == Some(win::ERROR_PIPE_BUSY) => {
+                win::wait_pipe(name, 5000);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Send one request line and read the one reply line.
+fn ask(pipe: &mut File, request: &str) -> io::Result<String> {
+    pipe.write_all(request.as_bytes())?;
+    let mut line = Vec::new();
+    let mut b = [0u8; 1];
+    loop {
+        match pipe.read(&mut b) {
+            Ok(1) if b[0] != b'\n' => line.push(b[0]),
+            Ok(1) => break,
+            // The broker went away before answering (an idle broker exiting as we connected).
+            Ok(_) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Err(e) if e.raw_os_error() == Some(109) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(String::from_utf8_lossy(&line).into_owned())
+}
+
+/// The broker is not there to answer: none runs, or it exited as we connected.
+fn broker_gone(e: &io::Error) -> bool {
+    matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::UnexpectedEof | io::ErrorKind::BrokenPipe)
+}
+
+/// Wait for tickets from the broker on `name`. `NotFound` if no broker runs there.
+pub fn acquire(name: &str, want: Want) -> io::Result<Lease> {
+    let mut pipe = open(name)?;
+    let reply = ask(&mut pipe, &format!("want {} {} {}\n", want.min, want.max, want.priority))?;
+    let tickets = reply
+        .strip_prefix("granted ")
+        .and_then(|n| n.trim().parse().ok())
+        .ok_or_else(|| io::Error::other(format!("the ticket broker said {reply:?}")))?;
+    Ok(Lease { tickets, _pipe: pipe })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Status {
+    pub held: u32,
+    pub budget: u32,
+    pub waiting: usize,
+}
+
+/// What the broker on `name` is doing now.
+pub fn status(name: &str) -> io::Result<Status> {
+    let reply = ask(&mut open(name)?, "status\n")?;
+    let w: Vec<&str> = reply.split_whitespace().collect();
+    let num = |i: usize| w.get(i).and_then(|n| n.parse::<u64>().ok());
+    match (w.first(), num(1), num(3), num(5)) {
+        (Some(&"held"), Some(held), Some(budget), Some(waiting)) => {
+            Ok(Status { held: held as u32, budget: budget as u32, waiting: waiting as usize })
+        }
+        _ => Err(io::Error::other(format!("the ticket broker said {reply:?}"))),
+    }
+}
+
+/// `acquire`, starting the broker with `start` if none runs, and waiting up to ten seconds
+/// for it. Two processes may both start one; the second exits, as only one can own the name.
+pub fn acquire_or_start(name: &str, want: Want, start: impl Fn() -> io::Result<()>) -> io::Result<Lease> {
+    match acquire(name, want) {
+        Err(e) if broker_gone(&e) => {
+            start()?;
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                match acquire(name, want) {
+                    Err(e) if broker_gone(&e) && Instant::now() < deadline => {
+                        let _ = start();
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    other => return other,
+                }
+            }
+        }
+        other => other,
+    }
+}
+
+/// Start `program args` detached and outside any job the caller runs in (where the job allows
+/// it), so it outlives the build that needed it: the broker, or a shared compiler cache server.
+pub fn start_detached(program: &std::path::Path, args: &[&str], envs: &[(&str, &std::ffi::OsStr)]) -> io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+    let mut cmd = Command::new(program);
+    cmd.args(args).envs(envs.iter().copied()).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    let flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
+    if cmd.creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB).spawn().is_err() {
+        cmd.creation_flags(flags).spawn()?;
+    }
+    Ok(())
+}
+
+/// The tickets a process holds, offered to its children as a jobserver.
+pub struct Exported {
+    pub name: String,
+    _sem: win::Owned,
+}
+
+impl Lease {
+    /// A semaphore holding this lease's tickets, for the environment of the children the holder
+    /// waits on (as `INHERITED_ENV`). Descendants draw from it instead of the broker, so a nested
+    /// build can never wait on tickets its own ancestor holds (make's implicit-token rule).
+    pub fn export(&self) -> io::Result<Exported> {
+        let name = unique_name();
+        let _sem = win::semaphore(&name, self.tickets)?;
+        Ok(Exported { name, _sem })
+    }
+}
+
+/// Descendants of a ticket holder find its jobserver here and draw from it, never the broker.
+pub const INHERITED_ENV: &str = "WC_TICKETS_JOBSERVER";
+
+fn unique_name() -> String {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    format!("wc-tickets-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst))
+}
+
+/// What a program run under tickets does with them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// rustc (cargo's RUSTC_WRAPPER): one ticket implicitly, more through its jobserver.
+    Compiler,
+    /// A test binary (cargo's target runner): runs one test thread per ticket it holds.
+    Tests,
+}
+
+/// Run `program args` holding tickets: from the jobserver an ancestor exported if there is one,
+/// else from the broker (at least one, up to `max` of those free). The program's jobserver and
+/// test threads match what it holds; its own children inherit the same allotment.
+pub fn run(kind: Kind, name: &str, max: u32, program: OsString, args: &[OsString], start: impl Fn() -> io::Result<()>) -> io::Result<i32> {
+    let max = max.max(1);
+    // Kept alive until the program exits: the lease, or the inherited tokens taken (given back
+    // after), and the semaphore handed to the program.
+    let (held, jobserver, _lease, _own, inherited) = match std::env::var(INHERITED_ENV).ok().filter(|n| !n.is_empty()) {
+        Some(parent) => {
+            let sem = win::open_semaphore(&parent)?;
+            win::take(&sem, true);
+            // A test binary also takes whatever else its ancestor's allotment has free now.
+            let mut n = 1;
+            while kind == Kind::Tests && n < max && win::take(&sem, false) {
+                n += 1;
+            }
+            (n, parent, None, None, Some((sem, n)))
+        }
+        None => {
+            let lease = acquire_or_start(name, Want { min: 1, max, priority: priority() }, start)?;
+            let own = unique_name();
+            // A compiler owns one ticket implicitly; its jobserver holds the rest.
+            let tokens = if kind == Kind::Compiler { lease.tickets - 1 } else { lease.tickets };
+            let sem = win::semaphore(&own, tokens)?;
+            (lease.tickets, own, Some(lease), Some(sem), None)
+        }
+    };
+    let mut cmd = match std::env::var_os(NEXT_WRAPPER_ENV).filter(|w| kind == Kind::Compiler && !w.is_empty()) {
+        Some(next) => {
+            let mut c = Command::new(next);
+            c.arg(program);
+            c
+        }
+        None => Command::new(program),
+    };
+    cmd.args(args).env(INHERITED_ENV, &jobserver).env_remove("MAKEFLAGS").env_remove("MFLAGS");
+    // Only a compiler reads the tickets as a classic jobserver. A cargo a test starts must not
+    // inherit one: its wrapped compilers already draw from `INHERITED_ENV`, and a cargo holding
+    // tokens from the same pool its compilers wait on can deadlock.
+    match kind {
+        Kind::Compiler => cmd.env("CARGO_MAKEFLAGS", format!("-j{held} --jobserver-auth={jobserver}")),
+        Kind::Tests => cmd.env_remove("CARGO_MAKEFLAGS").env("RUST_TEST_THREADS", held.to_string()),
+    };
+    let status = cmd.status();
+    if let Some((sem, n)) = inherited {
+        win::give(&sem, n);
+    }
+    Ok(status?.code().unwrap_or(1))
+}
+
+/// Seconds a broker with nothing held or waiting stays up before it exits; the next request
+/// starts a fresh one (with the binary and budget of that moment).
+pub const IDLE_ENV: &str = "WC_TICKETS_IDLE_SECS";
+
+/// End this process once its broker has had nothing held or waiting for the idle time.
+fn exit_when_idle(name: String) {
+    let idle = Duration::from_secs(std::env::var(IDLE_ENV).ok().and_then(|s| s.parse().ok()).unwrap_or(600));
+    std::thread::spawn(move || {
+        let mut since = Instant::now();
+        loop {
+            std::thread::sleep(Duration::from_millis(250));
+            match status(&name) {
+                Ok(s) if s.held == 0 && s.waiting == 0 => {
+                    if since.elapsed() >= idle {
+                        std::process::exit(0);
+                    }
+                }
+                _ => since = Instant::now(),
+            }
+        }
+    });
+}
+
+/// The `wc-tickets` command: `serve` runs the broker; as cargo's RUSTC_WRAPPER it is
+/// `wc-tickets <rustc> <args>`; as cargo's target runner, `wc-tickets tests <binary> <args>`.
+pub fn cli() -> ! {
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let name = pipe_name();
+    let exe = std::env::current_exe().expect("own path");
+    let start = || start_detached(&exe, &["serve"], &[]);
+    let max = |env: &str, default: u32| std::env::var(env).ok().and_then(|m| m.parse().ok()).unwrap_or(default);
+    let result = match args.first().and_then(|a| a.to_str()) {
+        Some("serve") => {
+            exit_when_idle(name.clone());
+            serve(&name, read_budget).map(|()| 0)
+        }
+        Some("status") => status(&name).map(|s| {
+            println!("{} of {} tickets held, {} waiting", s.held, s.budget, s.waiting);
+            0
+        }),
+        // A test binary may use every ticket free.
+        Some("tests") if args.len() > 1 => run(Kind::Tests, &name, max(TESTS_MAX_ENV, u32::MAX), args[1].clone(), &args[2..], start),
+        Some(_) => run(Kind::Compiler, &name, max(RUSTC_MAX_ENV, 4), args[0].clone(), &args[1..], start),
+        None => {
+            eprintln!("usage: wc-tickets serve | wc-tickets tests <binary> <args...> | wc-tickets <compiler> <args...>");
+            std::process::exit(2);
+        }
+    };
+    std::process::exit(result.unwrap_or_else(|e| {
+        eprintln!("wc-tickets: {e}");
+        1
+    }));
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn requests_parse_strictly() {
+        let w = super::parse_want("want 2 8 1\n").unwrap();
+        assert_eq!((w.min, w.max, w.priority), (2, 8, 1));
+        assert_eq!(super::parse_want("want 0 0 3").map(|w| (w.min, w.max)), Some((1, 1)));
+        assert!(super::parse_want("give 1 1 1").is_none());
+        assert!(super::parse_want("want x").is_none());
+    }
+}
