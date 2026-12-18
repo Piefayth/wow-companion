@@ -832,17 +832,28 @@ impl Store {
         Ok(Ok((effective_limit, max_verify)))
     }
 
-    /// Non-blocking file-locked semaphore for heavy `VERIFY` runs (`0..limit`).
-    /// OS releases the exclusive lock automatically when `VerifyPermit` is dropped or the process dies.
+    fn runner_lock(&self) -> std::io::Result<fs::File> {
+        OpenOptions::new().create(true).read(true).write(true).open(self.root.join(".wc-dev.lock"))
+    }
+
+    /// Keep the checkout's sources and executable together across a merge and rebuild.
+    pub fn lock_runner_update(&self) -> Result<fs::File> {
+        let runner = self.runner_lock()?;
+        runner.lock()?;
+        Ok(runner)
+    }
+
+    /// Each verification needs one free slot and a stable runner.
     pub fn try_acquire_verify_permit(&self, limit: usize) -> Option<VerifyPermit> {
-        let cap = limit.max(1);
-        for idx in 0..cap {
+        let runner = self.runner_lock().ok()?;
+        runner.try_lock_shared().ok()?;
+        for idx in 0..limit.max(1) {
             let path = self.root.join(format!(".verify-{idx}.lock"));
             let Ok(file) = OpenOptions::new().create(true).read(true).write(true).open(&path) else {
                 continue;
             };
             if file.try_lock().is_ok() {
-                return Some(VerifyPermit { _file: file });
+                return Some(VerifyPermit { _slot: file, _runner: runner });
             }
         }
         None
@@ -948,7 +959,8 @@ pub fn runnable_tasks<'a>(queue: &'a QueueFile, runtime: &RuntimeState) -> Vec<&
 }
 
 pub struct VerifyPermit {
-    _file: fs::File,
+    _slot: fs::File,
+    _runner: fs::File,
 }
 
 fn resource_hold_from(free_disk: Option<f64>, free_ram: Option<f64>) -> Option<String> {
@@ -1455,6 +1467,26 @@ mod tests {
         assert_eq!(rt2.slots["slot-1"].phase, "IDLE");
         assert!(rt2.slots["slot-1"].task_id.is_none());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn runner_update_excludes_verification_until_rebuild_finishes() {
+        use super::Store;
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("wc-orch-runner-{}", std::process::id()));
+        let store = Store::open(Some(dir.clone()), Some(dir.join("pool"))).unwrap();
+
+        let update = store.lock_runner_update().unwrap();
+        assert!(store.try_acquire_verify_permit(2).is_none());
+        drop(update);
+
+        let permit = store.try_acquire_verify_permit(2).unwrap();
+        let runner = store.runner_lock().unwrap();
+        assert!(matches!(runner.try_lock(), Err(fs::TryLockError::WouldBlock)));
+        drop(permit);
+        runner.try_lock().unwrap();
+        drop(runner);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -191,9 +191,7 @@ fn land_batch(
         }
     }
 
-    // Check if compiled crates/wc-dev sources changed in this batch (board.html is read live).
-    let touched = pool::git(&merge_dir, &["diff", "--name-only", &format!("{start_base}..HEAD")])
-        .unwrap_or_default();
+    let touched = pool::git(&merge_dir, &["diff", "--name-only", &format!("{start_base}..HEAD")])?;
     let wc_dev_changed = touched
         .lines()
         .any(|l| l.starts_with("crates/wc-dev/") && !l.ends_with(".html"));
@@ -307,10 +305,8 @@ fn land_batch(
             let _ = store.append_feed(&t.id, "merge_step", format!("Fast-forwarding {base_branch} to {short}"));
         }
 
-        // Fast-forward main checkout's base_branch to the verified merge commit.
-        // If base_branch moved strictly on `crates/wc-dev/src/orch/` files (excluded from verify
-        // digests, e.g. board.html edits) while we verified, complete a 3-way merge cleanly instead
-        // of throwing away the verified run.
+        // Updating the checkout makes the shared runner stale until bootstrap installs its replacement.
+        let update = wc_dev_changed.then(|| store.lock_runner_update()).transpose()?;
         pool::git(repo_root, &["checkout", base_branch])?;
         if let Err(ff_err) = pool::git(repo_root, &["merge", "--ff-only", &sha]) {
             let moved = pool::git(repo_root, &["diff", "--name-only", &format!("{start_base}..{base_branch}")])
@@ -327,7 +323,7 @@ fn land_batch(
             }
         }
 
-        if wc_dev_changed {
+        if let Some(_update) = update {
             set_merge_progress(store, batch, "rebuild", None, None, "Rebuilding checkout wc-dev.exe");
             rebuild_wc_dev(repo_root)?;
         }
