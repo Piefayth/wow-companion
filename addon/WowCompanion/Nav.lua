@@ -2,7 +2,7 @@
 -- player/research/compendium-navigation-design-2026-12-04.md and window-information-design-2026-12-04.md,
 -- section 2: the player, 2026-12-04, "there is no notion of depth in these nested menus. if you are
 -- in an inner menu there's no back really, there's no visual cue it's inner"). Pure: no game call,
--- tested by tools/test_nav.py. The bottom is Home; cross pushes the place a row names, circle pops
+-- tested by crates/wc-nav/tests/navigation/main.rs. The bottom is Home; cross pushes the place a row names, circle pops
 -- one; nothing else changes depth. The stack is the one truth the page draws from: the trail at the
 -- top is its run's names (below), the back prompt names the entry under the top, and each entry keeps its
 -- own focus memory (its filter, the row its cursor was on by its identity, the row it was at, its

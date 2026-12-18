@@ -198,14 +198,13 @@ fn repository_impact() {
     assert!(has(&arrow["addons"], "WowCompanion_Nav"));
     assert!(has(&arrow["addon_dependents"], "WowCompanion_Errands"));
     assert!(arrow["capability_consumers"].get("WowCompanion_Nav:nav").is_some());
-    assert!(has(&arrow["tests"], "tools/test_arrow_display.py"));
     assert_eq!(
         arrow["linters"],
         json!(["wc-dev luarules", "wc-dev luaglobals", "wc-dev check-deps"])
     );
     assert_eq!(arrow["shipping_index_affected"], false);
     let pins = analyze(&["addon/WowCompanion_Pins/Route.lua"]);
-    for name in ["route", "fullstack_sim"] {
+    for name in ["fullstack_sim"] {
         assert!(has(&pins["tests"], &format!("tools/test_{name}.py")));
     }
     for (path, name) in [
@@ -224,18 +223,17 @@ fn repository_impact() {
         &bags["capability_consumers"]["WowCompanion_Bags:bagsEval"],
         "WowCompanion_Market"
     ));
-    assert!(has(&bags["tests"], "tools/test_bags_evaluate.py"));
+    assert!(has(&bags["tests"], "tools/test_fullstack_sim.py"));
     assert!(has(
-        &analyze(&["addon/WowCompanion_Errands/ErrandsRoute.lua"])["tests"],
-        "tools/test_errands_route.py"
+        &analyze(&["addon/WowCompanion_Errands/ErrandsRoute.lua"])["addons"],
+        "WowCompanion_Errands"
     ));
     let backups = analyze(&["src/backups.rs"]);
     assert!(has(&backups["rust_modules"], "backups"));
     assert!(has(&backups["cargo_filters"], "backups::"));
     assert!(has(&backups["linters"], "wc-dev check-deps"));
     assert!(has(&backups["tests"], "tools/test_fullstack_sim.py"));
-    assert!(has(&backups["tests"], "tools/test_items.py"));
-    assert!(has(&backups["tests"], "tools/test_repository_paths.py"));
+    assert!(has(&backups["tests"], "tools/test_guard.py"));
 
     let settings_crate = analyze(&["crates/settings/src/lib.rs"]);
     assert!(has(&settings_crate["tests"], "tools/test_fullstack_sim.py"));
@@ -243,19 +241,17 @@ fn repository_impact() {
     let art = analyze(&["addon/WowCompanion/Art/Slate-6.tga"]);
     assert!(has(&art["tests"], "tools/test_fullstack_sim.py"));
 
-    let gitignore = analyze(&[".gitignore"]);
-    assert!(has(&gitignore["tests"], "tools/test_repository_paths.py"));
-
     let claude_doc = analyze(&["CLAUDE.md"]);
-    assert!(has(&claude_doc["tests"], "tools/test_agent_ergonomics.py"));
-    assert!(has(&claude_doc["tests"], "tools/test_repository_paths.py"));
     assert_eq!(claude_doc["shipping_index_affected"], false);
     assert!(claude_doc["rejected_recordings"].is_object());
 }
 
 fn queue_cmd(ns: &str) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_wc-dev"));
-    cmd.env("WC_DEV_QUEUE", ns).env_remove("WC_DEV_QUEUE_HELD");
+    cmd.env("WC_DEV_QUEUE", ns)
+        .env("WC_DEV_QUEUE_SLOTS", "5")
+        .env("WC_DEV_CARGO_TOKENS", "2")
+        .env_remove("WC_DEV_QUEUE_HELD");
     cmd
 }
 
@@ -491,7 +487,7 @@ fn main() {
     };
 
     let manifest = top.join("Cargo.toml");
-    let expected_makeflags = format!("--jobserver-auth=Global\\{ns}-jobserver");
+    let expected_makeflags = format!("--jobserver-auth=Global\\{ns}-jobserver-2");
 
     // 1. Positive control (no jobserver, -j 6): proves the 8-leaf workspace exceeds the 4-job bound
     //    when unconstrained by wc-dev's jobserver.
@@ -837,7 +833,7 @@ fn queue_cargo_vs_wc_dev_cargo_compile_cache_and_passthrough() {
         "fn main() { println!(\"{:?}\", std::env::args().skip(1).collect::<Vec<_>>()); }\n",
     )
     .unwrap();
-    let expected_makeflags = format!("--jobserver-auth=Global\\{ns}-jobserver");
+    let expected_makeflags = format!("--jobserver-auth=Global\\{ns}-jobserver-2");
     fs::write(
         dir.join("build.rs"),
         format!(

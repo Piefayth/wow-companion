@@ -52,15 +52,15 @@ pub struct Anchor {
     pub point: Point,
     pub target: Option<NodeId>,
     pub relative: Point,
-    pub offset: Pair,
+    pub offset: [f64; 2],
 }
 impl Anchor {
-    pub fn new(point: Point, target: Option<NodeId>, relative: Point, x: f32, y: f32) -> Self {
+    pub fn new(point: Point, target: Option<NodeId>, relative: Point, x: impl Into<f64>, y: impl Into<f64>) -> Self {
         Self {
             point,
             target,
             relative,
-            offset: [x, y],
+            offset: [x.into(), y.into()],
         }
     }
 }
@@ -103,6 +103,7 @@ impl Rect {
 #[derive(Default, Debug, Copy, Clone, PartialEq)]
 #[cfg_attr(feature = "lua", derive(serde::Serialize))]
 pub struct Solved {
+    pub ui_size: Pair,
     pub rect: Rect,
     pub clip: Rect,
     pub scale: f32,
@@ -118,6 +119,7 @@ pub enum Kind {
     Frame,
     Button,
     CheckButton,
+    ItemButton,
     EditBox,
     ScrollFrame,
     Slider,
@@ -147,7 +149,7 @@ pub const LAYERS: [&str; 5] = ["BACKGROUND", "BORDER", "ARTWORK", "OVERLAY", "HI
 #[derive(Clone, Debug, PartialEq)]
 pub struct Spec {
     pub size: Pair,
-    pub scale: f32,
+    pub scale: f64,
     pub ignore_parent_scale: bool,
     pub shown: bool,
     pub clip: bool,
@@ -353,7 +355,7 @@ impl Tree {
         self.pixel_ratio = if hidpi { height as f32 / 768. } else { 1. };
         self.epoch += 1;
         self.edit(self.root(), |r| {
-            r.scale = scale;
+            r.scale = scale.into();
             r.size = [width as f32, height as f32]
         });
     }
@@ -373,8 +375,8 @@ impl Tree {
                 .rect
                 .at(a.relative);
             [
-                x + a.offset[0] * w.solved.scale,
-                height - y - a.offset[1] * w.solved.scale,
+                x + a.offset[0] as f32 * w.solved.scale,
+                height - y - a.offset[1] as f32 * w.solved.scale,
             ]
         }))
     }
@@ -399,7 +401,7 @@ impl Tree {
                 align: [0., 0.5],
                 ..Paint::default()
             },
-            mouse: matches!(kind, Kind::Button | Kind::CheckButton | Kind::EditBox),
+            mouse: matches!(kind, Kind::Button | Kind::CheckButton | Kind::ItemButton | Kind::EditBox),
             hit_insets: [0.; 4],
             protected: false,
             solved: Solved::default(),

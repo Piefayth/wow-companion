@@ -19,15 +19,16 @@ the maps' reads (loads, inflates, decoding) and every walk searched (endpoints, 
 import argparse
 import os
 import sys
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import luagame  # noqa: E402  (contained)
 import game  # noqa: E402
-from pathlib import Path  # noqa: E402
-from harness_arrow import ARROW, STAND_IN, game as stand_in  # noqa: E402
 
 ADDON = os.path.join(os.path.dirname(HERE), "addon")
+FIXTURES = Path(ADDON).parent / "crates/wowsim-core/tests/addons/arrow"
+STAND_IN = (FIXTURES / "stand_in.lua").read_text(encoding="utf8")
 # Masters a level 40 Horde character of the player's knows (their WowCompanionNavKnown, 2026-12-10)
 KNOWN = [10, 11, 13, 17, 18, 20, 21, 22, 23, 25, 29, 30, 38, 40, 42, 44, 48, 53, 55, 56, 58, 61, 69, 70, 72, 75, 76, 77,
          79, 80, 559, 3203, 3242]
@@ -61,14 +62,16 @@ def native(**extra):
 def runtime(fps, walk=None):
     """The runtime, the plan replayed in it; walk: a Walk.lua of another version's in place of the checkout's"""
     lua = luagame.runtime()
-    stand_in(lua)
+    luagame.strict(lua)
+    lua.execute(STAND_IN)
+    lua.execute(luagame.SAVED)
     lua.execute(luagame.ENCODING)
     lua.globals().FPS = fps
     travel = os.path.join(ADDON, "WowCompanion_Travel")
     for name in ("TravelData.lua", "Travel.lua", "Plan.lua", "Walk.lua"):
         path = Path(walk if walk and name == "Walk.lua" else os.path.join(travel, name))
         luagame.execute_file(lua, path, path.name)
-    luagame.execute_file(lua, Path(ARROW), "Arrow.lua")
+    luagame.execute_file(lua, Path(ADDON, "WowCompanion_Nav", "Arrow.lua"), "Arrow.lua")
     lua.execute("date = os.date; WC.Kept = function() return {} end")
     luagame.execute_file(lua, Path(ADDON, "WowCompanion", "Background.lua"), "Background.lua")
     g = lua.globals()
@@ -81,8 +84,7 @@ def runtime(fps, walk=None):
                 luagame.execute_file(lua, folder / f, f"{name}/{f}")
         return True
 
-    source = Path(ADDON).parent / "crates/wowsim-core/tests/addons/arrow/plan_replay.lua"
-    lua.execute(source.read_text(encoding="utf8"), load,
+    lua.execute((FIXTURES / "plan_replay.lua").read_text(encoding="utf8"), load,
                 lambda name: os.path.isdir(os.path.join(ADDON, luagame._raw(name).decode())))
     g.FRAMES = FRAMES
     return lua
@@ -172,17 +174,14 @@ function surfaces(f,id,map,service,art,confirmed)
 end
 function reader()
     local f, scope, inside = P.Facts()
-    local kinds={instance=true}
-    for _,k in ipairs(P.KINDS) do kinds[k]=true end
-    local function take(r,t)
+    return f,function(r)
         if r.kind=="session" then
             if r.start=="login" or r.start=="reload" or not scope then scope=r.time end
             inside=r.instance and r.instance~="none"
         elseif r.kind=="instance" then inside=r.type and r.type~="none" end
         if inside then r.map=nil end
-        P.Add(f,r,t,scope,45)
+        P.Add(f,r,r.at,scope,45)
     end
-    return f,function(ch) HarvestChecklist.Records.Reader(ch,kinds)(take) end
 end
 """
 

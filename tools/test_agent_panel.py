@@ -2213,7 +2213,7 @@ else
 end
 MOUSE = false
 
--- the tool pages' terms, on the panel as on them (test_errands_row_input, test_counter_buy_mouse):
+-- the tool pages' terms, on the panel as on them:
 -- terms changed between cross's down and up: nothing runs
 PRESS = { words = "Cancel 4 for 12c", secure = true, expect = "a", fn = function() ran = "stale" end }
 on(1)

@@ -97,7 +97,7 @@ ESCAPES = [
 # code, and the same reached through a page's own table. From agent code, however it comes at them
 # (called, tail-called, under pcall or securecall, from a timer or a made frame's script that fires
 # after the run, itself or one of ours handed straight to the timer), nothing acts and nothing is
-# asked; the real functions under the same ways are tools/test_mailbox.py's walk.
+# asked.
 GATE = r"""
 DID = {}
 -- the gate taken at load, as every file of ours that asks takes it

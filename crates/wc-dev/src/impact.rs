@@ -540,8 +540,7 @@ mod tests {
         tools.graph.insert("test_panel".into(), Set::from(["wowsim/native".into()]));
         tools.graph.insert("test_compendium".into(), Set::from(["wowsim/native".into()]));
         tools.graph.insert("test_unrecorded".into(), Set::from(["wowsim/native".into()]));
-        tools.graph.insert("test_repository_paths".into(), Set::new());
-        tools.graph.insert("test_agent_ergonomics".into(), Set::new());
+        tools.graph.insert("test_static_only".into(), Set::new());
         tools.graph.insert("wowsim/native".into(), Set::new());
         let mut addons = Addons::default();
         addons.parts.insert("Compendium".into(), Addon::default());
@@ -651,11 +650,7 @@ end
         let rejected = BTreeMap::from([
             ("test_unrecorded.py".into(), "executed_changed: addon/Core/Engine.lua".into()),
             (
-                "test_repository_paths.py".into(),
-                "static_only: uninstrumented_spawn:git.exe".into(),
-            ),
-            (
-                "test_agent_ergonomics.py".into(),
+                "test_static_only.py".into(),
                 "static_only: uninstrumented_spawn:git.exe".into(),
             ),
         ]);
@@ -686,23 +681,23 @@ end
         };
         let res = analyze_with(&index, Set::from(["addon/Compendium/Book.lua".into()]), &ctx);
         assert_eq!(res.coverage_recorded, 2);
-        assert_eq!(res.coverage_total, 5);
+        assert_eq!(res.coverage_total, 4);
         assert!(res.tests_direct.contains("tools/test_compendium.py"));
         assert!(!res.tests.contains("tools/test_panel.py"));
         assert!(res.tests_fallback.contains("tools/test_unrecorded.py"));
-        assert!(res.tests_fallback.contains("tools/test_repository_paths.py"));
+        assert!(res.tests_fallback.contains("tools/test_static_only.py"));
         assert_eq!(
             res.rejected_recordings.get("tools/test_unrecorded.py").map(String::as_str),
             Some("executed_changed: addon/Core/Engine.lua")
         );
         assert_eq!(
             res.rejected_recordings
-                .get("tools/test_repository_paths.py")
+                .get("tools/test_static_only.py")
                 .map(String::as_str),
             Some("static_only: uninstrumented_spawn:git.exe")
         );
 
-        // 2. New src/planted_probe.rs or .gitignore edit selects test_repository_paths (and test_unrecorded)
+        // 2. New src/planted_probe.rs or .gitignore edit selects test_static_only (and test_unrecorded)
         //    via fallback, plus recorded companion_exe suites for src/, while excluding test_compendium.
         let ctx_base = AnalysisContext {
             recorded: &recorded,
@@ -714,12 +709,12 @@ end
             rust_includes: &rust_includes,
         };
         let planted_src = analyze_with(&index, Set::from(["src/planted_probe.rs".into()]), &ctx_base);
-        assert!(planted_src.tests_fallback.contains("tools/test_repository_paths.py"));
+        assert!(planted_src.tests_fallback.contains("tools/test_static_only.py"));
         assert!(planted_src.tests_tool.contains("tools/test_panel.py"));
         assert!(!planted_src.tests.contains("tools/test_compendium.py"));
 
         let gitignore = analyze_with(&index, Set::from([".gitignore".into()]), &ctx_base);
-        assert!(gitignore.tests_fallback.contains("tools/test_repository_paths.py"));
+        assert!(gitignore.tests_fallback.contains("tools/test_static_only.py"));
         assert!(!gitignore.tests.contains("tools/test_panel.py"));
         assert!(!gitignore.tests.contains("tools/test_compendium.py"));
 

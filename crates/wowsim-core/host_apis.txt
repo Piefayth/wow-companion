@@ -352,6 +352,7 @@ CreateFromMixins
 CreateMacro
 CreateVector2D
 CursorHasItem
+CursorSlot
 DEFAULT_CHAT_FRAME.AddMessage
 DeleteCursorItem
 DeleteInboxItem
@@ -615,6 +616,7 @@ SecureHandlerUnwrapScript
 SecureHandlerWrapScript
 SendMail
 SendMailFrame_SendMail
+SetBag
 SetBinding
 SetBindingClick
 SetBuildInfo

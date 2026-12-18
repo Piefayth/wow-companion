@@ -8,25 +8,6 @@ local function openPage()
     W.BookList.scrollFrame():SetSize(320, 500)
 end
 
--- a value as a save holds it (load_all's --keep)
-local function literal(v, out)
-	local t = type(v)
-	if t == "table" then
-		out[#out + 1] = "{"
-		for k, x in pairs(v) do
-			out[#out + 1] = "["
-			literal(k, out)
-			out[#out + 1] = "]="
-			literal(x, out)
-			out[#out + 1] = ","
-		end
-		out[#out + 1] = "}"
-	elseif t == "string" then out[#out + 1] = ("%q"):format(v)
-	elseif t == "number" then
-		out[#out + 1] = v ~= v and "0/0" or v == math.huge and "1/0" or v == -math.huge and "-1/0" or ("%.17g"):format(v)
-	else out[#out + 1] = tostring(v) end
-end
-SAVE_LITERAL = function(v) local out = {} literal(v, out) return table.concat(out) end
 function detail(id,map)
     local e=S.entry("npc",id)
     assert(e and e.personal,id)
@@ -109,11 +90,6 @@ function rejected(name,read)
     assert(read()==nil and not C.Ready(),"damaged "..name.." accepted")
     untilDone(function() return C.Ready() and C.LoadLog.read.ended end)
     assert(C.LoadLog.checkpointError=="Rejected "..name and not C.LoadLog.read.restored)
-end
-PACK_MAP={nx=250,ny=250,exposure="",protocol="none"}
-function ENTRY(pins,i,j)
-    local payload=C_EncodingUtil.CompressString(j..":"..i.."=1",Enum.CompressionMethod.Zlib)
-    return table.concat({"1,1,0,calm,"..(pins=="" and 0 or 1)..",0",pins,"","",C_EncodingUtil.EncodeBase64(payload),""},"\t")
 end
 
 function commit()

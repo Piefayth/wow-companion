@@ -1,6 +1,5 @@
 //! Harvest data sharing: `%LOCALAPPDATA%\wow-companion\harvest.toml`, written by the
-//! setup window and read by `tools/harvest_upload.py` (triggered by `src/harvest.rs`
-//! when new chunks land). This PC only: the token is never logged or shown.
+//! setup window and read by the companion before each upload. The token stays private.
 
 use std::{fs, io, path::PathBuf};
 
