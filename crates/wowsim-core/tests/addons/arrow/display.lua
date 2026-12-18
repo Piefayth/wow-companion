@@ -54,38 +54,47 @@ PROVIDED.release()
 math.randomseed(7)
 local random=math.random
 local function angle() return random()*2*math.pi end
-local function aim(i)
+local function draw()
     local id=random(20)
     local map=id<=17 and 1440 or id<=19 and 1429 or 2000
-    local x,y,text=random()*100,random()*100,"place "..i
-    if random()<.03 then
-        local visible,before=frame.shown,label.text
-        assert(impl.aim(999,x,y,text)=="rejected" and visible==frame.shown and before==label.text)
-        return
-    end
-    assert(impl.aim(map,x,y,text)=="accepted" and frame.shown and label.text==text,i)
-    p.cont,p.taxi=1,false
+    local x,y=random()*100,random()*100
+    if random()<.03 then return {map=999,x=x,y=y} end
     local near=random()<.1
     local n,w=3000-y/100*1000,2000-x/100*1000
-    if map~=1440 then p.north,p.west=random()*10000-5000,random()*10000-5000
+    local t={map=map,x=x,y=y,n=n,w=w}
+    if map~=1440 then t.north,t.west=random()*10000-5000,random()*10000-5000
     elseif near then
         local a,r=angle(),.5+random()*11.5
-        p.north,p.west=n+r*math.cos(a),w+r*math.sin(a)
-    else p.north,p.west=n+random()*6000-3000,w+random()*6000-3000 end
-    p.facing=angle()
+        t.north,t.west=n+r*math.cos(a),w+r*math.sin(a)
+    else t.north,t.west=n+random()*6000-3000,w+random()*6000-3000 end
+    t.facing=angle()
     local odd=random()
-    if odd<.05 then p.facing=nil elseif odd<.08 then p.facing={secret=true} elseif odd<.11 then p.north=nil end
+    if odd<.05 then t.facing=nil
+    elseif odd<.08 then t.facing={secret=true}
+    elseif odd<.11 then t.north=nil
+    elseif map==1440 then t.taxi,t.release=random()<.05,random()<.05 end
+    return t
+end
+local function aim(i,t)
+    local text="place "..i
+    if t.map==999 then
+        local visible,before=frame.shown,label.text
+        assert(impl.aim(t.map,t.x,t.y,text)=="rejected" and visible==frame.shown and before==label.text)
+        return
+    end
+    assert(impl.aim(t.map,t.x,t.y,text)=="accepted" and frame.shown and label.text==text,i)
+    p.cont,p.taxi,p.north,p.west,p.facing=1,false,t.north,t.west,t.facing
     step()
     assert(not shown() and WC.Arrow.At()==nil,"raw bearing escaped before a route")
     if not p.north then assert(frame.alpha==0) return end
-    if map~=1440 or odd<.08 then return end
+    if t.map~=1440 or type(t.facing)~="number" then return end
     WALK_MODE="straight"
     RunJobs()
     step()
-    local dn,dw=n-p.north,w-p.west
+    local dn,dw=t.n-p.north,t.w-p.west
     assert(shown() and offset(p.facing+heading()-math.atan2(dw,dn))<=.001,i)
     assert(words.text==math.floor(distance(dn,dw)).." yd",i)
-    if random()<.05 then
+    if t.taxi then
         local flight=textures[#textures]
         p.taxi=true
         step()
@@ -94,13 +103,20 @@ local function aim(i)
         step()
         assert(not flight.shown and frame.alpha==1 and label.text==text)
     end
-    if random()<.05 then impl.release() assert(not frame.shown) end
+    if t.release then impl.release() assert(not frame.shown) end
 end
-for i=1,2000 do
-    aim(i)
-    -- Keep the live arrow between aims. Only later routing checks inspect history.
-    TRACES, ROUTES, FROM_Z = {}, {}, {}
+-- Draw before running any jobs so both VMs agree on every release boundary.
+local cases={}
+for i=1,2000 do cases[i]=draw() end
+local active=...
+for i,t in ipairs(cases) do
+    if i>1 and cases[i-1].release then active=not active end
+    if active then
+        aim(i,t)
+        TRACES, ROUTES, FROM_Z = {}, {}, {}
+    end
 end
+if not active then return false end
 for _,look in ipairs({"Broad","Arrowhead"}) do
     assert(WC.Arrow.Look(look)==look)
     assert(body.texture:match(look.."Body%d%-5$") and shine.texture:match(look.."Shine%-5$"))
@@ -362,3 +378,4 @@ settle()
 assert(at(-1100,30) and PLANS==before)
 p.speed,STEER_AT=0,2
 impl.release()
+return true

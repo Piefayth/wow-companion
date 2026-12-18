@@ -10,8 +10,7 @@ use wowsim_core::{
     vm::{Simulator, Snapshot},
 };
 
-fn client() -> Result<Simulator> {
-    let mut sim = simulator()?;
+fn catalog() -> Result<Value> {
     let mut specs = json!({});
     for suffix in ["", "_Link", "_Window", "_Panels", "_Settings", "_Agent"] {
         let name = format!("WowCompanion{suffix}");
@@ -24,9 +23,7 @@ fn client() -> Result<Simulator> {
         }
         specs[name] = entry;
     }
-    install(&mut sim, &specs)?;
-    sim.exec_host(include_str!("channel.lua"), "@channel.lua")?;
-    Ok(sim)
+    Ok(specs)
 }
 
 // Decode the visible strip cells, including both checksums, independently of Link.lua.
@@ -324,13 +321,14 @@ fn channel_replay() -> Result<()> {
     let count = env::var("WC_REPLAY_SEEDS").map_or(traces.len(), |s| s.parse().unwrap());
     traces.truncate(count);
     assert!(!traces.is_empty(), "no replay traces selected");
+    let specs = catalog()?;
     let size = traces
         .len()
         .div_ceil(std::thread::available_parallelism()?.get());
     std::thread::scope(|scope| {
         let workers: Vec<_> = traces
             .chunks(size)
-            .map(|batch| scope.spawn(|| run(batch)))
+            .map(|batch| scope.spawn(|| run(&specs, batch)))
             .collect();
         for worker in workers {
             worker.join().unwrap()?;
@@ -339,8 +337,10 @@ fn channel_replay() -> Result<()> {
     })
 }
 
-fn run(traces: &[(u64, PathBuf)]) -> Result<()> {
-    let mut sim = client()?;
+fn run(specs: &Value, traces: &[(u64, PathBuf)]) -> Result<()> {
+    let mut sim = simulator()?;
+    install(&mut sim, specs)?;
+    sim.exec_host(include_str!("channel.lua"), "@channel.lua")?;
     let fresh = sim.snapshot();
     for (seed, path) in traces {
         eprintln!("seed-{seed}");

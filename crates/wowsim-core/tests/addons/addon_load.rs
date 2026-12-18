@@ -5,8 +5,9 @@ use std::{
     env,
     ffi::c_int,
     fs,
+    io::{self, Write},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 use wowsim_core::{
     lua_ffi::{self as ffi, LUA_GLOBALSINDEX, Result, lua_State},
@@ -261,8 +262,7 @@ fn client_names() -> Result<Value> {
     Ok(json!([globals, known]))
 }
 
-fn reload(root: &Path, window: Option<String>) -> Result<Value> {
-    let ui = window.is_none().then(|| std::thread::spawn(client_names));
+fn reload(root: &Path, window: Option<String>, ui: impl FnOnce() -> Result<Value>) -> Result<Value> {
     let mut sim = driver()?;
     let mut specs = json!({});
     if window.is_some() {
@@ -277,14 +277,10 @@ fn reload(root: &Path, window: Option<String>) -> Result<Value> {
         }
     }
     install(&mut sim, &specs)?;
-    let names = match ui {
-        Some(handle) => handle.join().unwrap()?,
-        None => json!([{}, {}]),
-    };
     sim.call_host_chunk_json(
         "local names=... Blizzard,KnownMethods=names[1],names[2]",
         "@ui",
-        &names,
+        &ui()?,
     )?;
     unsafe {
         let l = sim.raw_state();
@@ -360,6 +356,7 @@ fn reload_regressions() -> Result<()> {
         small:SetScript("OnUpdate", function() work(FRAMENO == 1 and 10 or {frame}) end)
     "#
             )),
+            || Ok(json!([{}, {}])),
         )
     };
     let clean = measure(0, 0, 0)?;
@@ -419,7 +416,7 @@ impl Checkout {
             let result = Command::new("cmd.exe")
                 .current_dir(&checkout.0)
                 .args(["/d", "/c", "mklink", "/j", "addon", r"..\..\..\..\addon"])
-                .stdout(std::process::Stdio::null())
+                .stdout(Stdio::null())
                 .status()?;
             assert!(result.success(), "{result:?}");
         }
@@ -434,18 +431,32 @@ fn load_all() -> Result<()> {
     const OTHER: &str = "WOWSIM_RELOAD_CHECKOUT";
     if let Some(dir) = env::var_os(OTHER) {
         let dir = PathBuf::from(dir);
-        let metrics = reload(&dir.join("addon"), None)?;
+        let metrics = reload(&dir.join("addon"), None, || {
+            Ok(serde_json::from_str(&io::read_to_string(io::stdin())?).unwrap())
+        })?;
         fs::write(dir.join("metrics.json"), metrics.to_string())?;
         return Ok(());
     }
+    // Scan the client once while both processes read their own addon manifests.
+    let ui = std::thread::spawn(client_names);
     let checkout = Checkout::new()?;
     let mut child = Command::new(env::current_exe()?)
         .env(OTHER, &checkout.0)
+        .stdin(Stdio::piped())
         .args(["--exact", "addon_load::load_all"])
         .spawn()?;
-    let here = reload(addon(), None);
-    assert!(child.wait()?.success());
+    let here = reload(addon(), None, || {
+        let names = ui.join().unwrap()?;
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(&serde_json::to_vec(&names).unwrap())?;
+        Ok(names)
+    });
+    let status = child.wait()?;
     let here = here?;
+    assert!(status.success(), "{status}");
     for key in [
         "peak_frame",
         "peak_handler",
@@ -458,13 +469,10 @@ fn load_all() -> Result<()> {
         assert!(here[key].as_u64().unwrap() > 0, "{key}");
     }
     let other: Value = serde_json::from_slice(&fs::read(checkout.0.join("metrics.json"))?).unwrap();
-    for key in here
-        .as_object()
-        .unwrap()
-        .keys()
-        .chain(other.as_object().unwrap().keys())
-    {
-        assert_eq!(here[key], other[key], "{key}")
+    let metrics = here.as_object().unwrap();
+    assert_eq!(metrics.len(), other.as_object().unwrap().len());
+    for (key, value) in metrics {
+        assert_eq!(Some(value), other.get(key), "{key}");
     }
     Ok(())
 }

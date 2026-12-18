@@ -182,11 +182,24 @@ fn flight_charts() -> Result<()> {
 
 #[test]
 fn display() -> Result<()> {
-    let mut sim = travel()?;
-    file(&mut sim, "WowCompanion_Nav/Arrow.lua")?;
-    case(&mut sim, "display")?;
-    case(&mut sim, "challenges")?;
-    case(&mut sim, "carried_stops")
+    fn sessions(first: bool) -> Result<bool> {
+        let mut sim = travel()?;
+        file(&mut sim, "WowCompanion_Nav/Arrow.lua")?;
+        let last = sim
+            .eval_json(include_str!("arrow/display.lua"), "@display", &json!(first))?
+            .as_bool()
+            .unwrap();
+        if last {
+            case(&mut sim, "challenges")?;
+            case(&mut sim, "carried_stops")?;
+        }
+        Ok(last)
+    }
+    let other = std::thread::spawn(|| sessions(false));
+    let here = sessions(true);
+    let there = other.join().unwrap();
+    assert_ne!(here?, there?, "expected one set of crown checks");
+    Ok(())
 }
 
 #[test]

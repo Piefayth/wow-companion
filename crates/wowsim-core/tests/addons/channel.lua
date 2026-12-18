@@ -48,23 +48,27 @@ function Save()
     for var in pairs(variables) do values[var] = _G[var] end
     return encoding.EncodeBase64(encoding.SerializeCBOR(values))
 end
-function Boot(save, uptime, reload)
-    local values = save and encoding.DeserializeCBOR(encoding.DecodeBase64(save)) or {}
-    local function load(name)
-        local files = Specs[name].files
-        if not files then
-            read()
-            local m = WowCompanion_Mail
-            reads[#reads+1] = {WC.Link.Slots(), due, m and m.session == WowCompanionLinkDB.loads and m.bell or false}
-            return
-        end
-        local ns = {}
-        for _, fn in ipairs(files) do fn(name, ns) end
-        for var, value in pairs(values) do if variables[var] == name then _G[var] = value end end
+local saved
+local function load(name)
+    local files = Specs[name].files
+    if not files then
+        read()
+        local m = WowCompanion_Mail
+        reads[#reads+1] = {WC.Link.Slots(), due, m and m.session == WowCompanionLinkDB.loads and m.bell or false}
+        return
     end
-    local step, problem = Install(Specs, load, FIRE)(roots)
-    assert(not problem, problem)
+    local ns = {}
+    for _, fn in ipairs(files) do fn(name, ns) end
+    for var, value in pairs(saved) do if variables[var] == name then _G[var] = value end end
+end
+
+-- Snapshot the resolved load order before executing any addon.
+local step, problem = Install(Specs, load, FIRE)(roots)
+assert(not problem, problem)
+function Boot(save, uptime, reload)
+    saved = save and encoding.DeserializeCBOR(encoding.DecodeBase64(save)) or {}
     while step() do end
+    saved = nil
     read()
     function IsLoggedIn() return true end
     FIRE("VARIABLES_LOADED")

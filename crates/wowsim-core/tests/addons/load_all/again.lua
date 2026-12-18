@@ -22,8 +22,12 @@ assert(not problem and next()=="WowCompanion" and not next(), problem)
 local next, problem = plan(roots,true)
 assert(not problem,problem)
 while next() do end
-local loading,loaded=C_AddOns.IsAddOnLoaded(pack)
-assert(loading and loaded)
+local function checkPack()
+    local present,finished=C_AddOns.IsAddOnLoaded(pack)
+    assert(present and finished)
+    assert(WowCompanionGroundDB==ground and ground[0]==map)
+end
+checkPack()
 local runFile = assert(loadstring("local handlers={}\n"..sources.dev.."\nreturn runFile"))()
 local bad,changes = sources.walk:gsub("T%.Maps = T%.Maps or {}", "T.Maps = {}")
 assert(changes==1)
@@ -38,6 +42,5 @@ for i,source in ipairs({sources.walk,bad}) do
     assert(table.concat(DEVCHECK_SIG(),"\n")==signature)
     local path=lost()
     assert((i==1 and not path) or (i==2 and path and path:find("Maps")),tostring(path))
-    assert(WowCompanionGroundDB==ground and ground[0]==map)
-    assert(select(2,C_AddOns.IsAddOnLoaded(pack)))
+    checkPack()
 end
