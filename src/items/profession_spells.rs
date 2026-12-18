@@ -82,9 +82,9 @@ fn catalog() -> TestResult {
     Ok(())
 }
 
-fn columns<const N: usize>(dir: &Path, table: &str, names: [&str; N]) -> impl Iterator<Item = [String; N]> {
-    let path = dir.join(format!("{table}.csv"));
-    let bytes = fs::read(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+fn columns<const N: usize>(build: &str, table: &str, names: [&str; N]) -> impl Iterator<Item = [String; N]> {
+    let path = gamedata::table_path(table, None, build).unwrap();
+    let bytes = fs::read(path).unwrap();
     let (headers, rows) = gamedata::parse_csv(&bytes);
     let indices = names.map(|name| {
         headers.iter().position(|h| h == name).unwrap_or_else(|| panic!("{table} lacks {name}"))
@@ -98,35 +98,29 @@ fn client_crafts() -> TestResult {
         println!("no local Forever build");
         return Ok(());
     };
-    gamedata::validate_build(&build)?;
-    let dir = gamedata::home_dir()?.join("gamedata").join(&build);
-    if !dir.join("Profession.csv").try_exists()? {
-        println!("no Profession.csv for {build}");
-        return Ok(());
-    }
     let lua = Lua::new();
     let pack = professions(&lua)?;
-    let lines: BTreeSet<u32> = columns(&dir, "Profession", ["SkillLineID"])
+    let lines: BTreeSet<u32> = columns(&build, "Profession", ["SkillLineID"])
         .map(|[id]| id.parse()).collect::<Result<_, _>>()?;
     assert_eq!(lines, pack.get::<BTreeSet<u32>>("ProfessionLines")?);
     let mut crafts = HashSet::new();
-    for [line, spell] in columns(&dir, "SkillLineAbility", ["SkillLine", "Spell"]) {
+    for [line, spell] in columns(&build, "SkillLineAbility", ["SkillLine", "Spell"]) {
         if lines.contains(&line.parse::<u32>()?) {
             crafts.insert(spell);
         }
     }
-    let linked: HashSet<_> = columns(&dir, "ItemXItemEffect", ["ItemEffectID", "ItemID"])
+    let linked: HashSet<_> = columns(&build, "ItemXItemEffect", ["ItemEffectID", "ItemID"])
         .filter(|[_, item]| item.parse::<u32>().is_ok())
         .map(|[effect, _]| effect)
         .collect();
-    for [id, trigger, spell] in columns(&dir, "ItemEffect", ["ID", "TriggerType", "SpellID"]) {
+    for [id, trigger, spell] in columns(&build, "ItemEffect", ["ID", "TriggerType", "SpellID"]) {
         if trigger == "0" && linked.contains(&id) {
             crafts.insert(spell);
         }
     }
     let making: HashMap<u32, Vec<u32>> = pack.get("RecipesMaking")?;
     let mut checked = 0;
-    let effects = columns(&dir, "SpellEffect", ["SpellID", "Effect", "EffectItemType", "DifficultyID"]);
+    let effects = columns(&build, "SpellEffect", ["SpellID", "Effect", "EffectItemType", "DifficultyID"]);
     for [spell, effect, item, difficulty] in effects {
         if effect != "24" || difficulty != "0" || item.is_empty() || item == "0" || !crafts.contains(&spell) {
             continue;

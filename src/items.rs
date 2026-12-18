@@ -4081,12 +4081,28 @@ Display_lang
     }
 
     #[test]
-    fn real_dbcache_matches_shipped_names_and_forever_hotfix_items() {
-        if dbd::cache_path().is_none() {
-            return;
-        }
-        let census = load().unwrap();
-        // Forever hotfix items explicitly named in the brief.
+    fn real_dbcache_matches_shipped_names_and_forever_hotfix_items() -> io::Result<()> {
+        let Some(path) = dbd::cache_path() else { return Ok(()) };
+        let hotfix = dbd::parse_hotfix_file(&fs::read(path)?).map_err(io::Error::other)?;
+        let build = gamedata::game_build()?;
+        let census = if build.ends_with(&format!(".{}", hotfix.build)) {
+            load()?
+        } else {
+            // A patch updates CASC before login refreshes DBCache. Check rejection, then test
+            // the last session's DB2 rows and hotfixes against installed CASC without publishing.
+            let (rows, _, unread) = dbd::served_from_file(&hotfix, ITEMSPARSE_HASH, "ItemSparse", &build, None)?;
+            assert!(rows.is_empty() && unread.is_some());
+            let export = gamedata::exported_build().expect("last login's Forever build");
+            prepare_inputs(&export)?;
+            let (session, state) = make_persisted_in(
+                &gamedata::home_dir()?, gamedata::client_dir().as_deref(), &export, |_| {},
+            )?;
+            assert_eq!(state, GenerationState::Complete);
+            assert_eq!(session.source.casc_version.as_deref(), Some(build.as_str()));
+            assert!(session.tables.is_some());
+            Arc::new(Census::from_persisted(session))
+        };
+        assert_eq!(census.source.cache_build, Some(hotfix.build));
         let collar = census.get(279253).expect("279253 Outlaw's Collar");
         assert_eq!(collar.name.as_deref(), Some("Outlaw's Collar"));
         assert_eq!(collar.name_from.as_deref(), Some("server"));
@@ -4096,7 +4112,6 @@ Display_lang
         assert!(census.get(287040).is_some(), "287040 present");
         assert!(census.get(287043).is_some(), "287043 present");
 
-        // Real Round 18 & Round 2 & Devilsaur regression checks (from test_items.py).
         if census.tables.is_some() {
             let c18 = compare_ids(&census, &[252534], &[252536]);
             assert_eq!(c18.deltas.armor, Some(65));
@@ -4111,6 +4126,7 @@ Display_lang
             assert_eq!(set.id, 143);
             assert!(set.bonuses.iter().any(|b| b.spell_id == 460230));
         }
+        Ok(())
     }
 
     #[derive(Deserialize)]
