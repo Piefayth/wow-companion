@@ -243,6 +243,8 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
             done(&mut stream, board.store().and_then(|s| commands::grant(&s, &id("/api/grant/").unwrap_or_default(), text("answer"))))
         }
         "POST" if id("/api/stop/").is_some() => done(&mut stream, board.store().and_then(|s| commands::stop(&s, &id("/api/stop/").unwrap_or_default()))),
+        "POST" if id("/api/archive/").is_some() => done(&mut stream, board.store().and_then(|s| commands::archive(&s, &id("/api/archive/").unwrap_or_default()))),
+        "POST" if id("/api/delete/").is_some() => done(&mut stream, board.store().and_then(|s| commands::delete(&s, &id("/api/delete/").unwrap_or_default()))),
         "POST" if id("/api/priority/").is_some() => done(
             &mut stream,
             board.store().and_then(|s| commands::set_priority(&s, &id("/api/priority/").unwrap_or_default(), &text("priority").unwrap_or_default())),

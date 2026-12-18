@@ -407,7 +407,7 @@
 const COLUMNS = ['you', 'in_flight', 'queued', 'landed'];
 const STAGE_LABEL = {
   work: 'Work', check: 'Check', review: 'Review', ready: 'Ready to merge', landed: 'Landed',
-  decide: 'Needs you', base_broken: 'Base broken', parked: 'Parked',
+  decide: 'Needs you', base_broken: 'Base broken', parked: 'Parked', archived: 'Archived',
 };
 // The four jobs a card goes through; a stage, or the kind of its running job, names its step.
 const STEPS = ['Work', 'Check', 'Review', 'Merge'];
@@ -584,7 +584,7 @@ function historyOf(journal, feed, running) {
       r.end = e.ts;
       r.ended = e.event;
       r.o = e.outcome || {};
-    } else if (e.event === 'granted' || e.event === 'stopped') {
+    } else if (e.event === 'granted' || e.event === 'stopped' || e.event === 'archived') {
       items.push({ type: e.event, ts: e.ts, answer: e.answer || '' });
     }
   }
@@ -805,6 +805,7 @@ function historyHtml(journal, feed, running) {
       return `<li class="ev you"><div class="ev-head"><span class="ev-name">You granted</span>${when}</div>${it.answer ? `<div class="ev-body">${md(it.answer)}</div>` : ''}</li>`;
     }
     if (it.type === 'stopped') return `<li class="ev you"><div class="ev-head"><span class="ev-name">You stopped it</span>${when}</div></li>`;
+    if (it.type === 'archived') return `<li class="ev you"><div class="ev-head"><span class="ev-name">You archived it</span>${when}</div></li>`;
     if (it.lines.length === 1) return `<li class="ev note"><div class="ev-head"><span class="ev-text">${mdInline(it.lines[0].msg)}</span>${when}</div></li>`;
     const span = `<span class="ev-when">${fmtTs(it.ts)}–${fmtTs(it.lines[it.lines.length - 1].ts)}</span>`;
     return `<li class="ev note"><div class="ev-head"><span class="ev-text">${it.lines.length} notes on the card</span>${span}</div><div class="ev-body"><details class="fold"><summary><em><b>Show</b></em><span>${esc(it.lines[it.lines.length - 1].msg)}</span></summary><div class="fold-lines">${it.lines.slice().reverse().map(l => `<code>${esc(l.msg)}</code>`).join('')}</div></details></div></li>`;
@@ -849,6 +850,7 @@ const GRANT = {
   decide: ['Your answer (optional)', 'Grant'],
   base_broken: ['Once base is fixed: tell the worker something, or leave empty to just check again', 'Re-check'],
   parked: ['Tell the worker something (optional)', 'Reopen'],
+  archived: ['Tell the worker something (optional)', 'Restore'],
 };
 function grantHtml(c) {
   const [hint, label] = GRANT[c.state.stage];
@@ -878,7 +880,7 @@ function render(st) {
   STATE = st;
   const graph = buildGraph(st.cards);
   const cols = { you: [], in_flight: [], queued: [], landed: [] };
-  for (const c of st.cards) cols[c.column].push(c);
+  for (const c of st.cards) if (cols[c.column]) cols[c.column].push(c);
   // Answers first, then parked; launch order for the queue; newest first for what landed.
   cols.you.sort((a, b) => needsYou(b) - needsYou(a) || b.since - a.since);
   cols.in_flight.sort((a, b) => STEP_AT[b.state.stage] - STEP_AT[a.state.stage]);
@@ -943,6 +945,7 @@ function patchColumn(host, items) {
 function stateOf(c) {
   const s = c.state, kind = s.running && s.running.kind;
   if (c.column === 'you') return needsYou(c) ? [STAGE_LABEL[s.stage], 's-ask'] : ['Parked', 's-quiet'];
+  if (c.column === 'archived') return ['Archived', 's-quiet'];
   if (c.column === 'landed') return [`<code>${esc(String(s.commit).slice(0, 9))}</code>`, 's-quiet'];
   if (c.column === 'queued') return c.waiting ? ['', ''] : ['Launching', 's-ok'];
   if (kind) return [DOING[kind], kind === 'merge' ? 's-merge' : 's-run'];
@@ -992,11 +995,18 @@ function showSheet(title, html) {
   modal.scrollTop = 0;
 }
 
+function archiveExpiry(c, days) {
+  if (!days) return 'Kept until deleted';
+  const left = (c.since || now()) + days * 86400 - now();
+  return left <= 0 ? 'Expires on next tick' : `Deletes in ${fmtDur(left)}`;
+}
+
 // The whole orchestrator on one sheet: whether it launches work, its slots, and the machine's CPU.
 function openSummary() {
   const st = STATE;
   const flying = st.cards.filter(c => c.column === 'in_flight');
   const running = st.cards.filter(c => c.state.running);
+  const archived = st.cards.filter(c => c.column === 'archived').sort((a, b) => b.since - a.since);
   const tk = st.tickets;
   let html = `<div class="status"><div class="status-head">${st.paused ? 'Paused' : 'Running'}${st.paused
       ? `<button class="ok" onclick="postAction('/api/resume', null, this)">Resume</button>`
@@ -1015,6 +1025,12 @@ function openSummary() {
     return `<div class="row" onclick="openCard('${esc(c.task.id)}')"><div class="title">${esc(c.task.title)}</div>
       <div class="meta">${priHtml(c.task.priority)}<span class="id">${esc(c.task.id)}</span><span class="state ${kind === 'merge' ? 's-merge' : 's-run'}">${DOING[kind]}${AGENT_JOBS.includes(kind) ? ` · ${roleName(c, kind)}` : ''}</span></div></div>`;
   }).join('')}</div>` : '<div class="empty">Nothing</div>'}</section>`;
+  if (archived.length) {
+    html += `<section class="sec"><h3>Archived <small>${archived.length}</small></h3><div class="jobs">${archived.map(c =>
+      `<div class="row" onclick="openCard('${esc(c.task.id)}')"><div class="title">${esc(c.task.title)}</div>
+        <div class="meta">${priHtml(c.task.priority)}<span class="id">${esc(c.task.id)}</span><span class="state s-quiet">${esc(archiveExpiry(c, st.archive_days))}</span></div></div>`
+    ).join('')}</div></section>`;
+  }
   html += `<section class="sec"><h3>New cards</h3>${rolesForm(st.new_cards, '/api/defaults', 'Who works and reviews each card you add from now on.')}</section>`;
   showSheet('Summary', html);
 }
@@ -1025,6 +1041,9 @@ function nowHtml(c) {
   if (c.column === 'you') {
     const ask = needsYou(c);
     return `<div class="status${ask ? ' ask' : ''}"><div class="status-head">${ask ? STAGE_LABEL[s.stage] : 'Parked'}<span>${plural(s.remaining, 'try', 'tries')} left</span></div>${youHtml(c)}${grantHtml(c)}</div>`;
+  }
+  if (c.column === 'archived') {
+    return `<div class="status"><div class="status-head">Archived<span>${esc(archiveExpiry(c, STATE.archive_days))}</span></div>${grantHtml(c)}</div>`;
   }
   if (c.column === 'landed') {
     return `<div class="status"><div class="status-head">Landed<span>at <code>${esc(s.commit)}</code> · ${fmtTs(c.since)}</span></div></div>`;
@@ -1103,8 +1122,15 @@ async function openCard(id) {
 
   if (s.running) {
     html += `<div class="stop-zone"><p>Kills its ${esc(s.running.kind)} job and everything it started, and parks the card.</p><button class="danger" onclick="stopCard('${eid}', this)">Stop…</button></div>`;
-  } else if (s.stage !== 'parked' && s.stage !== 'landed') {
-    html += `<div class="stop-zone"><p>Parks the card until you reopen it.</p><button class="danger" onclick="postAction('/api/stop/${eid}', null, this)">Park</button></div>`;
+  } else if (s.stage === 'archived') {
+    const br = esc(t.branch || `orch/${t.id}`);
+    html += `<div class="stop-zone"><p>Permanently deletes the card, its logs, and branch <code>${br}</code>.</p><button class="danger" onclick="deleteCard('${eid}', '${br}', this)">Delete now…</button></div>`;
+  } else if (s.stage !== 'landed') {
+    const br = esc(t.branch || `orch/${t.id}`);
+    const days = STATE.archive_days;
+    const archNote = days ? `Archive hides it off the board (auto-deletes in ${days}d); Delete removes it and branch <code>${br}</code> now.` : `Archive hides it off the board; Delete removes it and branch <code>${br}</code> now.`;
+    const parkBtn = s.stage !== 'parked' ? `<button onclick="postAction('/api/stop/${eid}', null, this)">Park</button>` : '';
+    html += `<div class="stop-zone"><p>${archNote}</p>${parkBtn}<button onclick="postAction('/api/archive/${eid}', null, this)">Archive</button><button class="danger" onclick="deleteCard('${eid}', '${br}', this)">Delete…</button></div>`;
   }
   showSheet(t.title, html);
 }
@@ -1163,6 +1189,10 @@ async function postAction(url, body, btn) {
 async function stopCard(id, btn) {
   if (!confirm(`Stop ${id}?\n\nIts job and everything it started are killed, and the card is parked.`)) return;
   await postAction('/api/stop/' + encodeURIComponent(id), null, btn);
+}
+async function deleteCard(id, branch, btn) {
+  if (!confirm(`Permanently delete ${id}?\n\nRemoves the card, its journal/spec/feed, and deletes git branch ${branch}.`)) return;
+  await postAction('/api/delete/' + encodeURIComponent(id), null, btn);
 }
 async function grantCard(id, btn) {
   const answer = btn.closest('.grant').querySelector('textarea').value.trim();

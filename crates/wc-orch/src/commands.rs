@@ -10,13 +10,47 @@ use crate::{
 use anyhow::{Result, bail};
 use serde::Serialize;
 
-/// Reopen a card that waits on the player (decide or parked) with a fresh budget.
+/// Reopen a card that waits on the player (decide, base broken, parked, or archived) with a fresh budget.
 pub fn grant(store: &Store, id: &str, answer: Option<String>) -> Result<()> {
     let (_, state) = card_of(store, id)?;
-    if column(&state) != Column::You {
+    if !matches!(column(&state), Column::You | Column::Archived) {
         bail!("{id} is not waiting on you");
     }
     store.record(id, Event::Granted { answer })
+}
+
+/// Move a non-running card into the archive drawer; the runner deletes it and its branch once
+/// `policy.archive_days` pass unless restored first.
+pub fn archive(store: &Store, id: &str) -> Result<()> {
+    store.locked(|| {
+        let queue = store.queue()?;
+        let Some(task) = queue.tasks.iter().find(|t| t.id == id) else {
+            bail!("no card {id}");
+        };
+        let state = store.state(task, &queue.policy)?;
+        if state.is_landed() {
+            bail!("{id} has already landed");
+        }
+        if state.running.is_some() {
+            bail!("{id} is running; stop it first");
+        }
+        let deps = crate::runner::open_dependents(store, &queue, id)?;
+        if !deps.is_empty() {
+            bail!("cannot archive {id}: waited on by {}", deps.join(", "));
+        }
+        store.record_holding_lock(id, Event::Archived)
+    })
+}
+
+/// Permanently remove a non-running card (queue entry, journal, feed, spec) and delete its git
+/// branch unless it is `base_branch`, shared with another remaining card, or checked out.
+pub fn delete(store: &Store, id: &str) -> Result<()> {
+    crate::runner::delete(store, id)
+}
+
+/// Permanently delete archived cards whose archive timestamp is older than `policy.archive_days`.
+pub fn sweep_archived(store: &Store, now_ts: u64) -> Result<Vec<String>> {
+    crate::runner::sweep_archived(store, now_ts)
 }
 
 /// Park a card. Its running job's whole process tree dies first, and a worker's uncommitted
@@ -127,6 +161,8 @@ pub struct Status {
     pub paused: bool,
     /// Worktree slots cards may work in at once (`set_slots`).
     pub slots: usize,
+    /// Days archived cards stay before automatic deletion (0 disables).
+    pub archive_days: u32,
     /// The agents a card's roles may name, each with the models it offers (`agent_catalog`).
     pub agents: Vec<Agent>,
     /// The agent working a card that names none.
@@ -187,6 +223,7 @@ pub enum Column {
     Queued,
     InFlight,
     Landed,
+    Archived,
 }
 
 /// Seconds a card's ended jobs took, per kind, from its journal; a running job is not in it yet.
@@ -217,7 +254,7 @@ impl Spent {
                         } += e.ts.saturating_sub(start);
                     }
                 }
-                Event::Granted { .. } | Event::Stopped => {}
+                Event::Granted { .. } | Event::Stopped | Event::Archived => {}
             }
         }
         spent
@@ -228,6 +265,7 @@ pub fn column(state: &TaskState) -> Column {
     match state.stage {
         Stage::Decide { .. } | Stage::BaseBroken { .. } | Stage::Parked => Column::You,
         Stage::Landed { .. } => Column::Landed,
+        Stage::Archived => Column::Archived,
         Stage::Work if state.slot.is_none() && state.running.is_none() => Column::Queued,
         Stage::Work | Stage::Check | Stage::Review | Stage::Ready => Column::InFlight,
     }
@@ -259,7 +297,7 @@ pub fn status(store: &Store, hold: Option<String>, feed: usize) -> Result<Status
     let tickets = wc_tickets::status(&wc_tickets::pipe_name())
         .ok()
         .map(|t| Tickets { held: t.held, budget: t.budget, waiting: t.waiting, admit: t.admit });
-    Ok(Status { agents: agents(), default_worker: DEFAULT_WORKER, priorities: PRIORITIES, new_cards: view.queue.policy.new_cards, slots: view.queue.policy.max_wip, base_branch: view.queue.policy.base_branch, paused, hold, tickets, cards })
+    Ok(Status { agents: agents(), default_worker: DEFAULT_WORKER, priorities: PRIORITIES, new_cards: view.queue.policy.new_cards, slots: view.queue.policy.max_wip, archive_days: view.queue.policy.archive_days, base_branch: view.queue.policy.base_branch, paused, hold, tickets, cards })
 }
 
 /// Read-only view of the card's branch against base right now (empty before the first commit or
@@ -363,6 +401,70 @@ mod tests {
         assert_eq!(b.commits.len(), 1);
         assert_eq!(b.commits[0].1, "First change");
         assert!(b.diffstat.contains("a.txt"), "{}", b.diffstat);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn archive_restore_sweep_and_manual_delete_clean_up_files_and_branches() {
+        let root = std::env::temp_dir().join(format!("wc-orch-archive-delete-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let g = |args: &[&str]| git::git(&repo, args).unwrap();
+        g(&["init", "-q", "-b", "main"]);
+        g(&["config", "user.email", "t@t"]);
+        g(&["config", "user.name", "t"]);
+        std::fs::write(repo.join("a.txt"), "base\n").unwrap();
+        g(&["add", "-A"]);
+        g(&["commit", "-q", "-m", "base"]);
+        for br in ["orch/old", "orch/blast", "orch/dep"] {
+            g(&["branch", br]);
+        }
+
+        let store = Store::open(root.join("orch")).unwrap();
+        store
+            .edit_queue(|q| {
+                q.policy.repo = repo.to_string_lossy().into_owned();
+                q.policy.base_branch = "main".into();
+                q.policy.archive_days = 14;
+                q.tasks.push(Task { id: "old".into(), title: "Old".into(), priority: "P1".into(), ..Default::default() });
+                q.tasks.push(Task { id: "blast".into(), title: "Blast".into(), priority: "P1".into(), ..Default::default() });
+                q.tasks.push(Task { id: "dep".into(), title: "Dep".into(), priority: "P1".into(), ..Default::default() });
+                q.tasks.push(Task {
+                    id: "child".into(),
+                    title: "Child".into(),
+                    priority: "P1".into(),
+                    depends_on: vec!["dep".into()],
+                    ..Default::default()
+                });
+                Ok(())
+            })
+            .unwrap();
+        std::fs::write(store.root.join("specs").join("blast.md"), "spec").unwrap();
+        store.feed("blast", None, "info", "note");
+
+        // Dependent card blocks archive & delete of `dep`.
+        assert!(archive(&store, "dep").is_err());
+        assert!(delete(&store, "dep").is_err());
+
+        // Archive `old`, restore it, then archive it again and sweep past 14 days.
+        archive(&store, "old").unwrap();
+        assert_eq!(column(&card_of(&store, "old").unwrap().1), Column::Archived);
+        grant(&store, "old", None).unwrap();
+        assert_eq!(column(&card_of(&store, "old").unwrap().1), Column::Queued);
+        archive(&store, "old").unwrap();
+        let archived_at = store.journal("old").unwrap().last().unwrap().ts;
+        assert!(sweep_archived(&store, archived_at + 13 * 86_400).unwrap().is_empty());
+        assert_eq!(sweep_archived(&store, archived_at + 14 * 86_400).unwrap(), vec!["old".to_string()]);
+        assert!(!git::git_ok(&repo, &["rev-parse", "--verify", "--quiet", "refs/heads/orch/old"]));
+
+        // Manual delete removes queue entry, spec/feed/journal, and branch.
+        delete(&store, "blast").unwrap();
+        assert!(card_of(&store, "blast").is_err());
+        assert!(!store.root.join("specs").join("blast.md").exists());
+        assert!(!store.root.join("feeds").join("blast.jsonl").exists());
+        assert!(!git::git_ok(&repo, &["rev-parse", "--verify", "--quiet", "refs/heads/orch/blast"]));
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }
