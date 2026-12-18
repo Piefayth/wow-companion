@@ -1894,7 +1894,7 @@ function T.Crown(...)
 	job.Step(function() return true end)
 	return job.ways, job.best, job.under, job.unlooked, job.known
 end
--- The look counts kept across sessions (set by the Compendium): read(map, m) -> { final, cells }, the
+-- The look counts kept across sessions (set by the Compendium): read(map, m, pace) -> { final, cells }, the
 -- counts of the map's points 1..final; keep(map, m, final, cells). Only a journal's points are kept: the
 -- prefix through the point before its last, which no later record withdraws (a burst withdraws only
 -- the newest point of its own session).
@@ -1910,7 +1910,7 @@ local function looksAt(f,map,m,N,rev,pace,counted)
 	local L = maps[map]
 	if L and L.rev==rev then return L.cells end
 	if L == nil and keptLooks then
-		local k = keptLooks(map, m)
+		local k = keptLooks(map, m, pace)
 		if k and k.final <= N - 1 then L = { n = k.final, final = k.final, prefix = k.cells } end
 	end
 	local function extend(shared,first,last)

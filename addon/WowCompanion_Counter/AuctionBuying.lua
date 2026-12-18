@@ -346,7 +346,22 @@ local function sortSome(stop)
 	end
 	sortOrders()
 end
--- the catalogue built behind, then the orders sorted: done when neither is left
+local function enterItems(p,c,stop)
+	local function pace()
+		if debugprofilestop() >= stop then stop = coroutine.yield() end
+	end
+	while p.i <= #p.ids do
+		pace()
+		local id = p.ids[p.i]
+		local row = p.rows and p.rows[id]
+		local up, low
+		if row then up, low = row.up, row.low else up, low = B.Stock(c.scan.items[id],pace) end
+		if up > 0 then enter(c, id, up, low, p.h, row) end
+		p.i = p.i + 1
+	end
+	pace()
+	return true
+end
 function K.build(stop)
 	if next(K.arrived) and not takeArrived(stop) then return false end
 	local p = K.pending
@@ -369,16 +384,8 @@ function K.build(stop)
 		for _, row in ipairs(rows) do p.rows[row.id] = row end
 		p.block = p.block + 1
 	end
-	while p.i <= #p.ids and debugprofilestop() < stop do
-		local id = p.ids[p.i]
-		-- every unit up; the cheapest of those with a buyout (none: bid only, low nil)
-		local row = p.rows and p.rows[id]
-		local up, low
-		if row then up, low = row.up, row.low else up, low = B.Stock(c.scan.items[id]) end
-		if up > 0 then enter(c, id, up, low, p.h, row) end
-		p.i = p.i + 1
-	end
-	if p.i > #p.ids and debugprofilestop() < stop then
+	p.enter = p.enter or coroutine.wrap(function(deadline) return enterItems(p,c,deadline) end)
+	if p.enter(stop) then
 		K.pending = nil
 		sortOrders()
 	end
