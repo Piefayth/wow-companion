@@ -191,9 +191,8 @@ fn land_batch(
         }
     }
 
-    // Check if compiled crates/wc-dev sources changed in this batch (board.html is read live).
-    let touched = pool::git(&merge_dir, &["diff", "--name-only", &format!("{start_base}..HEAD")])
-        .unwrap_or_default();
+    // This diff decides whether the checkout needs an exclusive runner update.
+    let touched = pool::git(&merge_dir, &["diff", "--name-only", &format!("{start_base}..HEAD")])?;
     let wc_dev_changed = touched
         .lines()
         .any(|l| l.starts_with("crates/wc-dev/") && !l.ends_with(".html"));
@@ -259,28 +258,12 @@ fn land_batch(
         );
         Ok(())
     } else {
-        // Shares worker.rs's priority-aware verify permits so P1 batches never jump ahead of P0s.
         let batch_rank = batch.iter().map(Task::priority_rank).min().unwrap_or(2);
         let mut last_wait = String::new();
         let _verify_permit = loop {
-            let msg = match store.verify_slot_budget(batch_rank) {
-                Ok(Ok((limit, max_verify))) => {
-                    if let Some(p) = store.try_acquire_verify_permit(limit) {
-                        break p;
-                    }
-                    if limit < max_verify {
-                        format!("Waiting for P1 verify slot ({limit}/{limit} busy; P0 express lane reserved)")
-                    } else {
-                        format!("Waiting for verify slot ({limit}/{limit} busy)")
-                    }
-                }
-                Ok(Err(yield_msg)) => yield_msg,
-                Err(_) => {
-                    if let Some(p) = store.try_acquire_verify_permit(2) {
-                        break p;
-                    }
-                    "Waiting for verify slot (2/2 busy)".into()
-                }
+            let msg = match store.try_acquire_verify_permit(batch_rank, 2)? {
+                Ok(permit) => break permit,
+                Err(reason) => reason,
             };
             if msg != last_wait {
                 set_merge_progress(store, batch, "waiting", None, None, &msg);
@@ -302,6 +285,7 @@ fn land_batch(
         let sha = pool::git(&merge_dir, &["rev-parse", "HEAD"])?;
         let short = pool::git(&merge_dir, &["rev-parse", "--short", "HEAD"])?;
 
+        let runner_update = wc_dev_changed.then(|| store.begin_runner_update()).transpose()?;
         set_merge_progress(store, batch, "fast_forward", None, None, &format!("Fast-forwarding {base_branch} to {short}"));
         for t in batch {
             let _ = store.append_feed(&t.id, "merge_step", format!("Fast-forwarding {base_branch} to {short}"));
@@ -327,7 +311,7 @@ fn land_batch(
             }
         }
 
-        if wc_dev_changed {
+        if let Some(_update) = runner_update {
             set_merge_progress(store, batch, "rebuild", None, None, "Rebuilding checkout wc-dev.exe");
             rebuild_wc_dev(repo_root)?;
         }

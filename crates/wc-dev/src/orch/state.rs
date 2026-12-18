@@ -793,12 +793,8 @@ impl Store {
         }
     }
 
-    /// Priority-aware verify permit budget shared by `worker.rs` and `merge_queue.rs`:
-    /// - Yields (`Err(reason)`) if any strictly higher-priority live slot or waiting merge batch
-    ///   is waiting for a verify permit (so P1/P2 can never jump ahead of a waiting P0).
-    /// - While `p0_lock_active` and `max_verify > 1`, caps P1/P2 to `max_verify - 1` permits so
-    ///   one verify permit always stays reserved as a zero-wait P0 express lane.
-    pub fn verify_slot_budget(&self, my_rank: u8) -> Result<std::result::Result<(usize, usize), String>> {
+    /// Yield to higher-priority waiters and reserve a lane for active P0 work.
+    fn verify_slot_budget(&self, my_rank: u8) -> Result<std::result::Result<(usize, usize), String>> {
         let q = self.load_queue()?;
         let rt = self.load_runtime()?;
         let max_verify = q.policy.max_verify.max(1);
@@ -832,20 +828,55 @@ impl Store {
         Ok(Ok((effective_limit, max_verify)))
     }
 
-    /// Non-blocking file-locked semaphore for heavy `VERIFY` runs (`0..limit`).
-    /// OS releases the exclusive lock automatically when `VerifyPermit` is dropped or the process dies.
-    pub fn try_acquire_verify_permit(&self, limit: usize) -> Option<VerifyPermit> {
-        let cap = limit.max(1);
-        for idx in 0..cap {
-            let path = self.root.join(format!(".verify-{idx}.lock"));
-            let Ok(file) = OpenOptions::new().create(true).read(true).write(true).open(&path) else {
-                continue;
-            };
-            if file.try_lock().is_ok() {
-                return Some(VerifyPermit { _file: file });
+    const RUNNER_LOCK: &str = ".wc-dev.lock";
+
+    fn open_lock(&self, name: &str) -> Result<fs::File> {
+        let path = self.root.join(name);
+        OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .with_context(|| format!("opening {}", path.display()))
+    }
+
+    /// The checkout's sources and the executable built from them must change together.
+    pub fn begin_runner_update(&self) -> Result<fs::File> {
+        let runner = self.open_lock(Self::RUNNER_LOCK)?;
+        runner.lock().context("waiting for active wc-dev checks")?;
+        Ok(runner)
+    }
+
+    /// Hold the same runner across lint and verify, while allowing concurrent checks.
+    pub fn try_acquire_verify_permit(
+        &self,
+        rank: u8,
+        fallback: usize,
+    ) -> Result<std::result::Result<VerifyPermit, String>> {
+        let (limit, max) = match self.verify_slot_budget(rank) {
+            Ok(Ok(budget)) => budget,
+            Ok(Err(reason)) => return Ok(Err(reason)),
+            Err(_) => (fallback.max(1), fallback.max(1)),
+        };
+        let runner = self.open_lock(Self::RUNNER_LOCK)?;
+        match runner.try_lock_shared() {
+            Ok(()) => {}
+            Err(fs::TryLockError::WouldBlock) => return Ok(Err("Waiting for wc-dev rebuild".into())),
+            Err(fs::TryLockError::Error(e)) => return Err(e.into()),
+        }
+        for idx in 0..limit {
+            let slot = self.open_lock(&format!(".verify-{idx}.lock"))?;
+            match slot.try_lock() {
+                Ok(()) => return Ok(Ok(VerifyPermit { _slot: slot, _runner: runner })),
+                Err(fs::TryLockError::WouldBlock) => continue,
+                Err(fs::TryLockError::Error(e)) => return Err(e.into()),
             }
         }
-        None
+        Ok(Err(if limit < max {
+            format!("Waiting for P1 verify slot ({limit}/{limit} busy; P0 express lane reserved)")
+        } else {
+            format!("Waiting for verify slot ({limit}/{limit} busy)")
+        }))
     }
 
     pub fn fingerprint(&self) -> u64 {
@@ -948,7 +979,8 @@ pub fn runnable_tasks<'a>(queue: &'a QueueFile, runtime: &RuntimeState) -> Vec<&
 }
 
 pub struct VerifyPermit {
-    _file: fs::File,
+    _slot: fs::File,
+    _runner: fs::File,
 }
 
 fn resource_hold_from(free_disk: Option<f64>, free_ram: Option<f64>) -> Option<String> {
@@ -1465,14 +1497,23 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let store = Store::open(Some(dir.clone()), Some(dir.join("pool"))).unwrap();
 
-        let p0 = store.try_acquire_verify_permit(2).expect("permit 0");
-        let p1 = store.try_acquire_verify_permit(2).expect("permit 1");
-        assert!(store.try_acquire_verify_permit(2).is_none(), "limit 2 reached");
+        let acquire = || store.try_acquire_verify_permit(1, 2).unwrap();
+        let p0 = acquire().expect("permit 0");
+        let p1 = acquire().expect("permit 1");
+        assert!(acquire().is_err(), "limit 2 reached");
         drop(p0);
-        let p2 = store.try_acquire_verify_permit(2).expect("re-acquired after drop");
-        assert!(store.try_acquire_verify_permit(2).is_none(), "limit 2 reached again");
+        let p2 = acquire().expect("re-acquired after drop");
+        assert!(acquire().is_err(), "limit 2 reached again");
         drop(p1);
+        assert!(matches!(
+            store.open_lock(Store::RUNNER_LOCK).unwrap().try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
         drop(p2);
+        let update = store.begin_runner_update().unwrap();
+        assert_eq!(acquire().err().as_deref(), Some("Waiting for wc-dev rebuild"));
+        drop(update);
+        assert!(acquire().is_ok(), "runner is ready");
         if cfg!(windows) {
             assert!(free_ram_gb().unwrap_or(0.0) > 0.1);
         }

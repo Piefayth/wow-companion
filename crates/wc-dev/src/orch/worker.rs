@@ -1233,9 +1233,6 @@ fn civil_from_days(days: u64) -> (i64, u64, u64) {
     (y, m, d)
 }
 
-/// Acquire a priority-aware file-locked verify permit shared with `merge-queue`.
-/// P1/P2 slots yield whenever a higher-priority P0 is waiting and leave 1 express permit open
-/// for P0s whenever `p0_lock_active` and `max_verify > 1`.
 fn acquire_verify_permit(
     store: &Store,
     slot_name: &str,
@@ -1252,32 +1249,14 @@ fn acquire_verify_permit(
     };
     set_waiting(true);
     let mut last_msg = String::new();
-    loop {
+    let result = loop {
         if store.is_cancelled(task_id) {
-            set_waiting(false);
-            return Ok(None);
+            break Ok(None);
         }
-        let msg = match store.verify_slot_budget(my_rank) {
-            Ok(Ok((limit, max_verify))) => {
-                if let Some(permit) = store.try_acquire_verify_permit(limit) {
-                    set_waiting(false);
-                    return Ok(Some(permit));
-                }
-                if limit < max_verify {
-                    format!("Waiting for P1 verify slot ({limit}/{limit} busy; P0 express lane reserved)")
-                } else {
-                    format!("Waiting for verify slot ({limit}/{limit} busy)")
-                }
-            }
-            Ok(Err(yield_msg)) => yield_msg,
-            Err(_) => {
-                let limit = fallback_max_verify.max(1);
-                if let Some(permit) = store.try_acquire_verify_permit(limit) {
-                    set_waiting(false);
-                    return Ok(Some(permit));
-                }
-                format!("Waiting for verify slot ({limit}/{limit} busy)")
-            }
+        let msg = match store.try_acquire_verify_permit(my_rank, fallback_max_verify) {
+            Ok(Ok(permit)) => break Ok(Some(permit)),
+            Ok(Err(reason)) => reason,
+            Err(e) => break Err(e),
         };
         if msg != last_msg {
             let first_wait = last_msg.is_empty();
@@ -1290,7 +1269,9 @@ fn acquire_verify_permit(
         }
         let _ = slot_activity(store, slot_name, &msg);
         std::thread::sleep(Duration::from_secs(1));
-    }
+    };
+    set_waiting(false);
+    result
 }
 
 pub fn verify_slot(
