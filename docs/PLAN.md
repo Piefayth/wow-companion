@@ -81,7 +81,16 @@ on one file is how replies got lost.
   repair vendors) in play or via updated EGLink packs, then deemphasize/demote Baseline data
   more strongly in user-facing UI.
 
-- **Creatures in dungeons** (the player, 2026-12-11: "important"): today the Compendium shows no creature maps in instances (it discards Harvest's instance positions; Blackrock Spire has no UiMap in the client). What exists: the combat log gives exact creature world positions inside instances (synced and proven, S:\wc-think\combatlog-sync\report.md) but no height; DungeonNav (All Rights Reserved: called as an integration, never copied) exposes `DungeonNavLocator.Get()` (estimated x, y, height and camera yaw) and `DungeonNavData[instanceID]` (floor height cuts, areas, floor art); Harvest fits height from flight-master ranges where it has anchors and UnitPosition gives x and y. First step: the player goes into a multi-floor dungeon and we read live what the game, DungeonNav and the log give there (the read is ready: S:\wc-think\dungeon-probe\probe.lua). Then: which floor a log position is on, and what to draw on.
+- **Creatures in dungeons** (marked important by the player on 2026-12-11).
+  The Compendium discards Harvest's instance positions and shows no creature maps
+  in instances. Blackrock Spire has no UiMap in the client. The combat log gives
+  creature x and y but no height. Harvest can fit player height from flight-master
+  ranges where it has anchors and `UnitPosition` gives x and y.
+  [DungeonNav](../integrations/DungeonNav.md) exposes the player's estimated
+  position and camera yaw through `DungeonNavLocator.Get()` and floor boundaries,
+  areas and art through `DungeonNavData[instanceID]`. Use it only as an integration.
+  Next, compare live game, DungeonNav and combat log readings in a multi-floor
+  dungeon to determine how to assign creatures to floors and which map to draw on.
 
 - **Shared spawns** (the player, 2026-12-11): which creatures share spawn points. In Classic a
   spawn point is often one of n creature types; players rarely know it. Find them from Harvest's
