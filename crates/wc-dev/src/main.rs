@@ -7,6 +7,7 @@ macro_rules! re {
     }};
 }
 mod addons;
+mod api;
 mod bindings;
 mod clock;
 mod contain;
@@ -189,6 +190,10 @@ enum Command {
     AddonScan(scan::Scan),
     /// Build the measured Lupa VM's library (examples/work_clock.rs) and print its path.
     WorkClock,
+    /// Read secure API names from the running companion.
+    ApiNames,
+    /// Generate signatures, classifications and UI usage from the client documentation.
+    ApiSurface { #[arg(long)] refresh: bool },
     /// Deterministic orchestration control plane (status, worktree pool, worker runner, merge-queue, Kanban live-feed board, bundle install).
     Orch(orch::Orch),
 }
@@ -352,6 +357,8 @@ fn run() -> Result<bool> {
         Command::Verify(options) => return verify::run(options),
         Command::Plant(plant) => return plant::run(plant),
         Command::AddonScan(s) => return scan::run(s),
+        Command::ApiNames => return api::names().map(|_| true),
+        Command::ApiSurface { refresh } => return api::publish(refresh).map(|_| true),
         Command::WorkClock => {
             println!("{}", clock::build()?.display());
             return Ok(true);

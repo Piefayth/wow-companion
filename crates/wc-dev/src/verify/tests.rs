@@ -79,11 +79,11 @@ fn addon_runtime_inputs() {
 #[test]
 fn inventory_and_ownership() -> Result<()> {
     let files = files();
-    assert_eq!(files.len(), 86);
+    assert_eq!(files.len(), 85);
     let registry = suites::registry(&files)?;
     assert_eq!(
         registry["common"],
-        set("test_api_surface.py test_game_data.py test_guard.py test_inputs.py test_luagame.py test_requirements.py")
+        set("test_game_data.py test_guard.py test_inputs.py test_luagame.py test_requirements.py")
     );
     assert_eq!(registry["compendium"], set(
         "test_drop_geography.py test_eglink_pack.py test_harvest.py test_map_overlays.py

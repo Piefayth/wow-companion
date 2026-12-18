@@ -7,7 +7,7 @@ use anyhow::{Result, ensure};
 use std::path::Path;
 
 const AREAS: &[(&str, &str, &str)] = &[
-    ("common", "api_surface game_data guard inputs luagame requirements", ""),
+    ("common", "game_data guard inputs luagame requirements", ""),
     (
         "compendium",
         "drop_geography eglink_pack harvest map_overlays pack_publish places_fusion places_pack spells_pack",
