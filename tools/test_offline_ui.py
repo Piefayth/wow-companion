@@ -16,7 +16,7 @@ if _TOOLS not in sys.path:
     sys.path.insert(0, _TOOLS)
 
 from functools import cache
-from wowsim.native import Session, work_inputs
+from wowsim.native import Session, fixtures, work_inputs
 from wowsim.pack_assets import AssetStore
 import ui_workbench as wb  # noqa: E402
 
@@ -716,7 +716,7 @@ def test_live_workbench_e2e_journeys() -> None:
             s = Session(addon)
             try:
                 s.call("probe", per_ms=work_budget.INSTR_PER_MS)
-                s.call("boot", rich=True)
+                s.call("boot", fixtures=fixtures())
                 s.call("goto", screen="compendium:home")
                 b0 = int(s.script("return debug.instructions()"))
                 chart = "WowCompanion/Chart.lua"
