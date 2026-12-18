@@ -7,7 +7,9 @@ Harvest.Anchors = { [1] = {
     64, 1500, -4600, 45,
     44, 1800, -4200, 5,
 } }
+local reads = 0
 C_Navigation.GetDistance = function()
+    reads = reads + 1
     local list = Harvest.Anchors[1]
     for i = 1, #list, 4 do
         if list[i] == PIN then
@@ -15,14 +17,16 @@ C_Navigation.GetDistance = function()
         end
     end
 end
-local navZ, navZe, navSample
-assert(Harvest.Height(function(z, ze, s) navZ, navZe, navSample = z, ze, s end))
+local navZ, navSample
+assert(Harvest.Height(function(z, _, s) navZ, navSample = z, s end))
+assert(reads == 0, "the new pin has no range until the next frame")
 for _ = 1, 6 do
     NOW = NOW + 0.016
     curX = curX + 0.22
     local frame = Harvest.Frame("Height")
     if frame:IsShown() then frame:GetScript("OnUpdate")() end
 end
+assert(reads == 4, "read each tracked pin once")
 assert(navZ and math.abs(navZ - trueZ) < 0.05,
     "moving nav height failed: " .. tostring(navZ) .. " reason=" .. tostring(navSample and navSample.reason))
 assert(navSample and navSample.reason == nil and navSample.x > 1666.6, "moving nav sample must carry final moving x")

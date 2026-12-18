@@ -1,27 +1,67 @@
 # DungeonNav
 
-Dungeon Maps Navigation: maps of every dungeon and raid, level by level, with
-bosses, rares, loot and the player's position and room (CurseForge 1833468,
-All Rights Reserved: never copied into our code). Read from its source, 1.12.0 (2026-12-02).
+Dungeon Maps Navigation shows dungeon and raid floors, bosses, rares, loot
+and the player's position and room. Checked the installed 2.5.6 source
+on 2026-12-18 (CurseForge 1833468, All Rights Reserved, never copied).
 
-- **Open**: `/dnav` (or `/dungeonnav`) toggles its window, in a dungeon on that
-  dungeon; its minimap button too. A button for it: macrotext `/dnav`. It has
-  no keybinding; its functions are local.
-- **M in a dungeon**: in a dungeon it takes the world map's keys with priority override
-  bindings on a button of its own (`DungeonKeys`), so M opens its window; Blizzard's map is
-  never opened or closed from its code (1.8.2 closed it with `HideUIPanel`, a taint; gone).
-  Its own key is `DUNGEONNAV_TOGGLE` in Key Bindings.
-- **Where it puts you** (`Locator.lua`): `UnitPosition` gives no height on Forever, so it
-  triangulates. It super-tracks a flight master's map pin (every one's 3D position is in
-  `Anchors.lua`), reads `C_Navigation.GetDistance()` (a 3D distance), cycles through four to
-  six, and solves x, y and height by least squares. The game often answers a pin switch
-  within the call, so up to six readings are taken in one frame (1.9.2: first position in a
-  fraction of a second, refound after a teleport within one); standing still it switches
-  only every 0.5 s, since each switch redraws the quest tracker. It puts the player's own
-  tracked quest, waypoint, content, vignette or pin back.
-- **Its enlarged-minimap option** moves Blizzard's `Minimap` into its window
-  (parent, size, mask): writing into Blizzard's frames. Leave it off.
-- Controller: `addon/WowCompanion/Providers/DungeonNav.lua` puts its window and
-  link box in the game's focus cycle; Circle backs out (its list, then the
-  window); L3 and R3 zoom.
-- Saved: `DungeonNavDB` (last map, options).
+- `/dnav`, `/dungeonnav` and the minimap button toggle the window.
+  In a dungeon, `DungeonKeys` can override the world map keys (normally M)
+  on DungeonNav's own button. Its separate binding is `DUNGEONNAV_TOGGLE`.
+- Leave the enlarged minimap off. It reparents, resizes and masks Blizzard's
+  `Minimap`.
+- `addon/WowCompanion/Providers/DungeonNav.lua` puts the window and link box
+  in the controller focus cycle. Circle backs out of the list, then the
+  window. L3 and R3 zoom.
+- `DungeonNavDB` saves the last map and options. `DungeonNavCharDB` stores
+  learned height offsets by form.
+
+## Installed locator (2.5.6)
+
+`Locator.lua` super-tracks known map pins and reads each marker's screen
+coordinates from `C_Navigation.GetFrame()`. `Fit` adjusts x, y, z, camera yaw and pitch to
+match the projected pins, adding turn rates and facing when needed. It raises
+least-squares damping after a failed trial and lowers it after an improvement.
+`Hold` probes nearby positions to check the initial fix. During tracking,
+`Sureness` estimates uncertainty, counting the height prior only with
+`heightKnown`.
+
+`PlanBox` combines room elevations with `map.heights` to bound the search.
+`prior.Learn` estimates the offset above the floor. `prior.Walked` checks a
+candidate floor by following the ground from the last known surface.
+`Walk` integrates speed and heading between fixes, remembering forward
+speed for when the game hides it.
+
+`DungeonNavLocator.Get()` returns x, y, height, camera yaw, fix age, speed
+and uncertainty when the locator has a confident fix. Harvest declines to
+borrow the tracker while `DungeonNavLocator.IsRunning()`.
+
+## Positioning in 2.9.0 and the Companion
+
+The [2.9.0 release notes](https://www.curseforge.com/wow/addons/dungeon-maps-navigation/files/10369455)
+report steadier tracking in fights, quicker recovery during turns and
+sliding along walls during gaps. The announcement describes a Kalman
+filter over the position fit and a particle filter for gaps.
+
+`WowCompanion_Nav/Arrow.lua` calls `Harvest.Height` live. It accepts a fix
+only if the instance and x, y still match. Travel applies floor geometry
+after the fit so a presumed floor cannot bias the measurement.
+
+- **Levenberg–Marquardt fit.** Harvest also needs damping when nearly
+  horizontal ranges barely change with height. With x and y from
+  `UnitPosition`, `M.Height` can calculate the extra Newton curvature
+  directly. It uses the positive part to damp Gauss–Newton, halves uphill
+  steps and keeps damping out of the standard error passed to the arrow.
+- **Interacting multiple model Kalman filter.** DungeonNav smooths successive
+  fits across movement changes. Mixing past fixes into a Harvest observation
+  could carry an old height across a landing. Smoothing the arrow's x and y
+  would also move them away from the point where the height was measured.
+- **Learned walking pace.** Each range has its own measured x and y, even
+  while moving. The arrow reads displacement directly and suspends steering
+  when the position is hidden. Neither needs to infer distance from pace.
+- **Wall collision.** Harvest predicts no path that could cross a wall.
+  The arrow already uses `Travel.Locate` to follow connected walkable
+  surfaces between height fixes.
+- **Particle filter for gaps.** Sampled positions cannot supply a missing
+  range. When several floors remain possible, the arrow requests another
+  height measurement and can report “Need your floor”. A probable floor
+  cannot establish where the route starts.

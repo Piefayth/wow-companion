@@ -406,6 +406,13 @@ fn ensure_cache_server(cmd: &mut Command) {
             .filter_map(|k| Some((k.to_string(), get(k)?)))
             .collect();
         envs.push(("SCCACHE_SERVER_PORT".into(), port_val));
+        // A shared sccache daemon outlives the job that started it: NEVER let it inherit an
+        // ephemeral per-job TEMP/TMP that will be deleted when that job exits.
+        if let Some(tmp) = daemon_temp_dir(&default_cache_candidates()) {
+            let _ = std::fs::create_dir_all(&tmp);
+            envs.push(("TEMP".into(), tmp.as_os_str().to_os_string()));
+            envs.push(("TMP".into(), tmp.into_os_string()));
+        }
         let env_refs: Vec<(&str, &std::ffi::OsStr)> = envs.iter().map(|(k, v)| (k.as_str(), v.as_os_str())).collect();
         if wc_tickets::start_detached(sccache_path, &["--start-server"], &env_refs).is_err() {
             continue;
@@ -433,7 +440,16 @@ fn on_ticket(cmd: &mut Command) -> Result<Option<(wc_tickets::Lease, wc_tickets:
     }
     let tickets = tickets_exe()?;
     let want = wc_tickets::Want { min: 1, max: 1, priority: wc_tickets::priority() };
-    let lease = wc_tickets::acquire_or_start(&wc_tickets::pipe_name(), want, || wc_tickets::start_detached(&tickets, &["serve"], &[]))?;
+    let lease = wc_tickets::acquire_or_start(&wc_tickets::pipe_name(), want, || {
+        let mut envs = Vec::new();
+        if let Some(tmp) = daemon_temp_dir(&default_cache_candidates()) {
+            let _ = std::fs::create_dir_all(&tmp);
+            envs.push(("TEMP", tmp.clone()));
+            envs.push(("TMP", tmp));
+        }
+        let refs: Vec<(&str, &std::ffi::OsStr)> = envs.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
+        wc_tickets::start_detached(&tickets, &["serve"], &refs)
+    })?;
     let exported = lease.export()?;
     cmd.env(wc_tickets::INHERITED_ENV, &exported.name).env_remove("CARGO_MAKEFLAGS");
     Ok(Some((lease, exported)))
@@ -465,6 +481,13 @@ fn non_system_dir(candidates: &[PathBuf], system_drive: &str, leaf: &str) -> Opt
 
 fn non_system_cache_dir(candidates: &[PathBuf], system_drive: &str) -> Option<PathBuf> {
     non_system_dir(candidates, system_drive, "wc-sccache")
+}
+
+/// Permanent, never-deleted temp root for shared daemons (`sccache`, `wc-tickets`) that outlive
+/// the job that spawned them.
+fn daemon_temp_dir(candidates: &[PathBuf]) -> Option<PathBuf> {
+    let system_drive = std::env::var("SYSTEMDRIVE").unwrap_or_else(|_| "C:".into());
+    non_system_dir(candidates, &system_drive, "wc-tmp")
 }
 
 /// Choose a non-system root for a job's `TEMP`/`TMP` when the current `TEMP` is unset or on the
@@ -771,6 +794,11 @@ mod tests {
             off_system_temp_root(Some(Path::new(r"C:\Temp")), &[PathBuf::from(r"C:\repo")], "C:"),
             None,
             "no non-system drive available"
+        );
+        assert_eq!(
+            daemon_temp_dir(&candidates),
+            Some(PathBuf::from(r"S:\wc-tmp")),
+            "shared daemons always get the permanent root, never a per-job subdir"
         );
     }
 }
