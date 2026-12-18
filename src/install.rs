@@ -610,7 +610,7 @@ mod tests {
                 continue;
             }
             match path.file_name().unwrap().to_str().unwrap() {
-                "setup" | "settings" | "voice" | "pad" => rs_dirs.push(path.join("src")),
+                "setup" | "settings" | "voice" | "pad" | "agent-catalog" => rs_dirs.push(path.join("src")),
                 "wc-dev" | "wc-nav" | "wc-orch" | "wc-tickets" | "wowsim-core" => (),
                 name => panic!("classify crate {name} as player or developer tooling"),
             }
