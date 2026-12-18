@@ -96,7 +96,11 @@ local function aim(i)
     end
     if random()<.05 then impl.release() assert(not frame.shown) end
 end
-for i=1,2000 do aim(i) end
+for i=1,2000 do
+    aim(i)
+    -- Keep the live arrow between aims. Only later routing checks inspect history.
+    TRACES, ROUTES, FROM_Z = {}, {}, {}
+end
 for _,look in ipairs({"Broad","Arrowhead"}) do
     assert(WC.Arrow.Look(look)==look)
     assert(body.texture:match(look.."Body%d%-5$") and shine.texture:match(look.."Shine%-5$"))
