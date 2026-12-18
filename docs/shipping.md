@@ -2213,31 +2213,19 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - docs/taint-model.md
 - docs/third-party/ImprovedForever-notes.md
 
-## Tools (21)
+## Tools (9)
 
-- tools/agent_usage.py
-- tools/audit.py
-- tools/chatshot.py
-- tools/combatlog.py
 - tools/companion_boot.txt
-- tools/compendium.py
 - tools/dev_load_refused.txt
-- tools/feedback.py
 - tools/game.py
 - tools/guard.py
-- tools/harvest.py
-- tools/harvest_upload.py
 - tools/inputs.py
 - tools/luarules_control.lua
-- tools/perf.py
 - tools/preview.py
-- tools/recipes.py
 - tools/requirements.txt
-- tools/saves.py
 - tools/shot.ps1
-- tools/taint_audit.py
 
-## Source (630)
+## Source (632)
 
 - Cargo.lock
 - Cargo.toml
@@ -2321,15 +2309,9 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wc-dev/src/sim_gaps.rs
 - crates/wc-dev/src/source.rs
 - crates/wc-dev/src/suites.rs
-- crates/wc-dev/src/suites.rs
-- crates/wc-dev/src/suites.rs
 - crates/wc-dev/src/ui.rs
 - crates/wc-dev/src/verify.rs
-- crates/wc-dev/src/verify.rs
-- crates/wc-dev/src/verify.rs
 - crates/wc-dev/src/verify/inputs.rs
-- crates/wc-dev/src/verify/tests.rs
-- crates/wc-dev/src/verify/tests.rs
 - crates/wc-dev/src/verify/tests.rs
 - crates/wc-dev/tests/cli.rs
 - crates/wc-dev/tests/common/mod.rs
@@ -2788,6 +2770,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - src/cells.rs
 - src/channel.rs
 - src/channel_harness.rs
+- src/chatshot.rs
 - src/combatlog.rs
 - src/commands.rs
 - src/companion.rs
@@ -2799,6 +2782,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - src/crash.rs
 - src/data.rs
 - src/dev_load.rs
+- src/diagnostics.rs
 - src/doctor.rs
 - src/duplication.rs
 - src/eglink.rs
@@ -2806,6 +2790,10 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - src/farm.rs
 - src/game.rs
 - src/harvest.rs
+- src/harvest/analysis.rs
+- src/harvest/inbox.rs
+- src/harvest/records.rs
+- src/harvest_report.rs
 - src/heartbeat.rs
 - src/hook.rs
 - src/inbox.rs
@@ -2836,11 +2824,12 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - src/mcp/live/reply.lua
 - src/mcp/live/schema.rs
 - src/mcp/live/tests.rs
-- src/mcp/python.rs
+- src/mcp/research.rs
 - src/mcp/screenshot.rs
 - src/message.rs
 - src/modules.rs
 - src/plan.rs
+- src/recipes.rs
 - src/requests.rs
 - src/restart.rs
 - src/run.rs
@@ -2861,6 +2850,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - src/turn/followups.rs
 - src/typed.rs
 - src/usage.rs
+- src/usage/providers.rs
 - src/video.rs
 - src/voice_events.rs
 - src/watcher.rs

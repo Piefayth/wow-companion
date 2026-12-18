@@ -1,4 +1,4 @@
-"""Property tests for Harvest's model (addon/Harvest/Model.lua) and its reader (tools/harvest.py).
+"""Property tests for Harvest's model (addon/Harvest/Model.lua) and its Rust snapshot reader.
 
     python -I tools/guard.py tools/test_harvest.py [runs] [seed]      (needs `pip install lupa`)
 
@@ -20,7 +20,7 @@ After each random schedule, these must hold:
   4. a window's source is recorded once per life and kind (also across a reload), a
      container's once per opening; a fishing window always
   5. a kill's own window carries its k and leaves it lootable; a record never carries a GUID
-  6. every record's line reads back as the record (tools/harvest.py's parse_line), and the
+  6. every record's line reads back as the record (the Rust reader), and the
      reader's counts are the journal's
 And for containers that pay with no window: one record per opening, its coin its own; its
 items its own when it settled alone, none and `mixed` when several settled at once; a use
@@ -29,27 +29,27 @@ refused, or a container that showed its loot, makes none.
 import os
 import random
 import sys
-
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import luagame  # noqa: E402
+from itertools import chain
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import harvest  # noqa: E402
+import luagame  # noqa: E402
+import compendium  # noqa: E402
+import saves  # noqa: E402
+from wowsim.compendium import snapshot as plain, collector
 
 MODEL = os.path.join(HERE, "..", "addon", "Harvest", "Model.lua")
 KEEP = 1800
 
 
-from wowsim.compendium import snapshot as plain, collector
-
-
 class Lua:
-    def __init__(self):
+    def __init__(self, read):
+        self.read = read
         self.lua = luagame.runtime()
         self.lua.execute("Harvest = {}")
         self.M = self.lua.execute(open(MODEL, encoding="utf-8").read())
-        self.out = []      # every record, as Python
+        self.header = self.M.Line(self.lua.table(kind="session", schema=self.M.Schema.version), 0)
+        self.out = []
         self.problems = []
         self.store = self.lua.table()
         self.dt = 0
@@ -61,20 +61,23 @@ class Lua:
     def emit(self, rec):
         line = self.M.Line(rec, self.dt)
         rec = plain(rec)
-        back = harvest.parse_line(line)
         for key in ("guid", "left"):
             if key in rec:
                 self.problems.append(f"5 a record carries {key}: {rec}")
-        fields = [f for f in harvest.FIELDS[rec["kind"]] if f != "source"] + (["src", "id"] if "source" in harvest.FIELDS[rec["kind"]] else [])
-        for f in fields:
-            want = rec.get(f)
-            if f in harvest.LISTS and want is None:
-                want = []  # a list its writer joins is "-" when it holds none
-            if back.get(f) != want:
-                self.problems.append(f"6 {line!r}: {f} reads back {back.get(f)!r}, was {want!r}")
         rec["line"] = line
         self.note(rec)
         self.out.append(rec)
+
+    def roundtrip(self):
+        records = self.read("\n".join([self.header, *(r["line"] for r in self.out)]))[1:]
+        for rec, back in zip(self.out, records, strict=True):
+            want = {k: v for k, v in rec.items() if k not in ("line", "was", "group_now")}
+            if rec["kind"] == "loot":
+                want.setdefault("area", [])
+            got = {k: v for k, v in back.items() if k not in ("dt", "at") and v is not None}
+            if got != want:
+                self.problems.append(f"6 {rec['line']!r} reads back {got}, was {want}")
+        return records
 
     def note(self, rec):
         pass
@@ -84,7 +87,7 @@ class Lua:
 
 
 class World(Lua):
-    def __init__(self, rng):
+    def __init__(self, read, rng):
         self.rng = rng
         self.now = 1_800_000_000
         self.group = 0
@@ -95,7 +98,7 @@ class World(Lua):
         self.first = {}      # GUID of a node or container -> when the model first heard of it
         self.expect = []     # loot records owed, as (life number or None, window, source id)
         self.lives = 0
-        super().__init__()
+        super().__init__(read)
 
     def note(self, rec):
         rec["group_now"] = self.group
@@ -273,15 +276,11 @@ class World(Lua):
         for r in self.out:
             if r["kind"] == "loot" and r["window"] == "kill" and r.get("k") and said.get(r["k"]) != "lootable":
                 p.append(f"5 kill {r['k']} was opened and ended {said.get(r['k'])}")
-        recs = [harvest.parse_line(r["line"]) for r in self.out]
-        creatures, other, _ = harvest.facts(recs)
-        kills = sum(c.kills for b in creatures.values() for c in b.values())
-        opened = sum(c.opened.n for b in creatures.values() for c in b.values())
-        unlinked = sum(t.n for (window, _, _), t in other.items() if window == "unlinked kill")
-        if unlinked != sum(1 for k, window, _ in got if window == "kill" and k is None):
-            p.append(f"6 the reader counts {unlinked} unlinked openings")
-        if kills != len(ks) or opened != sum(1 for k, window, _ in got if window == "kill" and k is not None):
-            p.append(f"6 the reader counts {kills} kills and {opened} corpses opened")
+        recs = self.roundtrip()
+        kills = {r["k"] for r in recs if r["kind"] == "kill"}
+        opened = [r["k"] for r in recs if r["kind"] == "loot" and r["window"] == "kill"]
+        if len(kills) != len(ks) or sorted(opened, key=str) != sorted((k for k, window, _ in got if window == "kill"), key=str):
+            p.append("6 decoded kills or openings differ from the collector")
         return p
 
 
@@ -374,6 +373,7 @@ class Pouches(Lua):
         got = [{k: r.get(k) or ({} if k == "items" else r.get(k)) for k in ("id", "copper", "items", "mixed", "busy")} for r in self.out]
         if got != owed:
             self.problems.append(f"containers recorded {got}, owed {owed}")
+        self.roundtrip()
         return self.problems
 
 
@@ -427,41 +427,33 @@ class State(Lua):
                     held[who]["rep"] = {**(kept or {}), **{f: r for f, (r, _) in c["rep"].items()}}
                     owed.append((len(chunks) - 1, len(lines) - 1, who, None, dict(c["rep"])))
         # the reader, at each line written: the set and the reactions the game gave then
-        texts = ["\n".join(lines) for lines in chunks]
+        decoded = [self.read("\n".join(lines)) for lines in chunks]
         for ci, li, who, done, rep in owed:
-            upto = texts[:ci] + ["\n".join(chunks[ci][:li + 1])]
-            recs = harvest.records(upto)
-            if done is not None:
-                got = harvest.quests(recs).get(who, {}).get("done", {})
-                if set(got) != done:
-                    self.problems.append("done: the reader holds %s for %s, the game said %s" % (sorted(got), who, sorted(done)))
-            if rep is not None:
-                got = {f: seen[-1][1] for f, seen in harvest.standings(recs).get(who, {}).items()}
-                if got != {f: r for f, (r, _) in rep.items()}:
-                    self.problems.append("rep: the reader holds %s for %s, the game said %s" % (got, who, rep))
+            upto = decoded[:ci] + [decoded[ci][:li + 1]]
+            completed, reactions = set(), {}
+            for r in chain.from_iterable(upto):
+                if r["kind"] == "session":
+                    active = r["character"]
+                elif active == who and r["kind"] == "done":
+                    if r["base"]:
+                        completed.clear()
+                    completed.update(r["add"])
+                    completed.difference_update(r["drop"])
+                elif active == who and r["kind"] == "rep":
+                    reactions.update((row["faction"], row["reaction"]) for row in r["rows"])
+            if done is not None and completed != done:
+                self.problems.append(f"done: {completed} for {who}, the game said {done}")
+            if rep is not None and reactions != {f: r for f, (r, _) in rep.items()}:
+                self.problems.append(f"rep: {reactions} for {who}, the game said {rep}")
         return self.problems
 
 
-def fixed():
+def fixed(read):
     """What does not need a schedule."""
     p = []
-    lua = Lua()
+    lua = Lua(read)
     schema = lua.M.Schema
-    if harvest.SCHEMA != 33 or harvest.SCHEMA != schema.version or harvest.SOURCES != plain(schema.SOURCES):
-        p.append("6 the PC reader disagrees with Harvest's journal version or source tags")
-    fields = {kind: list(names.values()) for kind, names in plain(schema.FIELDS).items()}
-    if fields != harvest.FIELDS:
-        p.append(f"6 Model.lua's FIELDS {fields} are not harvest.py's")
-    before = {int(n): {kind: list(names.values()) for kind, names in plain(kinds).items()}
-              for n, kinds in plain(schema.BEFORE).items()}
-    if before != harvest.BEFORE:
-        p.append(f"6 Model.lua's BEFORE {before} is not harvest.py's")
-    rows = {kind: list(names.values()) for kind, names in plain(schema.ROWS).items()}
-    if rows != harvest.ROWS:
-        p.append(f"6 Model.lua's ROWS {rows} are not harvest.py's")
-    flags = set(plain(schema.FLAGS))
-    if flags != harvest.FLAGS:
-        p.append(f"6 Model.lua's FLAGS {sorted(flags)} are not harvest.py's {sorted(harvest.FLAGS)}")
+    assert schema.version == 33
     # the lists, hand-ins and vignettes read back, rows and their tables too
     for rec in (
         {"kind": "vendor", "npc": 248201, "map": 1413, "x": 516, "y": 300, "hid": 2, "rows": [
@@ -576,7 +568,8 @@ def fixed():
         {"kind": "encounter", "id": 1085, "difficulty": None, "size": None, "won": False, "creatures": []},
         {"kind": "at", "map": 1454, "x": 500, "y": 420, "as": None, "z": 17.1, "ze": 0.01, "area": [1519, 5148],
          "art": 1453, "ms": 123456, "sample": 5, "mounted": True, "eligible": True, "loading": False, "restricted": False,
-         **dict.fromkeys(harvest.VISIBILITY, "1"), "nameplateMaxDistance": "45.000000", "complete": False, "missing": 1,
+         "nameplateShowAll": "1", "nameplateShowEnemies": "1", "nameplateShowFriendlyNpcs": "1",
+         "nameplateShowEnemyMinus": "1", "nameplateShowOffscreen": "1", "nameplateMaxDistance": "45.000000", "complete": False, "missing": 1,
          "rows": [{"life": 2, "npc": 3242, "dead": False, "tap": False, "combat": False, "threat": None,
                    "near": 9, "range": {339: 1, 123: 0}, "mine": False, "speed": 0, "runspeed": 7}]},
         {"kind": "kill", "k": 1, "npc": 3242, "group": 0, "map": 1413, "x": 500.5, "y": 499.25, "late": None, "ms": 987654},
@@ -589,187 +582,53 @@ def fixed():
         if "rows" in rec:
             given["rows"] = [{k: joined(v, "+") for k, v in row.items() if joined(v) is not None} for row in rec["rows"]]
         line = lua.M.Line(lua.lua.table_from({k: v for k, v in given.items() if v is not None}, recursive=True), 7)
-        back = harvest.parse_line(line)
-        back.pop("dt")
-        if back != rec:
+        back = read(lua.header + "\n" + line)[1]
+        if back != dict(rec, dt=7, at=None):
             p.append(f"6 {line!r} reads back {back}, was {rec}")
     # each chunk is read by its header's schema: a unit line of schema 1 held health, of 2 and
     # 3 nothing past its place, and a can line (a kind no longer written) reads as its kind alone
     unit = {"via": "plate", "npc": 3242, "level": 12, "class": "normal", "reaction": 2, "map": 1413, "x": 501, "y": 499}
-    whole = {f: dict(unit, dead=False, attack=True, quests=[]).get(f) for f in harvest.FIELDS["unit"]}
+    whole = {f: dict(unit, dead=False, attack=True, quests=[]).get(f) for f in schema.FIELDS.unit.values()}
     now = lua.M.Line(lua.table(kind="unit", **{k: v for k, v in whole.items() if v not in (None, [])}), 3)
     four = "0 session schema=4 time=100\n3 unit plate 3242 12 normal 2 1413 501 499 0 503 497 12"
     old = "0 session schema=1 time=100\n3 unit plate 3242 12 normal 2 - 1413 501 499\n4 can 1 4 1 1"
     three = "0 session schema=3 time=100\n3 unit plate 3242 12 normal 2 1413 501 499"
     carried = "0 session start=carried time=100\n3 unit plate 3242 12 normal 2 - 1413 501 499"
-    for chunks, want in ((["0 session schema=%d time=100\n" % harvest.SCHEMA + now], whole),
-                         ([four], dict(unit, dead=False, cx=503, cy=497, cd=12)), ([three], unit), ([old], dict(unit, health=None)),
-                         ([carried], dict(unit, health=None))):
-        recs = harvest.records(chunks)
+    for chunk, want in (("0 session schema=%d time=100\n" % schema.version + now, whole),
+                         (four, dict(unit, dead=False, cx=503, cy=497, cd=12)), (three, unit), (old, dict(unit, health=None)),
+                         (carried, dict(unit, health=None))):
+        recs = read(chunk)
         back = {k: v for k, v in recs[1].items() if k not in ("dt", "kind", "at")}
         if back != want or recs[1]["at"] != 103 or recs[2:] not in ([], [{"dt": 4, "kind": "can", "at": 104}]):
-            p.append(f"6 {chunks} read back as {recs}")
-    # the path's fixes counted per session, its later chunks with it, a session with none left out
-    chunks = ["0 session start=login schema=8 time=1000 character=c1\n900 count path.free=3 path.tracked.Quest=1 height=2 place.map=4",
-              "0 session start=chunk schema=8 time=1900 character=c1\n50 count path.fight=2 path.free=1 height=1",
-              "0 session start=reload schema=8 time=3000 character=c1\n9 count place.map=1",
-              "0 session start=login schema=8 time=4000 character=c2\n9 count path.unplaced=5"]
-    got = [(t, c, dict(n)) for t, c, n in harvest.path_tracking(harvest.records(chunks))]
-    want = [(1000, "c1", {"free": 4, "tracked.Quest": 1, "fight": 2, "height": 3}), (4000, "c2", {"unplaced": 5})]
-    if got != want:
-        p.append(f"path_tracking read {got}, want {want}")
+            p.append(f"6 {chunk} read back as {recs}")
     # the header's holidays (schema 18): a table of event ID to icon, "." none on, "-" unknown
     for word, want in (("141:235469,409:0", {141: 235469, 409: 0}), (".", {}), ("-", None)):
-        recs = harvest.records(["0 session schema=18 time=100 events=%s" % word])
+        recs = read("0 session schema=18 time=100 events=%s" % word)
         if recs[0].get("events", "absent") != want:
             p.append(f"6 a header's events={word} read back as {recs[0]}")
     line = lua.M.Line(lua.lua.table_from({"kind": "session", "schema": 18, "events": {141: 235469}}, recursive=True), 0)
-    if harvest.parse_line(line).get("events") != {141: 235469}:
-        p.append(f"6 a header's events written {line!r} read back as {harvest.parse_line(line)}")
+    back = read(line)[0]
+    if back.get("events") != {141: 235469}:
+        p.append(f"6 a header's events written {line!r} read back as {back}")
     # schema 9's loot line had no facing
-    recs = harvest.records(["0 session schema=9 time=100\n3 loot fish o35591 - 0 1454 500 420 0 6291:1 - -"])
+    recs = read("0 session schema=9 time=100\n3 loot fish o35591 - 0 1454 500 420 0 6291:1 - -")
     if recs[1].get("facing", "absent") != "absent" or recs[1]["items"] != {6291: 1}:
         p.append(f"6 schema 9's loot line read back as {recs}")
     # schema 7's at line had no height
-    recs = harvest.records(["0 session schema=7 time=100\n3 at 1454 500 420 -"])
+    recs = read("0 session schema=7 time=100\n3 at 1454 500 420 -")
     if recs[1] != {"dt": 3, "kind": "at", "map": 1454, "x": 500, "y": 420, "as": None, "at": 103}:
         p.append(f"6 schema 7's at line read back as {recs}")
     # schema 27's at and kill lines had no ms
-    recs = harvest.records(["0 session schema=27 time=100\n3 at 1454 500 420 - 17.1 0.01 1519,5148 1453\n4 kill 1 3242 0 1413 500 499 0"])
+    recs = read("0 session schema=27 time=100\n3 at 1454 500 420 - 17.1 0.01 1519,5148 1453\n4 kill 1 3242 0 1413 500 499 0")
     if (recs[1] != {"dt": 3, "kind": "at", "map": 1454, "x": 500, "y": 420, "as": None, "z": 17.1, "ze": 0.01,
                     "area": [1519, 5148], "art": 1453, "at": 103}
             or recs[2] != {"dt": 4, "kind": "kill", "k": 1, "npc": 3242, "group": 0, "map": 1413, "x": 500, "y": 499,
                            "late": False, "at": 104}):
         p.append(f"6 schema 27's at/kill lines read back as {recs[1:]}")
     # schema 6's quest line (the item objectives open) reads as its text
-    recs = harvest.records(["0 session schema=6 time=100 quest=844.2\n3 quest 844.2,845.1"])
+    recs = read("0 session schema=6 time=100 quest=844.2\n3 quest 844.2,845.1")
     if recs[1] != {"dt": 3, "kind": "quest", "open": "844.2,845.1", "at": 103} or recs[0]["quest"] != "844.2":
         p.append(f"6 schema 6's quest line read back as {recs}")
-    # quests: a base replaces, each later line adds and drops, with its time, per character;
-    # the log is its last line's; levels in order
-    chunks = ["0 session start=login schema=7 time=1000 character=c1\n"
-              "1 done 1 27,31 -\n2 log 27/held/1+3\n5 level 12\n9 done 0 28 31",
-              "0 session start=login schema=7 time=2000 character=c2\n1 done 0 5 -",
-              "0 session start=reload schema=7 time=3000 character=c1\n1 log -\n2 done 1 40 -\n3 done 0 41 -"]
-    got = harvest.quests(harvest.records(chunks[:1]))["c1"]
-    want = {"done": {27: 1001, 28: 1009}, "base": 1001, "dropped": [(1009, 31)],
-            "log": {27: {"quest": 27, "state": "held", "objectives": [1, 3]}}, "log_at": 1002, "levels": [(1005, 12)]}
-    if got != want:
-        p.append(f"quests read {got}, want {want}")
-    got = harvest.quests(harvest.records(chunks))
-    if got["c1"]["done"] != {40: 3002, 41: 3003} or got["c1"]["log"] != {} or got["c2"]["done"] != {5: 2001} or got["c2"]["base"] is not None:
-        p.append(f"quests after a second base read {got}")
-    # a drop of a quest never offered again is a bad read; a repeatable's is not
-    if harvest.bad_drops(harvest.records(chunks), {31}) != [] or harvest.bad_drops(harvest.records(chunks), set()) != [31]:
-        p.append("bad drops: quest 31 dropped is bad unless repeatable")
-    # standings: per faction each line naming it
-    chunks = ["0 session schema=7 time=1000 character=c1\n1 rep 1 76/5/3100,530/4/-\n4 rep 0 76/6/9000"]
-    got = harvest.standings(harvest.records(chunks))
-    if got != {"c1": {76: [(1001, 5, 3100), (1004, 6, 9000)], 530: [(1001, 4, None)]}}:
-        p.append(f"standings read {got}")
-    # layer stretches: a new one at a login, reload or Record on, at each move, and at each
-    # instance or group change; never at a chunk
-    chunks = ["0 session start=login schema=7 time=1000\n1 at 1 2 3 -\n2 layer 1454 1 2\n3 at 1 2 3 -",
-              "0 session start=chunk schema=7 time=1900\n1 at 1 2 3 -",
-              "0 session start=reload schema=10 time=2000\n1 at 1 2 3 - - -\n2 group 5 0\n3 instance pvp 30 0\n4 at 1 2 3 - - -"]
-    got = harvest.layered(harvest.records(chunks))
-    if got != [1, 1, 2, 2, 2, 2, 3, 3, 4, 5, 5]:
-        p.append(f"layer stretches {got}, want [1, 1, 2, 2, 2, 2, 3, 3, 4, 5, 5]")
-    # respawns: a kill pairs with the plates first shown after it in its session, each nearer
-    # than the last; a dead one, another map's, one before the kill or after a reload do not
-    # count; a place is where the player stood (m19's cx, an old line's, is not read)
-    chunks = ["0 session start=login schema=4 time=1000 character=c1\n"
-              "5 unit plate 3242 12 normal 2 1413 500 500 0 - - -\n"
-              "10 kill 1 3242 0 1413 500 500\n"
-              "20 unit plate 3242 12 normal 2 1413 540 500 0 - - -\n"
-              "25 unit plate 3242 12 normal 2 1413 501 500 1 - - -\n"
-              "30 unit plate 3242 12 normal 2 1414 500 500 0 - - -\n"
-              "40 unit plate 3242 12 normal 2 1413 560 500 0 - - -\n"
-              "50 unit plate 3242 12 normal 2 1413 600 600 0 505 500 40\n"
-              "60 back 1 3242",
-              "0 session start=chunk schema=4 time=1100 character=c1\n"
-              "5 unit plate 3242 12 normal 2 1413 502 500 0 - - -",
-              "0 session start=reload schema=4 time=1200 character=c1\n"
-              "5 unit plate 3242 12 normal 2 1413 500 500 0 - - -"]
-    got = harvest.respawns(harvest.records(chunks))
-    want = {3242: [{"at": 1010, "map": 1413, "x": 500, "y": 500,
-                    "seen": [(10, 540, 500), (95, 502, 500)]}]}
-    if got != want:
-        p.append(f"respawns read {got}, want {want}")
-    # quests added plate every creature again: a plate after them is no creature new since the kill
-    chunks = ["0 session start=login schema=7 time=1000 character=c1\n"
-              "5 unit plate 3242 12 normal 2 1413 500 500 0 - - -\n"
-              "10 kill 1 3242 0 1413 500 500\n"
-              "12 done 0 99 -\n"
-              "20 unit plate 3242 12 normal 2 1413 501 500 0 - - -"]
-    got = harvest.respawns(harvest.records(chunks))[3242][0]["seen"]
-    if got != []:
-        p.append(f"respawns after quests added saw {got}")
-    # recipes: per character by its session; a list with no filter replaces, a filtered one adds
-    chunks = ["0 session schema=4 time=1000 character=c1\n"
-              "1 recipes 165 200 0 2152/-,3753/-\n"
-              "2 recipes 165 205 1 9058/1001000",
-              "0 session schema=4 time=2000 character=c2\n"
-              "1 recipes 185 75 0 2538/-",
-              "0 session schema=4 time=3000 character=c1\n"
-              "1 recipes 165 210 0 2152/-"]
-    got = harvest.recipes(harvest.records(chunks))
-    want = {"c1": {165: {"rank": 210, "at": 3001, "spells": {2152: {"ready": None, "at": 3001}}}},
-            "c2": {185: {"rank": 75, "at": 2001, "spells": {2538: {"ready": None, "at": 2001}}}}}
-    mid = harvest.recipes(harvest.records(chunks[:1]))["c1"][165]
-    if got != want or sorted(mid["spells"]) != [2152, 3753, 9058] or mid["spells"][9058]["ready"] != 1001000:
-        p.append(f"recipes read {got} (after the first chunk {mid}), want {want}")
-    # edges: each against its own life's dialog spot (another life's, or the same number after a
-    # reload, is another creature), the plate's edges read as reach only out of every interaction
-    # distance and neither dead nor loading; a distance crossed by the bit that changed
-    chunks = ["0 session start=login schema=13 time=1000 nameplateMaxDistance=45\n"
-              "1 at 1413 500 500 - 10 - - -\n"
-              "2 edge in 3242 1 0 0 0 1413 545 500 100\n"
-              "3 dialog gossip n3242 1413 500 500 1\n"
-              "4 edge near 3242 1 8 0 0 1413 528 500 200\n"
-              "5 edge near 3242 1 9 0 0 1413 510 500 300\n"
-              "6 edge out 3242 1 0 0 0 1413 500 544 400\n"
-              "7 edge in 3242 2 0 0 0 1413 900 900 500\n"
-              "8 edge in 3242 1 0 0 1 1413 520 500 600\n"
-              "9 edge out 3242 1 - 1 0 1413 500 500 700",
-              "0 session start=chunk schema=13 time=1900 nameplateMaxDistance=45\n"
-              "1 edge in 3242 1 9 0 0 1414 500 500 800",
-              "0 session start=reload schema=13 time=2000 nameplateMaxDistance=45\n"
-              "1 dialog gossip n3242 1413 100 100 1"]
-    found = harvest.edges(harvest.records(chunks))
-    st = harvest.edge_stats(found, {1413: (1000, 1000)})
-    want = {"in": [(45.0, 45.0)], "out": [(44.0, 44.0)], "near": {8: [(28.0, 28.0)], 1: [(10.0, 10.0)]}, "rung": {},
-            "outs": {"reach": 1, "dead": 1}, "reach": {45}, "unplaced": 1}
-    got = {k: dict(v) if k in ("near", "outs", "rung") else v for k, v in st.items()}
-    if list(found) != [(1, 1)] or got != want:
-        p.append(f"edges read {sorted(found)} {got}, want [(1, 1)] {want}")
-    # schema 14: a spell's range crossed where its answer changed (places to three decimals); a
-    # rung that answered nothing on one edge is no crossing
-    chunks = ["0 session start=login schema=14 time=1000 nameplateMaxDistance=45\n"
-              "1 rungs 339/0/36,5185/0/40\n"
-              "2 dialog gossip n3242 1413 500 500 1\n"
-              "3 edge in 3242 1 0 0 0 1413 545 500 100 0.33 339:0\n"
-              "4 edge range 3242 1 0 0 0 1413 536.5 500 200 0.41 339:1,5185:1\n"
-              "5 edge range 3242 1 0 0 0 1413 541.25 500 300 0.38 339:1,5185:0"]
-    st = harvest.edge_stats(harvest.edges(harvest.records(chunks)), {1413: (1000, 1000)})
-    want = {(339, 0, 36): [(36.5, None)], (5185, 0, 40): [(41.25, None)]}
-    if dict(st["rung"]) != want:
-        p.append(f"spell ranges crossed {dict(st['rung'])}, want {want}")
-    # schema 15: a life line names a life's GUID, so the same GUID numbered again after a reload
-    # is the same life (its dialog before the reload pairs with its edges after)
-    g9 = "Creature-0-1-1-1-3242-00000000AA"
-    chunks = ["0 session start=login schema=15 time=1000 nameplateMaxDistance=45\n"
-              f"1 life 1 3242 {g9}\n"
-              "2 dialog gossip n3242 1413 500 500 1",
-              "0 session start=reload schema=15 time=2000 nameplateMaxDistance=45\n"
-              f"1 life 4 3242 {g9}\n"
-              "2 edge in 3242 4 0 0 0 1413 545 500 100 - -"]
-    found = harvest.edges(harvest.records(chunks))
-    if list(found) != [g9]:
-        p.append(f"a GUID's life across a reload read as {sorted(map(str, found))}, want [{g9}]")
-    lo, hi = harvest.wilson(5, 10)
-    if harvest.wilson(0, 0) is not None or abs(lo - 0.2366) > 1e-3 or abs(hi - 0.7634) > 1e-3:
-        p.append("the Wilson interval of 5 in 10 is not 23.7-76.3%")
     # a GUID kept past KEEP is a new one: its kill is taken again, the old corpse unknown
     guid = "Creature-0-1-2-3-9-000001"
     first = lua.M.Kill(lua.m, guid, 0, lua.table(npc=9, group=0))
@@ -784,40 +643,32 @@ def fixed():
     results = [(r["result"], r.get("was"), r["by"]) for r in lua.out if r["kind"] == "corpse" and r["k"] == 2]
     if results != [("empty", None, "read"), ("lootable", "empty", "open")]:
         p.append(f"2 a corpse called empty and then opened said {results}")
-    p += emptied()
+    p += emptied(read)
     # a session header and a chunk's counts read back
     line = lua.M.Line(lua.table(kind="session", install="00ab", schema=1, build="1.60.1.71139", prof={393: 150, 182: 75}), 0)
-    back = harvest.parse_line(line)
+    back = read(line)[0]
     if (back["install"], back["schema"], back["build"], back["prof"]) != ("00ab", 1, "1.60.1.71139", "182:75,393:150"):
         p.append(f"6 a session header reads back {back}")
+    lua.roundtrip()
     return p + lua.problems
 
 
-def emptied():
+def emptied(read):
     p = []
     a = "Creature-0-1-2-3-9-0000A1"
     # a lootable corpse never opened, then skinned, is counted apart, out of the rates
-    lua = Lua()
+    lua = Lua(read)
     lua.M.Kill(lua.m, a, 0, lua.table(npc=9, group=0))
     lua.M.Verdict(lua.m, a, True, 0)
     lua.M.Window(lua.m, 5, 0, lua.lua.table_from([lua.table(guid=a, src="npc", id=9, window="skin", copper=0, items={})]))
-    c = harvest.facts([harvest.parse_line(r["line"]) for r in lua.out])[0]["solo"][9]
-    if (c.unopened, c.skinned, c.opened.n) != (1, 1, 0):
-        p.append(f"2 a lootable corpse skinned unopened reads unopened {c.unopened}, skinned {c.skinned}, opened {c.opened.n}")
+    windows = [r["window"] for r in lua.out if r["kind"] == "loot"]
+    if windows != ["skin"]:
+        p.append(f"2 a lootable corpse skinned unopened wrote {windows}")
+    lua.roundtrip()
     return p + lua.problems
 
 
-def impossible():
-    """harvest.py check lists every line no game could write, and only those (M32)."""
-    chunk = "\n".join(["0 session schema=11 time=1", "1 kill 5 3242 0 1411 10 10", "2 kill 5 3242 0 1411 1001 10",
-                       "3 unit plate 1 0 normal 2 1411 0 0", "4 unit plate 2 -1 elite 2 1411 4 5", "5 kill 6 3242 0 1411 3 3",
-                       "6 dialog quest n7 1411 3 3", "6 dialog quest n7 1411 3 3"])
-    got = sorted((line.split(" ")[0], why.split(" (")[0]) for _, _, line, why in harvest.impossible({1: chunk}))
-    want = [("2", "a place off its map"), ("2", "kill number 5 used before"), ("3", "a level no creature has"), ("3", "a place off its map")]
-    return [] if got == want else [f"check listed {got}, want {want}"]
-
-
-def snapshots():
+def snapshots(read):
     """Drive the real event handlers, journal and subscriber, including a delayed height."""
     p = []
     lua = collector()
@@ -825,7 +676,7 @@ def snapshots():
 
     def step():
         g.STEP()
-        return harvest.parse_line(g.LINES[len(g.LINES)])
+        return read("\n".join(g.LINES.values()))[-1]
 
     empty = step()
     assert empty["complete"] and empty["eligible"] and empty["rows"] == [] and empty["missing"] == 0
@@ -865,7 +716,7 @@ def snapshots():
     assert len(g.LINES) == before
     g.MAP, g.MOUNTED, g.NOW, g.WAIT = 7, False, 14.5, False
     g.FIX(12.34, .051)
-    after = [harvest.parse_line(g.LINES[i]) for i in range(before + 1, len(g.LINES) + 1)]
+    after = read("\n".join(g.LINES.values()))[before:]
     assert [r.get("edge", r["kind"]) for r in after] == ["at", "near", "range", "out", "layer"]
     frozen = after[0]
     assert frozen["complete"] and frozen["mounted"] and frozen["z"] == 12.3 and frozen["ze"] == .05
@@ -910,7 +761,7 @@ def snapshots():
     before = len(g.LINES)
     g.VERTICAL(25.2)
     assert before == len(g.LINES)
-    assert [harvest.parse_line(g.LINES[i])["z"] for i in (before-1,before)] == [9,25.2]
+    assert [r["z"] for r in read("\n".join(g.LINES.values()))[before-2:before]] == [9,25.2]
     g.STEP()
     g.HarvestDB.on = False
     g.Harvest.Switched()
@@ -939,7 +790,7 @@ def snapshots():
     g.FIRE("PARTY_KILL", "Player-1", one.guid)
     g.FIRE("PLAYER_LOGOUT")
     chunks = list(g.HarvestDB.chunks.values())
-    recs = harvest.records(chunks)
+    recs = [r for chunk in chunks for r in read(chunk)]
     services = [r for r in recs if r["kind"] == "interaction"]
     assert [(r["what"],r["id"],r["z"],r["ze"]) for r in services] == [
         ("merchant",3331,6,.01), ("merchant",3331,None,None), ("banker",3331,16.4,.02)]
@@ -959,28 +810,16 @@ def snapshots():
     assert [r["sample"] for r in samples] == list(range(1, len(samples) + 1))
     assert [r["ms"] for r in samples] == sorted(r["ms"] for r in samples)
     assert samples[-2]["z"] is None and samples[-1]["sample"] == resumed["sample"]
-    assert harvest.layered(recs)[-1] == 3 and next(r for r in recs if r["kind"] == "kill")["ms"] == 14500
-    counts = harvest.snapshot_counts(recs).values()
-    assert sum(c["attempts"] for c in counts) == len(samples) and sum(c["missing"] for c in counts) == 5
+    assert next(r for r in recs if r["kind"] == "kill")["ms"] == 14500
+    assert sum(r.get("missing") or 0 for r in samples) == 5
 
-    # "hold" does not pollute harvest.edge_stats ring crossings or plate reach stats
-    chunks = ["0 session start=login schema=28 time=1000 nameplateMaxDistance=45\n"
-              "1 rungs 339/0/36\n"
-              "2 dialog gossip n3242 1413 500 500 1\n"
-              "3 edge in 3242 1 0 0 0 1413 545 500 100 1 339:0 0 0 0 -1 0 7 0\n"
-              "4 edge hold 3242 1 0 0 0 1413 535 520 200 1 339:0 0 0 0 -1 0 7 0\n"
-              "5 edge out 3242 1 0 0 0 1413 500 544 300 1 339:0 0 0 0 -1 0 7 0"]
-    st = harvest.edge_stats(harvest.edges(harvest.records(chunks)), {1413: (1000, 1000)})
-    if st["in"] != [(45.0, None)] or st["out"] != [(44.0, None)] or dict(st["near"]) != {} or dict(st["rung"]) != {}:
-        p.append(f"snapshots: hold affected edge_stats: {st}")
-
-    old = harvest.records(["0 session schema=28 time=100\n3 at 1413 500 510 - - - 17 42 789"])
+    old = read("0 session schema=28 time=100\n3 at 1413 500 510 - - - 17 42 789")
     assert old[1]["ms"] == 789 and "sample" not in old[1] and "rows" not in old[1]
 
     return p
 
 
-def rerun_height():
+def rerun_height(read):
     lua = collector()
     lua.execute("""
         Enum.SuperTrackingMapPinType = {TaxiNode=1}
@@ -1061,16 +900,20 @@ def rerun_height():
         assert(not PIN)
     """)
     g = lua.globals()
-    recs = [harvest.parse_line(s) for s in g.LINES.values()]
+    recs = read("\n".join(g.LINES.values()))
     assert [r["kind"] for r in recs[:5]] == ["session", "at", "layer", "at", "layer"]
     assert recs[1]["z"] is None and recs[3]["z"] == 20
     db = plain(g.HarvestDB)
-    harvest.verified_prefix(db, db["chunks"])
+    m = lua.table(bytes=0, roots=lua.table())
+    for n, text in sorted(db["chunks"].items()):
+        g.Harvest.Model.Commit(m, n, len(text.encode()), g.Harvest.Model.Digest(text))
+    for key in ("cut", "bytes", "root", "roots"):
+        assert plain(m)[key] == db["manifest"][key]
     assert list(g.LINES.values()) == [s for _, c in sorted(db["chunks"].items()) for s in c.splitlines() if " count" not in s]
 
 
 
-def evidence():
+def evidence(read):
     lua = collector()
     lua.execute("""
         local H = Harvest
@@ -1143,180 +986,45 @@ def evidence():
         FIRE("QUEST_COMPLETE")
         FIRE("QUEST_COMPLETE")
     """)
-    recs = [harvest.parse_line(s) for s in lua.globals().LINES.values()]
+    recs = read("\n".join(lua.globals().LINES.values()))
     assert [r["quest"] for r in recs if r["kind"]=="handin"] == [27]
     assert [r["items"] for r in recs if r["kind"]=="loot" and r["src"]=="npc"] == [{9768:2}]
     assert len([r for r in recs if r["kind"]=="variant" and r["src"]=="npc"]) == 1
 
 
-def journal_queries():
-    import io
-    import json
+def simultaneous_saves():
     import tempfile
     from pathlib import Path
     from unittest.mock import patch
-    from contextlib import redirect_stdout
     from unittest import TestCase
-
-    result = io.StringIO()
-    with redirect_stdout(result):
-        harvest.quest_lookup(["Eitrigg's", "Wisdom"], [
-            {"kind": "session", "character": "fixture"},
-            {"kind": "done", "base": True, "add": [4903], "drop": [], "at": 100},
-            {"kind": "offer", "window": "detail", "src": "npc", "id": 9077, "at": 110,
-             "rows": [{"quest": 4941, "state": "offer"}]},
-            {"kind": "log", "at": 120, "rows": [{"quest": 4941, "state": "held"}]},
-        ])
-    evidence = result.getvalue()
-    assert all(s in evidence for s in ("[4903]", "successor 4974", "fixture log", "held", "detail npc 9077 offer"))
-    import recipes
-    assert len(list(recipes.seller_terms(252850))) == 2
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        accounts = root / "WTF" / "Account"
-        sv_path = accounts / "First" / "SavedVariables" / "Harvest.lua"
-        sv_path.parent.mkdir(parents=True)
-        link = sv_path.with_name("WowCompanion_Link.lua")
-        other = accounts / "Second" / "SavedVariables" / link.name
-        other.parent.mkdir(parents=True)
-        link.touch()
-        other.hardlink_to(link)
-        with patch.object(harvest.saves.game, "client", return_value=tmp):
-            with TestCase().assertRaisesRegex(ValueError, "ambiguous account"):
-                harvest.saves.newest("WowCompanion_Link")
 
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
-        save = root / "synthetic.lua"
-        first = "0 session time=10 install=A schema=31 start=login\n1 level 41\n2 count"
-        second = "0 session time=20 install=A schema=31 start=chunk\n3 level 42\n4 count"
-
-        def put(generation="G", corrupt=0, pruned=False):
-            lua = Lua()
-            m = lua.table(bytes=0, roots={})
-            for n, text in enumerate((first, second), 1):
-                lua.M.Commit(m, n, len(text), lua.M.Digest(text))
-            # pruned: chunk 1 taken off the save (tools/harvest_archive.py --prune), its copy in the archive only
-            chunks = "[2]=" + json.dumps(second) if pruned else json.dumps(first) + "," + json.dumps(second)
-            save.write_text('HarvestDB={["install"]="A",["seq"]=2,["chunks"]={%s},'
-                            '["manifest"]={["install"]="A",["generation"]="%s",["cut"]=2,'
-                            '["bytes"]=%d,["root"]=%d,["roots"]={%d,%d}}}' %
-                            (chunks, generation, m.bytes, m.root, m.roots[1]+corrupt, m.root))
-
-        def reject():
-            try:
-                journal.refresh()
-            except ValueError:
-                return
-            raise AssertionError("accepted unverified prefix")
-
-        with patch.object(harvest.saves, "newest", return_value=save), patch.object(harvest, "store", return_value=root):
-            put()
-            journal = harvest.Journal()
-            journal.refresh()
-            last = journal.select("level")[-1]
-            assert last["at"] == 23
-            with patch.object(harvest.saves, "variables", side_effect=AssertionError), patch.object(harvest, "parse_line", side_effect=AssertionError):
-                journal.refresh()
-                assert journal.select("level offer")[-1] is last
-            older, later = root / "1.txt", root / "2.txt"
-            later.write_bytes(second.encode())
-            journal.refresh()
-            assert journal.select("level")[-1] is last
-            assert journal.copied_through == 0, "chunk 2 copied, chunk 1 not yet"
-            put(pruned=True)
-            reject()
-            older.write_bytes(first.encode())
-            journal.refresh()
-            assert journal.select("level")[-1] is last and list(journal.chunks) == [1, 2]
-            assert journal.copied_through == 2
-            # a snapshot of chunk files (places_pack --harvest) is taken only as a prefix of the journal
-            snap = root / "snap"
-            snap.mkdir()
-            (snap / "1.txt").write_bytes(first.encode())
-            assert harvest.archive_prefix([snap / "1.txt"], journal.chunks, "A") == {1: first}
-            (snap / "2.txt").write_bytes(first.encode())
-            for paths in ([snap / "2.txt"], [snap / "1.txt", snap / "2.txt"]):
-                try:
-                    harvest.archive_prefix(paths, journal.chunks, "A")
-                except ValueError:
-                    continue
-                raise AssertionError(f"took a gap or a changed chunk as the journal's: {paths}")
-            older.write_bytes(first.replace("41","40").encode())
-            reject()
-            older.write_bytes(first.encode())
-            put()
-            journal.refresh()
-            assert journal.select("level")[-1] is last
-            older.write_bytes(first.replace("41","40").encode())
-            reject()
-            older.write_bytes(first.encode())
-            tail = root / "3.txt"
-            tail.write_bytes(second.encode())
-            reject()
-            tail.unlink()
-            put(corrupt=1)
-            reject()
-            put("H")
-            journal.refresh()
-            assert journal.prefix["generation"] == "H" and journal.select("level")[-1] is not last
-            (root / "0.txt").write_text("0 session start=carried time=1")
-            journal.refresh()
-            assert list(journal.chunks) == [0,1,2]
-            save.write_text("HarvestDB={}")
-            journal.refresh()
-            assert not journal.chunks
-
-    journal.db = {"install":"A", "schema":31}
-    journal.chunks = {3: "0 session schema=31 install=A time=1\n1 container 42 - - - 1\n"
-                         "1 trainer 42 1 2 3 0 - -/10/1/2/available/99,-/2/1/2/available/98,99/4/1/2/available/- 4 3\n"
-                         "3 unit plate 42 99"}
-    point = {"kind": "at", "map": 1, "x": 0, "y": 0, "as": None}
-    walk = [point, {"kind": "session", "start": "chunk"}, dict(point, x=3, y=8),
-            {**point, "x": 10, "as": "taxi"}, dict(point, y=30)]
-    with patch.object(harvest, "map_yards", return_value={1: (1000, 500)}), redirect_stdout(io.StringIO()) as out:
-        harvest.print_path(walk)
-    assert "on foot 5.0 yd" in out.getvalue()
-
-    requests = [["rates"], ["trainers"], ["check"], ["bad-action"], ["trainers","98"]]
-    stdin = io.TextIOWrapper(io.BytesIO("".join(json.dumps(q)+"\n" for q in requests).encode()))
-    with patch.object(sys, "stdin", stdin), patch.object(journal, "refresh"), redirect_stdout(io.StringIO()) as out:
-        harvest.serve(journal)
-    replies = [json.loads(line) for line in out.getvalue().splitlines()]
-    assert [code for code, _ in replies] == [0,0,0,1,0], replies
-    assert "1 busy" in replies[0][1] and "0 item trials, 0 coin trials" in replies[0][1]
-    assert all(s in replies[1][1] for s in ("item 99", "item 98", "spell 99", "10 training points"))
-    assert "chunk 3 line 4" in replies[2][1] and "item 99" not in replies[4][1]
+        accounts = root / "WTF" / "Account"
+        link = accounts / "First" / "SavedVariables" / "WowCompanion_Link.lua"
+        other = accounts / "Second" / "SavedVariables" / link.name
+        link.parent.mkdir(parents=True)
+        other.parent.mkdir(parents=True)
+        link.touch()
+        other.hardlink_to(link)
+        with patch.object(saves.game, "client", return_value=folder):
+            with TestCase().assertRaisesRegex(ValueError, "ambiguous account"):
+                saves.newest("WowCompanion_Link")
 
 
-def digest():
-    """Model.Digest matches harvest.digest byte by byte, its pause at every 4096 bytes, whatever the length."""
-    lua = Lua().lua
-    run = lua.eval("function(text, sum) local at = {} local d = Harvest.Model.Digest(text, sum, function(n) at[#at + 1] = n end) return d, at end")
-    rng = random.Random(20261216)
-    for size in [*range(0, 40), *range(4088, 4104), 8192, 8199, 12289]:
-        data = bytes(rng.randrange(256) for _ in range(size))
-        root = rng.choice([None, 1, rng.randrange(1, 4294967291)])
-        got, at = run(data, root)
-        assert got == harvest.digest(data, root or 1), size
-        assert list(at.values()) == [min(first + 4095, size) for first in range(1, size + 1, 4096)], size
-
-
-def main():
-    digest()
-    journal_queries()
-    rerun_height()
-    evidence()
+def main(read):
+    simultaneous_saves()
+    rerun_height(read)
+    evidence(read)
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 300
     base = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     failed = 0
-    for line in fixed() + impossible() + snapshots():
+    for line in fixed(read) + snapshots(read):
         failed += 1
         print("fixed:", line)
     print(f"seeds {base} to {base + runs - 1} (one again: python -I tools/guard.py tools/test_harvest.py 1 <seed>)")
     for seed in range(base, base + runs):
-        problems = World(random.Random(seed)).run() + Pouches().run(random.Random(seed)) + State().run(random.Random(seed))
+        problems = World(read, random.Random(seed)).run() + Pouches(read).run(random.Random(seed)) + State(read).run(random.Random(seed))
         if problems:
             failed += 1
             if failed <= 8:
@@ -1328,4 +1036,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with compendium.offline() as reader:
+        main(reader)

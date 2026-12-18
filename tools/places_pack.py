@@ -26,9 +26,8 @@ from pathlib import Path
 from statistics import median
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import harvest
+import compendium
 from pack_publish import literal, publish_pack
-import combatlog
 import places_fusion as pf
 import places_truth as pt
 
@@ -337,13 +336,6 @@ end})
     return publish_pack(out_dir, addon_name, title, notes, chunks(), personal=namespace == "mine")
 
 
-def _archive_chunks(harvest_dir, through_chunk=None):
-    if through_chunk is not None:
-        return pf.chunk_files(Path(through_chunk))
-    harvest_dir = Path(harvest_dir)
-    return sorted((p for p in harvest_dir.glob("*.txt") if p.stem.isdigit()), key=lambda p: int(p.stem))
-
-
 def calm_row(r, rungs):
     if (r.get("dead") is False and r.get("tap") is False and r.get("combat") is False
             and r.get("threat") == -1 and r.get("npc") and r.get("life")):
@@ -393,21 +385,12 @@ def extract_harvest(chunks, maps):
     scope, reach, rungs_id, rungs = 0, None, 0, {}
     life_guids = {}
     scope_anchors = defaultdict(list)
-    install = None
-    for expected, (seq, text) in enumerate(chunks, 1):
-        if seq != expected:
-            raise ValueError(f"missing journal chunk {expected}")
-        if not install:
-            install = harvest.parse_line(text.partition("\n")[0]).get("install")
-        harvest.closed(text, install, seq)
-        began, schema = None, 1
-        lines = text.splitlines()
-        for line in lines:
-            if not line:
-                continue
-            r = harvest.parse_line(line, schema)
+    for seq, records in chunks:
+        if seq == 0:
+            continue
+        for r in records:
             if r["kind"] == "session":
-                began, schema = r.get("time"), r.get("schema") or 1
+                schema = r.get("schema") or 1
                 if r.get("start") != "chunk" or not scope:
                     scope = seq
                     life_guids = {}
@@ -417,9 +400,7 @@ def extract_harvest(chunks, maps):
                     census.reset()
                 reach = pf.plate_reach(r)
                 continue
-            if began is None:
-                continue
-            at = began + r["dt"]
+            at = r["at"]
             if r.get("ms") is not None:
                 clock.anchor(scope, at, r["ms"])
                 scope_anchors[scope].append(at - r["ms"] / 1000.0)
@@ -565,7 +546,7 @@ def extract_logs(logs_dir, maps, offsets=None):
                 lines = src
             else:
                 entry = offsets[path.name]
-                if combatlog.prefix_hash(src, entry["offset"]).hexdigest() != entry["digest"]:
+                if pt.prefix_hash(src, entry["offset"]).hexdigest() != entry["digest"]:
                     raise ValueError(f"{path.name}: indexed prefix changed")
                 src.seek(0)
                 lines = pt.prefix(src, entry["offset"])
@@ -846,24 +827,15 @@ def build_cmd(args):
     t0 = time.perf_counter()
     maps = pt.frames(args.data)
     lives, rungs, kills, walk_path, soft_by_life, census, journal = {}, {}, [], {}, {}, None, {}
-    n_chunks = 0
     if args.saved or args.harvest or args.through_chunk:
-        source = harvest.Journal()
-        source.refresh()
-        if not source.db:
-            raise ValueError("a verified Harvest save is required for a local prefix")
-        saved = source.chunks
-        journal = source.prefix
-        if not args.saved:
-            paths = _archive_chunks(args.harvest, args.through_chunk)
-            saved = harvest.archive_prefix(paths, saved, journal["install"])
-        chunks = {n: text for n, text in saved.items() if n > 0}
-        n_chunks = len(chunks)
-        if not n_chunks:
-            raise ValueError("empty journal prefix")
-        if n_chunks != journal["seq"]:
-            journal = harvest.verified_prefix(source.db, {n: t for n, t in source.chunks.items() if n}, n_chunks)
-        lives, rungs, kills, walk_path, soft_by_life, census = extract_harvest(sorted(chunks.items()), maps)
+        path = None if args.saved else args.through_chunk or args.harvest
+        with compendium.journal(path) as (journal, chunks):
+            if not journal:
+                raise ValueError("a verified Harvest save is required for a local prefix")
+            n_chunks = journal["seq"]
+            if not n_chunks:
+                raise ValueError("empty journal prefix")
+            lives, rungs, kills, walk_path, soft_by_life, census = extract_harvest(chunks, maps)
         print(f"harvest: {n_chunks} chunks, {len(lives)} lives, {len(kills)} kills, "
               f"{sum(len(v) for v in soft_by_life.values())} soft, journal={journal}", flush=True)
 

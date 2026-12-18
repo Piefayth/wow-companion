@@ -287,7 +287,7 @@ def installed_archive():
         game.need()
     archive = Path(addons_dir) / "Harvest_Archive"
     if not (archive / "Harvest_Archive.toc").is_file():
-        sys.exit(f"installed Harvest_Archive not found at {archive}; rebuild with tools/harvest_archive.py")
+        sys.exit(f"installed Harvest_Archive not found at {archive}; rebuild with wow-companion harvest-archive build")
     build = game.db2_build()
     if not build:
         sys.exit("no active Forever client in the configured installation")

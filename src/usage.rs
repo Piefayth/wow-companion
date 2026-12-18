@@ -6,60 +6,26 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use crate::{channel, stream, wire::{self, Reading}};
-use wow_companion_settings::{Settings, platform, tool};
+use wow_companion_settings::Settings;
 use wow_companion_voice::Roster;
 
-const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(25);
+mod providers;
 
 fn snapshot() -> Option<Vec<Reading>> {
-    let mut cmd = tool("agent_usage.py", &[]);
     let cfg = Settings::read().ok()?;
     let roster = Roster::read(&cfg);
-    let slots: Vec<_> = roster.active.iter().map(|slot| {
-        let s = slot.wire();
-        let agent = crate::conversation::selection(&cfg, s);
-        (s, agent.cli, agent.model.unwrap_or_default())
-    }).collect();
-    let state_dir = Settings::path()?.parent()?.to_path_buf();
-    cmd.arg(&state_dir).arg(serde_json::to_string(&slots).ok()?);
-    let engines: std::collections::BTreeMap<_, _> = crate::conversation::catalogs()
-        .map(|e| (e.cli, platform::find_program(e.cli).unwrap_or_default())).collect();
-    cmd.arg(serde_json::to_string(&engines).ok()?);
-    let tmp = std::env::temp_dir().join(format!("wc-usage-{}", std::process::id()));
-    let _ = fs::create_dir_all(&tmp);
-    let (in_p, out_p, err_p) = (tmp.join("in"), tmp.join("out"), tmp.join("err"));
-    let _ = fs::write(&in_p, b"");
-    let stdin = fs::File::open(&in_p).ok()?;
-    let stdout_f = fs::File::create(&out_p).ok()?;
-    let stderr_f = fs::File::create(&err_p).ok()?;
-    const GB: u64 = 1 << 30;
-    let (proc, tree) = platform::Contained::spawn_hidden(&cmd, &stdin, &stdout_f, &stderr_f, 2 * GB, 4 * GB, |_, _| Ok(())).ok()?;
-    drop((stdin, stdout_f, stderr_f));
-    let deadline = Instant::now() + SNAPSHOT_TIMEOUT;
-    let ok = loop {
-        if !proc.running() {
-            break proc.exit_code() == Some(0);
+    let agents: Vec<_> = roster.active.iter()
+        .map(|slot| (slot.key(), crate::conversation::selection(&cfg, slot.wire()))).collect();
+    let reports = thread::scope(|scope| {
+        let mut jobs = std::collections::BTreeMap::new();
+        for (_, agent) in &agents {
+            jobs.entry(agent.cli).or_insert_with(|| scope.spawn(|| providers::poll(agent.cli)));
         }
-        if Instant::now() >= deadline || wow_companion_voice::SHUTDOWN.load(Ordering::SeqCst) {
-            if let Err(err) = tree.terminate() { eprintln!("usage: {err}"); }
-            break false;
-        }
-        thread::sleep(Duration::from_millis(100));
-    };
-    let stdout = fs::read(&out_p).unwrap_or_default();
-    let stderr = fs::read(&err_p).unwrap_or_default();
-    let _ = fs::remove_dir_all(&tmp);
-    if !stderr.is_empty() { eprint!("{}", String::from_utf8_lossy(&stderr)); }
-    if !ok { return None; }
-    let mut rows: Vec<Reading> = serde_json::from_slice(&stdout).ok()?;
-    // A provider can omit a row when quotas are unavailable.
-    for (slot, (_, engine, _)) in roster.active.iter().zip(slots) {
-        let slot = slot.key();
-        if !rows.iter().any(|r| r.slot == slot) {
-            rows.push(Reading::empty(slot, engine));
-        }
-    }
-    Some(rows)
+        jobs.into_iter().map(|(cli, job)| (cli, job.join().unwrap())).collect::<std::collections::BTreeMap<_, _>>()
+    });
+    Some(agents.into_iter().map(|(slot, agent)| {
+        reports[agent.cli].reading(slot, agent.cli, agent.model.unwrap_or_default())
+    }).collect())
 }
 
 pub(crate) enum Context {

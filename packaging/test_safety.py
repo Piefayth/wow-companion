@@ -1,10 +1,6 @@
-"""Offline login, dictation and sharing. No game data or network required."""
-import os
+"""Offline login and dictation. No game data or network required."""
 from pathlib import Path
-import runpy
 import sys
-import tempfile
-from unittest.mock import patch, MagicMock
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / "tools"))
@@ -145,35 +141,8 @@ def dictation():
     """)
 
 
-def sharing():
-    upload = runpy.run_path(str(root / "tools/harvest_upload.py"))["main"]
-    with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, LOCALAPPDATA=tmp):
-        base = Path(tmp) / "wow-companion"
-        config = base / "harvest.toml"
-        for name in ["A", "B"]:
-            store = base / "harvest" / name
-            store.mkdir(parents=True)
-            for chunk in ["1.txt", "2.txt"]:
-                (store / chunk).write_bytes(b"example")
-
-        def revoke(request, timeout):
-            assert request.full_url.endswith("/chunks/B/1")
-            config.write_text("")
-            response = MagicMock()
-            response.__enter__.return_value.status = 200
-            return response
-
-        with patch("urllib.request.urlopen", side_effect=revoke) as send:
-            upload()
-            send.assert_not_called()
-            config.write_text('install = "B"\ntoken = "test"\n')
-            upload()
-            upload()
-            send.assert_called_once()
-
 
 offline()
 selection()
 dictation()
-sharing()
-print("Offline mailbox, dictation ownership and upload revocation passed")
+print("Offline mailbox and dictation ownership passed")

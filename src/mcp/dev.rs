@@ -222,6 +222,12 @@ fn wc_dev(command: &Command, timeout_s: u64) -> io::Result<String> {
     result(code, &bytes)
 }
 
+pub(crate) fn archive(mode: &str) -> io::Result<()> {
+    let call = DevTool::HarvestArchive.prepare(json!({"mode":mode}))?;
+    println!("{}", call()?);
+    Ok(())
+}
+
 fn execute(target: DevTool, args: Vec<String>) -> io::Result<String> {
     match target {
         DevTool::Impact => {
@@ -242,12 +248,15 @@ fn execute(target: DevTool, args: Vec<String>) -> io::Result<String> {
             wc_dev(&command, 30)
         }
         DevTool::HarvestArchive => {
-            let settings = Settings::load();
+            let settings = Settings::read()?;
             let addons = Path::new(settings.get("addons").ok_or_else(|| io::Error::other("no AddOns folder"))?);
             let version = crate::game::version(addons)?.ok_or_else(|| io::Error::other("no active Forever build"))?;
             let save = crate::context::saved_variables(addons, "Harvest").ok_or_else(|| io::Error::other("no Harvest save"))?;
-            let mut command = Command::new("cargo");
-            command.current_dir(settings::home()).env("WOWSIM_ADDONS", settings::home().join("addon")).args(["run", "--quiet", "--manifest-path",
+            for table in ["UiMap", "UiMapAssignment"] {
+                crate::items::gamedata::table_path(table, None, &version)?;
+            }
+            let mut command = Command::new("wc-dev");
+            command.current_dir(settings::home()).env("WOWSIM_ADDONS", settings::home().join("addon")).args(["cargo","run", "--quiet", "--manifest-path",
                 "crates/wowsim-core/Cargo.toml", "--locked", "--release", "-j", "2", "--bin", "wowsim",
                 "--", "harvest-archive"]).args(args).arg(settings::made_dir()?).arg(addons).arg(save).arg(version);
             wc_dev(&command, 180)

@@ -66,7 +66,7 @@ pub(crate) const COLUMNS: &[&str] = &[
     "inputs",
 ];
 
-fn skill_name(id: &str) -> Option<&'static str> {
+pub(crate) fn skill_name(id: &str) -> Option<&'static str> {
     SKILLS.iter().find(|&&(k, _)| k == id).map(|&(_, v)| v)
 }
 
@@ -124,7 +124,7 @@ fn py_sig3(x: f64) -> f64 {
     py_fmt_g_prec(x, 3).parse::<f64>().unwrap_or(x)
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub(crate) struct Craft {
     pub(crate) spell: String,
     pub(crate) name: String,
@@ -159,7 +159,77 @@ fn get_col<'a>(row: &'a [String], idx: Option<usize>) -> &'a str {
     idx.and_then(|i| row.get(i)).map(String::as_str).unwrap_or("")
 }
 
-/// Every craft the client knows, matching `tools/recipes.py` (`crafts()`) in exact order.
+pub(crate) struct Cooldowns {
+    categories: HashMap<String, String>,
+    spells: HashMap<String, (i64, Option<String>)>,
+}
+
+impl Cooldowns {
+    pub(crate) fn get(&self, spell: &str) -> Option<&(i64, Option<String>)> {
+        self.spells.get(spell)
+    }
+
+    fn category(&self, id: Option<&str>) -> String {
+        let id = id.unwrap_or("unknown");
+        self.categories.get(id).cloned().unwrap_or_else(|| format!("category {id}"))
+    }
+}
+
+pub(crate) fn cooldowns(build: &str) -> io::Result<Cooldowns> {
+    // SpellCategory
+    let (sc_h, sc_rows) = read_db2_table("SpellCategory", build)?;
+    let mut spell_cats: HashMap<String, String> = HashMap::new();
+    if !sc_rows.is_empty() {
+        let sc_id = col_index(&sc_h, "ID")?;
+        let sc_name = col_index(&sc_h, "Name_lang")?;
+        for r in &sc_rows {
+            spell_cats
+                .entry(get_col(r, Some(sc_id)).to_owned())
+                .or_insert_with(|| get_col(r, Some(sc_name)).to_owned());
+        }
+    }
+    let mut cooldowns = Cooldowns { categories: spell_cats, spells: HashMap::new() };
+
+    // SpellCategories + SpellCooldowns
+    let (sg_h, sg_rows) = read_db2_table("SpellCategories", build)?;
+    let mut cat_of: HashMap<String, String> = HashMap::new();
+    if !sg_rows.is_empty() {
+        let sg_spell = col_index(&sg_h, "SpellID")?;
+        let sg_cat = col_index(&sg_h, "Category")?;
+        let sg_diff = col_index(&sg_h, "DifficultyID")?;
+        for r in &sg_rows {
+            if get_col(r, Some(sg_diff)) == "0" {
+                cat_of.insert(get_col(r, Some(sg_spell)).to_owned(), get_col(r, Some(sg_cat)).to_owned());
+            }
+        }
+    }
+
+    let (cd_h, cd_rows) = read_db2_table("SpellCooldowns", build)?;
+    if !cd_rows.is_empty() {
+        let cd_spell = col_index(&cd_h, "SpellID")?;
+        let cd_diff = col_index(&cd_h, "DifficultyID")?;
+        let cd_own = col_index(&cd_h, "RecoveryTime")?;
+        let cd_shared = col_index(&cd_h, "CategoryRecoveryTime")?;
+        for r in &cd_rows {
+            if get_col(r, Some(cd_diff)) != "0" {
+                continue;
+            }
+            let own = get_col(r, Some(cd_own)).parse::<i64>().unwrap_or(0);
+            let shared = get_col(r, Some(cd_shared)).parse::<i64>().unwrap_or(0);
+            let spell = get_col(r, Some(cd_spell));
+            if shared > own {
+                let cname = cooldowns.category(cat_of.get(spell).map(String::as_str));
+                cooldowns.spells.insert(spell.to_owned(), (shared, Some(cname)));
+            } else if own != 0 {
+                cooldowns.spells.insert(spell.to_owned(), (own, None));
+            }
+        }
+    }
+
+    Ok(cooldowns)
+}
+
+/// Profession recipes in client order, followed by item-use crafts.
 pub(crate) fn load_crafts(census: &Census) -> io::Result<Vec<Craft>> {
     let build = &census.source.client;
 
@@ -208,61 +278,7 @@ pub(crate) fn load_crafts(census: &Census) -> io::Result<Vec<Craft>> {
         }
     }
 
-    // SpellCategory
-    let (sc_h, sc_rows) = read_db2_table("SpellCategory", build)?;
-    let mut spell_cats: HashMap<String, String> = HashMap::new();
-    if !sc_rows.is_empty() {
-        let sc_id = col_index(&sc_h, "ID")?;
-        let sc_name = col_index(&sc_h, "Name_lang")?;
-        for r in &sc_rows {
-            spell_cats
-                .entry(get_col(r, Some(sc_id)).to_owned())
-                .or_insert_with(|| get_col(r, Some(sc_name)).to_owned());
-        }
-    }
-    let lookup_cat = |cat: Option<&str>| -> String {
-        match cat {
-            Some(c) => spell_cats.get(c).cloned().unwrap_or_else(|| format!("category {c}")),
-            None => "category None".to_owned(),
-        }
-    };
-
-    // SpellCategories + SpellCooldowns
-    let (sg_h, sg_rows) = read_db2_table("SpellCategories", build)?;
-    let mut cat_of: HashMap<String, String> = HashMap::new();
-    if !sg_rows.is_empty() {
-        let sg_spell = col_index(&sg_h, "SpellID")?;
-        let sg_cat = col_index(&sg_h, "Category")?;
-        let sg_diff = col_index(&sg_h, "DifficultyID")?;
-        for r in &sg_rows {
-            if get_col(r, Some(sg_diff)) == "0" {
-                cat_of.insert(get_col(r, Some(sg_spell)).to_owned(), get_col(r, Some(sg_cat)).to_owned());
-            }
-        }
-    }
-
-    let (cd_h, cd_rows) = read_db2_table("SpellCooldowns", build)?;
-    let mut cds: HashMap<String, (i64, Option<String>)> = HashMap::new();
-    if !cd_rows.is_empty() {
-        let cd_spell = col_index(&cd_h, "SpellID")?;
-        let cd_diff = col_index(&cd_h, "DifficultyID")?;
-        let cd_own = col_index(&cd_h, "RecoveryTime")?;
-        let cd_shared = col_index(&cd_h, "CategoryRecoveryTime")?;
-        for r in &cd_rows {
-            if get_col(r, Some(cd_diff)) != "0" {
-                continue;
-            }
-            let own = get_col(r, Some(cd_own)).parse::<i64>().unwrap_or(0);
-            let shared = get_col(r, Some(cd_shared)).parse::<i64>().unwrap_or(0);
-            let spell = get_col(r, Some(cd_spell));
-            if shared > own {
-                let cname = lookup_cat(cat_of.get(spell).map(String::as_str));
-                cds.insert(spell.to_owned(), (shared, Some(cname)));
-            } else if own != 0 {
-                cds.insert(spell.to_owned(), (own, None));
-            }
-        }
-    }
+    let cooldowns = cooldowns(build)?;
 
     // Item effects (`taught` and `used`)
     let mut taught: HashMap<String, Vec<String>> = HashMap::new();
@@ -295,7 +311,7 @@ pub(crate) fn load_crafts(census: &Census) -> io::Result<Vec<Craft>> {
                       acquire: Option<String>,
                       item: Option<String>|
      -> Craft {
-        let (cd, shared) = cds.get(spell).cloned().unwrap_or((0, None));
+        let (cd, shared) = cooldowns.get(spell).cloned().unwrap_or((0, None));
         let name = spell
             .parse::<u32>()
             .ok()
@@ -378,7 +394,7 @@ pub(crate) fn load_crafts(census: &Census) -> io::Result<Vec<Craft>> {
         if own.max(shared) > c.cooldown {
             c.cooldown = own.max(shared);
             c.shared = if shared > own {
-                Some(lookup_cat(e.get("SpellCategoryID").map(String::as_str)))
+                Some(cooldowns.category(e.get("SpellCategoryID").map(String::as_str)))
             } else {
                 None
             };
@@ -402,7 +418,7 @@ pub(crate) fn vendor_shops(lists: &HarvestLists) -> HashMap<String, Vec<VendorSh
     for (npc, rows) in &lists.vendors {
         for (&item, r) in rows {
             if r.stock == Some(-1)
-                && !r.has_items
+                && !r.requires_items()
                 && r.currencies.is_empty()
                 && let (Some(price), Some(stack)) = (r.price, r.stack)
                 && price > 0

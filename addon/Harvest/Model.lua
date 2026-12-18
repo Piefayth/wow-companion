@@ -593,7 +593,7 @@ for schema = 1, 31 do
 	journalSchema.BEFORE[schema].empty = journalSchema.BEFORE[schema].empty or { "window", "map", "x", "y", "rank", "source" }
 end
 -- The fields (and rows' values) that are booleans, written "1" and "0": a reader turns them back
--- into true and false by this set (Records.lua and tools/harvest.py), never by
+-- into true and false by this set (Records.lua and wow-companion harvest), never by
 -- the word ("0" is a true value in Lua)
 journalSchema.FLAGS = {}
 for _, name in ipairs({ "tap", "mixed", "filtered", "usable", "repair", "known", "dead", "base", "attack", "raid", "won", "busy",
@@ -699,7 +699,7 @@ end
 --         and its last, t seconds before the record, x and y in yards, written as it ends (a sample
 --         not carried, another instance, M.TravelEnd at a loading screen or logout) or reaches
 --         RIDE_MAX rows (the next begins there): a boat's or zeppelin's course and time, so its
---         phase; tools/harvest.py joins a ride's stretches across its stops
+--         phase; wow-companion harvest joins a ride's stretches across its stops
 -- M.TravelSample returns carried (as above) and unexplained (moved faster than the player's own
 -- speed explains, on no taxi: whether GetUnitSpeed reads 0 on a boat at all; Travel.lua counts both).
 M.JUMP, M.CARRIED, M.RIDE_EVERY, M.RIDE_MAX = 100, 0.5, 1, 900

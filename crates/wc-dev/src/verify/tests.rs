@@ -51,7 +51,7 @@ fn addon_runtime_inputs() {
         assert_eq!(affected_cargo_suites(&set(input)), [REPOSITORY, WORKSPACE, CHECKLIST]);
     }
     assert_eq!(affected_cargo_suites(&set("src/mcp/live/place.lua")), [REPOSITORY, WORKSPACE, SHIPPING, CHECKLIST]);
-    for input in ["tools/harvest.py", "tools/data/eglink_pack.py"] {
+    for input in ["tools/compendium.py", "tools/data/eglink_pack.py"] {
         assert_eq!(affected_cargo_suites(&set(input)), [REPOSITORY, WORKSPACE]);
     }
     for input in ["src/items.rs", "src/items/gamedata.rs"] {
@@ -79,14 +79,14 @@ fn addon_runtime_inputs() {
 #[test]
 fn inventory_and_ownership() -> Result<()> {
     let files = files();
-    assert_eq!(files.len(), 88);
+    assert_eq!(files.len(), 86);
     let registry = suites::registry(&files)?;
     assert_eq!(
         registry["common"],
         set("test_api_surface.py test_game_data.py test_guard.py test_inputs.py test_luagame.py test_requirements.py")
     );
     assert_eq!(registry["compendium"], set(
-        "test_combatlog.py test_drop_geography.py test_eglink_pack.py test_harvest.py test_map_overlays.py
+        "test_drop_geography.py test_eglink_pack.py test_harvest.py test_map_overlays.py
          test_pack_publish.py test_places_fusion.py test_places_pack.py test_spells_pack.py"
     ));
     assert!(set("test_npc_guides.py test_thunder_bluff.py").is_subset(&registry["nav"]));
@@ -95,7 +95,7 @@ fn inventory_and_ownership() -> Result<()> {
             .is_subset(&registry["market"])
     );
     assert!(registry["motion"].contains("test_bags_full.py"));
-    let mcp = "agent_panel link_receipts sandbox export jobs stream_channel items harvest combatlog crafts market_price
+    let mcp = "agent_panel link_receipts sandbox export jobs stream_channel items harvest crafts market_price
         market_scan money_words saves errand_kinds errands_route";
     assert_eq!(
         registry["mcp"],
@@ -110,12 +110,12 @@ fn inventory_and_ownership() -> Result<()> {
     assert_eq!(full.checks, expected);
     for (area, count) in [
         ("common", 0),
-        ("compendium", 9),
-        ("agent", 33),
+        ("compendium", 8),
+        ("agent", 32),
         ("nav", 4),
         ("market", 33),
         ("motion", 24),
-        ("mcp", 16),
+        ("mcp", 15),
     ] {
         let p = plan(&ids(area), &files, &[])?;
         assert_eq!(p.checks.len(), count + registry["common"].len() + 1, "{area}");
