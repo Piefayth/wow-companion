@@ -3,7 +3,7 @@ use crate::{
     agent::kill_tree,
     git,
     machine::{Event, JobKind, Stage, TaskState},
-    model::{PRIORITIES, Task},
+    model::{PRIORITIES, Task, WORKERS},
     runner::View,
     store::{FeedLine, SlotLive, Store},
 };
@@ -80,6 +80,33 @@ pub fn set_priority(store: &Store, id: &str, priority: &str) -> Result<()> {
     })
 }
 
+/// Who works a card and who reviews it. `None` keeps a field; an empty model is the CLI's own
+/// default, and an empty reviewer means no review. It holds from the card's next job; a new worker
+/// starts a fresh session, since only the worker holding a session can resume it.
+pub fn assign(store: &Store, id: &str, worker: Option<&str>, model: Option<&str>, reviewer: Option<&str>) -> Result<()> {
+    if let Some(w) = worker
+        && !WORKERS.contains(&w)
+    {
+        bail!("worker must be one of {WORKERS:?}");
+    }
+    let set = |s: &str| Some(s.trim()).filter(|s| !s.is_empty()).map(String::from);
+    store.edit_queue(|q| match q.tasks.iter_mut().find(|t| t.id == id) {
+        Some(t) => {
+            if let Some(w) = worker {
+                t.worker = Some(w.into());
+            }
+            if let Some(m) = model {
+                t.model = set(m);
+            }
+            if let Some(r) = reviewer {
+                t.reviewer = set(r);
+            }
+            Ok(())
+        }
+        None => bail!("no card {id}"),
+    })
+}
+
 /// How many worktree slots cards may work in at once (`policy.max_wip`).
 pub fn set_slots(store: &Store, slots: usize) -> Result<()> {
     if slots == 0 {
@@ -112,6 +139,8 @@ pub struct Status {
     pub paused: bool,
     /// Worktree slots cards may work in at once (`set_slots`).
     pub slots: usize,
+    /// The workers a card may name.
+    pub workers: [&'static str; 3],
     pub hold: Option<String>,
     /// The machine's CPU tickets now; none while no broker runs (nothing is computing).
     pub tickets: Option<Tickets>,
@@ -183,7 +212,7 @@ pub fn status(store: &Store, hold: Option<String>, feed: usize) -> Result<Status
     let tickets = wc_tickets::status(&wc_tickets::pipe_name())
         .ok()
         .map(|t| Tickets { held: t.held, budget: t.budget, waiting: t.waiting, admit: t.admit });
-    Ok(Status { slots: view.queue.policy.max_wip, base_branch: view.queue.policy.base_branch, paused, hold, tickets, cards })
+    Ok(Status { workers: WORKERS, slots: view.queue.policy.max_wip, base_branch: view.queue.policy.base_branch, paused, hold, tickets, cards })
 }
 
 /// Everything about one card, for the board's card view.

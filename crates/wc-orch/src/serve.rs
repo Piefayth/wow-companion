@@ -246,6 +246,13 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
             &mut stream,
             board.store().and_then(|s| commands::set_priority(&s, &id("/api/priority/").unwrap_or_default(), &text("priority").unwrap_or_default())),
         ),
+        // Raw strings, so an empty model or reviewer clears it.
+        "POST" if id("/api/assign/").is_some() => done(
+            &mut stream,
+            board.store().and_then(|s| {
+                commands::assign(&s, &id("/api/assign/").unwrap_or_default(), json["worker"].as_str(), json["model"].as_str(), json["reviewer"].as_str())
+            }),
+        ),
         "POST" if req.path == "/api/slots" => match json["slots"].as_u64() {
             None => respond(&mut stream, "400 Bad Request", "application/json", br#"{"error":"slots must be a number"}"#),
             Some(n) => done(&mut stream, board.store().and_then(|s| commands::set_slots(&s, n as usize))),
@@ -421,6 +428,11 @@ mod tests {
         assert!(post(port, "/api/priority/c1", r#"{"priority":"P0"}"#, "").contains("\"ok\":true"));
         assert!(post(port, "/api/priority/c1", r#"{"priority":"P9"}"#, "").starts_with("HTTP/1.1 400"));
         assert_eq!(store.queue().unwrap().tasks[0].priority, "P0");
+        assert!(post(port, "/api/assign/c1", r#"{"worker":"agy","model":"gemini-4-neon-high","reviewer":"opus"}"#, "").contains("\"ok\":true"));
+        assert!(post(port, "/api/assign/c1", r#"{"model":""}"#, "").contains("\"ok\":true"));
+        assert!(post(port, "/api/assign/c1", r#"{"worker":"gpt"}"#, "").starts_with("HTTP/1.1 400"));
+        let t = &store.queue().unwrap().tasks[0];
+        assert_eq!((t.worker.as_deref(), t.model.as_deref(), t.reviewer.as_deref()), (Some("agy"), None, Some("opus")));
         assert!(post(port, "/api/slots", r#"{"slots":3}"#, "").contains("\"ok\":true"));
         assert_eq!(store.queue().unwrap().policy.max_wip, 3);
         assert!(post(port, "/api/enqueue", r#"{"title":"Fix the thing","priority":"P2"}"#, "").contains("fix-the-thing"));

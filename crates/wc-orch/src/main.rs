@@ -48,6 +48,16 @@ enum Cmd {
         notes: Option<String>,
     },
     Priority { id: String, priority: String },
+    /// Who works and reviews a card; an empty --model is the CLI's default, an empty --reviewer no review.
+    Assign {
+        id: String,
+        #[arg(long)]
+        worker: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        reviewer: Option<String>,
+    },
     /// How many cards may work at once, each in its own worktree slot.
     Slots { n: usize },
     /// Stop launching jobs (running ones finish).
@@ -178,6 +188,9 @@ fn main() -> Result<()> {
         Cmd::Stop { id } => commands::stop(&store, &id)?,
         Cmd::Enqueue { title, priority, notes } => println!("{}", commands::enqueue(&store, &title, &priority, notes)?),
         Cmd::Priority { id, priority } => commands::set_priority(&store, &id, &priority)?,
+        Cmd::Assign { id, worker, model, reviewer } => {
+            commands::assign(&store, &id, worker.as_deref(), model.as_deref(), reviewer.as_deref())?
+        }
         Cmd::Slots { n } => commands::set_slots(&store, n)?,
         Cmd::Pause => store.set_paused(true)?,
         Cmd::Resume => store.set_paused(false)?,
