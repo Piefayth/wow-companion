@@ -5,7 +5,7 @@ use crate::orch::{
     metrics::{self, CardMetrics, CmdTiming, SuiteCount},
     pool,
     state::{
-        SlotState, Store, Task, VerifyPermit, check_disk_headroom, kill_process_tree, now_unix,
+        ModelInfo, SlotState, Store, Task, VerifyPermit, check_disk_headroom, kill_process_tree, now_unix,
         parse_verify_eligible,
     },
 };
@@ -20,6 +20,7 @@ use std::{
 };
 
 const WORKER_TIMEOUT_SECS: u64 = 2700; // 45 min hard wall fuse per worker invocation
+const CLAUDE_EFFORT: &str = "medium";
 
 #[derive(Debug, Clone)]
 pub struct WorkerOutcome {
@@ -286,7 +287,7 @@ pub fn run_task(
                         &format!(
                             "VERIFY failed after {} fix round(s) on branch {branch}:\n{}",
                             policy.max_ci_rounds,
-                            tail_lines(&failure_excerpt, 30)
+                            extract_failure_summary(&failure_excerpt, 45)
                         ),
                     );
                 }
@@ -653,7 +654,7 @@ fn build_fix_prompt(
         title = task.title,
         spec = spec.trim(),
         diff_stat = diff_stat.trim(),
-        failure = tail_lines(failure, 80),
+        failure = extract_failure_summary(failure, 90),
     )
 }
 
@@ -746,9 +747,16 @@ fn invoke_worker(
     let stdout = child.stdout.take().expect("piped stdout");
     let reader = BufReader::new(stdout);
     let started = Instant::now();
-    let mut codex_usage = CodexRolloutTracker::default();
-    let mut claude_usage = ClaudeUsageTracker::default();
-    let mut last_usage_poll = Instant::now();
+    let mut stream = WorkerStream::new(worker, model_override);
+    let mut reported = ModelInfo::default();
+    let mut report_model = |info: &ModelInfo| {
+        if info != &reported
+            && (info.model.is_some() || info.effort.is_some())
+            && store.append_model(task_id, info).is_ok()
+        {
+            reported.clone_from(info);
+        }
+    };
     let mut last_text = String::new();
     let mut capped: Option<String> = None;
     let mut active_cmds: BTreeMap<String, (Instant, String)> = BTreeMap::new();
@@ -771,10 +779,7 @@ fn invoke_worker(
             let _ = child.kill();
             break;
         }
-        if let Some(parsed) = parse_stream_event(worker, &line) {
-            if let Some(tid) = parsed.thread_id {
-                codex_usage.set_thread_id(tid);
-            }
+        if let Some(parsed) = stream.parse(&line) {
             if let Some((cid, ctext)) = parsed.cmd_started {
                 active_cmds.insert(cid, (Instant::now(), ctext));
             }
@@ -787,45 +792,18 @@ fn invoke_worker(
                     exit_code,
                 });
             }
-            match parsed.usage {
-                UsageUpdate::None => {}
-                UsageUpdate::CodexTurnCompleted(tot) => {
-                    codex_usage.poll();
-                    codex_usage.record_turn_completed_floor(tot);
-                }
-                UsageUpdate::ClaudeAssistant { msg_id, tokens } => {
-                    claude_usage.record_assistant(msg_id, tokens);
-                }
-                UsageUpdate::ClaudeResult { num_turns, tokens } => {
-                    claude_usage.record_result(num_turns, tokens);
-                }
-            }
-            if worker == "astra" && last_usage_poll.elapsed() >= Duration::from_secs(2) {
-                last_usage_poll = Instant::now();
-                codex_usage.poll();
-            }
             if let Some(txt) = parsed.assistant_text {
                 last_text = txt;
             }
-            let (cur_turns, cur_tokens) = if worker == "astra" {
-                (codex_usage.turns, codex_usage.tokens)
-            } else {
-                (claude_usage.turns(), claude_usage.tokens())
-            };
+            let (cur_turns, cur_tokens, info) = stream.usage();
+            report_model(info);
             let usage_changed = cur_turns != last_reported_turns || cur_tokens != last_reported_tokens;
+            let has_message = parsed.feed_msg.is_some();
             if let Some(feed_msg) = parsed.feed_msg {
                 let _ = store.append_feed(task_id, parsed.kind, &feed_msg);
                 last_line = feed_msg;
-                last_reported_turns = cur_turns;
-                last_reported_tokens = cur_tokens;
-                let _ = slot_progress(
-                    store,
-                    slot_name,
-                    base_turns + cur_turns,
-                    base_tokens + cur_tokens,
-                    &last_line,
-                );
-            } else if usage_changed {
+            }
+            if has_message || usage_changed {
                 last_reported_turns = cur_turns;
                 last_reported_tokens = cur_tokens;
                 let _ = slot_progress(
@@ -840,14 +818,11 @@ fn invoke_worker(
     }
 
     let status = child.wait().context("waiting for worker process")?;
-    if worker == "astra" {
-        codex_usage.poll();
+    if let WorkerStream::Codex(tracker) = &mut stream {
+        tracker.poll();
     }
-    let (turns, tokens) = if worker == "astra" {
-        (codex_usage.turns, codex_usage.tokens)
-    } else {
-        (claude_usage.turns(), claude_usage.tokens())
-    };
+    let (turns, tokens, info) = stream.usage();
+    report_model(info);
     let last_message = fs::read_to_string(&last_msg_path)
         .ok()
         .filter(|s| !s.trim().is_empty())
@@ -898,7 +873,7 @@ fn build_worker_command(
             "--strict-mcp-config",
             "--dangerously-skip-permissions",
             "--effort",
-            "medium",
+            CLAUDE_EFFORT,
         ]);
         if let Some(m) = model_override {
             c.args(["--model", m]);
@@ -918,19 +893,49 @@ fn build_worker_command(
     Ok(cmd)
 }
 
-enum UsageUpdate {
-    None,
-    CodexTurnCompleted(u64),
-    ClaudeAssistant { msg_id: Option<String>, tokens: u64 },
-    ClaudeResult { num_turns: Option<u32>, tokens: u64 },
+enum WorkerStream {
+    Codex(CodexRolloutTracker),
+    Claude(ClaudeUsageTracker),
 }
 
+impl WorkerStream {
+    fn new(worker: &str, model_override: Option<&str>) -> Self {
+        if worker == "astra" {
+            Self::Codex(CodexRolloutTracker::default())
+        } else {
+            Self::Claude(ClaudeUsageTracker {
+                model_info: ModelInfo {
+                    model: model_override.map(String::from),
+                    effort: Some(CLAUDE_EFFORT.into()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+        }
+    }
+
+    fn usage(&self) -> (u32, u64, &ModelInfo) {
+        match self {
+            Self::Codex(c) => (c.turns, c.tokens, &c.model_info),
+            Self::Claude(c) => (c.turns(), c.tokens(), &c.model_info),
+        }
+    }
+
+    fn parse(&mut self, line: &str) -> Option<ParsedEvent> {
+        let v: serde_json::Value = serde_json::from_str(line).ok()?;
+        let ty = v["type"].as_str()?;
+        match self {
+            Self::Codex(c) => c.parse(ty, &v),
+            Self::Claude(c) => c.parse(ty, &v),
+        }
+    }
+}
+
+#[derive(Default)]
 struct ParsedEvent {
-    usage: UsageUpdate,
     kind: &'static str,
     feed_msg: Option<String>,
     assistant_text: Option<String>,
-    thread_id: Option<String>,
     cmd_started: Option<(String, String)>,
     cmd_completed: Option<(String, Option<i32>)>,
 }
@@ -944,6 +949,7 @@ fn claude_usage_tokens(u: &serde_json::Value) -> u64 {
 
 #[derive(Default)]
 struct ClaudeUsageTracker {
+    model_info: ModelInfo,
     per_msg: BTreeMap<String, u64>,
     anon_seq: u64,
     final_turns: Option<u32>,
@@ -951,6 +957,50 @@ struct ClaudeUsageTracker {
 }
 
 impl ClaudeUsageTracker {
+    fn parse(&mut self, ty: &str, v: &serde_json::Value) -> Option<ParsedEvent> {
+        let mut event = ParsedEvent::default();
+        match ty {
+            "system" if v["subtype"] == "init" && v["parent_tool_use_id"].is_null() => {
+                if let Some(model) = v["model"].as_str() {
+                    self.model_info.model = Some(model.into());
+                }
+                self.model_info.cli_version = v["claude_code_version"].as_str().map(String::from);
+            }
+            "assistant" => {
+                let m = v.get("message")?;
+                if v["parent_tool_use_id"].is_null()
+                    && let Some(model) = m["model"].as_str()
+                {
+                    self.model_info.model = Some(model.into());
+                }
+                self.record_assistant(m["id"].as_str().map(String::from), claude_usage_tokens(&m["usage"]));
+                event.kind = "tool";
+                for block in m["content"].as_array().into_iter().flatten() {
+                    match block["type"].as_str() {
+                        Some("tool_use") => {
+                            let name = block["name"].as_str().unwrap_or("tool");
+                            event.feed_msg = Some(format!("tool: {name}"));
+                        }
+                        Some("text") => {
+                            if let Some(t) = block["text"].as_str() {
+                                event.assistant_text = Some(t.into());
+                                event.feed_msg.get_or_insert_with(|| truncate(&first_line(t), 120));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            "result" => {
+                let turns = v["num_turns"].as_u64().map(|n| n as u32);
+                self.record_result(turns, claude_usage_tokens(&v["usage"]));
+                event.assistant_text = v["result"].as_str().map(String::from);
+            }
+            _ => return None,
+        }
+        Some(event)
+    }
+
     fn record_assistant(&mut self, msg_id: Option<String>, tokens: u64) {
         let key = msg_id.unwrap_or_else(|| {
             self.anon_seq += 1;
@@ -981,11 +1031,12 @@ impl ClaudeUsageTracker {
     }
 }
 
-/// Incrementally tracks real LLM turns and cumulative tokens from Codex's rollout JSONL.
-/// Each distinct `token_count` event with increasing `total_token_usage.total_tokens` is 1 LLM turn.
+/// Read only complete rollout records. Increasing cumulative token counts mark distinct turns.
 #[derive(Default)]
 struct CodexRolloutTracker {
+    model_info: ModelInfo,
     thread_id: Option<String>,
+    last_poll: Option<Instant>,
     path: Option<PathBuf>,
     offset: u64,
     turns: u32,
@@ -993,11 +1044,34 @@ struct CodexRolloutTracker {
 }
 
 impl CodexRolloutTracker {
-    fn set_thread_id(&mut self, tid: String) {
-        self.thread_id = Some(tid);
+    fn parse(&mut self, ty: &str, v: &serde_json::Value) -> Option<ParsedEvent> {
+        match ty {
+            "thread.started" => {
+                self.thread_id = Some(v["thread_id"].as_str()?.into());
+                self.poll();
+            }
+            "turn.started" => self.poll(),
+            "turn.completed" => {
+                self.poll();
+                let usage = &v["usage"];
+                let input = usage["input_tokens"].as_u64().unwrap_or(0);
+                let output = usage["output_tokens"].as_u64().unwrap_or(0);
+                self.record_turn_completed_floor(input + output);
+            }
+            _ => {
+                let item = parse_codex_item(ty, &v["item"]);
+                if self.last_poll.is_none_or(|t| t.elapsed() < Duration::from_secs(2)) {
+                    return item;
+                }
+                self.poll();
+                return Some(item.unwrap_or_default());
+            }
+        }
+        Some(ParsedEvent::default())
     }
 
     fn poll(&mut self) {
+        self.last_poll = Some(Instant::now());
         if self.path.is_none() {
             let Some(tid) = self.thread_id.as_deref() else {
                 return;
@@ -1025,18 +1099,34 @@ impl CodexRolloutTracker {
         };
         let complete = &buf[..=last_nl];
         self.offset += complete.len() as u64;
-        for line in String::from_utf8_lossy(complete).lines() {
-            if !line.contains("\"token_count\"") {
+        for line in complete.split(|&b| b == b'\n') {
+            let Ok(record) = serde_json::from_slice::<RolloutRecord>(line) else {
                 continue;
-            }
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(line)
-                && let Some(tot) = v
-                    .pointer("/payload/info/total_token_usage/total_tokens")
-                    .and_then(|n| n.as_u64())
-                && tot > self.tokens
-            {
-                self.turns += 1;
-                self.tokens = tot;
+            };
+            match record {
+                RolloutRecord::SessionMeta { model_provider, cli_version } => {
+                    self.model_info.model_provider = model_provider;
+                    self.model_info.cli_version = cli_version;
+                }
+                RolloutRecord::TurnContext { model, effort } => {
+                    if self.model_info.model.as_ref() != Some(&model) {
+                        self.model_info.context_window = None;
+                    }
+                    self.model_info.model = Some(model);
+                    self.model_info.effort = effort;
+                }
+                RolloutRecord::EventMsg { kind, info: Some(info) } if kind == "token_count" => {
+                    if let Some(window) = info.model_context_window {
+                        self.model_info.context_window = Some(window);
+                    }
+                    if let Some(usage) = info.total_token_usage
+                        && usage.total_tokens > self.tokens
+                    {
+                        self.turns += 1;
+                        self.tokens = usage.total_tokens;
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -1051,150 +1141,59 @@ impl CodexRolloutTracker {
     }
 }
 
-fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
-    let v: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
-    let ty = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
-    if worker == "astra" {
-        match ty {
-            "thread.started" => {
-                let tid = v.get("thread_id").and_then(|s| s.as_str()).map(String::from)?;
-                Some(ParsedEvent {
-                    usage: UsageUpdate::None,
-                    kind: "info",
-                    feed_msg: None,
-                    assistant_text: None,
-                    thread_id: Some(tid),
-                    cmd_started: None,
-                    cmd_completed: None,
-                })
-            }
-            "turn.completed" => {
-                let usage = v.get("usage");
-                let input = usage.and_then(|u| u.get("input_tokens")).and_then(|n| n.as_u64()).unwrap_or(0);
-                let output = usage.and_then(|u| u.get("output_tokens")).and_then(|n| n.as_u64()).unwrap_or(0);
-                Some(ParsedEvent {
-                    usage: UsageUpdate::CodexTurnCompleted(input + output),
-                    kind: "info",
-                    feed_msg: None,
-                    assistant_text: None,
-                    thread_id: None,
-                    cmd_started: None,
-                    cmd_completed: None,
-                })
-            }
-            "item.completed" | "item.started" => {
-                let item = v.get("item")?;
-                let item_type = item.get("type").and_then(|s| s.as_str()).unwrap_or("");
-                let item_id = item.get("id").and_then(|s| s.as_str()).unwrap_or("").to_string();
-                if item_type == "command_execution" && ty == "item.started" {
-                    let cmd = strip_shell_wrapper(item.get("command").and_then(|s| s.as_str()).unwrap_or(""));
-                    let short = truncate(cmd, 110);
-                    return Some(ParsedEvent {
-                        usage: UsageUpdate::None,
-                        kind: "tool",
-                        feed_msg: Some(format!("$ {short}")),
-                        assistant_text: None,
-                        thread_id: None,
-                        cmd_started: (!item_id.is_empty()).then_some((item_id, short)),
-                        cmd_completed: None,
-                    });
-                }
-                if item_type == "command_execution" && ty == "item.completed" {
-                    let rc = item.get("exit_code").and_then(|n| n.as_i64()).map(|n| n as i32);
-                    return Some(ParsedEvent {
-                        usage: UsageUpdate::None,
-                        kind: "tool",
-                        feed_msg: None,
-                        assistant_text: None,
-                        thread_id: None,
-                        cmd_started: None,
-                        cmd_completed: (!item_id.is_empty()).then_some((item_id, rc)),
-                    });
-                }
-                if item_type == "file_change" && ty == "item.completed" {
-                    let count = item.get("changes").and_then(|c| c.as_array()).map(|a| a.len()).unwrap_or(1);
-                    return Some(ParsedEvent {
-                        usage: UsageUpdate::None,
-                        kind: "tool",
-                        feed_msg: Some(format!("Edited {count} file(s)")),
-                        assistant_text: None,
-                        thread_id: None,
-                        cmd_started: None,
-                        cmd_completed: None,
-                    });
-                }
-                if item_type == "agent_message" && ty == "item.completed" {
-                    let text = item.get("text").and_then(|s| s.as_str()).unwrap_or("").to_string();
-                    return Some(ParsedEvent {
-                        usage: UsageUpdate::None,
-                        kind: "info",
-                        feed_msg: Some(truncate(&first_line(&text), 120)),
-                        assistant_text: Some(text),
-                        thread_id: None,
-                        cmd_started: None,
-                        cmd_completed: None,
-                    });
-                }
-                None
-            }
-            _ => None,
+#[derive(serde::Deserialize)]
+#[serde(tag = "type", content = "payload", rename_all = "snake_case")]
+enum RolloutRecord {
+    SessionMeta { model_provider: Option<String>, cli_version: Option<String> },
+    TurnContext { model: String, effort: Option<String> },
+    EventMsg {
+        #[serde(rename = "type")]
+        kind: String,
+        info: Option<TokenInfo>,
+    },
+}
+
+#[derive(serde::Deserialize)]
+struct TokenInfo {
+    model_context_window: Option<u64>,
+    total_token_usage: Option<TokenUsage>,
+}
+
+#[derive(serde::Deserialize)]
+struct TokenUsage {
+    total_tokens: u64,
+}
+
+fn parse_codex_item(ty: &str, item: &serde_json::Value) -> Option<ParsedEvent> {
+    let mut event = ParsedEvent {
+        kind: "tool",
+        ..Default::default()
+    };
+    let id = || item["id"].as_str().filter(|s| !s.is_empty()).map(String::from);
+    match (ty, item["type"].as_str()?) {
+        ("item.started", "command_execution") => {
+            let cmd = strip_shell_wrapper(item["command"].as_str().unwrap_or(""));
+            let short = truncate(cmd, 110);
+            event.feed_msg = Some(format!("$ {short}"));
+            event.cmd_started = id().map(|id| (id, short));
         }
-    } else {
-        match ty {
-            "assistant" => {
-                let mut msg = None;
-                let mut text_out = None;
-                let mut msg_id = None;
-                let mut tokens = 0u64;
-                if let Some(m) = v.get("message") {
-                    msg_id = m.get("id").and_then(|s| s.as_str()).map(String::from);
-                    if let Some(u) = m.get("usage") {
-                        tokens = claude_usage_tokens(u);
-                    }
-                    if let Some(arr) = m.get("content").and_then(|c| c.as_array()) {
-                        for block in arr {
-                            let bt = block.get("type").and_then(|s| s.as_str()).unwrap_or("");
-                            if bt == "tool_use" {
-                                let name = block.get("name").and_then(|s| s.as_str()).unwrap_or("tool");
-                                msg = Some(format!("tool: {name}"));
-                            } else if bt == "text"
-                                && let Some(t) = block.get("text").and_then(|s| s.as_str())
-                            {
-                                text_out = Some(t.to_string());
-                                if msg.is_none() {
-                                    msg = Some(truncate(&first_line(t), 120));
-                                }
-                            }
-                        }
-                    }
-                }
-                Some(ParsedEvent {
-                    usage: UsageUpdate::ClaudeAssistant { msg_id, tokens },
-                    kind: "tool",
-                    feed_msg: msg,
-                    assistant_text: text_out,
-                    thread_id: None,
-                    cmd_started: None,
-                    cmd_completed: None,
-                })
-            }
-            "result" => {
-                let res = v.get("result").and_then(|s| s.as_str()).map(String::from);
-                let num_turns = v.get("num_turns").and_then(|n| n.as_u64()).map(|n| n as u32);
-                let tokens = v.get("usage").map(claude_usage_tokens).unwrap_or(0);
-                Some(ParsedEvent {
-                    usage: UsageUpdate::ClaudeResult { num_turns, tokens },
-                    kind: "info",
-                    feed_msg: None,
-                    assistant_text: res,
-                    thread_id: None,
-                    cmd_started: None,
-                    cmd_completed: None,
-                })
-            }
-            _ => None,
+        ("item.completed", "command_execution") => {
+            let rc = item["exit_code"].as_i64().map(|n| n as i32);
+            event.cmd_completed = id().map(|id| (id, rc));
         }
+        ("item.completed", "file_change") => {
+            let count = item["changes"].as_array().map_or(1, Vec::len);
+            event.feed_msg = Some(format!("Edited {count} file(s)"));
+        }
+        ("item.completed", "agent_message") => {
+            let text = item["text"].as_str()?;
+            event.kind = "info";
+            event.feed_msg = Some(truncate(&first_line(text), 120));
+            event.assistant_text = Some(text.into());
+        }
+        _ => return None,
     }
+    Some(event)
 }
 
 fn find_codex_rollout_path(thread_id: &str) -> Option<PathBuf> {
@@ -1259,7 +1258,7 @@ fn acquire_verify_permit(
         }
         let msg = match store.verify_slot_budget(my_rank) {
             Ok(Ok((limit, max_verify))) => {
-                if let Some(permit) = store.try_acquire_verify_permit(limit) {
+                if let Some(permit) = store.try_acquire_verify_permit(limit, max_verify) {
                     set_waiting(false);
                     return Ok(Some(permit));
                 }
@@ -1272,7 +1271,7 @@ fn acquire_verify_permit(
             Ok(Err(yield_msg)) => yield_msg,
             Err(_) => {
                 let limit = fallback_max_verify.max(1);
-                if let Some(permit) = store.try_acquire_verify_permit(limit) {
+                if let Some(permit) = store.try_acquire_verify_permit(limit, limit) {
                     set_waiting(false);
                     return Ok(Some(permit));
                 }
@@ -1662,6 +1661,78 @@ pub fn tail_lines(s: &str, n: usize) -> String {
     }
 }
 
+/// Extract every failing check headline plus assertion/panic details from `wc-dev verify` output
+/// so neither FIX prompts nor `decision_prompt` drop earlier `FAIL` suites behind long Cargo tails.
+pub fn extract_failure_summary(output: &str, max_lines: usize) -> String {
+    let lines: Vec<&str> = output.lines().collect();
+    let mut headers: Vec<&str> = Vec::new();
+    for &line in &lines {
+        let t = line.trim();
+        let is_header = t.starts_with("FAIL ")
+            || t.starts_with("blocked ")
+            || t.starts_with("error: ")
+            || t.ends_with("--- FAILED")
+            || t.ends_with(" ... FAILED");
+        if is_header && !headers.contains(&line) {
+            headers.push(line);
+        }
+    }
+
+    let mut details: Vec<&str> = Vec::new();
+    let detail_budget = max_lines.saturating_sub(headers.len() + 4);
+    for (i, &line) in lines.iter().enumerate() {
+        if details.len() >= detail_budget {
+            break;
+        }
+        let t = line.trim();
+        let is_detail_start = t.starts_with("FAIL ")
+            || t.starts_with("blocked ")
+            || (t.starts_with("---- ") && t.ends_with(" stdout ----"))
+            || t.contains("AssertionError")
+            || t.contains("panicked at")
+            || t.starts_with("error[")
+            || t.starts_with("error: ");
+        if !is_detail_start {
+            continue;
+        }
+        let end = (i + 12).min(lines.len());
+        for &l in &lines[i..end] {
+            if details.len() >= detail_budget {
+                break;
+            }
+            if l.trim_start().starts_with("ok   ") && l != line {
+                break;
+            }
+            if !details.contains(&l) {
+                details.push(l);
+            }
+        }
+    }
+
+    if headers.is_empty() && details.is_empty() {
+        return tail_lines(output, max_lines);
+    }
+
+    let mut out: Vec<&str> = Vec::new();
+    if !headers.is_empty() {
+        out.push("Failing checks:");
+        out.extend(headers);
+    }
+    if !details.is_empty() {
+        if !out.is_empty() {
+            out.push("");
+            out.push("Details:");
+        }
+        out.extend(details);
+    }
+    if let Some(&last) = lines.iter().rev().find(|l| !l.trim().is_empty())
+        && !out.contains(&last)
+    {
+        out.push(last);
+    }
+    out.join("\n")
+}
+
 fn first_line(s: &str) -> String {
     s.lines()
         .find(|l| !l.trim().is_empty())
@@ -1703,8 +1774,7 @@ pub fn repo_root_from_exe(exe: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::{
-        ClaudeUsageTracker, CodexRolloutTracker, UsageUpdate, autosave_wip, parse_review_verdict,
-        parse_stream_event, validate_worker,
+        CodexRolloutTracker, WorkerStream, autosave_wip, parse_review_verdict, validate_worker,
     };
     use crate::orch::pool;
     use std::fs;
@@ -1745,48 +1815,36 @@ mod tests {
 
     #[test]
     fn parses_codex_and_claude_jsonl_events_accurately() {
-        let ev = parse_stream_event(
-            "astra",
-            r#"{"type":"turn.completed","usage":{"input_tokens":1200,"output_tokens":300}}"#,
-        )
-        .expect("turn event");
-        assert!(matches!(ev.usage, UsageUpdate::CodexTurnCompleted(1500)));
-
-        // Shell commands and file edits are NOT LLM turns.
-        let cmd = parse_stream_event(
-            "astra",
+        let mut codex = WorkerStream::new("astra", None);
+        codex.parse(r#"{"type":"turn.completed","usage":{"input_tokens":1200,"output_tokens":300}}"#).unwrap();
+        let cmd = codex.parse(
             r#"{"type":"item.started","item":{"type":"command_execution","command":"wc-dev lint"}}"#,
-        )
-        .expect("cmd event");
-        assert!(matches!(cmd.usage, UsageUpdate::None));
+        ).unwrap();
         assert_eq!(cmd.feed_msg.as_deref(), Some("$ wc-dev lint"));
+        assert_eq!(codex.usage(), (1, 1500, &Default::default()));
 
-        // Claude deduplicates repeated message.id frames and includes cache_creation_input_tokens.
-        let mut ct = ClaudeUsageTracker::default();
+        let mut claude = WorkerStream::new("claude", Some("opus"));
+        assert_eq!(claude.usage().2.model.as_deref(), Some("opus"));
+        claude.parse(r#"{"type":"system","subtype":"init","model":"claude-opus","claude_code_version":"2.1"}"#).unwrap();
+        assert_eq!(claude.usage().2.model.as_deref(), Some("claude-opus"));
         for line in [
-            r#"{"type":"assistant","message":{"id":"msg_1","usage":{"input_tokens":10,"cache_creation_input_tokens":500,"cache_read_input_tokens":400,"output_tokens":20},"content":[{"type":"text","text":"Checking"}]}}"#,
+            r#"{"type":"assistant","message":{"id":"msg_1","model":"claude-opus-resolved","usage":{"input_tokens":10,"cache_creation_input_tokens":500,"cache_read_input_tokens":400,"output_tokens":20},"content":[{"type":"text","text":"Checking"}]}}"#,
             r#"{"type":"assistant","message":{"id":"msg_1","usage":{"input_tokens":10,"cache_creation_input_tokens":500,"cache_read_input_tokens":400,"output_tokens":50},"content":[{"type":"tool_use","name":"Edit"}]}}"#,
-            r#"{"type":"assistant","message":{"id":"msg_2","usage":{"input_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":950,"output_tokens":45},"content":[{"type":"text","text":"Done"}]}}"#,
+            r#"{"type":"assistant","parent_tool_use_id":"sub","message":{"id":"msg_2","model":"child","usage":{"input_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":950,"output_tokens":45},"content":[{"type":"text","text":"Done"}]}}"#,
         ] {
-            let ev = parse_stream_event("claude", line).expect("claude event");
-            if let UsageUpdate::ClaudeAssistant { msg_id, tokens } = ev.usage {
-                ct.record_assistant(msg_id, tokens);
-            }
+            claude.parse(line).unwrap();
         }
-        assert_eq!(ct.turns(), 2);
-        assert_eq!(ct.tokens(), 960 + 1000);
+        let (turns, tokens, info) = claude.usage();
+        assert_eq!((turns, tokens), (2, 960 + 1000));
+        assert_eq!(info.model.as_deref(), Some("claude-opus-resolved"));
+        assert_eq!(info.effort.as_deref(), Some("medium"));
+        assert_eq!(info.cli_version.as_deref(), Some("2.1"));
 
-        // Final result reconciles authoritative totals.
-        let res = parse_stream_event(
-            "claude",
+        claude.parse(
             r#"{"type":"result","num_turns":2,"result":"ok","usage":{"input_tokens":15,"cache_creation_input_tokens":500,"cache_read_input_tokens":1350,"output_tokens":95}}"#,
-        )
-        .expect("result event");
-        if let UsageUpdate::ClaudeResult { num_turns, tokens } = res.usage {
-            ct.record_result(num_turns, tokens);
-        }
-        assert_eq!(ct.turns(), 2);
-        assert_eq!(ct.tokens(), 1960);
+        ).unwrap();
+        let (turns, tokens, _) = claude.usage();
+        assert_eq!((turns, tokens), (2, 1960));
     }
 
     #[test]
@@ -1795,22 +1853,27 @@ mod tests {
         let _ = fs::remove_file(&path);
         fs::write(
             &path,
-            concat!(
-                "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":null}}\n",
-                "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"total_tokens\":14398}}}}\n",
-                "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"total_tokens\":14398}}}}\n",
-                "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"total_tokens\":31389}}}}"
-            ),
-        )
-        .unwrap();
+            [
+                r#"{"type":"session_meta","payload":{"model_provider":"openai","cli_version":"1.2"}}"#,
+                r#"{"type":"turn_context","payload":{"model":"test-model","effort":"high"}}"#,
+                r#"{"type":"event_msg","payload":{"type":"token_count","info":null}}"#,
+                r#"{"type":"event_msg","payload":{"type":"token_count","info":{"model_context_window":258400,"total_token_usage":{"total_tokens":14398}}}}"#,
+                r#"{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":14398}}}}"#,
+                r#"{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":31389}}}}"#,
+            ].join("\n"),
+        ).unwrap();
 
         let mut tr = CodexRolloutTracker::default();
         tr.poll_path(&path);
-        // Line 4 lacks trailing newline (mid-write), so only the 1st distinct token_count is counted so far.
+        assert_eq!(tr.model_info.model.as_deref(), Some("test-model"));
+        assert_eq!(tr.model_info.effort.as_deref(), Some("high"));
+        assert_eq!(tr.model_info.model_provider.as_deref(), Some("openai"));
+        assert_eq!(tr.model_info.cli_version.as_deref(), Some("1.2"));
+        assert_eq!(tr.model_info.context_window, Some(258400));
         assert_eq!(tr.turns, 1);
         assert_eq!(tr.tokens, 14398);
 
-        // Complete line 4 and append turn 3.
+        // Finish the partial record and append the third turn.
         let mut f = fs::OpenOptions::new().append(true).open(&path).unwrap();
         use std::io::Write;
         writeln!(
@@ -1823,7 +1886,56 @@ mod tests {
         tr.poll_path(&path);
         assert_eq!(tr.turns, 3);
         assert_eq!(tr.tokens, 55454);
+        let mut f = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        f.write_all(b"{\"type\":\"turn_context\",\"payload\":{\"model\":\"next\"}}").unwrap();
+        tr.poll_path(&path);
+        assert_eq!(tr.model_info.model.as_deref(), Some("test-model"));
+        f.write_all(b"\n").unwrap();
+        drop(f);
+        tr.poll_path(&path);
+        assert_eq!(tr.model_info.model.as_deref(), Some("next"));
+        assert_eq!(tr.model_info.effort, None);
+        assert_eq!(tr.model_info.context_window, None);
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn model_follows_the_active_slot_and_stays_with_its_step() -> anyhow::Result<()> {
+        use super::{ModelInfo, Store, slot_claim, slot_phase, slot_pid};
+        let dir = std::env::temp_dir().join(format!("wc-orch-model-{}", std::process::id()));
+        let store = Store::open(Some(dir.clone()), Some(dir.join("pool")))?;
+        store.save_queue(&toml::from_str(
+            r#"tasks = [{ id = "t", priority = "P0", status = "in_progress", title = "Model" }]"#,
+        )?)?;
+        slot_claim(&store, "slot", "t", "branch", "astra", 1, "starting")?;
+        slot_phase(&store, "slot", "IMPLEMENT", "astra", 0, "starting")?;
+        slot_pid(&store, "slot", std::process::id(), "working")?;
+        store.append_step("t", "phase", "impl", None, "IMPLEMENT")?;
+        store.append_model("t", &ModelInfo {
+            model: Some("implementation".into()),
+            effort: Some("high".into()),
+            ..Default::default()
+        })?;
+        store.append_feed("t", "info", "working")?;
+        let snap = serde_json::to_value(store.snapshot(None, 1)?)?;
+        assert_eq!(snap["slots"][0]["model"], "implementation");
+        assert_eq!(snap["slots"][0]["effort"], "high");
+        assert_eq!(snap["tasks"][0]["cycles"]["steps"][0]["effort"], "high");
+        assert_eq!(snap["tasks"][0]["feed"][0]["msg"], "working");
+
+        store.append_step("t", "phase_end", "impl", Some(1), "done")?;
+        assert_eq!(store.snapshot(None, 1)?.slots[0].model_info, ModelInfo::default());
+        store.append_step("t", "phase", "verify", None, "VERIFY")?;
+        store.append_step("t", "phase", "review", None, "REVIEW")?;
+        let review = WorkerStream::new("claude", Some("opus"));
+        store.append_model("t", review.usage().2)?;
+        let (cycles, _) = store.read_activity("t", 1, true);
+        assert_eq!(cycles.steps[0].model_info.model.as_deref(), Some("implementation"));
+        assert_eq!(cycles.steps[0].detail.as_deref(), Some("working"));
+        assert_eq!(cycles.steps[1].model_info, ModelInfo::default());
+        assert_eq!(cycles.steps[2].model_info, *review.usage().2);
+        fs::remove_dir_all(dir)?;
+        Ok(())
     }
 
     #[test]
@@ -1835,5 +1947,38 @@ mod tests {
         assert_eq!(v.verdict, "must_fix");
         assert_eq!(v.must_fix, vec!["missing test"]);
         assert_eq!(v.backlog, vec!["refactor later"]);
+    }
+
+    #[test]
+    fn extract_failure_summary_keeps_all_earlier_python_fails_before_long_cargo_tail() {
+        let mut lines = vec![
+            "FAIL test_input_latency.py 10.0s wall".to_string(),
+            "AssertionError: expected usage snapshot".to_string(),
+            "FAIL test_offline_ui.py 50.9s wall".to_string(),
+            "FAIL test_presence_batch.py 18.0s wall".to_string(),
+        ];
+        for i in 0..120 {
+            lines.push(format!("ok   test_unrelated_{i}.py 1.0s wall"));
+        }
+        lines.extend([
+            "FAIL cargo test --workspace --locked --quiet 180s wall".to_string(),
+            "test usage::tests::fresh_resets_once ... FAILED".to_string(),
+            "---- usage::tests::fresh_resets_once stdout ----".to_string(),
+            "thread 'usage::tests::fresh_resets_once' panicked at src/usage.rs:42".to_string(),
+            "105 ok, 0 same, 4 FAIL, 0 blocked, 919.7s wall".to_string(),
+        ]);
+        let summary = super::extract_failure_summary(&lines.join("\n"), 45);
+        for needle in [
+            "FAIL test_input_latency.py",
+            "FAIL test_offline_ui.py",
+            "FAIL test_presence_batch.py",
+            "FAIL cargo test --workspace",
+            "usage::tests::fresh_resets_once ... FAILED",
+            "AssertionError: expected usage snapshot",
+            "panicked at src/usage.rs:42",
+            "105 ok, 0 same, 4 FAIL",
+        ] {
+            assert!(summary.contains(needle), "missing {needle:?} in:\n{summary}");
+        }
     }
 }

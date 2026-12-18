@@ -235,20 +235,31 @@ impl SlotState {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cli_version: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct FeedEvent {
     pub ts: u64,
     pub kind: String,
-    /// Structured lifecycle step emitted by workers/merge-queue/serve (`impl`, `verify_wait`,
-    /// `verify`, `fix`, `review`, `review_fix`, `ready`, `merge`, `merge_retry`, `merged`,
-    /// `blocked`, `parked`, `requeued`), removing fragile message-text matching.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step: Option<String>,
-    /// Measured phase duration in seconds (populated on `kind == "phase_end"` events from the same
-    /// monotonic timer that feeds `metrics.jsonl`, so phase timing has one owner and never counts
-    /// runner downtime).
+    /// Phase ends use the same monotonic timer as the run metrics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_s: Option<u64>,
+    #[serde(flatten)]
+    pub model_info: ModelInfo,
     pub msg: String,
 }
 
@@ -280,6 +291,8 @@ pub struct SlotSnapshot {
     pub branch: Option<String>,
     pub phase: String,
     pub worker: Option<String>,
+    #[serde(flatten)]
+    pub model_info: ModelInfo,
     pub pid: Option<u32>,
     pub alive: bool,
     pub started_at: u64,
@@ -304,6 +317,8 @@ pub struct CycleStep {
     pub duration_s: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    #[serde(flatten)]
+    pub model_info: ModelInfo,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -458,16 +473,30 @@ impl Store {
     }
 
     pub fn append_feed(&self, id: &str, kind: &str, msg: impl Into<String>) -> Result<()> {
-        self.append_event(
-            id,
-            FeedEvent {
-                ts: now_unix(),
-                kind: kind.to_string(),
-                step: None,
-                duration_s: None,
-                msg: msg.into(),
-            },
-        )
+        self.append_event(id, FeedEvent {
+            kind: kind.into(),
+            msg: msg.into(),
+            ..Default::default()
+        })
+    }
+
+    pub fn append_model(&self, id: &str, info: &ModelInfo) -> Result<()> {
+        let mut fields = Vec::new();
+        if let Some(model) = &info.model {
+            fields.push(model.clone());
+        }
+        if let Some(effort) = &info.effort {
+            fields.push(format!("{effort} effort"));
+        }
+        if let Some(window) = info.context_window {
+            fields.push(format!("{window} token context"));
+        }
+        self.append_event(id, FeedEvent {
+            kind: "model".into(),
+            model_info: info.clone(),
+            msg: fields.join(" · "),
+            ..Default::default()
+        })
     }
 
     pub fn append_step(
@@ -478,19 +507,17 @@ impl Store {
         duration_s: Option<u64>,
         msg: impl Into<String>,
     ) -> Result<()> {
-        self.append_event(
-            id,
-            FeedEvent {
-                ts: now_unix(),
-                kind: kind.to_string(),
-                step: Some(step.to_string()),
-                duration_s,
-                msg: msg.into(),
-            },
-        )
+        self.append_event(id, FeedEvent {
+            kind: kind.into(),
+            step: Some(step.into()),
+            duration_s,
+            msg: msg.into(),
+            ..Default::default()
+        })
     }
 
-    fn append_event(&self, id: &str, ev: FeedEvent) -> Result<()> {
+    fn append_event(&self, id: &str, mut ev: FeedEvent) -> Result<()> {
+        ev.ts = now_unix();
         let mut line = serde_json::to_string(&ev)?;
         line.push('\n');
         let mut f = OpenOptions::new()
@@ -501,15 +528,10 @@ impl Store {
         Ok(())
     }
 
-    pub fn read_cycles(&self, id: &str, include_detail: bool) -> TaskCycles {
-        let Ok(text) = fs::read_to_string(self.feed_path(id)) else {
-            return TaskCycles::default();
-        };
-        let events: Vec<FeedEvent> = text
-            .lines()
-            .filter_map(|l| serde_json::from_str::<FeedEvent>(l).ok())
-            .collect();
-        cycles_from_feed(&events, include_detail)
+    pub fn read_activity(&self, id: &str, tail: usize, include_detail: bool) -> (TaskCycles, Vec<FeedEvent>) {
+        let events = self.read_feed(id, 0);
+        let cycles = cycles_from_feed(&events, include_detail);
+        (cycles, feed_tail(events, tail))
     }
 
     pub fn read_feed(&self, id: &str, tail: usize) -> Vec<FeedEvent> {
@@ -520,11 +542,7 @@ impl Store {
             .lines()
             .filter_map(|l| serde_json::from_str::<FeedEvent>(l).ok())
             .collect();
-        if tail == 0 || events.len() <= tail {
-            events
-        } else {
-            events[events.len() - tail..].to_vec()
-        }
+        feed_tail(events, tail)
     }
 
     pub fn matching_decisions(&self, task: &Task) -> Result<Vec<Decision>> {
@@ -687,6 +705,25 @@ impl Store {
         let free_ram = free_ram_gb();
         let res_hold = resource_hold_from(free_gb, free_ram);
 
+        let tasks: Vec<TaskSnapshot> = queue
+            .tasks
+            .iter()
+            .map(|t| {
+                let column = kanban_column(&t.status).to_string();
+                let held_by = held_reason(&queue, &runtime, t, res_hold.as_deref());
+                let has_spec = self.spec_path(&t.id).exists();
+                let (cycles, feed) = self.read_activity(&t.id, feed_tail, false);
+                TaskSnapshot {
+                    task: t.clone(),
+                    column,
+                    held_by,
+                    has_spec,
+                    cycles,
+                    feed,
+                }
+            })
+            .collect();
+
         let slots: Vec<SlotSnapshot> = runtime
             .slots
             .values()
@@ -699,12 +736,20 @@ impl Store {
                 };
                 let act = if s.last_activity > 0 { s.last_activity } else { s.started_at };
                 let idle_secs = if act > 0 && now >= act { now - act } else { 0 };
+                let model_info = s.task_id.as_ref()
+                    .filter(|_| s.pid.is_some())
+                    .and_then(|id| tasks.iter().find(|item| &item.task.id == id))
+                    .and_then(|item| item.cycles.steps.last())
+                    .filter(|step| step.duration_s.is_none())
+                    .map(|step| step.model_info.clone())
+                    .unwrap_or_default();
                 SlotSnapshot {
                     slot: s.slot.clone(),
                     task_id: s.task_id.clone(),
                     branch: s.branch.clone(),
                     phase: s.phase.clone(),
                     worker: s.worker.clone(),
+                    model_info,
                     pid: s.pid,
                     alive,
                     started_at: s.started_at,
@@ -731,26 +776,6 @@ impl Store {
             total_tokens: recorded.iter().map(|m| m.tokens).sum::<u64>() + live_tokens,
             merges_since_full_verify: runtime.totals.merges_since_full_verify,
         };
-
-        let tasks: Vec<TaskSnapshot> = queue
-            .tasks
-            .iter()
-            .map(|t| {
-                let column = kanban_column(&t.status).to_string();
-                let held_by = held_reason(&queue, &runtime, t, res_hold.as_deref());
-                let has_spec = self.spec_path(&t.id).exists();
-                let cycles = self.read_cycles(&t.id, false);
-                let feed = self.read_feed(&t.id, feed_tail);
-                TaskSnapshot {
-                    task: t.clone(),
-                    column,
-                    held_by,
-                    has_spec,
-                    cycles,
-                    feed,
-                }
-            })
-            .collect();
 
         let head_commit = repo_root.and_then(git_head_short);
 
@@ -862,20 +887,41 @@ impl Store {
         Ok(Ok((effective_limit, max_verify)))
     }
 
-    /// Non-blocking file-locked semaphore for heavy `VERIFY` runs (`0..limit`).
-    /// OS releases the exclusive lock automatically when `VerifyPermit` is dropped or the process dies.
-    pub fn try_acquire_verify_permit(&self, limit: usize) -> Option<VerifyPermit> {
-        let cap = limit.max(1);
-        for idx in 0..cap {
-            let path = self.root.join(format!(".verify-{idx}.lock"));
-            let Ok(file) = OpenOptions::new().create(true).read(true).write(true).open(&path) else {
-                continue;
-            };
-            if file.try_lock().is_ok() {
-                return Some(VerifyPermit { _file: file });
+    /// Non-blocking file-locked semaphore for heavy `VERIFY` runs.
+    /// Counts total active permits across `0..max_verify` before claiming one, so reserving an
+    /// express lane (`effective_limit < max_verify`) can never be bypassed when a P0 holds a
+    /// higher-indexed lock while a lower index frees up. OS releases locks automatically on drop/death.
+    pub fn try_acquire_verify_permit(&self, effective_limit: usize, max_verify: usize) -> Option<VerifyPermit> {
+        let total = max_verify.max(effective_limit).max(1);
+        let cap = effective_limit.clamp(1, total);
+        self.with_lock(|| {
+            let mut busy = 0usize;
+            let mut candidate: Option<fs::File> = None;
+            for idx in 0..total {
+                let path = self.root.join(format!(".verify-{idx}.lock"));
+                let Ok(file) = OpenOptions::new().create(true).read(true).write(true).open(&path) else {
+                    continue;
+                };
+                if file.try_lock().is_ok() {
+                    if candidate.is_none() {
+                        candidate = Some(file);
+                    } else {
+                        let _ = file.unlock();
+                    }
+                } else {
+                    busy += 1;
+                }
             }
-        }
-        None
+            if busy >= cap {
+                if let Some(f) = candidate {
+                    let _ = f.unlock();
+                }
+                return Ok(None);
+            }
+            Ok(candidate.map(|file| VerifyPermit { _file: file }))
+        })
+        .ok()
+        .flatten()
     }
 
     pub fn fingerprint(&self) -> u64 {
@@ -1495,16 +1541,16 @@ mod tests {
     fn verify_permit_enforces_limit_and_releases_on_drop() {
         use super::{Store, free_ram_gb};
         use std::fs;
-        let dir = std::env::temp_dir().join(format!("wc-orch-vperm-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("wc-orch-vperm-basic-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let store = Store::open(Some(dir.clone()), Some(dir.join("pool"))).unwrap();
 
-        let p0 = store.try_acquire_verify_permit(2).expect("permit 0");
-        let p1 = store.try_acquire_verify_permit(2).expect("permit 1");
-        assert!(store.try_acquire_verify_permit(2).is_none(), "limit 2 reached");
+        let p0 = store.try_acquire_verify_permit(2, 2).expect("permit 0");
+        let p1 = store.try_acquire_verify_permit(2, 2).expect("permit 1");
+        assert!(store.try_acquire_verify_permit(2, 2).is_none(), "limit 2 reached");
         drop(p0);
-        let p2 = store.try_acquire_verify_permit(2).expect("re-acquired after drop");
-        assert!(store.try_acquire_verify_permit(2).is_none(), "limit 2 reached again");
+        let p2 = store.try_acquire_verify_permit(2, 2).expect("re-acquired after drop");
+        assert!(store.try_acquire_verify_permit(2, 2).is_none(), "limit 2 reached again");
         drop(p1);
         drop(p2);
         if cfg!(windows) {
@@ -1580,6 +1626,7 @@ mod tests {
             kind: kind.into(),
             step: step.map(String::from),
             duration_s: dur,
+            model_info: Default::default(),
             msg: msg.into(),
         };
         let feed = vec![
@@ -1772,6 +1819,40 @@ mod tests {
         store.wait_for_rebuild("t-cancel");
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn verify_permit_counts_total_busy_so_p1_cannot_steal_reserved_p0_lane() {
+        use super::Store;
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("wc-orch-vperm-express-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::open(Some(dir.clone()), Some(dir.join("pool"))).unwrap();
+
+        // Fill all 4 permits, then release index 2 while index 3 (the P0 express lane) stays held.
+        let _p0 = store.try_acquire_verify_permit(4, 4).unwrap();
+        let _p1 = store.try_acquire_verify_permit(4, 4).unwrap();
+        let p2 = store.try_acquire_verify_permit(4, 4).unwrap();
+        let _p3 = store.try_acquire_verify_permit(4, 4).unwrap();
+        drop(p2);
+
+        // 3 of 4 are busy (0, 1, 3): a P1 capped at 3/4 MUST be refused even though index 2 is free.
+        assert!(
+            store.try_acquire_verify_permit(3, 4).is_none(),
+            "P1 must not take the 4th total slot when P0 express lane (index 3) is held"
+        );
+        // A P0 with limit 4/4 CAN claim the free slot (index 2).
+        let p_p0 = store.try_acquire_verify_permit(4, 4);
+        assert!(p_p0.is_some());
+        drop(p_p0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+fn feed_tail(mut events: Vec<FeedEvent>, tail: usize) -> Vec<FeedEvent> {
+    if tail > 0 && events.len() > tail {
+        return events.split_off(events.len() - tail);
+    }
+    events
 }
 
 fn clip_detail(s: &str, max: usize) -> String {
@@ -1788,10 +1869,7 @@ fn is_point_step(step: &str) -> bool {
     step == "merged"
 }
 
-/// Derive a card's cycle counts, phase trail, and structured `steps` directly from structured
-/// `FeedEvent.step` markers in its append-only feed log (zero message-text matching; `phase_end`
-/// events carry the worker's exact `duration_s` so there is one timing owner and zero downtime gaps).
-/// When `include_detail` is false (`/api/state`), `detail` is omitted to keep SSE updates small.
+/// Keep model changes scoped to the open step, even in compact snapshots without prose.
 pub fn cycles_from_feed(events: &[FeedEvent], include_detail: bool) -> TaskCycles {
     let mut c = TaskCycles::default();
     let mut verify_fails: Vec<String> = Vec::new();
@@ -1799,6 +1877,15 @@ pub fn cycles_from_feed(events: &[FeedEvent], include_detail: bool) -> TaskCycle
     for ev in events {
         let k = ev.kind.as_str();
         let m = ev.msg.as_str();
+
+        if k == "model" {
+            if let Some(step) = c.steps.last_mut()
+                && step.duration_s.is_none()
+            {
+                step.model_info = ev.model_info.clone();
+            }
+            continue;
+        }
 
         if let Some(step) = ev.step.as_deref() {
             if k == "phase_end" {
@@ -1862,6 +1949,7 @@ pub fn cycles_from_feed(events: &[FeedEvent], include_detail: bool) -> TaskCycle
                 ts: ev.ts,
                 duration_s: if is_point_step(step) { Some(0) } else { None },
                 detail: include_detail.then(|| clip_detail(&detail_text, 220)),
+                model_info: ModelInfo::default(),
             });
             continue;
         }

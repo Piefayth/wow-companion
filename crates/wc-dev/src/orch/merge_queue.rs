@@ -4,7 +4,7 @@
 use crate::orch::{
     metrics, pool,
     state::{MergeProgress, Store, Task, now_unix, p0_lock_active, parse_verify_eligible},
-    worker::tail_lines,
+    worker,
 };
 use anyhow::{Context, Result, bail};
 use std::{
@@ -283,7 +283,7 @@ fn land_batch(
         let _verify_permit = loop {
             let msg = match store.verify_slot_budget(batch_rank) {
                 Ok(Ok((limit, max_verify))) => {
-                    if let Some(p) = store.try_acquire_verify_permit(limit) {
+                    if let Some(p) = store.try_acquire_verify_permit(limit, max_verify) {
                         break p;
                     }
                     if limit < max_verify {
@@ -294,7 +294,7 @@ fn land_batch(
                 }
                 Ok(Err(yield_msg)) => yield_msg,
                 Err(_) => {
-                    if let Some(p) = store.try_acquire_verify_permit(2) {
+                    if let Some(p) = store.try_acquire_verify_permit(2, 2) {
                         break p;
                     }
                     "Waiting for verify slot (2/2 busy)".into()
@@ -475,7 +475,10 @@ fn land_batch(
             store,
             &t.id,
             base_branch,
-            &format!("Merge-queue `wc-dev {verify_label}` failed:\n{}", extract_failure_summary(&err_text)),
+            &format!(
+                "Merge-queue `wc-dev {verify_label}` failed:\n{}",
+                worker::extract_failure_summary(&err_text, 45)
+            ),
             merge_s,
         )?;
         if escalated {
@@ -496,35 +499,6 @@ fn land_batch(
     land_batch(store, repo_root, wc_dev_exe, base_branch, &batch[..mid], push, report)?;
     land_batch(store, repo_root, wc_dev_exe, base_branch, &batch[mid..], push, report)?;
     Ok(())
-}
-
-fn extract_failure_summary(output: &str) -> String {
-    let lines: Vec<&str> = output.lines().collect();
-    let mut picked: Vec<&str> = Vec::new();
-    for (i, line) in lines.iter().enumerate() {
-        let t = line.trim();
-        if t.starts_with("FAIL ") || t.starts_with("blocked ") || t.contains("AssertionError") || t.starts_with("error:") {
-            let end = (i + 15).min(lines.len());
-            for l in &lines[i..end] {
-                if !picked.contains(l) {
-                    picked.push(l);
-                }
-            }
-            if picked.len() >= 45 {
-                break;
-            }
-        }
-    }
-    if picked.is_empty() {
-        tail_lines(output, 35)
-    } else {
-        if let Some(last) = lines.last()
-            && !picked.contains(last)
-        {
-            picked.push(last);
-        }
-        picked.join("\n")
-    }
 }
 
 /// Auto-requeue mechanical merge conflicts / post-merge verify failures for a worker to resolve
