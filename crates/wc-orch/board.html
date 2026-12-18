@@ -553,18 +553,35 @@ function churnHtml(t) {
   if (t.grants) f.push(`<b>${t.grants}</b> grant${t.grants > 1 ? 's' : ''}`);
   return f.length ? `<div class="churn">${f.join(' · ')}</div>` : '';
 }
-// The model a role uses: as the CLI reports it while that role's job runs, else as the card names it.
+// The agents and their models are the catalog's (Status.agents, from agent-catalog).
+const agentOf = cli => STATE.agents.find(a => a.cli === cli);
+const agentLabel = cli => (agentOf(cli) || { label: cli }).label;
+function modelLabel(cli, id) {
+  const m = agentOf(cli) && agentOf(cli).models.find(([mid]) => mid === id);
+  return m ? m[1] : id;
+}
+// An agent's models as options; a model the card names that the catalog lacks stays, marked.
+function modelOptions(cli, pick) {
+  const models = agentOf(cli) ? agentOf(cli).models.slice() : [['', 'Default']];
+  if (pick && !models.some(([id]) => id === pick)) models.push([pick, `${pick} (not in the catalog)`]);
+  return models.map(([id, label]) => `<option value="${esc(id)}"${id === (pick || '') ? ' selected' : ''}>${esc(label)}</option>`).join('');
+}
+// The agent and model a role uses: the model as the CLI reports it while that role's job runs,
+// else as the card names it.
 const AGENT_JOBS = ['work', 'review'];
+function roleAgent(c, role) {
+  return role === 'work' ? c.task.worker || STATE.default_worker : c.task.reviewer;
+}
 function roleModel(c, role) {
   const s = c.state;
-  if (s.running && s.running.kind === role && c.live && c.live.model) return c.live.model;
-  return (role === 'work' ? c.task.model : c.task.review_model) || 'default';
+  const running = s.running && s.running.kind === role && c.live && c.live.model;
+  return modelLabel(roleAgent(c, role), running || (role === 'work' ? c.task.model : c.task.review_model) || '');
 }
 function whoHtml(c) {
   const t = c.task, kind = c.state.running && c.state.running.kind;
-  const work = `<span class="${kind === 'work' ? 'on' : ''}"><b>${esc(t.worker || 'astra')}</b> <code>${esc(roleModel(c, 'work'))}</code></span>`;
+  const work = `<span class="${kind === 'work' ? 'on' : ''}"><b>${esc(agentLabel(roleAgent(c, 'work')))}</b> <code>${esc(roleModel(c, 'work'))}</code></span>`;
   const review = t.reviewer
-    ? `<span class="${kind === 'review' ? 'on' : ''}"><b>review ${esc(t.reviewer)}</b> <code>${esc(roleModel(c, 'review'))}</code></span>`
+    ? `<span class="${kind === 'review' ? 'on' : ''}"><b>review ${esc(agentLabel(t.reviewer))}</b> <code>${esc(roleModel(c, 'review'))}</code></span>`
     : '<span>no review</span>';
   return `<div class="who">${work}${review}</div>`;
 }
@@ -904,8 +921,8 @@ async function openCard(id) {
   if (s.running) facts.push(['job', `${esc(s.running.kind)} <code>${esc(s.running.job)}</code> in ${esc(s.running.slot)}`]);
   else if (s.slot) facts.push(['slot', esc(s.slot), true]);
   if (s.stage === 'landed') {
-    facts.push(['worker', `${esc(t.worker || 'astra')} · ${esc(roleModel(c, 'work'))}`]);
-    facts.push(['reviewer', t.reviewer ? `${esc(t.reviewer)} · ${esc(roleModel(c, 'review'))}` : 'none']);
+    facts.push(['worker', `${esc(agentLabel(roleAgent(c, 'work')))} · ${esc(roleModel(c, 'work'))}`]);
+    facts.push(['reviewer', t.reviewer ? `${esc(agentLabel(t.reviewer))} · ${esc(roleModel(c, 'review'))}` : 'none']);
   }
   if (t.lane) facts.push(['lane', esc(t.lane), true]);
   facts.push(['branch', esc(t.branch || `orch/${t.id}`), true]);
@@ -964,19 +981,24 @@ async function openCard(id) {
 }
 
 // One form for a set of roles (model.rs Roles): a card's (/api/assign) or new cards' (/api/defaults).
-// An unset worker is astra; model suggestions are every model the board knows of.
+// Each model list is its agent's, and follows the agent picked above it.
 function rolesForm(r, url, note) {
-  const known = new Set();
-  for (const x of STATE.cards) for (const m of [x.task.model, x.task.review_model, x.live && x.live.model]) if (m) known.add(m);
-  const agents = (pick, none) => [`<option value=""${pick ? '' : ' selected'}>${none}</option>`]
-    .concat(STATE.workers.map(w => `<option${w === pick ? ' selected' : ''}>${esc(w)}</option>`)).join('');
+  const agents = (pick, none) => [`<option value=""${pick ? '' : ' selected'}>${esc(none)}</option>`]
+    .concat(STATE.agents.map(a => `<option value="${esc(a.cli)}"${a.cli === pick ? ' selected' : ''}>${esc(a.label)}</option>`)).join('');
   return `<form class="assign" onsubmit="saveRoles(event, '${esc(url)}')">
-    <label>Worker</label><select name="worker">${agents(r.worker, 'astra (default)')}</select>
-    <label>Model</label><input name="model" list="models" value="${esc(r.model || '')}" placeholder="the worker's default" autocomplete="off">
-    <label>Reviewer</label><select name="reviewer">${agents(r.reviewer, 'no review')}</select>
-    <label>Model</label><input name="review_model" list="models" value="${esc(r.review_model || '')}" placeholder="the reviewer's default" autocomplete="off">
+    <label>Worker</label><select name="worker" onchange="pickAgent(this, 'model')">${agents(r.worker, `${agentLabel(STATE.default_worker)} (default)`)}</select>
+    <label>Model</label><select name="model">${modelOptions(r.worker || STATE.default_worker, r.model)}</select>
+    <label>Reviewer</label><select name="reviewer" onchange="pickAgent(this, 'review_model')">${agents(r.reviewer, 'No review')}</select>
+    <label>Model</label><select name="review_model"${r.reviewer ? '' : ' disabled'}>${modelOptions(r.reviewer, r.review_model)}</select>
     <div class="row"><p>${note}</p><button class="primary">Save</button></div>
-  </form><datalist id="models">${[...known].sort().map(m => `<option value="${esc(m)}">`).join('')}</datalist>`;
+  </form>`;
+}
+// A newly picked agent offers its own models, from its default.
+function pickAgent(sel, field) {
+  const cli = sel.value || (field === 'model' ? STATE.default_worker : '');
+  const models = sel.form[field];
+  models.innerHTML = modelOptions(cli, '');
+  models.disabled = !cli;
 }
 async function saveRoles(ev, url) {
   ev.preventDefault();

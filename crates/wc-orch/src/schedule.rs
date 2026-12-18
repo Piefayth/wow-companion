@@ -2,7 +2,7 @@
 //! reasons and the launches can never disagree.
 use crate::{
     machine::{JobKind, Stage, TaskState},
-    model::{Policy, Task, WORKERS},
+    model::{Policy, Task, agents},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -86,9 +86,9 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -
             JobKind::Check | JobKind::Merge => None,
         };
         if let Some(a) = agent
-            && !WORKERS.contains(&a)
+            && agent_catalog::find(a).is_none()
         {
-            out.waiting.insert(id, format!("unknown agent {a:?}; agents are {WORKERS:?}"));
+            out.waiting.insert(id, format!("unknown agent {a:?}; agents are {:?}", agents()));
             continue;
         }
         match next {
@@ -246,7 +246,7 @@ mod tests {
     #[test]
     fn a_card_returns_to_the_slot_holding_its_agent_session() {
         let mut s = TaskState::new(R);
-        s.session = Some((crate::machine::Session { worker: "astra".into(), id: "sess".into() }, "slot-3".into()));
+        s.session = Some((crate::machine::Session { worker: "codex".into(), id: "sess".into() }, "slot-3".into()));
         let plan = run(&[task("a", "P1")], &[s], &policy(4));
         assert_eq!(launched(&plan), vec![(JobKind::Work, "a".into(), "slot-3".into())]);
     }

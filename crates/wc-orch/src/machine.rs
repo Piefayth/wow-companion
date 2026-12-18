@@ -412,7 +412,7 @@ mod tests {
     }
 
     fn outcomes(kind: JobKind) -> Vec<Outcome> {
-        let s = || Some(Session { worker: "astra".into(), id: "sess".into() });
+        let s = || Some(Session { worker: "codex".into(), id: "sess".into() });
         match kind {
             JobKind::Work => vec![
                 Outcome::Worked { session: s(), head: "h1".into() },
@@ -577,7 +577,7 @@ mod tests {
         assert_eq!(s.stage, Stage::Review, "a green card reaches review even on its last try");
         assert_eq!(s.remaining, 0);
         assert_eq!(s.resumable("agy"), Some(("s", "slot-2")));
-        assert_eq!(s.resumable("astra"), None, "a session is its own worker's");
+        assert_eq!(s.resumable("codex"), None, "a session is its own worker's");
         for e in [
             Event::Launched { job: "3".into(), kind: JobKind::Review, slot: "slot-2".into() },
             Event::Finished { job: "3".into(), outcome: Outcome::Approved { backlog: vec!["later".into()] } },

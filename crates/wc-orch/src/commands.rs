@@ -3,7 +3,7 @@ use crate::{
     agent::kill_tree,
     git,
     machine::{Event, JobKind, Stage, TaskState},
-    model::{PRIORITIES, Roles, Task, WORKERS},
+    model::{DEFAULT_WORKER, PRIORITIES, Roles, Task},
     runner::View,
     store::{Entry, FeedLine, SlotLive, Store},
 };
@@ -127,8 +127,10 @@ pub struct Status {
     pub paused: bool,
     /// Worktree slots cards may work in at once (`set_slots`).
     pub slots: usize,
-    /// The agents a card's roles may name.
-    pub workers: [&'static str; 3],
+    /// The agents a card's roles may name, each with the models it offers (`agent_catalog`).
+    pub agents: Vec<Agent>,
+    /// The agent working a card that names none.
+    pub default_worker: &'static str,
     /// A card's priorities, most urgent first.
     pub priorities: [&'static str; 4],
     /// Who works and reviews the cards the player adds.
@@ -137,6 +139,19 @@ pub struct Status {
     /// The machine's CPU tickets now; none while no broker runs (nothing is computing).
     pub tickets: Option<Tickets>,
     pub cards: Vec<CardStatus>,
+}
+
+/// An engine of `agent_catalog` as the board offers it: its models as `(id, label)`, the CLI's own
+/// default (`""`) first.
+#[derive(Serialize)]
+pub struct Agent {
+    pub cli: &'static str,
+    pub label: &'static str,
+    pub models: Vec<(&'static str, String)>,
+}
+
+pub fn agents() -> Vec<Agent> {
+    agent_catalog::catalogs().map(|c| Agent { cli: c.cli, label: c.label, models: c.choices().collect() }).collect()
 }
 
 #[derive(Serialize)]
@@ -244,7 +259,7 @@ pub fn status(store: &Store, hold: Option<String>, feed: usize) -> Result<Status
     let tickets = wc_tickets::status(&wc_tickets::pipe_name())
         .ok()
         .map(|t| Tickets { held: t.held, budget: t.budget, waiting: t.waiting, admit: t.admit });
-    Ok(Status { workers: WORKERS, priorities: PRIORITIES, new_cards: view.queue.policy.new_cards, slots: view.queue.policy.max_wip, base_branch: view.queue.policy.base_branch, paused, hold, tickets, cards })
+    Ok(Status { agents: agents(), default_worker: DEFAULT_WORKER, priorities: PRIORITIES, new_cards: view.queue.policy.new_cards, slots: view.queue.policy.max_wip, base_branch: view.queue.policy.base_branch, paused, hold, tickets, cards })
 }
 
 /// Everything about one card, for the board's card view.

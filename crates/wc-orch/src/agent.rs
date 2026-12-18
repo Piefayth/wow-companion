@@ -1,7 +1,7 @@
-//! One run of an agent CLI (`astra`: Codex, `claude`, `agy`: Antigravity with Gemini models such
+//! One run of an agent CLI (`codex`, `claude`, `agy`: Antigravity with Gemini models such
 //! as Neon), resumable by session id, with its stream turned into progress lines and usage.
 use crate::{
-    model::WORKERS,
+    model::agents,
     store::{civil, now},
 };
 use anyhow::{Context, Result};
@@ -56,7 +56,7 @@ impl Agents for Cli {
     fn run(&self, req: &Request, progress: &mut dyn FnMut(&Progress)) -> Result<Report> {
         let last_path = req.last_message;
         let mut cmd = match req.worker {
-            "astra" => {
+            "codex" => {
                 let mut c = Command::new("cmd");
                 c.args(["/C", "codex", "exec"]);
                 if req.resume.is_some() {
@@ -107,7 +107,7 @@ impl Agents for Cli {
                 }
                 c
             }
-            other => anyhow::bail!("unknown worker {other:?}; workers are {WORKERS:?}"),
+            other => anyhow::bail!("unknown agent {other:?}; agents are {:?}", agents()),
         };
         cmd.current_dir(req.dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Some(first) = &req.path_first {
@@ -159,7 +159,7 @@ impl Agents for Cli {
 
         let mut stream = match req.worker {
             // A new session counts from zero; a resumed one from what its file already holds.
-            "astra" => Stream::Codex(Codex { before: req.resume.is_none().then_some(0), ..Codex::default() }),
+            "codex" => Stream::Codex(Codex { before: req.resume.is_none().then_some(0), ..Codex::default() }),
             "agy" => Stream::Agy(Agy::default()),
             _ => Stream::Claude(Claude::default()),
         };
@@ -189,7 +189,7 @@ impl Agents for Cli {
                 false => format!("the agent exited with {status}:\n{said}"),
             })
         });
-        let last_message = (req.worker == "astra")
+        let last_message = (req.worker == "codex")
             .then(|| fs::read_to_string(last_path).ok())
             .flatten()
             .filter(|s| !s.trim().is_empty())

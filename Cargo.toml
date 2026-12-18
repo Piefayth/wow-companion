@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/pad", "crates/voice", "crates/settings"]
+members = ["crates/pad", "crates/voice", "crates/settings", "crates/agent-catalog"]
 # crates/setup, crates/wc-dev and crates/wowsim-core are workspaces of their own (each
 # manifest's `[workspace]`), so GUI, developer tooling and simulator dependencies stay
 # out of daemon builds wherever the checkout sits.
@@ -18,6 +18,7 @@ publish = false
 [dependencies]
 wow-companion-pad = { path = "crates/pad" }
 wow-companion-settings = { path = "crates/settings" }
+agent-catalog = { path = "crates/agent-catalog" }
 wow-companion-voice = { path = "crates/voice" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
