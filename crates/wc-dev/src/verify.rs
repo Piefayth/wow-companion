@@ -54,7 +54,7 @@ pub struct Options {
 }
 
 const LOCAL_CACHE: &str = "target/verify";
-const PASS_VERSION: &str = "verify-pass-v2";
+const PASS_VERSION: &str = "verify-pass-v3";
 
 fn is_wowsim(name: &str) -> bool {
     name.starts_with(WOWSIM_PREFIX) && !name.contains(" --no-run")
@@ -445,28 +445,60 @@ fn manifest_of(name: &str) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("Cargo.toml"))
 }
 
+fn collect_crate_dir(
+    base: &Path,
+    is_root: bool,
+    hasher: &FileHasher,
+    out: &mut Vec<PathBuf>,
+) -> Option<()> {
+    if is_root {
+        // The repo root also holds non-crate trees (addon/, docs/, tools/, crates/);
+        // collect only its own source/test trees, manifests, and build.rs inputs.
+        for sub in ["src", "tests", "examples"] {
+            let dir = base.join(sub);
+            if dir.is_dir() {
+                out.extend(hasher.list(&dir, "").ok()?);
+            }
+        }
+        for top in ["Cargo.toml", "Cargo.lock", "build.rs", "addon/Harvest/Model.lua"] {
+            let f = base.join(top);
+            if f.is_file() {
+                out.push(f);
+            }
+        }
+        return Some(());
+    }
+    // Every non-target file inside a crate directory (Rust, C/C++ native sources in src/, cpp/,
+    // recast/, fixtures, manifests, build.rs) is an input to that crate.
+    for entry in fs::read_dir(base).ok()? {
+        let entry = entry.ok()?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with('.') || name == "target" {
+            continue;
+        }
+        let path = entry.path();
+        let kind = entry.file_type().ok()?;
+        if kind.is_dir() {
+            out.extend(hasher.list(&path, "").ok()?);
+        } else if kind.is_file() {
+            out.push(path);
+        }
+    }
+    Some(())
+}
+
 fn collect_crate_sources(manifest: &Path, include_dev: bool, hasher: &FileHasher) -> Option<Vec<PathBuf>> {
     let roots = rust::crate_roots_with_dev(manifest, include_dev).ok()?;
     let included = rust::crate_included_files(&roots).ok()?;
     let mut files = Vec::new();
     for root in &roots {
         let base = if root.is_empty() {
-            PathBuf::from(".")
+            PathBuf::new()
         } else {
             PathBuf::from(root)
         };
-        for sub in ["src", "tests", "examples"] {
-            let dir = base.join(sub);
-            if dir.is_dir() {
-                files.extend(hasher.list(&dir, "rs").ok()?);
-            }
-        }
-        for top in ["Cargo.toml", "Cargo.lock", "build.rs"] {
-            let f = base.join(top);
-            if f.is_file() {
-                files.push(f);
-            }
-        }
+        collect_crate_dir(&base, root.is_empty(), hasher, &mut files)?;
     }
     for inc in included {
         let p = PathBuf::from(inc);
@@ -723,7 +755,6 @@ fn cargo_suite_digest(name: &str, env: &Environment, hasher: &FileHasher) -> Opt
             }
         }
         n if is_nav(n) => {
-            collect_dir_files(Path::new("crates/wc-nav/tests"), &["lua", "json"], hasher, &mut files)?;
             collect_dir_files(Path::new("addon"), &["lua", "toc"], hasher, &mut files)?;
             if n == NAV_WALK {
                 hash_optional_file(
@@ -740,9 +771,7 @@ fn cargo_suite_digest(name: &str, env: &Environment, hasher: &FileHasher) -> Opt
         }
         n if is_workspace_check(n) => {
             files.push(suites::SHARED_RANDOM.into());
-            collect_dir_files(Path::new("src/stream/channel"), &["lua"], hasher, &mut files)?;
             for f in [
-                "Cargo.lock",
                 ".mcp.json",
                 ".codex/config.toml",
                 ".agents/plugins/wc/mcp_config.json",
@@ -767,9 +796,7 @@ fn cargo_suite_digest(name: &str, env: &Environment, hasher: &FileHasher) -> Opt
                 WORKSPACE_MARKET => {
                     collect_dir_files(Path::new("addon/WowCompanion_Market"), &["lua"], hasher, &mut files)?;
                 }
-                WORKSPACE_HARVEST => {
-                    files.push(PathBuf::from("addon/Harvest/Model.lua"));
-                }
+                WORKSPACE_HARVEST => {}
                 WORKSPACE_ITEMS => {
                     collect_dir_files(Path::new("addon/Compendium_Professions"), &["lua"], hasher, &mut files)?;
                     collect_dir_files(Path::new("addon/Compendium_EGLink"), &["lua", "toc"], hasher, &mut files)?;
@@ -818,7 +845,6 @@ fn cargo_suite_digest(name: &str, env: &Environment, hasher: &FileHasher) -> Opt
             collect_dir_files(Path::new("addon"), &[], hasher, &mut files)?;
             collect_dir_files(Path::new("tools/channel_traces"), &[], hasher, &mut files)?;
             files.push(PathBuf::from("docs/api-1.60.1-signatures.txt"));
-            files.push(PathBuf::from("crates/wc-nav/audit_manifest.json"));
             let ui_rev = source::git_at(&ui::interface().ok()?, &["rev-parse", "HEAD"]).ok()?;
             extra.update(ui_rev.trim().as_bytes());
             let inc = player_root()?.join("addons/WowCompanion_Preferences/ArrowIncidents.lua");

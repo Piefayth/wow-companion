@@ -516,3 +516,68 @@ fn content_addressed_cache_and_file_hasher() -> Result<()> {
     assert!(!super::cached_hit(&cache_dir, "suite-a", &d2));
     Ok(())
 }
+
+#[test]
+fn crate_sources_include_native_and_build_inputs() -> Result<()> {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let hasher = FileHasher::default();
+    let collect = |dir: &std::path::Path, is_root: bool| -> Vec<String> {
+        let mut files = Vec::new();
+        super::collect_crate_dir(dir, is_root, &hasher, &mut files).unwrap();
+        files.iter().map(|p| source::slash(p)).collect()
+    };
+
+    let wowsim = collect(&repo.join("crates/wowsim-core"), false);
+    assert!(wowsim.iter().any(|p| p.ends_with("/crates/wowsim-core/src/blocks.h")));
+    assert!(wowsim.iter().any(|p| p.ends_with("/crates/wowsim-core/src/count.h")));
+    assert!(!wowsim.iter().any(|p| p.contains("/crates/wowsim-core/target/")));
+
+    let nav = collect(&repo.join("crates/wc-nav"), false);
+    assert!(nav.iter().any(|p| p.ends_with("/crates/wc-nav/cpp/rcbake_lib.cpp")));
+    assert!(nav.iter().any(|p| p.ends_with("/crates/wc-nav/recast/Include/Recast.h")));
+    assert!(nav.iter().any(|p| p.ends_with("/crates/wc-nav/recast/Source/Recast.cpp")));
+    assert!(!nav.iter().any(|p| p.contains("/crates/wc-nav/target/")));
+
+    let root = collect(&repo, true);
+    assert!(root.iter().any(|p| p.ends_with("/addon/Harvest/Model.lua")));
+
+    // Editing any native source (.h/.cpp in src/, cpp/, recast/) invalidates the digest,
+    // while target/ artifacts are ignored.
+    let tmp = Scratch::new(&env::temp_dir())?;
+    for sub in ["src", "cpp", "recast/Include", "target/debug"] {
+        fs::create_dir_all(tmp.0.join(sub))?;
+    }
+    fs::write(tmp.0.join("src/lib.rs"), "pub fn f() {}\n")?;
+    fs::write(tmp.0.join("src/count.h"), "#define COUNT 1\n")?;
+    fs::write(tmp.0.join("cpp/wrapper.cpp"), "int x = 1;\n")?;
+    fs::write(tmp.0.join("recast/Include/Recast.h"), "#define RC 1\n")?;
+    fs::write(tmp.0.join("target/debug/out.o"), b"v1")?;
+
+    let digest_of = || -> [u8; 32] {
+        let h = FileHasher::default();
+        let mut files = Vec::new();
+        super::collect_crate_dir(&tmp.0, false, &h, &mut files).unwrap();
+        files.sort();
+        let mut hasher = blake3::Hasher::new();
+        for (p, d) in h.hash_many(&files).unwrap() {
+            hasher.update(source::slash(&p).as_bytes());
+            hasher.update(&d);
+        }
+        hasher.finalize().into()
+    };
+
+    let base = digest_of();
+    fs::write(tmp.0.join("target/debug/out.o"), b"v2")?;
+    assert_eq!(digest_of(), base, "target/ must not affect crate digest");
+
+    for (rel, content) in [
+        ("src/count.h", "#define COUNT 2\n"),
+        ("cpp/wrapper.cpp", "int x = 2;\n"),
+        ("recast/Include/Recast.h", "#define RC 2\n"),
+    ] {
+        let before = digest_of();
+        fs::write(tmp.0.join(rel), content)?;
+        assert_ne!(digest_of(), before, "editing {rel} must invalidate digest");
+    }
+    Ok(())
+}
