@@ -132,7 +132,7 @@ for _, i in ipairs({%s}) do
   if C_Item.GetItemCount(i, true) > 0 then k[#k+1] = 'i' .. i end
 end
 o[#o+1] = 'known ' .. table.concat(k, ' ')
-WowCompanion_Strip.Send(UnitName('player') .. '\\n' .. table.concat(o, '\\n'))
+WCAnswer(true, UnitName('player') .. '\\n' .. table.concat(o, '\\n'))
 """
 
 

@@ -35,3 +35,10 @@ required-features = ["lua"]
 
 [dev-dependencies]
 csv = "1"
+rayon = "1"
+regex = "1"
+sha2 = "0.10"
+
+# The simulator runs the addon in the Lua VM compiled by this package.
+[profile.test.package.wowsim-core]
+opt-level = 3

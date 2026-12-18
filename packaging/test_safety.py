@@ -74,7 +74,7 @@ def talk(served):
 def selection():
     # Quick tap or regular agent voice hold never emits dead strip commands.
     talk(True).execute("""
-        WowCompanion_Strip = {Command = function(words) sent = words end}
+        WC.Strip = {Post = function(msg) sent = msg end}
         NOW = 1
         WCTalkKey:Click("LeftButton", true)
         NOW = 2
@@ -84,7 +84,7 @@ def selection():
     """)
     # With no Agent, a hold is dictation: it captures the channel on release and binds it to the hearing job.
     talk(False).execute("""
-        WowCompanion_Strip = {Command = function(words) sent = words end}
+        WC.Strip = {Post = function(msg) sent = msg end}
         NOW = 3
         WCTalkKey:Click("LeftButton", true)
         NOW = 4

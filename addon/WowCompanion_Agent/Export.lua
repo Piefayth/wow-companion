@@ -622,8 +622,7 @@ local function write(list, stamp)
 	return out, failures, released
 end
 
--- One section as it is now, as the export writes it (a live read for the strip:
--- WowCompanion_Strip.Send(WowCompanion_ExportText("action slots")))
+-- Live reads use the same section writer as the export.
 function WowCompanion_ExportText(name)
 	local names = {}
 	for _, s in ipairs(sections) do

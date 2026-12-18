@@ -341,12 +341,11 @@ local function fillChat(p, frame)
 			if unheard then
 				return WC.Problem(("%s: not sent, %s; the draft is kept"):format(WC.Conversations.Label(slot), unheard))
 			end
-			local request = ("ask %s %s"):format(WC.Conversations.Wire(slot), text)
-			if sending[request] then return end
-			sending[request] = true
+			if sending[text] then return end
+			sending[text] = true
 			if history ~= revision then self:AddHistoryLine(text) history = revision end
-			WowCompanion_Strip.Command(request, function(accepted, receipt)
-				sending[request] = nil
+			WC.Strip.Post({ kind = "ask_cmd", slot = slot, text = text }, function(accepted, receipt)
+				sending[text] = nil
 				if accepted then
 					if revision == sentRevision and strtrim(self:GetText()) == text then self:SetText("") end
 					return

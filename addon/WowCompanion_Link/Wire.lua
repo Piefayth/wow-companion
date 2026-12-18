@@ -126,6 +126,64 @@ function W.Check(msg, carrier, check, size)
 		and kind.check(msg, check or noop, 0) or false
 end
 
+local ids = {}
+for i, name in ipairs(keys) do ids[name] = i end
+
+-- Map order must be stable across draws. The reader deduplicates whole frames.
+function W.Bin(msg)
+	local out = {}
+	local function count(tag, n)
+		return string.char(tag, math.floor(n / 256), n % 256)
+	end
+	local function write(v, depth)
+		assert(depth <= depthLimit)
+		local t = type(v)
+		if t == "boolean" then
+			out[#out+1] = v and "\1" or "\0"
+		elseif t == "string" then
+			out[#out+1] = count(2, #v)
+			out[#out+1] = v
+		elseif t == "number" then
+			assert(finite(v))
+			if v >= 0 and v < 2^53 and v % 1 == 0 then
+				local bytes = ""
+				repeat
+					bytes = string.char(v % 256) .. bytes
+					v = math.floor(v / 256)
+				until v == 0
+				out[#out+1] = string.char(6, #bytes) .. bytes
+			else
+				local s = ("%.17g"):format(v)
+				out[#out+1] = string.char(3, #s) .. s
+			end
+		else
+			assert(t == "table")
+			local names, n = {}, #v
+			for k in pairs(v) do
+				if n > 0 then
+					assert(type(k) == "number" and k >= 1 and k <= n and k % 1 == 0)
+				else
+					assert(ids[k] or key(k))
+					names[#names+1] = k
+				end
+			end
+			if n > 0 then
+				out[#out+1] = count(4, n)
+				for i = 1, n do write(v[i], depth+1) end
+			else
+				table.sort(names)
+				out[#out+1] = count(5, #names)
+				for _, k in ipairs(names) do
+					out[#out+1] = ids[k] and string.char(ids[k]) or string.char(0, #k) .. k
+					write(v[k], depth+1)
+				end
+			end
+		end
+	end
+	write(msg, 0)
+	return table.concat(out)
+end
+
 function W.Value(bytes, check)
 	check = check or noop
 	local uint, take, finished = W.Reader(bytes)

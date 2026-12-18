@@ -1,5 +1,6 @@
 use super::{
-    GUIDES, REPOSITORY, RUNNER, NAVIGATION, ADDONS, BINARY, CLI, DEV, LINT, NAV, PROVE_RESTORE, Plan, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL,
+    ADDONS, BINARY, CHECKLIST, CLI, DEV, GUIDES, LINT, NAV, NAVIGATION, PROVE_RESTORE, Plan,
+    REPOSITORY, RUNNER, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL,
     WORK_CLOCK, WORKSPACE, WOWSIM_CORE, command, inputs, passed, plan, plan_from_impact,
 };
 use crate::{contain, graph::Set, queue, source, suites};
@@ -77,6 +78,8 @@ fn addon_runtime_inputs() {
     use super::affected_cargo_suites;
     assert_eq!(affected_cargo_suites(&set("tools/channel_traces/seed-204.json")), [REPOSITORY, WORKSPACE, ADDONS]);
     assert_eq!(affected_cargo_suites(&set("docs/api-1.60.1-signatures.txt")), [REPOSITORY, RUNNER, GUIDES, ADDONS]);
+    assert_eq!(affected_cargo_suites(&set("tools/data_coverage_allow.txt")), [REPOSITORY, WORKSPACE, CHECKLIST]);
+    assert_eq!(affected_cargo_suites(&set("tools/luagame_ui.lua")), [REPOSITORY, RUNNER, WORKSPACE, CHECKLIST]);
     for (path, suite) in [
         ("addon/WowCompanion_Nav/Arrow.lua", WOWSIM_CORE),
         ("addon/WowCompanion_Pins/Route.lua", NAVIGATION),
@@ -91,7 +94,7 @@ fn addon_runtime_inputs() {
     ] {
         assert!(affected_cargo_suites(&set(path)).contains(&suite), "{path}");
     }
-    for suite in [ADDONS, WOWSIM_CORE, REPOSITORY, RUNNER, GUIDES] {
+    for suite in [ADDONS, CHECKLIST, WOWSIM_CORE, REPOSITORY, RUNNER, GUIDES] {
         assert!(super::cargo_suite_digest(suite).is_none());
     }
 }
@@ -99,7 +102,7 @@ fn addon_runtime_inputs() {
 #[test]
 fn inventory_and_ownership() -> Result<()> {
     let files = files();
-    assert_eq!(files.len(), 130);
+    assert_eq!(files.len(), 125);
     let registry = suites::registry(&files)?;
     assert!(registry["nav"].contains("test_terrain_publish.py"));
     assert!(
@@ -124,11 +127,11 @@ fn inventory_and_ownership() -> Result<()> {
     assert_eq!(full.checks, expected);
     for (area, count) in [
         ("common", 0),
-        ("compendium", 56),
+        ("compendium", 51),
         ("agent", 39),
-        ("nav", 8),
+        ("nav", 7),
         ("market", 44),
-        ("motion", 26),
+        ("motion", 25),
         ("mcp", 22),
     ] {
         let p = plan(&ids(area), &files, &[])?;
@@ -148,9 +151,9 @@ fn inventory_and_ownership() -> Result<()> {
         assert_eq!(
             p.cargo,
             match area {
-                "nav" => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, RUNNER, NAV, GUIDES, ADDONS],
-                "compendium" => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, RUNNER, NAVIGATION, GUIDES, ADDONS],
-                "motion" => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, RUNNER, NAVIGATION, ADDONS],
+                "nav" => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, RUNNER, NAV, GUIDES, ADDONS, CHECKLIST],
+                "compendium" => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, RUNNER, NAVIGATION, GUIDES, ADDONS, CHECKLIST],
+                "motion" => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, RUNNER, NAVIGATION, ADDONS, CHECKLIST],
                 _ => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, RUNNER, ADDONS],
             }
         );
@@ -161,6 +164,9 @@ fn inventory_and_ownership() -> Result<()> {
     assert_eq!(plan(&ids("test_offline_ui.py"), &files, &[])?.prepare, [WORK_CLOCK, BINARY]);
     for name in ["bags", "errands"] {
         let p = plan(&ids(name), &files, &[])?;
+        assert!(p.cargo.contains(&CHECKLIST));
+        assert!(p.cargo.contains(if name == "bags" { &NAVIGATION } else { &NAV }));
+        assert_eq!(p.cargo.contains(&GUIDES), name == "errands");
         assert!(p.checks.contains(&"test_bags_full.py".into()));
         assert!(p.checks.contains(&"test_errands_route.py".into()));
     }

@@ -2,7 +2,7 @@
 
     python -I tools/guard.py tools/test_book.py [runs] [seed]      (needs `pip install lupa`)
 
-They run under Lua 5.1 (as the game's). For random journals of Harvest's records (test_checklist.py's
+They run under Lua 5.1 (as the game's). For random journals of Harvest's records (wowsim.compendium's
 generator, with edges, object sightings and the game's other interaction windows besides):
   1. an entry exists exactly for each creature and object a record of Harvest's named (the
      Compendium shows only what Harvest saw: nothing of a database), and each says exactly what an

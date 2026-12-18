@@ -175,7 +175,7 @@ def write_markdown(out_dir: Path, snap: Dict[str, Any]) -> Path:
             snap["e2e_scenarios_passed"] == snap["e2e_scenarios_total"] and snap["e2e_scenarios_total"] >= 6,
         )
     row(
-        "Net lines in `tools/harness_*.py` (baseline 4,355)",
+        "Python harness lines (baseline 4,355)",
         "< 4,355 (strict net reduction)",
         f"{snap['harness_lines']:,} lines across {snap['harness_files']} files ({snap['harness_lines_delta']:+d})",
         snap["harness_lines"] < BASELINE_HARNESS_LINES,

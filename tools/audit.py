@@ -8,7 +8,7 @@ Each line: time, side (pc/game), conversation, what, detail.
   pc   hear   <id> clip <n>           a clip let go joined/started a job
   pc   words  <id> [state] <text>     what Whisper heard for a clip
   pc   send   { kind = ... }          every message sent to the game
-  pc   cmd    WCCMD ...               every command the game drew
+  pc   cmd    key attempt ...               every command the game drew
   game recv   <kind> job= state ...   every message the game took in
   game draw   <verb> <job>            every command the game drew
   game predict / claim                what the window guessed and how it resolved

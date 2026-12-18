@@ -42,7 +42,7 @@ local settings = {
 }
 WC.Link.Settings = function() return settings end
 local command
-WowCompanion_Strip.Command = function(cmd) command=cmd end
+WC.Strip.Post = function(cmd) assert(cmd.kind=="set") command=cmd end
 local function add(slot, pin)
     table.insert(settings.agents, {slot=slot, name="Tab "..slot, pin=pin, cli="one", model=slot,
         short=slot, full=slot, rank=1, icon="Sun", devLoad="off"})
@@ -142,7 +142,7 @@ assert(win.newConversation == nil, "no + New button in header")
 pad("PAD4")
 choose("Tabs")
 choose("New conversation")
-assert(command=="set tab_new c1" and WowCompanion_ViewSlot()=="")
+assert(command.field=="tab_new" and command.value=="c1" and WowCompanion_ViewSlot()=="")
 for i=1,9 do add("c"..i,"") end
 settings.nextSlot="c10"
 status("c9")
@@ -163,17 +163,17 @@ assert(WCConvMenu.list[WCConvMenu.sel][1]:find("Renamed"))
 pad("PAD1")
 assert(not command and WCConvMenu.list[WCConvMenu.sel][1]:find("Deep"))
 choose("Swift")
-assert(command=="set agent_cli_c9 one small")
+assert(command.field=="agent_cli_c9" and command.value=="one small")
 WC.ConvMenu.Models("c9")
 choose("Example · Default")
-assert(command=="set agent_cli_c9 one -")
+assert(command.field=="agent_cli_c9" and command.value=="one -")
 WC.ConvMenu.Models("c9")
 choose("Example · Solo High")
-assert(command=="set agent_cli_c9 one solo")
+assert(command.field=="agent_cli_c9" and command.value=="one solo")
 WC.ConvMenu.Models("c9")
 choose("Other · Default")
 choose("Auto")
-assert(command=="set agent_cli_c9 two - -")
+assert(command.field=="agent_cli_c9" and command.value=="two - -")
 pad("PADDRIGHT")
 assert(WowCompanion_ViewSlot()=="")
 pad("PADDLEFT")
@@ -186,16 +186,16 @@ choose("C")
 choose("GHIJKL")
 choose("I")
 choose("Save · Ci")
-assert(command=="set name_c9 Ci")
+assert(command.field=="name_c9" and command.value=="Ci")
 pad("PAD4")
 choose("Tabs")
 choose("Move left")
-assert(command=="set tab_left c9")
+assert(command.field=="tab_left" and command.value=="c9")
 pad("PAD4")
 choose("Conversation")
 choose("Voice shortcut")
 choose(WowCompanion_Glyph("PADRSHOULDER").." · Tab r1")
-assert(command=="set tab_pin c9 r1")
+assert(command.field=="tab_pin" and command.value=="c9 r1")
 settings.agents[4].pin=""
 settings.agents[15].pin="r1"
 status()
@@ -238,7 +238,7 @@ command=nil
 choose("Hold to archive")
 assert(not command)
 choose("Hold to archive",1)
-assert(command=="set tab_archive c9")
+assert(command.field=="tab_archive" and command.value=="c9")
 WowCompanionAgentDB.log={{slot="c9",who="you",text="saved"}}
 settings.archived[1]=table.remove(settings.agents)
 status()
@@ -247,7 +247,7 @@ pad("PAD4")
 choose("Tabs")
 choose("Restore archived")
 choose("Tab c9")
-assert(command=="set tab_restore c9")
+assert(command.field=="tab_restore" and command.value=="c9")
 settings.agents[15]=table.remove(settings.archived)
 status(nil,"c9")
 assert(WowCompanionAgentDB.log[1].text=="saved" and win.modelBadge.agent.model=="c9")
@@ -260,7 +260,7 @@ end
 for i,entry in ipairs(WCConvMenu.list) do
     if entry[1]=="New conversation" then WCConvMenu.hits[i]:Click("LeftButton") break end
 end
-assert(command=="set tab_new c10")
+assert(command.field=="tab_new" and command.value=="c10")
 win.convButtons.c8:Click()
 assert(WowCompanion_ViewSlot()=="c8")
 """

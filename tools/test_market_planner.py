@@ -43,7 +43,7 @@ def main():
         lua.execute("""
           WC={Errands={}}
           local E=WC.Errands
-          WowCompanion_Strip={Send=function() end}
+          function WCAnswer() end
           function E.Plan() return {{id=99}} end
           function E.Add(e)
             assert(not e.press)
