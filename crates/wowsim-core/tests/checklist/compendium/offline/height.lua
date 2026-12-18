@@ -43,7 +43,7 @@ local z,ze=M.Height({
 })
 assert(z and math.abs(z-20)<1e-4, "shallow ranges failed to settle")
 local range=math.sqrt(1000^2+1)
-assert(math.abs(ze-(range-999.99)*range)<1e-4, "damping overstated height precision")
+assert(math.abs(ze-(range-999.99)*range)<1e-4, "height standard error must use the range slopes")
 
 -- The nearest range starts at the stationary point between two mirrored
 -- solutions. The sum of squared misses has a maximum there.

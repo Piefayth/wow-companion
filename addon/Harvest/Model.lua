@@ -288,13 +288,15 @@ function M.Bags(m, slot, counts)
 	m.have = now
 end
 
--- Each reading {x, y, ax, ay, az, d} gives the player's x,y at the time of
--- the reading, the anchor's ax,ay,az and the measured 3D distance d, all in yards.
+-- Each of n readings {x, y, ax, ay, az, d} gives the player's position (x,y)
+-- at that reading, the anchor (ax,ay,az) and the measured 3D distance d in yards.
+-- For horizontal distance h between them, range = sqrt(h^2 + (z-az)^2).
+-- Fit a single height z by minimizing the squared range errors S = sum((range-d)^2).
 -- Start at the two heights implied by the nearest anchor's range. If that
 -- range is no greater than the horizontal distance, start once at its height.
--- Keep the fit with the smallest sum of squared range errors.
--- Returns the player's height z and its standard error, both in yards, or nil
--- for fewer than two readings, equal anchor heights or no converged minimum.
+-- Return the best fit's z and standard error sqrt(S / (n-1) / sum(j^2)),
+-- both in yards, where j = (z-az)/range is the range slope (zero at zero range).
+-- Return nil for fewer than two readings, equal anchor heights or no converged minimum.
 -- Reject fits where all range slopes vanish or the stationary point has
 -- nonpositive curvature (a maximum or flat point).
 function M.Height(readings)
@@ -324,12 +326,13 @@ function M.Height(readings)
 					curvature = curvature + miss * (1 - j * j) / range
 				end
 			end
+			-- Halve each trial step that raises the error above the accepted fit's.
 			if sum > best then
 				z = (accepted + z) / 2
 			else
 				if slope == 0 then break end
-				-- Scalar Levenberg-Marquardt. Add the positive part of the
-				-- missing second derivative (sum of miss * range'') to J'J.
+				-- Newton's step includes sum(miss * range''). When that
+				-- term is negative, use the Gauss-Newton step instead.
 				local step = gradient / (slope + math.max(0, curvature))
 				if math.abs(step) < 1e-4 then
 					if slope + curvature <= 0 then break end
