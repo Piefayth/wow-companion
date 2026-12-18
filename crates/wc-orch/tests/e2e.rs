@@ -392,7 +392,7 @@ fn ready(w: &World, ids: &[&str]) {
         git(&dir, &["checkout", "-q", "--detach"]).unwrap();
         for e in [
             Event::Launched { job: format!("w-{id}"), kind: JobKind::Work, slot: "slot-1".into() },
-            Event::Finished { job: format!("w-{id}"), outcome: Outcome::Worked { session: None, head: head.clone() } },
+            Event::Finished { job: format!("w-{id}"), outcome: Outcome::Worked { session: None, head: head.clone(), summary: String::new() } },
             Event::Launched { job: format!("c-{id}"), kind: JobKind::Check, slot: "slot-1".into() },
             Event::Finished { job: format!("c-{id}"), outcome: Outcome::Passed { base: "an older base".into(), head } },
         ] {
@@ -473,4 +473,45 @@ fn the_reviewer_hears_the_players_answers() {
     let calls = agents.calls.lock().unwrap();
     assert_eq!(calls.len(), 2);
     assert!(calls.iter().all(|c| c.2.contains("Keep the pack tests")), "{calls:?}");
+}
+
+/// Multi-line worker summaries and reviewer verdict summaries survive in the journal (not clipped
+/// to the first line in the feed).
+#[test]
+fn worker_and_reviewer_summaries_are_saved_in_the_journal() {
+    use wc_orch::machine::{Event, Outcome};
+    let mut t = card("sum", "P1");
+    t.roles.reviewer = Some("claude".into());
+    let w = world("summaries", vec![t], |_| {});
+    let agents = Scripted {
+        calls: Mutex::new(Vec::new()),
+        act: |_, req: &Request, _| {
+            if req.prompt.starts_with("You review") {
+                return Report {
+                    last_message: r#"{"verdict":"approve","summary":"Looks clean and matches the spec."}"#.into(),
+                    ..Default::default()
+                };
+            }
+            write_commit(req.dir, "sum.txt", "ok\n");
+            Report {
+                session: Some("sess-sum".into()),
+                last_message: "Committed change.\n\n- Added sum.txt\n- Verified locally".into(),
+                ..Default::default()
+            }
+        },
+    };
+    let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
+    let v = settle(&w, &mut l);
+    assert!(matches!(stage(&v, "sum"), Stage::Landed { .. }), "{:?}", stage(&v, "sum"));
+    let detail = commands::card(&w.store, "sum").unwrap();
+    let worked = detail.journal.iter().find_map(|e| match &e.event {
+        Event::Finished { outcome: Outcome::Worked { summary, .. }, .. } => Some(summary.as_str()),
+        _ => None,
+    });
+    let approved = detail.journal.iter().find_map(|e| match &e.event {
+        Event::Finished { outcome: Outcome::Approved { summary, .. }, .. } => Some(summary.as_str()),
+        _ => None,
+    });
+    assert_eq!(worked, Some("Committed change.\n\n- Added sum.txt\n- Verified locally"));
+    assert_eq!(approved, Some("Looks clean and matches the spec."));
 }

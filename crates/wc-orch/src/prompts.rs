@@ -29,7 +29,7 @@ pub fn work(task: &Task, spec: &str, state: &TaskState, base: &str, checks: &[Ve
     let answers = answers_section(state.answers_for(resumed));
     if resumed {
         return format!(
-            "{answers}{news}\nContinue card `{id}` on this branch: act on what is above, commit, and end your turn with a short summary.\n",
+            "{answers}{news}\nContinue card `{id}` on this branch: act on what is above, commit, and end your turn with a short summary: what you just changed and the current state of the branch.\n",
             id = task.id
         );
     }
@@ -60,7 +60,7 @@ pub fn review(task: &Task, spec: &str, answers: &[String], base: &str) -> String
          second owners of one fact, stale comments beside touched code, missing deletions or proof. \
          `backlog` is only for problems outside this diff.\n\
          \nEnd your reply with exactly one JSON object:\n\
-         {{\"verdict\": \"approve\" | \"must_fix\", \"must_fix\": [\"...\"], \"backlog\": [\"...\"]}}\n",
+         {{\"verdict\": \"approve\" | \"must_fix\", \"summary\": \"one sentence\", \"must_fix\": [\"...\"], \"backlog\": [\"...\"]}}\n",
         id = task.id,
         title = task.title,
         spec = spec.trim(),
@@ -71,6 +71,8 @@ pub fn review(task: &Task, spec: &str, answers: &[String], base: &str) -> String
 #[derive(serde::Deserialize)]
 struct Verdict {
     verdict: String,
+    #[serde(default)]
+    summary: String,
     #[serde(default)]
     must_fix: Vec<String>,
     #[serde(default)]
@@ -84,8 +86,12 @@ pub fn verdict(text: &str) -> Outcome {
         .rev()
         .find_map(|(start, _)| serde_json::Deserializer::from_str(&text[start..]).into_iter::<Verdict>().next()?.ok());
     match parsed {
-        Some(v) if v.verdict == "approve" => Outcome::Approved { backlog: v.backlog },
-        Some(v) if v.verdict == "must_fix" && !v.must_fix.is_empty() => Outcome::MustFix { items: v.must_fix, backlog: v.backlog },
+        Some(v) if v.verdict == "approve" => {
+            Outcome::Approved { summary: crate::agent::clip(v.summary.trim(), 2000), backlog: v.backlog }
+        }
+        Some(v) if v.verdict == "must_fix" && !v.must_fix.is_empty() => {
+            Outcome::MustFix { summary: crate::agent::clip(v.summary.trim(), 2000), items: v.must_fix, backlog: v.backlog }
+        }
         _ => Outcome::NoVerdict { text: crate::agent::clip(text, 2000) },
     }
 }
@@ -125,16 +131,16 @@ mod tests {
     #[test]
     fn verdicts_parse_strictly() {
         assert_eq!(
-            verdict("ok\n```json\n{\"verdict\":\"approve\",\"backlog\":[\"later\"]}\n```"),
-            Outcome::Approved { backlog: vec!["later".into()] }
+            verdict("ok\n```json\n{\"verdict\":\"approve\",\"summary\":\"Clean port.\",\"backlog\":[\"later\"]}\n```"),
+            Outcome::Approved { summary: "Clean port.".into(), backlog: vec!["later".into()] }
         );
         assert_eq!(
             verdict("{\"verdict\":\"must_fix\",\"must_fix\":[\"a {b}\"]}"),
-            Outcome::MustFix { items: vec!["a {b}".into()], backlog: vec![] }
+            Outcome::MustFix { summary: String::new(), items: vec!["a {b}".into()], backlog: vec![] }
         );
         assert_eq!(
             verdict("```json\n{\"verdict\":\"approve\"}\n```\n(Checked `fn helper() {}` too.)"),
-            Outcome::Approved { backlog: vec![] },
+            Outcome::Approved { summary: String::new(), backlog: vec![] },
             "braces after the verdict"
         );
         assert!(matches!(verdict("{\"verdict\":\"must_fix\",\"must_fix\":[]}"), Outcome::NoVerdict { .. }));

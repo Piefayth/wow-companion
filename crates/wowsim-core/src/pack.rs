@@ -30,7 +30,7 @@ fn add_art(art: &mut Assets, dir: &Path) -> Result<()> {
 pub fn cache_dir() -> PathBuf {
     std::env::var_os("WC_UI_CACHE")
         .map(PathBuf::from)
-        .unwrap_or_else(|| r"S:\wc-think\offline-ui-goal\cache".into())
+        .unwrap_or_else(|| r"S:\wc-cache\wowsim".into())
 }
 
 fn font(name: &str) -> Result<ab_glyph::FontArc> {

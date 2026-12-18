@@ -302,6 +302,24 @@
   .fold-lines code, .fold pre { font-family: var(--mono); font-size: 11px; color: #c8d3e4; overflow-wrap: anywhere; white-space: pre-wrap; margin: 0; }
   .fold pre { border-top: 1px solid var(--line-soft); padding: 8px 12px 12px; max-height: 320px; overflow: auto; }
 
+  /* Where the card stands now: branch shape, check/review verdict against current HEAD, latest summary, and compact bounce rounds. */
+  .stand { display: flex; flex-direction: column; gap: 12px; }
+  .summary-box { border: 1px solid var(--line); border-radius: 10px; background: var(--sunk); padding: 12px 16px; }
+  .summary-box .md { font-size: 13px; color: #d8e1ee; }
+  .commits { list-style: none; margin: 0; padding: 8px 12px; border-top: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 4px; }
+  .commits li { display: flex; gap: 8px; align-items: baseline; font-size: 12px; color: #c8d3e4; }
+  .commits code { flex: none; font-size: 11px; color: var(--blue-t); }
+  .rounds { list-style: none; margin: 0 0 16px; padding: 8px 12px; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--sunk); display: flex; flex-direction: column; gap: 6px; }
+  .rounds li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 12px; color: var(--muted); }
+  .rounds .rn { flex: none; font-family: var(--mono); font-size: 11px; color: var(--faint); min-width: 20px; }
+  .rounds .rstep { display: inline-flex; align-items: baseline; gap: 4px; }
+  .rounds .rstep + .rstep::before { content: "→"; color: var(--faint); margin-right: 4px; }
+  .rounds .rstep.ok { color: var(--green-t); }
+  .rounds .rstep.bad { color: var(--red-t); }
+  .rounds .rstep.warn { color: var(--amber-t); }
+  .rounds .rstep.now { color: var(--blue-t); }
+  .rounds .rstep i { font-style: normal; font-family: var(--mono); font-size: 11px; color: var(--faint); }
+
   /* Settings: a label column and a control column, every row on one grid. */
   .fields { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 8px 12px; align-items: center; font-size: 13px; }
   .fields > label, .fields > dt { color: var(--muted); }
@@ -600,9 +618,18 @@ function linesHtml(lines) {
       i = j;
       continue;
     }
-    if (ev.kind === 'error') out.push(`<div class="ln bad">${esc(ev.msg)}</div>`);
-    else if (ev.kind === 'warn') out.push(`<div class="ln warn">${mdInline(ev.msg)}</div>`);
-    else if (ev.kind === 'done') out.push(`<div class="ln ok">${mdInline(ev.msg)}</div>`);
+    if (ev.kind === 'error' || ev.kind === 'warn') {
+      const msg = String(ev.msg || '');
+      if (msg.includes('\n')) {
+        const first = msg.split('\n').find(l => l.trim()) || (ev.kind === 'error' ? 'Error' : 'Warning');
+        const label = ev.kind === 'error' ? 'Error' : 'Warning';
+        out.push(`<details class="fold"><summary><em><b>${label}</b></em><span>${esc(first)}</span></summary><pre>${esc(msg)}</pre></details>`);
+      } else if (ev.kind === 'error') {
+        out.push(`<div class="ln bad">${esc(msg)}</div>`);
+      } else {
+        out.push(`<div class="ln warn">${mdInline(msg)}</div>`);
+      }
+    } else if (ev.kind === 'done') out.push(`<div class="ln ok">${mdInline(ev.msg)}</div>`);
     else out.push(`<div class="say" onclick="this.classList.toggle('open')">${md(ev.msg)}</div>`);
     i++;
   }
@@ -617,9 +644,11 @@ function runHtml(r) {
   else if (r.ended === 'released') [out, tone] = ['released', ''];
   else [out, tone] = [OUTCOME[o.outcome] || o.outcome, BAD.has(o.outcome) ? 'bad' : 'ok'];
   if (o.commit) out += ` · <code>${esc(o.commit)}</code>`;
+  else if (o.head && r.kind === 'work') out += ` · <code>${esc(String(o.head).slice(0, 9))}</code>`;
   const body = [];
   if (r.ended === 'lost') body.push('<div class="ln bad">The job died without a result.</div>');
   if (r.ended === 'released') body.push('<div class="ev-text">Its merge batch was stopped; nothing spent.</div>');
+  if (o.summary) body.push(md(o.summary));
   if (o.items && o.items.length) body.push(md(o.items.map(i => `- ${i}`).join('\n')));
   if (o.reason) body.push(`<div class="ln bad">${mdInline(o.reason)}</div>`);
   if (o.text) body.push(`<div class="say" onclick="this.classList.toggle('open')">${md(o.text)}</div>`);
@@ -627,7 +656,8 @@ function runHtml(r) {
     const first = o.report.split('\n').find(l => l.trim()) || 'Output';
     body.push(`<details class="fold"><summary><em><b>${o.outcome === 'base_broken' ? 'Base failure' : 'Failure'}</b></em><span>${esc(first)}</span></summary><pre>${esc(o.report)}</pre></details>`);
   }
-  body.push(linesHtml(r.lines));
+  const lines = o.summary ? r.lines.filter(l => l.kind !== 'info') : r.lines;
+  body.push(linesHtml(lines));
   const by = r.lines.find(l => l.kind === 'phase');
   const secs = (r.end ?? now()) - r.ts;
   return `<li class="ev ${tone}">
@@ -636,10 +666,139 @@ function runHtml(r) {
     ${body.join('') ? `<div class="ev-body">${body.join('')}</div>` : ''}
   </li>`;
 }
+// Compact chronological strip of work/check/review/merge rounds, shown when a card has bounced.
+function roundsHtml(journal, running) {
+  const runs = [];
+  const byJob = {};
+  for (const e of journal || []) {
+    if (e.event === 'launched') {
+      const r = { job: e.job, kind: e.kind, ts: e.ts, end: null, ended: null, o: null, now: running === e.job };
+      byJob[e.job] = r;
+      runs.push(r);
+    } else if (e.event === 'finished' || e.event === 'lost' || e.event === 'released') {
+      const r = byJob[e.job];
+      if (!r || r.end != null) continue;
+      r.end = e.ts;
+      r.ended = e.event;
+      r.o = e.outcome || {};
+    }
+  }
+  const rounds = [];
+  for (const r of runs) {
+    if (!rounds.length || r.kind === 'work') rounds.push([r]);
+    else rounds[rounds.length - 1].push(r);
+  }
+  if (rounds.length <= 1) return '';
+  const chip = r => {
+    const o = r.o || {};
+    const name = STEPS[STEP_KINDS.indexOf(r.kind)] || r.kind;
+    const dur = fmtDur((r.end ?? now()) - r.ts);
+    let label = name, tone = '';
+    if (r.now) { label = `${name} running`; tone = 'now'; }
+    else if (r.ended === 'lost') { label = `${name} lost`; tone = 'bad'; }
+    else if (r.ended === 'released') { label = `${name} released`; }
+    else if (o.outcome === 'worked') { label = `${name}`; tone = ''; }
+    else if (o.outcome === 'agent_failed') { label = `${name} failed`; tone = 'bad'; }
+    else if (o.outcome === 'passed') { label = `${name} ok`; tone = 'ok'; }
+    else if (o.outcome === 'base_broken') { label = `Base broken`; tone = 'warn'; }
+    else if (o.outcome === 'approved') { label = `Approved`; tone = 'ok'; }
+    else if (o.outcome === 'must_fix') { label = `${(o.items || []).length} must-fix`; tone = 'bad'; }
+    else if (o.outcome === 'landed') { label = `Landed`; tone = 'ok'; }
+    else if (o.outcome) { label = `${name} ${OUTCOME[o.outcome] || o.outcome}`; tone = BAD.has(o.outcome) ? 'bad' : 'ok'; }
+    return `<span class="rstep ${tone}">${esc(label)} <i>${dur}</i></span>`;
+  };
+  return `<ol class="rounds">${rounds.map((rs, i) => `<li><span class="rn">#${i + 1}</span>${rs.map(chip).join('')}</li>`).join('')}</ol>`;
+}
+
+// Where the card stands right now: git branch state, check/review status against current HEAD,
+// and the latest worker closing message — all derived from git + journal with zero LLM calls.
+function standingsHtml(data, c) {
+  const journal = data.journal || [];
+  const branch = data.branch || { commits: [], diffstat: '' };
+  const s = data.state, t = data.task;
+  if (!journal.length && !branch.commits.length) return '';
+
+  let lastWork = null, lastWorkIdx = -1;
+  let lastCheck = null, lastCheckIdx = -1;
+  let lastReview = null, lastReviewIdx = -1;
+  journal.forEach((e, idx) => {
+    if (e.event !== 'finished' || !e.outcome) return;
+    const o = e.outcome;
+    if (o.outcome === 'worked') { lastWork = o; lastWorkIdx = idx; }
+    else if (o.outcome === 'passed' || o.outcome === 'failed' || o.outcome === 'base_broken') { lastCheck = o; lastCheckIdx = idx; }
+    else if (o.outcome === 'approved' || o.outcome === 'must_fix' || o.outcome === 'no_verdict') { lastReview = o; lastReviewIdx = idx; }
+  });
+
+  const rows = [];
+  if (s.stage === 'landed') {
+    rows.push(['Branch', `<span class="s-ok">Landed at <code>${esc(s.commit)}</code></span>`]);
+  } else if (branch.commits.length) {
+    const statLine = (branch.diffstat || '').trim().split('\n').pop() || '';
+    rows.push(['Branch', `${plural(branch.commits.length, 'commit')}${statLine ? ` · ${esc(statLine.trim())}` : ''}`]);
+  } else if (lastWork) {
+    rows.push(['Branch', `At <code>${esc(String(lastWork.head).slice(0, 9))}</code>`]);
+  }
+
+  const runningKind = s.running && s.running.kind;
+  const curHead = lastWork && String(lastWork.head).slice(0, 9);
+  if (runningKind === 'check') {
+    rows.push(['Checks', `<span class="s-run">Checking${curHead ? ` <code>${esc(curHead)}</code>` : ''}…</span>`]);
+  } else if (!lastCheck) {
+    rows.push(['Checks', '<span class="s-quiet">Not checked yet</span>']);
+  } else if (lastCheck.outcome === 'passed') {
+    const stale = lastWork && lastWorkIdx > lastCheckIdx && lastCheck.head !== lastWork.head;
+    rows.push(['Checks', stale
+      ? `<span class="s-wait">Stale · passed on <code>${esc(String(lastCheck.head).slice(0, 9))}</code>, now at <code>${esc(curHead)}</code></span>`
+      : `<span class="s-ok">Passed on <code>${esc(String(lastCheck.head).slice(0, 9))}</code></span>`]);
+  } else if (lastCheck.outcome === 'base_broken') {
+    rows.push(['Checks', `<span class="s-wait">Base broken at <code>${esc(String(lastCheck.base).slice(0, 9))}</code> (not this card's fault)</span>`]);
+  } else {
+    const first = (lastCheck.report || '').split('\n').find(l => l.trim()) || '';
+    const newer = lastWork && lastWorkIdx > lastCheckIdx;
+    rows.push(['Checks', newer
+      ? `<span class="s-wait">Worker committed <code>${esc(curHead)}</code> after failure</span>`
+      : `<span class="s-ask">Failed${first ? ` · ${esc(first.slice(0, 90))}` : ''}</span>`]);
+  }
+
+  if (t.reviewer || lastReview) {
+    if (runningKind === 'review') {
+      rows.push(['Review', '<span class="s-run">Reviewing…</span>']);
+    } else if (!lastReview) {
+      rows.push(['Review', '<span class="s-quiet">Not reviewed yet</span>']);
+    } else if (lastReview.outcome === 'approved') {
+      const stale = lastWork && lastWorkIdx > lastReviewIdx;
+      const sum = lastReview.summary ? ` · ${esc(lastReview.summary)}` : '';
+      rows.push(['Review', stale
+        ? `<span class="s-wait">Approved earlier, worker committed <code>${esc(curHead)}</code> since</span>`
+        : `<span class="s-ok">Approved${sum}</span>`]);
+    } else if (lastReview.outcome === 'must_fix') {
+      const n = (lastReview.items || []).length;
+      const newer = lastWork && lastWorkIdx > lastReviewIdx;
+      const sum = lastReview.summary ? ` · ${esc(lastReview.summary)}` : '';
+      rows.push(['Review', newer
+        ? `<span class="s-wait">Worker committed <code>${esc(curHead)}</code> after ${n} must-fix</span>`
+        : `<span class="s-ask">${n} must-fix open${sum}</span>`]);
+    } else {
+      rows.push(['Review', '<span class="s-ask">No verdict</span>']);
+    }
+  }
+
+  let extra = '';
+  if (lastWork && lastWork.summary) {
+    extra += `<div class="summary-box"><span class="callout-k">Latest worker summary · <code>${esc(curHead)}</code></span>${md(lastWork.summary)}</div>`;
+  }
+  if (branch.commits.length) {
+    const list = `<ul class="commits">${branch.commits.map(([h, sub]) => `<li><code>${esc(h)}</code><span>${esc(sub)}</span></li>`).join('')}</ul>`;
+    const stat = branch.diffstat ? `<pre>${esc(branch.diffstat)}</pre>` : '';
+    extra += `<details class="fold"><summary><em><b>Branch diff</b></em><span>${esc(branch.commits[0][1])}</span></summary>${list}${stat}</details>`;
+  }
+  return `<section class="sec"><h3>Where it stands</h3><div class="stand">${fieldsHtml(rows)}${extra}</div></section>`;
+}
+
 function historyHtml(journal, feed, running) {
   const items = historyOf(journal || [], feed || [], running);
   if (!items.length) return '<div class="empty">Nothing yet</div>';
-  return `<ol class="hist">${items.map(it => {
+  return `${roundsHtml(journal, running)}<ol class="hist">${items.map(it => {
     if (it.type === 'run') return runHtml(it);
     const when = `<span class="ev-when">${fmtTs(it.ts)}</span>`;
     if (it.type === 'granted') {
@@ -898,6 +1057,7 @@ async function openCard(id) {
 
   let html = `<div class="meta sh-meta">${priHtml(t.priority)}<span class="id">${eid}</span></div>`;
   html += nowHtml(c);
+  html += standingsHtml(data, c);
   if (s.feedback.length) {
     html += `<section class="sec"><h3>For the worker's next turn</h3>${s.feedback.map(f => `<div class="callout warn">${md(f)}</div>`).join('')}</section>`;
   }

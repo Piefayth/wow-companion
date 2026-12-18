@@ -5,7 +5,7 @@
      `GlobalStrings.db2` (WDC5, FDID 1394440), with clean offline fallback.
 
 Both layers cache JSON + Lua 5.1 bytecode (`.luac`) into `WC_UI_CACHE`
-(default `S:\\wc-think\\offline-ui-goal\\cache`) plus in-process memory so
+(default `S:\\wc-cache\\wowsim`) plus in-process memory so
 fresh VM startup pays <15 ms total and never opens CASC on warm runs.
 """
 from __future__ import annotations
@@ -93,15 +93,15 @@ _BUILD_KEY_CACHE: Dict[str, Optional[Tuple[Path, str]]] = {}
 
 
 def get_cache_dir(cache_dir: Optional[str | Path] = None) -> Path:
-    """Resolve writable cache directory (WC_UI_CACHE, S:\\wc-think\\offline-ui-goal\\cache, or temp)."""
+    """Resolve writable cache directory (WC_UI_CACHE, S:\\wc-cache\\wowsim, or temp)."""
     if cache_dir is not None:
         p = Path(cache_dir)
     else:
         env = os.environ.get("WC_UI_CACHE")
         if env:
             p = Path(env)
-        elif Path(r"S:\wc-think").is_dir():
-            p = Path(r"S:\wc-think\offline-ui-goal\cache")
+        elif Path(r"S:\\").is_dir():
+            p = Path(r"S:\wc-cache\wowsim")
         else:
             p = Path(tempfile.gettempdir()) / "wowsim_cache"
     p.mkdir(parents=True, exist_ok=True)

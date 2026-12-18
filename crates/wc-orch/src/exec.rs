@@ -54,10 +54,33 @@ pub fn claim(store: &Store, job: &JobSpec) -> Result<bool> {
     })
 }
 
+/// Guard that creates `store.root/tmp/<job>` and deletes it when the job exits, keeping `link.exe`,
+/// `rustc`, and agent/test scratch off `C:`.
+struct JobTemp(PathBuf);
+
+impl JobTemp {
+    fn new(store: &Store, job: &JobSpec) -> Self {
+        let dir = job_temp_dir(store, job);
+        let _ = std::fs::create_dir_all(&dir);
+        Self(dir)
+    }
+}
+
+impl Drop for JobTemp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn job_temp_dir(store: &Store, job: &JobSpec) -> PathBuf {
+    store.root.join("tmp").join(&job.id)
+}
+
 pub fn run(store: &Store, job: &JobSpec, agents: &dyn Agents) -> Result<()> {
     if !claim(store, job)? {
         return Ok(());
     }
+    let _tmp = JobTemp::new(store, job);
     let mut live = SlotLive { job: job.id.clone(), pid: std::process::id(), started_at: now(), ..Default::default() };
     store.set_slot_live(&job.slot, &live);
     let outcome = match job.kind {
@@ -126,7 +149,7 @@ fn work(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) 
     let head = git::rev(&dir, "HEAD")?;
     let session = report.session.map(|id| Session { worker: card.worker.clone(), id });
     Ok(match report.failure {
-        None => Outcome::Worked { session, head },
+        None => Outcome::Worked { session, head, summary: clip(report.last_message.trim(), 2000) },
         Some(reason) => Outcome::AgentFailed { session, reason },
     })
 }
@@ -152,6 +175,7 @@ fn run_agent(
 ) -> Result<agent::Report> {
     let card = &job.cards[0];
     let last_message = store.last_message_path(&job.id);
+    let temp_dir = job_temp_dir(store, job);
     let worker = card.worker.as_str();
     let req = Request {
         worker,
@@ -160,6 +184,7 @@ fn run_agent(
         prompt,
         resume,
         path_first: tools(job, dir),
+        temp_dir: Some(&temp_dir),
         last_message: &last_message,
     };
     store.feed(&card.id, Some(&job.id), "phase", format!("{worker}{}", if resume.is_some() { ", resumed session" } else { "" }));
@@ -340,7 +365,15 @@ fn run_logged(store: &Store, job: &JobSpec, dir: &Path, command: &[String], mut 
         writeln!(log, "\n$ {shown}")?;
         let (prog, args) = command.split_first().context("empty command")?;
         let mut cmd = Command::new(resolve(prog, tools(job, dir).as_deref()));
-        cmd.args(args).current_dir(dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let temp_dir = job_temp_dir(store, job);
+        let _ = std::fs::create_dir_all(&temp_dir);
+        cmd.args(args)
+            .current_dir(dir)
+            .env("TEMP", &temp_dir)
+            .env("TMP", &temp_dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         if let Some(t) = tools(job, dir) {
             let mut paths = vec![t];
             paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));

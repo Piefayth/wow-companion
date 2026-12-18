@@ -16,7 +16,7 @@ from wowsim import LUA51_CONST_LIMIT, WoWSim, discover_companion_addons  # noqa:
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TOOLS_DIR = REPO_ROOT / "tools"
-DEFAULT_OUT_DIR = Path(r"S:\wc-think\wowsim-goal")
+DEFAULT_OUT_DIR = REPO_ROOT / "target" / "wowsim"
 BASELINE_HARNESS_LINES = 4355
 
 
