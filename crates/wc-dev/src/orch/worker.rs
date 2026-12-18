@@ -1258,7 +1258,7 @@ fn acquire_verify_permit(
         }
         let msg = match store.verify_slot_budget(my_rank) {
             Ok(Ok((limit, max_verify))) => {
-                if let Some(permit) = store.try_acquire_verify_permit(limit) {
+                if let Some(permit) = store.try_acquire_verify_permit(limit, max_verify) {
                     set_waiting(false);
                     return Ok(Some(permit));
                 }
@@ -1271,7 +1271,7 @@ fn acquire_verify_permit(
             Ok(Err(yield_msg)) => yield_msg,
             Err(_) => {
                 let limit = fallback_max_verify.max(1);
-                if let Some(permit) = store.try_acquire_verify_permit(limit) {
+                if let Some(permit) = store.try_acquire_verify_permit(limit, limit) {
                     set_waiting(false);
                     return Ok(Some(permit));
                 }

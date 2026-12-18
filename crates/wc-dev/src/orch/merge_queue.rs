@@ -283,7 +283,7 @@ fn land_batch(
         let _verify_permit = loop {
             let msg = match store.verify_slot_budget(batch_rank) {
                 Ok(Ok((limit, max_verify))) => {
-                    if let Some(p) = store.try_acquire_verify_permit(limit) {
+                    if let Some(p) = store.try_acquire_verify_permit(limit, max_verify) {
                         break p;
                     }
                     if limit < max_verify {
@@ -294,7 +294,7 @@ fn land_batch(
                 }
                 Ok(Err(yield_msg)) => yield_msg,
                 Err(_) => {
-                    if let Some(p) = store.try_acquire_verify_permit(2) {
+                    if let Some(p) = store.try_acquire_verify_permit(2, 2) {
                         break p;
                     }
                     "Waiting for verify slot (2/2 busy)".into()
