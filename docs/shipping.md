@@ -2223,7 +2223,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - tools/requirements.txt
 - tools/shot.ps1
 
-## Source (1076)
+## Source (1077)
 
 - Cargo.lock
 - Cargo.toml
@@ -3231,6 +3231,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - src/mcp/live/bags.lua
 - src/mcp/live/place.lua
 - src/mcp/live/reply.lua
+- src/mcp/live/requests.lua
 - src/mcp/live/schema.rs
 - src/mcp/live/tests.rs
 - src/mcp/research.rs
