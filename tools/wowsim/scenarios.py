@@ -25,7 +25,7 @@ from wowsim.compendium import (
 )
 from wowsim.world import AuctionListing
 
-PROOF_DIR = Path(r"S:\wc-think\wowsim-goal\proof")
+PROOF_DIR = REPO_ROOT / "target" / "wowsim-proof"
 
 
 def _finalize_scenario(

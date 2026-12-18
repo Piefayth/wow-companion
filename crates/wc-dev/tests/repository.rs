@@ -418,3 +418,16 @@ fn plants() {
         .collect::<Vec<_>>();
     assert!(stale.is_empty(), "{}", stale.join("\n"));
 }
+
+/// No tracked source file may hardcode the old scratch directory: deleting scratch must never
+/// break builds or tests on base.
+#[test]
+fn no_scratch_paths() {
+    let needle = ["wc", "think"].join("-");
+    let out = git()
+        .args(["grep", "-I", "-n", "-F", &needle, "--", "*.rs", "*.py", "*.ps1", "*.lua"])
+        .output()
+        .unwrap();
+    let hits = String::from_utf8_lossy(&out.stdout);
+    assert!(hits.trim().is_empty(), "tracked code references scratch folder:\n{hits}");
+}
