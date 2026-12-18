@@ -1,28 +1,18 @@
--- The player's height, which UnitPosition does not give on Forever (its z is always 0). The game
--- gives the 3D distance to what is super-tracked (C_Navigation.GetDistance), so a fix tracks the
--- flight masters' map pins nearest the player (Anchors.lua), one a frame, and solves the height
--- from those distances and the player's x, y (Model.lua's M.Height). Measured 2026-12-02 (build
--- 71139): the distance is the one for the pin tracked when the frame began, never one switched
--- to within it (so one reading a frame, and nothing at all from a pin set and cleared in one
--- frame); each answers in the next frame, exact to about 0.01 yd (a standing fix's misses).
--- DungeonNav's locator reads a switch the game answers within the call itself; a fix here counts
--- whether that happens (height.same: the distance changed inside the call; .agree or .differ: it
--- matched the next frame's reading to 0.05 yd or not), and reads only the next frame's.
+-- UnitPosition gives x and y on Forever but always reports zero for z. M.Height
+-- fits z from ranges to nearby flight masters (Anchors.lua). GetDistance reports
+-- the pin tracked at frame start (build 71139, 2026-12-02), so read each pin
+-- once on the next frame, alongside that frame's player position.
 --
--- The slot is borrowed (the player's yes, 2026-12-04: DungeonNav borrows it the same way): out of
--- a fight, a fix keeps what the player tracks (quest, waypoint, content, vignette, a map pin not
--- ours), tracks its pins for COUNT + 1 frames, then clears its pin and sets again whatever of the
--- player's is no longer set, the kind that was on top last so that it is on top again. Anything
--- the player sets during a fix ends it at once, and is set again after the rest, so it stays on
--- top. A failed return stays pending through dev-load. Combat defers all
--- setters until calm. The job owns the journal reservation until completion.
+-- Start a fix outside combat with DungeonNav's locator idle (player approval
+-- to borrow super-tracking, 2026-12-04). Restore the top selection last. A new
+-- selection interrupts the fix and takes precedence. Pending restores survive
+-- dev-load and wait out combat. The fix owns its journal line until completion.
 local H = Harvest
 local M = H.Model
 
 local COUNT = 4 -- anchors a fix reads: the nearest
 local PIN = Enum.SuperTrackingMapPinType.TaxiNode
 local TRACK = Enum.SuperTrackingType
-local SAME = 0.05 -- yards: a same-frame reading that matches the next frame's
 -- the kinds a give-back can set again; one on top that it cannot (a corpse) is never borrowed from
 local KEPT = { [TRACK.Quest] = true, [TRACK.UserWaypoint] = true, [TRACK.Content] = true, [TRACK.Vignette] = true,
 	[TRACK.MapPin] = true }
@@ -98,16 +88,9 @@ local function ours(id)
 	return kind == PIN and pin == id and C_SuperTrack.GetHighestPrioritySuperTrackingType() == TRACK.MapPin
 end
 
-local function distance()
-	return H.Read("height.d", C_Navigation.GetDistance())
-end
-
 local function track(job, id)
-	local before = distance()
 	job.pin = id
 	timed(C_SuperTrack.SetSuperTrackedMapPin, PIN, id)
-	local after = distance()
-	job.same = before and after and after > 0 and math.abs(after - before) > SAME and after or nil
 	job.set = GetTime()
 end
 
@@ -166,32 +149,21 @@ H.Hook("close", "Height", H.CancelHeight)
 
 local function step()
 	local job = state.job
-	if not job then return end
-	-- the frame that tracked it answers for the one before: a pin is read from the next frame on
-	if GetTime() == job.set then return end
+	if not job or GetTime() == job.set then return end
 	local a = job.anchors[job.n]
 	if InCombatLockdown() or not ours(a.id) then return finish("interrupted") end
 	local inst,x,y = H.World()
-	local moved = x ~= job.x or y ~= job.y
-	local still = job.stationary or job.rec
-	if inst ~= job.inst or (still and moved) or H.Read("height.falling", IsFalling()) ~= false
+	if inst ~= job.inst or ((job.stationary or job.rec) and (x ~= job.x or y ~= job.y))
+		or H.Read("height.falling", IsFalling()) ~= false
 		or H.Read("height.map", C_Map.GetBestMapForUnit("player")) ~= job.map then return finish("moved") end
 	job.x, job.y = x, y
-	local d = distance()
+	local d = H.Read("height.d", C_Navigation.GetDistance())
 	if d and d > 0 then
 		job.readings[#job.readings + 1] = { x = x, y = y, ax = a.x, ay = a.y, az = a.z, d = d }
-		if job.same and not moved then
-			H.Count("height.same")
-			H.Count(math.abs(job.same - d) <= SAME and "height.same.agree" or "height.same.differ")
-		end
 	end
+	if job.n == #job.anchors then return finish() end
 	job.n = job.n + 1
-	local next = job.anchors[job.n]
-	if not next then
-		job.n = job.n - 1
-		return finish()
-	end
-	track(job, next.id)
+	track(job, job.anchors[job.n].id)
 end
 
 frame:SetScript("OnUpdate", function()
