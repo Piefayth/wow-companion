@@ -21,10 +21,6 @@ pub struct Policy {
     pub tries: u32,
     /// Most cards merged and checked together.
     pub max_batch: usize,
-    /// While a P0 card is in flight or runnable, no other card claims a slot.
-    pub p0_lock: bool,
-    /// While the P0 lock holds, a P1 card whose lane no P0 card uses may still claim a slot.
-    pub p0_backfill_disjoint: bool,
     pub push: bool,
     /// The main checkout, which has `base_branch` and which a landing fast-forwards.
     pub repo: String,
@@ -53,8 +49,6 @@ impl Default for Policy {
             base_branch: "probe-windows-findings".into(),
             tries: 6,
             max_batch: 4,
-            p0_lock: true,
-            p0_backfill_disjoint: false,
             push: true,
             repo: r"S:\github\wow-companion".into(),
             pool: r"S:\wc-pool".into(),
@@ -165,10 +159,6 @@ impl Task {
             "P2" => 3,
             _ => 4,
         }
-    }
-
-    pub fn is_p0(&self) -> bool {
-        self.rank() <= 1
     }
 
     pub fn branch_name(&self) -> String {
