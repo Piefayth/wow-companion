@@ -40,8 +40,8 @@ pub enum Outcome {
     Passed { base: String, head: String },
     /// A check failed, or the branch conflicts with base. `log` holds the full output.
     Failed { report: String, log: String },
-    /// A check failed, and the same check, choosing its work from the card's change, fails on
-    /// base at `base` too: the card is not what broke it.
+    /// A check failed, and on base at `base` the same check (choosing its work from the card's
+    /// change) fails too, or base cannot build its tools: `report` is base's failure.
     BaseBroken { base: String, report: String, log: String },
     Approved {
         #[serde(default)]
@@ -138,7 +138,7 @@ pub struct TaskState {
     pub feedback: Vec<String>,
     /// Every answer the player gave this card, oldest first: binding on its worker and reviewer.
     pub answers: Vec<String>,
-    /// How many of `answers` the worker's session has already been told.
+    /// How many of `answers` the worker's session has read, in a turn that ended.
     pub told: usize,
     /// Base and head of the last passing check.
     pub passed: Option<(String, String)>,
@@ -245,7 +245,6 @@ impl TaskState {
                     JobKind::Work => {
                         self.tally.work += 1;
                         self.feedback.clear();
-                        self.told = self.answers.len();
                     }
                     JobKind::Check => self.tally.checks += 1,
                     JobKind::Review => self.tally.reviews += 1,
@@ -291,6 +290,9 @@ impl TaskState {
     fn finish(&mut self, rules: Rules, outcome: &Outcome) {
         match outcome {
             Outcome::Worked { session, head: _ } => {
+                // Only a turn that ended surely read its prompt; a lost or failed one hears the
+                // answers again.
+                self.told = self.answers.len();
                 self.remember_session(session);
                 self.stage = Stage::Check;
             }
@@ -617,6 +619,8 @@ mod tests {
 
         s.apply(r, &Event::Granted { answer: Some("ignored while working".into()) });
         s.apply(r, &Event::Launched { job: "4".into(), kind: JobKind::Work, slot: "slot-1".into() });
+        assert_eq!(s.answers_for(true), ["use the cache"], "until a turn ends, the answer is still unheard");
+        s.apply(r, &Event::Finished { job: "4".into(), outcome: Outcome::Worked { session: None, head: "h".into() } });
         assert!(s.answers_for(true).is_empty(), "a resumed worker hears an answer once");
         assert_eq!(s.answers_for(false), ["use the cache"], "a new session hears every answer");
     }

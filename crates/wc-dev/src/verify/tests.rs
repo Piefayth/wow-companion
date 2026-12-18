@@ -5,7 +5,7 @@ use crate::{
     source,
     suites::{
         self, ADDONS, AGENT, BINARY, CHECKLIST, CLI, CLIENT, DEV, GUIDES, LINT, MARKET, NAV,
-        NAVIGATION, REPOSITORY, SETUP, SHIPPING, SIM_UI, TESTS, WORKBENCH, WORKSPACE, WOWSIM_CORE,
+        NAVIGATION, ORCH, REPOSITORY, SETUP, SHIPPING, SIM_UI, TESTS, TICKETS, WORKBENCH, WORKSPACE, WOWSIM_CORE,
         affected_cargo_suites,
     },
 };
@@ -24,7 +24,7 @@ fn native_plans() -> Result<()> {
     assert_eq!(full.prepare, [DEV, WORKSPACE]);
     assert_eq!(
         full.checks,
-        [TESTS, SHIPPING, CLI, REPOSITORY, NAV, SETUP, WOWSIM_CORE, LINT]
+        [TESTS, SHIPPING, CLI, REPOSITORY, NAV, SETUP, WOWSIM_CORE, TICKETS, ORCH, LINT]
     );
     for area in [
         "agent",
@@ -178,6 +178,8 @@ fn addon_runtime_inputs() {
             [REPOSITORY, WORKSPACE, TESTS, AGENT]
         );
     }
+    assert_eq!(affected_cargo_suites(&set("crates/wc-orch/src/machine.rs")), [REPOSITORY, ORCH]);
+    assert_eq!(affected_cargo_suites(&set("crates/wc-tickets/src/lib.rs")), [REPOSITORY, TESTS, CLI, TICKETS, ORCH]);
     for input in ["src/items.rs", "src/items/gamedata.rs"] {
         assert_eq!(
             affected_cargo_suites(&set(input)),

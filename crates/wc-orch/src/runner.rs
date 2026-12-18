@@ -103,10 +103,23 @@ pub fn tick(store: &Store, launcher: &mut dyn Launcher, hold: Option<&str>) -> R
     for launch in plan.launches {
         let job = describe(store, &view, &launch)?;
         std::fs::write(store.job_path(&job.id), serde_json::to_vec_pretty(&job)?)?;
-        for id in &launch.tasks {
-            store.record(id, Event::Launched { job: job.id.clone(), kind: launch.kind, slot: launch.slot.clone() })?;
+        // All of the job's cards or none, under the lock: a card the player stopped since the
+        // read above takes its batch's launch with it, and `stop` sees every card or none running.
+        let launched = store.locked(|| {
+            let tasks: Vec<&Task> = launch.tasks.iter().filter_map(|id| view.queue.tasks.iter().find(|t| &t.id == id)).collect();
+            for task in &tasks {
+                if store.state(task, &view.queue.policy)?.next_job() != Some(launch.kind) {
+                    return Ok(false);
+                }
+            }
+            for task in &tasks {
+                store.record_holding_lock(&task.id, Event::Launched { job: job.id.clone(), kind: launch.kind, slot: launch.slot.clone() })?;
+            }
+            Ok(true)
+        })?;
+        if launched {
+            launcher.launch(store, &job)?;
         }
-        launcher.launch(store, &job)?;
     }
     Ok(())
 }

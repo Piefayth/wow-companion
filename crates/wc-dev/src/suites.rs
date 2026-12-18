@@ -20,6 +20,8 @@ pub const REPOSITORY: &str = release_test!("wc-dev", "--test repository");
 pub const NAVIGATION: &str = release_test!("wc-nav", "--test navigation");
 pub const NAV: &str = release_test!("wc-nav");
 pub const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet";
+pub const TICKETS: &str = release_test!("wc-tickets");
+pub const ORCH: &str = release_test!("wc-orch");
 pub const WOWSIM_CORE: &str = release_test!("wowsim-core");
 pub const GUIDES: &str = release_test!("wowsim-core", "--bin wowsim navigation::");
 pub const ADDONS: &str = release_test!("wowsim-core", "--test addons");
@@ -62,7 +64,7 @@ pub fn by_area(areas: &Set) -> Vec<&'static str> {
         cargo.push(NAVIGATION);
     }
     if all {
-        cargo.extend([SETUP, WOWSIM_CORE]);
+        cargo.extend([SETUP, WOWSIM_CORE, TICKETS, ORCH]);
     } else {
         cargo.push(ADDONS);
         if ["agent", "motion", "nav", "mcp"]
@@ -130,6 +132,7 @@ pub fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
     if shipped_tool
         || any(|p| {
             p.starts_with("crates/wc-dev/")
+                || p.starts_with("crates/wc-tickets/")
                 || p.starts_with("crates/settings/")
                 || p == "packaging/shipped.ps1"
         })
@@ -147,8 +150,15 @@ pub fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
     }) {
         cargo.push(SHIPPING);
     }
-    if any(|p| p.starts_with("crates/wc-dev/") || p.starts_with("crates/settings/")) {
+    if any(|p| p.starts_with("crates/wc-dev/") || p.starts_with("crates/wc-tickets/") || p.starts_with("crates/settings/")) {
         cargo.push(CLI);
+    }
+    // The orchestrator and the dev tools both run on the tickets.
+    if any(|p| p.starts_with("crates/wc-tickets/")) {
+        cargo.push(TICKETS);
+    }
+    if any(|p| p.starts_with("crates/wc-orch/") || p.starts_with("crates/wc-tickets/")) {
+        cargo.push(ORCH);
     }
     if any(|p| {
         p.starts_with("crates/wc-nav/")

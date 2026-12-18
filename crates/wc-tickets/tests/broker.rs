@@ -19,6 +19,16 @@ fn probe() -> PathBuf {
 }
 
 const TICKETS: &str = env!("CARGO_BIN_EXE_wc-tickets");
+
+/// `program`, started outside the ticket setting this test runs in (`wc-dev cargo test` runs it
+/// on the machine's tickets): each test sets exactly what it means.
+fn fresh(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut cmd = Command::new(program);
+    for key in wc_tickets::ENV_VARS.iter().chain(&["CARGO_MAKEFLAGS", "MAKEFLAGS", "MFLAGS", "RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER"]) {
+        cmd.env_remove(key);
+    }
+    cmd
+}
 const PATIENCE: Duration = Duration::from_secs(20);
 
 struct Broker {
@@ -46,7 +56,7 @@ fn broker(test: &str, budget: u32) -> Broker {
 
 impl Broker {
     fn hold(&self, tag: &str, min: u32, max: u32, priority: u8) -> Child {
-        Command::new(probe())
+        fresh(probe())
             .args(["hold", &min.to_string(), &max.to_string(), &priority.to_string()])
             .arg(self.dir.join(format!("gate-{tag}")))
             .arg(self.dir.join("logs").join(format!("{tag}.log")))
@@ -228,7 +238,7 @@ fn a_wrapped_program_sees_a_jobserver_of_exactly_its_lease() {
     let b = broker("translate", 5);
     let count = |max: u32, tag: &str| {
         let log = b.dir.join(format!("{tag}.count"));
-        let ok = Command::new(TICKETS)
+        let ok = fresh(TICKETS)
             .arg(probe())
             .arg("jobserver")
             .arg(&log)
@@ -272,7 +282,7 @@ fn a_real_cargo_build_runs_within_the_budget() {
         b.until("the new budget", |s| s.budget == budget && s.held == 0);
         let logs = b.dir.join(tag);
         fs::create_dir_all(&logs).unwrap();
-        let ok = Command::new("cargo")
+        let ok = fresh("cargo")
             .args(["build", "-q", "--offline", "-j", "16", "--manifest-path"])
             .arg(ws.join("Cargo.toml"))
             .env("CARGO_TARGET_DIR", b.dir.join(format!("target-{tag}")))
@@ -280,11 +290,6 @@ fn a_real_cargo_build_runs_within_the_budget() {
             .env(wc_tickets::NEXT_WRAPPER_ENV, probe())
             .env(wc_tickets::PIPE_ENV, &b.pipe)
             .env(wc_tickets::RUSTC_MAX_ENV, "1")
-            .env_remove("CARGO_MAKEFLAGS")
-            .env_remove("MAKEFLAGS")
-            .env_remove("MFLAGS")
-            .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
-            .env_remove("RUSTC_WORKSPACE_WRAPPER")
             .env("WC_PROBE_LOGS", &logs)
             .status()
             .unwrap()
@@ -310,7 +315,7 @@ fn a_real_cargo_build_runs_within_the_budget() {
 /// Run `wc-tickets <args>` against this test's broker, with extra environment; a run that
 /// waits too long (as one stuck on tickets would) is killed and fails the test.
 fn tickets(b: &Broker, args: &[&std::ffi::OsStr], env: &[(&str, &str)]) {
-    let mut cmd = Command::new(TICKETS);
+    let mut cmd = fresh(TICKETS);
     cmd.args(args).env(wc_tickets::PIPE_ENV, &b.pipe);
     for (k, v) in env {
         cmd.env(k, v);
@@ -386,7 +391,7 @@ fn a_missing_broker_is_started_on_demand_and_leaves_when_idle() {
     fs::create_dir_all(&dir).unwrap();
     assert!(wc_tickets::status(&pipe).is_err(), "no broker yet");
     let log = dir.join("count");
-    let ok = Command::new(TICKETS)
+    let ok = fresh(TICKETS)
         .arg(probe())
         .arg("jobserver")
         .arg(&log)
@@ -435,7 +440,7 @@ fn a_broker_started_on_demand_never_holds_its_starter_s_pipes() {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     assert!(wc_tickets::status(&pipe).is_err(), "no broker yet");
-    let mut child = Command::new(TICKETS)
+    let mut child = fresh(TICKETS)
         .arg(probe())
         .arg("jobserver")
         .arg(dir.join("count"))

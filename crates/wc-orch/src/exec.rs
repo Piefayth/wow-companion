@@ -206,7 +206,8 @@ fn check(store: &Store, job: &JobSpec, live: &mut SlotLive) -> Result<Outcome> {
         return Ok(Outcome::Passed { base: base_at, head });
     };
     // The step that failed, on base alone (after the tool build it needs), still choosing its
-    // work from this card's change: the card is innocent only if that same step fails there.
+    // work from this card's change. If base fails it, or cannot even build its tools, base is
+    // broken and the card cannot be judged until it is fixed.
     store.feed(&card.id, "check", format!("Running the failed step on {base} without the card, to see whether the card broke it"));
     git::clean(&dir)?;
     git::git(&dir, &["checkout", "-q", "--detach", &base_at])?;
@@ -215,10 +216,9 @@ fn check(store: &Store, job: &JobSpec, live: &mut SlotLive) -> Result<Outcome> {
     } else {
         vec![steps[failed].clone()]
     };
-    let base_fails = run_steps(store, job, &dir, &probe, live).is_some_and(|(i, _)| i == probe.len() - 1);
-    Ok(match base_fails {
-        true => Outcome::BaseBroken { base: base_at, report, log },
-        false => Outcome::Failed { report, log },
+    Ok(match run_steps(store, job, &dir, &probe, live) {
+        Some((_, on_base)) => Outcome::BaseBroken { base: base_at, report: on_base, log },
+        None => Outcome::Failed { report, log },
     })
 }
 

@@ -338,20 +338,26 @@ fn a_check_base_fails_by_itself_never_reaches_the_worker() {
     assert_eq!(agents.calls.lock().unwrap().len(), 1, "the recheck needed no agent turn");
 }
 
-/// A check that dirties the tree and fails is still judged against base; and a base that fails
-/// some other step does not excuse the card's failure.
+/// A check that dirties the tree and fails is still judged against base; a base that fails some
+/// other check does not excuse the card's failure; a base that cannot build its tools is broken.
 #[test]
 fn the_base_probe_runs_the_failed_step_on_a_clean_tree() {
-    for (name, second, broken) in [
+    let bug = || ["cmd", "/C", "if exist BUG (exit 1) else (exit 0)"].map(String::from).to_vec();
+    let has_a = "if exist a.txt (exit 1) else (exit 0)";
+    // (name, the BUG step is the tool build, the card's failing step, base has BUG, base broken)
+    for (name, tools, second, base_bug, broken) in [
         // The failing step dirties the file the card changed, and fails on base too.
-        ("dirty", "echo dirty>> shared.txt && exit 1", true),
-        // The card fails step two, which base passes; base fails only step one.
-        ("other", "if exist a.txt (exit 1) else (exit 0)", false),
+        ("dirty", false, "echo dirty>> shared.txt && exit 1", false, true),
+        // The card fails a check that base passes; base fails only another check.
+        ("other", false, has_a, true, false),
+        // Base cannot even build its tools.
+        ("tools", true, has_a, true, true),
     ] {
         let w = world(name, vec![card("a", "P1")], |p| {
-            p.checks = [["cmd", "/C", "if exist BUG (exit 1) else (exit 0)"], ["cmd", "/C", second]].map(|c| c.map(String::from).to_vec()).to_vec();
+            let second = vec!["cmd".to_string(), "/C".into(), second.into()];
+            (p.prepare, p.checks) = if tools { (bug(), vec![second]) } else { (vec![], vec![bug(), second]) };
         });
-        if !broken {
+        if base_bug {
             write_commit(&w.repo, "BUG", "");
         }
         let agents = Scripted {

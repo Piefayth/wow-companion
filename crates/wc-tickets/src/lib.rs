@@ -42,6 +42,10 @@ pub const NEXT_WRAPPER_ENV: &str = "WC_TICKETS_NEXT_WRAPPER";
 /// Where `serve` reads its budget from, if not the default file.
 pub const BUDGET_ENV: &str = "WC_TICKETS_BUDGET_FILE";
 
+/// Every variable through which a process inherits its ticket setting, for a process that must
+/// start outside it (a test's own broker).
+pub const ENV_VARS: [&str; 8] = [PIPE_ENV, PRIORITY_ENV, TESTS_MAX_ENV, RUSTC_MAX_ENV, NEXT_WRAPPER_ENV, BUDGET_ENV, INHERITED_ENV, IDLE_ENV];
+
 pub fn pipe_name() -> String {
     std::env::var(PIPE_ENV).unwrap_or_else(|_| "wc-tickets".into())
 }
