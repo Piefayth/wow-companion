@@ -12,7 +12,11 @@ const AREAS: &[(&str, &str, &str)] = &[
         "agent_ergonomics api_surface game_data guard inputs luagame plants repository_paths requirements",
         "",
     ),
-    ("compendium", "", ""),
+    (
+        "compendium",
+        "combatlog drop_geography eglink_pack harvest map_overlays pack_publish places_fusion places_pack spells_pack",
+        "",
+    ),
     (
         "agent",
         "agent_panel agent_usage bar_step combat_window dynamic_tabs export
@@ -45,7 +49,7 @@ const AREAS: &[(&str, &str, &str)] = &[
     (
         "mcp",
         "",
-        "agent_panel link_receipts sandbox export jobs stream_channel items crafts market_price
+        "agent_panel link_receipts sandbox export jobs stream_channel items harvest combatlog crafts market_price
         market_scan money_words saves errand_kinds errands_route",
     ),
 ];
@@ -58,6 +62,8 @@ pub const COMPANION_BINARY: &[&str] = &[
     "test_guard.py",
     "test_fullstack_sim.py",
     "test_items.py",
+    "test_harvest.py",
+    "test_map_overlays.py",
     "test_offline_ui.py",
     "test_ui_design.py",
     "test_window_standalone.py",

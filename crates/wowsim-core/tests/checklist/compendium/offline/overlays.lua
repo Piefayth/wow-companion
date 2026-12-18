@@ -1,3 +1,4 @@
+local ART={}
 local shown = {}
 SHOWN = shown
 local function texture()
@@ -17,9 +18,14 @@ C_Map = {
 	GetMapArtLayerTextures = function() local t = {} for i = 1, 12 do t[i] = 1000 + i end return t end,
 	GetMapArtID = function(map) return ART[map] end,
 }
-ART={}
-function draw(args)
-    local zone,id,pieces,first=unpack(args)
+function draw(zone,id,count)
+    local rows=WowCompanionCompendium.MapOverlays[id]
+    assert(#rows==count)
+    local pieces=0
+    for _,r in ipairs(rows) do
+        pieces=pieces+math.ceil(r[1]/256)*math.ceil(r[2]/256)
+    end
+    local first=rows[1]
     ART[zone]=id
     local art=WowCompanionCompendium.MapArt.New(FRAME)
     art:Draw(zone)
@@ -27,5 +33,5 @@ function draw(args)
     for i=1,art.shown[2] do if SHOWN[art.overlays[i]] then n=n+1 end end
     assert(n==pieces)
     local t=art.overlays[1]
-    assert(t.file==first[5][1] and t.rect[1]==first[3] and t.rect[2]==first[4])
+    assert(t.file==first[5] and t.rect[1]==first[3] and t.rect[2]==first[4])
 end

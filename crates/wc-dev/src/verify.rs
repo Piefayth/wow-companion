@@ -64,18 +64,14 @@ const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked
 const WOWSIM_CORE: &str = release_test!("wowsim-core");
 const ADDONS: &str = release_test!("wowsim-core", "--test addons");
 const CHECKLIST: &str = release_test!("wowsim-core", "--test checklist --test checklist_growth");
-/// The offline Places tools use the same measured VM as the Python suites.
+/// The measured Lupa VM library shared by Python checks.
 const WORK_CLOCK: &str = crate::clock::BUILD;
 /// A consumer naming every Python check.
 const PYTHON: &str = "python";
 const PREPARE: &[(&str, &str)] = &[
     (PYTHON, WORK_CLOCK),
-    (CHECKLIST, WORK_CLOCK),
-    (WOWSIM_CORE, WORK_CLOCK),
     (LINT, DEV),
     (NAV, TRAVEL),
-    (CHECKLIST, BINARY),
-    (WOWSIM_CORE, BINARY),
     (TESTS, DEV),
     (SHIPPING, DEV),
     (CLI, DEV),
@@ -321,35 +317,7 @@ fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
         if any(|p| p.starts_with("tools/channel_traces/") || p == "docs/api-1.60.1-signatures.txt") {
             cargo.push(ADDONS);
         }
-        if any(|p| {
-            p.starts_with("tools/data/")
-                || p.starts_with("src/items/")
-                || matches!(
-                    p,
-                    "src/items.rs"
-                        | "src/mcp/live/place.lua"
-                        | "tools/data_coverage_allow.txt"
-                        | "tools/luagame_ui.lua"
-                        | "tools/luagame.py"
-                        | "tools/work_budget.py"
-                        | "tools/sim_places.py"
-                        | "tools/guard.py"
-                        | "tools/game.py"
-                        | "tools/recipes.py"
-                        | "tools/harvest.py"
-                        | "tools/harvest_archive.py"
-                        | "tools/combatlog.py"
-                        | "tools/saves.py"
-                        | "tools/compendium.py"
-                        | "tools/make_profession_spells.py"
-                        | "tools/make_map_overlays.py"
-                        | "tools/pack_publish.py"
-                        | "tools/places_pack.py"
-                        | "tools/places_truth.py"
-                        | "tools/places_fusion.py"
-                        | "tools/spells_pack.py"
-                )
-        }) {
+        if any(|p| matches!(p, "tools/data_coverage_allow.txt" | "tools/luagame_ui.lua" | "src/mcp/live/place.lua")) {
             cargo.push(CHECKLIST);
         }
     }
