@@ -497,3 +497,22 @@ fn a_holder_past_its_hold_limit_is_stopped() {
     // ping, a grandchild holding stderr open, would keep the output open had it survived.
     assert!(started.elapsed() < Duration::from_secs(4), "it and everything it started stopped at its limit");
 }
+
+/// Cargo's `rustc -vV` and `--print=...` probes must never go through `NEXT_WRAPPER_ENV`
+/// (`sccache`) or wait on the broker: a cache drop on a probe would otherwise poison Cargo's
+/// `.rustc_info.json` for every subsequent build.
+#[test]
+fn rustc_metadata_probes_bypass_the_wrapper_and_broker() {
+    let pipe = format!("wc-tickets-test-probe-bypass-{}", std::process::id());
+    for args in [&["rustc", "-vV"][..], &["rustc", "--print=sysroot"][..]] {
+        let out = fresh(TICKETS)
+            .args(args)
+            .env(wc_tickets::PIPE_ENV, &pipe)
+            .env(wc_tickets::NEXT_WRAPPER_ENV, r"C:\no-such-wrapper\broken-sccache.exe")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} failed: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(!out.stdout.is_empty(), "{args:?} returned empty stdout");
+    }
+    assert!(wc_tickets::status(&pipe).is_err(), "probes must not even start a broker");
+}

@@ -60,6 +60,7 @@ History, looks, proposals, release notes and reviews keep the paths of their day
 
 The PC side:
 
+- `crates/agent-catalog`: the agent CLIs (engines) and the models each offers, for the companion's conversations and the orchestrator's cards alike (`crates/agent-catalog/src/lib.rs`)
 - `crates/pad`: the controller over raw HID or XInput, and the keyboard and mouse buttons; which bits are buttons comes from the pad (`crates/pad/src/lib.rs`)
 - `crates/voice`: the mic, the push-to-talk loop and speech (Whisper, streaming Nemotron, or none), its own crate (`crates/voice/src/lib.rs`)
 - `crates/settings`: this PC's `settings.toml`, Blizzard's API client, and the OS behind `platform.rs` (`crates/settings/src/lib.rs`)

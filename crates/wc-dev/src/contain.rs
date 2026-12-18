@@ -13,7 +13,7 @@ use std::{
         process::CommandExt,
     },
     path::{Component, Path, PathBuf, Prefix},
-    process::Command,
+    process::{Command, Stdio},
     ptr::null_mut,
     time::{Duration, Instant},
 };
@@ -304,11 +304,16 @@ fn apply_build_env(
 /// Cargo's target runner for this machine's binaries: test binaries run under `wc-tickets tests`.
 const RUNNER_ENV: &str = "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER";
 
+/// High, unallocated port band for `sccache` servers (away from Windows/IANA services like 4800
+/// and 4801, and below the Windows dynamic ephemeral range 49152..65535).
+const CACHE_PORT_BASE: u16 = 34300;
+const CACHE_PORT_SPAN: u16 = 600;
+
 /// One server per cache folder and set of roots: a port derived from both, so builds with the
 /// same roots share a server and a new set of worktrees gets its own (the old one idles out).
 fn cache_port(dir: &Path, basedirs: &str) -> u16 {
     let h = blake3::hash(format!("{}\0{basedirs}", dir.display()).as_bytes());
-    4300 + u16::from_le_bytes([h.as_bytes()[0], h.as_bytes()[1]]) % 600
+    CACHE_PORT_BASE + u16::from_le_bytes([h.as_bytes()[0], h.as_bytes()[1]]) % CACHE_PORT_SPAN
 }
 
 /// The `wc-tickets` installed beside this wc-dev.
@@ -334,26 +339,88 @@ fn with_build_env(cmd: &mut Command, env: impl Fn(&str) -> Option<OsString>) -> 
     Ok(())
 }
 
+fn tcp_open(port: u16) -> bool {
+    std::net::TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), Duration::from_millis(200)).is_ok()
+}
+
+/// True only when an actual `sccache` server answers `--show-stats` on `port` within 2s. A foreign
+/// service listening on the port either rejects the handshake or hangs; both return false.
+fn cache_server_healthy(sccache: &Path, port: u16) -> bool {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let Ok(mut child) = Command::new(sccache)
+        .arg("--show-stats")
+        .env("SCCACHE_SERVER_PORT", port.to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+    else {
+        return false;
+    };
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
+}
+
 /// Start the shared sccache server a command is set up for, outside every job, before the
 /// command runs; otherwise its first compile would start one inside the job, dying with it.
-fn ensure_cache_server(cmd: &Command) {
+/// Never trusts a bare TCP connect: if a foreign process holds the hashed port, steps to a free
+/// port in the band, or disables the cache wrapper rather than letting compiles fail on a collision.
+fn ensure_cache_server(cmd: &mut Command) {
     let get = |k: &str| cmd.get_envs().find(|(key, _)| key.eq_ignore_ascii_case(k)).and_then(|(_, v)| v.map(OsString::from));
-    let (Some(sccache), Some(port)) = (get(wc_tickets::NEXT_WRAPPER_ENV), get("SCCACHE_SERVER_PORT")) else { return };
-    let Some(port) = port.to_str().and_then(|p| p.parse::<u16>().ok()) else { return };
-    let up = || std::net::TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), Duration::from_millis(200)).is_ok();
-    if up() {
+    let (Some(sccache), Some(port)) = (get(wc_tickets::NEXT_WRAPPER_ENV).filter(|v| !v.is_empty()), get("SCCACHE_SERVER_PORT")) else {
         return;
+    };
+    let Some(start_port) = port.to_str().and_then(|p| p.parse::<u16>().ok()) else { return };
+    let in_band = (CACHE_PORT_BASE..CACHE_PORT_BASE + CACHE_PORT_SPAN).contains(&start_port);
+    let steps = if in_band { 16 } else { 1 };
+    let sccache_path = Path::new(&sccache);
+
+    for offset in 0..steps {
+        let port = if in_band {
+            CACHE_PORT_BASE + (start_port - CACHE_PORT_BASE + offset) % CACHE_PORT_SPAN
+        } else {
+            start_port
+        };
+        if tcp_open(port) {
+            if cache_server_healthy(sccache_path, port) {
+                cmd.env("SCCACHE_SERVER_PORT", port.to_string());
+                return;
+            }
+            continue;
+        }
+        let port_val = OsString::from(port.to_string());
+        let mut envs: Vec<(String, OsString)> = ["SCCACHE_DIR", "SCCACHE_BASEDIRS", "SCCACHE_ALLOW_INCREMENTAL"]
+            .iter()
+            .filter_map(|k| Some((k.to_string(), get(k)?)))
+            .collect();
+        envs.push(("SCCACHE_SERVER_PORT".into(), port_val));
+        let env_refs: Vec<(&str, &std::ffi::OsStr)> = envs.iter().map(|(k, v)| (k.as_str(), v.as_os_str())).collect();
+        if wc_tickets::start_detached(sccache_path, &["--start-server"], &env_refs).is_err() {
+            continue;
+        }
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !tcp_open(port) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if tcp_open(port) && cache_server_healthy(sccache_path, port) {
+            cmd.env("SCCACHE_SERVER_PORT", port.to_string());
+            return;
+        }
     }
-    let envs: Vec<(String, OsString)> =
-        ["SCCACHE_DIR", "SCCACHE_BASEDIRS", "SCCACHE_SERVER_PORT", "SCCACHE_ALLOW_INCREMENTAL"].iter().filter_map(|k| Some((k.to_string(), get(k)?))).collect();
-    let envs: Vec<(&str, &std::ffi::OsStr)> = envs.iter().map(|(k, v)| (k.as_str(), v.as_os_str())).collect();
-    if wc_tickets::start_detached(Path::new(&sccache), &["--start-server"], &envs).is_err() {
-        return;
-    }
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while !up() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    // No healthy cache server could be reached: drop the cache wrapper so Cargo compiles directly
+    // on CPU tickets instead of failing on a dead or colliding port.
+    cmd.env(wc_tickets::NEXT_WRAPPER_ENV, "");
 }
 
 /// Put `cmd` on one CPU ticket, held until the returned guard drops, which its descendants share
@@ -607,5 +674,32 @@ mod tests {
         assert!(!discovered);
         assert_eq!((custom["SCCACHE_DIR"].as_str(), custom["SCCACHE_SERVER_PORT"].as_str()), (r"C:\explicit-cache", "4227"));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn ensure_cache_server_rejects_foreign_listener_instead_of_reusing_it() {
+        let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let _accept = std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                drop(stream);
+            }
+        });
+        let dir = std::env::temp_dir().join(format!("wc-dev-foreign-port-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // Fake sccache that always fails --show-stats (simulating a foreign protocol on the port).
+        let fake = dir.join("fake-sccache.cmd");
+        fs::write(&fake, "@exit /b 1\r\n").unwrap();
+
+        let mut cmd = Command::new("cargo");
+        cmd.env(wc_tickets::NEXT_WRAPPER_ENV, &fake).env("SCCACHE_SERVER_PORT", port.to_string());
+        ensure_cache_server(&mut cmd);
+        let wrapper = cmd
+            .get_envs()
+            .find(|(k, _)| k.eq_ignore_ascii_case(wc_tickets::NEXT_WRAPPER_ENV))
+            .and_then(|(_, v)| v.map(|s| s.to_string_lossy().into_owned()));
+        assert_eq!(wrapper.as_deref(), Some(""), "must drop cache wrapper when the port belongs to another service");
+        let _ = fs::remove_dir_all(&dir);
     }
 }
