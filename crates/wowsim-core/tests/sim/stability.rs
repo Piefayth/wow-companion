@@ -116,9 +116,8 @@ fn forced_yields() {
                     if !line.contains(guard) {
                         return line.to_owned();
                     }
-                    let site = format!("{file}:{}", i + 1);
-                    sites.insert(site.clone(), true);
-                    line.replacen(predicate, &format!("expire({site:?})"), 1)
+                    sites.insert(format!("{file}:{}", i + 1), true);
+                    line.replacen(predicate, "expire()", 1)
                 })
                 .collect();
         }

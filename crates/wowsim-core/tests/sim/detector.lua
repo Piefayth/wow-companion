@@ -1,8 +1,12 @@
 assert(_VERSION=="Lua 5.1")
 local protected, extended, resume = pcall, xpcall, coroutine.resume
 hits, violations = {}, {}
-function expire(site)
-    if coroutine.running() then hits[site] = true return true end
+function expire()
+    if coroutine.running() then
+        local at=debug.getinfo(2,"Sl")
+        hits[at.source:sub(2)..":"..at.currentline]=true
+        return true
+    end
 end
 local function observe(co, ok, ...)
     if not ok and tostring((...)):find("yield across",1,true) then

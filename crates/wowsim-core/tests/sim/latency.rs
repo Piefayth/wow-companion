@@ -230,8 +230,7 @@ fn frame_budget_and_restore() {
     assert_eq!(cases["home.search"].ops, [json!({"op":"key","key":"f"})]);
     let mut ids: Vec<_> = cases.keys().collect();
     ids.sort_by_key(|id| blake3::hash(id.as_bytes()).as_bytes().to_owned());
-    // A worker holds a live VM, its snapshot and a second, independently booted VM.
-    // Six workers fit alongside the other tests under wc-dev's 4 GiB process limit.
+    // Each worker holds a snapshotted VM and boots an independent VM per input.
     let workers = std::thread::available_parallelism().unwrap().get().min(6);
     let pending = std::sync::Mutex::new(ids.into_iter());
     std::thread::scope(|scope| {
@@ -241,42 +240,18 @@ fn frame_budget_and_restore() {
                 prepared(&pack, |s| {
                     boot(s, true);
                     let snap = s.sim.snapshot();
-                    let gc = "return collectgarbage('count')";
-                    let random = "return {math.random(1,100000),math.random(1,100000),math.random(1,100000)}";
-                    let heap = s.lua(gc);
-                    s.sim.restore(&snap);
-                    let stream = s.lua(random);
-                    s.sim
-                        .exec_named(include_str!("leaks.lua"), "@PlantedLeaks.lua")
-                        .unwrap();
-                    loop {
-                        let Some(id) = pending.lock().unwrap().next() else {
-                            break;
-                        };
+                    let probe = include_str!("clean.lua");
+                    let initial = s.lua(probe);
+                    for id in std::iter::from_fn(|| pending.lock().unwrap().next()) {
+                        s.sim.exec_named(include_str!("leaks.lua"), "@PlantedLeaks.lua").unwrap();
                         s.sim.restore(&snap);
-                        assert_eq!(s.lua(gc), heap, "GC before {id}");
-                        s.sim.restore(&snap);
-                        assert_eq!(s.lua(random), stream, "random before {id}");
-                        s.sim.restore(&snap);
-                        s.sim.exec_named(include_str!("clean.lua"), "@AssertClean.lua").unwrap();
+                        assert_eq!(s.lua(probe), initial, "heap or random stream before {id}");
                         s.sim.restore(&snap);
                         let restored = cases[id].replay(s);
-                        s.sim
-                            .exec_named(include_str!("leaks.lua"), "@PlantedLeaks.lua")
-                            .unwrap();
                         for (phase, (a, b)) in ["cold", "warm"].into_iter().zip(restored.iter().zip(fresh(&pack, id))) {
                             let summary = Summary::new(a);
                             assert_eq!(summary, Summary::new(&b), "{id} {phase}");
                             assert_eq!(summary.physics(), Vec::<String>::new(), "{id} {phase}");
-                            for (i, (p, q)) in a["phases"]
-                                .as_array()
-                                .unwrap()
-                                .iter()
-                                .zip(b["phases"].as_array().unwrap())
-                                .enumerate()
-                            {
-                                assert_eq!(p, q, "{id} {phase} {i}");
-                            }
                             assert_eq!(a, &b, "{id} {phase}");
                         }
                     }
@@ -303,40 +278,36 @@ fn planted_work() {
         ("large", json!({"frame":4,"entries":8192})),
         ("every", json!({"every":true,"iterations":2000})),
         ("third", json!({"third":true,"iterations":2000})),
-        ("mouse", json!({"paint":false})),
-        ("filled", json!({"paint":false,"frame":1,"entries":100000})),
         ("press_empty", json!({"press":true,"resume":true,"iterations":0})),
         ("press_full", json!({"press":true,"resume":true,"iterations":5000})),
         ("after_empty", json!({"frame":4,"resume":true,"iterations":0})),
         ("after_full", json!({"frame":4,"resume":true,"iterations":5000})),
     ];
-    let rows: BTreeMap<_, _> = session(&root(), &[], |s| {
-        boot(s, true);
-        let snap = s.sim.snapshot();
-        plans
-            .into_iter()
-            .map(|(name, mut plan)| {
-                s.sim.restore(&snap);
-                let mouse = matches!(name, "mouse" | "filled");
-                let case = &SUITE.scenarios[if mouse { MOUSE } else { TAB }];
+    let mouse = [
+        ("mouse", json!({"paint":false})),
+        ("filled", json!({"paint":false,"frame":1,"entries":100000})),
+    ];
+    let mut rows = BTreeMap::new();
+    let pack = pack::Pack::load(&root(), &[]).unwrap();
+    for (id, group) in [(TAB, &plans[..]), (MOUSE, &mouse[..])] {
+        prepared(&pack, |s| {
+            boot(s, true);
+            let case = &SUITE.scenarios[id];
+            case.open(s);
+            if id == MOUSE {
+                case.measure(s);
                 case.open(s);
-                if mouse {
-                    case.measure(s);
-                    case.open(s);
-                }
-                if plan["paint"].is_null() {
-                    plan["paint"] = json!(3);
-                }
-                if plan["iterations"].is_null() {
-                    plan["iterations"] = json!(3000);
-                }
+            }
+            let ready = s.sim.snapshot();
+            for &(name, ref plan) in group {
+                s.sim.restore(&ready);
                 s.sim
-                    .call_chunk_json(include_str!("work.lua"), "@WowCompanion_Window/Planted.lua", &plan)
+                    .call_chunk_json(include_str!("work.lua"), "@WowCompanion_Window/Planted.lua", plan)
                     .unwrap();
-                (name, Summary::new(&case.measure(s)))
-            })
-            .collect()
-    });
+                rows.insert(name, Summary::new(&case.measure(s)));
+            }
+        });
+    }
     let check = |a: &str, b: &str, metrics: &[&str]| {
         let costs = rows[a].compare(&rows[b]);
         if metrics.is_empty() {

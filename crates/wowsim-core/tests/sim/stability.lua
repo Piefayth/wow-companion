@@ -30,11 +30,8 @@ draws={}
 local create=CreateFrame
 function CreateFrame(kind,name,parent,...)
     if parent ~= nil then
-        local at=debug.getinfo(2,"Sln")
-        local slash=at.source:find("/",1,true)
-        if slash and C_AddOns.DoesAddOnExist(at.source:sub(2,slash-1)) then
-            table.insert(draws,("frame created during draw: %s %s:%d"):format(kind,at.short_src,at.currentline))
-        end
+        local at=debug.getinfo(2,"Sl")
+        draws[#draws+1]=("frame created during draw: %s %s:%d"):format(kind,at.short_src,at.currentline)
     end
     return create(kind,name,parent,...)
 end
