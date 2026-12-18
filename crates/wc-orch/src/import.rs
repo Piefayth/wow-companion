@@ -84,13 +84,13 @@ pub fn run(store: &Store) -> Result<Report> {
                 }
                 record(Event::Launched { job: job(4), kind: JobKind::Merge, slot: "merge".into() })?;
                 record(Event::Finished { job: job(4), outcome: Outcome::Landed { commit: commit.clone() } })?;
-                store.feed(&id, "info", format!("Imported from the old orchestrator: landed at {commit}"));
+                store.feed(&id, None, "info", format!("Imported from the old orchestrator: landed at {commit}"));
                 report.landed.push((id.clone(), commit));
             }
             other => {
                 record(Event::Stopped)?;
                 let answer = s(t, "decision_answer").map(|a| format!("; its last answer was: {a}")).unwrap_or_default();
-                store.feed(&id, "info", format!("Imported from the old orchestrator ({other}): parked{answer}"));
+                store.feed(&id, None, "info", format!("Imported from the old orchestrator ({other}): parked{answer}"));
                 report.parked.push((id.clone(), other.to_string()));
             }
         }

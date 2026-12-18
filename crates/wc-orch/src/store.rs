@@ -32,6 +32,9 @@ pub struct Entry {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct FeedLine {
     pub ts: u64,
+    /// The job that wrote it; none for a line about the card itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
     pub kind: String,
     pub msg: String,
 }
@@ -148,8 +151,8 @@ impl Store {
         fs::read_to_string(self.pid_path(job)).ok()?.trim().parse().ok()
     }
 
-    pub fn feed(&self, id: &str, kind: &str, msg: impl Into<String>) {
-        let line = FeedLine { ts: now(), kind: kind.into(), msg: msg.into() };
+    pub fn feed(&self, id: &str, job: Option<&str>, kind: &str, msg: impl Into<String>) {
+        let line = FeedLine { ts: now(), job: job.map(String::from), kind: kind.into(), msg: msg.into() };
         if let Ok(mut s) = serde_json::to_string(&line) {
             s.push('\n');
             let _ = append(&self.root.join("feeds").join(format!("{id}.jsonl")), &s);
