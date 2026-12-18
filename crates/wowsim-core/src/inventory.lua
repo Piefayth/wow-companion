@@ -13,8 +13,17 @@ ITEM_QUALITY_COLORS = {
 	[4] = { r = 0.64, g = 0.21, b = 0.93, hex = "|cffa335ee", color = CreateColor(0.64, 0.21, 0.93, 1) },
 	[5] = { r = 1.00, g = 0.50, b = 0.00, hex = "|cffff8000", color = CreateColor(1, 0.5, 0, 1) },
 }
-local items={}
-for _,item in ipairs(...) do items[item.id]=item end
+local items, cached = {}, {}
+for _, item in ipairs(...) do items[item.id], cached[item.id] = item, item end
+function CacheItem(id, data)
+	cached[id] = data or assert(items[id])
+end
+function EvictItem(id)
+	cached[id] = nil
+end
+local function itemID(item)
+	return tonumber(item) or (type(item) == "string" and tonumber(item:match("item:(%d+)")))
+end
 local FIXTURE_SPELLS={
 	[8921] = {name="Moonfire", icon=136096, desc="Burns the enemy for Arcane damage and causes additional Arcane damage over 12 sec."},
 	[2108] = {name="Leatherworking", icon=136247, desc="Craft leather armor and kits from hides and scales."},
@@ -124,9 +133,9 @@ C_NewItems = { RemoveNewItem = function() end }
 function DressUpItemLink() return false end
 
 C_Item = {
-	IsItemDataCachedByID = function() return true end,
+	IsItemDataCachedByID = function(id) return cached[itemID(id)] ~= nil end,
 	RequestLoadItemDataByID = function() end,
-	GetItemNameByID = function(id) local it = items[id] return it and it.name or nil end,
+	GetItemNameByID = function(id) local it = cached[itemID(id)] return it and it.name end,
 	GetItemMaxStackSizeByID = function(id) local it = items[id] return it and it.stack end,
 	GetItemIconByID = function(id) local it = items[id] return it and it.icon or 134400 end,
 	GetItemQualityByID = function(id) local it = items[id] return it and it.quality or 1 end,
@@ -140,8 +149,7 @@ C_Item = {
 		return t and t[tonumber(s) or -1] or "", false
 	end,
 	GetItemInventoryTypeByID = function(id)
-		local nid = tonumber(id) or (type(id) == "string" and tonumber(id:match("item:(%d+)")))
-		local it = nid and items[nid]
+		local it = items[itemID(id)]
 		return it and it.invType or 0
 	end,
 	GetItemLink = function(loc)
@@ -175,11 +183,10 @@ C_Item = {
 	IsUsableItem = function(id) return items[tonumber(id) or 0] ~= nil, false end,
 	GetDetailedItemLevelInfo = function(id) local it = items[id] return it and it.ilvl or 50 end,
 	GetItemInfo = function(id)
-		local nid = tonumber(id)
-		if not nid and type(id) == "string" then nid = tonumber(id:match("item:(%d+)")) end
-		local it = nid and items[nid]
+		local nid = itemID(id)
+		local it = cached[nid]
 		if not it then return nil end
-		local link = itemLinkOf(nid)
+		local link = it.link or itemLinkOf(nid)
 		return it.name, link, it.quality, it.ilvl, it.req, it.cls, it.sub, it.stack, "", it.icon, it.vendor
 	end,
 	GetItemInfoInstant = function(id)
@@ -223,7 +230,7 @@ C_Item = {
 		end
 	end,
 	PickupItem = function(id)
-		local nid = tonumber(id) or (type(id) == "string" and tonumber(id:match("item:(%d+)")))
+		local nid = itemID(id)
 		if nid then cursorItem = { kind = "item", id = nid, link = itemLinkOf(nid) } end
 	end,
 	DropItemOnUnit = function() cursorItem = nil end,
@@ -238,24 +245,41 @@ C_Item = {
 ItemLocation = {
 	CreateFromBagAndSlot = function(_, bag, slot) return { bagID = bag, slotIndex = slot, IsBagAndSlot=function() return true end, GetBagAndSlot=function() return bag,slot end, IsValid=function() return C_Container.GetContainerItemID(bag,slot)~=nil end } end,
 }
-Item = {
-	CreateFromItemID = function(_, id)
+do
+	local waiters = {}
+	local wf = CreateFrame("Frame")
+	wf:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+	wf:SetScript("OnEvent", function(_, _, itemID, ok)
+		local list = waiters[itemID]
+		if not list then return end
+		waiters[itemID] = nil
+		if ok then
+			for _, fn in ipairs(list) do fn() end
+		end
+	end)
+	local function makeItemObj(id)
 		return {
 			itemID = id,
-			ContinueOnItemLoad = function(_, fn) if fn then fn() end end,
-			IsItemDataCached = function() return true end,
+			GetItemID = function(s) return s.itemID end,
+			IsItemDataCached = function(s) return s.itemID ~= nil and C_Item.IsItemDataCachedByID(s.itemID) end,
+			ContinueOnItemLoad = function(s, fn)
+				if type(fn) ~= "function" then return end
+				if s.itemID and C_Item.IsItemDataCachedByID(s.itemID) then
+					fn()
+				elseif s.itemID then
+					waiters[s.itemID] = waiters[s.itemID] or {}
+					waiters[s.itemID][#waiters[s.itemID] + 1] = fn
+					C_Item.RequestLoadItemDataByID(s.itemID)
+				end
+			end,
 		}
-	end,
-	CreateFromBagAndSlot = function(_, bag, slot)
-		local b = FIXTURE_BAGS[bag]
-		local e = b and b[slot]
-		return {
-			itemID = e and e.id or 0,
-			ContinueOnItemLoad = function(_, fn) if fn then fn() end end,
-			IsItemDataCached = function() return true end,
-		}
-	end,
-}
+	end
+	Item = {
+		CreateFromItemID = function(_, id) return makeItemObj(tonumber(id)) end,
+		CreateFromBagAndSlot = function(_, bag, slot) return makeItemObj(C_Container.GetContainerItemID(bag, slot)) end,
+	}
+end
+
 C_Container = {
     CalculateTotalNumberOfFreeBagSlots = function() return C_Container.GetContainerNumFreeSlots(0) end,
 	GetContainerNumSlots = function(b) return b == 0 and 16 or 0 end,

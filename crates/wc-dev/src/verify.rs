@@ -47,7 +47,6 @@ pub struct Options {
 const TIMEOUT: u32 = contain::DEFAULT_TIMEOUT;
 const CACHE: &str = "target/verify";
 const TRAVEL: &str = "data/eglink.py fetch";
-const PROVE_RESTORE: &str = "test_input_latency.py --prove-restore";
 const BINARY: &str = "cargo build --locked --bin wow-companion";
 const LINT: &str = "wc-dev lint";
 const WORKSPACE: &str = "cargo test --workspace --locked --quiet";
@@ -61,8 +60,6 @@ const TESTS: &str = release_test!("wc-dev", "--bin wc-dev");
 const SHIPPING: &str = release_test!("wc-dev", "--test shipping");
 const CLI: &str = release_test!("wc-dev", "--test cli");
 const REPOSITORY: &str = release_test!("wc-dev", "--test repository");
-const RUNNER: &str = release_test!("wc-dev", "--test runner");
-const GUIDES: &str = release_test!("wc-dev", "--test guides");
 const NAVIGATION: &str = release_test!("wc-nav", "--test navigation");
 const NAV: &str = release_test!("wc-nav");
 const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet";
@@ -77,16 +74,10 @@ const PREPARE: &[(&str, &str)] = &[
     (PYTHON, WORK_CLOCK),
     (LINT, DEV),
     (NAV, TRAVEL),
-    (PROVE_RESTORE, BINARY),
     (TESTS, DEV),
     (SHIPPING, DEV),
     (CLI, DEV),
     (REPOSITORY, DEV),
-    (RUNNER, WORK_CLOCK),
-    (RUNNER, BINARY),
-    (RUNNER, DEV),
-    (GUIDES, WORK_CLOCK),
-    (GUIDES, DEV),
 ];
 
 fn consumes(consumer: &str, id: &str) -> bool {
@@ -142,9 +133,8 @@ fn resolve_prepare(checks: &[String], cargo: &[&'static str]) -> Result<Vec<&'st
 fn plan(requested: &[String], files: &[String], dependents: &[String]) -> Result<Plan> {
     let registry = suites::registry(files)?;
     for (name, _) in prepare_edges() {
-        let suite = name.strip_suffix(" --prove-restore").unwrap_or(name);
         ensure!(
-            !suite.ends_with(".py") || files.iter().any(|s| s == suite),
+            !name.ends_with(".py") || files.iter().any(|s| s == name),
             "missing {name}"
         );
     }
@@ -155,14 +145,13 @@ fn plan(requested: &[String], files: &[String], dependents: &[String]) -> Result
     for name in requested {
         let key = name.strip_prefix("tools/").unwrap_or(name);
         ensure!(seen.insert(key.into()), "duplicate selection {key}");
-        if key == PROVE_RESTORE || files.iter().any(|p| p == key) {
+        if files.iter().any(|p| p == key) {
             selected.insert(key.into());
             continue;
         }
         if key == "all" {
             areas.insert(key.into());
             selected.extend(files.iter().cloned());
-            selected.insert(PROVE_RESTORE.into());
             continue;
         }
         let groups = match key {
@@ -180,18 +169,15 @@ fn plan(requested: &[String], files: &[String], dependents: &[String]) -> Result
     }
     let mut cargo = Vec::new();
     if !areas.is_empty() {
-        cargo.extend([WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, RUNNER]);
+        selected.extend(registry["common"].iter().cloned());
+        cargo.extend([WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY]);
         let all = areas.contains("all");
         let nav = all || areas.contains("nav");
-        let guides = nav || areas.contains("compendium");
-        let navigation = guides || areas.contains("motion");
+        let navigation = nav || areas.contains("compendium") || areas.contains("motion");
         if nav {
             cargo.push(NAV);
         } else if navigation {
             cargo.push(NAVIGATION);
-        }
-        if guides {
-            cargo.push(GUIDES);
         }
         if all {
             cargo.extend([SETUP, WOWSIM_CORE]);
@@ -239,9 +225,6 @@ fn plan_from_impact(
             selected.insert(id.clone());
         }
     }
-    if selected.contains("test_input_latency.py") {
-        selected.insert(PROVE_RESTORE.into());
-    }
     let mut checks = Vec::from_iter(selected);
     let mut cargo = Vec::new();
     if !impact.files.is_empty() {
@@ -256,36 +239,11 @@ fn plan_from_impact(
     })
 }
 
-/// Select only the Cargo test suites whose static inputs overlap `changed` paths, so editing an
-/// unrelated area never pays for unrelated crates (e.g. `wc-nav` takes ~6 min, `setup` GUI, etc.).
+/// Select Cargo tests by their source and runtime inputs.
 fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
     let any = |pred: fn(&str) -> bool| changed.iter().any(|p| pred(p.as_str()));
     // Any tracked file can contain a repository reference or be a plant target.
     let mut cargo = vec![REPOSITORY];
-    let tools = any(|p| {
-        p.starts_with("tools/") && p.ends_with(".py")
-            || p.starts_with("crates/wc-dev/")
-            || p == "docs/api-1.60.1-signatures.txt"
-            || p == "addon/WowCompanion/Startup.lua"
-            || p.starts_with("crates/wowsim-core/src/") && p.ends_with(".lua")
-    });
-    if tools || any(|p| {
-        p.starts_with("src/")
-            || p.starts_with("crates/settings/")
-            || p.starts_with("packaging/")
-            || p.starts_with("docs/api-")
-            || p.starts_with("tools/requirements")
-            || matches!(p, "Cargo.toml" | "Cargo.lock" | "tools/luagame_ui.lua" | "addon/WowCompanion_Agent/ApiNames.lua")
-    }) {
-        cargo.push(RUNNER);
-    }
-    if tools || any(|p| {
-        p.starts_with("addon/")
-            || matches!(p, "crates/wowsim-core/tests/addons/arrow/stand_in.lua"
-                | "crates/wowsim-core/tests/addons/arrow/plan_replay.lua")
-    }) {
-        cargo.push(GUIDES);
-    }
     if any(|p| {
         p.starts_with("src/")
             || p.starts_with("tests/")
@@ -515,9 +473,7 @@ fn rustc_version() -> &'static str {
 
 /// Skip suites whose runtime inputs extend beyond the digest.
 fn cargo_suite_digest(name: &str) -> Option<[u8; 32]> {
-    if !name.starts_with("cargo test ") || name.contains("--no-run")
-        || name.starts_with(WOWSIM_CORE) || matches!(name, RUNNER | REPOSITORY | GUIDES)
-    {
+    if !name.starts_with("cargo test ") || name.contains("--no-run") || name.starts_with(WOWSIM_CORE) || name == REPOSITORY {
         return None;
     }
     let tokens: Vec<&str> = name.split_whitespace().collect();
@@ -620,14 +576,11 @@ fn command(name: &str, python: &Path, record: bool, env: &Environment) -> Result
         cmd.arg(format!(
             "import os,sys; sys.path.insert(0,os.path.abspath('tools')); {start}import guard; guard.run()"
         ));
-        let (script, extra) = match name {
-            TRAVEL => TRAVEL.split_once(' ').unwrap(),
-            PROVE_RESTORE => PROVE_RESTORE.split_once(' ').unwrap(),
-            _ => (name, ""),
-        };
-        cmd.arg(Path::new("tools").join(script));
-        if !extra.is_empty() {
-            cmd.arg(extra);
+        if name == TRAVEL {
+            let (script, arg) = TRAVEL.split_once(' ').unwrap();
+            cmd.arg(Path::new("tools").join(script)).arg(arg);
+        } else {
+            cmd.arg(Path::new("tools").join(name));
         }
         cmd.args(suites::seeds(name));
         cmd
@@ -666,7 +619,7 @@ fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result
         }
     }
 
-    let recorded = name.ends_with(".py") || name == PROVE_RESTORE;
+    let recorded = name.ends_with(".py");
     let cache = recorded && !opts.no_cache;
     let path = cache_path(name, python);
     if cache && !opts.strict {

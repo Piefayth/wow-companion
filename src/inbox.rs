@@ -52,11 +52,9 @@ impl Join {
             && crate::game::identity(&self.addons) == crate::game::Identity::Single { pid: self.pid, created: self.created }
     }
 
-    // Check the installation at render time.
-    fn lua(&self) -> Option<String> {
-        let build = crate::context::stream_build(&self.addons).ok()?;
-        Some(format!("stream = {{ v = {}, build = {}, generation = {}, capacity = {}, next_slot = {}, next_seq = {} }}, ",
-            crate::wire::VERSION, message::lua_string(&build), self.generation, self.capacity, self.next_slot, self.next_seq))
+    fn lua(&self) -> String {
+        format!("stream = {{ v = {}, generation = {}, capacity = {}, next_slot = {}, next_seq = {} }}, ",
+            crate::wire::VERSION, self.generation, self.capacity, self.next_slot, self.next_seq)
     }
 }
 
@@ -201,10 +199,10 @@ impl Writes {
 
     #[cfg(test)]
     fn lua(&self, lines: &[Msg], jobs: &[Msg], stream: Option<&str>) -> String {
-        self.lua_at(lines, &jobs_tail(jobs), stream, 0, 0)
+        self.lua_at(lines, &jobs_tail(jobs), stream, 0)
     }
 
-    fn lua_at(&self, lines: &[Msg], jobs: &str, stream: Option<&str>, written: u128, set: u64) -> String {
+    fn lua_at(&self, lines: &[Msg], jobs: &str, stream: Option<&str>, set: u64) -> String {
         let version = crate::wire::VERSION;
         let stream = stream.unwrap_or_default();
         let owner = self.session.account.as_ref().map(|m| message::lua_string(&m.id)).unwrap_or_else(|| "nil".into());
@@ -216,7 +214,7 @@ impl Writes {
             .collect();
         format!(
             "WowCompanion_Mail = {{ set = {set}, session = {}, bell = {},\n\
-             v = {version}, written = {written}, owner = {owner}, {stream}writes = {},\n\
+             v = {version}, owner = {owner}, {stream}writes = {},\n\
              state = {},\nlines = {}{jobs}",
             self.session.number,
             self.writes.len(),
@@ -404,8 +402,7 @@ pub(crate) trait Io {
     fn mail(&mut self) -> (Vec<Msg>, Vec<Msg>);
     fn cursor_problem(&mut self, error: Option<String>);
     fn note(&mut self, kind: &str, text: &str);
-    /// Unix time: seconds, milliseconds.
-    fn now(&self) -> (u64, u128);
+    fn unix_seconds(&self) -> u64;
     /// What the last step read has changed since: a failed step's retry.
     fn changed(&self) -> bool;
 }
@@ -444,7 +441,7 @@ impl Io for Disk<'_> {
     fn read_mail(&self) -> io::Result<Vec<u8>> { read_mail(self.addons) }
     fn write_mail(&mut self, bytes: &[u8]) -> io::Result<()> { replace_file(path(self.addons), bytes) }
     fn stream(&mut self, key: &crate::session::Key) -> Option<String> {
-        self.cursor.as_ref().filter(|j| j.matches(self.addons, key)).and_then(Join::lua)
+        self.cursor.as_ref().filter(|j| j.matches(self.addons, key)).map(Join::lua)
     }
     fn joined(&mut self, number: u64) {
         if let Some(j) = &self.cursor { (j.on_write)(number) }
@@ -478,9 +475,8 @@ impl Io for Disk<'_> {
     fn mail(&mut self) -> (Vec<Msg>, Vec<Msg>) { crate::ledger::running_mail() }
     fn cursor_problem(&mut self, error: Option<String>) { ledger::cursor_problem(error) }
     fn note(&mut self, kind: &str, text: &str) { crate::audit::note(kind, "", text) }
-    fn now(&self) -> (u64, u128) {
-        let d = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-        (d.as_secs(), d.as_millis())
+    fn unix_seconds(&self) -> u64 {
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
     }
     fn changed(&self) -> bool {
         self.journal != modified() || self.stamp.as_ref().is_some_and(|s| s.changed(self.addons, crate::game::latest()))
@@ -651,7 +647,7 @@ impl Writer {
             if previous == EMPTY { !jobs.is_empty() } else { !previous.ends_with(projection.as_bytes()) }
         };
         let append = unavailable.is_none() && (advanced || held == Change::Wake || wake || opening || !accepted.is_empty());
-        if append { writes.append(accepted, io.now().0); }
+        if append { writes.append(accepted, io.unix_seconds()); }
         writes.alerted |= alert;
         if changed || append || alert || held != Change::None || !discarded.is_empty() {
             io.keep(&writes)?;
@@ -695,7 +691,7 @@ impl Writer {
             self.set = Some(set);
             set
         };
-        let mail = key.account.as_ref().map(|_| writes.lua_at(lines, &self.jobs, stream, io.now().1, set));
+        let mail = key.account.as_ref().map(|_| writes.lua_at(lines, &self.jobs, stream, set));
         // Even takeover and repair authorize exactly one whole-file replacement.
         let current = io.session()?;
         if current.key() != *key {
@@ -730,14 +726,11 @@ mod tests {
     use super::*;
     use std::env;
 
-    // What a v0.6.4 player has on disk, each as v0.6.4 wrote it (its Writes::to_json,
-    // Book::to_json, runs::start and Mail; its Link and Agent saves before `mailOwner`).
+    // A v0.6.4 profile before Link and Agent saved a mailOwner.
     const LEDGER: &str = r#"{"next":{"":6},"modules":{"Example":"return 1"},"actions":[["",5]],
         "lines":[{"slot":"","n":5,"who":"claude","text":"answer","pending":null,"job":[42,"answered"],"ended":[],"queued":false}],
         "jobs":[[42,"","running"]]}"#;
-    const INBOX: &str = r#"{"session":"7|1","number":8,"actions":[["",5]],"asks":{},"writes":[[[null,"{ kind = 'press' }",null]]]}"#;
-    const MAIL: &str = "WowCompanion_Mail = { written = 1, session = 8, bell = 1, writes = { { kind = 'press' } }, lines = {}, jobs = {} }
-";
+    const INBOX: &str = r#"{"session":"7|1","number":8,"actions":[["",5]],"asks":{},"writes":[[]]}"#;
     const RUN: &str = r#"{"slot":"","round":1,"pid":1,"thinking":false,"started":"1","lent":["wc-run-41",1]}"#;
     const LINK_SAVE: &str = r#"WowCompanionLinkDB = {["loads"]=7,["channel"]="/p",["actionReceipts"]={[""]={["5"]=true}}}"#;
     const AGENT_SAVE: &str = r#"WowCompanionAgentDB = {["lines"]={[""]=5}}"#;
@@ -787,7 +780,7 @@ mod tests {
         fs::write(&link, LINK_SAVE).unwrap();
         fs::write(&agent, AGENT_SAVE).unwrap();
         let mail = super::path(&addons);
-        fs::write(&mail, MAIL).unwrap();
+        fs::write(&mail, "WowCompanion_Mail = { session = 8, bell = 1, writes = { {} }, lines = {}, jobs = {} }\n").unwrap();
         let rejected = |a: &str, b: &str| {
             fs::write(&ledger, a).unwrap();
             fs::write(&inbox, b).unwrap();
@@ -833,7 +826,7 @@ mod tests {
         assert_eq!(json(&ledger)["lines"], serde_json::json!([]), "no owner: nothing of v0.6.4's history is delivered");
         assert_eq!(json(&ledger)["jobs"], serde_json::json!([]));
         assert!(!inbox.exists() || json(&inbox)["v"] == 1, "v0.6.4's inbox leaves");
-        assert!(!fs::read_to_string(&mail).unwrap().contains("press"), "v0.6.4's Mail leaves with its inbox");
+        assert_eq!(fs::read(&mail).unwrap(), EMPTY, "v0.6.4's Mail leaves with its inbox");
 
         // the first reload saves the account: the ledger is bound to it, its numbers above the game's
         fs::write(&link, r#"WowCompanionLinkDB = {["mailOwner"]="Player-A",["loads"]=8}"#).unwrap();
@@ -880,44 +873,22 @@ mod tests {
     #[test]
     fn a_join_is_only_in_the_live_mail_render() {
         let writes = Writes::for_session(None, &session(3, Some(10)));
-        let addons = env::temp_dir().join(format!("wc-join-{}", std::process::id()));
-        fs::create_dir(&addons).unwrap();
-        use wow_companion_settings::changes::OWNER;
-        for name in [LINK, crate::context::AGENT] {
-            fs::create_dir(addons.join(name)).unwrap();
-            fs::write(addons.join(name).join(OWNER), []).unwrap();
-        }
-        let join = Join { addons, account: crate::context::Account("A".into()), pid: 3, created: 10,
+        let join = Join { addons: PathBuf::new(), account: crate::context::Account("A".into()), pid: 3, created: 10,
             generation: 7, capacity: 8192, next_slot: 12, next_seq: 5, on_write: |_| {} };
-        let render = || writes.lua(&[], &[], join.lua().as_deref());
-        assert!(!render().contains("stream"));
-        crate::install::stamp(&join.addons, "a-b").unwrap();
-        let check = |build: &str| {
-            let lua = mlua::Lua::new();
-            lua.load(render()).exec().unwrap();
-            lua.globals().set("version", crate::wire::VERSION).unwrap();
-            lua.globals().set("build", build).unwrap();
-            lua.load("local m = WowCompanion_Mail
-                local s = m.stream
-                assert(m.v == version and s.v == m.v and s.build == build)
-                assert(s.generation == 7 and s.capacity == 8192 and s.next_slot == 12 and s.next_seq == 5)").exec().unwrap();
-        };
-        check("a-b");
-        crate::install::stamp(&join.addons, "b-c").unwrap();
-        check("b-c");
-        crate::install::stamp(&join.addons, "").unwrap();
-        assert!(!render().contains("stream"));
-        fs::remove_file(join.addons.join(crate::context::AGENT).join(OWNER)).unwrap();
-        crate::install::stamp(&join.addons, "agent-off").unwrap();
-        assert!(!render().contains("stream"));
-        fs::remove_dir_all(&join.addons).unwrap();
+        let lua = mlua::Lua::new();
+        lua.load(writes.lua(&[], &[], Some(&join.lua()))).exec().unwrap();
+        lua.globals().set("version", crate::wire::VERSION).unwrap();
+        lua.load("local m = WowCompanion_Mail
+            local s = m.stream
+            assert(m.v == version and s.v == m.v)
+            assert(s.generation == 7 and s.capacity == 8192 and s.next_slot == 12 and s.next_seq == 5)").exec().unwrap();
         assert!(!writes.lua(&[], &[], None).contains("stream"));
         assert!(!serde_json::to_string(&writes).unwrap().contains("stream"));
     }
 
     fn mail_fixture(session: u64, bell: u32, content: &str) -> String {
         format!("WowCompanion_Mail = {{ set = 0, session = {session}, bell = {bell},\n\
-            v = {}, written = 0, owner = nil, writes = {content} }}\n", crate::wire::VERSION)
+            v = {}, owner = nil, writes = {content} }}\n", crate::wire::VERSION)
     }
 
     #[test]
@@ -1026,7 +997,7 @@ mod tests {
         );
         let mut w = sent_in(&session(7, Some(1)), 3);
         for set in 0..bells::SETS {
-            let lua = w.lua_at(&[], &jobs_tail(&[]), None, 0, set);
+            let lua = w.lua_at(&[], &jobs_tail(&[]), None, set);
             let p = Publication::read(lua.as_bytes(), &w).unwrap();
             assert_eq!((p.set, p.session, p.bell), (set, 8, w.writes.len() as u32));
             w.add(&[Msg::new("notice").text("text", "hi")], 0);

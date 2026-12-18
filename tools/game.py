@@ -21,7 +21,7 @@ Coins.lua's `WC.Trade.Coins`, held to this by tools/test_money_words.py): bare c
 too high, 2026-12-05. A table's column of plain copper says so in its name (`_copper`).
 
 And this PC's Python packages for the tools (tools/requirements.txt, checked by
-crates/wc-dev/tests/runner/requirements.rs), in PACKAGES (python/<version> in the companion's folder, HOME), which
+tools/test_requirements.py), in PACKAGES (python/<version> in the companion's folder, HOME), which
 the launcher puts on the path before running the tool. The setup
 window installs them there (pip --target): `python -I`, which every tool runs under,
 never reads the user's own site-packages, where `pip install --user` puts them.

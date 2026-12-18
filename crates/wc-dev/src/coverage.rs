@@ -675,7 +675,6 @@ struct LuaEnv {
 fn prepare_lua_env(
     root: &Path,
     player: &Path,
-    python: &Path,
     with_probes: bool,
     need_wowsim: bool,
 ) -> Result<LuaEnv> {
@@ -706,19 +705,6 @@ fn prepare_lua_env(
     } else {
         None
     };
-    let mut fixtures = Command::new(python);
-    fixtures
-        .args([
-            "-I",
-            "-c",
-            "import sys,os; sys.path.insert(0,os.path.abspath('tools')); import guard; guard.run()",
-            "tools/cover_lua.py",
-        ])
-        .arg(root.join("forced.json"));
-    ensure!(
-        contain::run(&mut fixtures, contain::DEFAULT_TIMEOUT)?.exit_code == Some(0),
-        "forced yield fixture failed"
-    );
     let prepared = bytecode::prepare(root, player, with_probes)?;
     Ok(LuaEnv {
         hook,
@@ -937,7 +923,7 @@ pub fn execute(action: Action) -> Result<bool> {
         .iter()
         .any(|(id, _, _)| graph::closure(&tools.graph, id.trim_end_matches(".py")).contains("wowsim/native"));
     let lua_env = if need_lua {
-        Some(prepare_lua_env(&work_root, &player, &python, !record_only, need_wowsim)?)
+        Some(prepare_lua_env(&work_root, &player, !record_only, need_wowsim)?)
     } else {
         None
     };

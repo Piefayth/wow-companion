@@ -13,7 +13,7 @@ Joins these sources, none of which says it alone:
 
 Writes docs/api-1.60.1-signatures.txt (every documented function, method, event and type),
 docs/api-surface.md (the answer, summarised) and docs/api-surface.tsv (every name, one row, for
-grepping); the same build's sources give the same bytes (crates/wc-dev/tests/runner/api.rs). Rerun after
+grepping); the same build's sources give the same bytes (tools/test_api_surface.py). Rerun after
 a patch, once the source is pulled:
   python -I tools/guard.py tools/api_surface.py
 """
