@@ -1658,6 +1658,23 @@ mod tests {
         );
         assert_eq!(c.steps[3].detail.as_deref(), Some("PASSED"));
         assert_eq!(c.steps[14].detail.as_deref(), Some("Approved"));
+
+        // Merge-queue wait and verify carry distinct step kinds and exact durations.
+        let mq = vec![
+            ev(100, "merge_step", Some("merge"), None, "Merge-queue testing batch [t1]"),
+            ev(103, "phase_end", Some("merge"), Some(3), "Merge prep finished (3s)"),
+            ev(103, "wait", Some("merge_verify_wait"), None, "Waiting for verify slot (4/4 busy)"),
+            ev(163, "phase_end", Some("merge_verify_wait"), Some(60), "Merge verify slot acquired (60s)"),
+            ev(163, "merge_step", Some("merge_verify"), None, "Merge-queue running verify"),
+            ev(403, "phase_end", Some("merge_verify"), Some(240), "Merge verify passed (240s)"),
+            ev(406, "done", Some("merged"), None, "MERGED"),
+        ];
+        let mc = cycles_from_feed(&mq, true);
+        assert_eq!(mc.trail, vec!["merge", "merge_verify_wait", "merge_verify", "merged"]);
+        assert_eq!(mc.steps[0].duration_s, Some(3));
+        assert_eq!(mc.steps[1].duration_s, Some(60));
+        assert_eq!(mc.steps[2].duration_s, Some(240));
+        assert_eq!(mc.steps[3].duration_s, Some(0));
     }
 
     #[test]
@@ -1765,7 +1782,7 @@ pub fn cycles_from_feed(events: &[FeedEvent], include_detail: bool) -> TaskCycle
             }
 
             // Avoid duplicate adjacent identical point/wait markers.
-            if (is_point_step(step) || step == "verify_wait")
+            if (is_point_step(step) || matches!(step, "verify_wait" | "merge_verify_wait"))
                 && c.trail.last().map(String::as_str) == Some(step)
             {
                 continue;
@@ -1825,7 +1842,7 @@ pub fn cycles_from_feed(events: &[FeedEvent], include_detail: bool) -> TaskCycle
                 if !verify_fails.contains(&suite) && verify_fails.len() < 6 {
                     verify_fails.push(suite);
                 }
-                if matches!(last.kind.as_str(), "verify" | "merge") {
+                if matches!(last.kind.as_str(), "verify" | "merge" | "merge_verify") {
                     last.detail = Some(clip_detail(&format!("FAILED: {}", verify_fails.join(", ")), 220));
                 }
             } else if k == "warn"
