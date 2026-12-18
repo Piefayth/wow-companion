@@ -15,18 +15,16 @@ const AREAS: &[(&str, &str, &str)] = &[
     ),
     (
         "agent",
-        "agent_panel bar_step combat_window dynamic_tabs export
+        "agent_panel bar_step combat_window dynamic_tabs export fullstack_sim
         jobs link_receipts preview preview_lock preview_session providers sandbox saveguard startup_clock
-        stream_channel transcript_live wowsim_fidelity",
-        "chat_motion controller_mouse_parity mouse_controls tabs page_chrome window_cross",
+        stream_channel transcript_live",
+        "",
     ),
     ("nav", "", "agent_panel"),
     ("market", "", ""),
     (
         "motion",
-        "background bars_layout chat_motion controller_mouse_parity input_parity lamp_scale motion_core
-        mouse_buttons mouse_controls offline_ui page_chrome sc_collections simplecontroller tabs
-        window_cross window_standalone",
+        "",
         "agent_panel combat_window transcript_live dynamic_tabs",
     ),
     (
@@ -43,12 +41,6 @@ pub const COMPANION_BINARY: &[&str] = &[
     "test_fullstack_sim.py",
     "test_map_overlays.py",
     "test_places_pack.py",
-    "test_offline_ui.py",
-    "test_ui_design.py",
-    "test_window_standalone.py",
-    "test_wowsim.py",
-    "test_wowsim_e2e.py",
-    "test_wowsim_fidelity.py",
 ];
 
 /// A Rust artifact the Python harnesses take as built from `var` instead of building it
@@ -119,13 +111,6 @@ pub fn registry(files: &[String]) -> Result<Graph> {
         for id in suites(extra) {
             ensure!(group.insert(id.clone()), "duplicate suite {id} in {name}");
         }
-    }
-    for name in include_str!("../../../tools/companion_boot.txt").split_whitespace() {
-        let id = format!("{name}.py");
-        ensure!(
-            owned.insert(id.clone()) && areas.get_mut("agent").unwrap().insert(id.clone()),
-            "duplicate suite {id}"
-        );
     }
     let known: Set = files.iter().cloned().collect();
     ensure!(files.len() == known.len(), "duplicate suite");

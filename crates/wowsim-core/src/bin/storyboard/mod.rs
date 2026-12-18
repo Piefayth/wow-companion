@@ -1,6 +1,7 @@
 use super::*;
 pub(super) mod capture;
 mod diff;
+pub(super) mod loading;
 pub(super) mod stream;
 use image::{Image, sheet};
 
@@ -38,7 +39,10 @@ pub(super) fn command(cmd: &str, args: Vec<String>, root: Option<&Path>) -> Resu
         screens: None,
         cols: 4,
     };
-    let mut scenario = FILMS[0];
+    let mut scenario = None;
+    let mut suite = None;
+    let mut only = Vec::new();
+    let mut compare = None;
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("missing value for {arg}"));
         match arg {
@@ -48,7 +52,10 @@ pub(super) fn command(cmd: &str, args: Vec<String>, root: Option<&Path>) -> Resu
             "--before" if cmd == "diff" => before = Some(Path::new(value()?)),
             "--after" if cmd == "diff" => after = Some(Path::new(value()?)),
             "--include-identical" if cmd == "diff" => identical = true,
-            "--scenario" if cmd == "filmstrip" => scenario = value()?,
+            "--scenario" if cmd == "filmstrip" => scenario = Some(value()?),
+            "--suite" if cmd == "filmstrip" => suite = Some(value()?),
+            "--only" if cmd == "filmstrip" => only.push(value()?),
+            "--compare" if cmd == "filmstrip" => compare = Some(Path::new(value()?)),
             "--screens" if cmd == "storyboard" => options.screens = Some(value()?),
             "--cols" if cmd == "storyboard" => options.cols = value()?.parse()?,
             "--mode" if cmd != "diff" => options.mode = value()?,
@@ -56,10 +63,16 @@ pub(super) fn command(cmd: &str, args: Vec<String>, root: Option<&Path>) -> Resu
             _ => return Err(format!("unknown {cmd} option {arg}").into()),
         }
     }
+    if suite.is_some() && scenario.is_some() {
+        return Err("choose a filmstrip suite or scenario".into());
+    }
+    if suite.is_none() && (!only.is_empty() || compare.is_some()) {
+        return Err("--only and --compare require --suite".into());
+    }
     if list {
         return Ok(match cmd {
             "storyboard" => json!({"storyboard":ORDER.map(|(screen,state)|json!({"screen":screen,"state":state}))}),
-            "filmstrip" => json!({"filmstrips":FILMS}),
+            "filmstrip" => json!({"filmstrips":FILMS,"suites":[loading::SUITE]}),
             _ => return Err("unknown list".into()),
         });
     }
@@ -83,7 +96,11 @@ pub(super) fn command(cmd: &str, args: Vec<String>, root: Option<&Path>) -> Resu
         }
         let mut report = match cmd {
             "storyboard" => options.storyboard(root, out)?,
-            "filmstrip" => options.filmstrip(root, out, scenario)?,
+            "filmstrip" => match suite {
+                None => options.filmstrip(root, out, scenario.unwrap_or(FILMS[0]))?,
+                Some(loading::SUITE) => loading::run(root, out, &options, &only, compare)?,
+                Some(name) => return Err(format!("unknown suite {name}").into()),
+            },
             _ => return Err("unknown visual command".into()),
         };
         report["mode"] = json!(options.mode);

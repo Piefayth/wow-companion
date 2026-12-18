@@ -124,6 +124,7 @@ pub enum Kind {
     ScrollFrame,
     Slider,
     StatusBar,
+    Cooldown,
     GameTooltip,
     Texture,
     FontString,

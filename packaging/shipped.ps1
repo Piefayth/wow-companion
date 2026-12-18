@@ -31,7 +31,6 @@ $Tools = @(
     "tools/game.py",
     "tools/guard.py",
     "tools/inputs.py",
-    "tools/companion_boot.txt",
     "tools/luarules_control.lua",
     "tools/preview.py",
     "tools/requirements.txt",

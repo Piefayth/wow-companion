@@ -204,21 +204,13 @@ fn repository_impact() {
     );
     assert_eq!(arrow["shipping_index_affected"], false);
     let pins = analyze(&["addon/WowCompanion_Pins/Route.lua"]);
-    for name in ["wowsim_e2e", "fullstack_sim"] {
-        assert!(has(&pins["tests"], &format!("tools/test_{name}.py")));
-    }
+    assert!(has(&pins["tests"], "tools/test_fullstack_sim.py"));
     for (path, name) in [
         ("tools/wowsim/client.py", "fullstack_sim"),
-        ("tools/ui_design/filmstrips.py", "ui_design"),
-        ("crates/wowsim-core/src/layout.rs", "offline_ui"),
         ("crates/wowsim-core/src/addons.lua", "luagame"),
-        ("tools/wowsim/native.py", "ui_design"),
-        ("tools/wowsim/snapshot.lua", "wowsim_e2e"),
     ] {
         assert!(has(&analyze(&[path])["tests"], &format!("tools/test_{name}.py")));
     }
-    let controller = analyze(&["addon/SimpleController/SimpleController.toc"]);
-    assert!(has(&controller["tests"], "tools/test_wowsim_fidelity.py"));
     let bags = analyze(&[
         "addon/WowCompanion_Bags/BagsEvaluate.lua",
         "addon/WowCompanion_Errands/WowCompanion_Errands.toc",
@@ -229,7 +221,7 @@ fn repository_impact() {
         &bags["capability_consumers"]["WowCompanion_Bags:bagsEval"],
         "WowCompanion_Market"
     ));
-    assert!(has(&bags["tests"], "tools/test_wowsim_browse.py"));
+    assert!(has(&bags["tests"], "tools/test_fullstack_sim.py"));
     assert!(has(
         &analyze(&["addon/WowCompanion_Errands/ErrandsRoute.lua"])["addons"],
         "WowCompanion_Errands"
@@ -246,7 +238,6 @@ fn repository_impact() {
 
     let art = analyze(&["addon/WowCompanion/Art/Slate-6.tga"]);
     assert!(has(&art["tests"], "tools/test_fullstack_sim.py"));
-    assert!(has(&art["tests"], "tools/test_ui_design.py"));
 
     let claude_doc = analyze(&["CLAUDE.md"]);
     assert_eq!(claude_doc["shipping_index_affected"], false);

@@ -30,18 +30,6 @@ fn recording(file: &str, panels: &[(u16, Value)]) {
 
 #[test]
 fn catalog_is_current() {
-    recording("tests/sim/combat.json", &[
-        (1, json!({"title":"Live Raid Prep", "lead":"Streamed over FSB2 on idle slot", "sections":[
-            {"kind":"facts","label":"Checklist","rows":[
-                {"label":"Elixirs","kind":"count","n":5}, {"label":"Flasks","kind":"count","n":2}
-            ]},
-            {"kind":"list","label":"Supplies","entries":[{"to":"item:8170","note":"Rugged Leather"}]}
-        ]})),
-        (2, json!({"title":"Raid Supplies","sections":[
-            {"kind":"facts","label":"Updated","rows":[{"label":"Elixirs","kind":"count","n":8}]}
-        ]})),
-    ]);
-
     let title = "Orgrimmar Raid Prep";
     let value = json!({"label":"Bag Value","value":"342g 15s","tone":"good"});
     let lotus = json!({"label":"Black Lotus","kind":"money","copper":885000});

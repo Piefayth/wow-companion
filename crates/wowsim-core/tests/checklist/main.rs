@@ -11,6 +11,7 @@ mod characterization;
 mod compendium;
 mod coverage;
 mod window;
+mod motion;
 
 fn engine() -> String {
     let src = addon("WowCompanion/Engine.lua");

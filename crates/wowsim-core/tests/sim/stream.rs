@@ -1,9 +1,39 @@
 use super::*;
 use storyboard::stream::{connected, deliver};
 
+fn panel(rev: u64, first: usize, body: V) -> Vec<V> {
+    use std::process::{Command, Stdio};
+    let mut encoder = Command::new(root().join("../target/debug/wow-companion.exe"))
+        .arg("sim-stream")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    serde_json::to_writer(encoder.stdin.take().unwrap(),&json!({
+        "slot":"","rev":rev,"page":rev,"job":0,"writer":0,"generation":1,"seq":rev,"first":first,"body":body
+    })).unwrap();
+    let output = encoder.wait_with_output().unwrap();
+    assert!(output.status.success());
+    serde_json::from_slice(&output.stdout).unwrap()
+}
 #[test]
 fn combat_stream() {
-    let saved = connected(&root(), include_str!("combat.json"), |s| {
+    let prep = panel(
+        1,
+        1,
+        json!({"title":"Live Raid Prep","lead":"Streamed over FSB2 on idle slot","sections":[
+            {"kind":"facts","label":"Checklist","rows":[{"label":"Elixirs","kind":"count","n":5},{"label":"Flasks","kind":"count","n":2}]},
+            {"kind":"list","label":"Supplies","entries":[{"to":"item:8170","note":"Rugged Leather"}]}
+        ]}),
+    );
+    let supplies = panel(
+        2,
+        prep.len() + 1,
+        json!({"title":"Raid Supplies","sections":[
+            {"kind":"facts","label":"Updated","rows":[{"label":"Elixirs","kind":"count","n":8}]}
+        ]}),
+    );
+    let saved = connected(&root(), &json!([prep,supplies]).to_string(), |s| {
         s.do_op(json!({"op":"size","size":"medium"}));
         s.do_op(json!({"op":"goto","screen":"chat"}));
         deliver(s)?;

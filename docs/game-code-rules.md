@@ -153,7 +153,7 @@ refused, so circle is bound the same way (measured 2026-11-27).
   runs SmartNavigation's hook, which re-reads the window holding it, refused in a fight
   ("Interface action failed" nine at a time as a reply was drawn in the Companion window,
   2026-12-01). A frame made later (a pool's next, a lazily made row) is `WC.ChildFrame`'s,
-  made with no parent and parented after; `python -I tools/guard.py tools/test_wowsim_e2e.py` tracks
+  made with no parent and parented after. The `scenarios` test in `crates/wowsim-core/tests/client/mod.rs` tracks
   draw-loop frame creation across all scenarios and fails on any parented frame.
   `PlaceAction` from our editor was measured clean (the slot event comes after the call).
   `wow-companion taint-audit` before and after a change says which. **`docs/taint-model.md`

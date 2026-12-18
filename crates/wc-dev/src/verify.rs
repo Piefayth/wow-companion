@@ -68,7 +68,12 @@ const GUIDES: &str = release_test!("wowsim-core", "--bin wowsim navigation::");
 const ADDONS: &str = release_test!("wowsim-core", "--test addons");
 const MARKET: &str = release_test!("wowsim-core", "--test market");
 const CHECKLIST: &str = release_test!("wowsim-core", "--test checklist --test checklist_growth");
-/// The measured Lupa VM library shared by Python checks.
+const SIM_UI: &str = release_test!("wowsim-core", "--bin wowsim -- tests::book:: tests::canvas:: tests::chat::");
+const CLIENT: &str = release_test!(
+    "wowsim-core",
+    "--bin wowsim -- tests::client:: tests::thirdparty::fidelity:: tests::thirdparty::companion_stack tests::stream::"
+);
+const WORKBENCH: &str = release_test!("wowsim-core", "--bin wowsim -- tests::client::workbench::");
 const WORK_CLOCK: &str = crate::clock::BUILD;
 /// A consumer naming every Python check.
 const PYTHON: &str = "python";
@@ -81,6 +86,8 @@ const PREPARE: &[(&str, &str)] = &[
     (TESTS, DEV),
     (SHIPPING, DEV),
     (CLI, DEV),
+    (CLIENT, BINARY),
+    (WORKBENCH, BINARY),
     (REPOSITORY, DEV),
 ];
 
@@ -192,6 +199,10 @@ fn plan(requested: &[String], files: &[String], dependents: &[String]) -> Result
             }
             if areas.iter().any(|area| area != "common") {
                 cargo.push(CHECKLIST);
+            }
+            if areas.contains("agent") || areas.contains("motion") {
+                cargo.push(SIM_UI);
+                cargo.push(if areas.contains("agent") { CLIENT } else { WORKBENCH });
             }
             if ["market", "compendium", "nav", "motion", "mcp"].iter().any(|area| areas.contains(*area)) {
                 cargo.push(MARKET);
@@ -328,6 +339,33 @@ fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
         }
         if any(|p| matches!(p, "tools/data_coverage_allow.txt" | "tools/luagame_ui.lua" | "src/mcp/live/place.lua")) {
             cargo.push(CHECKLIST);
+        }
+        if any(|p| {
+            p.starts_with("src/stream/")
+                || p.starts_with("src/wire/")
+                || matches!(
+                    p,
+                    "src/commands.rs"
+                        | "src/turn/draft.rs"
+                        | "src/wire.rs"
+                        | "crates/wc-nav/src/casc.rs"
+                        | "tools/luagame_ui.lua"
+                        | "tools/wowsim/probe.lua"
+                        | "tools/wowsim/forever_1601_golden.json"
+                        | "tools/wowsim/forever_1601_engine_data.json"
+                        | "tools/wowsim/xml_helpers.lua"
+                        | "tools/wowsim/sim_base.lua"
+                        | "tools/wowsim/pre_shared.lua"
+                        | "tools/wowsim/shared_core.txt"
+                        | "tools/wowsim/shared_templates.txt"
+                        | "tools/wowsim/blizzard_ui.lua"
+                        | "docs/api-1.60.1-signatures.txt"
+                        | "docs/trials/market-search-trial.lua"
+                        | "docs/trials/market-search.md"
+                        | "docs/ui-taste.json"
+                )
+        }) {
+            cargo.push(CLIENT);
         }
         if any(|p| p.starts_with("src/") || p.starts_with("agent/")
             || matches!(p, "docs/proposals/ah-trading.md" | "docs/api-1.60.1-signatures.txt" | "tools/luagame_ui.lua")) {

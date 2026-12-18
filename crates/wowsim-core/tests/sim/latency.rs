@@ -19,7 +19,7 @@ fn frame_budget_and_restore() {
     assert_eq!(cases["home.search"].ops, [json!({"op":"key","key":"f"})]);
     let mut ids: Vec<_> = cases.keys().collect();
     ids.sort_by_key(|id| blake3::hash(id.as_bytes()).as_bytes().to_owned());
-    let workers = std::thread::available_parallelism().unwrap().get().min(6);
+    let workers = std::thread::available_parallelism().unwrap().get().min(3);
     std::thread::scope(|scope| {
         for batch in ids.chunks(ids.len().div_ceil(workers)) {
             scope.spawn(move || {

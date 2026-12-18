@@ -161,6 +161,7 @@ unsafe extern "C-unwind" fn new_widget(l: *mut lua_State) -> c_int {
                 ScrollFrame,
                 Slider,
                 StatusBar,
+                Cooldown,
                 GameTooltip,
                 Texture,
                 FontString,

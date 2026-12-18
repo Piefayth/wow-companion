@@ -1,6 +1,6 @@
 -- WowCompanion_Agent: the transcript, the player's conversation. Its lines only append; agent
 -- code's output goes to the run record, never here (Steps.lua). Its frames, made in fights too,
--- are WC.ChildFrame's (python -I tools/guard.py tools/test_wowsim_e2e.py).
+-- are WC.ChildFrame's (checked by the wowsim-core client scenarios).
 
 local K = WC.Kept("Agent/Transcript")
 

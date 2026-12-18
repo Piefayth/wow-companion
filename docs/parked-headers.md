@@ -163,7 +163,7 @@ corresponding notes. Delete this file when it is empty.
     In `crates/wowsim-core/tests/checklist/compendium.rs`, `book_fold` checks how `Book.lua` turns journal
     records into entries. `city_walk` requires at least 99% recall for stationary creatures on a simulated city walk.
     `tools/sim_places.py` reports recall by tier for stationary and moving creatures.
-    `tools/test_wowsim_e2e.py` visits Compendium pages and switches between mouse and controller.
+    `crates/wowsim-core/tests/sim/book.rs` visits Compendium pages and switches between mouse and controller.
     **Every read of another addon is `Sources.lua`'s** (the walking maps, through WowCompanion_Travel's reader, and `S.EGLink`, `S.DropTables`, below; the test holds every other file to it). **The Compendium is the companion's source of places** (`Provide.lua`, the player, 2026-12-05): the `itemSource` capability (`npc`, `object`: its places; `sources`: every shop a read of ours or theirs holds an item, every creature whose corpses held it; `npcName`) and nav's `nearest` (its needs, the player's continent first) and `find`, so Errands, Loot's names and the agents read what Harvest and other players recorded, a creature's place asked of the solver in the background (`C.BookWarm`).
     **The walking maps are ours** (`docs/proposals/navmesh.md`). `crates/wc-nav/src/casc.rs` reads the game client's
     files. Polestar's maps are never an input. `crates/wc-nav/src/geometry.rs` extracts terrain and collision data.
