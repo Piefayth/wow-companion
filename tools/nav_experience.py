@@ -44,22 +44,13 @@ def walks():
     path = []
     speed = {}
     side = None
-    for number, (kind, event) in enumerate(compendium.events(compendium.journal()[1])):
+    for number, r in enumerate(compendium.observations()):
+        kind = r["kind"]
         if kind in ("ride", "jump", "back", "flew", "instance"):
             path.clear()
             continue
         if kind not in ("at", "session", "speed", "interaction"):
             continue
-        if kind == "at":
-            # Skip nameplate rows, which can dwarf the position.
-            line, schema, began = event
-            fields = compendium.BEFORE.get(schema, {}).get(kind, compendium.FIELDS[kind])
-            if "ms" not in fields:
-                path.clear()
-                continue
-            n = fields.index("ms") + 3
-            event = (" ".join(line.split(" ", n)[:n]), schema, began)
-        r = compendium.decode(event)
         if kind == "session":
             if r.get("start") != "chunk":
                 path.clear()

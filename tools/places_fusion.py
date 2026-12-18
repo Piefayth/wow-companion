@@ -171,15 +171,13 @@ SOFT_FIELDS = ("scope", "life", "guid", "npc", "ui", "epoch", "soft", "arc", "re
                "east", "south", "near", "combat", "target", "threat")
 
 
-def chunk_files(last):
+def archive(last):
+    import compendium
     if not last.is_file() or not last.stem.isdigit() or last.suffix != ".txt":
         raise ValueError("specify the last numbered .txt chunk in the snapshot")
     chunks = sorted((p for p in last.parent.glob("*.txt") if p.stem.isdigit() and int(p.stem) <= int(last.stem)),
                     key=lambda p: int(p.stem))
-    for i, p in enumerate(chunks):
-        if int(p.stem) != (0 if chunks[0].stem == "0" else 1) + i:
-            raise ValueError("archive has a missing chunk")
-    return chunks
+    return compendium.archive((int(p.stem), p.read_text(encoding="utf-8")) for p in chunks)
 
 
 def flag(v):
@@ -202,28 +200,22 @@ def plate_reach(record):
 def journal(args):
     """Edges with the life's GUID, the path and kills, as joined for the sync:
     a life number is the UI session's (a login or reload starts a new scope)."""
-    import compendium
     maps = pt.frames(args.data)
     clock = Clock()
     recs = []
     scope, reach, rungs_id, rungs = 0, None, 0, {}
     lives = {}
-    for p in chunk_files(args.through_chunk):
-        began, schema = None, 1
-        for line in p.read_text(encoding="utf-8").split("\n"):
-            if not line:
-                continue
-            r = compendium.parse_line(line, schema)
+    for seq, records in archive(args.through_chunk):
+        for r in records:
             if r["kind"] == "session":
-                began, schema = r.get("time"), r.get("schema") or 1
                 if r.get("start") != "chunk" or not scope:
-                    scope = int(p.stem)
+                    scope = seq
                     rungs_id = 0
                 reach = plate_reach(r)
                 continue
-            if began is None:
+            if r["at"] is None:
                 continue
-            at = began + r["dt"]
+            at = r["at"]
             if r.get("ms") is not None:
                 clock.anchor(scope, at, r["ms"])
             kind = r["kind"]

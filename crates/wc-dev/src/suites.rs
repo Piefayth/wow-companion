@@ -58,6 +58,7 @@ pub const COMPANION_BINARY: &[&str] = &[
     "test_items.py",
     "test_harvest.py",
     "test_map_overlays.py",
+    "test_places_pack.py",
     "test_offline_ui.py",
     "test_ui_design.py",
     "test_window_standalone.py",

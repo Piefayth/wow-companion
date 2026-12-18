@@ -4,6 +4,7 @@ Places.lua live evidence, BookMap unified density hooks and Provide.lua.
 Run with:
     python -I tools/guard.py tools/test_places_pack.py
 """
+from contextlib import ExitStack
 import math
 import sys
 import tempfile
@@ -12,6 +13,7 @@ from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import compendium
 import luagame
 import game
 import places_fusion as pf
@@ -119,10 +121,11 @@ class PlacesPackTest(unittest.TestCase):
     def test_closed_prefix(self):
         head = "0 session start=login install=000123 time=1000 schema=29"
         chunk = head + "\n0 count"
-        pp.extract_harvest([(1, chunk), (2, chunk)], {})
-        for bad in ([(1, head)], [(1, chunk), (3, chunk)]):
+        pp.extract_harvest(compendium.archive([(1, chunk), (2, chunk)]), {})
+        for bad in ([(1, head)], [(1, chunk), (3, chunk)], [(1, chunk), (2, chunk.replace("000123", "B"))],
+                    [(1, chunk + "\n1 count")], [(1, head + "\n" + chunk)], [(0, chunk)]):
             with self.assertRaises(ValueError):
-                pp.extract_harvest(bad, {})
+                pp.extract_harvest(compendium.archive(bad), {})
         with tempfile.TemporaryDirectory() as tmp:
             lua = _load_fused_lua()
             with self.assertRaisesRegex(ValueError, "incomplete journal prefix"):
@@ -169,6 +172,10 @@ class PlacesPackTest(unittest.TestCase):
         settings = dict(nameplateMaxDistance="45", nameplateShowAll="1", nameplateShowEnemies="1",
                         nameplateShowFriendlyNpcs="1", nameplateShowEnemyMinus="1", nameplateShowOffscreen="1")
         maps = {7: SimpleNamespace(width=1000, height=1000)}
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        read = stack.enter_context(compendium.offline())
+        seq = 0
         for schema, sample in ((28, False), (29, False), (29, True)):
             cases = [({}, True), ({"mine": None}, not sample)]
             for field, bad in (("tap", True), ("dead", True), ("combat", True), ("threat", 0), ("loading", True)):
@@ -194,7 +201,8 @@ class PlacesPackTest(unittest.TestCase):
                         rec.update(state)
                     chunk = "\n".join([model.Line(lua.table_from(header), 0),
                                        model.Line(lua.table_from(rec, recursive=True), 1), "1 count"])
-                    lives, *_ = pp.extract_harvest([(1, chunk)], maps)
+                    seq += 1
+                    lives, *_ = pp.extract_harvest([(seq, read(chunk, seq))], maps)
                     self.assertEqual(accepted(chunk), expected, chunk)
                     self.assertEqual(any(e.calm() for es in lives.values() for e in es), expected, chunk)
 
@@ -207,7 +215,8 @@ class PlacesPackTest(unittest.TestCase):
         chunk = "\n".join([head, "1 life 1 123 Creature-1", at.format(1, "1 0 " + row + "," + other),
                            at.format(2, "1 0 ."), "1 layer 7 500 500", at.format(3, "0 1 " + row),
                            at.format(4, "0 1 " + row.replace("/0/0/0/", "/-/0/0/"))])
-        lives, _, _, path, _, _ = pp.extract_harvest([(1, chunk+"\n1 count")], {7: SimpleNamespace(width=1000, height=1000)})
+        records = compendium.archive([(1, chunk+"\n1 count")])
+        lives, _, _, path, _, _ = pp.extract_harvest(records, {7: SimpleNamespace(width=1000, height=1000)})
         self.assertEqual(set(lives), {"Creature-1", (1, 2)})
         first, second = lives["Creature-1"]
         self.assertEqual((first.edge, first.near, first.range), ("sample", 9, {339: 1, 444: 0}))

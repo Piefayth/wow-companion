@@ -75,7 +75,7 @@ const COMMANDS: &[Command] = &[
     command("perf", "[report | startup | reset | plans | bench]", "read live Lua timings", |a| Some(crate::diagnostics::perf(a))),
     command("taint-audit", "[--read] [--grep TEXT] [--out FILE]", "inspect game values written by addons", |a| Some(crate::diagnostics::taint(a))),
     command("recipes", "recipe | uses | makes | item NAME_OR_ID | catalogue", "recipes, teachers, vendors and item requirements", |a| Some(crate::recipes::command(a))),
-    command("harvest", "[ACTION [ID ... | CHARACTER]] | snapshot [DIR | LAST_CHUNK]", "personal observations, quest history and verified journal exports", |a| Some(crate::harvest_report::command(a))),
+    command("harvest", "[ACTION [ID ... | CHARACTER]] | snapshot [DIR | LAST_CHUNK | -]", "personal observations, quest history and verified journal exports", |a| Some(crate::harvest_report::command(a))),
     command("harvest-upload", "", "upload pending chunks for the selected installation", |a| a.is_empty().then(crate::harvest::upload)),
     command("harvest-pull", "[--dest DIR] [--env FILE]", "download new inbox objects", |a| Some(crate::harvest::pull(a))),
     command("harvest-archive", "status | build | prune", "verify or compile the private journal archive", |a| match a {

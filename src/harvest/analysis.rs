@@ -1,6 +1,5 @@
 //! Counts use the last verdict for each kill and only complete, attributable windows.
 use super::{
-    quantities,
     records::{Record, records},
     stamp,
 };
@@ -69,7 +68,7 @@ impl Tally {
             return;
         }
         self.known += 1;
-        for (item, n) in quantities(r.get("items"), ',', ':') {
+        for (item, n) in r.quantities("items") {
             *self.items.entry(item).or_default().entry(n).or_default() += 1;
         }
     }
@@ -529,7 +528,7 @@ fn edges(chunks: &[&str], ids: &[i64], maps: &Sizes, detail: bool) -> Edges {
         for (e, z, reach, rungs) in events {
             let edge = e.get("edge");
             let near = e.number("near");
-            let now = quantities(e.get("range"), ',', ':');
+            let now = e.quantities("range");
             let condition = if e.get("dead") == "1" {
                 "dead"
             } else if e.get("loading") == "1" {

@@ -27,7 +27,7 @@ def runtime(journal):
     lua.execute("Harvest={} CompendiumEGLink={npc={},flight={}} HarvestChecklist={BookFormat={TRAINER={}}}")
     lua.execute("WC.Perf.Wrap=function(_,fn) return fn end")
     for name in ("Harvest/Model", "Harvest_Checklist/Grid", "Harvest_Checklist/Sources",
-                 "Harvest_Checklist/Records", "Harvest_Checklist/Places", "Harvest_Checklist/Claims",
+                 "Harvest_Checklist/Places", "Harvest_Checklist/Claims",
                  "Harvest_Checklist/Book", "Harvest_Checklist/Find", "Harvest_Checklist/BookIndex"):
         lua.execute((addon / (name + ".lua")).read_bytes())
     for pack in ("npc", "flight"):
@@ -43,8 +43,8 @@ def runtime(journal):
             g.maps[ui] = lua.table_from([m.instance, art.get(ui), *m[1:]])
     if journal:
         import compendium
-        for ch in compendium.journal()[1]:
-            g.read(ch)
+        for record in compendium.observations():
+            g.read(lua.table_from(record, recursive=True))
     return lua
 
 

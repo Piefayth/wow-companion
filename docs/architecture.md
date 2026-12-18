@@ -120,7 +120,7 @@ The PC side:
 - `src/market.rs` stores and reads Market scans and Blizzard snapshots by auction house. Scans and saved price history share one page reader. A mismatched directory stops publication before `Sales.lua` changes.
 - `src/market_report.rs` serves `wow-companion market` and `market_query`.
 - `src/crafts.rs` prices client crafts for `wow-companion crafts` and `economy_plan`.
-- `src/harvest.rs` copies closed chunks and verifies the journal against its manifest. Offline pack builders use `wow-companion harvest snapshot` to read the verified chunks and prefix. Opt-in sharing uploads unsent chunks for the selected install.
+- `src/harvest.rs` copies closed chunks and verifies the journal against its manifest. Offline pack builders use `wow-companion harvest snapshot` to stream the verified prefix followed by one JSON line per chunk containing its number and decoded records. With `-`, the same reader consumes JSON lines of `[number, text]` from stdin. Numbered chunks must form a closed prefix. Collector fragments use a null number. Stdin supplies no manifest, so its prefix metadata is null. Opt-in sharing uploads unsent chunks for the selected install.
 - `src/harvest_report.rs` combines journal observations, profession data and quest records for `wow-companion harvest`.
 - `src/backups.rs`: copies of every save the game writes; `restore-save`
 - `src/data.rs`: the player's data repository (`player/`), committed after runs and every 5 minutes

@@ -1,4 +1,4 @@
-"""Property tests for Harvest's model (addon/Harvest/Model.lua) and its offline pack decoder.
+"""Property tests for Harvest's model (addon/Harvest/Model.lua) and its Rust snapshot reader.
 
     python -I tools/guard.py tools/test_harvest.py [runs] [seed]      (needs `pip install lupa`)
 
@@ -20,7 +20,7 @@ After each random schedule, these must hold:
   4. a window's source is recorded once per life and kind (also across a reload), a
      container's once per opening; a fishing window always
   5. a kill's own window carries its k and leaves it lootable; a record never carries a GUID
-  6. every record's line reads back as the record (the pack decoder), and the
+  6. every record's line reads back as the record (the Rust reader), and the
      reader's counts are the journal's
 And for containers that pay with no window: one record per opening, its coin its own; its
 items its own when it settled alone, none and `mixed` when several settled at once; a use
@@ -29,6 +29,7 @@ refused, or a container that showed its loot, makes none.
 import os
 import random
 import sys
+from itertools import chain
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -42,11 +43,13 @@ KEEP = 1800
 
 
 class Lua:
-    def __init__(self):
+    def __init__(self, read):
+        self.read = read
         self.lua = luagame.runtime()
         self.lua.execute("Harvest = {}")
         self.M = self.lua.execute(open(MODEL, encoding="utf-8").read())
-        self.out = []      # every record, as Python
+        self.header = self.M.Line(self.lua.table(kind="session", schema=self.M.Schema.version), 0)
+        self.out = []
         self.problems = []
         self.store = self.lua.table()
         self.dt = 0
@@ -58,20 +61,23 @@ class Lua:
     def emit(self, rec):
         line = self.M.Line(rec, self.dt)
         rec = plain(rec)
-        back = compendium.parse_line(line)
         for key in ("guid", "left"):
             if key in rec:
                 self.problems.append(f"5 a record carries {key}: {rec}")
-        fields = [f for f in compendium.FIELDS[rec["kind"]] if f != "source"] + (["src", "id"] if "source" in compendium.FIELDS[rec["kind"]] else [])
-        for f in fields:
-            want = rec.get(f)
-            if f in compendium.LISTS and want is None:
-                want = []  # a list its writer joins is "-" when it holds none
-            if back.get(f) != want:
-                self.problems.append(f"6 {line!r}: {f} reads back {back.get(f)!r}, was {want!r}")
         rec["line"] = line
         self.note(rec)
         self.out.append(rec)
+
+    def roundtrip(self):
+        records = self.read("\n".join([self.header, *(r["line"] for r in self.out)]))[1:]
+        for rec, back in zip(self.out, records, strict=True):
+            want = {k: v for k, v in rec.items() if k not in ("line", "was", "group_now")}
+            if rec["kind"] == "loot":
+                want.setdefault("area", [])
+            got = {k: v for k, v in back.items() if k not in ("dt", "at") and v is not None}
+            if got != want:
+                self.problems.append(f"6 {rec['line']!r} reads back {got}, was {want}")
+        return records
 
     def note(self, rec):
         pass
@@ -81,7 +87,7 @@ class Lua:
 
 
 class World(Lua):
-    def __init__(self, rng):
+    def __init__(self, read, rng):
         self.rng = rng
         self.now = 1_800_000_000
         self.group = 0
@@ -92,7 +98,7 @@ class World(Lua):
         self.first = {}      # GUID of a node or container -> when the model first heard of it
         self.expect = []     # loot records owed, as (life number or None, window, source id)
         self.lives = 0
-        super().__init__()
+        super().__init__(read)
 
     def note(self, rec):
         rec["group_now"] = self.group
@@ -270,7 +276,7 @@ class World(Lua):
         for r in self.out:
             if r["kind"] == "loot" and r["window"] == "kill" and r.get("k") and said.get(r["k"]) != "lootable":
                 p.append(f"5 kill {r['k']} was opened and ended {said.get(r['k'])}")
-        recs = [compendium.parse_line(r["line"]) for r in self.out]
+        recs = self.roundtrip()
         kills = {r["k"] for r in recs if r["kind"] == "kill"}
         opened = [r["k"] for r in recs if r["kind"] == "loot" and r["window"] == "kill"]
         if len(kills) != len(ks) or sorted(opened, key=str) != sorted((k for k, window, _ in got if window == "kill"), key=str):
@@ -367,6 +373,7 @@ class Pouches(Lua):
         got = [{k: r.get(k) or ({} if k == "items" else r.get(k)) for k in ("id", "copper", "items", "mixed", "busy")} for r in self.out]
         if got != owed:
             self.problems.append(f"containers recorded {got}, owed {owed}")
+        self.roundtrip()
         return self.problems
 
 
@@ -420,11 +427,11 @@ class State(Lua):
                     held[who]["rep"] = {**(kept or {}), **{f: r for f, (r, _) in c["rep"].items()}}
                     owed.append((len(chunks) - 1, len(lines) - 1, who, None, dict(c["rep"])))
         # the reader, at each line written: the set and the reactions the game gave then
-        texts = ["\n".join(lines) for lines in chunks]
+        decoded = [self.read("\n".join(lines)) for lines in chunks]
         for ci, li, who, done, rep in owed:
-            upto = texts[:ci] + ["\n".join(chunks[ci][:li + 1])]
+            upto = decoded[:ci] + [decoded[ci][:li + 1]]
             completed, reactions = set(), {}
-            for r in compendium.records(upto):
+            for r in chain.from_iterable(upto):
                 if r["kind"] == "session":
                     active = r["character"]
                 elif active == who and r["kind"] == "done":
@@ -441,26 +448,12 @@ class State(Lua):
         return self.problems
 
 
-def fixed():
+def fixed(read):
     """What does not need a schedule."""
     p = []
-    lua = Lua()
+    lua = Lua(read)
     schema = lua.M.Schema
-    if compendium.SCHEMA != 33 or compendium.SCHEMA != schema.version or compendium.SOURCES != plain(schema.SOURCES):
-        p.append("6 the PC reader disagrees with Harvest's journal version or source tags")
-    fields = {kind: list(names.values()) for kind, names in plain(schema.FIELDS).items()}
-    if fields != compendium.FIELDS:
-        p.append(f"6 Model.lua's FIELDS {fields} are not the pack decoder's")
-    before = {int(n): {kind: list(names.values()) for kind, names in plain(kinds).items()}
-              for n, kinds in plain(schema.BEFORE).items()}
-    if before != compendium.BEFORE:
-        p.append(f"6 Model.lua's BEFORE {before} is not the pack decoder's")
-    rows = {kind: list(names.values()) for kind, names in plain(schema.ROWS).items()}
-    if rows != compendium.ROWS:
-        p.append(f"6 Model.lua's ROWS {rows} are not the pack decoder's")
-    flags = set(plain(schema.FLAGS))
-    if flags != compendium.FLAGS:
-        p.append(f"6 Model.lua's FLAGS {sorted(flags)} are not the pack decoder's {sorted(compendium.FLAGS)}")
+    assert schema.version == 33
     # the lists, hand-ins and vignettes read back, rows and their tables too
     for rec in (
         {"kind": "vendor", "npc": 248201, "map": 1413, "x": 516, "y": 300, "hid": 2, "rows": [
@@ -575,7 +568,8 @@ def fixed():
         {"kind": "encounter", "id": 1085, "difficulty": None, "size": None, "won": False, "creatures": []},
         {"kind": "at", "map": 1454, "x": 500, "y": 420, "as": None, "z": 17.1, "ze": 0.01, "area": [1519, 5148],
          "art": 1453, "ms": 123456, "sample": 5, "mounted": True, "eligible": True, "loading": False, "restricted": False,
-         **dict.fromkeys(compendium.VISIBILITY, "1"), "nameplateMaxDistance": "45.000000", "complete": False, "missing": 1,
+         "nameplateShowAll": "1", "nameplateShowEnemies": "1", "nameplateShowFriendlyNpcs": "1",
+         "nameplateShowEnemyMinus": "1", "nameplateShowOffscreen": "1", "nameplateMaxDistance": "45.000000", "complete": False, "missing": 1,
          "rows": [{"life": 2, "npc": 3242, "dead": False, "tap": False, "combat": False, "threat": None,
                    "near": 9, "range": {339: 1, 123: 0}, "mine": False, "speed": 0, "runspeed": 7}]},
         {"kind": "kill", "k": 1, "npc": 3242, "group": 0, "map": 1413, "x": 500.5, "y": 499.25, "late": None, "ms": 987654},
@@ -588,51 +582,51 @@ def fixed():
         if "rows" in rec:
             given["rows"] = [{k: joined(v, "+") for k, v in row.items() if joined(v) is not None} for row in rec["rows"]]
         line = lua.M.Line(lua.lua.table_from({k: v for k, v in given.items() if v is not None}, recursive=True), 7)
-        back = compendium.parse_line(line)
-        back.pop("dt")
-        if back != rec:
+        back = read(lua.header + "\n" + line)[1]
+        if back != dict(rec, dt=7, at=None):
             p.append(f"6 {line!r} reads back {back}, was {rec}")
     # each chunk is read by its header's schema: a unit line of schema 1 held health, of 2 and
     # 3 nothing past its place, and a can line (a kind no longer written) reads as its kind alone
     unit = {"via": "plate", "npc": 3242, "level": 12, "class": "normal", "reaction": 2, "map": 1413, "x": 501, "y": 499}
-    whole = {f: dict(unit, dead=False, attack=True, quests=[]).get(f) for f in compendium.FIELDS["unit"]}
+    whole = {f: dict(unit, dead=False, attack=True, quests=[]).get(f) for f in schema.FIELDS.unit.values()}
     now = lua.M.Line(lua.table(kind="unit", **{k: v for k, v in whole.items() if v not in (None, [])}), 3)
     four = "0 session schema=4 time=100\n3 unit plate 3242 12 normal 2 1413 501 499 0 503 497 12"
     old = "0 session schema=1 time=100\n3 unit plate 3242 12 normal 2 - 1413 501 499\n4 can 1 4 1 1"
     three = "0 session schema=3 time=100\n3 unit plate 3242 12 normal 2 1413 501 499"
     carried = "0 session start=carried time=100\n3 unit plate 3242 12 normal 2 - 1413 501 499"
-    for chunks, want in ((["0 session schema=%d time=100\n" % compendium.SCHEMA + now], whole),
-                         ([four], dict(unit, dead=False, cx=503, cy=497, cd=12)), ([three], unit), ([old], dict(unit, health=None)),
-                         ([carried], dict(unit, health=None))):
-        recs = compendium.records(chunks)
+    for chunk, want in (("0 session schema=%d time=100\n" % schema.version + now, whole),
+                         (four, dict(unit, dead=False, cx=503, cy=497, cd=12)), (three, unit), (old, dict(unit, health=None)),
+                         (carried, dict(unit, health=None))):
+        recs = read(chunk)
         back = {k: v for k, v in recs[1].items() if k not in ("dt", "kind", "at")}
         if back != want or recs[1]["at"] != 103 or recs[2:] not in ([], [{"dt": 4, "kind": "can", "at": 104}]):
-            p.append(f"6 {chunks} read back as {recs}")
+            p.append(f"6 {chunk} read back as {recs}")
     # the header's holidays (schema 18): a table of event ID to icon, "." none on, "-" unknown
     for word, want in (("141:235469,409:0", {141: 235469, 409: 0}), (".", {}), ("-", None)):
-        recs = compendium.records(["0 session schema=18 time=100 events=%s" % word])
+        recs = read("0 session schema=18 time=100 events=%s" % word)
         if recs[0].get("events", "absent") != want:
             p.append(f"6 a header's events={word} read back as {recs[0]}")
     line = lua.M.Line(lua.lua.table_from({"kind": "session", "schema": 18, "events": {141: 235469}}, recursive=True), 0)
-    if compendium.parse_line(line).get("events") != {141: 235469}:
-        p.append(f"6 a header's events written {line!r} read back as {compendium.parse_line(line)}")
+    back = read(line)[0]
+    if back.get("events") != {141: 235469}:
+        p.append(f"6 a header's events written {line!r} read back as {back}")
     # schema 9's loot line had no facing
-    recs = compendium.records(["0 session schema=9 time=100\n3 loot fish o35591 - 0 1454 500 420 0 6291:1 - -"])
+    recs = read("0 session schema=9 time=100\n3 loot fish o35591 - 0 1454 500 420 0 6291:1 - -")
     if recs[1].get("facing", "absent") != "absent" or recs[1]["items"] != {6291: 1}:
         p.append(f"6 schema 9's loot line read back as {recs}")
     # schema 7's at line had no height
-    recs = compendium.records(["0 session schema=7 time=100\n3 at 1454 500 420 -"])
+    recs = read("0 session schema=7 time=100\n3 at 1454 500 420 -")
     if recs[1] != {"dt": 3, "kind": "at", "map": 1454, "x": 500, "y": 420, "as": None, "at": 103}:
         p.append(f"6 schema 7's at line read back as {recs}")
     # schema 27's at and kill lines had no ms
-    recs = compendium.records(["0 session schema=27 time=100\n3 at 1454 500 420 - 17.1 0.01 1519,5148 1453\n4 kill 1 3242 0 1413 500 499 0"])
+    recs = read("0 session schema=27 time=100\n3 at 1454 500 420 - 17.1 0.01 1519,5148 1453\n4 kill 1 3242 0 1413 500 499 0")
     if (recs[1] != {"dt": 3, "kind": "at", "map": 1454, "x": 500, "y": 420, "as": None, "z": 17.1, "ze": 0.01,
                     "area": [1519, 5148], "art": 1453, "at": 103}
             or recs[2] != {"dt": 4, "kind": "kill", "k": 1, "npc": 3242, "group": 0, "map": 1413, "x": 500, "y": 499,
                            "late": False, "at": 104}):
         p.append(f"6 schema 27's at/kill lines read back as {recs[1:]}")
     # schema 6's quest line (the item objectives open) reads as its text
-    recs = compendium.records(["0 session schema=6 time=100 quest=844.2\n3 quest 844.2,845.1"])
+    recs = read("0 session schema=6 time=100 quest=844.2\n3 quest 844.2,845.1")
     if recs[1] != {"dt": 3, "kind": "quest", "open": "844.2,845.1", "at": 103} or recs[0]["quest"] != "844.2":
         p.append(f"6 schema 6's quest line read back as {recs}")
     # a GUID kept past KEEP is a new one: its kill is taken again, the old corpse unknown
@@ -649,30 +643,32 @@ def fixed():
     results = [(r["result"], r.get("was"), r["by"]) for r in lua.out if r["kind"] == "corpse" and r["k"] == 2]
     if results != [("empty", None, "read"), ("lootable", "empty", "open")]:
         p.append(f"2 a corpse called empty and then opened said {results}")
-    p += emptied()
+    p += emptied(read)
     # a session header and a chunk's counts read back
     line = lua.M.Line(lua.table(kind="session", install="00ab", schema=1, build="1.60.1.71139", prof={393: 150, 182: 75}), 0)
-    back = compendium.parse_line(line)
+    back = read(line)[0]
     if (back["install"], back["schema"], back["build"], back["prof"]) != ("00ab", 1, "1.60.1.71139", "182:75,393:150"):
         p.append(f"6 a session header reads back {back}")
+    lua.roundtrip()
     return p + lua.problems
 
 
-def emptied():
+def emptied(read):
     p = []
     a = "Creature-0-1-2-3-9-0000A1"
     # a lootable corpse never opened, then skinned, is counted apart, out of the rates
-    lua = Lua()
+    lua = Lua(read)
     lua.M.Kill(lua.m, a, 0, lua.table(npc=9, group=0))
     lua.M.Verdict(lua.m, a, True, 0)
     lua.M.Window(lua.m, 5, 0, lua.lua.table_from([lua.table(guid=a, src="npc", id=9, window="skin", copper=0, items={})]))
     windows = [r["window"] for r in lua.out if r["kind"] == "loot"]
     if windows != ["skin"]:
         p.append(f"2 a lootable corpse skinned unopened wrote {windows}")
+    lua.roundtrip()
     return p + lua.problems
 
 
-def snapshots():
+def snapshots(read):
     """Drive the real event handlers, journal and subscriber, including a delayed height."""
     p = []
     lua = collector()
@@ -680,7 +676,7 @@ def snapshots():
 
     def step():
         g.STEP()
-        return compendium.parse_line(g.LINES[len(g.LINES)])
+        return read("\n".join(g.LINES.values()))[-1]
 
     empty = step()
     assert empty["complete"] and empty["eligible"] and empty["rows"] == [] and empty["missing"] == 0
@@ -720,7 +716,7 @@ def snapshots():
     assert len(g.LINES) == before
     g.MAP, g.MOUNTED, g.NOW, g.WAIT = 7, False, 14.5, False
     g.FIX(12.34, .051)
-    after = [compendium.parse_line(g.LINES[i]) for i in range(before + 1, len(g.LINES) + 1)]
+    after = read("\n".join(g.LINES.values()))[before:]
     assert [r.get("edge", r["kind"]) for r in after] == ["at", "near", "range", "out", "layer"]
     frozen = after[0]
     assert frozen["complete"] and frozen["mounted"] and frozen["z"] == 12.3 and frozen["ze"] == .05
@@ -765,7 +761,7 @@ def snapshots():
     before = len(g.LINES)
     g.VERTICAL(25.2)
     assert before == len(g.LINES)
-    assert [compendium.parse_line(g.LINES[i])["z"] for i in (before-1,before)] == [9,25.2]
+    assert [r["z"] for r in read("\n".join(g.LINES.values()))[before-2:before]] == [9,25.2]
     g.STEP()
     g.HarvestDB.on = False
     g.Harvest.Switched()
@@ -794,7 +790,7 @@ def snapshots():
     g.FIRE("PARTY_KILL", "Player-1", one.guid)
     g.FIRE("PLAYER_LOGOUT")
     chunks = list(g.HarvestDB.chunks.values())
-    recs = compendium.records(chunks)
+    recs = [r for chunk in chunks for r in read(chunk)]
     services = [r for r in recs if r["kind"] == "interaction"]
     assert [(r["what"],r["id"],r["z"],r["ze"]) for r in services] == [
         ("merchant",3331,6,.01), ("merchant",3331,None,None), ("banker",3331,16.4,.02)]
@@ -817,13 +813,13 @@ def snapshots():
     assert next(r for r in recs if r["kind"] == "kill")["ms"] == 14500
     assert sum(r.get("missing") or 0 for r in samples) == 5
 
-    old = compendium.records(["0 session schema=28 time=100\n3 at 1413 500 510 - - - 17 42 789"])
+    old = read("0 session schema=28 time=100\n3 at 1413 500 510 - - - 17 42 789")
     assert old[1]["ms"] == 789 and "sample" not in old[1] and "rows" not in old[1]
 
     return p
 
 
-def rerun_height():
+def rerun_height(read):
     lua = collector()
     lua.execute("""
         Enum.SuperTrackingMapPinType = {TaxiNode=1}
@@ -904,7 +900,7 @@ def rerun_height():
         assert(not PIN)
     """)
     g = lua.globals()
-    recs = [compendium.parse_line(s) for s in g.LINES.values()]
+    recs = read("\n".join(g.LINES.values()))
     assert [r["kind"] for r in recs[:5]] == ["session", "at", "layer", "at", "layer"]
     assert recs[1]["z"] is None and recs[3]["z"] == 20
     db = plain(g.HarvestDB)
@@ -917,7 +913,7 @@ def rerun_height():
 
 
 
-def evidence():
+def evidence(read):
     lua = collector()
     lua.execute("""
         local H = Harvest
@@ -990,7 +986,7 @@ def evidence():
         FIRE("QUEST_COMPLETE")
         FIRE("QUEST_COMPLETE")
     """)
-    recs = [compendium.parse_line(s) for s in lua.globals().LINES.values()]
+    recs = read("\n".join(lua.globals().LINES.values()))
     assert [r["quest"] for r in recs if r["kind"]=="handin"] == [27]
     assert [r["items"] for r in recs if r["kind"]=="loot" and r["src"]=="npc"] == [{9768:2}]
     assert len([r for r in recs if r["kind"]=="variant" and r["src"]=="npc"]) == 1
@@ -1016,19 +1012,19 @@ def simultaneous_saves():
                 saves.newest("WowCompanion_Link")
 
 
-def main():
+def main(read):
     simultaneous_saves()
-    rerun_height()
-    evidence()
+    rerun_height(read)
+    evidence(read)
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 300
     base = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     failed = 0
-    for line in fixed() + snapshots():
+    for line in fixed(read) + snapshots(read):
         failed += 1
         print("fixed:", line)
     print(f"seeds {base} to {base + runs - 1} (one again: python -I tools/guard.py tools/test_harvest.py 1 <seed>)")
     for seed in range(base, base + runs):
-        problems = World(random.Random(seed)).run() + Pouches().run(random.Random(seed)) + State().run(random.Random(seed))
+        problems = World(read, random.Random(seed)).run() + Pouches(read).run(random.Random(seed)) + State(read).run(random.Random(seed))
         if problems:
             failed += 1
             if failed <= 8:
@@ -1040,4 +1036,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with compendium.offline() as reader:
+        main(reader)

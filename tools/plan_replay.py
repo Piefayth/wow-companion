@@ -174,17 +174,14 @@ function surfaces(f,id,map,service,art,confirmed)
 end
 function reader()
     local f, scope, inside = P.Facts()
-    local kinds={instance=true}
-    for _,k in ipairs(P.KINDS) do kinds[k]=true end
-    local function take(r,t)
+    return f,function(r)
         if r.kind=="session" then
             if r.start=="login" or r.start=="reload" or not scope then scope=r.time end
             inside=r.instance and r.instance~="none"
         elseif r.kind=="instance" then inside=r.type and r.type~="none" end
         if inside then r.map=nil end
-        P.Add(f,r,t,scope,45)
+        P.Add(f,r,r.at,scope,45)
     end
-    return f,function(ch) HarvestChecklist.Records.Reader(ch,kinds)(take) end
 end
 """
 

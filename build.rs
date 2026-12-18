@@ -50,6 +50,13 @@ fn harvest_schema(path: &str) -> mlua::Result<String> {
     for (kind, names) in schema.get::<Fields>("ROWS")? {
         out += &format!("{kind:?} => &{names:?},\n");
     }
-    out.push_str("_ => &[] } }\n");
+    out.push_str("_ => &[] } }\nfn flag(name: &str) -> bool { matches!(name, ");
+    let flags = schema.get::<BTreeMap<String, bool>>("FLAGS")?;
+    out += &flags.keys().map(|k| format!("{k:?}")).collect::<Vec<_>>().join(" | ");
+    out.push_str(") }\nfn source_kind(tag: char) -> Option<&'static str> { match tag {\n");
+    for (tag, kind) in schema.get::<BTreeMap<String, String>>("SOURCES")? {
+        out += &format!("{:?} => Some({kind:?}),\n", tag.parse::<char>().unwrap());
+    }
+    out.push_str("_ => None } }\n");
     Ok(out)
 }

@@ -850,9 +850,22 @@ fn harvest_compare_respawns_and_build_switch() {
     };
     let snapshot = command().args(["harvest", "snapshot"]).output().unwrap();
     assert!(snapshot.status.success(), "{snapshot:?}");
-    let exported: Value = serde_json::from_slice(&snapshot.stdout).unwrap();
+    let exported = serde_json::Deserializer::from_slice(&snapshot.stdout).into_iter::<Value>()
+        .collect::<Result<Vec<_>, _>>().unwrap();
+    assert_eq!(exported.len(), 2);
     assert_eq!(exported[0]["root"], root_digest);
-    assert_eq!(exported[1], json!([chunk1]));
+    assert_eq!(exported[1], json!([1, [
+        {"dt":0,"kind":"session","install":"test","schema":32,"time":1700000000,"character":"fixture","at":1700000000},
+        {"dt":10,"kind":"kill","k":1,"npc":999,"group":0,"map":1411,"x":500,"y":500,"late":false,"ms":0,"at":1700000010},
+        {"dt":70,"kind":"unit","via":"plate","npc":999,"level":10,"class":"normal","reaction":2,"map":1411,
+         "x":540,"y":500,"dead":false,"attack":false,"near":0,"tap":false,"them":0,"sex":0,"pvp":false,
+         "uclass":null,"behind":false,"drunk":0,"ctype":null,"related":null,"quests":[],"combat":false,
+         "target":false,"threat":0,"life":null,"at":1700000070},
+        {"dt":70,"kind":"done","base":true,"add":[4903],"drop":[],"at":1700000070},
+        {"dt":70,"kind":"offer","src":"npc","id":9077,"window":"detail","hid":0,"rows":[{"quest":4941,"state":"offer"}],"at":1700000070},
+        {"dt":70,"kind":"log","rows":[{"quest":4941,"state":"held","objectives":[]}],"at":1700000070},
+        {"dt":71,"kind":"count","at":1700000071}
+    ]]));
     let (mut child, mut call) = start(command());
 
     let quest = call("harvest_query", json!({"action":"quest","query":"Eitrigg's Wisdom"}));

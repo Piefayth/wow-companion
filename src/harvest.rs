@@ -16,7 +16,8 @@ use crate::savedvars::Lua;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap},
-    fs, io,
+    fs,
+    io::{self, BufRead, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -300,6 +301,57 @@ fn archive(dir: &Path) -> io::Result<BTreeMap<usize, PathBuf>> {
     Ok(files)
 }
 
+/// A numbered archive can start with one carried history. Every later chunk
+/// belongs to the same installation and contains exactly one closed session.
+#[derive(Default)]
+struct Prefix {
+    last: Option<usize>,
+    install: Option<String>,
+}
+
+impl Prefix {
+    fn check(&mut self, n: usize, text: &str) -> io::Result<()> {
+        if self.last.map_or(n > 1, |last| last.checked_add(1) != Some(n)) || text.is_empty() {
+            return Err(io::Error::other(format!("invalid journal prefix at chunk {n}")));
+        }
+        self.last = Some(n);
+        if n == 0 {
+            for (i, line) in text.lines().enumerate() {
+                let session = line.split(' ').nth(1) == Some("session");
+                if i > 0 && !session {
+                    continue;
+                }
+                if !session || !line.split(' ').any(|w| w == "start=carried") {
+                    return Err(invalid());
+                }
+                for id in line.split(' ').filter_map(|w| w.strip_prefix("install=")) {
+                    self.identify(id)?;
+                }
+            }
+            return Ok(());
+        }
+        let mut lines = text.split('\n');
+        let head = lines.next().ok_or_else(invalid)?;
+        let field = |prefix: &str| head.split(' ').find_map(|v| v.strip_prefix(prefix));
+        if !head.starts_with("0 session ")
+            || field("time=").and_then(|s| s.parse::<i64>().ok()).is_none()
+            || !matches!(field("schema=").unwrap_or("1").parse::<u32>(), Ok(1..=records::VERSION))
+            || lines.next_back().and_then(|l| l.split(' ').nth(1)) != Some("count")
+            || lines.any(|l| matches!(l.split(' ').nth(1), Some("session" | "count")))
+        {
+            return Err(invalid());
+        }
+        self.identify(field("install=").ok_or_else(invalid)?)
+    }
+
+    fn identify(&mut self, id: &str) -> io::Result<()> {
+        if id.is_empty() || id == "-" || self.install.get_or_insert_with(|| id.to_owned()) != id {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+}
+
 fn read_chunks(text: &str, archive_root: &Path) -> io::Result<Journal> {
     let db = crate::savedvars::global(text, "HarvestDB").ok_or_else(invalid)?;
     if matches!(&db, Lua::Table(t) if t.is_empty()) {
@@ -334,41 +386,14 @@ fn read_chunks(text: &str, archive_root: &Path) -> io::Result<Journal> {
             chunks.insert(n, data);
         }
     }
-    if let Some(text) = chunks.get(&0) {
-        if text.is_empty() {
-            return Err(invalid());
-        }
-        for (i, line) in text.lines().enumerate() {
-            if i == 0 || line.split(' ').nth(1) == Some("session") {
-                if line.split(' ').nth(1) != Some("session")
-                    || !line.split(' ').any(|w| w == "start=carried")
-                    || line
-                        .split(' ')
-                        .filter_map(|s| s.strip_prefix("install="))
-                        .any(|v| v != install)
-                {
-                    return Err(invalid());
-                }
-            }
-        }
-    }
+    let mut prefix = Prefix::default();
+    prefix.identify(install)?;
     let (mut size, mut root) = (0, 1);
     let mut chain = vec![root];
-    for n in 1..=seq {
-        let text = chunks
-            .get(&n)
-            .ok_or_else(|| io::Error::other(format!("missing Harvest chunk {n}")))?;
-        let mut lines = text.split('\n');
-        let head = lines.next().ok_or_else(invalid)?;
-        let field = |prefix: &str| head.split(' ').find_map(|v| v.strip_prefix(prefix));
-        if !head.starts_with("0 session ")
-            || field("install=") != Some(install)
-            || field("time=").and_then(|s| s.parse::<i64>().ok()).is_none()
-            || !matches!(field("schema=").unwrap_or("1").parse::<u32>(), Ok(1..=records::VERSION))
-            || lines.next_back().and_then(|l| l.split(' ').nth(1)) != Some("count")
-            || lines.any(|l| matches!(l.split(' ').nth(1), Some("session" | "count")))
-        {
-            return Err(invalid());
+    for (&n, text) in &chunks {
+        prefix.check(n, text)?;
+        if n == 0 {
+            continue;
         }
         size += text.len();
         root = digest(
@@ -380,7 +405,8 @@ fn read_chunks(text: &str, archive_root: &Path) -> io::Result<Journal> {
             return Err(io::Error::other(format!("Harvest digest mismatch at chunk {n}")));
         }
     }
-    if manifest.get("bytes").and_then(Lua::number) != Some(size as f64)
+    if chain.len() - 1 != seq
+        || manifest.get("bytes").and_then(Lua::number) != Some(size as f64)
         || seq > 0 && manifest.get("root").and_then(Lua::number) != Some(root as f64)
     {
         return Err(invalid());
@@ -417,7 +443,7 @@ impl Journal {
         Ok(())
     }
 
-    fn export(&self, out: impl io::Write) -> io::Result<()> {
+    fn export(&self, mut out: impl Write) -> io::Result<()> {
         let mut hash = Sha256::new();
         for (n, text) in self.chunks.range(1..) {
             hash.update(format!("{n}:{}:", text.len()));
@@ -427,22 +453,47 @@ impl Journal {
             "install": self.install, "generation": self.generation, "seq": self.roots.len() - 1,
             "root": root, "sha256": format!("{:x}", hash.finalize()),
         }));
-        let chunks: Vec<_> = self.chunks.values().collect();
-        serde_json::to_writer(out, &(prefix, chunks))?;
+        serde_json::to_writer(&mut out, &prefix)?;
+        writeln!(out)?;
+        for (&seq, text) in &self.chunks {
+            export_chunk(&mut out, Some(seq), text)?;
+        }
         Ok(())
     }
 }
 
+// JSON Lines keeps the working set bounded by one decoded chunk.
+fn export_chunk(out: &mut impl Write, seq: Option<usize>, text: &str) -> io::Result<()> {
+    let rows = records(&[text]).map(Record::decoded).collect::<io::Result<Vec<_>>>()?;
+    serde_json::to_writer(&mut *out, &(seq, rows))?;
+    writeln!(out)
+}
+
 pub(crate) fn snapshot(args: &[String]) -> io::Result<()> {
+    let mut out = io::BufWriter::new(io::stdout().lock());
+    if args == ["-"] {
+        // Offline input has no manifest. Only numbered chunks form a closed prefix.
+        writeln!(out, "null")?;
+        out.flush()?;
+        let mut prefix = Prefix::default();
+        for line in io::stdin().lock().lines() {
+            let (seq, text): (Option<usize>, String) = serde_json::from_str(&line?)?;
+            if let Some(n) = seq {
+                prefix.check(n, &text)?;
+            }
+            export_chunk(&mut out, seq, &text)?;
+            out.flush()?;
+        }
+        return Ok(());
+    }
     let mut journal = load()?;
     match args {
         [] => (),
         [path] => journal.select(Path::new(path))?,
-        _ => return Err(io::Error::other("expected a chunk directory or the last chunk file")),
+        _ => return Err(io::Error::other("expected a chunk directory, last chunk file or -")),
     }
-    let mut out = io::BufWriter::new(io::stdout().lock());
     journal.export(&mut out)?;
-    io::Write::flush(&mut out)
+    out.flush()
 }
 
 pub(crate) fn item_observations(mut add: impl FnMut(u32, i64, &str, &str)) -> io::Result<usize> {
@@ -483,15 +534,6 @@ pub(crate) fn item_observations(mut add: impl FnMut(u32, i64, &str, &str)) -> io
     Ok(chunks.len())
 }
 
-fn quantities(word: &str, separator: char, pair: char) -> BTreeMap<i64, i64> {
-    word.split(separator)
-        .filter_map(|s| {
-            let (id, amount) = s.split_once(pair)?;
-            Some((id.parse().ok()?, amount.parse().ok()?))
-        })
-        .collect()
-}
-
 pub(crate) fn parse_vendors_and_trainers(chunks: &[&str]) -> HarvestLists {
     let mut lists = HarvestLists::default();
     let mut vendors = HashMap::new();
@@ -504,12 +546,12 @@ pub(crate) fn parse_vendors_and_trainers(chunks: &[&str]) -> HarvestLists {
             continue;
         }
         if rec.kind == "handin" {
-            let items = quantities(rec.get("items"), ',', ':');
+            let items = rec.quantities("items");
             if items.len() == 1 {
                 let (&id, &count) = items.first_key_value().unwrap();
                 lists
                     .handins
-                    .insert(id, (count, quantities(rec.get("currencies"), ',', ':')));
+                    .insert(id, (count, rec.quantities("currencies")));
             }
             continue;
         }
@@ -543,7 +585,7 @@ pub(crate) fn parse_vendors_and_trainers(chunks: &[&str]) -> HarvestLists {
                 if let Some(price) = row.number("price") {
                     by.insert(reaction, price);
                 }
-                let items = quantities(row.get("items"), '+', '*');
+                let items = row.quantities("items");
                 rows.insert(
                     id,
                     VendorOffer {
@@ -553,7 +595,7 @@ pub(crate) fn parse_vendors_and_trainers(chunks: &[&str]) -> HarvestLists {
                         stack: row.number("stack"),
                         stock: row.number("stock"),
                         items,
-                        currencies: quantities(row.get("currencies"), '+', '*'),
+                        currencies: row.quantities("currencies"),
                     },
                 );
             }
@@ -676,8 +718,15 @@ mod tests {
         let mut out = Vec::new();
         journal.export(&mut out)?;
         let hash = Sha256::digest(format!("1:{}:{first}", first.len()));
-        assert_eq!(serde_json::from_slice::<serde_json::Value>(&out)?, json!([
-            {"install":"A","generation":"G","seq":1,"root":one,"sha256":format!("{hash:x}")}, [first]
+        let exported = serde_json::Deserializer::from_slice(&out).into_iter::<serde_json::Value>()
+            .collect::<Result<Vec<_>, _>>()?;
+        assert_eq!(json!(exported), json!([
+            {"install":"A","generation":"G","seq":1,"root":one,"sha256":format!("{hash:x}")},
+            [1, [
+                {"dt":0,"kind":"session","time":10,"install":"A","schema":31,"start":"login","at":10},
+                {"dt":1,"kind":"level","level":41,"at":11},
+                {"dt":2,"kind":"count","at":12}
+            ]]
         ]));
         fs::write(dir.join("1.txt"), second)?;
         assert!(read(&save).is_err());

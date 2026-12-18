@@ -385,21 +385,12 @@ def extract_harvest(chunks, maps):
     scope, reach, rungs_id, rungs = 0, None, 0, {}
     life_guids = {}
     scope_anchors = defaultdict(list)
-    install = None
-    for expected, (seq, text) in enumerate(chunks, 1):
-        if seq != expected:
-            raise ValueError(f"missing journal chunk {expected}")
-        if not install:
-            install = compendium.parse_line(text.partition("\n")[0]).get("install")
-        compendium.closed(text, install, seq)
-        began, schema = None, 1
-        lines = text.splitlines()
-        for line in lines:
-            if not line:
-                continue
-            r = compendium.parse_line(line, schema)
+    for seq, records in chunks:
+        if seq == 0:
+            continue
+        for r in records:
             if r["kind"] == "session":
-                began, schema = r.get("time"), r.get("schema") or 1
+                schema = r.get("schema") or 1
                 if r.get("start") != "chunk" or not scope:
                     scope = seq
                     life_guids = {}
@@ -409,9 +400,7 @@ def extract_harvest(chunks, maps):
                     census.reset()
                 reach = pf.plate_reach(r)
                 continue
-            if began is None:
-                continue
-            at = began + r["dt"]
+            at = r["at"]
             if r.get("ms") is not None:
                 clock.anchor(scope, at, r["ms"])
                 scope_anchors[scope].append(at - r["ms"] / 1000.0)
@@ -838,16 +827,15 @@ def build_cmd(args):
     t0 = time.perf_counter()
     maps = pt.frames(args.data)
     lives, rungs, kills, walk_path, soft_by_life, census, journal = {}, {}, [], {}, {}, None, {}
-    n_chunks = 0
     if args.saved or args.harvest or args.through_chunk:
-        path = args.through_chunk or args.harvest
-        journal, chunks = compendium.journal() if args.saved else compendium.journal(path)
-        if not journal:
-            raise ValueError("a verified Harvest save is required for a local prefix")
-        n_chunks = journal["seq"]
-        if not n_chunks:
-            raise ValueError("empty journal prefix")
-        lives, rungs, kills, walk_path, soft_by_life, census = extract_harvest(enumerate(chunks[-n_chunks:], 1), maps)
+        path = None if args.saved else args.through_chunk or args.harvest
+        with compendium.journal(path) as (journal, chunks):
+            if not journal:
+                raise ValueError("a verified Harvest save is required for a local prefix")
+            n_chunks = journal["seq"]
+            if not n_chunks:
+                raise ValueError("empty journal prefix")
+            lives, rungs, kills, walk_path, soft_by_life, census = extract_harvest(chunks, maps)
         print(f"harvest: {n_chunks} chunks, {len(lives)} lives, {len(kills)} kills, "
               f"{sum(len(v) for v in soft_by_life.values())} soft, journal={journal}", flush=True)
 

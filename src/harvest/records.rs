@@ -1,4 +1,7 @@
-//! Borrow the journal's fields directly from its verified chunks.
+//! Read journal fields in place and materialize typed values only for export.
+use serde_json::{Map, Value};
+use std::{collections::BTreeMap, io};
+
 include!(concat!(env!("OUT_DIR"), "/harvest.rs"));
 
 pub(crate) fn stamp(at: Option<i64>) -> String {
@@ -10,6 +13,7 @@ pub(crate) fn stamp(at: Option<i64>) -> String {
 #[derive(Clone, Copy)]
 pub(crate) struct Record<'a> {
     pub kind: &'a str,
+    dt: Option<i64>,
     pub at: Option<i64>,
     pub who: &'a str,
     pub schema: u32,
@@ -53,12 +57,104 @@ impl<'a> Record<'a> {
     }
     pub fn source(self) -> (&'static str, &'a str) {
         let s = self.get("source");
-        match s.as_bytes().first() {
-            Some(b'n') => ("npc", &s[1..]),
-            Some(b'i') => ("item", &s[1..]),
-            Some(b'o') => ("object", &s[1..]),
-            _ => ("unnamed", "-"),
+        let mut chars = s.chars();
+        match chars.next().and_then(source_kind) {
+            Some(kind) => (kind, chars.as_str()),
+            None => ("unnamed", "-"),
         }
+    }
+
+    fn amounts(self, word: &'a str) -> impl Iterator<Item = Option<(i64, i64)>> {
+        let (sep, pair) = if self.sep == '/' { ('+', '*') } else { (',', ':') };
+        word.split(sep).map(move |entry| {
+            let (id, n) = entry.split_once(pair)?;
+            Some((id.parse().ok()?, n.parse().ok()?))
+        })
+    }
+
+    pub fn quantities(self, name: &str) -> BTreeMap<i64, i64> {
+        self.amounts(self.get(name)).flatten().collect()
+    }
+
+    fn value(self, name: &str, word: &'a str) -> io::Result<Value> {
+        let invalid = || io::Error::other(format!("invalid {name} on {} line {}", self.kind, self.ordinal));
+        // Schema 12 distinguished unknown collections (-) from empty ones (.).
+        let known = word != "-" || self.schema < 12;
+        Ok(match name {
+            "rows" if known => Value::Array(self.rows().map(Self::decoded_fields).collect::<io::Result<_>>()?),
+            "items" | "currencies" | "rewards" | "choices" | "range" | "events" if known => {
+                let mut table = Map::new();
+                if !matches!(word, "-" | ".") {
+                    for pair in self.amounts(word) {
+                        let (id, n) = pair.ok_or_else(invalid)?;
+                        table.insert(id.to_string(), n.into());
+                    }
+                }
+                Value::Object(table)
+            }
+            "add" | "drop" | "objectives" | "creatures" | "area" | "bonus" | "shiftedBonus"
+            | "quests" | "spells" | "hops" => {
+                if word == "-" {
+                    Value::Array(Vec::new())
+                } else {
+                    Value::Array(word.split([',', '+']).map(|s| s.parse::<i64>().map(Value::from))
+                        .collect::<Result<_, _>>().map_err(|_| invalid())?)
+                }
+            }
+            _ if word == "-" => Value::Null,
+            _ if flag(name) => match word {
+                "0" => false.into(),
+                "1" => true.into(),
+                _ => return Err(invalid()),
+            },
+            "result" | "by" | "window" | "via" | "class" | "what" | "as" | "open" | "state"
+            | "error" | "edge" | "guid" | "soft" => word.into(),
+            _ if name.starts_with("nameplate") => word.into(),
+            _ => word.parse::<i64>().map(Value::from)
+                .or_else(|_| word.parse::<f64>().map(Value::from)).unwrap_or_else(|_| word.into()),
+        })
+    }
+
+    fn decoded_fields(self) -> io::Result<Value> {
+        let mut rec = Value::Object(Map::new());
+        for (name, word) in self.pairs() {
+            if name == "source" {
+                let (kind, id) = self.source();
+                (rec["src"], rec["id"]) = if word == "-" {
+                    (Value::Null, Value::Null)
+                } else {
+                    (kind.into(), id.parse::<i64>().map_err(io::Error::other)?.into())
+                };
+            } else {
+                rec[name] = self.value(name, word)?;
+            }
+        }
+        Ok(rec)
+    }
+
+    pub(super) fn decoded(self) -> io::Result<Value> {
+        if !(1..=VERSION).contains(&self.schema) {
+            return Err(io::Error::other(format!("unsupported journal schema {}", self.schema)));
+        }
+        let mut rec = self.decoded_fields()?;
+        if matches!(self.kind, "session" | "count") {
+            for (key, word) in self.header() {
+                if rec.get(key).is_some() {
+                    return Err(io::Error::other(format!("duplicate {} field {key}", self.kind)));
+                }
+                rec[key] = match (key, word) {
+                    ("events", _) if self.kind == "session" => self.value(key, word)?,
+                    (_, "-") => Value::Null,
+                    ("install", _) => word.into(),
+                    _ if key.starts_with("nameplate") => word.into(),
+                    _ => word.parse::<i64>().map(Value::from).unwrap_or_else(|_| word.into()),
+                };
+            }
+        }
+        rec["kind"] = self.kind.into();
+        rec["dt"] = self.dt.ok_or_else(|| io::Error::other("invalid journal time offset"))?.into();
+        rec["at"] = self.at.into();
+        Ok(rec)
     }
     pub fn summary(self) -> String {
         self.pairs()
@@ -83,6 +179,7 @@ pub(crate) fn records<'a>(chunks: &'a [&'a str]) -> impl Iterator<Item = Record<
             let kind = words.next()?;
             let mut r = Record {
                 kind,
+                dt,
                 at: None,
                 who,
                 schema,

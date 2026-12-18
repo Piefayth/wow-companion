@@ -173,19 +173,17 @@ def main():
             lessons[row.spell].add(row.rank)
         witnesses[row.spell].add("Trainer offered")
         trainers[row.spell].add(npc)
-    _, chunks = compendium.journal()
-    for chunk in chunks:
-        for rec in compendium.records([chunk]):
-            if rec["kind"] in ("trainer", "recipes"):
-                for row in rec.get("rows") or ():
-                    if row.get("spell"):
-                        if rec["kind"] == "trainer" and rec.get("npc"):
-                            trainers[int(row["spell"])].add(int(rec["npc"]))
-                        if rec["kind"] == "trainer" and isinstance(row.get("rank"), int):
-                            lessons[int(row["spell"])].add(row["rank"])
-                        witnesses[int(row["spell"])].add("Trainer offered" if rec["kind"] == "trainer" else "Known by a player")
-            elif rec["kind"] == "craft" and rec.get("spell"):
-                witnesses[int(rec["spell"])].add("Cast by a player")
+    for rec in compendium.observations():
+        if rec["kind"] in ("trainer", "recipes"):
+            for row in rec.get("rows") or ():
+                if row.get("spell"):
+                    if rec["kind"] == "trainer" and rec.get("npc"):
+                        trainers[int(row["spell"])].add(int(rec["npc"]))
+                    if rec["kind"] == "trainer" and isinstance(row.get("rank"), int):
+                        lessons[int(row["spell"])].add(row["rank"])
+                    witnesses[int(row["spell"])].add("Trainer offered" if rec["kind"] == "trainer" else "Known by a player")
+        elif rec["kind"] == "craft" and rec.get("spell"):
+            witnesses[int(rec["spell"])].add("Cast by a player")
     # The same spell IDs join trainer lessons, recipes and both directions of an item's page.
     rows.append("CompendiumProfessions.Recipes = {")
     notices = json.loads((Path(HERE)/"data"/"forever_recipe_notices.json").read_text(encoding="utf8"))
