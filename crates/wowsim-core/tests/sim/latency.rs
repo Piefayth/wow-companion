@@ -230,25 +230,28 @@ fn frame_budget_and_restore() {
     assert_eq!(cases["home.search"].ops, [json!({"op":"key","key":"f"})]);
     let mut ids: Vec<_> = cases.keys().collect();
     ids.sort_by_key(|id| blake3::hash(id.as_bytes()).as_bytes().to_owned());
-    // Each worker holds a snapshotted VM and boots an independent VM per input.
     let workers = std::thread::available_parallelism().unwrap().get().min(6);
     let pending = std::sync::Mutex::new(ids.into_iter());
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| {
                 let pack = pack::Pack::load(&root(), &[]).unwrap();
+                // Keep only the traces from fresh boots while the snapshot VM is live.
+                let traces: Vec<_> = std::iter::from_fn(|| pending.lock().unwrap().next())
+                    .map(|id| (id, fresh(&pack, id)))
+                    .collect();
                 prepared(&pack, |s| {
                     boot(s, true);
                     let snap = s.sim.snapshot();
                     let probe = include_str!("clean.lua");
                     let initial = s.lua(probe);
-                    for id in std::iter::from_fn(|| pending.lock().unwrap().next()) {
+                    for (id, expected) in traces {
                         s.sim.exec_named(include_str!("leaks.lua"), "@PlantedLeaks.lua").unwrap();
                         s.sim.restore(&snap);
                         assert_eq!(s.lua(probe), initial, "heap or random stream before {id}");
                         s.sim.restore(&snap);
                         let restored = cases[id].replay(s);
-                        for (phase, (a, b)) in ["cold", "warm"].into_iter().zip(restored.iter().zip(fresh(&pack, id))) {
+                        for (phase, (a, b)) in ["cold", "warm"].into_iter().zip(restored.iter().zip(expected)) {
                             let summary = Summary::new(a);
                             assert_eq!(summary, Summary::new(&b), "{id} {phase}");
                             assert_eq!(summary.physics(), Vec::<String>::new(), "{id} {phase}");
