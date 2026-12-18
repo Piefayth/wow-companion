@@ -1651,10 +1651,16 @@ def run_player_saves_suite(record: bool = False) -> dict[str, Any] | None:
 
             C.journal.before = HarvestDB.seq
             C.journal.liveSeq = HarvestDB.seq
-            C.Read()
+            -- Finish the checkpoint before warming places so the size of the verification
+            -- scan cannot change which answers are pending in the initial snapshot.
+            local reader = C.Read()
             for i = 1, 2000 do
-                TICK(0.05, true)
-                if C.LoadLog.read.ended and S.known() then break end
+                if C.LoadLog.read.ended then
+                    TICK(0.05, true)
+                    if S.known() then break end
+                else
+                    WC.Step(reader, debugprofilestop() + WC.SLICE)
+                end
             end
             assert(C.LoadLog.read.ended and S.known(), "player saves did not settle")
             assert(C.JournalRestored(), "cached WoWSim checkpoint should restore directly")

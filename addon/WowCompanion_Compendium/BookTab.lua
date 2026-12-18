@@ -68,16 +68,16 @@ local function changed(kind, key, e, record, at)
 		local wanted = Fmt.clearAsked("items", key) or (UI.wants and UI.wants.items[key])
 		if wanted or Preview.hasRecordTip(key) then
 			if UI.wants then UI.wants.items[key] = nil end
-			UI.soon()
+			dirty()
 		end
 	elseif kind == "quest" then
 		local wanted = Fmt.clearAsked("quests", key) or not key or (UI.wants and UI.wants.quests[key])
 		if wanted then
 			if UI.wants and key then UI.wants.quests[key] = nil end
-			UI.soon()
+			dirty()
 		end
 	elseif kind == "npc" then
-		if UI.wants and next(UI.wants.npcs) then UI.soon() end
+		if UI.wants and next(UI.wants.npcs) then dirty() end
 	elseif kind == "map" then
 		if place.set == "zone" and place.arg == key then dirty() end
 	elseif kind == "evidence" then
@@ -929,38 +929,27 @@ local function build(p)
 	end
 end
 
--- the game sent a name the page asked for, or the quest log changed: the page again, soon
-do
-	function UI.soon()
-		if not (UI.page and UI.page:IsVisible()) or UI.soonWaiting then return end
-		UI.soonWaiting = true
-		C_Timer.After(0.2, function()
-			UI.soonWaiting = false
-			dirty()
-		end)
+WC.KeptEvents("WowCompanionCompendium/SpellData", "SPELL_DATA_LOAD_RESULT", function(_, _, id, ok)
+	id = R.Arrived("spell", id, ok)
+	if id and UI.page and UI.page:IsVisible()
+		and ((UI.wants and UI.wants.spells[id]) or Preview.wantsSpell(id) or nav:Top().place.key == "spell:" .. id) then
+		if UI.wants then UI.wants.spells[id] = nil end
+		dirty()
 	end
-	WC.KeptEvents("WowCompanionCompendium/SpellData", "SPELL_DATA_LOAD_RESULT", function(_, _, id, ok)
-		id = R.Arrived("spell", id, ok)
-		if id and UI.page and UI.page:IsVisible()
-			and ((UI.wants and UI.wants.spells[id]) or Preview.wantsSpell(id) or nav:Top().place.key == "spell:" .. id) then
-			if UI.wants then UI.wants.spells[id] = nil end
-			UI.soon()
-		end
-	end)
-	WC.KeptEvents("WowCompanionCompendium/QuestLog", {
-		"QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN",
-		"UNIT_QUEST_LOG_CHANGED", "QUEST_LOG_CRITERIA_UPDATE",
-	}, function(_, event, unit)
-		if event == "UNIT_QUEST_LOG_CHANGED" and unit and unit ~= "player" then return end
-		if not (UI.page and UI.page:IsVisible()) then return end
-		local place = nav:Top().place
-		if place.set == "spells" then return end
-		if place.kind == "home" or place.kind == "thing" then return UI.soon() end
-		for _, it in ipairs(Rows.items()) do
-			if (it.e and B.QuestsAt(it.e)) or (it.key and it.key:find("^quest:")) then return UI.soon() end
-		end
-	end)
-end
+end)
+WC.KeptEvents("WowCompanionCompendium/QuestLog", {
+	"QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN",
+	"UNIT_QUEST_LOG_CHANGED", "QUEST_LOG_CRITERIA_UPDATE",
+}, function(_, event, unit)
+	if event == "UNIT_QUEST_LOG_CHANGED" and unit and unit ~= "player" then return end
+	if not (UI.page and UI.page:IsVisible()) then return end
+	local place = nav:Top().place
+	if place.set == "spells" then return end
+	if place.kind == "home" or place.kind == "thing" then return dirty() end
+	for _, it in ipairs(Rows.items()) do
+		if (it.e and B.QuestsAt(it.e)) or (it.key and it.key:find("^quest:")) then return dirty() end
+	end
+end)
 C.SpellRecent.OnDirty(function(id)
 	FX.indexSpell(id)
 	if not (UI.page and UI.page:IsVisible()) then return end
