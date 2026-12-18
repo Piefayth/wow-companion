@@ -51,6 +51,8 @@ C_AuctionHouse.GetBidInfo
 C_AuctionHouse.GetBids
 C_AuctionHouse.GetBrowseResults
 C_AuctionHouse.GetCancelCost
+C_AuctionHouse.GetCommoditySearchResultInfo
+C_AuctionHouse.GetCommoditySearchResultsQuantity
 C_AuctionHouse.GetItemCommodityStatus
 C_AuctionHouse.GetItemKeyFromItem
 C_AuctionHouse.GetItemKeyInfo
@@ -58,6 +60,7 @@ C_AuctionHouse.GetItemSearchResultInfo
 C_AuctionHouse.GetItemSearchResultsQuantity
 C_AuctionHouse.GetNumBids
 C_AuctionHouse.GetNumBrowseResults
+C_AuctionHouse.GetNumCommoditySearchResults
 C_AuctionHouse.GetNumItemSearchResults
 C_AuctionHouse.GetNumOwnedAuctions
 C_AuctionHouse.GetNumReplicateItems
@@ -71,6 +74,7 @@ C_AuctionHouse.GetReplicateItemTimeLeft
 C_AuctionHouse.GetTimeLeftBandInfo
 C_AuctionHouse.HasFullBidResults
 C_AuctionHouse.HasFullBrowseResults
+C_AuctionHouse.HasFullCommoditySearchResults
 C_AuctionHouse.HasFullItemSearchResults
 C_AuctionHouse.HasFullOwnedAuctionResults
 C_AuctionHouse.HasSearchResults
@@ -82,6 +86,7 @@ C_AuctionHouse.PostCommodity
 C_AuctionHouse.PostItem
 C_AuctionHouse.QueryBids
 C_AuctionHouse.QueryOwnedAuctions
+C_AuctionHouse.RefreshCommoditySearchResults
 C_AuctionHouse.RefreshItemSearchResults
 C_AuctionHouse.SendBrowseQuery
 C_AuctionHouse.SendSearchQuery
