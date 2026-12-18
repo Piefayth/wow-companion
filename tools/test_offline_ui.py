@@ -1,11 +1,11 @@
-"""Exercise native widget semantics and the production workbench over stdio."""
+"""Exercise native widget semantics and the production workbench over HTTP."""
 
 from __future__ import annotations
 
 import json
 import os
 import sys
-import threading
+import subprocess
 import traceback
 import urllib.request
 
@@ -16,9 +16,8 @@ if _TOOLS not in sys.path:
     sys.path.insert(0, _TOOLS)
 
 from functools import cache
-from wowsim.native import Session, fixtures, work_inputs
+from wowsim.native import ROOT, Session, executable, fixtures, work_inputs
 from wowsim.pack_assets import AssetStore
-import ui_workbench as wb  # noqa: E402
 
 
 def near(a: float, b: float, eps: float = 0.25, label: str = "") -> None:
@@ -524,12 +523,9 @@ def test_compositor_shadow_bg_layer_vertexcolor_mask_and_lines() -> None:
 
 def test_live_workbench_e2e_journeys() -> None:
     """Run each workbench journey even when another fails."""
-    # Both sessions use this simulator's addon revision. Only the main session reloads Chart.lua.
-    app = wb.WorkbenchApp(compare_worktree=wb.WORKTREE_ROOT, watch=False)
-    srv, port = wb.start_server(app, port=0)
-    th = threading.Thread(target=srv.serve_forever, daemon=True)
-    th.start()
-    base = f"http://127.0.0.1:{port}"
+    server = subprocess.Popen([executable(), "workbench", "--compare", ROOT, "--no-watch", "--port", "0"],
+                              cwd=ROOT, stdout=subprocess.PIPE, text=True)
+    base = server.stdout.readline().strip().rstrip("/")
 
     proof_dir = r"S:\wc-think\offline-ui-goal\proof\interactive"
     os.makedirs(proof_dir, exist_ok=True)
@@ -631,12 +627,7 @@ def test_live_workbench_e2e_journeys() -> None:
             assert state["missing_assets"] == 0
 
     def chat_settings_and_recipe():
-        post("/api/goto", {"screen": "chat"})
-        meters = app.sessions[0].script("""
-            local f = WC.WindowStore.Built()
-            local m = f.usageMeters
-            return {f.modelBadge:IsVisible(), m.context, m.five, m.week}
-        """)
+        meters = post("/api/goto", {"screen": "chat"})["live"]["meters"]
         assert meters == [True, 79, 64, 82], meters
         for screen in ("settings", "compendium:recipe"):
             state = post("/api/goto", {"screen": screen})
@@ -693,7 +684,7 @@ def test_live_workbench_e2e_journeys() -> None:
         st_def = post("/api/display", {"preset": "default"})
         assert st_def["canvas_size"] == [1280, 800] and st_def["hidpi"] is False
 
-        rl = post("/api/reload", {"files": [os.path.join(app.worktree, "addon", "WowCompanion", "Chart.lua")]})
+        rl = post("/api/reload", {"files": [os.path.join(ROOT, "addon", "WowCompanion", "Chart.lua")]})
         assert not rl["errors"], f"hot-reload errors: {rl['errors']}"
         assert rl["reloaded"] == ["addon/WowCompanion/Chart.lua"], f"unexpected reload files: {rl['reloaded']}"
         assert rl["hot_reload_instructions"] > 0, "hot-reload instruction counter did not advance"
@@ -781,9 +772,9 @@ def test_live_workbench_e2e_journeys() -> None:
         with open(report_path, "w", encoding="utf-8") as fh:
             json.dump(report, fh, indent=2)
     finally:
-        app.stop()
-        srv.shutdown()
-        srv.server_close()
+        server.terminate()
+        server.wait()
+        server.stdout.close()
 
 
 def test_font_parity_linebox_baseline_fallback_and_flags() -> None:

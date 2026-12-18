@@ -1,5 +1,7 @@
 //! Trusted local simulator. stdio accepts one JSON command per line. batch reads an array.
 mod archive;
+mod workbench;
+mod installation;
 mod image;
 mod storyboard;
 #[cfg(test)]
@@ -102,9 +104,9 @@ impl Session<'_> {
         }
         Ok(())
     }
-    fn render(&mut self, count: u64, pad: Option<f32>, path: Option<&Path>) -> Result<(V, Option<image::Image>)> {
+    fn crop(&mut self, pad: Option<f32>) -> Result<Option<Rect>> {
         self.sim.tree_mut().solve();
-        let crop_rect = if let Some(p) = pad {
+        Ok(if let Some(p) = pad {
             let id = self.sim.global_node("WowCompanionLog")?;
             let t = self.sim.tree();
             let r = t[id].solved().rect;
@@ -120,7 +122,10 @@ impl Session<'_> {
             Some(rect)
         } else {
             None
-        };
+        })
+    }
+    fn render(&mut self, count: u64, pad: Option<f32>, path: Option<&Path>) -> Result<(V, Option<image::Image>)> {
+        let crop_rect = self.crop(pad)?;
         let t = self.sim.tree();
         if count > 1 {
             self.paint.render(t);
@@ -396,6 +401,9 @@ fn main() -> Result<()> {
             std::process::exit(1);
         }
         return Ok(());
+    }
+    if command == "workbench" {
+        return workbench::run(args);
     }
     if command == "host-apis" {
         return host_apis();
