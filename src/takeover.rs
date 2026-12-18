@@ -59,7 +59,7 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
         let addons = addons.clone();
         thread::Builder::new().name("recovery".into()).spawn(move || {
             for line in recovered {
-                send(&line.msg(false));
+                send(&line.msg());
             }
             crash::after_start(&addons);
         })?;
@@ -115,7 +115,7 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
         let companion = companion.clone();
         thread::Builder::new().name("typed requests".into()).spawn(move || loop {
             if let Err(err) = typed::receive(&root, |id, slot, from, text| {
-                companion.submit(Submission::Claim(id), slot, from, &text).map(|_| ())
+                companion.submit(Submission::Claim(id), slot, from, &text)
             }) {
                 eprintln!("typed request: {err}");
             }

@@ -12,18 +12,6 @@ import item_availability
 import luagame
 
 
-def test_reject_personal_evidence(path):
-    before = path.read_bytes()
-    for key in ("observed:harvest-loot", "observed:ah", "observed:unknown"):
-        try:
-            item_availability.publish({1: {"defined:recipe": "Recipe", key: "Private"}}, "test", path)
-        except ValueError as err:
-            assert key in str(err)
-        else:
-            raise AssertionError(f"published {key}")
-        assert path.read_bytes() == before
-
-
 def main():
     pack = Path(item_availability.PACK)
     lua = luagame.runtime()
@@ -48,7 +36,7 @@ def main():
     proc = subprocess.run([game.companion(), "items", "--", "1000000"], capture_output=True, text=True, encoding="utf-8")
     assert proc.returncode == 0 and "1000000: definition unknown" in proc.stdout, proc.stderr
     assert reader.Availability(1_000_000)[2] == "Unconfirmed"
-    reader.evidence = "\n1000000\tRecorded in play\tobserved:test=New observation\n"
+    reader.evidence = "\n1000000\tRecorded by EG Link players\tobserved:eglink-use=New observation\n"
     assert reader.Availability(1_000_000)[0] == "New observation"
     assert reader.Availability(int(next(iter(rows))))[2] == "Unconfirmed"
     with TemporaryDirectory() as tmp:
@@ -57,7 +45,6 @@ def main():
         for n in ("a", "b"):
             item_availability.publish({1: {"observed:eglink-use": n}}, "test / now", p)
             assert item_availability.availability(1, p)[0] == {"observed:eglink-use": n}
-        test_reject_personal_evidence(p)
         # Rust bake-build rejects mismatched client build vs game export.
         (Path(tmp) / ".build.info").write_text(
             "Active!DEC:1|Product!STRING:0|Version!STRING:0\n0|wowf|1.60.1.71091\n1|wowf|1.60.1.71309\n1|wowt|1.60.1.99999\n"

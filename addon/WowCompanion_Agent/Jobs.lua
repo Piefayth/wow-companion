@@ -13,11 +13,9 @@ local K = WC.Kept("Agent/Jobs")
 local function wallMs() return time() * 1000 end
 local function audit(what, slot, detail) WC.Safely("jobs audit", WC.Link.Audit, what, slot, detail) end
 
-local function command(verb, slot, id)
-	audit("draw", slot, ("%s%s"):format(verb, id and (" %.0f"):format(id) or ""))
-	if not (WowCompanion_Strip and WowCompanion_Strip.Command) then return end
-	WowCompanion_Strip.Command(("%s %s%s"):format(verb, WC.Conversations.Wire(slot),
-		id and (" " .. ("%.0f"):format(id)) or ""))
+local function command(verb, slot, id, done)
+	audit("draw", slot, ("%s %.0f"):format(verb, id))
+	WowCompanion_Strip.Command(("%s %s %.0f"):format(verb, WC.Conversations.Wire(slot), id), done)
 end
 
 local function nowMs() return GetTime() * 1000 end
@@ -128,7 +126,6 @@ function WC.Jobs.Running(slot) return getModel() and model:Running(slot) or fals
 function WC.Jobs.Work(slot) if getModel() then return model:Work(slot) end end
 -- whole seconds since a wall-clock ms stamp (a job's `since`)
 function WC.Jobs.Age(since) return math.max(0, math.floor((wallMs() - (since or wallMs())) / 1000)) end
-function WC.Jobs.Apply(inbox) getModel():Apply(inbox) end
 function WC.Jobs.Mail(jobs) getModel():Mail(jobs) end
 
 -- time passing: the model's retries and settling, in combat too
@@ -202,14 +199,13 @@ end
 local hearXs = {}
 local pairsPool = {}
 
-local function refresh(transcript, view, turn)
+local function refresh(transcript, view)
 	transcript.clock = math.floor(GetTime() * 2)
 	local _, entry = model:Work(view)
 	local live = transcript.live
 	if live and (live.slot ~= view or not entry or live.lead and entry.lead and live.lead ~= entry.lead) then
 		local word = live.slot == view and model:EndOf(live.ids)
-		local final = turn and turn.slot == view and turn.text
-		transcript:EndLive(live, final or WORDS[word], final or not word or word == "answered" or word == "too late")
+		transcript:EndLive(live, WORDS[word], not word or word == "answered" or word == "too late")
 		live = nil
 	end
 	transcript:AppendHistory(view)
@@ -402,8 +398,8 @@ function WC.Jobs.Refresh(turn)
 		t:Hold(true)
 		t:Clear()
 	end
-	if not t.holding then t:Batch(true) end
-	refresh(t, view, turn)
+	if not t.holding then t:Batch(true, turn) end
+	refresh(t, view)
 	if rebuild then t:Hold(false, view) else t:Batch(false) end
 end
 

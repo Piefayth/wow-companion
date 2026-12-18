@@ -2,9 +2,9 @@
 
     python tools/guard.py tools/test_jobs.py [runs] [seed]      (needs `pip install lupa`)
 
-The model runs under Lua 5.1 (LuaJIT, as the game's). A simulated PC plays the
+The model runs under Lua 5.1. A simulated PC plays the
 companion's rules (src/jobs.rs, docs/proposals/ledger.md): a clip let go is a
-job at once, named to the game by `heard`; clips let go within 1.5 s join;
+hearing job at once; clips let go within 500 ms join;
 Whisper takes 0.3-12 s; a clip that held nothing fails its job with an error
 line; one request runs per conversation and queued ones run together; Send now
 interrupts the run (its jobs stay running and join the next run, with the
@@ -39,7 +39,7 @@ RANK = {"hearing": 0, "queued": 1, "running": 2, "answered": 3, "cancelled": 3, 
 
 
 class Sim:
-    def __init__(self, rng):
+    def __init__(self, rng, lua, model):
         self.rng = rng
         self.t = 0.0
         self.events = []
@@ -49,24 +49,23 @@ class Sim:
         self.numbers = {}  # slot -> last line number
         self.applied = {}  # (slot, n) -> times applied
         self.asked = set()  # jobs you cancelled
-        self.problems = []
-        self.lua = luagame.runtime()
-        self.lua.execute("WC = {}")
-        self.model = self.lua.execute(open(MODEL, encoding="utf-8").read())
+        self.shown = {}
+        self.lua, self.model = lua, model
         self.sent = []  # every numbered line, as the mailbox would replay it
         sim = self
 
-        def command(verb, slot, ident):
-            sim.later(sim.rng.uniform(500, 2000), lambda: sim.pc_command(verb, slot, int(ident)), drop=0.25)
+        def command(verb, slot, ident, done=None):
+            sim.later(sim.rng.uniform(500, 2000), lambda: sim.pc_command(verb, slot, int(ident), done), drop=0.25)
 
         self.deps = self.lua.table_from({"now": lambda: sim.t, "wall": lambda: 1.79e12 + sim.t,
                                          "heard": lambda: True, "command": command,
                                          "store": self.lua.table(), "lines": self.lua.table(),
-                                         "changed": lambda turn: None})
+                                         "changed": lambda turn: sim.watch()})
         self.m = self.model.new(self.deps)
 
     def reload(self):
         self.m = self.model.new(self.deps)
+        self.m.Mail(self.m, self.projection())
         for msg in self.sent:
             self.game_receive(msg)
 
@@ -87,24 +86,43 @@ class Sim:
         self.t = until
 
     # PC -> game: delayed, reordered, sometimes repeated, never lost
-    def send(self, msg):
+    def projection(self):
+        entries = []
+        for j in self.jobs.values():
+            if j["state"] == "hearing":
+                continue
+            entry = dict(kind="job", job=j["id"], slot=j["slot"], state=j["state"])
+            if j["state"] == "running":
+                entry.update(lead=j["lead"], attempt=j["run"])
+            entries.append(entry)
+        return self.lua.table_from(entries, recursive=True)
+
+    def send(self, msg=None):
+        snapshot = self.projection()
+
+        def receive():
+            self.m.Mail(self.m, snapshot)
+            if msg:
+                self.game_receive(msg)
+
         for _ in range(2 if self.rng.random() < 0.15 else 1):
-            self.later(self.rng.uniform(300, 4000), lambda msg=msg: self.game_receive(msg))
+            self.later(self.rng.uniform(300, 4000), receive)
 
     def line(self, slot, **fields):
         self.numbers[slot] = self.numbers.get(slot, 0) + 1
-        msg = dict(kind="log", slot=slot, n=self.numbers[slot], **fields)
+        msg = dict(kind="line", slot=slot, n=self.numbers[slot], **fields)
         self.sent.append(msg)
         self.send(msg)
 
     def game_receive(self, msg):
-        t = self.lua.table_from({k: (self.lua.table_from([self.lua.table_from(e) for e in v]) if k == "list" else v)
-                                 for k, v in msg.items()})
-        if not self.m.Apply(self.m, t):
-            return
-        if msg["kind"] == "log":
-            key = (msg["slot"], msg["n"])
-            self.applied[key] = self.applied.get(key, 0) + 1
+        if msg["kind"] == "job":
+            self.m.Mail(self.m, self.lua.table_from([msg], recursive=True))
+        else:
+            commit = self.m.Prepare(self.m, self.lua.table_from(msg))
+            if commit:
+                commit()
+                key = (msg["slot"], msg["n"])
+                self.applied[key] = self.applied.get(key, 0) + 1
 
     def new_id(self):
         # ids are wall-clock ms, as the PC's are: a reload keeps a day of them
@@ -113,14 +131,14 @@ class Sim:
 
     def speak(self, slot):
         join = [j for j in self.jobs.values() if j["slot"] == slot and j["state"] == "hearing"
-                and self.t - j["last"] <= 1500]
+                and self.t - j["last"] <= 500]
         if join:
             job = join[0]
         else:
             jid = self.new_id()
             job = {"id": jid, "slot": slot, "state": "hearing", "clips": 0, "last": self.t}
             self.jobs[jid] = job
-            self.send({"kind": "heard", "job": jid, "slot": slot, "state": "hearing"})
+            self.send({"kind": "job", "job": jid, "slot": slot, "state": "hearing"})
         job["clips"] += 1
         job["last"] = self.t
         self.later(self.rng.uniform(300, 12000), lambda: self.words(job))
@@ -137,11 +155,11 @@ class Sim:
         if self.rng.random() < 0.15:
             # the clip held nothing: its job fails, with why (src/main.rs)
             job["state"] = "failed"
-            self.line(job["slot"], who="error", text="nothing heard", job=job["id"], state="failed")
+            self.line(job["slot"], who="error", text="nothing heard", job=job["id"])
             return
         running = any(j["state"] == "running" and j["slot"] == job["slot"] for j in self.jobs.values())
-        job["state"] = "queued" if running else "running"
-        self.line(job["slot"], who="you", job=job["id"], state=job["state"])
+        job["state"] = "queued"
+        self.line(job["slot"], who="you", job=job["id"])
         if not running:
             self.start([job])
 
@@ -152,8 +170,8 @@ class Sim:
             j["state"] = "running"
             j["run"] = run
             j.pop("interrupted", None)
-            self.send({"kind": "progress", "slot": j["slot"], "job": j["id"], "state": "running",
-                       "started": True, "text": "thinking"})
+            j["lead"] = batch[0]["id"]
+        self.send()
         self.later(self.rng.uniform(2000, 15000), lambda: self.answer(batch[0]["slot"], [j["id"] for j in batch], run))
 
     def answer(self, slot, ids, run):
@@ -162,8 +180,7 @@ class Sim:
         for i in live:
             self.jobs[i]["state"] = "answered"
         if live:
-            self.line(slot, who="claude", job=live[0], state="answered",
-                      list=[{"job": i, "slot": slot, "state": "answered"} for i in live])
+            self.line(slot, who="claude", job=live[0])
         self.next_run(slot)
 
     def next_run(self, slot):
@@ -172,25 +189,22 @@ class Sim:
         if queued and all(j.get("interrupted") for j in held):
             self.start(sorted(held + queued, key=lambda j: j["id"]))
 
-    def pc_command(self, verb, slot, ident):
+    def pc_command(self, verb, slot, ident, done):
         job = self.jobs.get(ident)
         if not job:
             return
         if verb == "now":
-            # src/requests.rs cancel_request: only a queued job's press counts
+            self.later(self.rng.uniform(300, 4000), lambda: done(True))
             if job["state"] == "queued":
                 for j in self.jobs.values():
                     if j["slot"] == slot and j["state"] == "running":
                         j["interrupted"] = True
-                self.send({"kind": "ack", "verb": "now", "slot": slot, "job": ident})
                 self.later(self.rng.uniform(100, 800), lambda: self.next_run(slot))
-            else:
-                self.send({"kind": "stopped", "slot": slot, "list": [{"job": ident, "slot": slot, "state": job["state"]}]})
             return
         if RANK[job["state"]] < 3:
             job["state"] = "cancelled"
             job["cancelled"] = True
-        self.send({"kind": "stopped", "slot": slot, "list": [{"job": ident, "slot": slot, "state": job["state"]}]})
+        self.send()
         self.next_run(slot)
 
     # the player presses X on something the window shows as live
@@ -209,7 +223,7 @@ class Sim:
         if offered:
             self.m.SendNow(self.m, self.rng.choice(offered).id)
 
-    # what the window shows working, sampled while it runs, against the PC
+    # Record each work group when the model publishes a change.
     def watch(self):
         for slot in ("", "l1"):
             _, work = self.m.Work(self.m, slot)
@@ -218,11 +232,11 @@ class Sim:
                 self.shown.setdefault(slot, set()).add(key)
 
     def check(self):
-        p = self.problems
+        p = []
         for jid, job in self.jobs.items():
             g = self.m.Job(self.m, jid)
-            if g is not None and g.state != job["state"]:
-                p.append(f"1 job {jid}: window {g.state}, PC {job['state']}")
+            if g is None or g.state != job["state"]:
+                p.append(f"1 job {jid}: window {g and g.state}, PC {job['state']}")
         for slot in ("", "l1"):
             n = len(list(self.m.Hearing(self.m, slot).values()))
             if n:
@@ -251,9 +265,9 @@ class Sim:
         return p
 
 
-def one(seed):
+def one(seed, lua, model):
     rng = random.Random(seed)
-    s = Sim(rng)
+    s = Sim(rng, lua, model)
     t = 0.0
     for _ in range(rng.randint(2, 7)):
         t += rng.choice([rng.uniform(300, 1400), rng.uniform(1600, 4000), rng.uniform(4000, 20000)])
@@ -263,15 +277,14 @@ def one(seed):
             s.later(t - s.t + rng.uniform(100, 6000), s.press_cancel)
         for _ in range(3):
             s.later(t - s.t + rng.uniform(100, 15000), s.press_now)
-    s.shown = {}
     step = 0.0
     while step < t + 90000:
         step += 200
         s.run(step)
         s.m.Tick(s.m)
-        s.watch()
+    problems = s.check()
     s.reload()
-    return s.check()
+    return problems + s.check()
 
 
 def heartbeat():
@@ -287,8 +300,9 @@ def heartbeat():
     m = model.new(deps)
     p = []
     job = 1_790_000_000_000
-    m.Apply(m, lua.table_from({"kind": "progress", "slot": "", "job": job, "state": "running",
-                               "text": "reading the bags", "since": 30}))
+    m.Mail(m, lua.table_from([dict(kind="job", slot="", job=job, state="running", lead=job, attempt=1)], recursive=True))
+    m.Progress(m, lua.table_from(dict(kind="progress", slot="", job=job, lead=job, attempt=1, round=1,
+                                      revision=1, text="reading the bags")))
     hearing, work = m.Work(m, "")
     if hearing is not None or work is None or not work.away or work.text is not None or work.since is not None:
         p.append("unheard: a running job should read away, with no words or seconds")
@@ -304,7 +318,7 @@ def heartbeat():
     if work is None or work.away or work.text != "reading the bags":
         p.append("heard again: the run's progress should show")
     state["heard"] = False
-    m.Apply(m, lua.table_from({"kind": "log", "slot": "", "job": job, "state": "answered"}))
+    m.Mail(m, lua.table_from([dict(kind="job", slot="", job=job, state="answered")], recursive=True))
     _, work = m.Work(m, "")
     if work is not None or m.EndOf(m, lua.table_from([job])) != "answered":
         p.append("unheard: a job that ended should show its end")
@@ -325,15 +339,17 @@ def previews():
                 kind="activity",caption="editing"})
         end
         local function start(id, attempt)
-            return {kind="progress",started=true,text="thinking",state="running",slot="",lead=10,attempt=attempt,job=id}
+            return {kind="job",state="running",slot="",lead=10,attempt=attempt,job=id}
         end
-        m:Apply({kind="you",job=12,state="queued",slot=""})
+        m:Mail({{kind="job",job=12,state="queued",slot=""}})
         assert(m:StatusOf(m:Job(12))=="queued")
         assert(not view(0,1))
-        m:Apply(start(10,1))
-        m:Apply(start(12,1))
+        m:Mail({start(10,1),start(12,1)})
+        assert(changed==2)
         assert(not m:StatusOf(m:Job(12)) and not m:StatusOf(m:Job(10)))
         local before = changed
+        m:Mail({start(10,1),start(12,1),{kind="job",job=10,state="hearing",slot=""}})
+        assert(changed==before)
         assert(not view(0,1,1,"l2") and not view(0,1,1,"",12))
         assert(view(0,5) and not view(0,4) and not view(0,5) and view(1,1) and not view(0,99))
         local _, work=m:Work("")
@@ -346,14 +362,14 @@ def previews():
         assert(chat(2,"new") and not chat(1,"old") and chat(3,"newer"))
         assert(m:Job(10).reply.text=="newer" and m.views[""].caption=="editing")
         assert(not store.jobs[10].reply and not store.jobs[10].details)
-        assert(changed==before and not next(lines) and store.jobs[10].text=="thinking")
-        assert(not store.jobs[10].preview and not store.jobs[10].revision and m:Job(10).text=="thinking")
+        assert(changed==before and not next(lines) and not store.jobs[10].text)
+        assert(not store.jobs[10].preview and not store.jobs[10].revision and not m:Job(10).text)
         assert(m:Preview(nil) and not m:Preview(nil) and view(1,1) and view(1,2))
         assert(m:Job(10).reply.text=="newer" and not chat(2,"old"))
         local fallback={kind="progress",slot="",job=10,lead=10,attempt=1,round=1,revision=3,text="reading"}
-        m:Apply(fallback)
+        m:Progress(fallback)
         assert(not next(m.views) and view(1,3) and view(1,4))
-        m:Apply(fallback)
+        m:Progress(fallback)
         assert(m.views[""] and store.jobs[10].text=="reading")
         m=WC.JobsModel.new(deps)
         assert(not next(m.views) and view(1,3) and view(1,5))
@@ -362,45 +378,34 @@ def previews():
         assert(chat(6,"") and m:Job(10).reply.text=="")
         assert(chat(7,"one") and view(2,1) and not m:Job(10).reply)
         assert(chat(2,"two",2))
-        m:Apply({kind="progress",slot="",job=10,lead=10,attempt=1,round=3,revision=1,text="next"})
+        m:Progress({kind="progress",slot="",job=10,lead=10,attempt=1,round=3,revision=1,text="next"})
         assert(not m:Job(10).reply and not chat(8,"old"))
         assert(chat(2,"last",3))
         m:Mail({start(10,2),start(12,2)})
         assert(not store.jobs[10].reply and not m:Job(10).reply)
-        m:Apply(start(10,1))
+        m:Mail({start(10,1)})
         assert(not next(m.views) and not view(2,1) and view(0,1,2))
-        local ending={slot="",list={{job=10,state="answered"},{job=12,state="answered"}}}
-        m:Apply(ending)
+        m:Mail({{kind="job",slot="",job=10,state="answered"},{kind="job",slot="",job=12,state="answered"}})
         local _, work=m:Work("")
         assert(not work and not next(m.views))
         assert(not view(0,3,2))
-        m:Apply(start(10,3))
+        m:Mail({start(10,3)})
         assert(not m:Running(""))
     """)
 
 
 def main():
     previews()
-    sim = Sim(random.Random(0))
-    m = sim.m
-    receipt = sim.lua.table_from(dict(kind="read", key="1", job=123, slot="l1"))
-    m.Apply(m, receipt)
-    assert m.Job(m, 123) is None
-    receipt.accepted = True
-    m.Apply(m, receipt)
-    assert m.Job(m, 123).state == "queued" and not m.Running(m, "l1")
-    m.Apply(m, sim.lua.table_from(dict(kind="progress", job=123, slot="l1", state="running")))
-    m.Apply(m, receipt)
-    assert m.Running(m, "l1")
-
     problems = heartbeat()
     for line in problems:
         print("heartbeat:", line)
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 500
     base = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     failed = 0
+    lua = luagame.runtime()
+    model = lua.execute(open(MODEL, encoding="utf-8").read())
     for seed in range(base, base + runs):
-        failures = one(seed)
+        failures = one(seed, lua, model)
         if failures:
             failed += 1
             if failed <= 8:

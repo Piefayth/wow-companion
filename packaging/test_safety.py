@@ -26,7 +26,8 @@ def link():
         end
     """)
     lua.execute((root / "addon/WowCompanion_Link/Conversations.lua").read_text(encoding="utf8"))
-    lua.execute((root / "addon/WowCompanion_Link/Link.lua").read_text(encoding="utf8"))
+    for name in ("Catalog", "Wire", "Link"):
+        lua.execute((root / f"addon/WowCompanion_Link/{name}.lua").read_text(encoding="utf8"))
     lua.execute(harness.POST_LINK_STUBS)
     return lua
 
@@ -42,8 +43,9 @@ def offline():
             WC.Say = function() end
             local delivered, jobs = 0, 0
             WC.Link.Handle("probe", function() delivered = delivered + 1 return "ok" end)
-            WC.Module("Offline"):On("MAILBOX_JOBS", function(_, ...) jobs = jobs + 1 end)
-            WowCompanion_Mail = { owner="Player-A", session=1, bell=0, lines={{kind="probe"}}, jobs={{job=42}} }
+            WC.Module("Offline"):On("JOBS", function(entries) jobs = jobs + #entries end)
+            WowCompanion_Mail = { v=WC.Wire.Version, owner="Player-A", session=1, bell=0,
+                lines={{kind="probe"}}, jobs={{kind="job",job=42,slot="",state="queued"}} }
             entry:GetScript("OnEvent")(entry, "PLAYER_ENTERING_WORLD")
             assert(WowCompanion_Mail == nil)
             local expected = owner == "Player-A" and 1 or 0
@@ -77,21 +79,19 @@ def selection():
         WCTalkKey:Click("LeftButton", true)
         NOW = 2
         WCTalkKey:Click("LeftButton", false)
-        assert(WC.Link.Run({kind="heard", slot="l1", job=10}))
+        assert(WC.Link.Dispatch({kind="job", state="hearing", slot="l1", job=10}, "Mail.write", "job"))
         assert(sent == nil)
     """)
-    # With no Agent, a hold is dictation: it captures the channel on release and binds it on `heard`.
+    # With no Agent, a hold is dictation: it captures the channel on release and binds it to the hearing job.
     talk(False).execute("""
         WowCompanion_Strip = {Command = function(words) sent = words end}
         NOW = 3
         WCTalkKey:Click("LeftButton", true)
         NOW = 4
         WCTalkKey:Click("LeftButton", false)
-        local heard = {kind="heard", slot="say", job=12}
-        assert(WC.Link.Run(heard))
-        WC.Send("JOB_MESSAGE", heard)
+        assert(WC.Link.Dispatch({kind="job", state="hearing", slot="say", job=12}, "Mail.write", "job"))
         channel = "/g"
-        assert(WC.Link.Run({kind="chat", wheel=true, text="hi", job=12}))
+        assert(WC.Link.Dispatch({kind="dictation", text="hi", job=12}, "Mail.write", "dictation"))
         assert(WowCompanionLinkDB.chatWaiting[1] == "/p hi")
         assert(sent == nil)
     """)
@@ -103,10 +103,10 @@ def dictation():
         local function bind(job)
             WC.Send("TALK_RELEASE", 1)
             WC.Send("TALK_ENDED")
-            WC.Send("JOB_MESSAGE", { kind = "heard", slot = "say", job = job })
+            assert(WC.Link.Dispatch({kind="job", state="hearing", slot="say", job=job}, "Mail.write", "job"))
         end
         local function answer(id)
-            local ok, reason = WC.Link.Run({kind="chat", wheel=true, text="hi", job=id})
+            local ok, reason = WC.Link.Dispatch({kind="dictation", text="hi", job=id}, "Mail.write", "dictation")
             assert(ok, reason)
             return reason
         end

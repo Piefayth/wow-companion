@@ -232,6 +232,7 @@ class LinkBridge:
         # FSB2 Stream state
         self.stream_generation: int = 1
         self.wire_version: int | None = None
+        self.jobs: Sequence[Dict[str, Any]] = ()
         self.stream_next_slot: int = 1
         self.stream_next_seq: int = 1
         self.stream_bank: Dict[int, bytes] = {}
@@ -310,7 +311,7 @@ class LinkBridge:
     def _publish(self, mail: Dict[str, Any]) -> None:
         if self.wire_version is None:
             self.wire_version = self.sim.lua.globals().WC.Wire.Version
-        mail.update(v=self.wire_version, owner=self._current_owner(), set=0)
+        mail.update(v=self.wire_version, owner=self._current_owner(), set=0, jobs=self.jobs)
         if "stream" in mail:
             mail["stream"]["v"] = self.wire_version
         self.sim.lua.globals().WowCompanion_Mail = _to_lua(self.sim.lua, mail)
@@ -587,9 +588,9 @@ class LinkBridge:
         """The page of the slot's last streamed revision: pass it to grow that page."""
         return self._panel_pages[slot]
 
-    def ack_strip(self, key: str, pump: bool = True) -> None:
-        """Send a real `kind = "read"` Mail receipt to retire a displayed `WowCompanionStrip` payload."""
-        self.send_mail([{"kind": "read", "key": key}], pump=pump)
+    def receipt(self, key: str, pump: bool = True) -> None:
+        """Retire the displayed strip item through Mail."""
+        self.send_mail([{"kind": "receipt", "key": key}], pump=pump)
 
     def dev_load(
         self,
@@ -599,14 +600,11 @@ class LinkBridge:
         preview: Optional[str] = "sim-edit-1",
         lease: Optional[int] = None,
     ) -> str:
-        """Deliver a real `kind = "dev_load"` message via Mail bells and return the Strip reply."""
+        """Deliver an ask for a live edit via Mail bells and return the Strip reply."""
         self.pop_strips()
         previous = str(self.sim.lua.eval("WC.Link.PreviewOwner()"))
         now = int(self.sim.lua.eval("time()"))
         msg: Dict[str, Any] = {
-            "kind": "dev_load",
-            "key": key,
-            "due": now + 60,
             "build": self.build,
             "previous": previous,
             "preview": preview or f"{previous}-next",
@@ -616,11 +614,11 @@ class LinkBridge:
             msg["holder"] = holder
         if lease is not None:
             msg["lease"] = lease
-        self.send_mail([msg], pump=True)
+        self.send_mail([{"kind": "ask", "key": key, "due": now + 60, "dev_load": msg}], pump=True)
         replies = self.pop_strips()
         reply = replies[-1] if replies else ""
         if reply:
-            self.ack_strip(key, pump=True)
+            self.receipt(key, pump=True)
         return reply
 
     def dev_restore(
@@ -634,9 +632,6 @@ class LinkBridge:
         previous = str(self.sim.lua.eval("WC.Link.PreviewOwner()"))
         now = int(self.sim.lua.eval("time()"))
         msg: Dict[str, Any] = {
-            "kind": "dev_load",
-            "key": key,
-            "due": now + 60,
             "build": self.build,
             "previous": previous,
         }
@@ -646,9 +641,9 @@ class LinkBridge:
         else:
             msg["holder"] = holder
             msg["restore"] = True
-        self.send_mail([msg], pump=True)
+        self.send_mail([{"kind": "ask", "key": key, "due": now + 60, "dev_load": msg}], pump=True)
         replies = self.pop_strips()
         reply = replies[-1] if replies else ""
         if reply:
-            self.ack_strip(key, pump=True)
+            self.receipt(key, pump=True)
         return reply

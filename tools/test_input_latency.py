@@ -218,6 +218,19 @@ def test_fixed_intervals():
     assert not list(il.check_frame_physics("case", "cold", settled))
 
 
+def test_combat_stream():
+    from wowsim.scenarios import scenario_agent_chat_live_panels
+
+    result = scenario_agent_chat_live_panels()
+    assert result["ok"], result
+    details = result["details"]
+    costs = [int(ms * work_budget.INSTR_PER_MS) for ms in details["stream_ms"]]
+    assert 0 < max(costs) <= details["frame_peak"] <= work_budget.FRAME_BUDGET_INSTR, details
+    print(f"Combat FSB2 over {len(costs)} frames at 60 Hz, settled at frame {details['settled']}, "
+          f"stream mean {sum(costs)/len(costs):.1f}, peak {max(costs)}, "
+          f"whole frame peak {details['frame_peak']} instructions", flush=True)
+
+
 def test_input_owns_the_first_update(addon):
     sim = il.Sim(addon, counting=False)
     try:
@@ -533,6 +546,7 @@ if __name__ == "__main__":
         test_setup_only_settles_at_boundaries()
         test_full_bag_sell_and_broad_home_search()
         test_fixed_intervals()
+        test_combat_stream()
         test_saved_problems_are_the_past(addon)
         test_extra_archive_build_check(addon)
         test_phase_clocks_and_random_stream(addon)

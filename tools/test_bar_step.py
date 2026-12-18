@@ -6,7 +6,7 @@ slot's text; a spell's slot gives the form's version), and holds a `bar` step to
 slot holds (`holds`):
   - what the action slots section begins a slot's line with is what the step is compared with: a
     spell by its base spell, a macro by its name;
-  - a step whose holds is right lands, through an answer's batch as the Link runs it;
+  - a step whose holds is right lands through the reply's act handler;
   - the same step after the player moved the button leaves the slot as it is and is refused with
     what it holds, in the steps run the agent reads live and in the player's chat;
   - a form changing the spell a slot shows, or a macro's shown spell, is no move: the step lands;
@@ -72,7 +72,6 @@ WC = {
 	Link = {
 		Handle = function(kind, fn) HANDLERS[kind] = fn end,
 		Current = function() return "" end,
-		Run = function(step) return pcall(HANDLERS[step.kind], step) end,
 	},
 	Module = function() return { On = function(_, ev, fn) HEARS[ev] = fn end } end,
 	Problem = function(text) PROBLEMS[#PROBLEMS + 1] = text end,
@@ -88,7 +87,7 @@ WC = {
 	},
 }
 -- an answer's steps as the Link hands them over
-function ANSWER(steps) HANDLERS.batch({ steps = steps }) end
+function ANSWER(steps) HANDLERS.act({ steps = steps }) end
 """
 
 
@@ -184,9 +183,10 @@ def main():
     want("emptying with the wrong holds", holds(49), "macro Forms")
     answer(lua_step(49, "empty", holds="macro Forms"))
     want("emptying with the right holds", holds(49), "empty")
-    # one step outside an answer's batch is held the same
-    want("a lone step's refusal", lua.eval("HANDLERS.bar(%s)" % lua_step(25, "empty", holds="macro Forms")),
-         "refused: slot 25 holds macro Food, not macro Forms")
+    # The second placement checks what the first actually left in the slot.
+    out = answer(lua_step(25, "macro", "Forms", "macro Food"), lua_step(25, "empty", holds="macro Food"))
+    want("a stale second placement", (holds(25), out[-1]),
+         ("macro Forms", "bar 25: refused: slot 25 holds macro Forms [spell], not macro Food"))
 
     rules = open(os.path.join(ROOT, "agent", "rules.md"), encoding="utf-8").read() + "\n" + \
         open(os.path.join(ROOT, "agent", "gear.md"), encoding="utf-8").read()

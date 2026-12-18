@@ -427,12 +427,12 @@ def run_security_audit(sim: Any) -> Dict[str, Any]:
 _SANDBOX_LUA_ENV = r"""
 WowCompanionAgentDB = {}
 made = {}
-local handlers, bus = {}, {}
+local bus = {}
 WC = { Saved = function() end, Kept = function() return {} end,
 	Send = function(msg, ...) for _, fn in ipairs(bus[msg] or {}) do fn(...) end end,
 	Module = function() return { On = function(_, msg, fn) bus[msg] = bus[msg] or {}; bus[msg][#bus[msg] + 1] = fn end } end,
 	Companion = { modules = function() return {} end, remember = function() end },
-	Link = { Handle = function(kind, fn) handlers[kind] = fn end, Current = function() return "" end,
+	Link = { Question = function(kind, fn) WC.Link[kind] = fn end, Current = function() return "" end,
 		As = function(_, fn, ...) return fn(...) end },
 	AfterCombat = function(fn) fn() end, Held = function() end, StartSecureModules = function() end,
 	Trade = { LiveText = function(id) return "held " .. id end },
@@ -479,9 +479,8 @@ C_Timer = { After = function(_, fn) fn() end }
 C_Map = { GetBestMapForUnit = function() return 1415 end }
 C_AuctionHouse = { PostItem = function() POSTED = true end, GetNumOwnedAuctions = function() return 3 end }
 Enum = { ItemQuality = { Poor = 0, Common = 1 } }
-function dispatch(inbox) return handlers.lua(inbox) end
 function run(code)
-	handlers.lua({ code = code })
+	WC.Sandbox.Lua(code)
 	local runs = WowCompanionAgentDB.runs
 	return runs[#runs].outcome
 end

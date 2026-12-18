@@ -6,7 +6,7 @@ them; never SkillLine's categories, which hold Poisons, riding and racials besid
 line), and every spell of a profession's line (the client's SkillLineAbility, each line taken to its
 top line), its line by ID. A trainer's lesson is a spell, so the profession a trainer teaches is told
 by its lessons' spells for every trainer ever read, by an ID (no language's name of it;
-tools/test_profession_spells.py holds it to the client's Profession table and to other players'
+src/items/profession_spells.rs checks it against the client's Profession table and other players'
 records of what each lesson needs). The taught spell's own line: for a profession's lesson the same
 line as the skill it needs (a rogue's Blind needs Poisons, its spell is Subtlety's; neither is a
 profession, so neither is here). A spell on several profession lines tells no lesson's profession, so

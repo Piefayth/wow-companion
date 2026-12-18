@@ -89,9 +89,6 @@ def bake():
 
 
 def publish(rows, batch, path):
-    public = {"observed:eglink-loot", "observed:eglink-use", "observed:eglink-vendor",
-              "defined:eglink-quest", "defined:recipe"}
-
     def summary(e):
         if any(k.startswith("observed:eglink-") for k in e):
             return "Recorded by EG Link players"
@@ -101,11 +98,9 @@ def publish(rows, batch, path):
 
     lines = []
     for i, e in sorted(rows.items(), key=lambda pair: int(pair[0])):
-        if not e:
-            raise ValueError(f"Missing evidence for item {i}")
         cells = [str(i), summary(e)]
         for k, v in sorted(e.items()):
-            if k not in public or not v or any(c in v for c in ("\n", "\r", "\t", "]==]")):
+            if any(c in v for c in ("\n", "\r", "\t", "]==]")):
                 raise ValueError(f"Invalid evidence field for item {i}: {k}")
             cells.append(k + "=" + v)
         lines.append("\t".join(cells))
@@ -114,7 +109,7 @@ def publish(rows, batch, path):
     part = path.with_suffix(f".{os.getpid()}.tmp")
     try:
         part.write_text(data, encoding="utf8", newline="\n")
-        # Refuse a partial/misframed generation before either consumer can see it (via Rust's decoder).
+        # Rust validates the sources before publication.
         if read_status(part) != ({str(i): v for i, v in rows.items()}, batch):
             raise ValueError("Availability batch failed round trip")
         os.replace(part, path)

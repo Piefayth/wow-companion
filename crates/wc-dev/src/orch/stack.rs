@@ -1,7 +1,7 @@
 //! Persistent orchestration stack supervisor (`wc-dev orch up | down | startup install|remove|status`)
 //! with an automatic 7-day idle Windows notification reminder so Sean never forgets it's auto-starting
 //! once he moves on from the project.
-use crate::orch::state::{Store, kill_pid, now_unix, pid_alive};
+use crate::orch::state::{Store, kill_pid, kill_process_tree, now_unix, pid_alive};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -12,8 +12,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 const TASK_NAME: &str = "WC-Orch";
 const IDLE_NUDGE_DAYS: u64 = 7;
+/// Children restarted onto a rebuilt wc-dev. `loop` spawns each slot and merge-queue as an
+/// independent child process, so restarting `loop` onto a new binary never kills in-flight work.
+const RELOAD_ON_REBUILD: [&str; 3] = ["serve", "panel-watch", "loop"];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StackState {
@@ -52,7 +56,8 @@ fn find_cloudflared() -> Option<PathBuf> {
     which::which("cloudflared").ok()
 }
 
-/// Supervise `serve`, `panel-watch`, `cloudflared` (if configured), and optional `run --loop`.
+/// Supervise `serve`, `panel-watch`, `cloudflared` (if configured), and optional `run --loop`,
+/// restarting any that exit and moving `RELOAD_ON_REBUILD` onto each newly installed wc-dev.
 pub fn up(
     store: &Store,
     wc_dev_exe: &Path,
@@ -142,8 +147,25 @@ pub fn up(
         std::process::id()
     );
 
+    let built = |exe: &Path| fs::metadata(exe).and_then(|m| m.modified()).ok();
+    let mut running_build = built(wc_dev_exe);
     let mut last_idle_check = Instant::now() - Duration::from_secs(86_400);
     loop {
+        // bootstrap.rs installs by renames, so the path names the new binary as soon as it exists.
+        if let Some(now) = built(wc_dev_exe)
+            && Some(now) != running_build
+        {
+            running_build = Some(now);
+            for (name, _, _, child_opt) in &mut running {
+                if RELOAD_ON_REBUILD.contains(name)
+                    && let Some(ch) = child_opt
+                {
+                    eprintln!("[orch up] wc-dev rebuilt; restarting `{name}`...");
+                    let _ = ch.kill();
+                    let _ = ch.wait();
+                }
+            }
+        }
         if last_idle_check.elapsed() >= Duration::from_secs(3600 * 6) {
             let _ = maybe_idle_nudge(store);
             last_idle_check = Instant::now();
@@ -228,11 +250,28 @@ pub fn down(store: &Store) -> Result<bool> {
             let _ = kill_pid(ch.pid);
         }
     }
+    // Tear down any independent per-slot runner processes & their child trees cleanly on explicit `orch down`.
+    if let Ok(rt) = store.load_runtime() {
+        for slot in rt.slots.values() {
+            if let Some(pid) = slot.pid
+                && pid_alive(pid)
+            {
+                let _ = kill_process_tree(pid);
+            }
+            if let Some(owner) = slot.owner_pid
+                && owner != std::process::id()
+                && pid_alive(owner)
+            {
+                let _ = kill_process_tree(owner);
+            }
+        }
+    }
     let _ = fs::remove_file(&path);
+    let _ = store.reap_dead_slots();
     Ok(true)
 }
 
-/// Register a user-level Windows logon Scheduled Task (`WC-Orch`) to launch `wc-dev orch up`
+/// Register a user-level Windows logon entry (`HKCU\...\Run\WC-Orch`) to launch `wc-dev orch up`
 /// silently at sign-in (no admin elevation required).
 pub fn startup_install(
     wc_dev_exe: &Path,
@@ -241,63 +280,54 @@ pub fn startup_install(
     with_loop: bool,
 ) -> Result<()> {
     let loop_flag = if with_loop { " --with-loop" } else { "" };
-    let tr = format!(
+    let val = format!(
         "\"{}\" orch up --port {port} --slot {slot}{loop_flag}",
         wc_dev_exe.display()
     );
-    let out = Command::new("schtasks")
-        .args([
-            "/Create",
-            "/F",
-            "/SC",
-            "ONLOGON",
-            "/TN",
-            TASK_NAME,
-            "/TR",
-            &tr,
-        ])
+    let out = Command::new("reg")
+        .args(["add", RUN_KEY, "/v", TASK_NAME, "/t", "REG_SZ", "/d", &val, "/f"])
         .output()
-        .context("running schtasks /Create")?;
+        .context("running reg add")?;
     if !out.status.success() {
         bail!(
-            "schtasks /Create failed:\n{}{}",
+            "reg add failed:\n{}{}",
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
     }
     println!(
-        "Installed startup task `{TASK_NAME}` (runs at logon; idle >= {IDLE_NUDGE_DAYS}d triggers a reminder notification)."
+        "Installed logon auto-start `{TASK_NAME}` in HKCU\\...\\Run (idle >= {IDLE_NUDGE_DAYS}d triggers a reminder notification)."
     );
     Ok(())
 }
 
 pub fn startup_remove(store: &Store) -> Result<()> {
     let _ = down(store);
-    let out = Command::new("schtasks")
-        .args(["/Delete", "/F", "/TN", TASK_NAME])
+    let out = Command::new("reg")
+        .args(["delete", RUN_KEY, "/v", TASK_NAME, "/f"])
         .output()
-        .context("running schtasks /Delete")?;
+        .context("running reg delete")?;
     if out.status.success() {
-        println!("Removed startup task `{TASK_NAME}` and stopped WC-Orch stack.");
+        println!("Removed logon auto-start `{TASK_NAME}` and stopped WC-Orch stack.");
     } else {
-        println!("Startup task `{TASK_NAME}` was not registered (stopped any running stack).");
+        println!("Logon auto-start `{TASK_NAME}` was not registered (stopped any running stack).");
     }
     Ok(())
 }
 
 pub fn startup_status(store: &Store) -> Result<()> {
-    let sch = Command::new("schtasks")
-        .args(["/Query", "/TN", TASK_NAME, "/FO", "LIST"])
+    let reg = Command::new("reg")
+        .args(["query", RUN_KEY, "/v", TASK_NAME])
         .output();
-    let registered = sch.as_ref().is_ok_and(|o| o.status.success());
+    let registered = reg.as_ref().is_ok_and(|o| o.status.success());
     let stack = fs::read_to_string(stack_path(&store.root))
         .ok()
         .and_then(|t| serde_json::from_str::<StackState>(&t).ok());
     let running = stack.as_ref().is_some_and(|s| pid_alive(s.supervisor_pid));
     let idle_days = idle_days_since_activity(store);
     println!(
-        "Startup task `{TASK_NAME}`: {} | Stack running: {} | Idle: {}d",
-        if registered { "installed (ONLOGON)" } else { "not installed" },
+        "Startup `{TASK_NAME}`: {} | Stack running: {} | Idle: {}d",
+        if registered { "installed (HKCU Run)" } else { "not installed" },
         running,
         idle_days
     );

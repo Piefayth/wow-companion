@@ -84,12 +84,53 @@ pub fn prepare_slot(
     let branch_exists = git_ok(repo_root, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{branch}")]);
     if branch_exists && !reset_to_base {
         git(&dir, &["checkout", branch])?;
+        let _ = sync_with_base(&dir, base_branch);
     } else if branch_exists {
         git(&dir, &["checkout", "-B", branch, base_branch])?;
     } else {
         git(&dir, &["checkout", "-b", branch, base_branch])?;
     }
+    ensure_lf_checkout(&dir);
     Ok(dir)
+}
+
+/// If a reused pool worktree still has CRLF bytes from an older checkout (e.g. before
+/// `core.autocrlf = false`), normalize the clean worktree to LF so `coverage.rs` raw-file hashes
+/// match the main checkout's base recordings.
+fn ensure_lf_checkout(dir: &Path) {
+    let probe = dir.join("crates/wc-dev/examples/line_hook.rs");
+    let Ok(bytes) = fs::read(&probe) else {
+        return;
+    };
+    if !bytes.windows(2).any(|w| w == b"\r\n") {
+        return;
+    }
+    if git(dir, &["status", "--porcelain"]).is_ok_and(|s| s.is_empty()) {
+        let _ = git_ok(dir, &["rm", "--cached", "-r", "-q", "."]);
+        let _ = git_ok(dir, &["reset", "--hard", "-q"]);
+    }
+}
+
+/// Fast-forward or cleanly merge `base_branch` into a clean task worktree when it is behind base.
+/// Keeps `behind == 0` so `verify --changed` matches base coverage recordings and `merge-queue`
+/// can skip duplicate verification. Aborts harmlessly on conflict so the worker resolves it.
+pub fn sync_with_base(dir: &Path, base_branch: &str) -> Result<bool> {
+    if !git(dir, &["status", "--porcelain"])?.is_empty() {
+        return Ok(false);
+    }
+    let behind: u32 = git(dir, &["rev-list", "--count", &format!("HEAD..{base_branch}")])
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    if behind == 0 {
+        return Ok(false);
+    }
+    if git_ok(dir, &["merge", "--no-edit", base_branch]) {
+        Ok(true)
+    } else {
+        let _ = git_ok(dir, &["merge", "--abort"]);
+        Ok(false)
+    }
 }
 
 /// Detach the slot back to `base_branch` so the task branch can be merged or deleted freely

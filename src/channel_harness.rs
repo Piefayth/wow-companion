@@ -5,7 +5,9 @@ use super::{deliver_batch, Delivery, Pending};
 use crate::session::Fact;
 use crate::bells::{SETS, SLOTS};
 use crate::inbox::{self, Io as InboxIo, Writes};
-use crate::message::{Line, Msg};
+use crate::ledger::{Book, Held};
+use crate::message::{Line, Msg, State};
+use crate::wire::{Response, Setting};
 use crate::session::{Key, Mailbox, Session};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -35,6 +37,9 @@ enum Ev {
     Now(u32),
     /// A conversation line, with an action or not.
     Line(u32, bool),
+    Request(u32),
+    Launch,
+    Finish(u32, State),
     /// The session watcher settles the session the save now shows.
     Settle,
     /// `/reload`: the save written (the load count up; the first one also
@@ -55,11 +60,10 @@ enum Ev {
     /// A new status held (`channel::hold`).
     Status(u32),
     /// A status made now (its revision taken) but delivered only after the next
-    /// event: the heartbeat's snapshot racing an answer's.
+    /// event: the heartbeat's snapshot racing a receipt's.
     StatusLate(u32),
-    /// A settings answer: the status it depends on held, then the answer
-    /// (`channel::answer`).
-    Answer(u32),
+    /// Hold status before a settings receipt in the same batch.
+    Receipt(u32),
     Seen,
     SeenStale,
     Complete,
@@ -113,8 +117,7 @@ struct World {
     faults: BTreeSet<Fault>,
     reloads_during_mail: u64,
     clock: u64,
-    /// The ledger's unsaved lines.
-    lines: Vec<Line>,
+    book: Book,
     /// Alerts, by the UI session they fell in.
     alerts: BTreeMap<(u64, Option<u64>), u32>,
     violations: Vec<String>,
@@ -141,7 +144,6 @@ struct World {
     revision: u64,
     retry: Vec<Pending>,
     outstanding: Vec<u32>,
-    next_line: u64,
     mail_value: Option<u32>,
     /// The mail's held panel: its revision, and its page's id (none: closed).
     mail_panel: Option<(u64, Option<u32>)>,
@@ -162,7 +164,7 @@ struct World {
 
 #[derive(Clone, Debug)]
 enum Step {
-    Mail(Vec<u8>),
+    Mail(Vec<u8>, Vec<(u64, u8)>),
     Ring(u64, u32),
     Clear(u64, u32),
     Checkpoint(&'static str),
@@ -181,7 +183,11 @@ enum Step {
 /// every ring, every UI load, in order.
 fn trace_json(trace: &[Step]) -> serde_json::Value {
     serde_json::Value::Array(trace.iter().map(|step| match step {
-        Step::Mail(bytes) => serde_json::json!({ "mail": String::from_utf8_lossy(bytes) }),
+        Step::Mail(bytes, jobs) => {
+            let mut record = serde_json::json!({ "mail": String::from_utf8_lossy(bytes) });
+            if !jobs.is_empty() { record["ranks"] = serde_json::json!(jobs); }
+            record
+        }
         Step::Clear(set, count) => serde_json::json!({ "clear": set, "after": count }),
         Step::Checkpoint(end) => serde_json::json!({ "end": end }),
         Step::Quiet => serde_json::json!({ "quiet": true }),
@@ -266,6 +272,14 @@ impl World {
         let mut writer = std::mem::take(&mut self.writer);
         self.retry = deliver_batch(&mut writer, self, batch, |_| true).0;
         self.writer = writer;
+    }
+
+    fn line(&mut self, id: u32, line: Line, action: bool) {
+        let mut steps = crate::wire::Steps::default();
+        if action { steps.push(&serde_json::json!({"kind":"chat","text":format!("a{id}")})).unwrap(); }
+        let reply = self.book.reply(line, steps).unwrap();
+        self.admit(id, if action { "action" } else { "line" });
+        self.send(vec![Pending::reply(Some(self.session_now().key()), reply)]);
     }
 
     fn admit(&mut self, id: u32, kind: &'static str) {
@@ -358,13 +372,22 @@ impl World {
                 self.send(vec![Pending::Event(Some(self.session_now().key()), Msg::new("notice").text("text", &format!("m{id}")))]);
             }
             Ev::Line(id, action) => {
-                self.admit(*id, if *action { "action" } else { "line" });
-                self.next_line += 1;
-                let n = self.next_line;
-                let mut line = Line::new("", "claude", &format!("m{id}")).steps(action.then(|| Msg::new("macro").text("text", &format!("a{id}"))));
-                line.n = n;
-                self.lines.push(line.clone());
-                self.send(vec![Pending::Event(Some(self.session_now().key()), line.msg(true))]);
+                let line = self.book.number(Line::new("", "claude", &format!("m{id}")));
+                self.line(*id, line, *action);
+            }
+            Ev::Request(id) => {
+                let line = self.book.queue(u64::from(*id), "", crate::jobs::Sender::Player, &format!("m{id}"), Some(&id.to_string()));
+                self.line(*id, line, false);
+            }
+            Ev::Launch => {
+                self.book.begin("").unwrap();
+                self.send(vec![Pending::Refresh]);
+            }
+            Ev::Finish(id, state) => {
+                if let Some((lead, _)) = self.book.leader("") {
+                    let line = self.book.finish(Line::new("", "claude", &format!("m{id}")), lead, *state).unwrap();
+                    self.line(*id, line, false);
+                }
             }
             Ev::Settle => self.send(vec![Pending::Refresh]),
             Ev::Status(id) => {
@@ -375,12 +398,12 @@ impl World {
                 let rev = self.next_revision();
                 self.late = Some((*id, rev));
             }
-            Ev::Answer(id) => {
-                self.admit(*id, "answer");
+            Ev::Receipt(id) => {
+                self.admit(*id, "receipt");
                 let rev = self.next_revision();
                 self.send(vec![
                     Pending::Hold("status".into(), Some(Msg::new("status").text("text", &format!("s{id}"))), rev, Delivery::Wake, None),
-                    Pending::Event(Some(self.session_now().key()), Msg::new("answer").text("text", &format!("n{id}")).text("after", &format!("s{id}"))),
+                    Pending::Event(Some(self.session_now().key()), Response::Changed(Setting::Binding(format!("s{id}"))).receipt(&format!("n{id}"))),
                 ]);
             }
             Ev::ReloadDuringMail(n) => self.reloads_during_mail = *n,
@@ -525,7 +548,7 @@ impl World {
         self.owner.get_or_insert_with(|| OWNER.into());
         self.saved_lines = self.received_lines;
         self.panel_saved = self.panel_applied;
-        self.lines.retain(|line| line.n > self.saved_lines);
+        self.book.confirm(&Held { lines: Some([(String::new(), self.saved_lines)].into()), ended: Vec::new() });
     }
 }
 
@@ -553,7 +576,7 @@ impl InboxIo for World {
         self.fail(Fault::WriteMail)?;
         self.mail = bytes.to_vec();
         if self.owner.is_some() {
-            self.published_lines = self.lines.iter().map(|l| (l.n, l.text.clone())).collect();
+            self.published_lines = self.book.lines().iter().map(|l| (l.n, l.text.clone())).collect();
         }
         // For every held key, at every write, across a retirement and a
         // companion's restart (the open game applies only a number past the
@@ -576,7 +599,9 @@ impl InboxIo for World {
             let newest = self.mail_held.get(&key).is_none_or(|(was, _)| v >= *was);
             if newest { self.mail_held.insert(key, (v, msg)); }
         }
-        self.trace.push(Step::Mail(self.mail.clone()));
+        // The replay oracle uses the Book directly, independently of the wire builder.
+        let ranks = self.book.jobs().iter().filter(|_| self.owner.is_some()).map(|(id, _, state)| (*id, state.rank())).collect();
+        self.trace.push(Step::Mail(self.mail.clone(), ranks));
         Ok(())
     }
     fn stream(&mut self, _: &Key) -> Option<String> { None }
@@ -584,7 +609,11 @@ impl InboxIo for World {
     fn rung(&self, set: u64, n: u32) -> io::Result<bool> { Ok(self.rung.contains(&(set, n))) }
     fn outcome(&mut self, msg: &Msg, result: Result<u32, &str>) {
         if result.is_err() && let Some((_, n)) = msg.action_receipt() { self.withheld.push(n); }
-        self.trace.push(Step::Outcome(self.outstanding.remove(0), result.ok()));
+        let id = self.outstanding.remove(0);
+        if msg.kind() == Some("receipt") && msg.receipt_key() != Some(&format!("n{id}")) {
+            self.violations.push(format!("P5 expected key n{id}, got {:?}", msg.receipt_key()));
+        }
+        self.trace.push(Step::Outcome(id, result.ok()));
     }
     fn ring(&mut self, set: u64, n: u32) -> io::Result<()> {
         self.fail(Fault::Ring)?;
@@ -620,7 +649,7 @@ impl InboxIo for World {
     }
     fn bind(&mut self, _: &Session) -> io::Result<()> { Ok(()) }
     fn settle_ledger(&mut self, _: &Session, _: Vec<(&(String, u64), Option<&'static str>)>) -> io::Result<()> { Ok(()) }
-    fn mail(&mut self) -> (Vec<Msg>, Vec<Msg>) { (self.lines.iter().map(|l| l.msg(false)).collect(), Vec::new()) }
+    fn mail(&mut self) -> (Vec<Msg>, Vec<Msg>) { self.book.mail() }
     fn cursor_problem(&mut self, error: Option<String>) { self.cursor_problem = error; }
     fn note(&mut self, _: &str, _: &str) {}
     fn now(&self) -> (u64, u128) { (self.clock, self.clock as u128 * 1000) }
@@ -639,10 +668,15 @@ fn history(seed: u64, len: usize, bursts: bool) -> Vec<Ev> {
     for _ in 0..len {
         id += 1;
         out.push(match r.below(if bursts { 100 } else { 97 }) {
-            0..=29 => Ev::Now(id),
+            0..=19 => Ev::Now(id),
+            20..=23 => Ev::Request(id),
+            24..=26 => Ev::Launch,
+            27 => Ev::Finish(id, State::Answered),
+            28 => Ev::Finish(id, State::Cancelled),
+            29 => Ev::Finish(id, State::Failed),
             30..=32 => Ev::Status(id),
             33..=34 => Ev::StatusLate(id),
-            35..=39 => Ev::Answer(id),
+            35..=39 => Ev::Receipt(id),
             40..=59 => Ev::Line(id, r.below(2) == 0),
             60..=62 => Ev::Settle,
             63 => Ev::Retire,
@@ -735,10 +769,8 @@ fn shrink(mut events: Vec<Ev>, prop: &str) -> Vec<Ev> {
     }
 }
 
-/// The seeds whose traces the gate replays through the real Link.lua
-/// (tools/channel_traces/, tools/test_channel_replay.py): a crash with an
-/// answer in flight, a crash with lines, a burst past the bells. Derived from
-/// the harness and checked current here, never edited by hand.
+/// Replay these histories and the regressions through Link.lua. The harness
+/// generates the traces in tools/channel_traces and checks they stay current.
 const REPLAYED: &[u64] = &[6, 9, 100];
 
 #[test]
@@ -762,16 +794,16 @@ fn the_replayed_traces_are_the_harness_s_own() {
 
 #[test]
 fn a_status_made_earlier_never_replaces_one_made_later() {
-    // the heartbeat's snapshot (made first, delivered last) racing an answer's
-    let history = [Ev::Open, Ev::Reload, Ev::Seen, Ev::StatusLate(1), Ev::Answer(2), Ev::Now(3), Ev::Now(4)];
+    // the heartbeat's snapshot (made first, delivered last) racing a receipt's
+    let history = [Ev::Open, Ev::Reload, Ev::Seen, Ev::StatusLate(1), Ev::Receipt(2), Ev::Now(3), Ev::Now(4)];
     let (violations, trace) = run(&history);
-    let last_mail = trace.iter().rev().find_map(|s| match s { Step::Mail(m) => Some(String::from_utf8_lossy(m).into_owned()), _ => None }).unwrap_or_default();
+    let last_mail = trace.iter().rev().find_map(|s| match s { Step::Mail(m, _) => Some(String::from_utf8_lossy(m).into_owned()), _ => None }).unwrap_or_default();
     assert!(violations.is_empty(), "{violations:?}");
     assert!(last_mail.contains("text = \"s2\""), "the newer status is what the game reads: {last_mail}");
 }
 
 fn last_mail(trace: &[Step]) -> String {
-    trace.iter().rev().find_map(|s| match s { Step::Mail(m) => Some(String::from_utf8_lossy(m).into_owned()), _ => None }).unwrap_or_default()
+    trace.iter().rev().find_map(|s| match s { Step::Mail(m, _) => Some(String::from_utf8_lossy(m).into_owned()), _ => None }).unwrap_or_default()
 }
 
 #[test]
@@ -790,7 +822,7 @@ fn a_restarted_companion_numbers_past_a_retired_key() {
     let history = [Ev::Open, Ev::Reload, Ev::Seen, Ev::Status(1), Ev::Status(2), Ev::Retire, Ev::Restart, Ev::Status(3)];
     let (violations, trace) = run(&history);
     assert!(violations.is_empty(), "{violations:?}");
-    assert!(last_mail(&trace).contains("v = 4,"), "{}", last_mail(&trace));
+    assert!(last_mail(&trace).contains("key = \"status\", v = 4,"), "{}", last_mail(&trace));
 }
 
 #[test]
@@ -871,7 +903,7 @@ fn a_foreign_or_late_read_cannot_replace_a_future_loads_fact() {
     assert_eq!(w.published(), Some(1));
 }
 
-fn regressions() -> [(u64, Vec<Ev>); 19] {
+fn regressions() -> [(u64, Vec<Ev>); 21] {
     use Ev::*;
     [
         (201, vec![Open, Reload, Crash, Settle, Crash, Settle, SeenStale, Now(42), Seen]),
@@ -895,7 +927,29 @@ fn regressions() -> [(u64, Vec<Ev>); 19] {
         // a conversation's panel through reloads, a crash, a close, a lost file and a restart
         (221, vec![Open, Reload, Seen, Panel(1, Write::Page), Panel(2, Write::Grow), Reload, Panel(3, Write::Closed), Crash, Seen, Seen,
             Panel(4, Write::Grow), Fail(Fault::WriteMail), Panel(5, Write::Grow), PanelLost, Restart, Panel(6, Write::Page), Reload, Now(7)]),
+        (222, vec![Open, Reload, Request(1), Request(2), Launch, Launch, Request(3), Fail(Fault::WriteMail),
+            Finish(4, State::Answered), Complete, Crash, Launch, Seen, Finish(5, State::Failed), Reload,
+            Request(6), Launch, Finish(7, State::Cancelled)]),
+        // P2 and P3. Lose one bell, deliver the next reply live, then lose the game's save.
+        (223, vec![Open, Reload, Seen, Fail(Fault::Ring), Line(1, true), Reload, Restart, Seen,
+            Line(2, true), Crash, Restart, Seen, Seen, Reload]),
     ]
+}
+
+#[test]
+fn only_a_changed_projection_spends_a_write_on_refresh() {
+    use Ev::*;
+    let mut w = World::default();
+    for e in [Open, Reload, Request(1)] { w.apply(&e, &mut 0); }
+    assert_eq!(w.published(), Some(1));
+    for e in [Launch, Launch, Restart, Settle] { w.apply(&e, &mut 0); }
+    assert_eq!(w.published(), Some(2));
+    w.book.finish(crate::message::Line::new("", "claude", "done"), 1, State::Answered).unwrap();
+    for e in [Fail(Fault::Keep), Settle, Complete, Settle] { w.apply(&e, &mut 0); }
+    assert_eq!(w.published(), Some(3));
+    w.book.confirm(&Held { ended: vec![1], lines: None });
+    w.apply(&Settle, &mut 0);
+    assert_eq!(w.published(), Some(4));
 }
 
 #[test]
@@ -1168,33 +1222,47 @@ fn before_watch(reloaded: bool, admit: impl FnOnce()) -> World {
         admit();
         std::mem::take(&mut super::queue().waiting)
     });
-    w.outstanding.extend(1..=batch.iter().filter(|p| matches!(p, Pending::Event(..))).count() as u32);
+    w.outstanding.extend(1..=batch.iter().filter(|p| matches!(p, Pending::Event(..) | Pending::Reply(..))).count() as u32);
     w.send(batch);
     w
 }
 
 #[test]
-fn early_settings_answer_and_receipt() {
+fn p5_every_receipt_names_its_strip_item() {
     let w = before_watch(true, || {
-        super::answer(Msg::new("answer"), vec![("status", Msg::new("status"), 1, Delivery::Wake)]);
-        super::send(&crate::message::read("request"));
+        let replies = [
+            Response::Read,
+            Response::Changed(Setting::Applied),
+            Response::Changed(Setting::Binding("capture".into())),
+            Response::Changed(Setting::Created("c1".into())),
+            Response::Changed(Setting::Restored("c2".into())),
+            Response::Refused { field: Some("mic".into()), why: "missing".into() },
+            Response::Refused { field: None, why: "invalid".into() },
+        ];
+        for (i, response) in replies.into_iter().enumerate() {
+            super::answer(&format!("n{}", i + 1), response, || (Msg::new("status"), 1));
+        }
     });
-    assert!(w.mail_text().contains("kind = \"answer\"") && w.mail_text().contains("kind = \"read\""), "{:?}", w.trace);
+    assert!(w.violations.is_empty(), "{:?}", w.violations);
+    assert_eq!(w.mail_text().matches("kind = \"receipt\"").count(), 7);
+    assert!(w.mail_text().contains("kind = \"status\""), "{:?}", w.trace);
 }
 
 #[test]
 fn early_action() {
     let w = before_watch(true, || {
-        let mut line = Line::new("", "claude", "reply").steps(Some(Msg::new("macro")));
-        line.n = 1;
-        super::numbered(line);
+        let mut book = Book::default();
+        let line = book.number(Line::new("", "claude", "reply"));
+        let mut steps = crate::wire::Steps::default();
+        steps.reload();
+        super::reply(book.reply(line, steps).unwrap());
     });
-    assert!(w.withheld.is_empty() && w.mail_text().contains("andThen"), "withheld {:?}", w.withheld);
+    assert!(w.withheld.is_empty() && w.mail_text().contains(r#"text = "reply" }, { kind = "act", slot = "", of = 1"#), "withheld {:?}", w.withheld);
 }
 
 #[test]
 fn early_takeover_line() {
-    let w = before_watch(false, || super::send(&Line::new("", "error", "recovered").msg(false)));
+    let w = before_watch(false, || super::send(&Book::default().number(Line::new("", "error", "recovered")).msg()));
     assert!(w.mail_text().contains("recovered"), "{}", w.mail_text());
 }
 

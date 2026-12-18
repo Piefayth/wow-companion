@@ -36,9 +36,15 @@ fn newer_input(info: &str, built: SystemTime) -> Option<String> {
             _ => paths.last_mut().unwrap().push(c),
         }
     }
-    paths.into_iter().filter(|p| !p.is_empty()).find(|p| {
+    paths.into_iter().filter(|p| !p.is_empty() && !is_orch_input(p)).find(|p| {
         fs::metadata(Path::new(p)).and_then(|m| m.modified()).map_or(true, |t| t > built)
     })
+}
+
+/// Orchestration changes leave the rules for repository checks unchanged.
+pub(crate) fn is_orch_input(path: &str) -> bool {
+    let norm = path.replace('\\', "/");
+    norm.ends_with("/src/orch.rs") || norm.contains("/src/orch/")
 }
 
 #[cfg(test)]

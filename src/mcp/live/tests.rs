@@ -275,19 +275,17 @@ errors={20:"Protected CVar: locked",21:"already done now",23:"CVar refused: uiSc
         26:"Pin requires a supported spot",27:"Aim requires a supported spot: area",
         28:"Aim requires a supported spot: pending",29:"Destination floor unknown",30:"Pins unavailable"}
 results=[]
-chunks=json.load(sys.stdin)
-for code,owned in chunks:
+asks=[(lua.eval(message),owned) for message,owned in json.load(sys.stdin)]
+for i,(msg,owned) in enumerate(asks):
     lua.globals().RESULT=None
-    msg=lua.table(code=code,due=10)
-    if owned: msg.lead=msg.attempt=1
-    lua.globals().dispatch(msg)
+    assert (msg["for"] is not None)==owned
+    lua.globals().WC.Link.lua(msg,lua.globals().WowCompanion_Strip.Send)
     text=lua.globals().RESULT
-    i=len(results)
     if i in errors:
         assert text=="!"+errors[i], (i,text)
         results.append(None)
     else:
-        assert text and text.startswith("="), (i,text,code)
+        assert text and text.startswith("="), (i,text,msg.lua)
         results.append(json.loads(text[1:]))
 assert results[2]==dict(item=4,worth=22,basis="sample",missing=0,observations=[dict(type="inside",container=3,at=42)],pending=False)
 assert results[5]==[42,'Name',['accepted','ready',123],{'id':12219}] and results[10]['errand']=='errand:1'
@@ -301,26 +299,29 @@ assert list(lua.globals().calls.values())==["pin:panel:1:3:4:Bank","aim:panel:np
 assert results[11][0]['text']=='A\nB"\\\x019' and results[14]['eta']==10 and results[15]=='ordered'
 assert results[18][0]['name']=='uiScale' and results[19]['after']=='0.8'
 assert results[22]==dict(name="uiScale",before="0.8",after="0.8",ok=True,unchanged=True)
-# Exercise the generated chunks independently of the addon's earlier combat queue.
+# Check each chunk's own combat guard independently of the sandbox queue.
 lua.execute("function InCombatLockdown() return true end")
-for i,(code,owned) in enumerate(chunks):
+for i,(msg,owned) in enumerate(asks):
     if owned or i in (0,3,5,6,11,17):
         lua.globals().RESULT=None
-        lua.execute(code)
+        lua.execute(msg.lua)
         text=lua.globals().RESULT
         assert text=="!Blocked in combat" if owned else text.startswith("="), (i,text)
 "#]).stdin(Stdio::piped()).spawn().unwrap();
-    let chunks: Vec<_> = requests
+    let asks: Vec<_> = requests
         .into_iter()
-        .map(|(tool, args)| {
+        .enumerate()
+        .map(|(i, (tool, args))| {
             let (body, owned) = match request(tool, args) {
                 Request::Read(body) => (body, false),
                 Request::Write(body) => (body, true),
                 _ => unreachable!(),
             };
-            (format!("{REPLY}\n{body}"), owned)
+            let question = crate::wire::Ask::Lua(format!("{REPLY}\n{body}"));
+            let msg = crate::wire::ask(question, &i.to_string(), 10, owned.then_some(("", 1, 1))).unwrap();
+            (msg.lua(), owned)
         })
         .collect();
-    child.stdin.take().unwrap().write_all(&serde_json::to_vec(&chunks).unwrap()).unwrap();
+    child.stdin.take().unwrap().write_all(&serde_json::to_vec(&asks).unwrap()).unwrap();
     assert!(child.wait().unwrap().success());
 }

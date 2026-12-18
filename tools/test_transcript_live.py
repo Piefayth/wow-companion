@@ -134,14 +134,14 @@ WC.Companion.built = function() return window end
 WC.Companion.compacting = function() return false end
 WC.Companion.engineLabel = function() return "Claude" end
 HEARD = true
-WC.Jobs.Apply({kind="progress",slot="",job=99,state="hearing"})
+WC.Jobs.Mail({{kind="job",slot="",job=99,state="hearing"}})
 WC.Jobs.Refresh()
 assert(t.pending>0 and t.extra==0)
 stepMotion(.05)
 assert(t.extra>0 and t.extra<t.pending and not t.empty:IsShown() and t.seam:IsShown() and t.shade.point[5]==-t.scroller:VisualHeight() and t.seam.point[5]==-t.scroller:VisualHeight())
 stepMotion(.15)
 assert(t.extra==t.pending)
-WC.Jobs.Apply({kind="stopped",slot="",job=99,state="cancelled"})
+WC.Jobs.Mail({{kind="job",slot="",job=99,state="cancelled"}})
 WC.Jobs.Refresh()
 stepMotion(.2)
 assert(t.extra==0 and t.empty:IsShown() and not t.seam:IsShown() and t.inlay:IsShown())
@@ -160,7 +160,10 @@ local function look(when)
 	said[#said + 1] = ("%s: %s, cancel %s"):format(when, live and live.line.fs:GetText() or "no line",
 		not x and "none" or x:IsEnabled() and "on" or "greyed")
 end
-WC.Jobs.Apply({ kind = "progress", slot = "", job = JOB, state = "running", text = "reading the bags", since = 30 })
+WC.Jobs.Mail({{kind="job",slot="",job=JOB,state="running",lead=JOB,attempt=1}})
+WC.Jobs.Model():Progress({slot="",job=JOB,lead=JOB,attempt=1,round=0,revision=1,text="reading the bags"})
+local began = time()
+time = function() return began+30 end
 look("unheard")
 HEARD = true
 WC.Jobs.Refresh()
@@ -169,7 +172,7 @@ HEARD = false
 WC.Jobs.Refresh()
 look("unheard")
 local live = t.live
-WC.Jobs.Apply({ kind = "stopped", slot = "", job = JOB, state = "failed" })
+WC.Jobs.Mail({{kind="job",slot="",job=JOB,state="failed"}})
 said[#said + 1] = "ended unheard: " .. live.line.fs:GetText()
 -- a command only the companion reads is drawn only while it is heard (Strip.lua)
 local function command()
@@ -212,11 +215,11 @@ local live = t.live
 assert(live.body.fs:GetText()=="" and not live.view and not live.toggle)
 assert(live.line.fs:GetText():find(WC.Link.UNHEARD) and not live.head.cancel:IsEnabled())
 HEARD=true
-WC.Jobs.Mail({{slot="",job=id,state="running",lead=id,attempt=1}})
+WC.Jobs.Mail({{kind="job",slot="",job=id,state="running",lead=id,attempt=1}})
 assert(t.live==live and live.body.fs:GetText()=="" and not live.view)
 WC.Jobs.Preview({kind="draft",slot="",lead=id,attempt=1,round=0,revision=5,text="new text",omitted=false})
 assert(live.body.fs:GetText()=="new text")
-WC.Jobs.Mail({{slot="",job=id,state="running",lead=id,attempt=2}})
+WC.Jobs.Mail({{kind="job",slot="",job=id,state="running",lead=id,attempt=2}})
 assert(live.body.fs:GetText()=="" and not live.toggle and not live.drawer)
 local saved=WowCompanionAgentDB.jobModel.jobs[id]
 assert(not saved.reply and not saved.details)
@@ -239,7 +242,7 @@ WC.CombatOff = function(e) return e.noCombat and COMBAT and "Fight" or nil end
 WC.FocusArt = { Sync = function() end }
 HEARD = true
 local function start(id)
-    WC.Jobs.Apply({kind="progress",state="running",slot="",job=id,lead=id,attempt=1,started=true,text="thinking"})
+    WC.Jobs.Mail({{kind="job",state="running",slot="",job=id,lead=id,attempt=1}})
     return t.live
 end
 WC.Mouse = function() return true end
@@ -476,7 +479,7 @@ local function released()
     for _,part in ipairs(f.lines) do assert(not part:IsVisible()) end
     assert(#t.ink.drawers==1 and #t.ink.toggles==1 and #t.pool.cancel==1)
 end
-WC.Jobs.Apply({kind="stopped",slot="",job=10,state="failed"})
+WC.Jobs.Mail({{kind="job",slot="",job=10,state="failed"}})
 released()
 assert(not WowCompanionAgentDB.jobModel.jobs[10].details)
 assert(not t.live and line.fs:GetText():find("failed") and body.released and not body.fs:IsVisible())
@@ -595,7 +598,7 @@ local function deliver(e)
     return LOG(e)
 end
 local function start(id,lead)
-    WC.Send("JOB_MESSAGE",{kind="progress",started=true,state="running",job=id,lead=lead or id,attempt=1,slot="",text="thinking"})
+    WC.Send("JOBS",{{kind="job",state="running",job=id,lead=lead or id,attempt=1,slot=""}})
 end
 local function draft(id,n,text)
     STREAM({kind="activity",slot="",lead=id,attempt=1,round=0,revision=n,
@@ -603,10 +606,17 @@ local function draft(id,n,text)
         thought="",steps={{tool=6,helper={id=1,child=""},status=1,secs=0,label="Helper"},{tool=1,status=1,secs=1,label="Reading"}}})
     STREAM({kind="draft",slot="",lead=id,attempt=1,round=0,revision=n,omitted=false,text=text})
 end
-local function final(id,n)
-    return {kind="log",job=id,state="answered",list={{job=id,state="answered"}},who="claude",text="**Final**",n=n}
+local function final(id,n,joined)
+    local jobs={{kind="job",slot="",job=id,state="answered"}}
+    if joined then jobs[2]={kind="job",slot="",job=joined,state="answered"} end
+    WC.Send("JOBS",jobs)
+    return {kind="line",job=id,who="claude",text="**Final**",n=n}
 end
-deliver({who="you",text="first",job=10,state="queued",n=1})
+local function queued(id,n,text)
+    WC.Send("JOBS",{{kind="job",slot="",job=id,state="queued"}})
+    deliver({who="you",text=text,job=id,n=n})
+end
+queued(10,1,"first")
 start(10)
 local live=t.live
 local height = t.height
@@ -681,7 +691,7 @@ assert(opened and offset==fixed)
 frame(0.32)
 local priorHeight=t.height
 assert(offset==fixed and t.scroller.gap:Settled())
-WC.Send("JOB_MESSAGE",{kind="progress",slot="",job=10,lead=10,attempt=1,round=0,revision=100,text="line\n|Tliteral"})
+STREAM({kind="progress",slot="",job=10,lead=10,attempt=1,round=0,revision=100,text="line\n|Tliteral"})
 assert(live.line.fs:GetText():find("line ||Tliteral",1,true) and live.body.fs:GetText():find("Heading") and not CAPTION)
 assert(live.drawer==opened and t.height==priorHeight and offset==fixed)
 assert(opened.times[1]:GetText():find("Last seen"))
@@ -691,7 +701,7 @@ assert(not fs.edge and fs:GetAlpha()<1, "replacement inherited the append mask")
 live.toggle:Click("LeftButton")
 local inset, toggle = live.drawer, live.toggle
 assert(inset:IsVisible())
-for id=11,15 do deliver({who="you",text="later",job=id,state="queued",n=id-9}) end
+for id=11,15 do queued(id,id-9,"later") end
 local stable
 for _,row in ipairs(t.rows) do if row.job==11 then stable=row end end
 frame(0.2)
@@ -726,16 +736,16 @@ assert(picked.status:find("queued") and queueIcons(15)==2)
 start(15,10)
 assert(not picked.status and picked.fs:GetText()==picked.base and queueIcons(15)==0)
 assert(stable.status:find("queued") and queueIcons(11)==2 and t.live==live)
-local answer=final(10,7)
-answer.list[2]={job=15,state="answered"}
-assert(LOG(answer)~=WC.Link.HELD)
+local answer=final(10,7,15)
+deliver(answer)
 assert(not t.live and live.head.released and live.body.released and not t.batching and not CAPTION)
 assert(not toggle:IsVisible() and not inset:IsVisible())
 assert(WC.Jobs.Model():Ended(10) and WC.Jobs.Model():Ended(15))
 assert(not t.batching and not t.live and offset==stable.y+3 and stable.job==11)
 assert(not WC.Jobs.Model():Job(10).reply)
 assert(#WowCompanionAgentDB.log==7 and WowCompanionAgentDB.log[7].text=="**Final**")
-assert(deliver(answer)==WC.Link.HELD and #WowCompanionAgentDB.log==7)
+deliver(answer)
+assert(#WowCompanionAgentDB.log==7)
 start(11)
 draft(11,1,"never commit")
 STREAM({kind="panel",slot="",job=0,writer=0,rev=3,page=3,body={title="Temporary",to="item:1"}})
@@ -767,7 +777,7 @@ frame(0.03)
 assert(offset==manual)
 frame(0.2)
 local entry=t.live
-for id=16,18 do deliver({who="you",text="later",job=id,state="queued",n=id-7}) end
+for id=16,18 do queued(id,id-7,"later") end
 frame(.18)
 assert(entry.line.y+2<t.scroll:GetVerticalScrollRange(), "reading position must be reachable")
 offset=entry.line.y+2
@@ -949,10 +959,10 @@ draft(23,1,"Working")
 frame(.4)
 for i,delay in ipairs({.3,.04,0}) do
     local job=23+i
-    WC.Send("JOB_MESSAGE",{kind="progress",slot="",job=job,state="hearing"})
+    WC.Send("JOBS",{{kind="job",slot="",job=job,state="hearing"}})
     frame(delay)
     if i==3 then offset=t.scroll:GetVerticalScrollRange()-18 end
-    deliver({who="you",text=("A follow-up "):rep(16),job=job,state="queued",n=17+i})
+    queued(job,17+i,("A follow-up "):rep(16))
     for n=1,24 do frame(1/60) end
     assert(offset==t.scroll:GetVerticalScrollRange(),
         ("follow-up %d left %.2f clipped"):format(i,t.scroll:GetVerticalScrollRange()-offset))

@@ -118,7 +118,7 @@ fn capture(name: &str, crop: bool) -> io::Result<String> {
     cmd.args(["-NoProfile", "-NonInteractive", "-File"])
         .arg(settings::home().join("tools/shot.ps1")).arg("-OutFile").arg(&path);
     if crop {
-        let reply = strip::ask(strip::Ask::Lua(BOUNDS.into(), None), 2.0)?;
+        let reply = strip::ask(crate::wire::Ask::Lua(BOUNDS.into()), 2.0, None)?;
         cmd.arg("-Crop").arg(bounds(&reply)?);
     }
     if let Err(e) = run_tool(&cmd, Duration::from_secs(5)) {
