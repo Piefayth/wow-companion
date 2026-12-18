@@ -1,6 +1,6 @@
 # Features
 
-What WoW Companion does, as a player meets it. SHIPS: in the release (docs/shipping.md).
+What WoW Companion does, as a player meets it. SHIPS: in the release (`packaging/shipped.ps1`; each release lists it in SHIPPING.md).
 NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 
 ## Talking to it

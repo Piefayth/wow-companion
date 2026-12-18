@@ -203,7 +203,6 @@ fn repository_impact() {
         arrow["linters"],
         json!(["wc-dev luarules", "wc-dev luaglobals", "wc-dev check-deps"])
     );
-    assert_eq!(arrow["shipping_index_affected"], false);
     let pins = analyze(&["addon/WowCompanion_Pins/Route.lua"]);
     let simulator =
         "cargo test --manifest-path crates/wowsim-core/Cargo.toml --release --locked --quiet";
@@ -224,8 +223,6 @@ fn repository_impact() {
         "addon/WowCompanion_Bags/BagsEvaluate.lua",
         "addon/WowCompanion_Errands/WowCompanion_Errands.toc",
     ]);
-    assert_eq!(bags["shipping_index_affected"], true);
-    assert!(has(&bags["cargo_filters"], "the_shipping_index_is_current"));
     assert!(has(
         &bags["capability_consumers"]["WowCompanion_Bags:bagsEval"],
         "WowCompanion_Market"
@@ -256,8 +253,12 @@ fn repository_impact() {
     let art = analyze(&["addon/WowCompanion/Art/Slate-6.tga"]);
     assert!(has(&art["tests"], simulator));
 
+    // A crate the companion compiles is the companion's, by its manifest alone.
+    let catalog = analyze(&["crates/agent-catalog/src/lib.rs"]);
+    assert!(has(&catalog["tests"], "cargo test --workspace --locked --quiet"));
+    assert!(has(&catalog["tests"], "cargo test --manifest-path crates/wc-dev/Cargo.toml --release --locked --quiet --test shipping"));
+
     let claude_doc = analyze(&["CLAUDE.md"]);
-    assert_eq!(claude_doc["shipping_index_affected"], false);
     assert_eq!(claude_doc["tests"].as_array().unwrap().len(), 1);
 }
 

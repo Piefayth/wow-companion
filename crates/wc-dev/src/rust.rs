@@ -244,6 +244,17 @@ pub fn scan() -> Result<(Graph, Set)> {
     })
 }
 
+/// The crates of this checkout that `manifest` (repo-relative) compiles, by its path
+/// dependencies, as repo-relative path prefixes (`crates/pad/`). The root package, whose
+/// prefix would be everything, is its callers' to name.
+pub fn compiled_by(manifest: &str) -> Vec<String> {
+    let Ok(top) = source::git(&["rev-parse", "--show-toplevel"]) else { return Vec::new() };
+    let top = Path::new(top.trim());
+    let base = format!("{}/", normalize_rel(top));
+    let Ok(roots) = crate_roots(&top.join(manifest)) else { return Vec::new() };
+    roots.iter().filter_map(|r| r.strip_prefix(&base)).map(|r| format!("{r}/")).collect()
+}
+
 fn normalize_rel(path: &Path) -> String {
     let mut parts = Vec::<String>::new();
     for comp in path.components() {
@@ -377,7 +388,6 @@ fn cargo_crate_roots_match_workspace_manifests() -> Result<()> {
     assert!(has_inc(".codex/config.toml", "mcp"));
     assert!(has_inc(".agents/plugins/wc/mcp_config.json", "mcp"));
     assert!(has_inc("tools/panel_contract.txt", "agent"));
-    assert!(has_inc("docs/shipping.md", "agent"));
     let _ = prev;
     Ok(())
 }
