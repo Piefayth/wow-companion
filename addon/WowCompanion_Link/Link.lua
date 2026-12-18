@@ -11,8 +11,7 @@
 -- install stamped, its commit and a hash of the installed files (install::build_id), never
 -- in the repository. The Simple Controller suite never ships with the companion: what of
 -- ours uses it takes it as an optional integration (OptionalDeps), present only when loaded.
--- Harvest (optional) is told the companion copies its journal: Link declares the copier at its
--- load, before any chunk could drop, and hands on the PC's held `harvest` (how far it has taken).
+-- When Link loads, Harvest waits for the companion's copy before dropping journal chunks.
 -- Also here: the talk button (WoW's binding of it written from the companion's settings.talk,
 -- below) and /wc (WC.Link.Slash). Saved: WowCompanionLinkDB.
 -- dev-load: never (the channel, never changed in the live game: CLAUDE.md, Changing the channel)
@@ -29,8 +28,8 @@
 --   WC.Link.Status()            that last status message itself
 -- Bus messages sent: TALK_DOWN, TALK_RELEASE(held), TALK_UP, TALK_ENDED (the
 -- talk button's press and release), JOBS(entries) (a snapshot or a hearing job),
--- COMPANION_STATUS(inbox) (the held status, newest only), COMPANION_ANSWER(inbox)
--- (the answer to one settings command, after the status it depends on).
+-- COMPANION_STATUS(inbox) (the latest held status), COMPANION_ANSWER(answer)
+-- (the settings result carried by a receipt after its status).
 
 local SLOTS_PREFIX = "WowCompanion"
 local SIGNALS = "Interface\\AddOns\\WowCompanion_Link\\Signals\\"
@@ -212,8 +211,7 @@ end
 -- Protocol): `mic` false while the chosen microphone is gone (unplugged, or the
 -- headset taken by a phone), assumed there at every load until the companion
 -- says otherwise (Status.lua draws it); `settings` the values it runs with (none
--- until it has reported them: our settings page says so); `binding`, `bind`,
--- `set` its answers to the page's bind and set commands.
+-- until it has reported them).
 local mic = true
 local lastStatus = {}
 function handlers.status(inbox)
@@ -226,25 +224,13 @@ function handlers.status(inbox)
 	return "status: mic " .. tostring(mic)
 end
 
--- The companion's answer to one settings command (src/settings_page.rs): a
--- refusal, `binding` (collecting a press), `created` or `restored`. The status
--- it depends on is held and applied before it.
-function handlers.answer(inbox)
-	WC.Send("COMPANION_ANSWER", inbox)
-	return "answer"
-end
-
--- How far the PC has copied this account's journal (src/harvest.rs): Harvest keeps every chunk
--- until then (Journal.lua's H.Copied).
 function handlers.harvest(inbox)
 	if not Harvest then return "harvest: not loaded" end
 	Harvest.Copied(inbox.install, inbox.generation, inbox.through, inbox.root)
 	return "harvest: copied through " .. tostring(inbox.through)
 end
 
--- A refusal releases its command immediately. The PC supplies the reason.
 function handlers.notice(inbox)
-	if inbox.rejected then WC.Link.StripReceipt(inbox) end
 	local text = tostring(inbox.text or "")
 	WC.Say("|cffff7777" .. text .. "|r")
 	return "notice shown"
@@ -656,7 +642,8 @@ local function dispatch(inbox, carrier, label, check, size)
 		assert(WC.Wire.Check(inbox, carrier, check, size))
 		return function() deliver(inbox, label, carrier) end
 	end
-	if (inbox.kind == "harvest" or inbox.kind == "line" or inbox.kind == "act" or inbox.kind == "ask"
+	if (inbox.kind == "harvest" or inbox.kind == "receipt" or inbox.kind == "notice"
+		or inbox.kind == "line" or inbox.kind == "act" or inbox.kind == "ask"
 		or inbox.kind == "job" or inbox.kind == "dictation" or inbox.kind == "panel" or inbox.kind == "activity" or inbox.kind == "draft")
 		and not WC.Wire.Check(inbox, carrier) then
 		report(label, "invalid " .. inbox.kind)
@@ -963,7 +950,6 @@ WC.Link = {
 	OnStatus = function(fn) onStatus = fn end,
 	SetStrip = function(api) strip = api end,
 	StripSend = function(text, seconds) return strip and strip.Send(text, seconds) end,
-	StripReceipt = function(inbox) if strip then return strip.Receipt(inbox) end end,
 	Dispatch = dispatch,
 	SetStream = function(api) stream = api end,
 	MailOwner = function() return WowCompanionLinkDB.mailOwner end,

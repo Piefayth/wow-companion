@@ -8,7 +8,7 @@ use std::{
 
 use super::gamedata;
 
-/// wowdev/WoWDBDefs layouts through Forever 1.60.1.71542.
+/// Pinned wowdev/WoWDBDefs commit (includes 1.60.1.71542).
 pub(crate) const DBD_COMMIT: &str = "353aa96a50992a077ad027dca9bdb74fc17a9c94";
 
 pub(crate) const SERVED: u8 = 1;

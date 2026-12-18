@@ -1,5 +1,5 @@
-//! Prepare shared inputs once, run independent checks in parallel, then run Cargo suites
-//! in sequence. All steps share the machine-wide Cargo jobserver.
+//! Prepare shared inputs once, run fast Cargo suites in sequence, then run remaining
+//! independent checks in parallel. All steps share the machine-wide Cargo jobserver.
 mod inputs;
 #[cfg(test)]
 mod tests;
@@ -65,14 +65,15 @@ const TESTS: &str = dev_test!("--bin wc-dev");
 const SHIPPING: &str = dev_test!("--test shipping");
 const CLI: &str = dev_test!("--test cli");
 const NAV: &str = "cargo test --manifest-path crates/wc-nav/Cargo.toml --release --locked --quiet";
+const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet";
 macro_rules! sim_test {
-    ($suite:literal) => {
-        concat!("cargo test --manifest-path crates/wowsim-core/Cargo.toml --release --locked --quiet --bin wowsim ", $suite)
+    ($($suite:literal)?) => {
+        concat!("cargo test --manifest-path crates/wowsim-core/Cargo.toml --release --locked --quiet" $(, " --bin wowsim ", $suite)?)
     };
 }
+const WOWSIM_CORE: &str = sim_test!();
 const CHECKPOINT: &str = sim_test!("checkpoint");
 const BACKGROUND: &str = sim_test!("background");
-const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet";
 /// The measured Lupa VM's library, built once for every Python check.
 const WORK_CLOCK: &str = crate::clock::BUILD;
 /// A consumer naming every Python check.
@@ -187,13 +188,14 @@ fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[Str
             cargo.push(NAV);
         }
         if all {
-            cargo.push(SETUP);
-        }
-        if all || areas.contains("compendium") {
-            cargo.push(CHECKPOINT);
-        }
-        if all || areas.contains("motion") {
-            cargo.push(BACKGROUND);
+            cargo.extend([SETUP, WOWSIM_CORE]);
+        } else {
+            if areas.contains("compendium") {
+                cargo.push(CHECKPOINT);
+            }
+            if areas.contains("motion") {
+                cargo.push(BACKGROUND);
+            }
         }
     }
     let mut extra = Set::new();
@@ -253,10 +255,8 @@ fn plan_from_impact(
     let mut checks = Vec::from_iter(selected);
     let mut cargo = Vec::new();
     if !impact.files.is_empty() {
-        // Lint and all Cargo suites have no per-file coverage recording: apply the same
-        // soundness fallback rule as unrecorded Python suites and select them on every change.
         checks.push(LINT.into());
-        cargo.extend([WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP, CHECKPOINT, BACKGROUND]);
+        cargo.extend(affected_cargo_suites(&impact.files));
     }
     let prepare = resolve_prepare(&checks, &cargo)?;
     Ok(Plan {
@@ -265,6 +265,75 @@ fn plan_from_impact(
         cargo,
         excluded,
     })
+}
+
+/// Select only the Cargo test suites whose static inputs overlap `changed` paths, so editing an
+/// unrelated area never pays for unrelated crates (e.g. `wc-nav` takes ~6 min, `setup` GUI, etc.).
+fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
+    let any = |pred: fn(&str) -> bool| changed.iter().any(|p| pred(p.as_str()));
+    let mut cargo = Vec::new();
+
+    if any(|p| {
+        p.starts_with("src/")
+            || p.starts_with("tests/")
+            || p.starts_with("crates/pad/")
+            || p.starts_with("crates/voice/")
+            || p.starts_with("crates/settings/")
+            || p.starts_with("addon/")
+            || p.starts_with("packaging/")
+            || p.starts_with("tools/")
+            || matches!(
+                p,
+                "Cargo.toml"
+                    | "Cargo.lock"
+                    | "docs/shipping.md"
+                    | ".mcp.json"
+                    | ".codex/config.toml"
+                    | ".agents/plugins/wc/mcp_config.json"
+            )
+    }) {
+        cargo.push(WORKSPACE);
+    }
+    if any(|p| p.starts_with("crates/wc-dev/") || p.starts_with("crates/settings/")) {
+        cargo.push(TESTS);
+    }
+    if any(|p| {
+        p.starts_with("packaging/")
+            || p.starts_with("addon/")
+            || p.starts_with("src/")
+            || p.starts_with("crates/settings/")
+            || p.starts_with("crates/pad/")
+            || p.starts_with("crates/voice/")
+            || p == "crates/wc-dev/tests/shipping.rs"
+    }) {
+        cargo.push(SHIPPING);
+    }
+    if any(|p| p.starts_with("crates/wc-dev/") || p.starts_with("crates/settings/")) {
+        cargo.push(CLI);
+    }
+    if any(|p| {
+        p.starts_with("crates/wc-nav/")
+            || p.starts_with("addon/WowCompanion_Nav/")
+            || p.starts_with("addon/WowCompanion_Travel/")
+            || p.starts_with("addon/WowCompanion_Walk")
+            || matches!(
+                p,
+                "addon/WowCompanion/Background.lua" | "addon/WowCompanion/Startup.lua"
+            )
+    }) {
+        cargo.push(NAV);
+    }
+    if any(|p| {
+        p.starts_with("crates/setup/")
+            || p.starts_with("crates/pad/")
+            || p.starts_with("crates/settings/")
+    }) {
+        cargo.push(SETUP);
+    }
+    if any(|p| p.starts_with("crates/wowsim-core/") || p.starts_with("addon/")) {
+        cargo.push(WOWSIM_CORE);
+    }
+    cargo
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -296,6 +365,9 @@ impl Plan {
                 results.insert(name, State::Blocked);
             }
         }
+        for &name in &self.cargo {
+            results.entry(name).or_insert_with(|| one(name));
+        }
         let ready: Vec<_> = self
             .checks
             .iter()
@@ -319,9 +391,6 @@ impl Plan {
             }
             Ok(())
         })?;
-        for &name in &self.cargo {
-            results.entry(name).or_insert_with(|| one(name));
-        }
         Ok(results)
     }
 }
@@ -415,11 +484,9 @@ fn rustc_version() -> &'static str {
     &VER
 }
 
-/// Deterministic content digest for cacheable `cargo test` commands (workspace, wc-nav, setup, wc-dev).
-/// Returns `None` for build-only prepare steps or unrecognized Cargo invocations.
+/// WoWSim loads addons at runtime, outside Cargo's inputs.
 fn cargo_suite_digest(name: &str) -> Option<[u8; 32]> {
-    // WoWSim loads addon sources at runtime, outside Cargo's inputs.
-    if !name.starts_with("cargo test ") || name.contains("--no-run") || matches!(name, CHECKPOINT | BACKGROUND) {
+    if !name.starts_with("cargo test ") || name.contains("--no-run") || name.starts_with(WOWSIM_CORE) {
         return None;
     }
     let tokens: Vec<&str> = name.split_whitespace().collect();
@@ -722,8 +789,8 @@ pub fn run(opts: Options) -> Result<bool> {
         .prepare
         .iter()
         .copied()
-        .chain(plan.checks.iter().map(String::as_str))
         .chain(plan.cargo.iter().copied())
+        .chain(plan.checks.iter().map(String::as_str))
     {
         println!(
             "  {}",

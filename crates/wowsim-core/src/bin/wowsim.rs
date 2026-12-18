@@ -357,7 +357,7 @@ fn main() -> Result<()> {
     if command == "host-apis" {
         return host_apis();
     }
-    // Addon consumers must name their tree, including wc-dev plant's overlay.
+    // Load addons from the caller's checkout or overlay.
     let root = PathBuf::from(env::var_os("WOWSIM_ADDONS").ok_or("set WOWSIM_ADDONS to the addon folder to load")?);
     if command == "harvest-archive" {
         return archive::run(&root, args.collect());

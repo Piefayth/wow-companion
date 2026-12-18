@@ -1,6 +1,6 @@
 use super::{
     BACKGROUND, BINARY, CHECKPOINT, CLI, DEV, LINT, NAV, PROVE_RESTORE, Plan, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL,
-    WORK_CLOCK, WORKSPACE, command, inputs, passed, plan, plan_from_impact,
+    WORK_CLOCK, WORKSPACE, WOWSIM_CORE, command, inputs, passed, plan, plan_from_impact,
 };
 use crate::{contain, graph::Set, queue, source, suites};
 use anyhow::{Result, ensure};
@@ -75,7 +75,7 @@ fn prove_restore_selection_follows_impact() -> Result<()> {
 #[test]
 fn inventory_and_ownership() -> Result<()> {
     let files = files();
-    assert_eq!(files.len(), 151);
+    assert_eq!(files.len(), 150);
     let registry = suites::registry(&files)?;
     assert_eq!(
         registry["common"],
@@ -100,7 +100,7 @@ fn inventory_and_ownership() -> Result<()> {
     let full = plan(&ids("all"), &files, &Set::new(), &[])?;
     assert_eq!(full.excluded, private);
     assert_eq!(full.prepare, [WORK_CLOCK, DEV, BINARY, TRAVEL]);
-    assert_eq!(full.cargo, [WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP, CHECKPOINT, BACKGROUND]);
+    assert_eq!(full.cargo, [WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP, WOWSIM_CORE]);
     let mut expected: Vec<_> = files.iter().filter(|id| !private.contains(*id)).cloned().collect();
     expected.push(PROVE_RESTORE.into());
     expected.sort();
@@ -109,7 +109,7 @@ fn inventory_and_ownership() -> Result<()> {
     assert!(plan(&ids("all"), &files, &private, &[])?.excluded.is_empty());
     for (area, count) in [
         ("common", 0),
-        ("compendium", 59),
+        ("compendium", 58),
         ("agent", 40),
         ("nav", 19),
         ("market", 44),
@@ -238,10 +238,10 @@ fn commands_and_shared_preparation() -> Result<()> {
             }
             expected.push(prep);
         }
+        expected.extend(p.cargo.iter().filter(|name| !blocked.contains(name)));
         if p.prepare.contains(&TRAVEL) {
             expected.push("independent")
         }
-        expected.extend(p.cargo.iter().filter(|name| !blocked.contains(name)));
         assert_eq!(calls.into_inner().unwrap(), expected);
         for id in blocked {
             assert_eq!(result[id], State::Blocked)
@@ -259,7 +259,7 @@ fn commands_and_shared_preparation() -> Result<()> {
         calls.lock().unwrap().push(name.to_owned());
         if name == WORK_CLOCK { State::Fail } else { State::Ok }
     })?;
-    assert_eq!(calls.into_inner().unwrap(), [WORK_CLOCK, LINT, WORKSPACE]);
+    assert_eq!(calls.into_inner().unwrap(), [WORK_CLOCK, WORKSPACE, LINT]);
     assert_eq!(result["test_a.py"], State::Blocked);
     assert_eq!(result[PROVE_RESTORE], State::Blocked);
     Ok(())
@@ -312,24 +312,34 @@ fn changed_paths_defaults_to_shared_merge_base_and_plans_from_impact() -> Result
         set("tools/preview.py tools/market.py tools/harness_arrow.py tools/spells_pack.py")
     );
 
-    // plan_from_impact selects only affected/unrecorded Python suites, plus all unrecorded
-    // Cargo suites and lint on any non-empty change (e.g. docs/history.md, tools/panel_contract.txt).
-    for changed_file in ["docs/history.md", "tools/panel_contract.txt"] {
-        let mut doc_impact = crate::impact::Impact::default();
-        doc_impact.files.insert(changed_file.into());
-        doc_impact.tests.insert("tools/test_repository_paths.py".into());
-        doc_impact.tests.insert("tools/test_agent_ergonomics.py".into());
-        let doc_plan = plan_from_impact(&doc_impact, &files(), &Set::new(), &[])?;
-        assert_eq!(doc_plan.cargo, vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP, CHECKPOINT, BACKGROUND]);
-        assert_eq!(
-            doc_plan.checks,
-            vec![
-                "test_agent_ergonomics.py".to_owned(),
-                "test_repository_paths.py".to_owned(),
-                LINT.to_owned(),
-            ]
-        );
-    }
+    // plan_from_impact selects only affected Python suites and only the Cargo crates whose static
+    // inputs actually changed (never running unrelated `wc-nav`, `setup`, or `wc-dev` suites).
+    let mut doc_impact = crate::impact::Impact::default();
+    doc_impact.files.insert("docs/history.md".into());
+    doc_impact.tests.insert("tools/test_repository_paths.py".into());
+    doc_impact.tests.insert("tools/test_agent_ergonomics.py".into());
+    let doc_plan = plan_from_impact(&doc_impact, &files(), &Set::new(), &[])?;
+    assert!(doc_plan.cargo.is_empty(), "doc edit should not trigger unrelated Cargo suites: {:?}", doc_plan.cargo);
+    assert_eq!(
+        doc_plan.checks,
+        vec![
+            "test_agent_ergonomics.py".to_owned(),
+            "test_repository_paths.py".to_owned(),
+            LINT.to_owned(),
+        ]
+    );
+
+    // Adding a Rust test under crates/wowsim-core/tests/ runs ONLY wowsim-core + lint (no wc-nav/setup/workspace).
+    let mut sim_test_impact = crate::impact::Impact::default();
+    sim_test_impact.files.insert("crates/wowsim-core/tests/checklist.rs".into());
+    let sim_test_plan = plan_from_impact(&sim_test_impact, &files(), &Set::new(), &[])?;
+    assert_eq!(sim_test_plan.cargo, vec![WOWSIM_CORE]);
+
+    // Editing crates/wc-nav/ selects NAV without SETUP or WOWSIM_CORE.
+    let mut nav_impact = crate::impact::Impact::default();
+    nav_impact.files.insert("crates/wc-nav/src/lib.rs".into());
+    let nav_plan = plan_from_impact(&nav_impact, &files(), &Set::new(), &[])?;
+    assert_eq!(nav_plan.cargo, vec![NAV]);
 
     // An unmapped new suite file (not yet in suites::AREAS) is selected by plan_from_impact, never refused.
     let mut files_with_new = files();
@@ -339,7 +349,7 @@ fn changed_paths_defaults_to_shared_merge_base_and_plans_from_impact() -> Result
     new_suite_impact.tests.insert("tools/test_zz_probe.py".into());
     let new_suite_plan = plan_from_impact(&new_suite_impact, &files_with_new, &Set::new(), &[])?;
     assert!(new_suite_plan.checks.contains(&"test_zz_probe.py".to_owned()));
-    assert_eq!(new_suite_plan.cargo, vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP, CHECKPOINT, BACKGROUND]);
+    assert_eq!(new_suite_plan.cargo, vec![WORKSPACE]);
     Ok(())
 }
 

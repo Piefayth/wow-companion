@@ -972,8 +972,8 @@ if (resume < 0) {
         std::fs::remove_dir(&file).unwrap();
         assert_eq!(super::selected("").unwrap(), super::DEFAULT.name());
         std::fs::write(&file, saved).unwrap();
-        let refusal = crate::settings_page::set("feedback", "invalid").unwrap();
-        assert!(refusal.has("set") && refusal.lua().contains("feedback cannot be"));
+        let refusal = crate::settings_page::set("feedback", "invalid").err().unwrap();
+        assert!(refusal.contains("feedback cannot be"));
         assert_eq!(std::fs::read_to_string(file).unwrap(), saved);
     }
 

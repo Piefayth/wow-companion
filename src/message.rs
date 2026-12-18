@@ -153,6 +153,10 @@ impl Msg {
         (self.kind() == Some("ask")).then(|| self.string("key")).flatten()
     }
 
+    pub(crate) fn receipt_key(&self) -> Option<&str> {
+        (self.kind() == Some("receipt")).then(|| self.string("key")).flatten()
+    }
+
     pub(crate) fn launch_of(&self) -> Option<(&str, u64, u32)> {
         let Value::Map(fields) = &self.fields.iter().find(|(k, _)| k == "for")?.1 else { return None };
         let mut slot = None;
@@ -272,18 +276,6 @@ pub(crate) fn outdated_by(msg: &Msg) -> Option<String> {
         Some("ask") if msg.has("dev_load") => Some("dev_load".into()),
         _ => progress_job(msg).map(|job| format!("progress {job}")),
     }
-}
-
-/// The companion has read the game's strip `key` (src/requests.rs): the game
-/// draws its next. A strip that answers an ask is drawn only as the game runs
-/// the ask, so it also says the game has applied every write up to the ask's.
-pub(crate) fn read(key: &str) -> Msg {
-    Msg::new("read").text("key", key)
-}
-
-/// The strip a `read` says was read.
-pub(crate) fn read_of(msg: &Msg) -> Option<&str> {
-    (msg.kind() == Some("read")).then(|| msg.string("key")).flatten()
 }
 
 #[cfg(test)]

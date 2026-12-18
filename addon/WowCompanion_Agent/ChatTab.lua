@@ -351,7 +351,7 @@ local function fillChat(p, frame)
 					if revision == sentRevision and strtrim(self:GetText()) == text then self:SetText("") end
 					return
 				end
-				if revision == sentRevision and not (receipt and receipt.rejected) then
+				if revision == sentRevision and not (receipt and receipt.refused) then
 					WC.Problem(("%s: acceptance unconfirmed. Press Enter to retry your draft."):format(WC.Conversations.Label(slot)))
 				end
 			end)

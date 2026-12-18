@@ -109,6 +109,14 @@ pub struct Task {
     pub decision_prompt: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision_answer: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub merge_retries: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_feedback: Option<String>,
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
 }
 
 impl Task {
@@ -209,27 +217,56 @@ pub struct SlotState {
     pub verify_done: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verify_total: Option<u32>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub waiting_verify: bool,
     pub last_line: String,
 }
 
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
 impl SlotState {
-    /// True while either the slot's active child process is alive, or the slot is between child
-    /// spawns (e.g., `PREPARE`, phase transition, or waiting for a verify permit) under a live owner.
+    /// True while either the slot's owning `orch run` process or its active child process is alive.
+    /// Checking `owner_pid` unconditionally prevents `reap_dead_slots()` from falsely reaping a
+    /// live slot in the window after a child (`verify`, `lint`, `codex`) exits before the owner
+    /// clears or replaces `pid`.
     pub fn is_alive(&self) -> bool {
-        self.pid.is_some_and(pid_alive)
-            || (self.pid.is_none() && self.owner_pid.is_some_and(pid_alive))
+        self.owner_pid.is_some_and(pid_alive) || self.pid.is_some_and(pid_alive)
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cli_version: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct FeedEvent {
     pub ts: u64,
     pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
+    /// Phase ends use the same monotonic timer as the run metrics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_s: Option<u64>,
+    #[serde(flatten)]
+    pub model_info: ModelInfo,
     pub msg: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct StatusSnapshot {
+    pub server_now: u64,
     pub orch_dir: String,
     pub pool_dir: String,
     pub base_branch: String,
@@ -255,6 +292,8 @@ pub struct SlotSnapshot {
     pub branch: Option<String>,
     pub phase: String,
     pub worker: Option<String>,
+    #[serde(flatten)]
+    pub model_info: ModelInfo,
     pub pid: Option<u32>,
     pub alive: bool,
     pub started_at: u64,
@@ -272,12 +311,38 @@ pub struct SlotSnapshot {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct CycleStep {
+    pub kind: String,
+    pub ts: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_s: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(flatten)]
+    pub model_info: ModelInfo,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct TaskCycles {
+    pub attempts: u32,
+    pub verifies: u32,
+    pub fixes: u32,
+    pub reviews: u32,
+    pub review_fixes: u32,
+    pub merges: u32,
+    pub trail: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<CycleStep>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct TaskSnapshot {
     pub task: Task,
     pub column: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub held_by: Option<String>,
     pub has_spec: bool,
+    pub cycles: TaskCycles,
     pub feed: Vec<FeedEvent>,
 }
 
@@ -409,12 +474,51 @@ impl Store {
     }
 
     pub fn append_feed(&self, id: &str, kind: &str, msg: impl Into<String>) -> Result<()> {
-        let msg = msg.into();
-        let ev = FeedEvent {
-            ts: now_unix(),
-            kind: kind.to_string(),
-            msg,
-        };
+        self.append_event(id, FeedEvent {
+            kind: kind.into(),
+            msg: msg.into(),
+            ..Default::default()
+        })
+    }
+
+    pub fn append_model(&self, id: &str, info: &ModelInfo) -> Result<()> {
+        let mut fields = Vec::new();
+        if let Some(model) = &info.model {
+            fields.push(model.clone());
+        }
+        if let Some(effort) = &info.effort {
+            fields.push(format!("{effort} effort"));
+        }
+        if let Some(window) = info.context_window {
+            fields.push(format!("{window} token context"));
+        }
+        self.append_event(id, FeedEvent {
+            kind: "model".into(),
+            model_info: info.clone(),
+            msg: fields.join(" · "),
+            ..Default::default()
+        })
+    }
+
+    pub fn append_step(
+        &self,
+        id: &str,
+        kind: &str,
+        step: &str,
+        duration_s: Option<u64>,
+        msg: impl Into<String>,
+    ) -> Result<()> {
+        self.append_event(id, FeedEvent {
+            kind: kind.into(),
+            step: Some(step.into()),
+            duration_s,
+            msg: msg.into(),
+            ..Default::default()
+        })
+    }
+
+    fn append_event(&self, id: &str, mut ev: FeedEvent) -> Result<()> {
+        ev.ts = now_unix();
         let mut line = serde_json::to_string(&ev)?;
         line.push('\n');
         let mut f = OpenOptions::new()
@@ -425,6 +529,12 @@ impl Store {
         Ok(())
     }
 
+    pub fn read_activity(&self, id: &str, tail: usize, include_detail: bool) -> (TaskCycles, Vec<FeedEvent>) {
+        let events = self.read_feed(id, 0);
+        let cycles = cycles_from_feed(&events, include_detail);
+        (cycles, feed_tail(events, tail))
+    }
+
     pub fn read_feed(&self, id: &str, tail: usize) -> Vec<FeedEvent> {
         let Ok(text) = fs::read_to_string(self.feed_path(id)) else {
             return Vec::new();
@@ -433,11 +543,7 @@ impl Store {
             .lines()
             .filter_map(|l| serde_json::from_str::<FeedEvent>(l).ok())
             .collect();
-        if tail == 0 || events.len() <= tail {
-            events
-        } else {
-            events[events.len() - tail..].to_vec()
-        }
+        feed_tail(events, tail)
     }
 
     pub fn matching_decisions(&self, task: &Task) -> Result<Vec<Decision>> {
@@ -533,6 +639,7 @@ impl Store {
                             ci_round: 0,
                             verify_done: None,
                             verify_total: None,
+                            waiting_verify: false,
                             last_line: "Idle".into(),
                         };
                     }
@@ -566,10 +673,22 @@ impl Store {
             Ok(())
         })?;
         for id in requeued {
-            let _ = self.append_feed(&id, "info", "Re-queued after runner restart (branch commits preserved)");
+            let _ = self.append_step(
+                &id,
+                "info",
+                "requeued",
+                None,
+                "Re-queued after runner restart (branch commits preserved)",
+            );
         }
         for id in restored_ready {
-            let _ = self.append_feed(&id, "info", "Restored to ready for merge-queue after runner restart");
+            let _ = self.append_step(
+                &id,
+                "info",
+                "ready",
+                None,
+                "Restored to ready for merge-queue after runner restart",
+            );
         }
         Ok(())
     }
@@ -587,6 +706,25 @@ impl Store {
         let free_ram = free_ram_gb();
         let res_hold = resource_hold_from(free_gb, free_ram);
 
+        let tasks: Vec<TaskSnapshot> = queue
+            .tasks
+            .iter()
+            .map(|t| {
+                let column = kanban_column(&t.status).to_string();
+                let held_by = held_reason(&queue, &runtime, t, res_hold.as_deref());
+                let has_spec = self.spec_path(&t.id).exists();
+                let (cycles, feed) = self.read_activity(&t.id, feed_tail, false);
+                TaskSnapshot {
+                    task: t.clone(),
+                    column,
+                    held_by,
+                    has_spec,
+                    cycles,
+                    feed,
+                }
+            })
+            .collect();
+
         let slots: Vec<SlotSnapshot> = runtime
             .slots
             .values()
@@ -599,12 +737,20 @@ impl Store {
                 };
                 let act = if s.last_activity > 0 { s.last_activity } else { s.started_at };
                 let idle_secs = if act > 0 && now >= act { now - act } else { 0 };
+                let model_info = s.task_id.as_ref()
+                    .filter(|_| s.pid.is_some())
+                    .and_then(|id| tasks.iter().find(|item| &item.task.id == id))
+                    .and_then(|item| item.cycles.steps.last())
+                    .filter(|step| step.duration_s.is_none())
+                    .map(|step| step.model_info.clone())
+                    .unwrap_or_default();
                 SlotSnapshot {
                     slot: s.slot.clone(),
                     task_id: s.task_id.clone(),
                     branch: s.branch.clone(),
                     phase: s.phase.clone(),
                     worker: s.worker.clone(),
+                    model_info,
                     pid: s.pid,
                     alive,
                     started_at: s.started_at,
@@ -632,27 +778,10 @@ impl Store {
             merges_since_full_verify: runtime.totals.merges_since_full_verify,
         };
 
-        let tasks: Vec<TaskSnapshot> = queue
-            .tasks
-            .iter()
-            .map(|t| {
-                let column = kanban_column(&t.status).to_string();
-                let held_by = held_reason(&queue, &runtime, t, res_hold.as_deref());
-                let has_spec = self.spec_path(&t.id).exists();
-                let feed = self.read_feed(&t.id, feed_tail);
-                TaskSnapshot {
-                    task: t.clone(),
-                    column,
-                    held_by,
-                    has_spec,
-                    feed,
-                }
-            })
-            .collect();
-
         let head_commit = repo_root.and_then(git_head_short);
 
         Ok(StatusSnapshot {
+            server_now: now,
             orch_dir: self.root.display().to_string(),
             pool_dir: self.pool.display().to_string(),
             base_branch: queue.policy.base_branch.clone(),
@@ -690,20 +819,110 @@ impl Store {
         }
     }
 
-    /// Non-blocking file-locked semaphore for heavy `VERIFY` runs (`0..limit`).
-    /// OS releases the exclusive lock automatically when `VerifyPermit` is dropped or the process dies.
-    pub fn try_acquire_verify_permit(&self, limit: usize) -> Option<VerifyPermit> {
-        let cap = limit.max(1);
-        for idx in 0..cap {
-            let path = self.root.join(format!(".verify-{idx}.lock"));
-            let Ok(file) = OpenOptions::new().create(true).read(true).write(true).open(&path) else {
-                continue;
-            };
-            if file.try_lock().is_ok() {
-                return Some(VerifyPermit { _file: file });
+    /// Exclusive lock held while fast-forwarding main and rebuilding `wc-dev.exe` so workers
+    /// wait for the fresh binary instead of hitting `fresh::check()` during the swap window.
+    pub fn acquire_rebuild_lock(&self) -> Result<RebuildLock> {
+        let path = self.root.join(".rebuild.lock");
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .with_context(|| format!("opening {}", path.display()))?;
+        file.lock()
+            .with_context(|| format!("locking {}", path.display()))?;
+        Ok(RebuildLock { _file: file })
+    }
+
+    /// Wait until any in-progress `wc-dev.exe` rebuild finishes (or `task_id` is cancelled).
+    pub fn wait_for_rebuild(&self, task_id: &str) {
+        let path = self.root.join(".rebuild.lock");
+        let Ok(file) = OpenOptions::new().create(true).read(true).write(true).open(&path) else {
+            return;
+        };
+        while !self.is_cancelled(task_id) {
+            if file.try_lock_shared().is_ok() {
+                let _ = file.unlock();
+                return;
             }
+            std::thread::sleep(std::time::Duration::from_millis(250));
         }
-        None
+    }
+
+    /// Priority-aware verify permit budget shared by `worker.rs` and `merge_queue.rs`:
+    /// - Yields (`Err(reason)`) if any strictly higher-priority live slot or waiting merge batch
+    ///   is waiting for a verify permit (so P1/P2 can never jump ahead of a waiting P0).
+    /// - While `p0_lock_active` and `max_verify > 1`, caps P1/P2 to `max_verify - 1` permits so
+    ///   one verify permit always stays reserved as a zero-wait P0 express lane.
+    pub fn verify_slot_budget(&self, my_rank: u8) -> Result<std::result::Result<(usize, usize), String>> {
+        let q = self.load_queue()?;
+        let rt = self.load_runtime()?;
+        let max_verify = q.policy.max_verify.max(1);
+        let p0_lock = p0_lock_active(&q);
+
+        let rank_of = |tid: &str| -> u8 {
+            q.tasks
+                .iter()
+                .find(|t| t.id == tid)
+                .map(Task::priority_rank)
+                .unwrap_or(4)
+        };
+
+        let higher_slot_waiting = rt.slots.values().any(|st| {
+            st.waiting_verify
+                && st.is_alive()
+                && st.task_id.as_deref().is_some_and(|tid| rank_of(tid) < my_rank)
+        });
+        let higher_merge_waiting = rt.merge_progress.as_ref().is_some_and(|mp| {
+            mp.stage == "waiting" && mp.tasks.iter().any(|tid| rank_of(tid) < my_rank)
+        });
+        if higher_slot_waiting || higher_merge_waiting {
+            return Ok(Err("Yielding verify slot to higher-priority P0".into()));
+        }
+
+        let effective_limit = if my_rank > 1 && p0_lock && max_verify > 1 {
+            max_verify - 1
+        } else {
+            max_verify
+        };
+        Ok(Ok((effective_limit, max_verify)))
+    }
+
+    /// Non-blocking file-locked semaphore for heavy `VERIFY` runs.
+    /// Counts total active permits across `0..max_verify` before claiming one, so reserving an
+    /// express lane (`effective_limit < max_verify`) can never be bypassed when a P0 holds a
+    /// higher-indexed lock while a lower index frees up. OS releases locks automatically on drop/death.
+    pub fn try_acquire_verify_permit(&self, effective_limit: usize, max_verify: usize) -> Option<VerifyPermit> {
+        let total = max_verify.max(effective_limit).max(1);
+        let cap = effective_limit.clamp(1, total);
+        self.with_lock(|| {
+            let mut busy = 0usize;
+            let mut candidate: Option<fs::File> = None;
+            for idx in 0..total {
+                let path = self.root.join(format!(".verify-{idx}.lock"));
+                let Ok(file) = OpenOptions::new().create(true).read(true).write(true).open(&path) else {
+                    continue;
+                };
+                if file.try_lock().is_ok() {
+                    if candidate.is_none() {
+                        candidate = Some(file);
+                    } else {
+                        let _ = file.unlock();
+                    }
+                } else {
+                    busy += 1;
+                }
+            }
+            if busy >= cap {
+                if let Some(f) = candidate {
+                    let _ = f.unlock();
+                }
+                return Ok(None);
+            }
+            Ok(candidate.map(|file| VerifyPermit { _file: file }))
+        })
+        .ok()
+        .flatten()
     }
 
     pub fn fingerprint(&self) -> u64 {
@@ -806,6 +1025,10 @@ pub fn runnable_tasks<'a>(queue: &'a QueueFile, runtime: &RuntimeState) -> Vec<&
 }
 
 pub struct VerifyPermit {
+    _file: fs::File,
+}
+
+pub struct RebuildLock {
     _file: fs::File,
 }
 
@@ -1158,6 +1381,8 @@ mod tests {
             notes: None,
             decision_prompt: None,
             decision_answer: None,
+            merge_retries: 0,
+            merge_feedback: None,
         }
     }
 
@@ -1295,6 +1520,7 @@ mod tests {
                 ci_round: 0,
                 verify_done: None,
                 verify_total: None,
+                waiting_verify: false,
                 last_line: "verify".into(),
             },
         );
@@ -1316,16 +1542,16 @@ mod tests {
     fn verify_permit_enforces_limit_and_releases_on_drop() {
         use super::{Store, free_ram_gb};
         use std::fs;
-        let dir = std::env::temp_dir().join(format!("wc-orch-vperm-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("wc-orch-vperm-basic-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let store = Store::open(Some(dir.clone()), Some(dir.join("pool"))).unwrap();
 
-        let p0 = store.try_acquire_verify_permit(2).expect("permit 0");
-        let p1 = store.try_acquire_verify_permit(2).expect("permit 1");
-        assert!(store.try_acquire_verify_permit(2).is_none(), "limit 2 reached");
+        let p0 = store.try_acquire_verify_permit(2, 2).expect("permit 0");
+        let p1 = store.try_acquire_verify_permit(2, 2).expect("permit 1");
+        assert!(store.try_acquire_verify_permit(2, 2).is_none(), "limit 2 reached");
         drop(p0);
-        let p2 = store.try_acquire_verify_permit(2).expect("re-acquired after drop");
-        assert!(store.try_acquire_verify_permit(2).is_none(), "limit 2 reached again");
+        let p2 = store.try_acquire_verify_permit(2, 2).expect("re-acquired after drop");
+        assert!(store.try_acquire_verify_permit(2, 2).is_none(), "limit 2 reached again");
         drop(p1);
         drop(p2);
         if cfg!(windows) {
@@ -1364,6 +1590,7 @@ mod tests {
                 ci_round: 0,
                 verify_done: None,
                 verify_total: None,
+                waiting_verify: false,
                 last_line: "Waiting for verify slot".into(),
             },
         );
@@ -1391,6 +1618,402 @@ mod tests {
         );
         assert_eq!(parse_verify_eligible("ok   test_plants.py 1.4s"), None);
     }
+
+    #[test]
+    fn cycles_from_feed_tracks_multi_round_ping_pong() {
+        use super::{FeedEvent, cycles_from_feed};
+        let ev = |ts: u64, kind: &str, step: Option<&str>, dur: Option<u64>, msg: &str| FeedEvent {
+            ts,
+            kind: kind.into(),
+            step: step.map(String::from),
+            duration_s: dur,
+            model_info: Default::default(),
+            msg: msg.into(),
+        };
+        let feed = vec![
+            ev(100, "phase", Some("impl"), None, "IMPLEMENT (astra)"),
+            ev(140, "phase_end", Some("impl"), Some(40), "IMPLEMENT finished (40s)"),
+            ev(140, "phase", Some("verify"), None, "VERIFY"),
+            ev(150, "error", None, None, "FAIL test_offline_ui.py 4.9s wall"),
+            ev(160, "phase_end", Some("verify"), Some(20), "VERIFY finished (20s)"),
+            ev(160, "phase", Some("fix"), None, "FIX round 1/2 (astra)"),
+            ev(185, "info", None, None, "Fixed test_offline_ui.py and committed abc."),
+            ev(190, "phase_end", Some("fix"), Some(30), "FIX finished (30s)"),
+            ev(190, "phase", Some("verify"), None, "VERIFY"),
+            ev(205, "check", None, None, "VERIFY passed (lint + verify --changed + privacy)"),
+            ev(205, "phase_end", Some("verify"), Some(15), "VERIFY finished (15s)"),
+            ev(205, "phase", Some("review"), None, "REVIEW (opus diff-only)"),
+            ev(220, "phase_end", Some("review"), Some(15), "REVIEW finished (15s)"),
+            ev(220, "warn", Some("review_fix"), None, "Review requested must_fix:\n- missing test"),
+            ev(245, "phase_end", Some("review_fix"), Some(25), "REVIEW-FIX finished (25s)"),
+            ev(245, "phase", Some("verify"), None, "VERIFY"),
+            ev(255, "phase_end", Some("verify"), Some(10), "VERIFY finished (10s)"),
+            ev(255, "done", Some("ready"), None, "READY for merge-queue (orch/x @ abc)"),
+            ev(260, "merge_step", Some("merge"), None, "Merge-queue testing batch [x] onto main"),
+            ev(270, "phase_end", Some("merge"), Some(10), "Merge finished (10s)"),
+            ev(270, "warn", Some("merge_retry"), None, "Merge-queue conflict/failure with main — auto-requeued"),
+            ev(275, "info", Some("parked"), None, "Parked from board"),
+            // Large runner-down / parked gap (5000s) must NOT inflate any work phase duration.
+            ev(5275, "info", Some("requeued"), None, "Re-queued from board"),
+            ev(5280, "phase", Some("impl"), None, "IMPLEMENT (astra)"),
+            ev(5300, "phase_end", Some("impl"), Some(20), "IMPLEMENT finished (20s)"),
+            ev(5300, "phase", Some("verify"), None, "VERIFY"),
+            ev(5310, "phase_end", Some("verify"), Some(10), "VERIFY finished (10s)"),
+            ev(5310, "phase", Some("review"), None, "REVIEW (opus diff-only)"),
+            ev(5320, "check", None, None, "REVIEW approved"),
+            ev(5320, "phase_end", Some("review"), Some(10), "REVIEW finished (10s)"),
+            ev(5320, "done", Some("ready"), None, "READY for merge-queue (orch/x @ def)"),
+            ev(5325, "merge_step", Some("merge"), None, "Merge-queue testing batch [x] onto main"),
+            ev(5335, "phase_end", Some("merge"), Some(10), "Merge finished (10s)"),
+            ev(5335, "done", Some("merged"), None, "MERGED onto main @ 999 (pushed)"),
+        ];
+
+        // Compact mode (/api/state): keeps steps with kind/ts/duration_s, omits detail.
+        let compact = cycles_from_feed(&feed, false);
+        assert_eq!(compact.steps.len(), compact.trail.len());
+        assert!(compact.steps.iter().all(|s| s.detail.is_none()));
+        assert_eq!(compact.steps[0].duration_s, Some(40));
+        assert_eq!(compact.steps[10].kind, "parked");
+        assert_eq!(compact.steps[10].duration_s, Some(5000));
+        assert_eq!(compact.steps.last().unwrap().kind, "merged");
+        assert_eq!(compact.steps.last().unwrap().duration_s, Some(0));
+
+        // Detailed mode (/api/card/<id>): includes failure/summary details.
+        let c = cycles_from_feed(&feed, true);
+        assert_eq!(c.attempts, 2);
+        assert_eq!(c.verifies, 4);
+        assert_eq!(c.fixes, 1);
+        assert_eq!(c.reviews, 2);
+        assert_eq!(c.review_fixes, 1);
+        assert_eq!(c.merges, 2);
+        assert_eq!(
+            c.trail,
+            vec![
+                "impl", "verify", "fix", "verify", "review", "review_fix", "verify", "ready",
+                "merge", "merge_retry", "parked", "requeued", "impl", "verify", "review", "ready",
+                "merge", "merged"
+            ]
+        );
+        assert_eq!(c.steps.len(), c.trail.len());
+        assert_eq!(c.steps[1].duration_s, Some(20));
+        assert!(
+            c.steps[1].detail.as_deref().unwrap().contains("test_offline_ui.py"),
+            "verify step should list failing test: {:?}",
+            c.steps[1].detail
+        );
+        assert!(
+            c.steps[2].detail.as_deref().unwrap().contains("Fixed test_offline_ui.py"),
+            "fix step should capture summary: {:?}",
+            c.steps[2].detail
+        );
+        assert_eq!(c.steps[3].detail.as_deref(), Some("PASSED"));
+        assert_eq!(c.steps[14].detail.as_deref(), Some("Approved"));
+
+        // Merge-queue wait and verify carry distinct step kinds and exact durations.
+        let mq = vec![
+            ev(100, "merge_step", Some("merge"), None, "Merge-queue testing batch [t1]"),
+            ev(103, "phase_end", Some("merge"), Some(3), "Merge prep finished (3s)"),
+            ev(103, "wait", Some("merge_verify_wait"), None, "Waiting for verify slot (4/4 busy)"),
+            ev(163, "phase_end", Some("merge_verify_wait"), Some(60), "Merge verify slot acquired (60s)"),
+            ev(163, "merge_step", Some("merge_verify"), None, "Merge-queue running verify"),
+            ev(403, "phase_end", Some("merge_verify"), Some(240), "Merge verify passed (240s)"),
+            ev(406, "done", Some("merged"), None, "MERGED"),
+        ];
+        let mc = cycles_from_feed(&mq, true);
+        assert_eq!(mc.trail, vec!["merge", "merge_verify_wait", "merge_verify", "merged"]);
+        assert_eq!(mc.steps[0].duration_s, Some(3));
+        assert_eq!(mc.steps[1].duration_s, Some(60));
+        assert_eq!(mc.steps[2].duration_s, Some(240));
+        assert_eq!(mc.steps[3].duration_s, Some(0));
+    }
+
+    #[test]
+    fn verify_slot_budget_gives_p0_express_lane_and_makes_p1_yield_to_waiting_p0() {
+        use super::{SlotState, Store};
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("wc-orch-vbudget-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::open(Some(dir.clone()), Some(dir.join("pool"))).unwrap();
+        let q = QueueFile {
+            policy: Policy {
+                max_verify: 2,
+                ..Policy::default()
+            },
+            tasks: vec![
+                mk("p0-a", "P0", "verifying", &[], None),
+                mk("p1-a", "P1", "verifying", &[], None),
+            ],
+        };
+        store.save_queue(&q).unwrap();
+
+        // With open P0 and nobody waiting yet: P0 gets 2/2 permits; P1 capped to 1/2 (P0 express lane).
+        assert_eq!(store.verify_slot_budget(1).unwrap(), Ok((2, 2)));
+        assert_eq!(store.verify_slot_budget(2).unwrap(), Ok((1, 2)));
+
+        // When P0 is actively waiting for a verify slot, P1 must yield completely.
+        store
+            .mutate_runtime(|rt| {
+                rt.slots.insert(
+                    "slot-1".into(),
+                    SlotState {
+                        slot: "slot-1".into(),
+                        task_id: Some("p0-a".into()),
+                        branch: Some("orch/p0-a".into()),
+                        phase: "VERIFY".into(),
+                        worker: Some("astra".into()),
+                        pid: None,
+                        owner_pid: Some(std::process::id()),
+                        started_at: 100,
+                        last_activity: 100,
+                        turns: 1,
+                        tokens: 0,
+                        ci_round: 0,
+                        verify_done: None,
+                        verify_total: None,
+                        waiting_verify: true,
+                        last_line: "Waiting".into(),
+                    },
+                );
+            })
+            .unwrap();
+        assert_eq!(store.verify_slot_budget(1).unwrap(), Ok((2, 2)));
+        assert!(store.verify_slot_budget(2).unwrap().is_err());
+
+        // Once all P0s are done, P1 gets full 2/2 verify concurrency.
+        store.update_task("p0-a", |t| t.status = "done".into()).unwrap();
+        store.mutate_runtime(|rt| rt.slots.clear()).unwrap();
+        assert_eq!(store.verify_slot_budget(2).unwrap(), Ok((2, 2)));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rebuild_lock_blocks_workers_until_released_or_cancelled() {
+        use super::Store;
+        use std::{
+            fs,
+            sync::{
+                Arc,
+                atomic::{AtomicBool, Ordering},
+            },
+        };
+        let dir = std::env::temp_dir().join(format!("wc-orch-rebuild-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Arc::new(Store::open(Some(dir.clone()), Some(dir.join("pool"))).unwrap());
+
+        let guard = store.acquire_rebuild_lock().unwrap();
+        let done = Arc::new(AtomicBool::new(false));
+        let s2 = Arc::clone(&store);
+        let d2 = Arc::clone(&done);
+        let handle = std::thread::spawn(move || {
+            s2.wait_for_rebuild("t-rebuild");
+            d2.store(true, Ordering::SeqCst);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        assert!(!done.load(Ordering::SeqCst), "worker must wait while rebuild lock is held");
+        drop(guard);
+        handle.join().unwrap();
+        assert!(done.load(Ordering::SeqCst));
+
+        // Cancel wakes waiter immediately even if lock stays held.
+        let _guard2 = store.acquire_rebuild_lock().unwrap();
+        store.request_cancel("t-cancel").unwrap();
+        store.wait_for_rebuild("t-cancel");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn verify_permit_counts_total_busy_so_p1_cannot_steal_reserved_p0_lane() {
+        use super::Store;
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("wc-orch-vperm-express-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::open(Some(dir.clone()), Some(dir.join("pool"))).unwrap();
+
+        // Fill all 4 permits, then release index 2 while index 3 (the P0 express lane) stays held.
+        let _p0 = store.try_acquire_verify_permit(4, 4).unwrap();
+        let _p1 = store.try_acquire_verify_permit(4, 4).unwrap();
+        let p2 = store.try_acquire_verify_permit(4, 4).unwrap();
+        let _p3 = store.try_acquire_verify_permit(4, 4).unwrap();
+        drop(p2);
+
+        // 3 of 4 are busy (0, 1, 3): a P1 capped at 3/4 MUST be refused even though index 2 is free.
+        assert!(
+            store.try_acquire_verify_permit(3, 4).is_none(),
+            "P1 must not take the 4th total slot when P0 express lane (index 3) is held"
+        );
+        // A P0 with limit 4/4 CAN claim the free slot (index 2).
+        let p_p0 = store.try_acquire_verify_permit(4, 4);
+        assert!(p_p0.is_some());
+        drop(p_p0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn live_owner_with_exited_child_pid_is_still_alive() {
+        let s = super::SlotState {
+            slot: "slot-1".into(),
+            task_id: Some("t1".into()),
+            branch: Some("orch/t1".into()),
+            phase: "VERIFY".into(),
+            worker: Some("astra".into()),
+            pid: Some(u32::MAX), // dead child PID (e.g. verify just exited)
+            owner_pid: Some(std::process::id()), // live per-slot runner
+            started_at: 100,
+            last_activity: 100,
+            turns: 1,
+            tokens: 0,
+            ci_round: 0,
+            verify_done: None,
+            verify_total: None,
+            waiting_verify: false,
+            last_line: "VERIFY finished".into(),
+        };
+        assert!(s.is_alive(), "live owner_pid must keep slot alive after child exits");
+    }
+}
+
+fn feed_tail(mut events: Vec<FeedEvent>, tail: usize) -> Vec<FeedEvent> {
+    if tail > 0 && events.len() > tail {
+        return events.split_off(events.len() - tail);
+    }
+    events
+}
+
+fn clip_detail(s: &str, max: usize) -> String {
+    let one_line = s.trim().replace('\r', "").replace('\n', " ");
+    if one_line.chars().count() <= max {
+        one_line
+    } else {
+        let p: String = one_line.chars().take(max.saturating_sub(3)).collect();
+        format!("{p}...")
+    }
+}
+
+fn is_point_step(step: &str) -> bool {
+    step == "merged"
+}
+
+/// Keep model changes scoped to the open step, even in compact snapshots without prose.
+pub fn cycles_from_feed(events: &[FeedEvent], include_detail: bool) -> TaskCycles {
+    let mut c = TaskCycles::default();
+    let mut verify_fails: Vec<String> = Vec::new();
+
+    for ev in events {
+        let k = ev.kind.as_str();
+        let m = ev.msg.as_str();
+
+        if k == "model" {
+            if let Some(step) = c.steps.last_mut()
+                && step.duration_s.is_none()
+            {
+                step.model_info = ev.model_info.clone();
+            }
+            continue;
+        }
+
+        if let Some(step) = ev.step.as_deref() {
+            if k == "phase_end" {
+                if let Some(last) = c.steps.last_mut()
+                    && last.kind == step
+                    && last.duration_s.is_none()
+                {
+                    last.duration_s = ev.duration_s.or_else(|| Some(ev.ts.saturating_sub(last.ts)));
+                }
+                continue;
+            }
+            // Close any previous still-open active step before opening the next structured step
+            // (covers crashed runs that never emitted `phase_end`).
+            if let Some(prev) = c.steps.last_mut()
+                && prev.duration_s.is_none()
+            {
+                prev.duration_s = Some(ev.ts.saturating_sub(prev.ts));
+            }
+
+            // Avoid duplicate adjacent identical point/wait markers.
+            if (is_point_step(step) || matches!(step, "verify_wait" | "merge_verify_wait"))
+                && c.trail.last().map(String::as_str) == Some(step)
+            {
+                continue;
+            }
+
+            let mut detail_text = m.to_string();
+            match step {
+                "impl" => {
+                    c.attempts += 1;
+                    verify_fails.clear();
+                }
+                "verify" => {
+                    c.verifies += 1;
+                    verify_fails.clear();
+                    detail_text = "Running checks".into();
+                }
+                "fix" => {
+                    c.fixes += 1;
+                    if !verify_fails.is_empty() {
+                        detail_text = format!("{m} — fixing: {}", verify_fails.join(", "));
+                    }
+                    verify_fails.clear();
+                }
+                "review" => {
+                    c.reviews += 1;
+                }
+                "review_fix" => {
+                    c.review_fixes += 1;
+                }
+                "merge" => {
+                    c.merges += 1;
+                    verify_fails.clear();
+                }
+                _ => {}
+            }
+
+            c.trail.push(step.into());
+            c.steps.push(CycleStep {
+                kind: step.into(),
+                ts: ev.ts,
+                duration_s: if is_point_step(step) { Some(0) } else { None },
+                detail: include_detail.then(|| clip_detail(&detail_text, 220)),
+                model_info: ModelInfo::default(),
+            });
+            continue;
+        }
+
+        if include_detail
+            && let Some(last) = c.steps.last_mut()
+        {
+            if k == "error" && m.starts_with("FAIL ") {
+                let suite = m
+                    .trim_start_matches("FAIL ")
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or(m)
+                    .to_string();
+                if !verify_fails.contains(&suite) && verify_fails.len() < 6 {
+                    verify_fails.push(suite);
+                }
+                if matches!(last.kind.as_str(), "verify" | "merge" | "merge_verify") {
+                    last.detail = Some(clip_detail(&format!("FAILED: {}", verify_fails.join(", ")), 220));
+                }
+            } else if k == "warn"
+                && m.starts_with("VERIFY failed")
+                && last.kind == "verify"
+                && verify_fails.is_empty()
+            {
+                last.detail = Some(clip_detail(m, 220));
+            } else if k == "check" && m.starts_with("VERIFY passed") && last.kind == "verify" {
+                last.detail = Some("PASSED".into());
+            } else if k == "check" && m == "REVIEW approved" && last.kind == "review" {
+                last.detail = Some("Approved".into());
+            } else if k == "info"
+                && matches!(last.kind.as_str(), "impl" | "fix" | "review_fix")
+                && !m.starts_with("Review backlog")
+                && !m.starts_with("Synced branch")
+            {
+                last.detail = Some(clip_detail(m, 220));
+            }
+        }
+    }
+    c
 }
 
 /// Extract `<N>` from `wc-dev verify`'s header line (`..., <N> eligible, ...`).

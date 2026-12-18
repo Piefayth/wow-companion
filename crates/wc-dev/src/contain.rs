@@ -10,6 +10,7 @@ use std::{
     collections::BTreeMap,
     ffi::{OsString, c_void},
     mem::size_of,
+    net::{Ipv4Addr, TcpListener},
     os::windows::{
         io::{AsRawHandle, RawHandle},
         process::CommandExt,
@@ -173,7 +174,7 @@ pub fn companion(args: &[String]) -> Result<Command> {
     let (args, env) = companion_plan(args, engine)?;
     let mut cmd = Command::new("cargo");
     cmd.args(args).envs(env);
-    apply_compile_cache(&mut cmd, |k| std::env::var_os(k));
+    apply_compile_cache(&mut cmd, |k| std::env::var_os(k), default_cache_candidates)?;
     Ok(cmd)
 }
 
@@ -208,7 +209,7 @@ fn engine() -> Result<Engine> {
 pub fn cargo(args: &[String]) -> Result<Command> {
     let mut cmd = Command::new("cargo");
     cmd.args(plan(args)?);
-    apply_compile_cache(&mut cmd, |k| std::env::var_os(k));
+    apply_compile_cache(&mut cmd, |k| std::env::var_os(k), default_cache_candidates)?;
     Ok(cmd)
 }
 
@@ -216,7 +217,7 @@ pub fn cargo(args: &[String]) -> Result<Command> {
 pub fn cargo_with_env(args: &[String], env: &BTreeMap<String, String>) -> Result<Command> {
     let mut cmd = Command::new("cargo");
     cmd.args(plan(args)?).env_clear().envs(env);
-    apply_compile_cache(&mut cmd, |k| env.get(k).map(OsString::from));
+    apply_compile_cache(&mut cmd, |k| env.get(k).map(OsString::from), default_cache_candidates)?;
     Ok(cmd)
 }
 
@@ -247,22 +248,18 @@ pub(crate) fn count_cache_resolutions<T>(f: impl FnOnce() -> T) -> (T, usize) {
     (out, count)
 }
 
-fn apply_compile_cache(cmd: &mut Command, env: impl Fn(&str) -> Option<OsString>) {
-    apply_compile_cache_with_candidates(cmd, env, default_cache_candidates);
-}
-
-fn apply_compile_cache_with_candidates(
+fn apply_compile_cache(
     cmd: &mut Command,
     env: impl Fn(&str) -> Option<OsString>,
     candidates: impl FnOnce() -> Vec<PathBuf>,
-) {
+) -> Result<()> {
     #[cfg(test)]
     CACHE_RESOLUTIONS.with(|c| c.set(c.get() + 1));
     if env("RUSTC_WRAPPER").is_some() {
-        return;
+        return Ok(());
     }
     let Ok(wrapper) = which::which_in("sccache", env("PATH"), ".") else {
-        return;
+        return Ok(());
     };
     let explicit_dir = env("SCCACHE_DIR").filter(|v| !v.is_empty()).map(PathBuf::from);
     let cache_dir = match explicit_dir {
@@ -271,18 +268,23 @@ fn apply_compile_cache_with_candidates(
             let system_drive = env("SYSTEMDRIVE")
                 .and_then(|v| v.into_string().ok())
                 .unwrap_or_else(|| "C:".into());
-            let candidates = candidates();
-            let Some(dir) = non_system_cache_dir(&candidates, &system_drive) else {
-                return;
+            let Some(dir) = non_system_cache_dir(&candidates(), &system_drive) else {
+                return Ok(());
             };
             dir
         }
     };
     cmd.env("RUSTC_WRAPPER", wrapper).env("SCCACHE_DIR", cache_dir);
-    // sccache cannot cache rustc invocations with -C incremental=...; disable unless caller opted in.
+    // The job kills its sccache server when Cargo exits. Other jobs can share the disk cache
+    // but must not send compiles to that server.
+    if env("SCCACHE_SERVER_PORT").is_none() {
+        let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        cmd.env("SCCACHE_SERVER_PORT", socket.local_addr()?.port().to_string());
+    }
     if env("CARGO_INCREMENTAL").is_none() {
         cmd.env("CARGO_INCREMENTAL", "0");
     }
+    Ok(())
 }
 
 fn drive_prefix(path: &Path) -> Option<String> {
@@ -455,14 +457,10 @@ mod tests {
                 .collect();
             let mut cmd = Command::new("cargo");
             let mut discovered = false;
-            apply_compile_cache_with_candidates(
-                &mut cmd,
-                |k| map.get(k).cloned(),
-                || {
-                    discovered = true;
-                    candidates.to_vec()
-                },
-            );
+            apply_compile_cache(&mut cmd, |k| map.get(k).cloned(), || {
+                discovered = true;
+                candidates.to_vec()
+            }).unwrap();
             let out = cmd
                 .get_envs()
                 .filter_map(|(k, v)| Some((k.to_string_lossy().into_owned(), v?.to_string_lossy().into_owned())))
@@ -482,13 +480,20 @@ mod tests {
         assert!(absent.is_empty());
         assert!(!discovered);
 
-        // Present on PATH: enables RUSTC_WRAPPER, puts SCCACHE_DIR on first non-system drive, disables incremental.
         let path_str = dir.to_str().unwrap();
-        let (active, discovered) = envs(&[("PATH", path_str), ("SYSTEMDRIVE", "C:")], &mixed);
+        let defaults = [("PATH", path_str), ("SYSTEMDRIVE", "C:")];
+        let (active, discovered) = envs(&defaults, &mixed);
         assert!(discovered);
         assert!(active["RUSTC_WRAPPER"].to_ascii_lowercase().ends_with("sccache.cmd"));
         assert_eq!(active["SCCACHE_DIR"], r"S:\wc-sccache");
         assert_eq!(active["CARGO_INCREMENTAL"], "0");
+
+        let port = active["SCCACHE_SERVER_PORT"].parse::<u16>().unwrap();
+        assert_ne!(port, 0);
+        let _server = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
+        let (other, _) = envs(&defaults, &mixed);
+        assert_ne!(active["SCCACHE_SERVER_PORT"], other["SCCACHE_SERVER_PORT"]);
+        assert_eq!(active["SCCACHE_DIR"], other["SCCACHE_DIR"]);
 
         // Skips default cache activation when all candidate drives match SYSTEMDRIVE.
         let (skipped, discovered) = envs(&[("PATH", path_str), ("SYSTEMDRIVE", "C:")], &all_system);
@@ -500,18 +505,19 @@ mod tests {
         assert!(opt_out.is_empty());
         assert!(!discovered);
 
-        // Explicit SCCACHE_DIR (even on SYSTEMDRIVE) and CARGO_INCREMENTAL are preserved verbatim without discovery.
         let (custom, discovered) = envs(
             &[
                 ("PATH", path_str),
                 ("SYSTEMDRIVE", "C:"),
                 ("SCCACHE_DIR", r"C:\explicit-cache"),
+                ("SCCACHE_SERVER_PORT", "4227"),
                 ("CARGO_INCREMENTAL", "1"),
             ],
             &all_system,
         );
         assert!(!discovered);
         assert_eq!(custom["SCCACHE_DIR"], r"C:\explicit-cache");
+        assert!(!custom.contains_key("SCCACHE_SERVER_PORT"));
         assert!(!custom.contains_key("CARGO_INCREMENTAL"));
 
         fs::remove_dir_all(&dir).unwrap();

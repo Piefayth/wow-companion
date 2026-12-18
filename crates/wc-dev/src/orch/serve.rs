@@ -339,6 +339,7 @@ fn handle_client(mut stream: TcpStream, ctx: &ServerCtx) -> Result<()> {
                     "feed": item.get("feed").cloned().unwrap_or_else(|| serde_json::json!([])),
                     "decisions": v.get("decisions").cloned().unwrap_or_else(|| serde_json::json!([])),
                     "metrics": item.get("metrics").cloned().unwrap_or(serde_json::Value::Null),
+                    "cycles": item.get("cycles").cloned().unwrap_or(serde_json::Value::Null),
                 });
                 return write_response(&mut stream, "200 OK", "application/json", &serde_json::to_vec(&payload)?);
             }
@@ -348,13 +349,14 @@ fn handle_client(mut stream: TcpStream, ctx: &ServerCtx) -> Result<()> {
                 return write_response(&mut stream, "404 Not Found", "application/json", br#"{"error":"not found"}"#);
             };
             let spec = std::fs::read_to_string(store.spec_path(&id)).ok();
-            let feed = store.read_feed(&id, 200);
+            let (cycles, feed) = store.read_activity(&id, 200, true);
             let decisions = store.matching_decisions(&task).unwrap_or_default();
             let card_metrics = metrics::latest_for_task(&store.root, &id);
             let payload = serde_json::json!({
                 "task": task,
                 "spec": spec,
                 "feed": feed,
+                "cycles": cycles,
                 "decisions": decisions,
                 "metrics": card_metrics,
             });
@@ -379,14 +381,14 @@ fn handle_client(mut stream: TcpStream, ctx: &ServerCtx) -> Result<()> {
             let id = percent_decode(&p["/api/park/".len()..]);
             let store = ctx.store()?;
             store.update_task(&id, |t| t.status = "parked".into())?;
-            let _ = store.append_feed(&id, "info", "Parked from board");
+            let _ = store.append_step(&id, "info", "parked", None, "Parked from board");
             write_json_ok(&mut stream, r#"{"ok":true}"#)
         }
         ("POST", p) if p.starts_with("/api/requeue/") => {
             let id = percent_decode(&p["/api/requeue/".len()..]);
             let store = ctx.store()?;
             store.update_task(&id, |t| t.status = "queued".into())?;
-            let _ = store.append_feed(&id, "info", "Re-queued from board");
+            let _ = store.append_step(&id, "info", "requeued", None, "Re-queued from board");
             write_json_ok(&mut stream, r#"{"ok":true}"#)
         }
         ("POST", p) if p.starts_with("/api/stop/") => {
@@ -507,6 +509,8 @@ pub fn approve_task(store: &Store, id: &str, answer: Option<&str>) -> Result<()>
     store.update_task(id, |t| {
         t.status = "queued".into();
         t.decision_prompt = None;
+        t.merge_retries = 0;
+        t.merge_feedback = None;
         if let Some(ans) = answer {
             t.decision_answer = Some(ans.to_string());
         }
@@ -515,7 +519,7 @@ pub fn approve_task(store: &Store, id: &str, answer: Option<&str>) -> Result<()>
         Some(ans) => format!("Approved & re-queued with decision: {ans}"),
         None => "Approved & re-queued".into(),
     };
-    store.append_feed(id, "info", msg)?;
+    store.append_step(id, "info", "requeued", None, msg)?;
     Ok(())
 }
 
@@ -554,7 +558,7 @@ pub fn stop_task(store: &Store, id: &str) -> Result<()> {
     if !had_slot {
         // No active worker thread to consume the cancel flag.
         store.clear_cancel(id);
-        store.append_feed(id, "warn", "Stopped & parked by operator")?;
+        store.append_step(id, "warn", "parked", None, "Stopped & parked by operator")?;
     } else {
         store.append_feed(id, "warn", "Stop requested — terminating process tree and saving WIP")?;
     }
@@ -602,6 +606,8 @@ pub fn enqueue_task(store: &Store, title: &str, priority: &str, notes: Option<St
             notes,
             decision_prompt: None,
             decision_answer: None,
+            merge_retries: 0,
+            merge_feedback: None,
         });
         store.save_queue(&q)?;
         store.append_feed(&id, "info", format!("Enqueued ({priority}): {title}"))?;
@@ -780,6 +786,7 @@ mod tests {
                     ci_round: 0,
                     verify_done: None,
                     verify_total: None,
+                    waiting_verify: false,
                     last_line: "Running verify".into(),
                 },
             );

@@ -160,6 +160,9 @@ pub enum Action {
         /// Milliseconds to wait after navigation for data & paint (default: 800).
         #[arg(long, default_value_t = 800)]
         wait_ms: u64,
+        /// Hard overall timeout in seconds before killing the browser tree (default: 15).
+        #[arg(long, default_value_t = 15)]
+        timeout_secs: u64,
     },
     /// Supervise the persistent stack (serve + panel-watch + cloudflared + optional worker loop) with 7-day idle reminder.
     Up {
@@ -422,6 +425,7 @@ pub fn execute(cmd: Orch) -> Result<bool> {
             url,
             full_page,
             wait_ms,
+            timeout_secs,
         } => {
             shot::run(
                 &store,
@@ -435,6 +439,7 @@ pub fn execute(cmd: Orch) -> Result<bool> {
                     url,
                     full_page,
                     wait_ms,
+                    timeout_secs,
                 },
             )?;
             Ok(true)
@@ -575,6 +580,7 @@ fn run_loop(
                                             ci_round: 0,
                                             verify_done: None,
                                             verify_total: None,
+                                            waiting_verify: false,
                                             last_line: "Launching worker process".into(),
                                         },
                                     );

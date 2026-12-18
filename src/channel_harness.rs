@@ -7,6 +7,7 @@ use crate::bells::{SETS, SLOTS};
 use crate::inbox::{self, Io as InboxIo, Writes};
 use crate::ledger::{Book, Held};
 use crate::message::{Line, Msg, State};
+use crate::wire::{Response, Setting};
 use crate::session::{Key, Mailbox, Session};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -59,11 +60,10 @@ enum Ev {
     /// A new status held (`channel::hold`).
     Status(u32),
     /// A status made now (its revision taken) but delivered only after the next
-    /// event: the heartbeat's snapshot racing an answer's.
+    /// event: the heartbeat's snapshot racing a receipt's.
     StatusLate(u32),
-    /// A settings answer: the status it depends on held, then the answer
-    /// (`channel::answer`).
-    Answer(u32),
+    /// Hold status before a settings receipt in the same batch.
+    Receipt(u32),
     Seen,
     SeenStale,
     Complete,
@@ -398,12 +398,12 @@ impl World {
                 let rev = self.next_revision();
                 self.late = Some((*id, rev));
             }
-            Ev::Answer(id) => {
-                self.admit(*id, "answer");
+            Ev::Receipt(id) => {
+                self.admit(*id, "receipt");
                 let rev = self.next_revision();
                 self.send(vec![
                     Pending::Hold("status".into(), Some(Msg::new("status").text("text", &format!("s{id}"))), rev, Delivery::Wake, None),
-                    Pending::Event(Some(self.session_now().key()), Msg::new("answer").text("text", &format!("n{id}")).text("after", &format!("s{id}"))),
+                    Pending::Event(Some(self.session_now().key()), Response::Changed(Setting::Binding(format!("s{id}"))).receipt(&format!("n{id}"))),
                 ]);
             }
             Ev::ReloadDuringMail(n) => self.reloads_during_mail = *n,
@@ -609,7 +609,11 @@ impl InboxIo for World {
     fn rung(&self, set: u64, n: u32) -> io::Result<bool> { Ok(self.rung.contains(&(set, n))) }
     fn outcome(&mut self, msg: &Msg, result: Result<u32, &str>) {
         if result.is_err() && let Some((_, n)) = msg.action_receipt() { self.withheld.push(n); }
-        self.trace.push(Step::Outcome(self.outstanding.remove(0), result.ok()));
+        let id = self.outstanding.remove(0);
+        if msg.kind() == Some("receipt") && msg.receipt_key() != Some(&format!("n{id}")) {
+            self.violations.push(format!("P5 expected key n{id}, got {:?}", msg.receipt_key()));
+        }
+        self.trace.push(Step::Outcome(id, result.ok()));
     }
     fn ring(&mut self, set: u64, n: u32) -> io::Result<()> {
         self.fail(Fault::Ring)?;
@@ -672,7 +676,7 @@ fn history(seed: u64, len: usize, bursts: bool) -> Vec<Ev> {
             29 => Ev::Finish(id, State::Failed),
             30..=32 => Ev::Status(id),
             33..=34 => Ev::StatusLate(id),
-            35..=39 => Ev::Answer(id),
+            35..=39 => Ev::Receipt(id),
             40..=59 => Ev::Line(id, r.below(2) == 0),
             60..=62 => Ev::Settle,
             63 => Ev::Retire,
@@ -790,8 +794,8 @@ fn the_replayed_traces_are_the_harness_s_own() {
 
 #[test]
 fn a_status_made_earlier_never_replaces_one_made_later() {
-    // the heartbeat's snapshot (made first, delivered last) racing an answer's
-    let history = [Ev::Open, Ev::Reload, Ev::Seen, Ev::StatusLate(1), Ev::Answer(2), Ev::Now(3), Ev::Now(4)];
+    // the heartbeat's snapshot (made first, delivered last) racing a receipt's
+    let history = [Ev::Open, Ev::Reload, Ev::Seen, Ev::StatusLate(1), Ev::Receipt(2), Ev::Now(3), Ev::Now(4)];
     let (violations, trace) = run(&history);
     let last_mail = trace.iter().rev().find_map(|s| match s { Step::Mail(m, _) => Some(String::from_utf8_lossy(m).into_owned()), _ => None }).unwrap_or_default();
     assert!(violations.is_empty(), "{violations:?}");
@@ -1224,12 +1228,24 @@ fn before_watch(reloaded: bool, admit: impl FnOnce()) -> World {
 }
 
 #[test]
-fn early_settings_answer_and_receipt() {
+fn p5_every_receipt_names_its_strip_item() {
     let w = before_watch(true, || {
-        super::answer(Msg::new("answer"), vec![("status", Msg::new("status"), 1, Delivery::Wake)]);
-        super::send(&crate::message::read("request"));
+        let replies = [
+            Response::Read,
+            Response::Changed(Setting::Applied),
+            Response::Changed(Setting::Binding("capture".into())),
+            Response::Changed(Setting::Created("c1".into())),
+            Response::Changed(Setting::Restored("c2".into())),
+            Response::Refused { field: Some("mic".into()), why: "missing".into() },
+            Response::Refused { field: None, why: "invalid".into() },
+        ];
+        for (i, response) in replies.into_iter().enumerate() {
+            super::answer(&format!("n{}", i + 1), response, || (Msg::new("status"), 1));
+        }
     });
-    assert!(w.mail_text().contains("kind = \"answer\"") && w.mail_text().contains("kind = \"read\""), "{:?}", w.trace);
+    assert!(w.violations.is_empty(), "{:?}", w.violations);
+    assert_eq!(w.mail_text().matches("kind = \"receipt\"").count(), 7);
+    assert!(w.mail_text().contains("kind = \"status\""), "{:?}", w.trace);
 }
 
 #[test]

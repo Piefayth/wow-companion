@@ -588,9 +588,9 @@ class LinkBridge:
         """The page of the slot's last streamed revision: pass it to grow that page."""
         return self._panel_pages[slot]
 
-    def ack_strip(self, key: str, pump: bool = True) -> None:
-        """Send a real `kind = "read"` Mail receipt to retire a displayed `WowCompanionStrip` payload."""
-        self.send_mail([{"kind": "read", "key": key}], pump=pump)
+    def receipt(self, key: str, pump: bool = True) -> None:
+        """Retire the displayed strip item through Mail."""
+        self.send_mail([{"kind": "receipt", "key": key}], pump=pump)
 
     def dev_load(
         self,
@@ -618,7 +618,7 @@ class LinkBridge:
         replies = self.pop_strips()
         reply = replies[-1] if replies else ""
         if reply:
-            self.ack_strip(key, pump=True)
+            self.receipt(key, pump=True)
         return reply
 
     def dev_restore(
@@ -645,5 +645,5 @@ class LinkBridge:
         replies = self.pop_strips()
         reply = replies[-1] if replies else ""
         if reply:
-            self.ack_strip(key, pump=True)
+            self.receipt(key, pump=True)
         return reply
