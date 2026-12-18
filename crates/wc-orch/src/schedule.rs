@@ -1,7 +1,7 @@
 //! Which jobs start now, and why every other card waits: one pure function, so the board's
 //! reasons and the launches can never disagree.
 use crate::{
-    machine::{JobKind, Stage, TaskState},
+    machine::{JobKind, TaskState},
     model::{Policy, Task, agents},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -48,7 +48,6 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -
     }
 
     let landed: BTreeSet<&str> = cards.iter().filter(|c| c.state.is_landed()).map(|c| c.task.id.as_str()).collect();
-    let deps_met = |c: &Card| c.task.depends_on.iter().all(|d| landed.contains(d.as_str()));
     let mut free_slots: Vec<String> = slot_names(policy);
     let mut lanes: BTreeMap<&str, &str> = BTreeMap::new();
     let mut merging = false;
@@ -61,16 +60,6 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -
         }
         merging |= c.state.running.as_ref().is_some_and(|r| r.kind == JobKind::Merge);
     }
-    let p0_lanes: Option<BTreeSet<Option<&str>>> = policy
-        .p0_lock
-        .then(|| {
-            cards
-                .iter()
-                .filter(|c| c.task.is_p0() && deps_met(c) && in_play(c.state))
-                .map(|c| c.task.lane.as_deref())
-                .collect::<BTreeSet<_>>()
-        })
-        .filter(|l| !l.is_empty());
 
     // Compute is not rationed here: every compile, test and check takes CPU tickets while it
     // runs (wc-tickets), so a card in its slot starts its next job at once.
@@ -101,10 +90,6 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -
                 let lane = c.task.lane.as_deref();
                 let why = if !missing.is_empty() {
                     Some(format!("waiting on {}", missing.join(", ")))
-                } else if let Some(p0) = p0_lanes.as_ref().filter(|_| !c.task.is_p0())
-                    && !(policy.p0_backfill_disjoint && c.task.rank() == 2 && lane.is_some() && !p0.contains(&lane))
-                {
-                    Some("P0 cards go first".to_string())
                 } else if let Some(holder) = lane.and_then(|l| lanes.get(l)) {
                     Some(format!("lane {} is used by {holder}", lane.unwrap_or_default()))
                 } else if free_slots.is_empty() {
@@ -156,15 +141,10 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -
     out
 }
 
-/// A card still moving toward a merge without a human.
-fn in_play(s: &TaskState) -> bool {
-    !matches!(s.stage, Stage::Landed { .. } | Stage::Decide { .. } | Stage::BaseBroken { .. } | Stage::Parked)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::machine::{Rules, Running};
+    use crate::machine::{Rules, Running, Stage};
 
     const R: Rules = Rules { tries: 4, max_batch: 4, review: false };
 
@@ -193,40 +173,30 @@ mod tests {
     }
 
     #[test]
-    fn p0_cards_claim_slots_first_and_lock_out_others() {
-        let tasks = [task("p1", "P1"), task("a", "P0"), task("b", "P0")];
-        let states = [TaskState::new(R), TaskState::new(R), TaskState::new(R)];
-        let plan = run(&tasks, &states, &policy(4));
+    fn higher_priority_cards_claim_slots_first_and_lower_fill_the_rest() {
+        let tasks = [task("p2", "P2"), task("p1", "P1"), task("a", "P0"), task("pre", "P0-PRE")];
+        let states = [TaskState::new(R), TaskState::new(R), TaskState::new(R), TaskState::new(R)];
+        let plan = run(&tasks, &states, &policy(3));
         assert_eq!(
             launched(&plan),
-            vec![(JobKind::Work, "a".into(), "slot-1".into()), (JobKind::Work, "b".into(), "slot-2".into())]
+            vec![
+                (JobKind::Work, "pre".into(), "slot-1".into()),
+                (JobKind::Work, "a".into(), "slot-2".into()),
+                (JobKind::Work, "p1".into(), "slot-3".into()),
+            ]
         );
-        assert_eq!(plan.waiting["p1"], "P0 cards go first");
+        assert_eq!(plan.waiting["p2"], "all slots busy");
     }
 
     #[test]
-    fn a_p0_waiting_on_a_human_or_on_deps_does_not_lock_anyone() {
+    fn deps_hold_a_card_without_blocking_other_slots() {
         let mut blocked = task("a", "P0");
         blocked.depends_on = vec!["zzz".into()];
-        let tasks = [task("p1", "P1"), blocked, task("c", "P0")];
-        let states = [TaskState::new(R), TaskState::new(R), at(Stage::Decide { reason: "?".into() }, None)];
+        let tasks = [task("p1", "P1"), blocked];
+        let states = [TaskState::new(R), TaskState::new(R)];
         let plan = run(&tasks, &states, &policy(4));
         assert_eq!(launched(&plan), vec![(JobKind::Work, "p1".into(), "slot-1".into())]);
         assert_eq!(plan.waiting["a"], "waiting on zzz");
-    }
-
-    #[test]
-    fn disjoint_p1_backfills_only_when_allowed() {
-        let mut a = task("a", "P0");
-        a.lane = Some("channel".into());
-        let mut p1 = task("p1", "P1");
-        p1.lane = Some("nav".into());
-        let tasks = [a, p1];
-        let states = [TaskState::new(R), TaskState::new(R)];
-        let mut p = policy(4);
-        assert_eq!(run(&tasks, &states, &p).launches.len(), 1);
-        p.p0_backfill_disjoint = true;
-        assert_eq!(run(&tasks, &states, &p).launches.len(), 2);
     }
 
     #[test]
