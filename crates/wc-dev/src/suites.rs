@@ -7,11 +7,7 @@ use anyhow::{Result, ensure};
 use std::path::Path;
 
 const AREAS: &[(&str, &str, &str)] = &[
-    (
-        "common",
-        "agent_ergonomics api_surface game_data guard inputs luagame plants repository_paths requirements",
-        "",
-    ),
+    ("common", "", ""),
     (
         "compendium",
         "book chart checklist checklist_window checkpoint claim_zones combatlog compendium_characterization
@@ -24,7 +20,7 @@ const AREAS: &[(&str, &str, &str)] = &[
         data_coverage drop_geography eglink_gaps eglink_pack harvest harvest_archive harvest_mode loot lootdata map_look
         map_overlays npc_identity pack_publish places_fusion places_pack
         presence_batch record_off sim_places spells_pack terrain_publish",
-        "agent_panel combat_window startup_clock items nav window_cross page_chrome npc_guides crown input_latency",
+        "agent_panel combat_window startup_clock items window_cross page_chrome input_latency",
     ),
     (
         "agent",
@@ -36,8 +32,8 @@ const AREAS: &[(&str, &str, &str)] = &[
     ),
     (
         "nav",
-        "arrow_display arrow_incidents crown nav_corpse nav_stability npc_guides plan route thunder_bluff",
-        "nav terrain_publish checklist creature_map compendium_precompute compendium_providers
+        "",
+        "terrain_publish checklist creature_map compendium_precompute compendium_providers
         errands_route agent_panel input_latency",
     ),
     (
@@ -53,10 +49,10 @@ const AREAS: &[(&str, &str, &str)] = &[
     (
         "motion",
         "background bars_layout chat_motion controller_mouse_parity input_latency input_parity lamp_scale motion_core
-        mouse_buttons mouse_controls nav offline_ui page_chrome sc_collections simplecontroller tabs
+        mouse_buttons mouse_controls offline_ui page_chrome sc_collections simplecontroller tabs
         window_cross window_standalone",
         "agent_panel combat_window transcript_live dynamic_tabs checklist_window
-        auction_counter bags_full errands_route mail_places arrow_display",
+        auction_counter bags_full errands_route mail_places",
     ),
     (
         "mcp",
@@ -67,12 +63,9 @@ const AREAS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-pub const PRIVATE: [(&str, &str); 1] = [("test_arrow_incidents.py", "ArrowIncidents.lua")];
-
 /// Every Python suite that drives `wow-companion.exe` (one owner for both `verify` preparation
 /// and `impact` static Rust-crate fallback).
 pub const COMPANION_BINARY: &[&str] = &[
-    "test_guard.py",
     "test_fullstack_sim.py",
     "test_items.py",
     "test_presence_batch.py",
@@ -119,7 +112,7 @@ pub fn prebuilt() -> [(&'static str, String); 3] {
 
 const SEEDS: &[(&str, &[&str])] = &[
     (
-        "test_book.py test_chart.py test_checklist.py test_market_price.py test_nav.py test_purchase.py test_reads.py",
+        "test_book.py test_chart.py test_checklist.py test_market_price.py test_purchase.py test_reads.py",
         &["300", "71346"],
     ),
     ("test_post.py", &["400", "71346"]),
@@ -181,18 +174,11 @@ pub fn registry(files: &[String]) -> Result<Graph> {
         &owned - &known,
         &known - &owned
     );
-    for id in SEEDS
-        .iter()
-        .flat_map(|(names, _)| names.split_whitespace())
-        .chain(PRIVATE.map(|(id, _)| id))
-    {
+    for id in SEEDS.iter().flat_map(|(names, _)| names.split_whitespace()) {
         ensure!(owned.contains(id), "unknown suite {id}");
     }
     for (name, group) in &areas {
-        ensure!(
-            group.is_subset(&owned) && (name == "common" || group.is_disjoint(&areas["common"])),
-            "invalid suites in {name}"
-        );
+        ensure!(group.is_subset(&owned), "invalid suites in {name}");
     }
     Ok(areas)
 }

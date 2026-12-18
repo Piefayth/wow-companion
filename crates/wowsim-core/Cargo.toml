@@ -32,3 +32,6 @@ serde_json = { version = "1", optional = true }
 [[bin]]
 name = "wowsim"
 required-features = ["lua"]
+
+[dev-dependencies]
+csv = "1"
