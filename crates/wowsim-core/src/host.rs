@@ -19,7 +19,7 @@ use std::{
 };
 
 #[derive(Default, Clone)]
-pub(crate) struct Toc {
+pub struct Toc {
     pub required: Vec<String>,
     pub optional: Vec<String>,
     pub files: Vec<String>,
