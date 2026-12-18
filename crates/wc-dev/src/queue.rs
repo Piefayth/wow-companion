@@ -46,7 +46,7 @@ pub fn budget_for(wow_running: bool, cpus: usize) -> Budget {
         Budget {
             queue_slots: (cpus / 2).clamp(WOW_QUEUE_SLOTS, 16),
             cargo_tokens: cpus.saturating_sub(4).clamp(WOW_CARGO_TOKENS as usize, 20) as i32,
-            test_workers: (cpus / 2).clamp(WOW_TEST_WORKERS, 12),
+            test_workers: (cpus / 3).clamp(WOW_TEST_WORKERS, 8),
         }
     }
 }
@@ -358,6 +358,13 @@ fn acquire(namespace: &str, kind: &str, slots: usize) -> Result<Slot> {
 
 pub fn enter_queue() -> Result<Slot> {
     enter_queue_with_env(|k| std::env::var_os(k))
+}
+
+/// Machine-wide check concurrency slot shared across all concurrent `wc-dev verify` processes,
+/// preventing N parallel verifies from multiplying memory-heavy (~1 GB) test processes and OOMing.
+pub fn enter_check_slot(slots: usize) -> Result<Slot> {
+    let ns = namespace_from(&|k| std::env::var_os(k))?;
+    acquire(&ns, &format!("check-{slots}"), slots.max(1))
 }
 
 fn enter_queue_with_env(env: impl Fn(&str) -> Option<OsString>) -> Result<Slot> {
@@ -706,7 +713,7 @@ mod tests {
             Budget {
                 queue_slots: 12,
                 cargo_tokens: 20,
-                test_workers: 12,
+                test_workers: 8,
             }
         );
         let self_exe = std::env::current_exe()

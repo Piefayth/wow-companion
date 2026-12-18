@@ -646,7 +646,9 @@ fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result
         cmd.env("WC_INPUTS", std::path::absolute(&records)?);
     }
     cmd.stdout(output.try_clone()?).stderr(output);
+    let _check_slot = crate::queue::enter_check_slot(crate::queue::budget().test_workers)?;
     let stats = contain::run(&mut cmd, TIMEOUT)?;
+    drop(_check_slot);
     let ok = passed(&stats);
     let state = if ok { "ok" } else { "FAIL" };
     println!(
