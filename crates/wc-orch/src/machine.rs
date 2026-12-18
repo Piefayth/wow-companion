@@ -33,8 +33,14 @@ pub struct Session {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum Outcome {
-    /// The worker ended its turn; everything it wrote is committed at `head`.
-    Worked { session: Option<Session>, head: String },
+    /// The worker ended its turn; everything it wrote is committed at `head`, and `summary`
+    /// keeps its closing message.
+    Worked {
+        session: Option<Session>,
+        head: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        summary: String,
+    },
     /// The agent exited badly (a crash, a refusal for quota, a bad flag).
     AgentFailed { session: Option<Session>, reason: String },
     Passed { base: String, head: String },
@@ -44,10 +50,14 @@ pub enum Outcome {
     /// change) fails too, or base cannot build its tools: `report` is base's failure.
     BaseBroken { base: String, report: String, log: String },
     Approved {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        summary: String,
         #[serde(default)]
         backlog: Vec<String>,
     },
     MustFix {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        summary: String,
         items: Vec<String>,
         #[serde(default)]
         backlog: Vec<String>,
@@ -289,7 +299,7 @@ impl TaskState {
 
     fn finish(&mut self, rules: Rules, outcome: &Outcome) {
         match outcome {
-            Outcome::Worked { session, head: _ } => {
+            Outcome::Worked { session, .. } => {
                 // Only a turn that ended surely read its prompt; a lost or failed one hears the
                 // answers again.
                 self.told = self.answers.len();
@@ -324,12 +334,12 @@ impl TaskState {
                 self.slot = None;
                 self.stage = Stage::BaseBroken { base: base.clone(), report: format!("{report}\n(full output: {log})") };
             }
-            Outcome::Approved { backlog } => {
+            Outcome::Approved { backlog, .. } => {
                 self.approved = self.passed.as_ref().map(|(_, head)| head.clone());
                 self.backlog.extend(backlog.iter().cloned());
                 self.ready(rules);
             }
-            Outcome::MustFix { items, backlog } => {
+            Outcome::MustFix { items, backlog, .. } => {
                 self.backlog.extend(backlog.iter().cloned());
                 let list = items.iter().map(|i| format!("- {i}")).collect::<Vec<_>>().join("\n");
                 self.feedback.push(format!("The reviewer requires these fixes:\n{list}"));
@@ -415,7 +425,7 @@ mod tests {
         let s = || Some(Session { worker: "codex".into(), id: "sess".into() });
         match kind {
             JobKind::Work => vec![
-                Outcome::Worked { session: s(), head: "h1".into() },
+                Outcome::Worked { session: s(), head: "h1".into(), summary: String::new() },
                 Outcome::AgentFailed { session: s(), reason: "quota".into() },
             ],
             JobKind::Check => vec![
@@ -424,8 +434,8 @@ mod tests {
                 Outcome::BaseBroken { base: "b".into(), report: "x".into(), log: "l".into() },
             ],
             JobKind::Review => vec![
-                Outcome::Approved { backlog: vec![] },
-                Outcome::MustFix { items: vec!["fix".into()], backlog: vec![] },
+                Outcome::Approved { summary: String::new(), backlog: vec![] },
+                Outcome::MustFix { summary: String::new(), items: vec!["fix".into()], backlog: vec![] },
                 Outcome::NoVerdict { text: "?".into() },
                 Outcome::AgentFailed { session: None, reason: "crash".into() },
             ],
@@ -569,7 +579,7 @@ mod tests {
         let r = Rules { tries: 1, max_batch: 4, review: true };
         let ev = [
             Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-2".into() },
-            Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: Some(Session { worker: "agy".into(), id: "s".into() }), head: "h".into() } },
+            Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: Some(Session { worker: "agy".into(), id: "s".into() }), head: "h".into(), summary: String::new() } },
             Event::Launched { job: "2".into(), kind: JobKind::Check, slot: "slot-2".into() },
             Event::Finished { job: "2".into(), outcome: Outcome::Passed { base: "b".into(), head: "h".into() } },
         ];
@@ -580,7 +590,7 @@ mod tests {
         assert_eq!(s.resumable("codex"), None, "a session is its own worker's");
         for e in [
             Event::Launched { job: "3".into(), kind: JobKind::Review, slot: "slot-2".into() },
-            Event::Finished { job: "3".into(), outcome: Outcome::Approved { backlog: vec!["later".into()] } },
+            Event::Finished { job: "3".into(), outcome: Outcome::Approved { summary: String::new(), backlog: vec!["later".into()] } },
             Event::Launched { job: "4".into(), kind: JobKind::Merge, slot: "merge".into() },
             Event::Finished { job: "4".into(), outcome: Outcome::Landed { commit: "c".into() } },
         ] {
@@ -597,7 +607,7 @@ mod tests {
         let mut s = TaskState::new(r);
         for e in [
             Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() },
-            Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into() } },
+            Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new() } },
             Event::Launched { job: "2".into(), kind: JobKind::Check, slot: "slot-1".into() },
             Event::Finished { job: "2".into(), outcome: Outcome::Failed { report: "boom".into(), log: "L".into() } },
         ] {
@@ -620,7 +630,7 @@ mod tests {
         s.apply(r, &Event::Granted { answer: Some("ignored while working".into()) });
         s.apply(r, &Event::Launched { job: "4".into(), kind: JobKind::Work, slot: "slot-1".into() });
         assert_eq!(s.answers_for(true), ["use the cache"], "until a turn ends, the answer is still unheard");
-        s.apply(r, &Event::Finished { job: "4".into(), outcome: Outcome::Worked { session: None, head: "h".into() } });
+        s.apply(r, &Event::Finished { job: "4".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new() } });
         assert!(s.answers_for(true).is_empty(), "a resumed worker hears an answer once");
         assert_eq!(s.answers_for(false), ["use the cache"], "a new session hears every answer");
     }
@@ -631,7 +641,7 @@ mod tests {
         let mut s = TaskState::new(r);
         for e in [
             Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() },
-            Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into() } },
+            Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new() } },
             Event::Launched { job: "2".into(), kind: JobKind::Check, slot: "slot-1".into() },
             Event::Finished { job: "2".into(), outcome: Outcome::BaseBroken { base: "b".into(), report: "x".into(), log: "l".into() } },
         ] {
@@ -681,9 +691,19 @@ mod tests {
         s.apply(RULES, &Event::Stopped);
         assert_eq!(s.stage, Stage::Parked);
         let parked = s.clone();
-        s.apply(RULES, &Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into() } });
+        s.apply(RULES, &Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new() } });
         assert_eq!(s, parked);
         s.apply(RULES, &Event::Granted { answer: None });
         assert_eq!(s.stage, Stage::Work);
+    }
+
+    #[test]
+    fn older_journal_outcomes_without_summary_still_deserialize() {
+        let worked: Outcome = serde_json::from_str(r#"{"outcome":"worked","session":null,"head":"abc"}"#).unwrap();
+        assert_eq!(worked, Outcome::Worked { session: None, head: "abc".into(), summary: String::new() });
+        let approved: Outcome = serde_json::from_str(r#"{"outcome":"approved","backlog":[]}"#).unwrap();
+        assert_eq!(approved, Outcome::Approved { summary: String::new(), backlog: vec![] });
+        let must_fix: Outcome = serde_json::from_str(r#"{"outcome":"must_fix","items":["x"]}"#).unwrap();
+        assert_eq!(must_fix, Outcome::MustFix { summary: String::new(), items: vec!["x".into()], backlog: vec![] });
     }
 }

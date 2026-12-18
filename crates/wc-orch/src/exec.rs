@@ -126,7 +126,7 @@ fn work(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) 
     let head = git::rev(&dir, "HEAD")?;
     let session = report.session.map(|id| Session { worker: card.worker.clone(), id });
     Ok(match report.failure {
-        None => Outcome::Worked { session, head },
+        None => Outcome::Worked { session, head, summary: clip(report.last_message.trim(), 2000) },
         Some(reason) => Outcome::AgentFailed { session, reason },
     })
 }
