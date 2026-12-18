@@ -99,7 +99,7 @@ pub fn run_task(
     check_disk_headroom(&store.pool)?;
     let queue = store.load_queue()?;
     let policy = queue.policy.clone();
-    let task = queue
+    let mut task = queue
         .tasks
         .into_iter()
         .find(|t| t.id == task_id)
@@ -156,6 +156,32 @@ pub fn run_task(
 
     let spec_text = load_spec(store, &task);
     let decisions = store.matching_decisions(&task)?;
+
+    // Detect any pre-existing merge conflict against base_branch BEFORE IMPLEMENT starts so the
+    // worker resolves it up front instead of coding on top of an unmergeable branch.
+    let mut pre_conflict = match pool::sync_with_base(&slot_dir, &policy.base_branch)? {
+        pool::BaseSync::Conflict(detail) => {
+            store.append_feed(
+                task_id,
+                "warn",
+                format!("Branch conflicts with {} at start; instructing worker to resolve first", policy.base_branch),
+            )?;
+            Some(detail)
+        }
+        pool::BaseSync::Merged => {
+            store.append_feed(task_id, "info", format!("Synced branch with latest {}", policy.base_branch))?;
+            None
+        }
+        _ => None,
+    };
+    if let Some(detail) = pre_conflict.take() {
+        let prev = task.merge_feedback.take().unwrap_or_default();
+        task.merge_feedback = Some(if prev.is_empty() {
+            detail
+        } else {
+            format!("{prev}\n\n{detail}")
+        });
+    }
 
     let prior_commits = pool::git(
         &slot_dir,
@@ -216,51 +242,79 @@ pub fn run_task(
             m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
             return cancel_task(store, slot_name, &policy.base_branch, task_id);
         }
-        store.update_task(task_id, |t| t.status = "verifying".into())?;
-        slot_phase(
-            store,
-            slot_name,
-            "VERIFY",
-            &worker_kind,
-            ci_round,
-            "Acquiring verify slot...",
-        )?;
-        let t_wait = Instant::now();
-        let Some(_verify_permit) = acquire_verify_permit(store, slot_name, task_id, task.priority_rank(), policy.max_verify)? else {
-            let w_s = t_wait.elapsed().as_secs();
-            m.verify_wait_s += w_s;
-            let _ = store.append_step(task_id, "phase_end", "verify_wait", Some(w_s), format!("Verify wait ended ({w_s}s)"));
-            m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
-            return cancel_task(store, slot_name, &policy.base_branch, task_id);
+        // Check mergeability against base_branch BEFORE even waiting for a verify permit so we
+        // NEVER burn 20+ minutes verifying a branch guaranteed to conflict at merge-queue.
+        let pre_sync = pool::sync_with_base(&slot_dir, &policy.base_branch)?;
+        let verify_res = if let pool::BaseSync::Conflict(detail) = pre_sync {
+            Err(format!(
+                "Branch conflicts with {} (refusing to run VERIFY on an unmergeable branch — run `git merge {}`, resolve conflicts, drop unrelated edits outside spec, and commit):\n{detail}",
+                policy.base_branch, policy.base_branch
+            ))
+        } else {
+            if pre_sync == pool::BaseSync::Merged {
+                let _ = store.append_feed(
+                    task_id,
+                    "info",
+                    format!("Synced branch with latest {} before VERIFY", policy.base_branch),
+                );
+            }
+            store.update_task(task_id, |t| t.status = "verifying".into())?;
+            slot_phase(
+                store,
+                slot_name,
+                "VERIFY",
+                &worker_kind,
+                ci_round,
+                "Acquiring verify slot...",
+            )?;
+            let t_wait = Instant::now();
+            let Some(_verify_permit) = acquire_verify_permit(store, slot_name, task_id, task.priority_rank(), policy.max_verify)? else {
+                let w_s = t_wait.elapsed().as_secs();
+                m.verify_wait_s += w_s;
+                let _ = store.append_step(task_id, "phase_end", "verify_wait", Some(w_s), format!("Verify wait ended ({w_s}s)"));
+                m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
+                return cancel_task(store, slot_name, &policy.base_branch, task_id);
+            };
+            let wait_s = t_wait.elapsed().as_secs();
+            m.verify_wait_s += wait_s;
+            if wait_s > 0 {
+                let _ = store.append_step(task_id, "phase_end", "verify_wait", Some(wait_s), format!("Verify wait finished ({wait_s}s)"));
+            }
+            // Re-check mergeability after acquiring permit in case base_branch advanced while waiting.
+            let res = match pool::sync_with_base(&slot_dir, &policy.base_branch)? {
+                pool::BaseSync::Conflict(detail) => Err(format!(
+                    "Branch conflicts with {} (refusing to run VERIFY on an unmergeable branch — run `git merge {}`, resolve conflicts, drop unrelated edits outside spec, and commit):\n{detail}",
+                    policy.base_branch, policy.base_branch
+                )),
+                sync => {
+                    if sync == pool::BaseSync::Merged {
+                        let _ = store.append_feed(
+                            task_id,
+                            "info",
+                            format!("Synced branch with latest {} before VERIFY", policy.base_branch),
+                        );
+                    }
+                    slot_activity(store, slot_name, "Running wc-dev lint + verify --changed")?;
+                    let _ = store.append_step(task_id, "phase", "verify", None, "VERIFY (lint + verify --changed)");
+                    let t_ver = Instant::now();
+                    let r = verify_slot(
+                        store,
+                        slot_name,
+                        task_id,
+                        &slot_dir,
+                        wc_dev_exe,
+                        &policy.base_branch,
+                        &mut m.uncached_suites,
+                    )?;
+                    let ver_s = t_ver.elapsed().as_secs();
+                    m.verify_s += ver_s;
+                    let _ = store.append_step(task_id, "phase_end", "verify", Some(ver_s), format!("VERIFY finished ({ver_s}s)"));
+                    r
+                }
+            };
+            drop(_verify_permit);
+            res
         };
-        let wait_s = t_wait.elapsed().as_secs();
-        m.verify_wait_s += wait_s;
-        if wait_s > 0 {
-            let _ = store.append_step(task_id, "phase_end", "verify_wait", Some(wait_s), format!("Verify wait finished ({wait_s}s)"));
-        }
-        slot_activity(store, slot_name, "Running wc-dev lint + verify --changed")?;
-        let _ = store.append_step(task_id, "phase", "verify", None, "VERIFY (lint + verify --changed)");
-        if pool::sync_with_base(&slot_dir, &policy.base_branch).unwrap_or(false) {
-            let _ = store.append_feed(
-                task_id,
-                "info",
-                format!("Synced branch with latest {} before VERIFY", policy.base_branch),
-            );
-        }
-        let t_ver = Instant::now();
-        let verify_res = verify_slot(
-            store,
-            slot_name,
-            task_id,
-            &slot_dir,
-            wc_dev_exe,
-            &policy.base_branch,
-            &mut m.uncached_suites,
-        )?;
-        drop(_verify_permit);
-        let ver_s = t_ver.elapsed().as_secs();
-        m.verify_s += ver_s;
-        let _ = store.append_step(task_id, "phase_end", "verify", Some(ver_s), format!("VERIFY finished ({ver_s}s)"));
         if store.is_cancelled(task_id) {
             m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
             return cancel_task(store, slot_name, &policy.base_branch, task_id);
@@ -612,7 +666,7 @@ fn build_implement_prompt(
          {prior}\
          ## Rules (strict)\n\
          1. Removing obsolete code is top priority — never keep backwards-compatibility shims or old versions.\n\
-         2. Stay strictly inside the task spec; do not touch `player/` or unrelated subsystems.\n\
+         2. Stay strictly inside the task spec; do not touch `player/`, `crates/wc-dev/src/orch/` (unless this task is explicitly an orch task), or unrelated subsystems.\n\
          3. `wc-dev` is on PATH. Never run bare `cargo` — always run `wc-dev cargo ...` directly (no path variables).\n\
          4. NEVER run `wc-dev verify all`, `wc-dev verify --changed`, or any test unrelated to your task during IMPLEMENT. Run ONLY `wc-dev lint` and the exact targeted test(s) for the files you are changing; the orchestrator runs impact-scoped verification automatically.\n\
          5. Leave the working tree clean with all changes committed on the current branch.\n\
