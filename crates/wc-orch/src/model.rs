@@ -34,8 +34,9 @@ pub struct Policy {
     pub prepare: Vec<String>,
     /// Inside a worktree, where `prepare` puts the tools; first on the PATH of agents and checks.
     pub tool_dir: String,
-    /// Commands a branch must pass, in order. `{base}` is replaced by the base branch, so a check
-    /// judges the card's own change, never whatever else lies between it and some other branch.
+    /// Commands a branch must pass, in order. `{base}` is replaced by the base branch and `{head}`
+    /// by the commit under judgment, so a check judges that change and nothing else. A failing
+    /// card is checked again on base with the same `{head}`, which tells its fault from base's.
     pub checks: Vec<Vec<String>>,
     /// Run in the main checkout after each landing, without waiting.
     pub after_land: Vec<Vec<String>>,
@@ -56,14 +57,14 @@ impl Default for Policy {
             repo: r"S:\github\wow-companion".into(),
             pool: r"S:\wc-pool".into(),
             prepare: ps1("crates/wc-dev/bootstrap.ps1"),
-            tool_dir: "crates/wc-dev/target/release".into(),
+            tool_dir: "crates/wc-dev/target/bin".into(),
             after_land: vec![
                 ps1("crates/wc-dev/bootstrap.ps1"),
                 vec!["wc-dev".into(), "coverage".into(), "record".into()],
             ],
             checks: vec![
                 vec!["wc-dev".into(), "lint".into()],
-                vec!["wc-dev".into(), "verify".into(), "--changed".into(), "--base".into(), "{base}".into()],
+                ["wc-dev", "verify", "--changed", "--base", "{base}", "--head", "{head}"].map(String::from).to_vec(),
                 vec![
                     "wc-dev".into(),
                     "cargo".into(),

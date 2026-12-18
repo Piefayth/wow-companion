@@ -254,18 +254,21 @@ fn changed_paths_defaults_to_shared_merge_base_and_plans_from_impact() -> Result
         "feature commit",
     ])?;
     // Even with a clean working tree, default base is merge-base with probe-windows-findings.
-    let (_base, committed_paths) = suites::changed_paths(&tmp.0, None)?;
+    let (_base, committed_paths) = suites::changed_paths(&tmp.0, None, None)?;
     assert_eq!(committed_paths, set("CLAUDE.md"));
 
     // Explicit --base HEAD sees only working-tree / index edits.
     git(&["mv", "tools/a.lua", "tools/c.lua"])?;
     fs::remove_file(tools.join("b.lua"))?;
     fs::write(tools.join("d.lua"), "")?;
-    let (_head, paths) = suites::changed_paths(&tmp.0, Some("HEAD"))?;
+    let (_head, paths) = suites::changed_paths(&tmp.0, Some("HEAD"), None)?;
     assert_eq!(
         paths,
         set("tools/a.lua tools/b.lua tools/c.lua tools/d.lua")
     );
+    // --head chooses from a commit's change alone, whatever the working tree holds.
+    let (_base, at_head) = suites::changed_paths(&tmp.0, Some("HEAD~1"), Some("HEAD"))?;
+    assert_eq!(at_head, set("CLAUDE.md"));
 
     assert_eq!(affected_cargo_suites(&committed_paths), [REPOSITORY]);
     let sim = Plan::new(affected_cargo_suites(&set(
@@ -332,12 +335,12 @@ fn verify_cargo_runs_on_tickets_with_the_cache_resolved_once_against_its_env() -
     without_cache.insert("PATH".into(), String::new());
     let none = envs_of(&without_cache)?;
     assert!(tickets(&none));
-    assert!(!none.contains_key(wc_tickets::NEXT_WRAPPER_ENV) && !none.contains_key("SCCACHE_DIR"));
+    assert!(none[wc_tickets::NEXT_WRAPPER_ENV].is_empty() && !none.contains_key("SCCACHE_DIR"));
 
     let mut opted_out = with_cache.clone();
     opted_out.insert("RUSTC_WRAPPER".into(), String::new());
     let off = envs_of(&opted_out)?;
     assert!(tickets(&off), "tickets are not optional; only the cache is");
-    assert!(!off.contains_key(wc_tickets::NEXT_WRAPPER_ENV) && !off.contains_key("SCCACHE_DIR"));
+    assert!(off[wc_tickets::NEXT_WRAPPER_ENV].is_empty() && !off.contains_key("SCCACHE_DIR"));
     Ok(())
 }

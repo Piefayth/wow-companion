@@ -48,4 +48,4 @@ jobs:
       - name: All suites, wc-dev lint and tests, workspace and setup tests
         run: |
           ./crates/wc-dev/bootstrap.ps1
-          ./crates/wc-dev/target/release/wc-dev.exe verify all --strict
+          ./crates/wc-dev/target/bin/wc-dev.exe verify all --strict

@@ -2223,7 +2223,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - tools/requirements.txt
 - tools/shot.ps1
 
-## Source (1073)
+## Source (1094)
 
 - Cargo.lock
 - Cargo.toml
@@ -2268,6 +2268,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wc-dev/src/api/mod.rs
 - crates/wc-dev/src/api/summary.md
 - crates/wc-dev/src/api/tests.rs
+- crates/wc-dev/src/bin/wc-tickets.rs
 - crates/wc-dev/src/bindings.rs
 - crates/wc-dev/src/clock.rs
 - crates/wc-dev/src/contain.rs
@@ -2278,29 +2279,17 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wc-dev/src/fresh.rs
 - crates/wc-dev/src/globals.rs
 - crates/wc-dev/src/graph.rs
+- crates/wc-dev/src/guard_hook.rs
 - crates/wc-dev/src/impact.rs
+- crates/wc-dev/src/install.rs
 - crates/wc-dev/src/job.rs
 - crates/wc-dev/src/lexer.rs
 - crates/wc-dev/src/lua.rs
 - crates/wc-dev/src/lua/inbox.rs
 - crates/wc-dev/src/main.rs
 - crates/wc-dev/src/memo.rs
-- crates/wc-dev/src/orch.rs
-- crates/wc-dev/src/orch/board.html
-- crates/wc-dev/src/orch/guard_hook.rs
-- crates/wc-dev/src/orch/install.rs
-- crates/wc-dev/src/orch/merge_queue.rs
-- crates/wc-dev/src/orch/metrics.rs
-- crates/wc-dev/src/orch/panel.rs
-- crates/wc-dev/src/orch/pool.rs
-- crates/wc-dev/src/orch/serve.rs
-- crates/wc-dev/src/orch/shot.rs
-- crates/wc-dev/src/orch/stack.rs
-- crates/wc-dev/src/orch/state.rs
-- crates/wc-dev/src/orch/worker.rs
 - crates/wc-dev/src/plant.rs
 - crates/wc-dev/src/python.rs
-- crates/wc-dev/src/queue.rs
 - crates/wc-dev/src/rules.rs
 - crates/wc-dev/src/rust.rs
 - crates/wc-dev/src/scan.rs
@@ -2368,6 +2357,38 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wc-nav/tests/travel.rs
 - crates/wc-nav/tests/walk.rs
 - crates/wc-nav/tests/walkmaps.rs
+- crates/wc-orch/CLAUDE.md
+- crates/wc-orch/Cargo.lock
+- crates/wc-orch/Cargo.toml
+- crates/wc-orch/board.html
+- crates/wc-orch/src/agent.rs
+- crates/wc-orch/src/commands.rs
+- crates/wc-orch/src/exec.rs
+- crates/wc-orch/src/git.rs
+- crates/wc-orch/src/import.rs
+- crates/wc-orch/src/lib.rs
+- crates/wc-orch/src/machine.rs
+- crates/wc-orch/src/main.rs
+- crates/wc-orch/src/model.rs
+- crates/wc-orch/src/os.rs
+- crates/wc-orch/src/panel.rs
+- crates/wc-orch/src/prompts.rs
+- crates/wc-orch/src/runner.rs
+- crates/wc-orch/src/schedule.rs
+- crates/wc-orch/src/serve.rs
+- crates/wc-orch/src/shot.rs
+- crates/wc-orch/src/stack.rs
+- crates/wc-orch/src/store.rs
+- crates/wc-orch/tests/e2e.rs
+- crates/wc-orch/tests/stack.rs
+- crates/wc-tickets/Cargo.lock
+- crates/wc-tickets/Cargo.toml
+- crates/wc-tickets/examples/probe.rs
+- crates/wc-tickets/src/lib.rs
+- crates/wc-tickets/src/main.rs
+- crates/wc-tickets/src/pool.rs
+- crates/wc-tickets/src/win.rs
+- crates/wc-tickets/tests/broker.rs
 - crates/wowsim-core/Cargo.lock
 - crates/wowsim-core/Cargo.toml
 - crates/wowsim-core/build.rs

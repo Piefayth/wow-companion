@@ -260,7 +260,9 @@ pub(crate) fn count_cache_resolutions<T>(f: impl FnOnce() -> T) -> (T, usize) {
 /// exe), so the machine's CPU budget bounds them all. Compiles reach sccache behind it: one
 /// shared server per cache folder and set of checkout roots, which it strips from its keys, so
 /// each worktree reuses what any other compiled. An explicit `RUSTC_WRAPPER` runs behind the
-/// tickets instead of sccache; an empty one turns the cache off.
+/// tickets instead of sccache; an empty one turns the cache off. The choice is made once, by the
+/// outermost build, and always named (empty for none): a build inside it finds it already made
+/// and keeps it, since the `RUSTC_WRAPPER` it inherits is then the outer build's own tickets.
 fn apply_build_env(
     cmd: &mut Command,
     tickets: &Path,
@@ -282,15 +284,22 @@ fn apply_build_env(
             cmd.env(key, v);
         }
     }
-    let next = match env("RUSTC_WRAPPER") {
+    if let Some(chosen) = env(wc_tickets::NEXT_WRAPPER_ENV) {
+        cmd.env(wc_tickets::NEXT_WRAPPER_ENV, chosen);
+        return;
+    }
+    cmd.env(wc_tickets::NEXT_WRAPPER_ENV, "");
+    let sccache = match env("RUSTC_WRAPPER") {
         Some(w) if w.is_empty() => return,
-        Some(w) if Path::new(&w) != tickets => {
+        Some(w) => {
             cmd.env(wc_tickets::NEXT_WRAPPER_ENV, w);
             return;
         }
-        _ => which::which_in("sccache", env("PATH"), ".").ok(),
+        None => match which::which_in("sccache", env("PATH"), ".") {
+            Ok(s) => s,
+            Err(_) => return,
+        },
     };
-    let Some(sccache) = next else { return };
     let dir = match env("SCCACHE_DIR").filter(|v| !v.is_empty()).map(PathBuf::from) {
         Some(dir) => dir,
         None => {
@@ -569,7 +578,7 @@ mod tests {
         let (bare, discovered) = envs(&[("PATH", "")], &mixed);
         assert_eq!(bare["RUSTC_WRAPPER"], r"S:\bin\wc-tickets.exe");
         assert_eq!(bare[RUNNER_ENV], r"S:\bin\wc-tickets.exe tests");
-        assert!(!bare.contains_key(wc_tickets::NEXT_WRAPPER_ENV) && !discovered);
+        assert!(bare[wc_tickets::NEXT_WRAPPER_ENV].is_empty() && !discovered);
 
         let defaults = [("PATH", path), ("SYSTEMDRIVE", "C:")];
         let (active, discovered) = envs(&defaults, &mixed);
@@ -588,14 +597,24 @@ mod tests {
 
         // No cache folder off the system drive: tickets only.
         let (skipped, _) = envs(&defaults, &all_system);
-        assert!(!skipped.contains_key(wc_tickets::NEXT_WRAPPER_ENV) && !skipped.contains_key("SCCACHE_DIR"));
+        assert!(skipped[wc_tickets::NEXT_WRAPPER_ENV].is_empty() && !skipped.contains_key("SCCACHE_DIR"));
 
         // An empty RUSTC_WRAPPER turns the cache off; a named one runs behind the tickets.
         let (off, discovered) = envs(&[("PATH", path), ("RUSTC_WRAPPER", "")], &mixed);
-        assert!(!off.contains_key(wc_tickets::NEXT_WRAPPER_ENV) && !discovered);
+        assert!(off[wc_tickets::NEXT_WRAPPER_ENV].is_empty() && !discovered);
         let (named, _) = envs(&[("PATH", path), ("RUSTC_WRAPPER", r"C:\tools\other.exe")], &mixed);
         assert_eq!(named[wc_tickets::NEXT_WRAPPER_ENV], r"C:\tools\other.exe");
         assert!(!named.contains_key("SCCACHE_DIR"));
+
+        // A build inside one of ours inherits the outer tickets as its RUSTC_WRAPPER, wherever
+        // that copy lives; it keeps the outer choice instead of chaining tickets behind tickets.
+        for chosen in ["", r"C:\cache\sccache.exe"] {
+            let outer = [("PATH", path), ("RUSTC_WRAPPER", r"S:\elsewhere\wc-tickets.exe"), (wc_tickets::NEXT_WRAPPER_ENV, chosen)];
+            let (inner, discovered) = envs(&outer, &mixed);
+            assert_eq!(inner["RUSTC_WRAPPER"], r"S:\bin\wc-tickets.exe");
+            assert_eq!(inner[wc_tickets::NEXT_WRAPPER_ENV], chosen);
+            assert!(!discovered);
+        }
 
         let (custom, discovered) = envs(
             &[("PATH", path), ("SCCACHE_DIR", r"C:\explicit-cache"), ("SCCACHE_SERVER_PORT", "4227")],

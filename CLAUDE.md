@@ -21,7 +21,7 @@ This file is the lean root briefing for developers (in-game agents never load it
 
 ## Commands (from checkout root)
 
-- `wc-dev` = `./crates/wc-dev/target/release/wc-dev.exe` (rebuild via `./crates/wc-dev/bootstrap.ps1`).
+- `wc-dev` = `./crates/wc-dev/target/bin/wc-dev.exe` (rebuild via `./crates/wc-dev/bootstrap.ps1`).
 - **Lint & seams:** `wc-dev lint`
 - **Focused checks:** `wc-dev verify --changed` or `wc-dev verify <area>`
 - **Full check:** `wc-dev verify all --strict`

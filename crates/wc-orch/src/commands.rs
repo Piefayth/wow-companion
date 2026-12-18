@@ -134,7 +134,7 @@ pub enum Column {
 
 pub fn column(state: &TaskState) -> Column {
     match state.stage {
-        Stage::Decide { .. } | Stage::Parked => Column::You,
+        Stage::Decide { .. } | Stage::BaseBroken { .. } | Stage::Parked => Column::You,
         Stage::Landed { .. } => Column::Landed,
         Stage::Work if state.slot.is_none() && state.running.is_none() => Column::Queued,
         Stage::Work | Stage::Check | Stage::Review | Stage::Ready => Column::InFlight,

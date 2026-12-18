@@ -16,7 +16,7 @@ Build from the checkout root with `./crates/wc-dev/bootstrap.ps1`.
 A wc-dev older than any source Cargo built it from refuses every verdict (impact, lint, verify,
 coverage) until rebuilt; run, queue and cargo stay available (`crates/wc-dev/src/fresh.rs`).
 The bootstrap uses rustc and the same Windows Job Object limits as the runner.
-Here `wc-dev` means `./crates/wc-dev/target/release/wc-dev.exe`. Run `wc-dev lint` for all lint checks. Individual commands are `wc-dev luacheck [file]`
+Here `wc-dev` means `./crates/wc-dev/target/bin/wc-dev.exe`. Run `wc-dev lint` for all lint checks. Individual commands are `wc-dev luacheck [file]`
 (Lua 5.1 syntax and compiler limits, including player addons and modules), `wc-dev luaglobals --notes`,
 `wc-dev luarules` (a trailing `-- rules: ok(rule-name) reason` accepts that rule on that line),
 `wc-dev luarules --self-test`, `wc-dev check-deps` and `wc-dev sim-api-gaps [--list]` (catalog

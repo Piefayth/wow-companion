@@ -1,15 +1,16 @@
-//! Builds wc-dev and installs it (with wc-tickets, its Cargo wrapper) at `crates/wc-dev/target/release/` while copies of
-//! those files are running. Windows refuses to overwrite or delete a running executable but lets
-//! it be renamed, so Cargo builds into its own target directory and the finished binary is
-//! swapped in by renames: the live path is never missing for longer than two renames, and a
-//! failed build leaves the live binary untouched.
+//! Builds wc-dev and installs it (with wc-tickets, its Cargo wrapper) at `crates/wc-dev/target/bin/` while copies of
+//! those files are running. Cargo owns `target/release/` and relinks there whenever a build or
+//! test needs it, so the installed tools never live there. Windows refuses to overwrite or delete
+//! a running executable but lets it be renamed, so the finished binary is swapped in by renames:
+//! the installed path is never missing for longer than two renames, and a failed build leaves it
+//! untouched.
 #[path = "src/job.rs"]
 mod job;
 
 use std::{fs, io, path::Path};
 
-const STAGE: &str = "crates/wc-dev/target/stage";
-const LIVE: &str = "crates/wc-dev/target/release";
+const BUILT: &str = "crates/wc-dev/target/release";
+const LIVE: &str = "crates/wc-dev/target/bin";
 
 fn main() -> io::Result<()> {
     job::join(Some(job::TOTAL))?;
@@ -22,8 +23,6 @@ fn main() -> io::Result<()> {
             "--locked",
             "-j",
             "2",
-            "--target-dir",
-            STAGE,
         ])
         .status()?;
     if !status.success() {
@@ -33,7 +32,7 @@ fn main() -> io::Result<()> {
 }
 
 fn install() -> io::Result<()> {
-    let built = Path::new(STAGE).join("release");
+    let built = Path::new(BUILT);
     let live = Path::new(LIVE);
     fs::create_dir_all(live)?;
     // `fresh::check` reads Cargo's dep-info beside the binary; it is never held open.

@@ -314,28 +314,21 @@ pub fn resolve_base(root: &Path, explicit: Option<&str>) -> Result<String> {
     )
 }
 
-pub fn changed_paths(root: &Path, base: Option<&str>) -> Result<(String, Set)> {
+/// The paths changed since `base`: up to the commit `head`, or in the working tree (untracked
+/// files included) when there is none.
+pub fn changed_paths(root: &Path, base: Option<&str>, head: Option<&str>) -> Result<(String, Set)> {
     let git = |args: &[&str]| source::git_at(root, args);
     let base_rev = resolve_base(root, base)?;
+    let diff = ["--no-optional-locks", "diff", "--no-renames", "--name-only", "-z", &base_rev];
+    let outputs = match head {
+        Some(head) => vec![git(&[&diff[..], &[head, "--"]].concat())?],
+        None => vec![
+            git(&[&diff[..], &["--"]].concat())?,
+            git(&["--no-optional-locks", "ls-files", "--others", "--exclude-standard", "-z"])?,
+        ],
+    };
     let mut paths = Set::new();
-    for output in [
-        git(&[
-            "--no-optional-locks",
-            "diff",
-            "--no-renames",
-            "--name-only",
-            "-z",
-            &base_rev,
-            "--",
-        ])?,
-        git(&[
-            "--no-optional-locks",
-            "ls-files",
-            "--others",
-            "--exclude-standard",
-            "-z",
-        ])?,
-    ] {
+    for output in outputs {
         paths.extend(output.split_terminator('\0').map(String::from));
     }
     Ok((base_rev, paths))

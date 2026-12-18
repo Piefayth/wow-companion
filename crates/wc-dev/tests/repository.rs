@@ -333,7 +333,7 @@ fn repository_paths() {
         "addon/WowCompanion_Walk*/",
         "docs/releases/v<version>.md",
         "docs/wow-ui-source",
-        "crates/wc-dev/target/release/wc-dev.exe",
+        "crates/wc-dev/target/bin/wc-dev.exe",
         "tools/no_such_tool.py",
         "src/{main,no_such}.rs",
         "docs/no_such/",

@@ -99,6 +99,7 @@ pub fn payload(st: &Status) -> Value {
             .map(|c| {
                 let why = match &c.state.stage {
                     Stage::Decide { reason } => reason.as_str(),
+                    Stage::BaseBroken { report, .. } => report.as_str(),
                     _ => "parked",
                 };
                 json!({"id": c.task.id, "cells": [c.task.id, c.task.priority, clip(why, 70)]})

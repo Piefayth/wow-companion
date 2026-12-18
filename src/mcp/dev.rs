@@ -242,7 +242,7 @@ fn execute(target: DevTool, args: Vec<String>) -> io::Result<String> {
                 "crates/wc-dev/bootstrap.ps1",
             ]);
             wc_dev(&build, 300)?;
-            let mut command = Command::new(root.join("crates/wc-dev/target/release/wc-dev.exe"));
+            let mut command = Command::new(root.join("crates/wc-dev/target/bin/wc-dev.exe"));
             command.arg("impact").args(args).current_dir(root);
             wc_dev(&command, 30)
         }

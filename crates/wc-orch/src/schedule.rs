@@ -151,7 +151,7 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -
 
 /// A card still moving toward a merge without a human.
 fn in_play(s: &TaskState) -> bool {
-    !matches!(s.stage, Stage::Landed { .. } | Stage::Decide { .. } | Stage::Parked)
+    !matches!(s.stage, Stage::Landed { .. } | Stage::Decide { .. } | Stage::BaseBroken { .. } | Stage::Parked)
 }
 
 #[cfg(test)]

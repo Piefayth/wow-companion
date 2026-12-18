@@ -200,10 +200,19 @@ fn check(store: &Store, job: &JobSpec, live: &mut SlotLive) -> Result<Outcome> {
         return Ok(Outcome::Failed { report: format!("The branch has no commits beyond {base}."), log });
     }
     let base_at = git::rev(&dir, base)?;
-    if let Some(failure) = prepare(store, job, &dir, live).err().or_else(|| run_checks(store, job, &dir, live).err()) {
-        return Ok(Outcome::Failed { report: failure, log });
-    }
-    Ok(Outcome::Passed { base: base_at, head: git::rev(&dir, "HEAD")? })
+    let head = git::rev(&dir, "HEAD")?;
+    let Some(failure) = prepare_and_check(store, job, &dir, &head, live) else {
+        return Ok(Outcome::Passed { base: base_at, head });
+    };
+    // The same checks on base alone, choosing their work from this card's change.
+    store.feed(&card.id, "check", format!("Checking {base} without the card, to see whether the card broke it"));
+    git::git(&dir, &["checkout", "-q", "--detach", &base_at])?;
+    let on_base = prepare_and_check(store, job, &dir, &head, live);
+    git::git(&dir, &["checkout", "-q", &card.branch])?;
+    Ok(match on_base {
+        Some(_) => Outcome::BaseBroken { base: base_at, report: failure, log },
+        None => Outcome::Failed { report: failure, log },
+    })
 }
 
 fn merge(store: &Store, job: &JobSpec, live: &mut SlotLive) -> Result<Option<Outcome>> {
@@ -230,7 +239,7 @@ fn merge(store: &Store, job: &JobSpec, live: &mut SlotLive) -> Result<Option<Out
         c.passed.as_ref().is_some_and(|(b, h)| *b == from && git::rev(&dir, &c.branch).is_ok_and(|now| now == *h))
     };
     if !checked
-        && let Some(failure) = prepare(store, job, &dir, live).err().or_else(|| run_checks(store, job, &dir, live).err())
+        && let Some(failure) = prepare_and_check(store, job, &dir, &git::rev(&dir, "HEAD")?, live)
     {
         return Ok(Some(Outcome::MergeFailed { size, report: failure, log }));
     }
@@ -283,10 +292,17 @@ fn prepare(store: &Store, job: &JobSpec, dir: &Path, live: &mut SlotLive) -> std
     run_logged(store, job, dir, &job.policy.prepare, live)
 }
 
-fn run_checks(store: &Store, job: &JobSpec, dir: &Path, live: &mut SlotLive) -> std::result::Result<(), String> {
-    job.policy.checks.iter().try_for_each(|c| {
-        let c: Vec<String> = c.iter().map(|w| w.replace("{base}", &job.policy.base_branch)).collect();
-        run_logged(store, job, dir, &c, live)
+/// Build the tree's tools, then run the checks judging `head`; the first failure, if any.
+fn prepare_and_check(store: &Store, job: &JobSpec, dir: &Path, head: &str, live: &mut SlotLive) -> Option<String> {
+    prepare(store, job, dir, live).err().or_else(|| {
+        job.policy
+            .checks
+            .iter()
+            .try_for_each(|c| {
+                let c: Vec<String> = c.iter().map(|w| w.replace("{base}", &job.policy.base_branch).replace("{head}", head)).collect();
+                run_logged(store, job, dir, &c, live)
+            })
+            .err()
     })
 }
 

@@ -154,6 +154,7 @@ fn main() -> Result<()> {
                 let stage = match &c.state.stage {
                     Stage::Landed { commit } => format!("landed {commit}"),
                     Stage::Decide { reason } => format!("DECIDE: {}", clip(first_line(reason), 70)),
+                    Stage::BaseBroken { base, report } => format!("BASE BROKEN at {base:.8}: {}", clip(first_line(report), 60)),
                     other => {
                         let name = format!("{other:?}").to_lowercase();
                         match (&c.state.running, &c.waiting) {

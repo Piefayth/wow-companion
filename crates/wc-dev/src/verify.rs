@@ -33,6 +33,10 @@ pub struct Options {
     changed: bool,
     #[arg(long, requires = "changed")]
     base: Option<String>,
+    /// Choose checks from the change between base and this commit instead of the working tree,
+    /// and still run them on the working tree: run on base, they tell whether base breaks them.
+    #[arg(long, requires = "changed")]
+    head: Option<String>,
     #[arg(long)]
     plan: bool,
     /// Re-run checks and refresh cached passes.
@@ -339,6 +343,7 @@ fn command(name: &str, env: &Environment) -> Result<Command> {
         );
     }
     ensure!(name == LINT, "unknown check {name}");
+    // The wc-dev `DEV` just built from this checkout, not the installed one running this check.
     let mut cmd = Command::new("crates/wc-dev/target/release/wc-dev.exe");
     cmd.arg("lint").env_clear().envs(env);
     Ok(cmd)
@@ -415,7 +420,7 @@ fn check(name: &str, opts: &Options, env: &Environment) -> Result<State> {
 pub fn run(opts: Options) -> Result<bool> {
     let start = Instant::now();
     let (summary, plan) = if opts.changed {
-        match suites::changed_paths(Path::new("."), opts.base.as_deref()) {
+        match suites::changed_paths(Path::new("."), opts.base.as_deref(), opts.head.as_deref()) {
             Ok((base, files)) => (
                 format!("{} changed paths (base {:.8})", files.len(), base),
                 Plan::new(affected_cargo_suites(&files)),

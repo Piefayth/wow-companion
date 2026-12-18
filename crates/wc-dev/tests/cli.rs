@@ -315,12 +315,15 @@ fn tickets(test: &str, budget: u32) -> Tickets {
 }
 
 impl Tickets {
+    /// wc-dev as the outermost build, whatever build runs these tests.
     fn cmd(&self) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_wc-dev"));
         cmd.env(wc_tickets::PIPE_ENV, &self.pipe)
             .env(wc_tickets::BUDGET_ENV, self.dir.join("budget"))
             .env_remove(wc_tickets::INHERITED_ENV)
-            .env_remove(wc_tickets::PRIORITY_ENV);
+            .env_remove(wc_tickets::PRIORITY_ENV)
+            .env_remove(wc_tickets::NEXT_WRAPPER_ENV)
+            .env_remove("RUSTC_WRAPPER");
         cmd
     }
 
@@ -613,7 +616,6 @@ fn compiles_reach_the_shared_cache_behind_the_tickets() {
             .env("PATH", &path)
             .env("SYSTEMDRIVE", "Z:")
             .env("SCCACHE_SERVER_PORT", &port)
-            .env_remove("RUSTC_WRAPPER")
             .env_remove("SCCACHE_DIR")
             .env_remove("CARGO_TARGET_DIR")
             .args(args)

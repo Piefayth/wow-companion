@@ -11,7 +11,7 @@ wc-dev cargo test --workspace
 wc-dev plant <fault.patch or folder>... -- <test command>
 ```
 
-Build with `./crates/wc-dev/bootstrap.ps1`. The runner in `crates/wc-dev/target/release/` contains builds and checks. Standalone Python scripts use `tools/guard.py`. Never run Cargo invocations in parallel.
+Build with `./crates/wc-dev/bootstrap.ps1`. The runner in `crates/wc-dev/target/bin/` contains builds and checks. Standalone Python scripts use `tools/guard.py`. Never run Cargo invocations in parallel.
 
 ## Hard Boundaries
 

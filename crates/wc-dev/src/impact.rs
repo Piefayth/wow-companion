@@ -11,7 +11,7 @@ use std::path::Path;
 
 pub fn paths(mut files: Vec<String>, git: bool, base: Option<&str>) -> Result<Set> {
     if git || base.is_some() {
-        files.extend(suites::changed_paths(Path::new("."), base)?.1)
+        files.extend(suites::changed_paths(Path::new("."), base, None)?.1)
     }
     files
         .into_iter()

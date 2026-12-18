@@ -31,7 +31,7 @@ $stage = (New-Item -ItemType Directory (Join-Path $parent ([guid]::NewGuid().ToS
 try {
     Copy-Item $Exe (Join-Path $stage "wow-companion.exe")
     Copy-Item $Setup (Join-Path $stage "wow-companion-setup.exe")
-    Copy-Item (Join-Path $root "crates/wc-dev/target/release/wc-dev.exe") $stage
+    Copy-Item (Join-Path $root "crates/wc-dev/target/bin/wc-dev.exe") $stage
     if ($CpuExe) { Copy-Item $CpuExe (Join-Path $stage "wow-companion-cpu.exe") }
     foreach ($file in $Extra) {
         if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file" }

@@ -67,7 +67,7 @@ mod tests {
         assert!(check_command("cargo test --workspace").is_some());
         assert!(check_command("Remove-Item -Recurse -Force player/").is_some());
         assert!(check_command("wc-dev cargo test --workspace").is_none());
-        assert!(check_command("./crates/wc-dev/target/release/wc-dev.exe cargo test").is_none());
+        assert!(check_command("./crates/wc-dev/target/bin/wc-dev.exe cargo test").is_none());
         assert!(check_command("git status").is_none());
     }
 }

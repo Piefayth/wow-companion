@@ -40,6 +40,9 @@ pub enum Outcome {
     Passed { base: String, head: String },
     /// A check failed, or the branch conflicts with base. `log` holds the full output.
     Failed { report: String, log: String },
+    /// A check failed, and the same check, choosing its work from the card's change, fails on
+    /// base at `base` too: the card is not what broke it.
+    BaseBroken { base: String, report: String, log: String },
     Approved {
         #[serde(default)]
         backlog: Vec<String>,
@@ -61,7 +64,7 @@ impl Outcome {
         match self {
             Self::Worked { .. } => kind == JobKind::Work,
             Self::AgentFailed { .. } => matches!(kind, JobKind::Work | JobKind::Review),
-            Self::Passed { .. } | Self::Failed { .. } => kind == JobKind::Check,
+            Self::Passed { .. } | Self::Failed { .. } | Self::BaseBroken { .. } => kind == JobKind::Check,
             Self::Approved { .. } | Self::MustFix { .. } | Self::NoVerdict { .. } => kind == JobKind::Review,
             Self::Landed { .. } | Self::MergeFailed { .. } => kind == JobKind::Merge,
         }
@@ -91,6 +94,9 @@ pub enum Stage {
     Ready,
     Landed { commit: String },
     Decide { reason: String },
+    /// Base fails the card's checks without it. Nothing an agent does helps; once base is fixed,
+    /// a grant checks the card again.
+    BaseBroken { base: String, report: String },
     Parked,
 }
 
@@ -180,7 +186,7 @@ impl TaskState {
             Stage::Check => Some(JobKind::Check),
             Stage::Review => Some(JobKind::Review),
             Stage::Ready => Some(JobKind::Merge),
-            Stage::Landed { .. } | Stage::Decide { .. } | Stage::Parked => None,
+            Stage::Landed { .. } | Stage::Decide { .. } | Stage::BaseBroken { .. } | Stage::Parked => None,
         }
     }
 
@@ -196,7 +202,7 @@ impl TaskState {
     pub fn apply(&mut self, rules: Rules, event: &Event) {
         match event {
             Event::Granted { answer } => {
-                if !matches!(self.stage, Stage::Decide { .. } | Stage::Parked) {
+                if !matches!(self.stage, Stage::Decide { .. } | Stage::BaseBroken { .. } | Stage::Parked) {
                     return;
                 }
                 self.tally.grants += 1;
@@ -205,7 +211,9 @@ impl TaskState {
                 if let Some(a) = answer.as_deref().filter(|a| !a.trim().is_empty()) {
                     self.feedback.push(format!("The player answered: {a}"));
                 }
-                self.stage = Stage::Work;
+                // The worker's change was never at fault, so the card goes straight back to its checks.
+                let recheck = matches!(self.stage, Stage::BaseBroken { .. }) && self.slot.is_some();
+                self.stage = if recheck { Stage::Check } else { Stage::Work };
             }
             Event::Stopped => {
                 if self.is_landed() {
@@ -293,6 +301,10 @@ impl TaskState {
                 self.feedback.push(format!("The checks failed (full output: {log}):\n{report}"));
                 self.spend(Stage::Work, format!("Checks failed and no tries are left:\n{report}"));
             }
+            Outcome::BaseBroken { base, report, log } => {
+                self.tally.failed_checks += 1;
+                self.stage = Stage::BaseBroken { base: base.clone(), report: format!("{report}\n(full output: {log})") };
+            }
             Outcome::Approved { backlog } => {
                 self.approved = self.passed.as_ref().map(|(_, head)| head.clone());
                 self.backlog.extend(backlog.iter().cloned());
@@ -369,7 +381,7 @@ mod tests {
             Stage::Check => 3,
             Stage::Review => 2,
             Stage::Ready => 1,
-            Stage::Landed { .. } | Stage::Decide { .. } | Stage::Parked => return None,
+            Stage::Landed { .. } | Stage::Decide { .. } | Stage::BaseBroken { .. } | Stage::Parked => return None,
         };
         Some((s.remaining, stage, s.batch_limit, u8::from(s.running.is_none())))
     }
@@ -384,6 +396,7 @@ mod tests {
             JobKind::Check => vec![
                 Outcome::Passed { base: "b".into(), head: "h1".into() },
                 Outcome::Failed { report: "x".into(), log: "l".into() },
+                Outcome::BaseBroken { base: "b".into(), report: "x".into(), log: "l".into() },
             ],
             JobKind::Review => vec![
                 Outcome::Approved { backlog: vec![] },

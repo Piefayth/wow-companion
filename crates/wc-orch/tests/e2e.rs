@@ -308,3 +308,32 @@ fn a_failed_push_still_lands() {
     assert!(matches!(stage(&v, "p"), Stage::Landed { .. }));
     assert!(w.store.feed_tail("p", 5).iter().any(|f| f.msg.starts_with("Landed but not pushed")));
 }
+
+/// A check that fails on base without the card is base's fault: the worker hears nothing and
+/// spends no try, the player sees base is broken, and once base is fixed a grant checks the card
+/// again without another agent turn.
+#[test]
+fn a_check_base_fails_by_itself_never_reaches_the_worker() {
+    let w = world("base-broken", vec![card("a", "P1")], |_| {});
+    write_commit(&w.repo, "BUG", "");
+    let agents = Scripted {
+        calls: Mutex::new(Vec::new()),
+        act: |id: &str, req: &Request, _| {
+            write_commit(req.dir, &format!("{id}.txt"), "a\n");
+            worked(id)
+        },
+    };
+    let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
+    let v = settle(&w, &mut l);
+    let a = &v.states[0];
+    assert!(matches!(&a.stage, Stage::BaseBroken { report, .. } if report.contains("BUG")), "{:?}", a.stage);
+    assert_eq!(a.remaining, Policy::default().tries - 1, "only the first work run spent a try");
+    assert_eq!(agents.calls.lock().unwrap().len(), 1, "the worker ran once and heard nothing of base's failure");
+
+    git(&w.repo, &["rm", "-q", "BUG"]).unwrap();
+    git(&w.repo, &["commit", "-q", "-m", "fix base"]).unwrap();
+    commands::grant(&w.store, "a", None).unwrap();
+    let v = settle(&w, &mut l);
+    assert!(matches!(v.states[0].stage, Stage::Landed { .. }), "{:?}\njobs {:?}", v.states[0].stage, l.jobs);
+    assert_eq!(agents.calls.lock().unwrap().len(), 1, "the recheck needed no agent turn");
+}

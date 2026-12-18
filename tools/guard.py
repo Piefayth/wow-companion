@@ -164,7 +164,7 @@ def wc_dev(*args, **kw):
     import subprocess
     root = Path(__file__).resolve().parents[1]
     name = "wc-dev.exe" if os.name == "nt" else "wc-dev"
-    dev = root / "crates/wc-dev/target/release" / name
+    dev = root / "crates/wc-dev/target/bin" / name
     if not dev.is_file():
         dotgit = root / ".git"
         if dotgit.is_file():
@@ -173,7 +173,7 @@ def wc_dev(*args, **kw):
                 gdir = (root / line.split(":", 1)[1].strip()).resolve()
                 # <main>/.git/worktrees/<name> -> <main>
                 if gdir.parent.name == "worktrees" and gdir.parent.parent.name == ".git":
-                    main_dev = gdir.parent.parent.parent / "crates/wc-dev/target/release" / name
+                    main_dev = gdir.parent.parent.parent / "crates/wc-dev/target/bin" / name
                     if main_dev.is_file():
                         dev = main_dev
     return subprocess.run([dev, *args], cwd=root, check=True, **kw)
