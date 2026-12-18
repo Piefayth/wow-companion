@@ -1,7 +1,7 @@
 //! The addon manager (`addons.lua`) for every simulator: booted, the eager Companion group with transitive
 //! requirements and present optional dependencies; headless, each addon loaded on request.
 use crate::{
-    host::{Addon, Toc, host_ptr},
+    host::{Addon, host_ptr},
     lua_ffi::{self as ffi, Error, LUA_GLOBALSINDEX, LUA_REGISTRYINDEX, Result, lua_State},
     vm::Simulator,
 };
@@ -15,7 +15,10 @@ use std::{
     rc::Rc,
 };
 
-fn parse(src: &str) -> Toc {
+pub use crate::host::Toc;
+
+/// Read the ordered files and dependencies from a WoW addon manifest.
+pub fn parse(src: &str) -> Toc {
     let mut t = Toc::default();
     for line in src.trim_start_matches('\u{feff}').lines().map(str::trim) {
         if let Some((key, val)) = line.strip_prefix("##").and_then(|s| s.split_once(':')) {

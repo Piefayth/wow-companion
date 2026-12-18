@@ -208,7 +208,7 @@ fn run(specs: &BTreeMap<String, V>, roots: &[&str], ui: bool, script: &str) {
     let mut sim = pack::load_headless(Default::default()).unwrap();
     sim.call_host_chunk_json(include_str!("platform.lua"), "@platform", &DATA)
         .unwrap();
-    sim.exec_host(include_str!("../../../../tools/wowsim/client_platform.lua"), "@client")
+    sim.exec_host(include_str!("../addons/load_all/client.lua"), "@client")
         .unwrap();
     sim.exec_host(include_str!("../../../../tools/luagame_ui.lua"), "@luagame_ui")
         .unwrap();

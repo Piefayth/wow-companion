@@ -35,7 +35,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 
 # what the client adds to Lua 5.1 (FrameXML's environment): the string aliases and `bit`
-CLIENT = Path(HERE, "wowsim", "client_platform.lua").read_text(encoding="utf-8")
+CLIENT = Path(ROOT, "crates/wowsim-core/tests/addons/load_all/client.lua").read_text(encoding="utf8")
 
 
 def _thread_cpu_ms():

@@ -65,7 +65,8 @@ const SHIPPING: &str = dev_test!("--test shipping");
 const CLI: &str = dev_test!("--test cli");
 const NAV: &str = "cargo test --manifest-path crates/wc-nav/Cargo.toml --release --locked --quiet";
 const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet";
-const WOWSIM_CORE: &str = "cargo test --manifest-path crates/wowsim-core/Cargo.toml --locked --quiet";
+const WOWSIM_CORE: &str = "cargo test --manifest-path crates/wowsim-core/Cargo.toml --release --locked --quiet";
+const ADDONS: &str = "cargo test --manifest-path crates/wowsim-core/Cargo.toml --release --locked --quiet --test addons";
 /// The measured Lupa VM's library, built once for every Python check.
 const WORK_CLOCK: &str = crate::clock::BUILD;
 /// A consumer naming every Python check.
@@ -177,6 +178,8 @@ fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[Str
         if seen.contains("all") {
             cargo.push(SETUP);
             cargo.push(WOWSIM_CORE);
+        } else {
+            cargo.push(ADDONS);
         }
     }
     let mut extra = Set::new();
@@ -310,6 +313,8 @@ fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
     }
     if any(|p| p.starts_with("crates/wowsim-core/") || p.starts_with("addon/")) {
         cargo.push(WOWSIM_CORE);
+    } else if any(|p| p.starts_with("tools/channel_traces/") || p == "docs/api-1.60.1-signatures.txt") {
+        cargo.push(ADDONS);
     }
     cargo
 }
@@ -465,7 +470,8 @@ fn rustc_version() -> &'static str {
 /// Deterministic content digest for cacheable `cargo test` commands (workspace, wc-nav, setup, wc-dev).
 /// Returns `None` for build-only prepare steps or unrecognized Cargo invocations.
 fn cargo_suite_digest(name: &str) -> Option<[u8; 32]> {
-    if !name.starts_with("cargo test ") || name.contains("--no-run") {
+    // WoWSim reads TOCs, addon assets, replay traces and client UI sources at runtime.
+    if !name.starts_with("cargo test ") || name.contains("--no-run") || matches!(name, WOWSIM_CORE | ADDONS) {
         return None;
     }
     let tokens: Vec<&str> = name.split_whitespace().collect();

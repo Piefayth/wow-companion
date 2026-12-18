@@ -198,7 +198,6 @@ fn repository_impact() {
     assert!(has(&arrow["addons"], "WowCompanion_Nav"));
     assert!(has(&arrow["addon_dependents"], "WowCompanion_Errands"));
     assert!(arrow["capability_consumers"].get("WowCompanion_Nav:nav").is_some());
-    assert!(has(&arrow["tests"], "tools/test_arrow.py"));
     assert!(has(&arrow["tests"], "tools/test_arrow_display.py"));
     assert_eq!(
         arrow["linters"],
@@ -213,7 +212,7 @@ fn repository_impact() {
         ("tools/wowsim/client.py", "fullstack_sim"),
         ("tools/ui_design/filmstrips.py", "ui_design"),
         ("crates/wowsim-core/src/layout.rs", "offline_ui"),
-        ("crates/wowsim-core/src/addons.lua", "load_all"),
+        ("crates/wowsim-core/src/addons.lua", "luagame"),
         ("tools/wowsim/native.py", "ui_design"),
         ("tools/wowsim/snapshot.lua", "wowsim_e2e"),
     ] {

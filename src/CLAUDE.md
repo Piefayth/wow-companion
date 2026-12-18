@@ -118,7 +118,7 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
   messages. A missing or obscured frame supplies no observation. Command retries
   keep the same receipt key and identify each presentation. Stream recovery requests
   a fresh snapshot without a Mail receipt. The pulse indicator is independent.
-- **Verification** uses `src/channel_harness.rs` and `tools/test_channel_replay.py`
+- **Verification** uses `src/channel_harness.rs` and `crates/wowsim-core/tests/addons/channel_replay.rs`
   to replay publications, clears, rings, reads and decisions through Link.
   Keep the companion and addons on the same protocol. Takeover rejects nonempty
   Mail without the publication header or ahead of the journal; v0.6.4's records

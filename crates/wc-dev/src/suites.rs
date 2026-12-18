@@ -9,7 +9,7 @@ use std::path::Path;
 const AREAS: &[(&str, &str, &str)] = &[
     (
         "common",
-        "agent_ergonomics api_surface game_data guard inputs load_all luagame plants repository_paths requirements",
+        "agent_ergonomics api_surface game_data guard inputs luagame plants repository_paths requirements",
         "",
     ),
     (
@@ -29,14 +29,14 @@ const AREAS: &[(&str, &str, &str)] = &[
     (
         "agent",
         "agent_panel agent_usage bar_step combat_window dynamic_tabs export
-        channel_replay jobs link_receipts preview preview_lock preview_session providers sandbox saveguard startup_clock
+        jobs link_receipts preview preview_lock preview_session providers sandbox saveguard startup_clock
         stream_channel transcript_live triage wowsim_fidelity",
         "chat_motion controller_mouse_parity mouse_controls tabs page_chrome window_cross
         compendium_providers compendium_quotes",
     ),
     (
         "nav",
-        "arrow arrow_display arrow_incidents crown nav_corpse nav_stability npc_guides plan route thunder_bluff",
+        "arrow_display arrow_incidents crown nav_corpse nav_stability npc_guides plan route thunder_bluff",
         "nav terrain_publish checklist creature_map compendium_precompute compendium_providers
         errands_route agent_panel",
     ),
@@ -63,7 +63,7 @@ const AREAS: &[(&str, &str, &str)] = &[
         "",
         "agent_panel link_receipts sandbox export jobs stream_channel compendium_providers
         compendium_precompute presence_batch items harvest combatlog crafts farm market_price
-        market_scan auctions scans money_words saves errand_kinds errands_route arrow",
+        market_scan auctions scans money_words saves errand_kinds errands_route",
     ),
 ];
 

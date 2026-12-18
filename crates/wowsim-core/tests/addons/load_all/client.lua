@@ -1,4 +1,3 @@
-
 local info = debug.getinfo
 function debugstack(level, before, after)
 	local at = info((level or 1) + 1, "Sl")
