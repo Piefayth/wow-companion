@@ -75,7 +75,7 @@ fn prove_restore_selection_follows_impact() -> Result<()> {
 #[test]
 fn inventory_and_ownership() -> Result<()> {
     let files = files();
-    assert_eq!(files.len(), 153);
+    assert_eq!(files.len(), 152);
     let registry = suites::registry(&files)?;
     assert_eq!(
         registry["common"],
@@ -109,7 +109,7 @@ fn inventory_and_ownership() -> Result<()> {
     assert!(plan(&ids("all"), &files, &private, &[])?.excluded.is_empty());
     for (area, count) in [
         ("common", 0),
-        ("compendium", 60),
+        ("compendium", 59),
         ("agent", 40),
         ("nav", 19),
         ("market", 44),
