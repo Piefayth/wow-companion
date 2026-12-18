@@ -71,8 +71,7 @@ local takers = state.takers
 -- the record kinds the journal's read hands on: the checklist's own (its headers, instances,
 -- the path and the plates' edges) and each taker's. A line of another kind is skipped
 -- before its fields are read (a soft target, a craft, a gain: a quarter of the journal's lines,
--- which nothing here reads). tools/test_data_coverage.py fails on a kind some reader reads that is
--- not here, so a taker cannot forget one.
+-- which nothing here reads). The coverage test checks every reader against this set.
 local KINDS = state.kinds
 -- Only reducers edit the checkpoint. Subscribers see the finished record.
 function C.OnRecord(fn, kinds, writes)

@@ -4,6 +4,7 @@ use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -26,13 +27,24 @@ fn add_art(art: &mut Assets, dir: &Path) -> Result<()> {
     Ok(())
 }
 
+fn cache_dir() -> PathBuf {
+    std::env::var_os("WC_UI_CACHE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| r"S:\wc-think\offline-ui-goal\cache".into())
+}
+
+fn font(name: &str) -> Result<ab_glyph::FontArc> {
+    let path = cache_dir().join("fonts").join(name);
+    crate::record::file(&path);
+    Ok(ab_glyph::FontArc::try_from_vec(fs::read(path)?)?)
+}
+
+pub fn ui_font() -> Result<ab_glyph::FontArc> {
+    font("FRIZQT__.TTF")
+}
+
 fn assets(root: &Path, extra: &[PathBuf], cache: &Path) -> Result<(Fonts, Assets)> {
-    let font = |name: &str| -> Result<_> {
-        let path = cache.join("fonts").join(name);
-        crate::record::file(&path);
-        Ok(ab_glyph::FontArc::try_from_vec(fs::read(path)?)?)
-    };
-    let mut fonts = Fonts::new(font("FRIZQT__.TTF")?);
+    let mut fonts = Fonts::new(ui_font()?);
     for name in ["ARIALN.TTF", "MORPHEUS.TTF", "skurri.ttf"] {
         fonts.add(&format!("Fonts\\{name}"), font(name)?)
     }
@@ -40,10 +52,7 @@ fn assets(root: &Path, extra: &[PathBuf], cache: &Path) -> Result<(Fonts, Assets
     let symbols = Path::new(r"C:\Windows\Fonts\seguisym.ttf");
     if symbols.is_file() {
         crate::record::file(symbols);
-        fonts.add(
-            "Segoe UI Symbol",
-            ab_glyph::FontArc::try_from_vec(fs::read(symbols)?)?,
-        )
+        fonts.add("Segoe UI Symbol", ab_glyph::FontArc::try_from_vec(fs::read(symbols)?)?)
     }
     let mut art = Assets::default();
     for dir in ["textures", "atlases"] {
@@ -73,46 +82,71 @@ pub fn load_headless(maps: BTreeMap<u32, crate::tree::Map>) -> Result<Simulator>
     Ok(sim)
 }
 
-pub fn load(root: &Path, extra: &[PathBuf]) -> Result<Simulator> {
-    let cache = std::env::var_os("WC_UI_CACHE")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| r"S:\wc-think\offline-ui-goal\cache".into());
-    let (fonts, mut art) = assets(root, extra, &cache)?;
-    let native_json = cache.join("native.json");
-    crate::record::file(&native_json);
-    let data: Value = serde_json::from_slice(&fs::read(native_json)?)?;
-    for (name, id) in data["aliases"].as_object().ok_or("invalid asset pack")? {
-        art.alias(name, &id.to_string());
+/// Inputs shared by independent VMs running against the same checkout.
+pub struct Pack {
+    fixtures: PathBuf,
+    fonts: Fonts,
+    art: Assets,
+    maps: BTreeMap<u32, crate::tree::Map>,
+    data: Value,
+    addons: Rc<BTreeMap<String, crate::host::Addon>>,
+}
+impl Pack {
+    pub fn load(root: &Path, extra: &[PathBuf]) -> Result<Self> {
+        let addons = Rc::new(crate::boot::catalog(root, extra)?);
+        let cache = cache_dir();
+        let (fonts, mut art) = assets(root, extra, &cache)?;
+        let native_json = cache.join("native.json");
+        crate::record::file(&native_json);
+        let data: Value = serde_json::from_slice(&fs::read(native_json)?)?;
+        for (name, id) in data["aliases"].as_object().ok_or("invalid asset pack")? {
+            art.alias(name, &id.to_string());
+        }
+        let mut maps = BTreeMap::new();
+        let maps_tsv = cache.join("maps.tsv");
+        crate::record::file(&maps_tsv);
+        for row in fs::read_to_string(maps_tsv)?.lines() {
+            let cols: Vec<_> = row.split('\t').collect();
+            let bounds = match &cols[4..] {
+                [] => None,
+                [inst, l, r, b, t] => Some((inst.parse()?, [l.parse()?, r.parse()?, b.parse()?, t.parse()?])),
+                _ => return Err("bad map bounds".into()),
+            };
+            maps.insert(
+                cols[0].parse()?,
+                crate::tree::Map {
+                    name: cols[1].into(),
+                    kind: cols[2].parse()?,
+                    parent: cols[3].parse()?,
+                    bounds,
+                },
+            );
+        }
+        Ok(Self {
+            fixtures: root.join("../crates/wowsim-core/src/fixtures.lua"),
+            fonts,
+            art,
+            maps,
+            data,
+            addons,
+        })
     }
-    let mut tree = Tree::new(1280, 800, fonts);
-    let maps_tsv = cache.join("maps.tsv");
-    crate::record::file(&maps_tsv);
-    for row in fs::read_to_string(maps_tsv)?.lines() {
-        let cols: Vec<_> = row.split('\t').collect();
-        let bounds = match &cols[4..] {
-            [] => None,
-            [inst, l, r, b, t] => Some((
-                inst.parse()?,
-                [l.parse()?, r.parse()?, b.parse()?, t.parse()?],
-            )),
-            _ => return Err("bad map bounds".into()),
-        };
-        tree.world.maps.insert(
-            cols[0].parse()?,
-            crate::tree::Map {
-                name: cols[1].into(),
-                kind: cols[2].parse()?,
-                parent: cols[3].parse()?,
-                bounds,
-            },
-        );
+    pub fn fixtures(&self) -> &Path {
+        &self.fixtures
     }
-    assemble(
-        tree,
-        art,
-        data["items"].as_array().ok_or("missing item data")?,
-        &data["art"],
-    )
+    pub fn simulator(&self) -> Result<Simulator> {
+        let mut tree = Tree::new(1280, 800, self.fonts.clone());
+        tree.world.maps = self.maps.clone();
+        assemble(
+            tree,
+            self.art.clone(),
+            self.data["items"].as_array().ok_or("missing item data")?,
+            &self.data["art"],
+        )
+    }
+    pub fn boot(&self, sim: &mut Simulator, frames: u32, fixture: Option<&str>) -> Result<Vec<String>> {
+        Ok(sim.boot_catalog(self.addons.clone(), frames, fixture)?)
+    }
 }
 
 /// The simulator a `wowsim` session runs: the host, the art pack's map answers, a silent print.

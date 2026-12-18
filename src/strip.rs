@@ -2,7 +2,7 @@
 //! regions can be sampled independently in the same capture.
 
 use std::{fs, io, path::{Path, PathBuf}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
-use crate::{cells::{CELL, COLS, FACT_CELLS, FULL_HEIGHT, MAGIC_A, MAGIC_B, Shot}, channel, message::Msg, session::Fact, wire::Response};
+use crate::{cells::{CELL, COLS, FACT_CELLS, FULL_HEIGHT, MAGIC_A, MAGIC_B, Shot}, channel, message::Msg, session::Fact, wire::{self, Command, Item, Response}};
 use wow_companion_settings::platform;
 
 fn number(cell: [u8; 3]) -> usize {
@@ -10,7 +10,7 @@ fn number(cell: [u8; 3]) -> usize {
 }
 
 /// The payload a capture holds, or why there is none.
-pub(crate) fn decode(shot: &Shot) -> Result<Vec<u8>, String> {
+fn decode(shot: &Shot) -> Result<Vec<u8>, String> {
     frame(shot, FACT_CELLS, COLS * FULL_HEIGHT / CELL)
 }
 
@@ -41,7 +41,7 @@ fn frame(shot: &Shot, start: usize, end: usize) -> Result<Vec<u8>, String> {
 /// The corner, `height` pixels tall and one strip (1024 px) wide, in real
 /// pixels and the game's colours whatever the display's scaling and mode
 /// (src/duplication.rs).
-pub(crate) fn capture(height: usize) -> io::Result<Shot> {
+fn capture(height: usize) -> io::Result<Shot> {
     #[cfg(windows)]
     return crate::duplication::grab(height);
     #[cfg(not(windows))]
@@ -49,32 +49,16 @@ pub(crate) fn capture(height: usize) -> io::Result<Shot> {
 }
 
 /// Up to three looks a moment apart: a strip just drawn may not be painted yet.
-pub(crate) fn read() -> Result<Vec<u8>, String> {
+fn read() -> Result<String, String> {
     let mut why = String::from("nothing seen");
     for _ in 0..3 {
         match capture(FULL_HEIGHT).map_err(|err| err.to_string()).and_then(|shot| decode(&shot)) {
-            Ok(payload) => return Ok(payload),
+            Ok(payload) => return wire::decode(&payload, "Strip1").map(|item| format!("{item:?}")).ok_or("invalid strip message".into()),
             Err(err) => why = err,
         }
         thread::sleep(Duration::from_millis(400));
     }
     Err(why)
-}
-
-/// The id and text of a read's strip, if `payload` is one.
-fn read_in(payload: &[u8]) -> Option<(&str, &[u8])> {
-    let rest = payload.strip_prefix(b"WCREQ ")?;
-    let end = rest.iter().position(|&byte| byte == b'\n')?;
-    let key = std::str::from_utf8(&rest[..end]).ok()?;
-    fileable(key).then_some((key, &rest[end + 1..]))
-}
-
-/// Every presentation changes the frame. Its receipt and ledger claim
-/// keep the same nonce across retries.
-fn command_in(payload: &str) -> Option<(&str, &str)> {
-    let (nonce, rest) = payload.strip_prefix("WCCMD ")?.split_once(' ')?;
-    let (attempt, body) = rest.split_once(' ')?;
-    (fileable(nonce) && attempt.parse::<u64>().ok()? > 0).then_some((nonce, body))
 }
 
 /// Where the companion files each read's text as `<id>`, beside its waiter's
@@ -112,13 +96,13 @@ fn alive(mark: &str) -> bool {
 /// its mark `<id>.wait` names its process, and only a read whose waiter is
 /// registered and alive is filed (`file_read`). Dropped, it takes its mark and
 /// any text with it.
-pub(crate) struct Waiter {
+struct Waiter {
     dir: PathBuf,
     id: String,
 }
 
 impl Waiter {
-    pub(crate) fn register(dir: &Path, id: &str) -> io::Result<Waiter> {
+    fn register(dir: &Path, id: &str) -> io::Result<Waiter> {
         if !fileable(id) {
             return Err(io::Error::other(format!("a read's id that cannot name a file: {id:?}")));
         }
@@ -153,16 +137,16 @@ impl Waiter {
     }
 
     /// Wait up to `seconds` for the read's text.
-    pub(crate) fn wait(&self, seconds: f64) -> Result<Vec<u8>, String> {
+    fn wait(&self, seconds: f64) -> Option<Result<String, String>> {
         let file = self.dir.join(&self.id);
         let end = Instant::now() + Duration::from_secs_f64(seconds.max(0.0));
         loop {
             if let Ok(text) = fs::read(&file) {
                 let _ = fs::remove_file(&file);
-                return Ok(text);
+                return Some(serde_json::from_slice(&text).unwrap_or_else(|err| Err(err.to_string())));
             }
             if Instant::now() >= end {
-                return Err("nothing arrived".into());
+                return None;
             }
             thread::sleep(Duration::from_millis(100));
         }
@@ -180,7 +164,7 @@ impl Drop for Waiter {
 /// never sees half of it): true when filed. A read nobody waits for is not filed,
 /// so a later waiter given the same id never gets it; one whose waiter left while
 /// it was written is taken back.
-fn file_read(dir: &Path, id: &str, text: &[u8]) -> io::Result<bool> {
+fn file_read(dir: &Path, id: &str, result: Result<&str, &str>) -> io::Result<bool> {
     if !fileable(id) {
         return Err(io::Error::other(format!("a read's id that cannot name a file: {id:?}")));
     }
@@ -189,7 +173,7 @@ fn file_read(dir: &Path, id: &str, text: &[u8]) -> io::Result<bool> {
         return Ok(false);
     }
     let (part, file) = (dir.join(format!("{id}.part")), dir.join(id));
-    fs::write(&part, text)?;
+    fs::write(&part, serde_json::to_vec(&result)?)?;
     fs::rename(&part, &file)?;
     if !mark.exists() {
         let _ = fs::remove_file(&file);
@@ -203,7 +187,7 @@ fn file_read(dir: &Path, id: &str, text: &[u8]) -> io::Result<bool> {
 /// on once the result is in: the agent reminds itself.
 pub(crate) fn watch_to_file(id: &str, seconds: f64, out: &Path, then: Option<&str>) -> io::Result<bool> {
     let result = if crate::lifecycle::running() {
-        Waiter::register(&reads_dir()?, id)?.wait(seconds)
+        Waiter::register(&reads_dir()?, id)?.wait(seconds).unwrap_or_else(|| Err("nothing arrived".into()))
     } else {
         Err("the companion is not running, and it is what reads the strip".into())
     };
@@ -230,18 +214,18 @@ fn follow_up(slot: &str, out: &Path, arrived: bool) -> io::Result<()> {
 /// The Lua that has the game draw its recent chat and the profession links it
 /// caught (LinkCatcher's `WCChatText`), for 6 s, for an agent's `strip --chat`.
 const CHAT_LUA: &str = "if not WCChatText then error(\"the chat reader is not loaded (WowCompanion_Agent)\", 0) end\n\
-                        WowCompanion_Strip.Send(WCChatText(), 6)";
+                        WCAnswer(true, WCChatText(), 6)";
 /// How long a chat read watches: its strip shows for 6 s.
 const CHAT_SECONDS: f64 = 8.0;
 
-pub(crate) fn send(code: String, owner: Option<(u64,u32)>) -> io::Result<Vec<u8>> {
+pub(crate) fn send(code: String, owner: Option<(u64,u32)>) -> io::Result<String> {
     ask(Ask::Lua(code), 10.0, owner)
 }
 
 /// The game's auction reads go one at a
 /// time, each answered or ended within its 5 s (more for a deep ladder's
 /// batches), after waiting at most 10 s for the house to take any.
-pub(crate) fn look(items: Vec<u32>) -> io::Result<Vec<u8>> {
+pub(crate) fn look(items: Vec<u32>) -> io::Result<String> {
     let seconds = 15.0 + 10.0 * items.len() as f64;
     ask(Ask::Look(items), seconds, None)
 }
@@ -259,8 +243,16 @@ struct Request {
     what: Ask,
 }
 
+fn require_live() -> io::Result<()> {
+    if std::env::var_os("WC_MARKET_AS_OF").is_some() {
+        return Err(io::Error::other("strip: a replay is an earlier moment, not the game now"));
+    }
+    Ok(())
+}
+
 /// Submit a question to the companion's serial strip reader.
-pub(crate) fn ask(what: Ask, seconds: f64, owner: Option<(u64, u32)>) -> io::Result<Vec<u8>> {
+pub(crate) fn ask(what: Ask, seconds: f64, owner: Option<(u64, u32)>) -> io::Result<String> {
+    require_live()?;
     if !crate::lifecycle::serves_here() {
         return Err(io::Error::other(if crate::game::running() { "Companion is not running" } else { "Game is not running" }));
     }
@@ -296,11 +288,10 @@ pub(crate) fn ask(what: Ask, seconds: f64, owner: Option<(u64, u32)>) -> io::Res
         for state in ["out", "err"] {
             let path = dir.join(state);
             if path.try_exists()? {
-                let bytes = fs::read(&path)?;
+                let text = fs::read_to_string(&path)?;
                 fs::remove_file(path)?;
                 fs::remove_dir(dir)?;
-                if state == "out" { return Ok(bytes) }
-                return Err(io::Error::other(String::from_utf8(bytes).map_err(io::Error::other)?));
+                return if state == "out" { Ok(text) } else { Err(io::Error::other(text)) };
             }
         }
         if expired { return Err(io::Error::other("strip request missing at deadline")); }
@@ -309,20 +300,20 @@ pub(crate) fn ask(what: Ask, seconds: f64, owner: Option<(u64, u32)>) -> io::Res
 }
 
 /// Never reissue a claimed Lua action. Its predecessor may already have sent it.
-fn answer(taken: &Path, claim: crate::typed::Claim, run: impl FnOnce(&str) -> Result<Vec<u8>, String>) -> io::Result<()> {
+fn answer(taken: &Path, claim: crate::typed::Claim, run: impl FnOnce(&str) -> Result<String, String>) -> io::Result<()> {
     use std::io::Write;
     let result = if claim == crate::typed::Claim::New {
         fs::read_to_string(taken).map_err(|err| err.to_string()).and_then(|text| run(&text))
     } else {
         Err("companion stopped during this strip request, outcome unknown".into())
     };
-    let (state, bytes) = match result {
-        Ok(bytes) => ("out", bytes),
-        Err(why) => ("err", why.into_bytes()),
+    let (state, text) = match result {
+        Ok(text) => ("out", text),
+        Err(why) => ("err", why),
     };
     // Never create a new file here. A timeout may have withdrawn this one.
     let publish = || {
-        fs::OpenOptions::new().write(true).truncate(true).open(taken)?.write_all(&bytes)?;
+        fs::OpenOptions::new().write(true).truncate(true).open(taken)?.write_all(text.as_bytes())?;
         fs::rename(taken, taken.with_file_name(state))
     };
     match publish() {
@@ -356,12 +347,12 @@ fn takeover_never_replays_claimed_strip_actions_or_recreates_cancelled_answers()
     crate::typed::drain(&root, |path, claim| answer(path, claim, |_| unreachable!())).unwrap();
     assert!(fs::read_to_string(dir.join("err")).unwrap().contains("outcome unknown"));
     fs::write(&taken, "action").unwrap();
-    answer(&taken, crate::typed::Claim::New, |_| { fs::remove_file(&taken).unwrap(); Ok(vec![1]) }).unwrap();
+    answer(&taken, crate::typed::Claim::New, |_| { fs::remove_file(&taken).unwrap(); Ok("done".into()) }).unwrap();
     assert!(!dir.join("out").exists());
     fs::remove_dir_all(root).unwrap();
 }
 
-fn serve_one(Request { slot, launch, expires, seconds, what }: Request) -> Result<Vec<u8>, String> {
+fn serve_one(Request { slot, launch, expires, seconds, what }: Request) -> Result<String, String> {
     if !crate::game::running() {
         return Err("Game is not running".into());
     }
@@ -379,10 +370,11 @@ fn serve_one(Request { slot, launch, expires, seconds, what }: Request) -> Resul
     let msg = crate::wire::ask(what, &id, due, launch.map(|(lead, attempt)| (slot.as_str(), lead, attempt)))
         .map_err(|err| err.to_string())?;
     channel::send(&msg);
-    waiter.wait(seconds).map_err(|why| match msg.has("dev_load") {
-        true => format!("no answer in {seconds:.0} s ({why}): WowCompanion_Link answers it from a load that has it (a reload since its install); past that moment the game runs none of it"),
-        _ => "Timed out waiting for game".into(),
-    })
+    waiter.wait(seconds).unwrap_or_else(|| Err(if msg.has("dev_load") {
+        format!("no answer in {seconds:.0} s: WowCompanion_Link answers from a load that has it (a reload since its install)")
+    } else {
+        "Timed out waiting for game".into()
+    }))
 }
 
 /// Check permission when admitting the message to the journal.
@@ -394,43 +386,48 @@ pub(crate) fn authorized(msg: &Msg) -> bool {
         return true;
     }
     if let Some(id) = msg.answer() && let Ok(dir) = reads_dir() {
-        let _ = file_read(&dir, id, b"BUSY launch ended or live edits disabled");
+        let _ = file_read(&dir, id, Err("launch ended or live edits disabled"));
     }
     false
 }
 
-/// A receipt retires the strip. Only a ledger claim confirms a request.
-pub(crate) fn command_receipt(
-    text: &str, snapshot: impl FnOnce(), command: impl FnOnce(&str, &str) -> io::Result<Response>,
-) -> Option<(&str, Response)> {
-    let (nonce, body) = command_in(text)?;
-    crate::audit::note("cmd", "", text);
-    // A fresh font snapshot is its own receipt. Never spend Mail on it.
-    if body == "stream" {
-        snapshot();
-        return None;
-    }
-    let response = command(nonce, &body.replace('\n', " ")).unwrap_or_else(|err| Response::Refused {
-        field: None, why: format!("Command not accepted: {err}. Try again."),
-    });
-    Some((nonce, response))
-}
-
-fn fact(bytes: &[u8]) -> Option<Fact> {
-    let text = std::str::from_utf8(bytes).ok()?;
-    let mut fields = text.split(' ');
-    match (fields.next()?, fields.next()?, fields.next()?, fields.next()?, fields.next()) {
-        ("read", owner, session, count, None) => Some(Fact {
-            owner: owner.into(), session: session.parse().ok()?,
-            count: if count == "?" { None } else { Some(count.parse().ok()?) },
-        }),
+/// The fresh font snapshot is its own receipt and costs no Mail write.
+fn command_receipt(
+    payload: &[u8], snapshot: impl FnOnce(), command: impl FnOnce(&str, Command) -> io::Result<Response>,
+) -> Option<(String, Response)> {
+    match wire::decode(payload, "Strip1")? {
+        Item::Answer { key, ok, text } if fileable(&key) => {
+            match reads_dir().and_then(|dir| file_read(&dir, &key, if ok { Ok(&text) } else { Err(&text) })) {
+                Ok(true) => {}
+                Ok(false) => println!("strip read {key}: nobody waits for it"),
+                Err(err) => eprintln!("strip read {key}: {err}"),
+            }
+            Some((key, Response::Read))
+        }
+        Item::Stream { key, attempt } if fileable(&key) => {
+            crate::audit::note("cmd", "", &format!("{key} {attempt} Stream"));
+            snapshot();
+            None
+        }
+        Item::Command { key, attempt, command: cmd } if fileable(&key) => {
+            crate::audit::note("cmd", "", &format!("{key} {attempt} {cmd:?}"));
+            let response = command(&key, cmd).unwrap_or_else(|err| Response::Refused {
+                field: None, why: format!("Command not accepted: {err}. Try again."),
+            });
+            Some((key, response))
+        }
         _ => None,
     }
 }
 
+fn fact(bytes: &[u8]) -> Option<Fact> {
+    let Item::Position { owner, loads, read } = wire::decode(bytes, "Strip0")? else { return None };
+    Some(Fact { owner, session: loads, count: read.map(|n| n as u32) })
+}
+
 /// Only validated frames replace observations. Occlusion cannot retire a
 /// fact, acknowledge a receipt or change the delivery destination.
-pub(crate) fn serve(mut command: impl FnMut(&str, &str) -> io::Result<Response>) -> ! {
+pub(crate) fn serve(mut command: impl FnMut(&str, Command) -> io::Result<Response>) -> ! {
     let mut seen = None;
     let mut current = None;
     loop {
@@ -446,18 +443,8 @@ pub(crate) fn serve(mut command: impl FnMut(&str, &str) -> io::Result<Response>)
             if look.magic_shows() && let Ok(shot) = capture(FULL_HEIGHT)
                 && let Ok(payload) = decode(&shot) && seen.as_ref() != Some(&payload)
             {
-                let receipt = if let Some((id, text)) = read_in(&payload) {
-                    match reads_dir().and_then(|dir| file_read(&dir, id, text)) {
-                        Ok(true) => {}
-                        Ok(false) => println!("strip read {id}: nobody waits for it"),
-                        Err(err) => eprintln!("strip read {id}: {err}"),
-                    }
-                    Some((id, Response::Read))
-                } else {
-                    std::str::from_utf8(&payload).ok().and_then(|text| command_receipt(text, crate::stream::snapshot, &mut command))
-                };
-                if let Some((key, response)) = receipt {
-                    channel::answer(key, response, crate::settings_page::current);
+                if let Some((key, response)) = command_receipt(&payload, crate::stream::snapshot, &mut command) {
+                    channel::answer(&key, response, crate::settings_page::current);
                 }
                 seen = Some(payload);
             }
@@ -466,32 +453,24 @@ pub(crate) fn serve(mut command: impl FnMut(&str, &str) -> io::Result<Response>)
     }
 }
 
-fn print(payload: &[u8]) -> io::Result<()> {
+fn print(text: &str) -> io::Result<()> {
     use std::io::Write;
-    let mut stdout = io::stdout();
-    stdout.write_all(payload)?;
-    stdout.write_all(b"\n")
+    writeln!(io::stdout().lock(), "{text}")
 }
 
 /// `wow-companion strip`: print what the strip shows now (or why not, exit 1).
 /// `wow-companion strip --chat`: the game's recent chat and caught links, now.
-/// `wow-companion strip --send <lua> [seconds]`: run Lua that draws a strip
-/// (through the running companion's channel) and print what it drew.
+/// `wow-companion strip --send <lua> [seconds]`: run Lua and print its WCAnswer result.
 /// `wow-companion strip --look <item ID> ...`: Market's own reads of the auction
 /// house for those items, then what its reads hold of each (WC.Trade.LiveText).
 /// `wow-companion strip --watch <seconds> <out file> <id> [--then <conversation>]`:
-/// the agents' detached reader (src/agent.rs, "Reading the game live"), for the
-/// strip the agent's own `lua` step draws opening with `WCREQ <id>` and a newline.
+/// wait for the keyed answer posted by a delayed Lua step.
 pub(crate) fn command(args: &[String]) -> io::Result<()> {
-    // a replay (WC_MARKET_AS_OF: the scans as of an earlier moment) is not the game now
-    if std::env::var_os("WC_MARKET_AS_OF").is_some() {
-        return Err(io::Error::other("strip: a replay is an earlier moment, not the game now"));
-    }
     match args {
-        [] => match read() {
-            Ok(payload) => print(&payload),
-            Err(why) => Err(io::Error::other(format!("strip: {why}"))),
-        },
+        [] => {
+            require_live()?;
+            print(&read().map_err(|why| io::Error::other(format!("strip: {why}")))?)
+        }
         [flag] if flag == "--chat" => print(&ask(Ask::Lua(CHAT_LUA.into()), CHAT_SECONDS, None)?),
         [flag, lua] if flag == "--send" => print(&send(lua.clone(), None)?),
         [flag, lua, seconds] if flag == "--send" => {
@@ -506,9 +485,10 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
             print(&look(items)?)
         }
         [flag, seconds, out, id, rest @ ..] if flag == "--watch" => {
+            require_live()?;
             let seconds: f64 = seconds.parse().map_err(|_| io::Error::other("--watch wants seconds, then the out file, then the read's id"))?;
             if id.is_empty() || id.starts_with("--") || id.contains(char::is_whitespace) {
-                return Err(io::Error::other("--watch wants the read's id after the out file: one word, the one the Lua's strip opens with"));
+                return Err(io::Error::other("--watch wants the read's id after the out file: the key used by the Lua answer"));
             }
             let then = match rest {
                 [] => None,
@@ -530,6 +510,45 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn bin(table: &str) -> Vec<u8> {
+        wire::tests::lua().load(format!("return WC.Wire.Bin({table})")).eval::<mlua::String>().unwrap().as_bytes().to_vec()
+    }
+
+    #[test]
+    fn retries_keep_the_claim_and_oversize_replies_keep_the_waiter() {
+        let lua = wire::tests::lua();
+        lua.load(r#"
+            local function noop() end
+            WC.Link = { Handle=noop, SetStrip=noop, Unheard=noop, Loads=function() return 3 end }
+            WC.Perf = { Call=function(_, _, bytes) shown=bytes return true end }
+            C_Timer = { NewTimer=function(_, f) expire=f return {Cancel=noop} end }
+            function time() return 9 end
+        "#).exec().unwrap();
+        lua.load(include_str!("../addon/WowCompanion_Link/Strip.lua")).exec().unwrap();
+        let (first, second, reply): (mlua::String, mlua::String, mlua::String) = lua.load(r#"
+            local function ask()
+                return WC.Strip.Post({kind="ask_cmd",slot="",text="first\r\n  second"})
+            end
+            local key, first = ask(), shown
+            expire()
+            assert(ask()==key)
+            local second = shown
+            WC.Strip.Post({kind="answer",key="read.1",ok=true,text=("a"):rep(65536)})
+            WC.Strip.Receipt({claim=key,slot=""})
+            return first, second, shown
+        "#).eval().unwrap();
+        assert_ne!(first, second);
+        let mut claim = None;
+        for (bytes, n) in [(first, 1), (second, 2)] {
+            let Item::Command { key, attempt, command } = wire::decode(&bytes.as_bytes(), "Strip1").unwrap() else { panic!() };
+            assert_eq!(claim.get_or_insert(key.clone()), &key);
+            assert_eq!(attempt, n);
+            assert_eq!(command, Command::AskCmd { slot: "".into(), text: "first\n  second".into() });
+        }
+        assert!(matches!(wire::decode(&reply.as_bytes(), "Strip1"),
+            Some(Item::Answer { key, ok: false, .. }) if key == "read.1"));
+    }
 
     /// The cells Strip.lua draws for `text`, in order: the magic, the length, the
     /// two sums, the bytes three to a cell, and the last row's unused cells black.
@@ -578,10 +597,11 @@ mod tests {
 
     #[test]
     fn command_and_fact_survive_damage_to_the_other_frame() {
-        let command = b"WCCMD 17943 2 ask l2 hello";
-        let cursor = b"read Player-1 9007199254740991 510";
-        let mut shot = drawn(command, CELL, [0; 3]);
-        let source = drawn(cursor, CELL, [0; 3]);
+        let command = bin("{kind='ask_cmd',key='17943',attempt=2,slot='l2',text='hello'}");
+        let cursor = bin("{kind='position',owner='Player-1',loads=2^53-1,read=510}");
+        assert!(cursor.len() <= crate::cells::payload(FACT_CELLS));
+        let mut shot = drawn(&command, CELL, [0; 3]);
+        let source = drawn(&cursor, CELL, [0; 3]);
         let span = FACT_CELLS * CELL * 4;
         for (row, src) in shot.pixels.chunks_mut(COLS * CELL * 4).zip(source.pixels.chunks(COLS * CELL * 4)) {
             row[..span].copy_from_slice(&src[span..2*span]);
@@ -602,18 +622,21 @@ mod tests {
 
     #[test]
     fn decoding_a_command_cannot_acknowledge_an_unaccepted_request() {
-        let bytes = decode(&drawn(b"WCCMD 17943 1 ask l2 hello", FULL_HEIGHT, [0; 3])).unwrap();
-        let text = std::str::from_utf8(&bytes).unwrap();
-        assert_eq!(command_in(text), Some(("17943", "ask l2 hello")));
-        let (key, response) = command_receipt(text, || unreachable!(), |_, _| Err(io::Error::other("disk full"))).unwrap();
-        let rejected = response.receipt(key);
+        let ask = bin(r#"{kind='ask_cmd',key='17943',attempt=1,slot='l2',text='hello\n  world'}"#);
+        let bytes = decode(&drawn(&ask, FULL_HEIGHT, [0; 3])).unwrap();
+        let (key, response) = command_receipt(&bytes, || unreachable!(), |key, cmd| {
+            assert_eq!(key, "17943");
+            assert_eq!(cmd, Command::AskCmd { slot: "l2".into(), text: "hello\n  world".into() });
+            Err(io::Error::other("disk full"))
+        }).unwrap();
+        let rejected = response.receipt(&key);
         assert_eq!(rejected.receipt_key(), Some("17943"));
         assert!(rejected.has("refused"));
         assert!(rejected.lua().contains("disk full"));
-        let (key, response) = command_receipt(text, || unreachable!(), |_, _| Ok(Response::Read)).unwrap();
-        assert_eq!(response.receipt(key), Response::Read.receipt("17943"));
+        let (key, response) = command_receipt(&bytes, || unreachable!(), |_, _| Ok(Response::Read)).unwrap();
+        assert_eq!(response.receipt(&key), Response::Read.receipt("17943"));
         let mut repaired = false;
-        assert!(command_receipt("WCCMD 2 1 stream", || repaired = true, |_, _| unreachable!()).is_none());
+        assert!(command_receipt(&bin("{kind='stream',key='2',attempt=1}"), || repaired = true, |_, _| unreachable!()).is_none());
         assert!(repaired);
     }
 
@@ -638,7 +661,7 @@ mod tests {
 
     #[test]
     fn a_damaged_strip_fails_its_checksum() {
-        let mut shot = drawn(b"WCCMD 123 1 stop l1", FULL_HEIGHT, [0, 0, 0]);
+        let mut shot = drawn(&bin("{kind='cancel',key='123',attempt=1,slot='l1',job=4}"), FULL_HEIGHT, [0, 0, 0]);
         // one byte of cell 6 changed: the centre pixel is what is read
         let (x, y) = ((FACT_CELLS + 6) * CELL + CELL / 2, FULL_HEIGHT - 1 - CELL / 2);
         let at = (y * shot.width + x) * 4;
@@ -664,18 +687,25 @@ mod tests {
     }
 
     #[test]
-    fn a_strip_names_the_read_or_command_it_answers() {
-        let drawn_for = |text: &[u8]| decode(&drawn(text, FULL_HEIGHT, [0, 0, 0])).unwrap();
-        let read = drawn_for(b"WCREQ 1794383554457\n[General] hi\n[Trade] wts");
-        assert_eq!(read_in(&read), Some(("1794383554457", &b"[General] hi\n[Trade] wts"[..])));
-        // an agent's own id, and an empty answer, are reads too
-        assert_eq!(read_in(b"WCREQ frostsabre1\n"), Some(("frostsabre1", &b""[..])));
-        assert_eq!(read_in(b"WCREQ 9"), None);
-        assert_eq!(read_in(b"WCREQ \n"), None);
-        assert_eq!(read_in(b"[General] hi"), None);
-        assert_eq!(command_in("WCCMD 17943 2 stop l1"), Some(("17943", "stop l1")));
-        assert_eq!(command_in("WCCMDX"), None);
-        assert_eq!(command_in("WCREQ 9\nx"), None);
+    fn only_valid_answers_and_commands_cross_their_region() {
+        for ok in [true, false] {
+            let answer = bin(&format!(r#"{{kind='answer',key='read.1',ok={ok},text='!one\n=two'}}"#));
+            let bytes = decode(&drawn(&answer, FULL_HEIGHT, [0; 3])).unwrap();
+            assert_eq!(wire::decode(&bytes, "Strip1"), Some(Item::Answer {
+                key: "read.1".into(), ok, text: "!one\n=two".into(),
+            }));
+            assert_eq!(fact(&bytes), None);
+        }
+        for table in [
+            "{kind='stream',key='1',attempt=0}", "{kind='answer',key='1',ok=1,text=''}",
+            "{kind='now',key='1',attempt=1,slot='l1'}", "{kind='stream',key='1',attempt=1,other=true}",
+            "{kind='position',owner='x',loads=1}", "{kind='notice',text=''}",
+            "{kind='answer',key='1',ok=true,text=('a'):rep(49041)}",
+        ] {
+            assert_eq!(wire::decode(&bin(table), "Strip1"), None, "{table}");
+        }
+        assert!(fact(&bin("{kind='position',owner='x',loads=1}")).unwrap().count.is_none());
+        assert!(fact(&bin("{kind='position',owner='x',loads=1,read=false}")).is_none());
         // the id names its file, and only a plain word can
         assert!(fileable("frostsabre1") && fileable("1794383554457") && fileable("buzz-spots_2.v1"));
         assert!(!fileable("") && !fileable("..") && !fileable("a/b") && !fileable("a\\b") && !fileable("a b"));
@@ -734,30 +764,32 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         // nobody waits: dropped, and a waiter registering later does not get it
-        assert!(!file_read(&dir, "a", b"early").unwrap());
+        assert!(!file_read(&dir, "a", Ok("early")).unwrap());
         assert!(!dir.join("a").exists());
         {
             let waiter = Waiter::register(&dir, "a").unwrap();
-            assert_eq!(waiter.wait(0.0), Err("nothing arrived".into()));
+            assert_eq!(waiter.wait(0.0), None);
             // its own read is filed and taken
-            assert!(file_read(&dir, "a", b"mine").unwrap());
-            assert_eq!(waiter.wait(1.0).unwrap(), b"mine");
+            assert!(file_read(&dir, "a", Ok("mine")).unwrap());
+            assert_eq!(waiter.wait(1.0), Some(Ok("mine".into())));
+            assert!(file_read(&dir, "a", Err("blocked")).unwrap());
+            assert_eq!(waiter.wait(1.0), Some(Err("blocked".into())));
             // one waiter an id while it lives
             assert!(Waiter::register(&dir, "a").is_err());
             // a read for another id is not this one's
-            assert!(!file_read(&dir, "b", b"theirs").unwrap());
-            assert_eq!(waiter.wait(0.0), Err("nothing arrived".into()));
+            assert!(!file_read(&dir, "b", Ok("theirs")).unwrap());
+            assert_eq!(waiter.wait(0.0), None);
             // filed, then the waiter gave up: its text goes with it
-            assert!(file_read(&dir, "a", b"late").unwrap());
+            assert!(file_read(&dir, "a", Ok("late")).unwrap());
         }
         assert!(!dir.join("a").exists() && !dir.join("a.wait").exists());
-        assert!(!file_read(&dir, "a", b"after").unwrap());
+        assert!(!file_read(&dir, "a", Ok("after")).unwrap());
         // a dead waiter's mark (and a text left for it) frees the id
         fs::write(dir.join("c.wait"), "4294967295 1").unwrap();
         fs::write(dir.join("c"), b"stale").unwrap();
-        assert!(!file_read(&dir, "c", b"for the dead").unwrap());
+        assert!(!file_read(&dir, "c", Ok("for the dead")).unwrap());
         let waiter = Waiter::register(&dir, "c").unwrap();
-        assert_eq!(waiter.wait(0.0), Err("nothing arrived".into()), "a text left for an earlier waiter is not this one's");
+        assert_eq!(waiter.wait(0.0), None, "a text left for an earlier waiter is not this one's");
         drop(waiter);
         assert!(Waiter::register(&dir, "../x").is_err());
         let _ = fs::remove_dir_all(&dir);

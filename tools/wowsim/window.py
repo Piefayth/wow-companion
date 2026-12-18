@@ -191,9 +191,9 @@ C_QuestLog.GetQuestObjectives = function(id) return id == 9002 and { { text = "0
 AIMED, PINNED, OPENED_TAB, SHOWN_TAB = nil, nil, nil, nil
 LINK_HANDLERS, VIEW_SLOT, WowCompanionAgentDB, WowCompanionPanelsDB = {}, "", {}, {}
 WowCompanion_ViewSlot = function() return VIEW_SLOT end
-WowCompanion_Strip = {
-	Command = function(req)
-		error("panel must never call WowCompanion_Strip.Command: " .. tostring(req), 2)
+WC.Strip = {
+	Post = function(req)
+		error("panel must never call WC.Strip.Post: " .. tostring(req), 2)
 	end,
 }
 
@@ -1079,7 +1079,6 @@ function WowCompanion_SetConversation(slot)
 	VIEW_SLOT = slot
 	if WC and WC.Panel and WC.Panel.OnConversation then WC.Panel.OnConversation(slot) end
 end
-WowCompanion_Strip = { Command = function(cmd) STRIP_CMDS[#STRIP_CMDS + 1] = cmd end }
 """
 
 POST_ENGINE_STUBS = r"""
@@ -1104,7 +1103,7 @@ WC.Link.UNHEARD = "companion not heard from"
 WC.Link.Unheard = function() return nil end
 WC.Link.SetUnread = function() end
 WC.Link.Settings = function() return { talk = "PADBACK", feedback = "beep", engines = { "whisper" }, mics = { "Mic" } } end
-WowCompanion_Strip = { Command = function() end }
+WC.Strip = { Post = function(cmd) STRIP_CMDS[#STRIP_CMDS + 1] = cmd end }
 WowCompanionLinkDB = { loads = 1 }
 """
 
@@ -1195,7 +1194,7 @@ WC.Module = function() return { On = function(_, key, fn)
 	table.insert(listeners[key], fn)
 end } end
 WC.Send = function(key, ...) for _, fn in ipairs(listeners[key] or {}) do fn(...) end end
-WC.Link = { Audit = function() end, Handle = function() end, UNHEARD = "companion not heard from",
+WC.Link = { SetStrip = function() end, Loads = function() return 1 end, Audit = function() end, Handle = function() end, UNHEARD = "companion not heard from",
 	Unheard = function() return not HEARD and "companion not heard from" or nil end }
 WC.Conversations = { Agent = function() end, Wire = function(k) return k == "" and "main" or k end, Serve = function() end }
 WC.MarkIgnored = function(b) b.ignored = true end

@@ -67,7 +67,7 @@ try {
     }
 
     $dest = Join-Path $parent "$Name.zip"
-    python -I (Join-Path $root "tools/guard.py") (Join-Path $PSScriptRoot "inventory.py") $stage $dest $Notices
+    python -I (Join-Path $root "tools/guard.py") (Join-Path $PSScriptRoot "inventory.py") $stage $dest $Notices $Tools
     if ($LASTEXITCODE) { throw "Release archive verification failed" }
     Get-Item -LiteralPath $dest | Select-Object Name, Length
 } finally {

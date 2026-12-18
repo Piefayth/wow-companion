@@ -474,18 +474,16 @@ local function runCode(label, code, answer, refusal)
 	local chunk, syntax = loadstring(code, AGENT_CHUNK .. label)
 	if not chunk then
 		run.outcome = "did not compile: " .. tostring(syntax)
-		if answer then answer("LUA SYNTAX ERROR: " .. tostring(syntax)) end
+		if answer then answer(false, "LUA SYNTAX ERROR: " .. tostring(syntax)) end
 		return "syntax error: " .. tostring(syntax)
 	end
 	local env = sandbox(run)
-	if answer then
-		rawset(env, "WowCompanion_Strip", setmetatable({ Send = answer }, { __index = WowCompanion_Strip }))
-	end
+	if answer then rawset(env, "WCAnswer", answer) end
 	setfenv(chunk, env)
 	local ok, outcome = (function(okay, ...)
 		return okay, okay and results(...) or tostring((...))
 	end)(pcall(asAgent, chunk, refusal))
-	if not ok and answer then answer("LUA ERROR: " .. outcome) end
+	if not ok and answer then answer(false, "LUA ERROR: " .. outcome) end
 	run.outcome = ok and ("ran" .. (outcome ~= "" and (", returned " .. outcome) or ""))
 		or ("failed: " .. outcome)
 	return run.outcome
@@ -517,7 +515,7 @@ local function runMeasured(label, code, answer, refusal)
 	local blocked = answer and combat or WC.Held
 	if refusal then
 		local why = refusal() or (busy and "Agent queue busy")
-		if why then answer(why) return why end
+		if why then answer(false, why) return why end
 	end
 	enqueue(function(done)
 		local function go()
@@ -528,7 +526,7 @@ local function runMeasured(label, code, answer, refusal)
 		go()
 	end)
 	local why = blocked()
-	if why and answer then answer("WAITING: " .. why .. "; this runs when it ends (read again then)") end
+	if why and answer then answer(false, "Blocked in combat") end
 	return why and ("waits, " .. why) or "runs now"
 end
 

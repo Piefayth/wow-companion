@@ -148,6 +148,7 @@ pub const LAYERS: [&str; 5] = ["BACKGROUND", "BORDER", "ARTWORK", "OVERLAY", "HI
 pub struct Spec {
     pub size: Pair,
     pub scale: f32,
+    pub ignore_parent_scale: bool,
     pub shown: bool,
     pub clip: bool,
     pub anchors: Vec<Anchor>,
@@ -164,6 +165,7 @@ impl Default for Spec {
         Self {
             size: [0.; 2],
             scale: 1.,
+            ignore_parent_scale: false,
             shown: true,
             clip: false,
             anchors: vec![],
@@ -287,6 +289,8 @@ pub struct Tree {
     pub(crate) root: NodeId,
     pub(crate) epoch: u64,
     pub(crate) complete: u64,
+    #[cfg(feature = "lua")]
+    fingerprint: Option<(u64, Option<NodeId>, String)>,
     pub fonts: Fonts,
     pub world: World,
     pub(crate) pixel_ratio: f32,
@@ -318,6 +322,7 @@ impl Tree {
         }
     }
     pub fn restore(&mut self, snap: &TreeSnapshot) {
+        self.invalidate_paint();
         self.nodes = snap.nodes.clone();
         self.root = snap.root;
         self.epoch = snap.epoch;
@@ -332,6 +337,8 @@ impl Tree {
             root: NodeId::default(),
             epoch: 1,
             complete: 0,
+            #[cfg(feature = "lua")]
+            fingerprint: None,
             fonts,
             world: World {
                 position: (1454, 0.50, 0.65),
@@ -446,6 +453,7 @@ impl Tree {
         }
     }
     fn inherit(&mut self, id: NodeId) {
+        self.invalidate_paint();
         let mut pending = vec![id];
         while let Some(i) = pending.pop() {
             let parent = self[i].parent.map(|p| self[p].solved);
@@ -467,7 +475,27 @@ impl Tree {
             pending.extend_from_slice(&n.children);
         }
     }
+    fn invalidate_paint(&mut self) {
+        #[cfg(feature = "lua")]
+        {
+            self.fingerprint = None;
+        }
+    }
+    // Layout advances the epoch. Style and paint changes invalidate directly.
+    #[cfg(feature = "lua")]
+    pub(crate) fn fingerprint(&mut self, compute: impl FnOnce(&Tree) -> String) -> String {
+        if let Some((epoch, hover, value)) = &self.fingerprint
+            && *epoch == self.epoch && *hover == self.world.hover
+        {
+            return value.clone();
+        }
+        self.solve();
+        let value = compute(self);
+        self.fingerprint = Some((self.epoch, self.world.hover, value.clone()));
+        value
+    }
     pub fn paint(&mut self, id: NodeId) -> &mut Paint {
+        self.invalidate_paint();
         &mut self.nodes[id].paint
     }
     pub(crate) fn set<T: PartialEq>(

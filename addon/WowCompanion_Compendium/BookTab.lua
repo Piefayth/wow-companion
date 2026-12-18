@@ -1041,8 +1041,8 @@ function UI.bindPage(p)
 	UI.body:SetScript("OnSizeChanged", function(_, width, height)
 		UI.shift:SetSize(width, height)
 		UI.lay()
+		dirty()
 	end)
-	WC.KeptHook(UI, "resize", p, "OnSizeChanged", function() dirty() end)
 	local hadPad = p.pad ~= nil
 	p.pad = {
 		move = function(dx, dy) UI.move(dx, dy) end,

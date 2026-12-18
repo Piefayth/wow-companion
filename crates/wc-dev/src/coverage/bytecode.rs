@@ -133,7 +133,6 @@ pub(super) fn prepare(root: &Path, player: &Path, with_probes: bool) -> Result<P
     let mut hashes = BTreeMap::new();
     let mut line_map = vec![(String::new(), 0u32, 0u32)];
     let mut next = 0;
-    let mut forced: BTreeMap<String, String> = serde_json::from_slice(&fs::read(root.join("forced.json"))?)?;
     let mut sources = BTreeMap::<String, Vec<String>>::new();
     for (dir, is_repo) in [(Path::new("addon"), true), (player, false)] {
         for path in source::files(dir, "lua")? {
@@ -141,7 +140,6 @@ pub(super) fn prepare(root: &Path, player: &Path, with_probes: bool) -> Result<P
             let code = source::read(&path)?;
             let code = code.trim_start_matches('\u{feff}');
             sources.entry(digest(code)).or_default().push(rel.clone());
-            let mut first = next;
             let instrumented = if with_probes {
                 super::probes::instrument(&rel, code)?
             } else {
@@ -154,23 +152,6 @@ pub(super) fn prepare(root: &Path, player: &Path, with_probes: bool) -> Result<P
                 .map_err(|e| anyhow::anyhow!("{rel}: {e}"))?
                 .dump(false);
             let functions = tag(&mut bytes, &mut next)?;
-            if let Some(variant) = forced.remove(&rel) {
-                let name = format!("forced/{rel}");
-                let mut forced_bytes = lua
-                    .load(&variant)
-                    .set_name(format!("@{rel}"))
-                    .into_function()
-                    .map_err(|e| anyhow::anyhow!("{rel}: {e}"))?
-                    .dump(false);
-                ensure!(
-                    tag(&mut forced_bytes, &mut first)? == functions,
-                    "forced yields changed line IDs in {rel}"
-                );
-                let file = root.join("chunks").join(&name);
-                fs::create_dir_all(file.parent().unwrap())?;
-                fs::write(file, forced_bytes)?;
-                sources.entry(digest(&variant)).or_default().push(name);
-            }
             if instrumented != code {
                 let mut original = lua.load(code).into_function().unwrap().dump(false);
                 let unmodified = tag(&mut original, &mut 0)?;
@@ -205,7 +186,6 @@ pub(super) fn prepare(root: &Path, player: &Path, with_probes: bool) -> Result<P
             fs::write(file, bytes)?;
         }
     }
-    ensure!(forced.is_empty(), "unmatched forced yield files");
     fs::write(root.join("sources.json"), serde_json::to_vec(&sources)?)?;
     fs::write(root.join("lines.json"), serde_json::to_vec(&catalog)?)?;
     println!("{} files, {next} function lines", catalog.len());

@@ -37,7 +37,11 @@ def dev_load(lua, files, due=2000, holder="A", previous=None, build="stamp", res
     if not holder:
         msg["lease"] = 30
     g.ASK(lua.table_from(dict(kind="ask", key="k", due=due, dev_load=msg), recursive=True))
-    return [line for text in g.SENT.values() for line in str(text).split("\n")]
+    if not len(g.SENT):
+        return []
+    msg = g.SENT[1]
+    assert len(g.SENT) == 1 and msg.kind == "answer" and msg.key == "k"
+    return [msg.ok, *msg.text.split("\n")]
 
 
 def main():
@@ -59,7 +63,7 @@ def main():
     lua.execute(PAGE)
     lua.execute("OLD = WC.Style")
     said = dev_load(lua, [("WowCompanion/Style.lua", NEW_STYLE)])
-    want(said == ["WCREQ k", "LOADED WowCompanion/Style.lua"], "a clean run answers LOADED: %s" % said)
+    want(said == [True, "WowCompanion/Style.lua"], "a clean run answers successfully: %s" % said)
     want(lua.eval("WC.Style == OLD"), "the published table is the one every file holds")
     name, new = lua.eval("{ PAGE_DRAWS() }").values()
     want((name, new) == ("new 0.5", "new field"), "what took the table at its load sees the new code: %s %s" % (name, new))
@@ -67,19 +71,19 @@ def main():
     want(lua.eval("OLD.remembered") == "kept", "the file's own functions write through to the table every file holds")
     for args in [dict(holder="B"), dict(holder=None), dict(build="stale"), dict(previous="none"), dict(holder="B", restore=True)]:
         said = dev_load(lua, [("WowCompanion/Style.lua", "RAN = true")], **args)
-        want(said[1].startswith(("BUSY ", "OWNER ")) and not g.RAN and lua.eval("WC.Style.NEW") == "new field",
+        want(not said[0] and not g.RAN and lua.eval("WC.Style.NEW") == "new field",
              "refuse competing or stale edit %s: %s" % (args, said))
     said = dev_load(lua, [], restore=True)
-    want(said[1].startswith("RESTORED:") and lua.eval("PAGE_DRAWS()") == ("old 1", None), "installed exports restored")
+    want(said[0] and said[1].startswith("RESTORED:") and lua.eval("PAGE_DRAWS()") == ("old 1", None), "installed exports restored")
     for path, text in [("WowCompanion/Invalid.lua", "invalid ="), ("WowCompanion_Travel/Plan.lua", "")]:
         said = dev_load(lua, [("WowCompanion/Style.lua", "RAN = true"), (path, text)])
-        want(said[1].startswith("BUSY ") and not g.RAN, "validate every file before starting: %s" % said)
+        want(not said[0] and not g.RAN, "validate every file before starting: %s" % said)
 
     # the press check: a press of the player's (a macro's chunk) through a function a dev_load defined
     # acts; agent code calling it is refused, as before
     lua.execute("DID = {}")
     said = dev_load(lua, [("WowCompanion_Counter/AuctionCounter.lua", COUNTER)])
-    want(said[1:] == ["LOADED WowCompanion_Counter/AuctionCounter.lua"], "the Counter file ran: %s" % said)
+    want(said == [True, "WowCompanion_Counter/AuctionCounter.lua"], "the Counter file ran: %s" % said)
     lua.execute("local function macro() WC.Counter.Post() end macro()")
     want(list(lua.eval("DID").values()) == ["act"], "the player's press through a dev-loaded entry acted")
     lua.execute("DID = {}")
@@ -91,14 +95,14 @@ def main():
     want(not list(lua.eval("DID").values()), "the act with no press round it did nothing")
 
     said = dev_load(lua, [("WowCompanion/Style.lua", NEW_STYLE), ("WowCompanion/Private.lua", "local _, ns = ...\nns.x = 1\n")])
-    want(said[1].startswith("BUSY ") and lua.eval("PAGE_DRAWS()") == ("old 1", None), "failed batch rolled back: %s" % said)
-    want(any(line.startswith("x1 Interface\\AddOns\\WowCompanion\\Private.lua:2:") and "private table" in line for line in said),
+    want(not said[0] and lua.eval("PAGE_DRAWS()") == ("old 1", None), "failed batch rolled back: %s" % said)
+    want(any(line.startswith("x1 Interface\\AddOns\\WowCompanion\\Private.lua:2:") and "private table" in line for line in said[1:]),
          "the private table's refusal names the file and line: %s" % said)
 
     # a fight runs nothing and says so; past its due nothing runs and nothing is said
     g.HELD = "the player is in a fight"
     said = dev_load(lua, [("WowCompanion/Style.lua", "RAN = true")])
-    want(said == ["WCREQ k", "BUSY the player is in a fight"] and not g.RAN, "a fight runs nothing: %s" % said)
+    want(said == [False, "the player is in a fight"] and not g.RAN, "a fight runs nothing: %s" % said)
     g.HELD = None
     said = dev_load(lua, [("WowCompanion/Style.lua", "RAN = true")], due=999)
     want(said == [] and not g.RAN, "past its due nothing runs: %s" % said)

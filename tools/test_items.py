@@ -1,6 +1,5 @@
 """src/items.rs, the one Rust item source (python -I tools/guard.py tools/test_items.py):
 
-- availability witness derivation (tools/item_availability.py) separates observations from definitions;
 - the in-game pack (addon/WowCompanion_Items): Get finds every item of a made-up pack by halving its
   long string, first, last and lone ones too, and nothing for an ID between or past them; and finds
   every item of the real pack;
@@ -145,16 +144,6 @@ def no_other_source():
                                         % (os.path.relpath(path, root), n, line.strip()[:120]))
 
 
-def availability():
-    import item_availability
-    check(not hasattr(item_availability, "decode_status"), "Python must not own a parallel Availability decoder")
-    r = item_availability.derive({10: {"observed:ah": "listing"}}, {1: {"spell": 22, "makes": [(11, 2)]}})
-    check(r[10] == {"observed:ah": "listing"}, "market record is not a crafting witness")
-    check(set(r[11]) == {"defined:recipe"}, "recipe is not a live observation")
-    check(21409 not in r, "no item-specific phase verdict without evidence")
-
-
-availability()
 item_tables()
 pack_reads()
 no_other_source()

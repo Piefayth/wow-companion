@@ -15,7 +15,7 @@ local function audit(what, slot, detail) WC.Safely("jobs audit", WC.Link.Audit, 
 
 local function command(verb, slot, id, done)
 	audit("draw", slot, ("%s %.0f"):format(verb, id))
-	WowCompanion_Strip.Command(("%s %s %.0f"):format(verb, WC.Conversations.Wire(slot), id), done)
+	WC.Strip.Post({ kind = verb, slot = slot, job = id }, done)
 end
 
 local function nowMs() return GetTime() * 1000 end

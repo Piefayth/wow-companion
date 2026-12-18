@@ -86,7 +86,7 @@ function reset()
   combat, stale, focus, volume, sound, bg = false, false, true, "1", "1", "1"
   listeners, files, binds, active, sounds, views, timers, attempts = {}, {}, {}, {}, {}, {}, {}, {}
   frames, owned, clears, scale, writes, serial = {}, nil, 0, 1, 0, 0
-  WowCompanionLinkDB, WowCompanion_Build = {}, "build"
+  WowCompanionLinkDB = {}
   WC.kept = {}
   WC.Link = { Unheard=function() return stale end }
   WC.Conversations = {list={"","l1","l2","r1","r2","quick"}, Wire=function() return "main" end}
@@ -226,7 +226,7 @@ function start(k,q)
   return WC.Stream.Join(ad(k,q),writes)
 end
 function ad(k,q)
-  return {v=WC.Wire.Version,capacity=8192,generation=1,build="build",next_slot=k,next_seq=q}
+  return {v=WC.Wire.Version,capacity=8192,generation=1,next_slot=k,next_seq=q}
 end
 function play(v,delay)
   t=t+0.251
@@ -298,7 +298,7 @@ class RustChannel(unittest.TestCase):
         g.files[2] = (self.fixtures / "close.bin").read_bytes()
         lua.execute(b"""
             requests=0
-            WowCompanion_Strip={Command=function(cmd) assert(cmd=="stream") requests=requests+1 end}
+            WC.Strip={Post=function(cmd) assert(cmd.kind=="stream") requests=requests+1 end}
             assert(start(1,1)) calibrated() play(true) play(true) drain(1)
             assert(requests==1 and #views==0 and writes==1)
             play(true) play(true) drain(2)
@@ -469,7 +469,7 @@ class Channel(unittest.TestCase):
         g.files[1] = packet(end=2)
         g.files[2] = packet(2, 1, raw=record(1))
         lua.execute(b"""
-            WowCompanion_Strip={Command=function() error("unexpected resync") end}
+            WC.Strip={Post=function() error("unexpected resync") end}
             assert(start(1,1)) calibrated() play(true) play(true)
             for i=1,500 do
                 tick()
@@ -671,14 +671,12 @@ class Channel(unittest.TestCase):
             local wrong=ad(2,2)
             wrong.generation=2
             assert(not WC.Stream.Join(wrong,7))
-            wrong.generation=1 wrong.build=""
-            assert(not WC.Stream.Join(wrong,8))
-            assert(WC.Stream.Join(ad(12,3),9))
+            assert(WC.Stream.Join(ad(12,3),8))
             bg="0" IsWindowFocused=nil
-            assert(not WC.Stream.Join(ad(2,2),10))
+            assert(not WC.Stream.Join(ad(2,2),9))
         """)
 
-    def test_install_then_reload_keeps_the_process_cursor(self):
+    def test_reload_keeps_the_process_cursor(self):
         old = runtime()
         old.globals().files[1] = packet()
         old.globals().files[2] = packet(2, 2, raw=chat(b"before reload"))
@@ -686,9 +684,7 @@ class Channel(unittest.TestCase):
             assert(start(1,1)) calibrated()
             play(true) play(true) drain(1)
             assert(#views==1 and WowCompanionLinkDB.stream.spent==1)
-            local newer=ad(2,2)
-            newer.build="update"
-            assert(WC.Stream.Join(newer,2))
+            assert(WC.Stream.Join(ad(2,2),2))
             play(true) play(true) drain(2)
             assert(#views==2 and views[2].text=="before reload" and clears==0)
         """)
@@ -697,17 +693,12 @@ class Channel(unittest.TestCase):
         new.globals().floor = old.globals().WowCompanionLinkDB.stream.spent
         new.globals().files[3] = packet(3, 3, raw=chat(b"new draft"))
         new.execute(b"""
-            WowCompanion_Build="update"
             WowCompanionLinkDB.stream={generation=1,spent=floor}
             local wrong=ad(3,3)
-            wrong.build="update" wrong.v=2
+            wrong.v=2
             assert(not WC.Stream.Join(wrong,1) and WC.Stream.State().reason=="unavailable")
-            local spent=ad(2,2)
-            spent.build="update"
-            assert(not WC.Stream.Join(spent,2) and WC.Stream.State().reason=="spent")
-            local fresh=ad(3,3)
-            fresh.build="update"
-            assert(WC.Stream.Join(fresh,3)) calibrated()
+            assert(not WC.Stream.Join(ad(2,2),2) and WC.Stream.State().reason=="spent")
+            assert(WC.Stream.Join(ad(3,3),3)) calibrated()
             play(true) play(true) drain(3)
             assert(#binds==1 and #views==1 and views[1].text=="new draft")
             assert(WowCompanionLinkDB.stream.spent==3 and WC.Stream.State().next_slot==4)
@@ -811,7 +802,7 @@ class Channel(unittest.TestCase):
             assert(WC.Stream.Join(ad(1,1),1))
             calibrated() play(true) play(true) drain(1)
             assert(model.views[""].caption=="Hi")
-            WowCompanion_Strip={Command=function() error("unexpected resync") end}
+            WC.Strip={Post=function() error("unexpected resync") end}
             t=t+.26 tick()
             assert(WC.Stream.State().playing)
             fight(true)
@@ -821,7 +812,7 @@ class Channel(unittest.TestCase):
             assert(model.views[""].caption=="Working" and WC.Stream.State().next_slot==3)
             fight(false)
             assert(clears==0 and #binds==2 and #views==2)
-            WowCompanion_Strip=nil
+            WC.Strip=nil
             stale=true tick()
             assert(not next(model.views) and not WC.Stream.State().armed)
             stale=false
@@ -929,14 +920,14 @@ class Channel(unittest.TestCase):
         """)
 
     def test_read_cursor_and_capacity(self):
-        for bell, slots, expected in [(0,512,"0"), (None,512,"?"), (510,512,"510"),
-                                      (511,512,None), (512,512,None), (0,0,None), (0,1,None)]:
+        for bell, slots, shown in [(0,512,True), (None,512,True), (510,512,True),
+                                   (511,512,False), (512,512,False), (0,0,False), (0,1,False)]:
             lua = runtime()
             lua.execute((LINK/"Link.lua").read_bytes())
             g = lua.globals()
             g.BELL, g.SLOTS = bell, slots
             lua.execute(b"""
-                WC.Link.SetStrip({Fact=function(v) shown=v end})
+                WC.Link.SetStrip({Post=function(v) shown=v end})
                 asked=0
                 function WC.Link.PromptReload() asked=asked+1 end
                 poll,link=frames[2],frames[3]
@@ -946,8 +937,11 @@ class Channel(unittest.TestCase):
                 C_AddOns={GetNumAddOns=function() return SLOTS end,GetAddOnInfo=function() return "WowCompanion_S001" end}
                 link:OnEvent("PLAYER_ENTERING_WORLD",true,false)
             """)
-            self.assertEqual(g.shown, ("read Player-1 1 " + expected).encode() if expected else None)
-            if expected is None:
+            if shown:
+                self.assertEqual((g.shown.kind, g.shown.owner, g.shown.loads, g.shown.read),
+                                 (b"position", b"Player-1", 1, bell))
+            else:
+                self.assertIsNone(g.shown)
                 self.assertEqual(g.asked, 1)
             lua.execute(b"""
                 link:OnEvent("PLAYER_LOGOUT")
@@ -962,7 +956,7 @@ class Channel(unittest.TestCase):
             local poll, link=frames[2],frames[3]
             WowCompanionLinkDB.mailOwner="Player-1"
             link:OnEvent("ADDON_LOADED","WowCompanion_Link")
-            WC.Link.SetStrip({Fact=function(value) assert(not value) end})
+            WC.Link.SetStrip({Post=function(value) assert(not value) end})
             local got=0
             WC.Link.Handle("notice",function() got=got+1 end)
             local mail={v=WC.Wire.Version,owner="Player-1",set=0,session=1,bell=1,writes={{n=1,messages={{kind="notice",text="now"}}}}}

@@ -22,7 +22,7 @@ use std::{
 pub struct Snapshot {
     arena: ArenaSnapshot,
     tree: TreeSnapshot,
-    addons: BTreeMap<String, Addon>,
+    addons: Rc<BTreeMap<String, Addon>>,
     alloc_trace: AllocTrace,
 }
 
@@ -384,7 +384,7 @@ impl Simulator {
             tree,
             assets: Rc::new(assets),
             start: Instant::now(),
-            addons: BTreeMap::new(),
+            addons: Rc::default(),
             alloc_trace: AllocTrace::default(),
             coverage_chunks: None,
             coverage_file: None,

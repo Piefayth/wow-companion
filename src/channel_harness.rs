@@ -652,7 +652,7 @@ impl InboxIo for World {
     fn mail(&mut self) -> (Vec<Msg>, Vec<Msg>) { self.book.mail() }
     fn cursor_problem(&mut self, error: Option<String>) { self.cursor_problem = error; }
     fn note(&mut self, _: &str, _: &str) {}
-    fn now(&self) -> (u64, u128) { (self.clock, self.clock as u128 * 1000) }
+    fn unix_seconds(&self) -> u64 { self.clock }
     /// The world moves only by its events, never under a retry's wait.
     fn changed(&self) -> bool { false }
 }
@@ -771,7 +771,7 @@ fn shrink(mut events: Vec<Ev>, prop: &str) -> Vec<Ev> {
 
 /// Replay these histories and the regressions through Link.lua. The harness
 /// generates the traces in tools/channel_traces and checks they stay current.
-const REPLAYED: &[u64] = &[6, 9, 100];
+const REPLAYED: &[u64] = &[6, 9, 100, 118];
 
 #[test]
 fn the_replayed_traces_are_the_harness_s_own() {

@@ -39,7 +39,7 @@ local S = WC.Style
 if InCombatLockdown() or (AuctionHouseFrame and AuctionHouseFrame:IsShown()) or (MailFrame and MailFrame:IsShown())
 	or (MerchantFrame and MerchantFrame:IsShown()) or (WC.Market and WC.Market.Open and WC.Market.Open())
 	or (WC.Mail and WC.Mail.Open and WC.Mail.Open()) then
-	WowCompanion_Strip.Send("BUSY")
+	WCAnswer(false, "A fight or an open trade window prevents the probe.")
 	return
 end
 local f = WCHairlines or CreateFrame("Frame", "WCHairlines", UIParent)
@@ -115,7 +115,7 @@ end
 f:Show()
 C_Timer.After(6, function() f:Hide() end)
 local s = f:GetEffectiveScale() * select(2, GetPhysicalScreenSize()) / 768
-WowCompanion_Strip.Send(string.format("%%.4f %%.4f %%.6f", f:GetLeft() * s, select(2, GetPhysicalScreenSize()) - f:GetTop() * s, s))
+WCAnswer(true, string.format("%%.4f %%.4f %%.6f", f:GetLeft() * s, select(2, GetPhysicalScreenSize()) - f:GetTop() * s, s))
 """ % (N, STEP, AT[0], AT[1])
 
 SHOT = r"""
@@ -179,8 +179,8 @@ def main():
     lua = " ".join(line.strip() for line in PROBE.split("\n") if line.strip())
     said = subprocess.run([game.companion(), "strip", "--send", lua], capture_output=True, text=True, encoding="utf-8")
     answer = (said.stdout + said.stderr).strip()
-    if answer.endswith("BUSY") or "WAITING" in answer:
-        sys.exit("not now: a fight, the mailbox, the auction house or a vendor is open (nothing was shown)")
+    if said.returncode:
+        sys.exit(answer)
     try:
         left, top, unit = (float(x) for x in answer.split()[-3:])
     except ValueError:

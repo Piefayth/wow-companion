@@ -5,7 +5,7 @@
 -- and other players' records (Compendium_EGLink, Compendium_DropTables). Without Travel or a walking
 -- map the game will load for this character, the checklist leaves every cell as ground. An unreadable
 -- tile likewise leaves its cells unclassified.
--- tools/test_checklist.py holds every other file of the addon to naming none.
+-- The Checklist test holds every other file of the addon to naming none.
 --   S.HasGround(inst)  Travel's T.HasWalkMaps(inst), or S.TravelWaits() until Travel loads
 --   S.Ground(inst, x, y, reach, stop)  the walking maps' tile holding world point x, y (x north,
 --                    y west) of instance map inst, as Travel's T.GroundRead reads it (with reach, an S.Reach

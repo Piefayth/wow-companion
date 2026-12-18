@@ -373,7 +373,6 @@ pub(crate) fn sim_frames() -> io::Result<()> {
 pub(crate) fn sim_stream(
     dir: &Path,
     mut carry_panels: impl FnMut(&mut dyn FnMut(u8, Panel)),
-    needs_mail: impl Fn(&str, &mut dyn FnMut()) -> bool,
 ) -> io::Result<()> {
     use std::io::{BufRead, Write};
     let bank_dir = dir.join("Bank");
@@ -442,8 +441,11 @@ pub(crate) fn sim_stream(
                 queue.cells[conv as usize].offer(view);
             }
             Some("strip") => {
-                let text = req["text"].as_str().ok_or_else(|| io::Error::other("missing strip"))?;
-                if needs_mail(text, &mut || queue.snapshot()) { return Err(io::Error::other("unexpected Mail receipt")); }
+                let bytes: Vec<u8> = serde_json::from_value(req["bytes"].clone())?;
+                if !matches!(crate::wire::decode(&bytes, "Strip1"), Some(crate::wire::Item::Stream { .. })) {
+                    return Err(io::Error::other("expected strip stream request"));
+                }
+                queue.snapshot();
             }
             Some("quit") => break,
             other => return Err(io::Error::other(format!("unknown sim-stream op: {other:?}"))),

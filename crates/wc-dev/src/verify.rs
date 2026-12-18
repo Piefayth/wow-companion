@@ -46,34 +46,26 @@ pub struct Options {
 
 const TIMEOUT: u32 = contain::DEFAULT_TIMEOUT;
 const CACHE: &str = "target/verify";
-const TRAVEL: &str = "data/eglink_pack.py combined";
-const PROVE_RESTORE: &str = "test_input_latency.py --prove-restore";
+const TRAVEL: &str = "data/eglink.py fetch";
 const BINARY: &str = "cargo build --locked --bin wow-companion";
 const LINT: &str = "wc-dev lint";
 const WORKSPACE: &str = "cargo test --workspace --locked --quiet";
-// Building the integration tests also builds the release CLI.
-macro_rules! dev_test {
-    ($args:literal) => {
-        concat!(
-            "cargo test --manifest-path crates/wc-dev/Cargo.toml --release --locked --quiet ",
-            $args
-        )
+macro_rules! release_test {
+    ($package:literal $(, $args:literal)?) => {
+        concat!("cargo test --manifest-path crates/", $package, "/Cargo.toml --release --locked --quiet" $(, " ", $args)?)
     };
 }
-const DEV: &str = dev_test!("--no-run");
-const TESTS: &str = dev_test!("--bin wc-dev");
-const SHIPPING: &str = dev_test!("--test shipping");
-const CLI: &str = dev_test!("--test cli");
-const NAV: &str = "cargo test --manifest-path crates/wc-nav/Cargo.toml --release --locked --quiet";
+const DEV: &str = release_test!("wc-dev", "--no-run");
+const TESTS: &str = release_test!("wc-dev", "--bin wc-dev");
+const SHIPPING: &str = release_test!("wc-dev", "--test shipping");
+const CLI: &str = release_test!("wc-dev", "--test cli");
+const NAV: &str = release_test!("wc-nav");
 const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet";
-macro_rules! sim_test {
-    ($($suite:literal)?) => {
-        concat!("cargo test --manifest-path crates/wowsim-core/Cargo.toml --release --locked --quiet" $(, " --bin wowsim ", $suite)?)
-    };
-}
-const WOWSIM_CORE: &str = sim_test!();
-const CHECKPOINT: &str = sim_test!("checkpoint");
-const BACKGROUND: &str = sim_test!("background");
+const WOWSIM_CORE: &str = release_test!("wowsim-core");
+const ADDONS: &str = release_test!("wowsim-core", "--test addons");
+const CHECKLIST: &str = release_test!("wowsim-core", "--test checklist --test checklist_growth");
+const CHECKPOINT: &str = release_test!("wowsim-core", "--bin wowsim checkpoint");
+const BACKGROUND: &str = release_test!("wowsim-core", "--bin wowsim background");
 /// The measured Lupa VM's library, built once for every Python check.
 const WORK_CLOCK: &str = crate::clock::BUILD;
 /// A consumer naming every Python check.
@@ -82,8 +74,6 @@ const PREPARE: &[(&str, &str)] = &[
     (PYTHON, WORK_CLOCK),
     (LINT, DEV),
     (NAV, TRAVEL),
-    (TRAVEL, BINARY),
-    (PROVE_RESTORE, BINARY),
     (TESTS, DEV),
     (SHIPPING, DEV),
     (CLI, DEV),
@@ -143,9 +133,8 @@ fn resolve_prepare(checks: &[String], cargo: &[&'static str]) -> Result<Vec<&'st
 fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[String]) -> Result<Plan> {
     let registry = suites::registry(files)?;
     for (name, _) in prepare_edges() {
-        let suite = name.strip_suffix(" --prove-restore").unwrap_or(name);
         ensure!(
-            !suite.ends_with(".py") || files.iter().any(|s| s == suite),
+            !name.ends_with(".py") || files.iter().any(|s| s == name),
             "missing {name}"
         );
     }
@@ -156,13 +145,13 @@ fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[Str
     for name in requested {
         let key = name.strip_prefix("tools/").unwrap_or(name);
         ensure!(seen.insert(key.into()), "duplicate selection {key}");
-        if key == PROVE_RESTORE || files.iter().any(|p| p == key) {
+        if files.iter().any(|p| p == key) {
             selected.insert(key.into());
             continue;
         }
         if key == "all" {
+            areas.insert(key.into());
             selected.extend(files.iter().cloned());
-            selected.insert(PROVE_RESTORE.into());
             continue;
         }
         let groups = match key {
@@ -178,18 +167,21 @@ fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[Str
             selected.extend(registry[group].iter().cloned());
         }
     }
-    let all = seen.contains("all");
-    let area = all || !areas.is_empty();
     let mut cargo = Vec::new();
-    if area {
+    if !areas.is_empty() {
         selected.extend(registry["common"].iter().cloned());
         cargo.extend([WORKSPACE, TESTS, SHIPPING, CLI]);
-        if all || areas.contains("nav") {
+        if areas.contains("all") || areas.contains("nav") {
             cargo.push(NAV);
         }
-        if all {
-            cargo.extend([SETUP, WOWSIM_CORE]);
+        if areas.contains("all") {
+            cargo.push(SETUP);
+            cargo.push(WOWSIM_CORE);
         } else {
+            cargo.push(ADDONS);
+            if areas.contains("compendium") || areas.contains("nav") || areas.contains("motion") {
+                cargo.push(CHECKLIST);
+            }
             if areas.contains("compendium") {
                 cargo.push(CHECKPOINT);
             }
@@ -213,7 +205,7 @@ fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[Str
         }
     }
     let mut checks = Vec::from_iter(selected);
-    if area {
+    if !areas.is_empty() {
         checks.push(LINT.into());
     }
     let prepare = resolve_prepare(&checks, &cargo)?;
@@ -242,9 +234,6 @@ fn plan_from_impact(
         if files.contains(id) {
             selected.insert(id.clone());
         }
-    }
-    if selected.contains("test_input_latency.py") {
-        selected.insert(PROVE_RESTORE.into());
     }
     let mut excluded = Set::new();
     for (id, _) in suites::PRIVATE {
@@ -332,6 +321,13 @@ fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
     }
     if any(|p| p.starts_with("crates/wowsim-core/") || p.starts_with("addon/")) {
         cargo.push(WOWSIM_CORE);
+    } else {
+        if any(|p| p.starts_with("tools/channel_traces/") || p == "docs/api-1.60.1-signatures.txt") {
+            cargo.push(ADDONS);
+        }
+        if any(|p| matches!(p, "tools/data_coverage_allow.txt" | "tools/luagame_ui.lua")) {
+            cargo.push(CHECKLIST);
+        }
     }
     cargo
 }
@@ -484,8 +480,10 @@ fn rustc_version() -> &'static str {
     &VER
 }
 
-/// WoWSim loads addons at runtime, outside Cargo's inputs.
+/// Deterministic content digest for cacheable `cargo test` commands (workspace, wc-nav, setup, wc-dev).
+/// Returns `None` for build-only prepare steps or unrecognized Cargo invocations.
 fn cargo_suite_digest(name: &str) -> Option<[u8; 32]> {
+    // WoWSim tests read inputs outside their crate at runtime.
     if !name.starts_with("cargo test ") || name.contains("--no-run") || name.starts_with(WOWSIM_CORE) {
         return None;
     }
@@ -584,14 +582,11 @@ fn command(name: &str, python: &Path, record: bool, env: &Environment) -> Result
         cmd.arg(format!(
             "import os,sys; sys.path.insert(0,os.path.abspath('tools')); {start}import guard; guard.run()"
         ));
-        let (script, extra) = match name {
-            TRAVEL => TRAVEL.split_once(' ').unwrap(),
-            PROVE_RESTORE => PROVE_RESTORE.split_once(' ').unwrap(),
-            _ => (name, ""),
-        };
-        cmd.arg(Path::new("tools").join(script));
-        if !extra.is_empty() {
-            cmd.arg(extra);
+        if name == TRAVEL {
+            let (script, arg) = TRAVEL.split_once(' ').unwrap();
+            cmd.arg(Path::new("tools").join(script)).arg(arg);
+        } else {
+            cmd.arg(Path::new("tools").join(name));
         }
         cmd.args(suites::seeds(name));
         cmd
@@ -630,7 +625,7 @@ fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result
         }
     }
 
-    let recorded = name.ends_with(".py") || name == PROVE_RESTORE;
+    let recorded = name.ends_with(".py");
     let cache = recorded && !opts.no_cache;
     let path = cache_path(name, python);
     if cache && !opts.strict {

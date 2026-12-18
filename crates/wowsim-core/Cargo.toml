@@ -32,3 +32,13 @@ serde_json = { version = "1", optional = true }
 [[bin]]
 name = "wowsim"
 required-features = ["lua"]
+
+[profile.test]
+opt-level = 3
+
+[dev-dependencies]
+rayon = "1"
+regex = "1"
+sha1_smol = "1"
+sha2 = "0.10"
+xml-rs = "0.8"

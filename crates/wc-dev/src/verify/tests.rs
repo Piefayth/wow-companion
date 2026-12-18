@@ -1,5 +1,5 @@
 use super::{
-    BACKGROUND, BINARY, CHECKPOINT, CLI, DEV, LINT, NAV, PROVE_RESTORE, Plan, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL,
+    ADDONS, BACKGROUND, BINARY, CHECKLIST, CHECKPOINT, CLI, DEV, LINT, NAV, Plan, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL,
     WORK_CLOCK, WORKSPACE, WOWSIM_CORE, command, inputs, passed, plan, plan_from_impact,
 };
 use crate::{contain, graph::Set, queue, source, suites};
@@ -42,56 +42,38 @@ fn coverage_is_never_scheduled() -> Result<()> {
 }
 
 #[test]
-fn prove_restore_selection_follows_impact() -> Result<()> {
-    let files = files();
-    let mut affected = crate::impact::Impact::default();
-    affected.files.insert("crates/wowsim-core/src/arena.rs".into());
-    affected.tests.insert("tools/test_input_latency.py".into());
-    let p = plan_from_impact(&affected, &files, &Set::new(), &[])?;
-    assert!(p.checks.contains(&PROVE_RESTORE.into()));
-    assert!(p.prepare.contains(&BINARY));
-
-    let mut unrelated = crate::impact::Impact::default();
-    unrelated.files.insert("tools/market.py".into());
-    unrelated.tests.insert("tools/test_market_price.py".into());
-    let p_off = plan_from_impact(&unrelated, &files, &Set::new(), &[])?;
-    assert!(!p_off.checks.contains(&PROVE_RESTORE.into()));
-
-    let p_dep = plan_from_impact(&unrelated, &files, &Set::new(), &ids("test_input_latency.py"))?;
-    assert!(p_dep.checks.contains(&PROVE_RESTORE.into()));
-    assert!(p_dep.prepare.contains(&BINARY));
-
-    let p_direct = plan(&[PROVE_RESTORE.into()], &files, &Set::new(), &[])?;
-    assert_eq!(p_direct.checks, [PROVE_RESTORE]);
-    assert_eq!(p_direct.prepare, [WORK_CLOCK, BINARY]);
-
-    let cmd = command(PROVE_RESTORE, Path::new("python"), false, &Environment::new()).unwrap();
-    let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
-    assert_eq!(args.last().map(String::as_str), Some("--prove-restore"));
-    assert!(args[args.len() - 2].ends_with("test_input_latency.py"));
-    Ok(())
+fn addon_runtime_inputs() {
+    use super::affected_cargo_suites;
+    assert_eq!(affected_cargo_suites(&set("tools/channel_traces/seed-204.json")), [WORKSPACE, ADDONS]);
+    assert_eq!(affected_cargo_suites(&set("docs/api-1.60.1-signatures.txt")), [ADDONS]);
+    for input in ["tools/data_coverage_allow.txt", "tools/luagame_ui.lua"] {
+        assert_eq!(affected_cargo_suites(&set(input)), [WORKSPACE, CHECKLIST]);
+    }
+    for suite in [ADDONS, CHECKLIST, CHECKPOINT, BACKGROUND, WOWSIM_CORE] {
+        assert!(super::cargo_suite_digest(suite).is_none());
+    }
 }
 
 #[test]
 fn inventory_and_ownership() -> Result<()> {
     let files = files();
-    assert_eq!(files.len(), 150);
+    assert_eq!(files.len(), 132);
     let registry = suites::registry(&files)?;
     assert_eq!(
         registry["common"],
         set(
-            "test_agent_ergonomics.py test_api_surface.py test_game_data.py test_guard.py test_inputs.py test_load_all.py test_luagame.py test_plants.py test_repository_paths.py test_requirements.py"
+            "test_agent_ergonomics.py test_api_surface.py test_game_data.py test_guard.py test_inputs.py test_luagame.py test_plants.py test_repository_paths.py test_requirements.py"
         )
     );
-    assert!(set("test_arrow.py test_plan.py").is_subset(&registry["nav"]));
+    assert!(registry["nav"].contains("test_plan.py"));
     assert!(
-        set("test_auction_safety.py test_bags_full.py test_bags_swap.py test_market_pages.py test_market_planner.py")
+        set("test_auction_safety.py test_bags_full.py test_bags_swap.py test_market_scan.py")
             .is_subset(&registry["market"])
     );
     assert!(registry["motion"].contains("test_bags_full.py"));
     let mcp = "agent_panel link_receipts sandbox export jobs stream_channel compendium_providers
-        compendium_precompute presence_batch items harvest combatlog crafts farm market_price
-        market_scan auctions scans money_words saves errand_kinds errands_route arrow";
+        compendium_precompute presence_batch items harvest combatlog crafts market_price
+        market_scan money_words saves errand_kinds errands_route";
     assert_eq!(
         registry["mcp"],
         mcp.split_whitespace().map(|s| format!("test_{s}.py")).collect()
@@ -99,32 +81,31 @@ fn inventory_and_ownership() -> Result<()> {
     let private = set("test_arrow_incidents.py");
     let full = plan(&ids("all"), &files, &Set::new(), &[])?;
     assert_eq!(full.excluded, private);
-    assert_eq!(full.prepare, [WORK_CLOCK, DEV, BINARY, TRAVEL]);
+    assert_eq!(full.prepare, [WORK_CLOCK, DEV, TRAVEL, BINARY]);
     assert_eq!(full.cargo, [WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP, WOWSIM_CORE]);
     let mut expected: Vec<_> = files.iter().filter(|id| !private.contains(*id)).cloned().collect();
-    expected.push(PROVE_RESTORE.into());
     expected.sort();
     expected.push(LINT.into());
     assert_eq!(full.checks, expected);
     assert!(plan(&ids("all"), &files, &private, &[])?.excluded.is_empty());
     for (area, count) in [
         ("common", 0),
-        ("compendium", 58),
-        ("agent", 40),
-        ("nav", 19),
-        ("market", 44),
-        ("motion", 27),
-        ("mcp", 23),
+        ("compendium", 52),
+        ("agent", 35),
+        ("nav", 16),
+        ("market", 37),
+        ("motion", 25),
+        ("mcp", 19),
     ] {
         let p = plan(&ids(area), &files, &Set::new(), &[])?;
-        assert_eq!(p.checks.len() + p.excluded.len(), count + 11, "{area}");
+        assert_eq!(p.checks.len() + p.excluded.len(), count + registry["common"].len() + 1, "{area}");
         let mut expected = &registry[area] | &registry["common"];
         expected.insert(LINT.into());
         assert_eq!(p.checks.into_iter().chain(p.excluded).collect::<Set>(), expected);
         assert_eq!(
             p.prepare,
             match area {
-                "nav" => vec![WORK_CLOCK, DEV, BINARY, TRAVEL],
+                "nav" => vec![WORK_CLOCK, DEV, TRAVEL, BINARY],
                 _ => vec![WORK_CLOCK, DEV, BINARY],
             },
             "{area}"
@@ -132,10 +113,10 @@ fn inventory_and_ownership() -> Result<()> {
         assert_eq!(
             p.cargo,
             match area {
-                "nav" => vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV],
-                "compendium" => vec![WORKSPACE, TESTS, SHIPPING, CLI, CHECKPOINT],
-                "motion" => vec![WORKSPACE, TESTS, SHIPPING, CLI, BACKGROUND],
-                _ => vec![WORKSPACE, TESTS, SHIPPING, CLI],
+                "nav" => vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV, ADDONS, CHECKLIST],
+                "compendium" => vec![WORKSPACE, TESTS, SHIPPING, CLI, ADDONS, CHECKLIST, CHECKPOINT],
+                "motion" => vec![WORKSPACE, TESTS, SHIPPING, CLI, ADDONS, CHECKLIST, BACKGROUND],
+                _ => vec![WORKSPACE, TESTS, SHIPPING, CLI, ADDONS],
             }
         );
     }
@@ -145,6 +126,7 @@ fn inventory_and_ownership() -> Result<()> {
     assert_eq!(plan(&ids("test_offline_ui.py"), &files, &private, &[])?.prepare, [WORK_CLOCK, BINARY]);
     for name in ["bags", "errands"] {
         let p = plan(&ids(name), &files, &private, &[])?;
+        assert!(p.cargo.contains(&CHECKLIST));
         assert!(p.checks.contains(&"test_bags_full.py".into()));
         assert!(p.checks.contains(&"test_errands_route.py".into()));
     }
@@ -230,14 +212,7 @@ fn commands_and_shared_preparation() -> Result<()> {
                 State::Ok
             }
         })?;
-        let mut expected = Vec::new();
-        for &prep in &p.prepare {
-            if prep == TRAVEL && p.prepare.contains(&BINARY) {
-                assert_eq!(result[TRAVEL], State::Blocked);
-                continue;
-            }
-            expected.push(prep);
-        }
+        let mut expected = p.prepare.clone();
         expected.extend(p.cargo.iter().filter(|name| !blocked.contains(name)));
         if p.prepare.contains(&TRAVEL) {
             expected.push("independent")
@@ -250,7 +225,7 @@ fn commands_and_shared_preparation() -> Result<()> {
     // Without the measured VM's library no Python check runs; Lint and Cargo still do.
     let p = Plan {
         prepare: vec![WORK_CLOCK],
-        checks: vec!["test_a.py".into(), PROVE_RESTORE.into(), LINT.into()],
+        checks: vec!["test_a.py".into(), LINT.into()],
         cargo: vec![WORKSPACE],
         excluded: Set::new(),
     };
@@ -261,7 +236,6 @@ fn commands_and_shared_preparation() -> Result<()> {
     })?;
     assert_eq!(calls.into_inner().unwrap(), [WORK_CLOCK, WORKSPACE, LINT]);
     assert_eq!(result["test_a.py"], State::Blocked);
-    assert_eq!(result[PROVE_RESTORE], State::Blocked);
     Ok(())
 }
 
@@ -273,7 +247,7 @@ fn changed_paths_defaults_to_shared_merge_base_and_plans_from_impact() -> Result
     let tools = tmp.0.join("tools");
     fs::create_dir(&tools)?;
     fs::write(tools.join("preview.py"), "")?;
-    fs::write(tools.join("market.py"), "")?;
+    fs::write(tools.join("recipes.py"), "")?;
     git(&["add", "."])?;
     git(&[
         "-c",
@@ -304,12 +278,12 @@ fn changed_paths_defaults_to_shared_merge_base_and_plans_from_impact() -> Result
 
     // Explicit --base HEAD sees only working-tree / index edits.
     git(&["mv", "tools/preview.py", "tools/harness_arrow.py"])?;
-    fs::remove_file(tools.join("market.py"))?;
+    fs::remove_file(tools.join("recipes.py"))?;
     fs::write(tools.join("spells_pack.py"), "")?;
     let (_head, paths) = suites::changed_paths(&tmp.0, Some("HEAD"))?;
     assert_eq!(
         paths,
-        set("tools/preview.py tools/market.py tools/harness_arrow.py tools/spells_pack.py")
+        set("tools/preview.py tools/recipes.py tools/harness_arrow.py tools/spells_pack.py")
     );
 
     // plan_from_impact selects only affected Python suites and only the Cargo crates whose static
