@@ -4080,11 +4080,27 @@ Display_lang
 
     #[test]
     fn real_dbcache_matches_shipped_names_and_forever_hotfix_items() {
-        if dbd::cache_path().is_none() {
+        let Some(path) = dbd::cache_path() else {
+            return;
+        };
+        // The launcher can update the client before the game rewrites DBCache.bin.
+        let cache_build = dbd::parse_hotfix_file(&fs::read(path).unwrap()).unwrap().build;
+        let client = gamedata::game_build().unwrap();
+        let client_build = client.rsplit_once('.').unwrap().1.parse::<u32>().unwrap();
+        let result = load();
+        if cache_build != client_build {
+            let err = result.err().expect("a different build's hotfixes must reject the census");
+            assert_eq!(
+                err.to_string(),
+                format!(
+                    "refusing to use rejected item generation (DBCache: the cache is of build {cache_build}, \
+                     the client {client}: not read until the game writes it again)"
+                )
+            );
             return;
         }
-        let census = load().unwrap();
-        // Forever hotfix items explicitly named in the brief.
+        let census = result.unwrap();
+        assert_eq!(census.source.cache_build, Some(cache_build));
         let collar = census.get(279253).expect("279253 Outlaw's Collar");
         assert_eq!(collar.name.as_deref(), Some("Outlaw's Collar"));
         assert_eq!(collar.name_from.as_deref(), Some("server"));
@@ -4094,7 +4110,6 @@ Display_lang
         assert!(census.get(287040).is_some(), "287040 present");
         assert!(census.get(287043).is_some(), "287043 present");
 
-        // Real Round 18 & Round 2 & Devilsaur regression checks (from test_items.py).
         if census.tables.is_some() {
             let c18 = compare_ids(&census, &[252534], &[252536]);
             assert_eq!(c18.deltas.armor, Some(65));
