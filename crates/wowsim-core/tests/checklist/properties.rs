@@ -1,4 +1,5 @@
 use super::*;
+use rayon::prelude::*;
 
 pub(super) fn rules() -> Game {
     let mut g = Game::new();
@@ -59,8 +60,10 @@ fn sources() {
 fn ground() {
     let mut g = rules();
     g.fixture("grid");
+    g.exec("paired_samples()");
     let side = g.eval("return G.CELL").as_f64().unwrap();
     let mut rng = Random::new(71346);
+    let mut maps = Vec::new();
     for run in 0..300 {
         let w = 200. + rng.unit() * 10800.;
         let h = 150. + rng.unit() * 6850.;
@@ -98,8 +101,20 @@ fn ground() {
             }
         }
         let want = nearest.into_iter().map(|t| t.1).collect::<Vec<_>>();
-        g.0.call_chunk_json("grid(...)","@ground",&json!({"w":w,"h":h,"x":rng.below(1001),"y":rng.below(1001),"run":run,"n":n,"qx":qx,"qy":qy,"seen":seen,"want":want})).unwrap_or_else(|e|panic!("run {run}: {e}"));
+        maps.push(json!({
+            "w":w, "h":h, "x":rng.below(1001), "y":rng.below(1001), "run":run,
+            "n":n, "qx":qx, "qy":qy, "seen":seen, "want":want
+        }));
     }
+    maps.par_chunks(maps.len().div_ceil(rayon::current_num_threads()))
+        .for_each(|batch| {
+            let mut g = rules();
+            g.fixture("grid");
+            for q in batch {
+                g.0.call_chunk_json("grid(...)", "@ground", q)
+                    .unwrap_or_else(|e| panic!("run {}: {e}", q["run"]));
+            }
+        })
 }
 #[test]
 fn journal() {
@@ -156,13 +171,13 @@ fn plate_samples() {
 #[test]
 fn live_read() {
     let mut rng = Random::new(71346);
-    for _ in 0..6 {
-        let seed = rng.below(1 << 30);
+    let seeds: [u32; 6] = std::array::from_fn(|_| rng.below(1 << 30));
+    seeds.into_par_iter().for_each(|seed| {
         let answers = |live| {
             fold(&format!("SEED={seed} INTERLEAVE={live}"), "sessions", "").eval("return answers()")
         };
         assert_eq!(answers(true), answers(false), "seed {seed}");
-    }
+    })
 }
 #[test]
 fn inside() {

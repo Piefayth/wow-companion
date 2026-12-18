@@ -283,25 +283,14 @@ PACKS_RESULT.agent_tools.thing["zone:1429"] = {
     known = zone1429.known, seen = zone1429.seen, pending = zone1429.pending,
 }
 
--- B3: Full-pack service and trainer destinations (deterministic instruction work). A full
--- collection before each call keeps the collector's timing, which the packs' sizes move, out of
--- every measurement on base and head alike (a weak cache anywhere on the path would otherwise
--- be rebuilt inside some calls and not others).
-NEAREST_WORK = {}
+-- Exercise destinations after collection so no query depends on a weak cache.
 local nearestFull = {
     "vendor", "repair", "mailbox", "bank", "flight", "innkeeper",
     "auction", "stable", "class", "trainer",
 }
-local nearestPeak, nearestTotal = 0, 0
 for _, k in ipairs(nearestFull) do
     collectgarbage("collect")
-    local w0 = WORK_INSTRUCTIONS()
     local pt, allPts, pend = nav.nearest(k)
-    local w = WORK_INSTRUCTIONS() - w0
-    NEAREST_WORK[k] = w
-    nearestPeak = math.max(nearestPeak, w)
-    nearestTotal = nearestTotal + w
-    -- Ensure no baseline_unverified spot leaked into nav.nearest
     for _, sp in ipairs(allPts or {}) do
         assert(sp.source ~= "baseline_unverified", "nav.nearest(" .. k .. ") returned baseline_unverified")
     end
@@ -313,19 +302,12 @@ for _, k in ipairs(nearestFull) do
 end
 for _, line in ipairs({ 165, 356, 185 }) do
     collectgarbage("collect")
-    local w0 = WORK_INSTRUCTIONS()
     local pt, allPts, pend = nav.nearest("trainer", line)
-    local w = WORK_INSTRUCTIONS() - w0
-    NEAREST_WORK["trainer_" .. line] = w
-    nearestPeak = math.max(nearestPeak, w)
-    nearestTotal = nearestTotal + w
     PACKS_RESULT.nav_nearest["trainer:" .. line] = {
         count = #(allPts or {}), pending = pend,
         first = pt and { npc = pt.npc, map = pt.map, source = pt.source } or nil,
     }
 end
-NEAREST_WORK.peak = nearestPeak
-NEAREST_WORK.total = nearestTotal
 
 -- ===== B4 & B5: Targeted full-pack nav.find, live_place, and pages (settled, single-shot GC-invariant) =====
 local function settleJobs()

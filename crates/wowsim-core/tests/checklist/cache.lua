@@ -110,10 +110,6 @@ function rejected(name,read)
     untilDone(function() return C.Ready() and C.LoadLog.read.ended end)
     assert(C.LoadLog.checkpointError=="Rejected "..name and not C.LoadLog.read.restored)
 end
-function useClock()
-    debug.counter()
-    debugprofilestop=function() return WORK_INSTRUCTIONS()/131072 end
-end
 PACK_MAP={nx=250,ny=250,exposure="",protocol="none"}
 function ENTRY(pins,i,j)
     local payload=C_EncodingUtil.CompressString(j..":"..i.."=1",Enum.CompressionMethod.Zlib)
@@ -276,25 +272,21 @@ function restore()
     local unpack, pack = C.Game.Unpack, C.Game.Pack
     C.Game.Unpack = function(...) reads = reads + 1 return unpack(...) end
     C.Game.Pack = function() writes = writes + 1 error("warm write") end
-    local step, peak, emptyYields = TICK, 0, 0
+    local step, emptyYields = TICK, 0
     TICK = function(...)
-        local r0, s0, w0 = reads, WC.WorkStats.steps, WORK_INSTRUCTIONS()
+        local r0, s0 = reads, WC.WorkStats.steps
         step(...)
-        peak = math.max(peak, WORK_INSTRUCTIONS() - w0)
         if not C.Ready() and reads == r0 and WC.WorkStats.steps == s0 then
             emptyYields = emptyYields + 1
         end
     end
-    local w0 = WORK_INSTRUCTIONS()
     C.journal.login.scripts.OnEvent(C.journal.login, "PLAYER_ENTERING_WORLD")
     local frames = untilDone(C.Ready)
-    local readyWork = WORK_INSTRUCTIONS() - w0
     local e = S.entry("npc", 7)
     assert(e and e.personal and e.maps[7])
     assert(reads < 10, reads)
     for _, j in pairs(S.jobs) do assert(not j.place) end
     local p, n = detail(7, 7)
-    local totalWork = WORK_INSTRUCTIONS() - w0
     assert(p and p.moved and not p.tiers and not S.stale["7:7"])
     assert(not C.LoadLog.read.kept and C.LoadLog.read.restored == OLD)
     assert(S.solves == 0 and RAW == 0 and writes == 0)
@@ -302,14 +294,6 @@ function restore()
     assert(emptyYields == 0, "empty yields before warm ready: " .. tostring(emptyYields))
     TICK = step
     C.Game.Unpack, C.Game.Pack = unpack, pack
-    return {
-        warm_frames = frames,
-        warm_detail_frames = n,
-        warm_reads = reads,
-        warm_peak_frame = peak,
-        warm_ready_work = readyWork,
-        warm_total_work = totalWork,
-    }
 end
 
 function cold()
@@ -760,28 +744,23 @@ end
 
 function scaleRestore()
     local count, unpack, pack = 0, C.Game.Unpack, C.Game.Pack
-    local step, peak, emptyYields = TICK, 0, 0
+    local step, emptyYields = TICK, 0
     TICK = function(...)
-        local c0, s0, w0 = count, WC.WorkStats.steps, WORK_INSTRUCTIONS()
+        local c0, s0 = count, WC.WorkStats.steps
         step(...)
-        peak = math.max(peak, WORK_INSTRUCTIONS() - w0)
         if not C.Ready() and count == c0 and WC.WorkStats.steps == s0 then
             emptyYields = emptyYields + 1
         end
     end
     C.Game.Unpack = function(...) count = count + 1 return unpack(...) end
     C.Game.Pack = function() error("unexpected warm write") end
-    local w0 = WORK_INSTRUCTIONS()
     C.journal.login.scripts.OnEvent(C.journal.login, "PLAYER_ENTERING_WORLD")
     local elapsed = untilDone(C.Ready)
-    local readyWork = WORK_INSTRUCTIONS() - w0
     local beforeReads = count
-    local pageStart = WORK_INSTRUCTIONS()
     WowCompanionCompendium.BookNav:Push(C.BookPlaces.thing("npc:7"))
     openPage()
     assert(count == beforeReads, "click decoded " .. (count - beforeReads) .. " blocks")
     assert(#WowCompanionCompendium.BookList.items() > 0 and WowCompanionCompendium.BookNav:Top().place.key == "npc:7")
-    local interactiveWork = WORK_INSTRUCTIONS() - pageStart
     -- Restore Pack after warm ready/open so the opened page's own lazy extent cache can persist.
     C.Game.Pack = pack
     untilDone(function() return not U.model.pendingModel end)
@@ -801,14 +780,6 @@ function scaleRestore()
         assert(#WowCompanionCompendium.BookList.items() > 0 and WowCompanionCompendium.BookNav:Top().place.id == place.id and not C.LoadLog.jobError)
     end
     TICK = step
-    return {
-        scale_frames = elapsed,
-        scale_detail_frames = n,
-        scale_reads = reads,
-        scale_peak_frame = peak,
-        scale_ready_work = readyWork,
-        scale_interactive_work = interactiveWork,
-    }
 end
 
 function scaleAppend()

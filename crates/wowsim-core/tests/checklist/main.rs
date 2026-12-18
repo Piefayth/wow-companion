@@ -82,7 +82,6 @@ impl Game {
         g.fixture("secrets");
         g.exec(&ENGINE);
         g.files("WowCompanion","Background ItemNames Style StyleControls StyleTip StyleSummary StyleList Motion LiveValue Row PageChrome");
-        g.fixture("rows");
         g.exec("STYLE_MONEY=WC.Style.Money WC.Style.Money=function(c) return math.floor(c+0.5)..'c' end");
         g.files("WowCompanion", "Nav Chart Aim Pages");
         g.files("Harvest", "Model");

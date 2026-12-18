@@ -381,7 +381,7 @@ impl Schema {
             return line.into();
         };
         let words = current.iter().zip(parts).collect::<BTreeMap<_, _>>();
-        let mut r = Random::from_text(line);
+        let mut rng = None;
         let mut out = format!("{dt} {kind}");
         for name in old {
             out.push(' ');
@@ -390,7 +390,8 @@ impl Schema {
             } else if name == "rows" {
                 out.push('-')
             } else {
-                out.push_str(&r.int(1, 9).to_string())
+                let r = rng.get_or_insert_with(|| Random::from_text(line));
+                out.push(char::from(b'0' + r.int(1, 9) as u8))
             }
         }
         out

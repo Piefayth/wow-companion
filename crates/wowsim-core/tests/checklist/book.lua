@@ -66,16 +66,34 @@ end
 local function keys()
 	local t = {}
 	for _, b in ipairs(shown()) do t[#t + 1] = b.entry.key end
-	return table.concat(t, ",")
+	return t
 end
--- which rows a list holds (the rule: a press never changes which rows; popping back to a list that
--- depends on where the player stands sorts it again, the design's section 5)
+-- Returning can reorder nearby rows. Each press must preserve membership.
 local function held()
 	WowCompanionCompendium.BookList.layAll()
-	local t = {}
-	for _, b in ipairs(shown()) do t[#t + 1] = b.entry.key end
+	local t = keys()
 	table.sort(t)
 	return table.concat(t, ",")
+end
+local function checkRows(where)
+	local list = WowCompanionCompendium.BookList
+	local rows, entries = list.painted(), list.items()
+	local lit = 0
+	for i = 1, #list.stops() do
+		if rows[i] and rows[i].lit.shown then lit = lit + 1 end
+	end
+	if lit ~= 1 then problem("%s: %d rows lit", where, lit) end
+	local tables, ids = {}, {}
+	for i, e in ipairs(entries) do
+		if tables[e] then problem("%s: rows %d and %d are one table", where, tables[e], i) end
+		tables[e] = i
+		local id = WC.Style.Ident(entries, i)
+		if e.key ~= nil and id == nil then problem("%s: row %d has no identity", where, i) end
+		if id ~= nil then
+			if ids[id] then problem("%s: rows %d and %d are both %s", where, ids[id], i, tostring(id)) end
+			ids[id] = i
+		end
+	end
 end
 local function under() return WowCompanionCompendium.BookList.items()[WowCompanionCompendium.BookList.stops()[WowCompanionCompendium.BookList.selected()] or 0] end
 -- frames until what the page shows has arrived (bounded: a stalled queue fails)
@@ -256,12 +274,7 @@ local function check(where, press)
 		while WowCompanionCompendium.BookList.selected() > 1 do page.pad.move(0, -1) end
 		for i = 1, math.min(n, 40) do
 			if WowCompanionCompendium.BookList.selected() ~= i then problem("%s: the cursor at %d, wanted %d", where, WowCompanionCompendium.BookList.selected(), i) break end
-			local litRows = 0
-			for _, b in ipairs(shown()) do if b.lit.shown then litRows = litRows + 1 end end
-			if litRows ~= 1 then problem("%s: %d rows lit", where, litRows) end
-			-- each row its own identity (luagame.rows)
-			local twice = ROWS_ONE(WowCompanionCompendium.BookList.items(), where)
-			if twice then problem("%s", twice) end
+			checkRows(where)
 			local w = want(under())
 			if w and lit() ~= w then problem("%s: %s chosen, %d lit pins, it stands at %d", where, under().key, lit(), w) end
 			page.pad.move(0, 1)
@@ -720,13 +733,13 @@ settle("live")
 if #WowCompanionCompendium.BookList.stops() > 0 then
 	WowCompanionCompendium.BookList.choose(#WowCompanionCompendium.BookList.stops())
 	local cur = under().key
-	local was = keys()
+	local was = table.concat(keys(), ",")
 	for _, idx in ipairs(WowCompanionCompendium.BookList.stops()) do
 		local e = WowCompanionCompendium.BookList.items()[idx].e
 		if e and e.npc then HARVEST_ON({ kind = "unit", via = "plate", npc = e.npc, map = MAP, x = 400, y = 600, reaction = 5 }) end
 	end
 	frames(3)
-	local now = keys()
+	local now = table.concat(keys(), ",")
 	if now:sub(1, #was) ~= was then problem("a live record moved the list: %s, was %s", now, was) end
 	if under().key ~= cur then problem("a live record moved the cursor off %s", cur) end
 end

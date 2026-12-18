@@ -1,6 +1,11 @@
 for i,name in ipairs({"Hated","Hostile","Unfriendly","Neutral","Friendly","Honored","Revered","Exalted"}) do
     _G["FACTION_STANDING_LABEL"..i]=name
 end
+local instructionClock = debugprofilestop
+function useClock()
+    debug.counter()
+    debugprofilestop = instructionClock
+end
 debug.counter(false)
 BUILT, NOW, CLOCK, MOUSE = false, 0, 0, false
 GetServerTime = function() return NOW end

@@ -43,7 +43,9 @@ local function pair(a,b)
     if a==variants[2] and b==a then equal(reads,{1}) end
     if a[4]~=nil and b[1]>0 then equal(reads,{1,2}) end
 end
-for _,a in ipairs(variants) do for _,b in ipairs(variants) do pair(a,b) end end
+function paired_samples()
+    for _,a in ipairs(variants) do for _,b in ipairs(variants) do pair(a,b) end end
+end
 
 local function fog(m,seen)
     local row=rand(0,m.rows-1)
@@ -133,6 +135,7 @@ local paint=function(...) local args={...}; local co=coroutine.create(function()
             repeat local ok,err=coroutine.resume(co);assert(ok,err) until coroutine.status(co)=='dead' end
 
 function grid(q)
+    math.randomseed(71346+q.run)
     local w,h,x,y=q.w,q.h,q.x,q.y
     local m,S,R=G.Map(w,h),G.CELL,G.REACH
     local cols,rows=m.cols,m.rows
@@ -180,16 +183,21 @@ function grid(q)
     path()
     local top,left=uniform(-9000,9000),uniform(-9000,9000)
     local covered,tiles,count={},{},0
+    local total=cols*rows
+    local function cover(c)
+        if not covered[c] then
+            if c<0 or c>=total or c%1~=0 then error("invalid tile cell "..c) end
+            covered[c]=true
+            count=count+1
+        end
+    end
     G.Tiles(m,top,left,function(a,b,cells)
         local prev=tiles[#tiles]
         assert(not prev or prev[1]>a or prev[1]==a and prev[2]>=b)
         tiles[#tiles+1]={a,b}
-        cells(function(c)
-            assert(c>=0 and c<cols*rows)
-            if not covered[c] then covered[c]=true count=count+1 end
-        end)
+        cells(cover)
     end)
-    assert(count==cols*rows)
+    assert(count==total)
     local side,tile=pick(4,8,16),tiles[rand(#tiles)]
     local cs,x0,y0=G.TILE/side,tile[1]-G.TILE/2,tile[2]-G.TILE/2
     local values,spreads,owners,floors={},{},{},{}
@@ -248,8 +256,11 @@ function grid(q)
         patches[cell]=nil
     end
     assert(not next(patches))
-    for cell=0,cols*rows-1 do
-        assert(G.Kind(into,cell)==kinds[best[cell] or (away[cell]~=nil and 4 or 5)])
+    local kind=G.Kind
+    for cell=0,total-1 do
+        if kind(into,cell)~=kinds[best[cell] or (away[cell]~=nil and 4 or 5)] then
+            error("wrong kind for cell "..cell)
+        end
     end
     local reach,side=pick(30,45),pick(4.17,2,8)
     local p={e=uniform(0,w),s=uniform(0,h),z=uniform(-20,80),r=side/sqrt(2)}

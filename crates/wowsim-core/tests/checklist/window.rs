@@ -1,4 +1,5 @@
 use super::*;
+use rayon::prelude::*;
 #[test]
 fn startup() {
     for test in ["hidden", "idle", "cold"] {
@@ -117,30 +118,21 @@ fn worlds() {
     seeds.extend([
         601491366, 775365019, 661718012, 258380279, 1045363872, 788754710, seeds[1],
     ]);
-    let results = std::thread::scope(|scope| {
-        let jobs = seeds
-            .iter()
-            .enumerate()
-            .map(|(i, &seed)| {
-                scope.spawn(move || {
-                    let mut g = Game::setup(
-                        if i == 0 {
-                            Input::Planted
-                        } else {
-                            Input::Random(seed)
-                        },
-                        false,
-                    );
-                    g.fixture("aim_provider");
-                    g.0.eval_json(include_str!("book.lua"), "@book.lua", &Value::Null)
-                        .unwrap_or_else(|e| panic!("world {i} seed {seed}: {e}"))
-                })
-            })
-            .collect::<Vec<_>>();
-        jobs.into_iter()
-            .map(|j| j.join().unwrap())
-            .collect::<Vec<_>>()
-    });
+    let results = seeds
+        .par_iter()
+        .enumerate()
+        .map(|(i, &seed)| {
+            let input = if i == 0 {
+                Input::Planted
+            } else {
+                Input::Random(seed)
+            };
+            let mut g = Game::setup(input, false);
+            g.fixture("aim_provider");
+            g.0.eval_json(include_str!("book.lua"), "@book.lua", &Value::Null)
+                .unwrap_or_else(|e| panic!("world {i} seed {seed}: {e}"))
+        })
+        .collect::<Vec<_>>();
     for key in ["words", "count"] {
         assert_eq!(results[1][key], results.last().unwrap()[key])
     }

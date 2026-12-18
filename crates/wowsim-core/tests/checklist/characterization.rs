@@ -165,7 +165,7 @@ fn real_packs() {
     ] {
         g.toc(pack)
     }
-    g.exec("debug.counter() debugprofilestop=function() return WORK_INSTRUCTIONS()/131072 end");
+    g.exec("useClock()");
     g.exec(&format!(
         "local a={{}}\n{}\nLIVE_PLACE_RESOLVE=resolve LIVE_PLACE_ARGS=a",
         read("src/mcp/live/place.lua")

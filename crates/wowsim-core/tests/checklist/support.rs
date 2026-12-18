@@ -32,8 +32,7 @@ impl Game {
         setmetatable(_G,{{__newindex=function(t,k,v)
             if k=='WC' and type(v)=='table' and not rawget(v,'Kept') then kept(v) end
             rawset(t,k,v)
-        end}})
-        WORK_INSTRUCTIONS=debug.instructions",
+        end}})",
             block(&startup, "kept")
         ));
         g

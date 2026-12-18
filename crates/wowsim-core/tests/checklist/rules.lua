@@ -1,13 +1,15 @@
 C=HarvestChecklist or {}
 M,G,R,T=Harvest.Model,C.Grid,C.Records,C.Places
 SCHEMA=M.Schema.version
-function equal(a,b,path)
-    if type(a)~="table" or type(b)~="table" then
-        assert(a==b, (path or "value").." "..tostring(a).." ~= "..tostring(b))
-        return
-    end
-    for k,v in pairs(a) do equal(v,b[k],(path or "").."."..k) end
-    for k in pairs(b) do assert(a[k]~=nil,"unexpected "..k) end
+function same(a,b)
+    if a==b then return true end
+    if type(a)~="table" or type(b)~="table" then return false end
+    for k,v in pairs(a) do if not same(v,b[k]) then return false end end
+    for k in pairs(b) do if a[k]==nil then return false end end
+    return true
+end
+function equal(a,b,what)
+    assert(same(a,b),what or "values differ")
 end
 function trusted(schema)
     return {kind="session",schema=schema or 17,time=1,start="login",nameplateMaxDistance="45",nameplateShowFriendlyNpcs="1",
