@@ -225,6 +225,10 @@ fn repository_impact() {
         &analyze(&["crates/wowsim-core/src/addons.lua"])["tests"],
         simulator
     ));
+    let sandbox = analyze(&["crates/wowsim-core/tests/agent/sandbox.lua"]);
+    assert!(has(&sandbox["tests"], simulator));
+    assert!(has(&sandbox["tests"], "cargo test --workspace --locked --quiet"));
+    assert!(has(&sandbox["cargo_filters"], "mcp::"));
     assert!(has(
         &analyze(&["tools/panel_contract.txt"])["tests"],
         &format!("{simulator} --test agent")

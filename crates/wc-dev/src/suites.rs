@@ -103,6 +103,7 @@ pub fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
             || matches!(
                 p,
                 SHARED_RANDOM
+                    | "crates/wowsim-core/tests/agent/sandbox.lua"
                     | "Cargo.toml"
                     | "Cargo.lock"
                     | "docs/shipping.md"
