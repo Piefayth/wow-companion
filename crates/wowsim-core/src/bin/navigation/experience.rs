@@ -1,189 +1,21 @@
-//! Offline nav experience engine. The launcher supplies the same game stand-in as test_arrow.
-use base64::{Engine, engine::general_purpose::STANDARD};
-use flate2::read::ZlibDecoder;
+use super::score::{self, Frame, Stats};
 use serde_json::{Value, json};
 use std::{
     f64::consts::{PI, TAU},
-    ffi::{CStr, c_int, c_void},
     fs,
-    io::{self, Read},
-    path::Path,
-    ptr,
-    time::Instant,
+    path::PathBuf,
 };
 use wowsim_core::{
-    arena::Arena,
     lua_ffi::{self as ffi, Error, LUA_GLOBALSINDEX, Result, lua_State},
+    offline::arrow,
+    vm::Simulator,
 };
-mod score;
-use score::{Frame, Stats};
 
-struct VmState {
-    arena: Arena,
-    epoch: Instant,
-}
-
-struct LuaVm {
-    l: *mut lua_State,
-    state: *mut VmState,
-}
-
-impl Drop for LuaVm {
-    fn drop(&mut self) {
-        unsafe {
-            ffi::lua_close(self.l);
-            drop(Box::from_raw(self.state));
-        }
-    }
-}
-
-unsafe extern "C" fn vm_alloc(
-    ud: *mut c_void,
-    ptr: *mut c_void,
-    osize: usize,
-    nsize: usize,
-) -> *mut c_void {
-    unsafe { (*(&raw mut (*ud.cast::<VmState>()).arena)).realloc(ptr, osize, nsize) }
-}
-
-unsafe fn vm_state(l: *mut lua_State) -> *mut VmState {
-    let mut ud = ptr::null_mut();
-    unsafe { ffi::lua_getallocf(l, &mut ud) };
-    ud.cast()
-}
-
-unsafe fn open_lib(l: *mut lua_State, name: &CStr, open: ffi::lua_CFunction) -> Result<()> {
-    unsafe {
-        ffi::lua_pushcfunction(l, open);
-        ffi::lua_pushstring(l, name.as_ptr());
-        ffi::pcall(l, 1, 0)
-    }
-}
-
-unsafe fn exec_file(l: *mut lua_State, path: &Path) -> Result<()> {
-    let bytes = fs::read(path)?;
-    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
-    let name = format!("@{}", path.display());
-    unsafe {
-        ffi::load_chunk(l, bytes, &name)?;
-        ffi::pcall(l, 0, 0)
-    }
-}
-
-unsafe extern "C-unwind" fn fn_clock(l: *mut lua_State) -> c_int {
-    unsafe {
-        ffi::callback(l, |l| {
-            let ms = (*(&raw const (*vm_state(l)).epoch)).elapsed().as_secs_f64() * 1000.;
-            ffi::lua_pushnumber(l, ms);
-            Ok(1)
-        })
-    }
-}
-
-unsafe extern "C-unwind" fn fn_available(l: *mut lua_State) -> c_int {
-    unsafe {
-        ffi::callback(l, |l| {
-            let n = ffi::arg_string(l, 1)?;
-            ffi::lua_pushboolean(l, Path::new("addon").join(n).is_dir() as c_int);
-            Ok(1)
-        })
-    }
-}
-
-unsafe extern "C-unwind" fn fn_load_package(l: *mut lua_State) -> c_int {
-    unsafe {
-        ffi::callback(l, |l| {
-            let n = ffi::arg_string(l, 1)?;
-            let file = if n.matches('_').count() == 1 {
-                "Map.lua"
-            } else {
-                "Tiles.lua"
-            };
-            exec_file(l, &Path::new("addon").join(n).join(file)).map_err(|e| e.0)?;
-            ffi::lua_pushboolean(l, 1);
-            Ok(1)
-        })
-    }
-}
-
-unsafe extern "C-unwind" fn fn_inflate(l: *mut lua_State) -> c_int {
-    unsafe {
-        ffi::callback(l, |l| {
-            let s = ffi::arg_bytes(l, 1)?;
-            let raw = STANDARD.decode(&s).map_err(|e| e.to_string())?;
-            let mut bytes = Vec::new();
-            ZlibDecoder::new(raw.as_slice())
-                .read_to_end(&mut bytes)
-                .map_err(|e| e.to_string())?;
-            ffi::push_bytes(l, &bytes);
-            Ok(1)
-        })
-    }
-}
-
-fn game(input: &Value) -> Result<LuaVm> {
-    let state = Box::into_raw(Box::new(VmState {
-        arena: Arena::new(),
-        epoch: Instant::now(),
-    }));
-    let l = unsafe { ffi::lua_newstate(vm_alloc, state.cast()) };
-    if l.is_null() {
-        unsafe { drop(Box::from_raw(state)) };
-        return Err(Error("lua_newstate failed".into()));
-    }
-    let vm = LuaVm { l, state };
-    unsafe {
-        ffi::protect(l, |l| {
-            open_lib(l, c"", ffi::luaopen_base)?;
-            open_lib(l, c"table", ffi::luaopen_table)?;
-            open_lib(l, c"math", ffi::luaopen_math)?;
-            open_lib(l, c"string", ffi::luaopen_string)?;
-            open_lib(l, c"debug", ffi::luaopen_debug)?;
-            open_lib(l, c"os", ffi::luaopen_os)?;
-            ffi::init_traceback(l);
-
-            ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"clock", fn_clock);
-            ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"available", fn_available);
-            ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"loadPackage", fn_load_package);
-            ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"inflate", fn_inflate);
-
-            // (luagame's STRICT takes a predicate for each name set: none known, the bare widgets' methods)
-            ffi::load_chunk(
-                l,
-                b"local k, w = ... return function(n) return k[n] == true end, function(n) return w[n] == true end",
-                "@has",
-            )?;
-            ffi::lua_newtable(l);
-            ffi::push_json(l, &input["widget"]);
-            ffi::pcall(l, 2, 2)?;
-            ffi::load_chunk(l, input["strict"].as_str().unwrap().as_bytes(), "@strict")?;
-            ffi::lua_insert(l, -3);
-            ffi::pcall(l, 2, 0)?;
-
-            ffi::load_chunk(
-                l,
-                input["harness"].as_str().unwrap().as_bytes(),
-                "@harness",
-            )?;
-            ffi::pcall(l, 0, 0)?;
-            for name in [
-                "Travel/TravelData",
-                "Travel/Travel",
-                "Travel/Plan",
-                "Travel/Walk",
-                "Nav/Arrow",
-            ] {
-                exec_file(l, Path::new(&format!("addon/WowCompanion_{name}.lua")))?;
-            }
-            exec_file(l, Path::new("addon/WowCompanion/Background.lua"))?;
-            exec_file(
-                l,
-                Path::new("crates/wowsim-core/examples/nav_experience/hud.lua"),
-            )?;
-            Ok(())
-        })?;
-    }
-    Ok(vm)
+fn game() -> Result<Simulator> {
+    let mut sim = arrow::mesh(None)?;
+    arrow::file(&mut sim, "WowCompanion/Background.lua")?;
+    sim.exec_named(include_str!("hud.lua"), "@hud.lua")?;
+    Ok(sim)
 }
 
 const DT: f64 = 1. / 60.;
@@ -463,8 +295,8 @@ fn follow(l: *mut lua_State, r: &Value, stats: &mut Stats) -> Result<Value> {
     )
 }
 
-fn run(vm: &LuaVm, r: &Value) -> Result<Value> {
-    let l = vm.l;
+fn run(vm: &Simulator, r: &Value) -> Result<Value> {
+    let l = vm.raw_state();
     unsafe {
         ffi::protect(l, |l| {
             ffi::lua_getfield(l, LUA_GLOBALSINDEX, c"begin".as_ptr());
@@ -520,42 +352,46 @@ fn run(vm: &LuaVm, r: &Value) -> Result<Value> {
     Ok(row)
 }
 
-fn main() -> Result<()> {
-    let input: Value = serde_json::from_reader(io::stdin()).map_err(|e| Error(e.to_string()))?;
-    let vm = game(&input)?;
-    let cases_val: Value = unsafe {
-        ffi::protect(vm.l, |l| {
-            ffi::push_json(l, &input["masters"]);
-            ffi::lua_setfield(l, LUA_GLOBALSINDEX, c"masters".as_ptr());
-            ffi::load_chunk(l, include_bytes!("cases.lua"), "@cases.lua")?;
-            ffi::pcall(l, 0, 1)?;
-            ffi::to_json(l, -1)
-        })?
-    };
-    let mut trips = cases_val
-        .as_array()
-        .ok_or_else(|| Error("cases.lua did not return an array".into()))?
-        .clone();
-    trips.extend(input["rows"].as_array().unwrap().iter().cloned());
+#[derive(clap::Args)]
+pub(super) struct Options {
+    #[arg(long)]
+    capture: Option<PathBuf>,
+    #[arg(long)]
+    walks: Option<PathBuf>,
+    #[arg(long)]
+    json: Option<PathBuf>,
+    #[arg(long)]
+    list: bool,
+    names: Vec<String>,
+}
+pub(super) fn execute(args: Options) -> super::Result<()> {
+    if let Some(path) = args.capture {
+        return super::capture(&path);
+    }
+    let mut vm = game()?;
+    vm.call_chunk_json("masters=...", "@masters", &json!(arrow::MASTERS))?;
+    let cases = vm.eval_json(include_str!("cases.lua"), "@cases.lua", &Value::Null)?;
+    let mut trips = cases.as_array().ok_or("expected array of trips")?.clone();
+    if let Some(path) = args.walks {
+        trips.extend(serde_json::from_slice::<Vec<Value>>(&fs::read(path)?)?)
+    }
     trips.sort_by_key(|r| r["name"].to_string());
-    let names = input["names"].as_array().unwrap();
-    for name in names {
+    for name in &args.names {
         if !trips.iter().any(|r| r["name"] == *name) {
-            return Err(Error(format!("unknown trip {name}. See --list")));
+            return Err(format!("unknown trip {name}. See --list").into());
         }
     }
     let mut scores = vec![];
     for r in trips {
-        if !names.is_empty() && !names.contains(&r["name"]) {
+        let name = r["name"].as_str().ok_or("missing name")?;
+        if !args.names.is_empty() && !args.names.iter().any(|n| n == name) {
             continue;
         }
-        let name = r["name"].as_str().unwrap();
-        if input["listing"] == true {
+        if args.list {
             println!("{name}");
             continue;
         }
-        let trip_vm = game(&input)?;
-        let row = run(&trip_vm, &r).map_err(|e| Error(format!("{name}: {e}")))?;
+        let row = run(&game()?, &r).map_err(|e| format!("{name}: {e}"))?;
         println!(
             "{name} {} {:.2}s best {} gaps {} blocked {} swaps {}",
             row["result"],
@@ -570,10 +406,80 @@ fn main() -> Result<()> {
     if !scores.is_empty() {
         let report = score::report(scores);
         println!("{}", report["overall"]);
-        let path = input["out"].as_str().unwrap();
-        if !path.is_empty() {
-            fs::write(path, serde_json::to_vec_pretty(&report).unwrap())?
+        if let Some(path) = args.json {
+            fs::write(path, serde_json::to_vec_pretty(&report)?)?
         }
     }
     Ok(())
+}
+
+fn check(r: &Value) -> bool {
+    let name = r["name"].as_str().unwrap_or("");
+    let visible = r["visible"] == true || r["visible"].as_u64().is_some_and(|v| v > 0);
+    if name.starts_with("passage-")
+        || name.starts_with("coast-")
+        || matches!(
+            name,
+            "pier-lip"
+                | "pier-return"
+                | "harbor"
+                | "lift"
+                | "org-to-bluff"
+                | "capitals"
+                | "ragefire"
+                | "gnomeregan"
+                | "to-flight"
+                | "t303-2-1"
+                | "ferry-mounted"
+        )
+    {
+        let goal = if matches!(name, "gnomeregan" | "ragefire") {
+            "entrance"
+        } else {
+            "near"
+        };
+        if !visible || r["result"] != goal || ["gaps", "stale", "noLine"].iter().any(|k| r[k] != 0)
+        {
+            return false;
+        }
+    }
+    match name {
+        "t303-2-1" | "ferry-mounted" => r["choice"] == "slower declined",
+        "harbor" => r["taken"] == json!(["ride"]),
+        "lift" => r["taken"] == json!(["lift"]),
+        "gossip-474771" | "gossip-448445" => r["routes"].as_array().is_some_and(|routes| {
+            routes.iter().skip(1).all(|route| {
+                let p = &route["plan"];
+                let c = &p["change"];
+                c["reason"] == p["why"]
+                    && ["oldPrice", "newPrice", "oldBearing", "newBearing"]
+                        .iter()
+                        .all(|k| c[k].is_number())
+            })
+        }),
+        "gossip-455805" => visible && !r["issues"].to_string().contains("Need your floor"),
+        "mailInfo-493829" | "auctioneer-475440" | "auctioneer-408801" | "cenarion-mailbox"
+        | "orgrimmar-mailbox" => {
+            visible
+                && r["startContact"] == "exact"
+                && r["goalContact"] == "exact"
+                && (!name.ends_with("-mailbox") || (r["result"] == "near" && r["gaps"] == 0))
+        }
+        _ => !name.is_empty(),
+    }
+}
+pub(super) fn verify(path: PathBuf) -> super::Result<()> {
+    let report: Value = serde_json::from_slice(&fs::read(path)?)?;
+    let failures: Vec<_> = report["trips"]
+        .as_array()
+        .ok_or("expected trips")?
+        .iter()
+        .filter(|r| !check(r))
+        .map(|r| format!("{} {} {}", r["name"], r["result"], r["issues"]))
+        .collect();
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("\n").into())
+    }
 }

@@ -1,5 +1,5 @@
 use super::{
-    ADDONS, BINARY, CHECKLIST, CLI, DEV, LINT, NAV, NAVIGATION, Plan,
+    ADDONS, BINARY, CHECKLIST, CLI, DEV, GUIDES, LINT, NAV, NAVIGATION, Plan,
     REPOSITORY, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL,
     WORK_CLOCK, WORKSPACE, WOWSIM_CORE, command, inputs, passed, plan, plan_from_impact,
 };
@@ -79,7 +79,7 @@ fn addon_runtime_inputs() {
 #[test]
 fn inventory_and_ownership() -> Result<()> {
     let files = files();
-    assert_eq!(files.len(), 85);
+    assert_eq!(files.len(), 83);
     let registry = suites::registry(&files)?;
     assert_eq!(
         registry["common"],
@@ -89,7 +89,7 @@ fn inventory_and_ownership() -> Result<()> {
         "test_drop_geography.py test_eglink_pack.py test_harvest.py test_map_overlays.py
          test_pack_publish.py test_places_fusion.py test_places_pack.py test_spells_pack.py"
     ));
-    assert!(set("test_npc_guides.py test_thunder_bluff.py").is_subset(&registry["nav"]));
+    assert_eq!(registry["nav"], set("test_errands_route.py test_agent_panel.py"));
     assert!(
         set("test_auction_safety.py test_bags_full.py test_bags_swap.py test_market_scan.py")
             .is_subset(&registry["market"])
@@ -112,7 +112,7 @@ fn inventory_and_ownership() -> Result<()> {
         ("common", 0),
         ("compendium", 8),
         ("agent", 32),
-        ("nav", 4),
+        ("nav", 2),
         ("market", 33),
         ("motion", 24),
         ("mcp", 15),
@@ -133,7 +133,7 @@ fn inventory_and_ownership() -> Result<()> {
         assert_eq!(
             p.cargo,
             match area {
-                "nav" => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, NAV, ADDONS, CHECKLIST],
+                "nav" => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, NAV, ADDONS, GUIDES, CHECKLIST],
                 "compendium" | "motion" => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, NAVIGATION, ADDONS, CHECKLIST],
                 "common" => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, ADDONS],
                 _ => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, ADDONS, CHECKLIST],
@@ -148,7 +148,7 @@ fn inventory_and_ownership() -> Result<()> {
         let p = plan(&ids(name), &files, &[])?;
         assert!(p.cargo.contains(&CHECKLIST));
         assert!(p.cargo.contains(if name == "bags" { &NAVIGATION } else { &NAV }));
-        assert_eq!(p.checks.contains(&"test_npc_guides.py".into()), name == "errands");
+        assert_eq!(p.cargo.contains(&GUIDES), name == "errands");
         assert!(p.checks.contains(&"test_bags_full.py".into()));
         assert!(p.checks.contains(&"test_errands_route.py".into()));
     }

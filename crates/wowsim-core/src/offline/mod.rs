@@ -58,3 +58,4 @@ pub fn kept(sim: &mut Simulator) -> Result<()> {
 pub fn signatures() -> &'static str {
     include_str!("../../../../docs/api-1.60.1-signatures.txt")
 }
+pub mod arrow;

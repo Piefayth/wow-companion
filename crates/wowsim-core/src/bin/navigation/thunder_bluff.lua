@@ -1,17 +1,4 @@
-"""Replay failed Tal guides from Mulgore and Thunder Bluff, and the bank's overlapping levels.
-
-    python -I tools/guard.py tools/test_thunder_bluff.py
-"""
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).parent))
-from audit_service_approach import runtime
-
-if __name__ == "__main__":
-    lua = runtime(False)
-    lua.execute("""
-    local T,C=WC.Travel,HarvestChecklist
+local T,C=WC.Travel,HarvestChecklist
     local p=goal(2995,1456,46.52605170284454,49.42765209504656,"flight")
     assert(p.surfaces[1].window.node==22 and p.surfaces[1].z==T.Data.nodes[22].z)
     assert(not goal(2995,1456,46.53,49.43,"bank").surfaces)
@@ -86,5 +73,3 @@ if __name__ == "__main__":
     assert(not T.InPassage(nil,a.x,a.y,link,130,.1,true))
     assert(not T.InPassage(nil,b.x+2,b.y,link,b.z,.1,true))
     assert(not T.InPassage(nil,(a.x+b.x)/2,(a.y+b.y)/2,link))
-    """)
-    print("Tal and both upper landings passed. The bank's three bankers over their reachable decks, steered to where they part.")

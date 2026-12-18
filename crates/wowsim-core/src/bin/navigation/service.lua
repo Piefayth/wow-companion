@@ -1,54 +1,3 @@
-"""Replay Horde city service guides or test the client's flight endpoints.
-
-    python -I tools/guard.py tools/audit_service_approach.py [--journal] [--guides file.json | --cities]
-
-Guides are [npc, map, x%, y%, role, name] from nav find; walk from a fixed
-city entrance, no flights. --cities checks reachable floors (not paths or
-live solver pins) from a fixed point in each Horde capital; a report over several decks is
-planned to every deck (T.Plan), steered along their shared stretch or parting at the start.
-By default check each outdoor
-taxi NPC with a matched client node from that node (endpoint test only).
-"""
-import csv
-import json
-import os
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import plan_replay
-from places_truth import frames
-from plan_replay import READER
-
-
-def runtime(journal):
-    lua = plan_replay.runtime(60)
-    addon = Path(plan_replay.ADDON)
-    lua.execute("Harvest={} CompendiumEGLink={npc={},flight={}} HarvestChecklist={BookFormat={TRAINER={}}}")
-    lua.execute("WC.Perf.Wrap=function(_,fn) return fn end")
-    for name in ("Harvest/Model", "Harvest_Checklist/Grid", "Harvest_Checklist/Sources",
-                 "Harvest_Checklist/Places", "Harvest_Checklist/Claims",
-                 "Harvest_Checklist/Book", "Harvest_Checklist/Find", "Harvest_Checklist/BookIndex"):
-        lua.execute((addon / (name + ".lua")).read_bytes())
-    for pack in ("npc", "flight"):
-        for file in (addon / "Compendium_EGLink").glob(f"Data_{pack}_*.lua"):
-            lua.execute(file.read_bytes())
-    lua.execute(READER + RUN)
-    g = lua.globals()
-    data = Path(os.environ["LOCALAPPDATA"]) / "wow-companion/gamedata/1.60.1.71346"
-    with (data / "UiMapXMapArt.csv").open(encoding="utf-8-sig") as f:
-        art = {int(r["UiMapID"]): int(r["UiMapArtID"]) for r in csv.DictReader(f) if not int(r["PhaseID"])}
-    for ui, m in frames(data).items():
-        if m.instance in (0, 1, 2991):
-            g.maps[ui] = lua.table_from([m.instance, art.get(ui), *m[1:]])
-    if journal:
-        import compendium
-        for record in compendium.observations():
-            g.read(lua.table_from(record, recursive=True))
-    return lua
-
-
-RUN = """
 local C,T = HarvestChecklist,WC.Travel
 C.Sources.EGLink=function() return CompendiumEGLink end
 C.Sources.DropTables=function() end
@@ -82,7 +31,7 @@ function flights()
             for map,ps in pairs(q.points) do
                 if maps[map] and n.c==maps[map][1] then
                     local p=goal(id,map,ps[1].x/10,ps[1].y/10,"flight")
-                    rows[#rows+1]={id,map,q.name,p.surfaces and run(n,p) or "no matched approach"}
+                    rows[#rows+1]={id,map,q.name or "",p.surfaces and run(n,p) or "no matched approach"}
                 end
             end
         end
@@ -144,43 +93,10 @@ function cities()
                         elseif result:sub(1,#T.UNKNOWN_FLOOR+2)==T.UNKNOWN_FLOOR..": " then status="parted: "..result
                         else error(table.concat({map,id,status,tostring(result)},":")) end
                     end
-                    rows[#rows+1]={id,map,q.name,kind,status}
+                    rows[#rows+1]={id,map,q.name or "",kind,status}
                 end
             end
         end
     end
     return rows
 end
-"""
-
-
-def main():
-    lua = runtime("--journal" in sys.argv)
-    g = lua.globals()
-    if "--cities" in sys.argv:
-        rows = sorted(tuple(r[i] for i in range(1, 6)) for r in g.cities().values())
-        for ui in (1456, 1454, 1458):
-            city = [r for r in rows if r[1] == ui]
-            bad = [r for r in city if r[4] != "reachable"]
-            shared = sum(r[4].startswith("shared") for r in city)
-            parted = sum(r[4].startswith("parted") for r in city)
-            print(ui, len(city), "services;", len(bad), "without a resolved endpoint;", shared,
-                  "steered along the decks' shared stretch;", parted, "parting at the start")
-            for r in bad:
-                print(*r)
-    elif "--guides" in sys.argv:
-        guides = json.loads(Path(sys.argv[sys.argv.index("--guides")+1]).read_text())
-        for id, ui, x, y, role, name in guides:
-            assert ui == 1456
-            pin = g.goal(id, ui, x, y, role)
-            print(id, name, role, "3D" if pin.surfaces else "map", g.run(g.WC.Travel.Data.transfers[4171].stops[1], pin))
-    else:
-        rows = sorted(tuple(r[i] for i in range(1, 5)) for r in g.flights().values())
-        for r in rows:
-            if r[3] != "walk":
-                print(*r)
-        print(len(rows), "flight NPC/map pairs;", sum(r[3] == "walk" for r in rows), "endpoint walks")
-
-
-if __name__ == "__main__":
-    main()

@@ -20,11 +20,7 @@ const AREAS: &[(&str, &str, &str)] = &[
         stream_channel transcript_live triage wowsim_fidelity",
         "chat_motion controller_mouse_parity mouse_controls tabs page_chrome window_cross",
     ),
-    (
-        "nav",
-        "npc_guides thunder_bluff",
-        "errands_route agent_panel",
-    ),
+    ("nav", "", "errands_route agent_panel"),
     (
         "market",
         "auction_counter auction_house auction_plan auction_safety

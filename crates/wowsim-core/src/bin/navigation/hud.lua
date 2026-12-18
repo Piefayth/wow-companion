@@ -8,11 +8,11 @@ for _,w in ipairs(Made) do
 end
 f.IsVisible=f.IsShown
 function f:GetEffectiveAlpha() return self.alpha end
-date=os.date
+local clock=WOWSIM_WALL_MS
 WC.Problem=error
-T.Game.CanLoad=available
-T.Game.LoadAddOn=loadPackage
-T.Game.Inflate=inflate
+T.Game.CanLoad=HasMap
+T.Game.LoadAddOn=LoadMap
+T.Game.Inflate=function(s) return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s),1) end
 function UnitFactionGroup() return p.side end
 function UnitIsGhost() return p.ghost end
 C_DeathInfo={GetCorpseMapPosition=function() return {GetXY=function() return 0,0 end} end}

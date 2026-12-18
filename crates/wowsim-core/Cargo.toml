@@ -12,6 +12,7 @@ default = ["lua"]
 lua = ["dep:serde_json", "dep:base64", "dep:flate2", "dep:lua-src", "dep:cc", "dep:serde", "dep:bincode", "dep:blake3"]
 
 [dependencies]
+csv = "1"
 clap = { version = "4", features = ["derive"] }
 tiny_http = "0.12"
 wow-companion-settings = { path = "../settings" }
@@ -40,7 +41,6 @@ required-features = ["lua"]
 opt-level = 3
 
 [dev-dependencies]
-csv = "1"
 rayon = "1"
 regex = "1"
 sha1_smol = "1"
