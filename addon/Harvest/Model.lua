@@ -296,9 +296,8 @@ end
 -- range is no greater than the horizontal distance, start once at its height.
 -- Return the best fit's z and standard error sqrt(S / (n-1) / sum(j^2)),
 -- both in yards, where j = (z-az)/range is the range slope (zero at zero range).
--- Return nil for fewer than two readings, equal anchor heights or no converged minimum.
--- Reject fits where all range slopes vanish or the stationary point has
--- nonpositive curvature (a maximum or flat point).
+-- Return nil for fewer than two readings, equal anchor heights or no converged
+-- fit with nonzero slope information and positive curvature.
 function M.Height(readings)
 	local n = #readings
 	if n < 2 then return nil end
@@ -326,13 +325,15 @@ function M.Height(readings)
 					curvature = curvature + miss * (1 - j * j) / range
 				end
 			end
-			-- Halve each trial step that raises the error above the accepted fit's.
 			if sum > best then
 				z = (accepted + z) / 2
 			else
 				if slope == 0 then break end
-				-- Newton's step includes sum(miss * range''). When that
-				-- term is negative, use the Gauss-Newton step instead.
+				-- DungeonNav's Levenberg-Marquardt fit adjusts damping by trial.
+				-- With only z unknown, the exact curvature of S/2 costs one
+				-- extra sum. Its positive correction damps Gauss-Newton when
+				-- ranges are nearly horizontal. A negative correction would
+				-- amplify the step or reverse it. Only halve uphill trials.
 				local step = gradient / (slope + math.max(0, curvature))
 				if math.abs(step) < 1e-4 then
 					if slope + curvature <= 0 then break end
