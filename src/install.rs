@@ -31,7 +31,7 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
         remove_stale(&files, name, &installed)?;
         written.push(installed);
     }
-    seed(&addons.join("WowCompanion_Market/Sales.lua"), b"-- No auction data yet\n")?;
+    crate::auctions::install(addons)?;
     let signals = addons.join(LINK).join("Signals");
     fs::create_dir_all(&signals)?;
     // Install runs while the game plays (the agent installs its own changes), so it
@@ -157,8 +157,7 @@ fn generated(addon: &str) -> &'static [&'static str] {
     match addon {
         LINK => &["Signals", "Stream", BUILD_FILE],
         crate::inbox::MAILBOX => &["Mail.lua"],
-        // Blizzard's sales for the item tooltip, written by tools/auctions.py
-        "WowCompanion_Market" => &["Sales.lua"],
+        "WowCompanion_Market" => &[crate::auctions::SALES],
         // pictures an agent cropped for the chat, written by tools/chatshot.py
         crate::context::AGENT => &["Shots"],
         _ => &[],
@@ -340,14 +339,20 @@ mod tests {
         let root = std::env::temp_dir().join(format!("wc-generated-test-{}-{}", std::process::id(),
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         fs::create_dir(&root).unwrap();
-        for (name, bytes) in [("Sales.lua", b"-- empty".as_slice()), ("Mail.lua", inbox::EMPTY)] {
-            let file = root.join(name);
-            seed(&file, bytes).unwrap();
-            assert_eq!(fs::read(&file).unwrap(), bytes);
-            fs::write(&file, "private").unwrap();
-            seed(&file, bytes).unwrap();
-            assert_eq!(fs::read(file).unwrap(), b"private");
-        }
+        let market = root.join("WowCompanion_Market");
+        fs::create_dir(&market).unwrap();
+        crate::auctions::install(&root).unwrap();
+        let sales = market.join(crate::auctions::SALES);
+        assert!(sales.is_file());
+        fs::write(&sales, "published").unwrap();
+        crate::auctions::install(&root).unwrap();
+        assert_eq!(fs::read(sales).unwrap(), b"published");
+        let mail = root.join("Mail.lua");
+        seed(&mail, inbox::EMPTY).unwrap();
+        assert_eq!(fs::read(&mail).unwrap(), inbox::EMPTY);
+        fs::write(&mail, "private").unwrap();
+        seed(&mail, inbox::EMPTY).unwrap();
+        assert_eq!(fs::read(mail).unwrap(), b"private");
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -605,7 +610,7 @@ mod tests {
         }
         let check = std::process::Command::new("python")
             .current_dir(root).args(["-I", "tools/guard.py", "packaging/check_tools.py"])
-            .args(shipped.iter().filter(|path| path.ends_with(".py") || path.starts_with("addon/Harvest/")))
+            .args(shipped.iter().filter(|path| path.ends_with(".py")))
             .output().unwrap();
         assert!(check.status.success(), "{}", String::from_utf8_lossy(&check.stderr));
         let missing: Vec<&String> = wanted.iter().filter(|name| !shipped.contains(&format!("tools/{name}.py"))).collect();

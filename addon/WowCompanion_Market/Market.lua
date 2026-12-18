@@ -163,7 +163,7 @@ local function covered(hist, all)
 	return list, total, from
 end
 
--- Blizzard's snapshots, written by the PC into Sales.lua (tools/auctions.py, api_lua):
+-- Blizzard's snapshots, written by the PC into Sales.lua (src/auctions.rs, api_lua_with_payload):
 -- WowCompanionMarketAPI.houses[house] = { scan (a scan of this file's shape, id
 -- "api:<house>@<time>", api = true), history ({ times, items } as below, only the
 -- records after the game's own newest when the PC wrote them) }, the houses as they
@@ -754,11 +754,6 @@ function M.Latest(h, own)
 	return best
 end
 M.CatalogueView = historyOf
-function M.CatalogueWriter()
-	return CATALOGUE_ROW, function(item)
-		return table.concat({item.id, item.up, item.low and ("%.17g"):format(item.low) or ""}, "\t")
-	end
-end
 -- A local scan never inherits a snapshot's stock.
 function M.CatalogueSeed(h, scan)
 	local a = api(h)
@@ -825,7 +820,7 @@ end
 -- snapshot, else a scan made in the game), items (how many items it listed; nil for a scan
 -- recorded before the history kept counts) }: every scan the game's history holds, and every
 -- hourly read the PC still keeps (its `reads`: times and sizes of the kept month, though their
--- prices reach the game only for the newest two days, tools/auctions.py)
+-- prices reach the game only for the newest two days, src/auctions.rs)
 function M.Reads(h)
 	local out, at = {}, {}
 	local hist = historyOf(h)

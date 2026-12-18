@@ -8,13 +8,12 @@ from tempfile import TemporaryDirectory
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import game
-import item_availability
 import luagame
 from make_profession_spells import player_casts
 
 
 def main():
-    pack = Path(item_availability.PACK)
+    pack = HERE.parent / "addon" / "WowCompanion_Items"
     lua = luagame.runtime()
     def run(p):
         lua.execute(p.read_text(encoding="utf-8-sig"))
@@ -22,7 +21,7 @@ def main():
     reader = lua.globals().WowCompanionItems
     assert reader.Availability(1) == (None, None, "Evidence not loaded")
     run(pack / "Availability.lua")
-    rows, stamp = item_availability.read_status()
+    rows, stamp = game.item_availability_read()
     for i, evidence in rows.items():
         facts, date, label, types = reader.Availability(int(i))
         assert {t.key: t.text for t in types.values()} == evidence
@@ -44,10 +43,7 @@ def main():
     assert reader.Availability(int(next(iter(rows))))[2] == "Unconfirmed"
     with TemporaryDirectory() as tmp:
         p = Path(tmp) / "status"
-        assert item_availability.availability(1, p)[1] == "not baked"
-        for n in ("a", "b"):
-            item_availability.publish({1: {"observed:test": n}}, "test / now", p)
-            assert item_availability.availability(1, p)[0] == {"observed:test": n}
+        assert game.item_availability_read(p) == ({}, "not baked")
         # Rust bake-build rejects mismatched client build vs game export.
         (Path(tmp) / ".build.info").write_text(
             "Active!DEC:1|Product!STRING:0|Version!STRING:0\n0|wowf|1.60.1.71091\n1|wowf|1.60.1.71309\n1|wowt|1.60.1.99999\n"

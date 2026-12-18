@@ -2213,44 +2213,31 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - docs/taint-model.md
 - docs/third-party/ImprovedForever-notes.md
 
-## Tools (34)
+## Tools (21)
 
 - tools/agent_usage.py
-- tools/auction_catalogue.py
-- tools/auctions.py
 - tools/audit.py
 - tools/chatshot.py
 - tools/combatlog.py
 - tools/companion_boot.txt
 - tools/compendium.py
-- tools/crafts.py
-- tools/data/eglink.py
-- tools/data/eglink_pack.py
-- tools/data/fetch.py
 - tools/dev_load_refused.txt
-- tools/farm.py
 - tools/feedback.py
 - tools/game.py
 - tools/guard.py
 - tools/harvest.py
 - tools/harvest_upload.py
 - tools/inputs.py
-- tools/item_availability.py
-- tools/journal.py
 - tools/luarules_control.lua
-- tools/market.py
 - tools/perf.py
-- tools/plan.py
 - tools/preview.py
 - tools/recipes.py
 - tools/requirements.txt
 - tools/saves.py
-- tools/scan_math.py
-- tools/scans.py
 - tools/shot.ps1
 - tools/taint_audit.py
 
-## Source (387)
+## Source (394)
 
 - Cargo.lock
 - Cargo.toml
@@ -2559,6 +2546,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - src/agent/spoken.rs
 - src/auctions.rs
 - src/audit.rs
+- src/availability.rs
 - src/backups.rs
 - src/bells.rs
 - src/cells.rs
@@ -2571,12 +2559,15 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - src/composited.rs
 - src/context.rs
 - src/conversation.rs
+- src/crafts.rs
 - src/crash.rs
 - src/data.rs
 - src/dev_load.rs
 - src/doctor.rs
 - src/duplication.rs
+- src/eglink.rs
 - src/extensions.rs
+- src/farm.rs
 - src/game.rs
 - src/harvest.rs
 - src/heartbeat.rs
@@ -2592,11 +2583,13 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - src/items/profession_spells.rs
 - src/items/spells.rs
 - src/jobs.rs
+- src/journal.rs
 - src/ledger.rs
 - src/lifecycle.rs
 - src/logfile.rs
 - src/main.rs
 - src/market.rs
+- src/market_report.rs
 - src/mcp.rs
 - src/mcp/dev.rs
 - src/mcp/gear.rs
@@ -2611,6 +2604,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - src/mcp/screenshot.rs
 - src/message.rs
 - src/modules.rs
+- src/plan.rs
 - src/requests.rs
 - src/restart.rs
 - src/run.rs

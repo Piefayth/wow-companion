@@ -1900,17 +1900,6 @@ def journal_queries():
         harvest.print_path(walk)
     assert "on foot 5.0 yd" in out.getvalue()
 
-    with tempfile.TemporaryDirectory() as folder, patch.object(harvest.game, "addons", return_value=None):
-        import item_availability
-        file = Path(folder) / "Availability.lua"
-        rows = item_availability.derive({1: {"defined:eglink-quest": "Reward"},
-                                         2: {"observed:eglink-use": "Used"},
-                                         3: {"observed:harvest-loot": "Found"}},
-                                        {1: {"makes": [(4, 1)], "spell": 1}})
-        item_availability.publish(rows, "fixture", file)
-        contents = file.read_text()
-        for i, label in enumerate(("EG Link quest data", "Recorded by EG Link players", "Recorded in play", "Game data only"), 1):
-            assert f"{i}\t{label}\t" in contents
     requests = [["rates"], ["trainers"], ["check"], ["bad-action"], ["trainers","98"]]
     stdin = io.TextIOWrapper(io.BytesIO("".join(json.dumps(q)+"\n" for q in requests).encode()))
     with patch.object(sys, "stdin", stdin), patch.object(journal, "refresh"), redirect_stdout(io.StringIO()) as out:

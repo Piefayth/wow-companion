@@ -6,7 +6,7 @@
 mod cache;
 mod casc;
 mod dbd;
-mod gamedata;
+pub(crate) mod gamedata;
 mod probe;
 #[cfg(test)]
 mod profession_spells;

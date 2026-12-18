@@ -8,7 +8,7 @@
     python -I tools/guard.py tools/harvest.py path       the ground walked, per map
     python -I tools/guard.py tools/harvest.py compare    its kills beside WowCompanion_Loot's kill log, and its
                                           creature rates beside Loot's tallies
-                                          (tools/farm.py) for the same creatures
+                                          (wow-companion farm) for the same creatures
     python -I tools/guard.py tools/harvest.py vendors [id]   what each vendor opened sells (id: an npc or an item)
     python -I tools/guard.py tools/harvest.py stock [id]     each limited item's stock at every visit, and what that
                                           bounds its restock to (id: an npc or an item)
@@ -27,7 +27,7 @@
                                           crossed, in yards from where its dialog opened, and how they spread
     python -I tools/guard.py tools/harvest.py recipes [character]  the recipes each character knows per
                                           profession, its rank, and when each cooldown is ready
-    python -I tools/guard.py tools/harvest.py quest <ids or title> [--blizzard]  objectives apart from rewards, cache links, observed order and dated personal state
+    python -I tools/guard.py tools/harvest.py quest <ids or title>  objectives apart from rewards, cache links, observed order and dated personal state
     python -I tools/guard.py tools/harvest.py quests [character]   each character's completed quests and when,
                                           its level-ups, and its quest log as last read
     python -I tools/guard.py tools/harvest.py reps [character]     each character's reputation standings, and
@@ -40,7 +40,7 @@
 It reads HarvestDB from the newest SavedVariables (written at a reload or logout), every
 chunk kept there, and the companion's copy (src/harvest.rs) of each chunk
 tools/harvest_archive.py pruned from it, each verified against the save's manifest.
-tools/plan.py and tools/recipes.py read it too. A vendor's or trainer's
+The profession planner and tools/recipes.py read it too. A vendor's or trainer's
 price is kept by the NPC's reaction to whoever read it, the highest seen being the least
 discounted, never the newest. `measure` and `respawns` read the layer stretches (layered): cut
 at each layer move, instance and group change. `respawns` goes by place: a GUID names a life,
@@ -1346,7 +1346,7 @@ def layered(recs):
 REACTIONS = {1: "hated", 2: "hostile", 3: "unfriendly", 4: "neutral", 5: "friendly", 6: "honored", 7: "revered", 8: "exalted"}
 
 
-def quest_lookup(terms, recs, official=False):
+def quest_lookup(terms, recs):
     """Resolve all IDs or one title against one reading of each character's history."""
     import compendium
     cl = compendium.catalogue("quest", "questText", "also", "instance").Claims
@@ -1391,18 +1391,6 @@ def quest_lookup(terms, recs, official=False):
         if also:
             print(f"These {also.characters} characters ({also.members} members, EG Link {also.source.build}) "
                   f"had also done (direct observed links): {sorted(also.before.values())}")
-        if official:
-            import auctions
-            cfg = auctions.settings()
-            if not cfg:
-                print("Blizzard quest requirements unavailable without API settings")
-            else:
-                import urllib.error
-                try:
-                    requirements = auctions.get(cfg, f"/data/wow/quest/{q}", namespace="static").get("requirements", {})
-                    print("Blizzard quest requirement expression:", requirements.get("quests", "none supplied"))
-                except urllib.error.URLError as error:
-                    print("Blizzard quest requirements unavailable:", error.reason)
         for character, c in characters_seen.items():
             who = names.get(character, character)
             if q in c["done"]:
@@ -1543,10 +1531,9 @@ def query(source, argv):
     source.refresh()
     db, chunks = source.db, source.chunks.values()
     if what == "quest":
-        args = [word for word in args if word != "--blizzard"]
         if not args:
-            sys.exit("quest <id or title> [--blizzard]")
-        quest_lookup(args, source.select(QUESTS + " offer"), "--blizzard" in argv)
+            sys.exit("quest <id or title>")
+        quest_lookup(args, source.select(QUESTS + " offer"))
         return
     if db is None:
         print("no journal yet: Harvest writes HarvestDB at the first reload or logout after it is installed")

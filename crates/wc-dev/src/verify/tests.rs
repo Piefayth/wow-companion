@@ -52,7 +52,7 @@ fn prove_restore_selection_follows_impact() -> Result<()> {
     assert!(p.prepare.contains(&BINARY));
 
     let mut unrelated = crate::impact::Impact::default();
-    unrelated.files.insert("tools/market.py".into());
+    unrelated.files.insert("src/market.rs".into());
     unrelated.tests.insert("tools/test_market_price.py".into());
     let p_off = plan_from_impact(&unrelated, &files, &Set::new(), &[])?;
     assert!(!p_off.checks.contains(&PROVE_RESTORE.into()));
@@ -88,7 +88,7 @@ fn addon_runtime_inputs() {
 #[test]
 fn inventory_and_ownership() -> Result<()> {
     let files = files();
-    assert_eq!(files.len(), 144);
+    assert_eq!(files.len(), 138);
     let registry = suites::registry(&files)?;
     assert_eq!(
         registry["common"],
@@ -98,13 +98,13 @@ fn inventory_and_ownership() -> Result<()> {
     );
     assert!(registry["nav"].contains("test_plan.py"));
     assert!(
-        set("test_auction_safety.py test_bags_full.py test_bags_swap.py test_market_pages.py test_market_planner.py")
+        set("test_auction_safety.py test_bags_full.py test_bags_swap.py test_market_scan.py")
             .is_subset(&registry["market"])
     );
     assert!(registry["motion"].contains("test_bags_full.py"));
     let mcp = "agent_panel link_receipts sandbox export jobs stream_channel compendium_providers
-        compendium_precompute presence_batch items harvest combatlog crafts farm market_price
-        market_scan auctions scans money_words saves errand_kinds errands_route";
+        compendium_precompute presence_batch items harvest combatlog crafts market_price
+        market_scan money_words saves errand_kinds errands_route";
     assert_eq!(
         registry["mcp"],
         mcp.split_whitespace().map(|s| format!("test_{s}.py")).collect()
@@ -112,7 +112,7 @@ fn inventory_and_ownership() -> Result<()> {
     let private = set("test_arrow_incidents.py");
     let full = plan(&ids("all"), &files, &Set::new(), &[])?;
     assert_eq!(full.excluded, private);
-    assert_eq!(full.prepare, [WORK_CLOCK, DEV, BINARY, TRAVEL]);
+    assert_eq!(full.prepare, [WORK_CLOCK, DEV, TRAVEL, BINARY]);
     assert_eq!(full.cargo, [WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP, WOWSIM_CORE]);
     let mut expected: Vec<_> = files.iter().filter(|id| !private.contains(*id)).cloned().collect();
     expected.push(PROVE_RESTORE.into());
@@ -125,9 +125,9 @@ fn inventory_and_ownership() -> Result<()> {
         ("compendium", 54),
         ("agent", 39),
         ("nav", 17),
-        ("market", 44),
+        ("market", 38),
         ("motion", 27),
-        ("mcp", 22),
+        ("mcp", 19),
     ] {
         let p = plan(&ids(area), &files, &Set::new(), &[])?;
         assert_eq!(p.checks.len() + p.excluded.len(), count + registry["common"].len() + 1, "{area}");
@@ -137,7 +137,7 @@ fn inventory_and_ownership() -> Result<()> {
         assert_eq!(
             p.prepare,
             match area {
-                "nav" => vec![WORK_CLOCK, DEV, BINARY, TRAVEL],
+                "nav" => vec![WORK_CLOCK, DEV, TRAVEL, BINARY],
                 _ => vec![WORK_CLOCK, DEV, BINARY],
             },
             "{area}"
@@ -243,14 +243,7 @@ fn commands_and_shared_preparation() -> Result<()> {
                 State::Ok
             }
         })?;
-        let mut expected = Vec::new();
-        for &prep in &p.prepare {
-            if prep == TRAVEL && p.prepare.contains(&BINARY) {
-                assert_eq!(result[TRAVEL], State::Blocked);
-                continue;
-            }
-            expected.push(prep);
-        }
+        let mut expected = p.prepare.clone();
         expected.extend(p.cargo.iter().filter(|name| !blocked.contains(name)));
         if p.prepare.contains(&TRAVEL) {
             expected.push("independent")
@@ -286,7 +279,7 @@ fn changed_paths_defaults_to_shared_merge_base_and_plans_from_impact() -> Result
     let tools = tmp.0.join("tools");
     fs::create_dir(&tools)?;
     fs::write(tools.join("preview.py"), "")?;
-    fs::write(tools.join("market.py"), "")?;
+    fs::write(tools.join("recipes.py"), "")?;
     git(&["add", "."])?;
     git(&[
         "-c",
@@ -317,12 +310,12 @@ fn changed_paths_defaults_to_shared_merge_base_and_plans_from_impact() -> Result
 
     // Explicit --base HEAD sees only working-tree / index edits.
     git(&["mv", "tools/preview.py", "tools/harness_arrow.py"])?;
-    fs::remove_file(tools.join("market.py"))?;
+    fs::remove_file(tools.join("recipes.py"))?;
     fs::write(tools.join("spells_pack.py"), "")?;
     let (_head, paths) = suites::changed_paths(&tmp.0, Some("HEAD"))?;
     assert_eq!(
         paths,
-        set("tools/preview.py tools/market.py tools/harness_arrow.py tools/spells_pack.py")
+        set("tools/preview.py tools/recipes.py tools/harness_arrow.py tools/spells_pack.py")
     );
 
     // plan_from_impact selects only affected Python suites and only the Cargo crates whose static

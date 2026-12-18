@@ -15,7 +15,6 @@ TOOLS = os.path.join(ROOT, "tools")
 sys.path.insert(0, TOOLS)
 import game  # noqa: E402
 
-# the tools and their data importers (tools/data, which farm.py and item_availability.py import)
 OWN_FILES = {name[:-3]: os.path.join(TOOLS, name)
              for name in os.listdir(TOOLS) if name.endswith(".py")}
 for _sub in ("data",):
