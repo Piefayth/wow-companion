@@ -1,8 +1,8 @@
 //! The same field lists describe a tool and compile its argv. Scripts run through
 //! `settings::tool`. Live profession reads (`plan.py`, `crafts.py --known`) stay in the shell.
-use super::{Call, LIMIT, Tool, result, run_tool};
+use super::{Call, LIMIT, SCRIPT_TIMEOUT, Tool, result, run_tool};
 use serde_json::{Map, Value, json};
-use std::{io::{self, BufRead, Read, Write}, sync::mpsc, time::{Duration, Instant}};
+use std::{io::{self, BufRead, Read, Write}, sync::mpsc, time::Instant};
 use wow_companion_settings::{self as settings, platform};
 
 #[derive(Clone, Copy)]
@@ -211,7 +211,6 @@ pub(super) fn definition(tool: Tool) -> (&'static str, Value) {
     (spec.description, json!({"type":"object","properties":props,"required":required,"additionalProperties":false}))
 }
 
-const TIMEOUT: Duration = Duration::from_secs(30);
 const BOARD_ROWS: u64 = 50;
 
 struct Invocation {
@@ -503,7 +502,7 @@ fn attach_rust_data(
 
 fn call(Invocation {script, args, filters}: Invocation) -> io::Result<String> {
     if script == "harvest.py" { return harvest(args) }
-    let deadline = Instant::now() + TIMEOUT;
+    let deadline = Instant::now() + SCRIPT_TIMEOUT;
     let mut command = settings::tool(script, &[]);
     let _snap = attach_rust_data(&mut command, script, &args, deadline)?;
     let remaining = deadline.saturating_duration_since(Instant::now());
@@ -615,7 +614,7 @@ impl Harvest {
 fn harvest(args: Vec<String>) -> io::Result<String> {
     use std::cell::RefCell;
     thread_local! { static READER: RefCell<Option<Harvest>> = const { RefCell::new(None) }; }
-    let deadline = Instant::now() + TIMEOUT;
+    let deadline = Instant::now() + SCRIPT_TIMEOUT;
     let tables = harvest_tables_for(args.first().map(String::as_str).unwrap_or(""));
     let prepared = if !tables.is_empty() {
         Some(crate::items::with_deadline(deadline, || crate::items::ensure_gamedata_tables(tables))?)
@@ -635,7 +634,7 @@ fn harvest(args: Vec<String>) -> io::Result<String> {
         }
         reader.send.send(args).map_err(|_| io::Error::other("Harvest reader stopped"))?;
         let (code, text) = reader.replies.recv_timeout(remaining).map_err(|e| match e {
-            mpsc::RecvTimeoutError::Timeout => io::Error::new(io::ErrorKind::TimedOut, format!("Harvest timed out after {TIMEOUT:?}")),
+            mpsc::RecvTimeoutError::Timeout => io::Error::new(io::ErrorKind::TimedOut, format!("Harvest timed out after {SCRIPT_TIMEOUT:?}")),
             mpsc::RecvTimeoutError::Disconnected => io::Error::other("Harvest reader stopped"),
         })??;
         *slot = Some(reader);

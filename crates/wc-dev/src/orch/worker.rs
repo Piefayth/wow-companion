@@ -99,7 +99,7 @@ pub fn run_task(
     check_disk_headroom(&store.pool)?;
     let queue = store.load_queue()?;
     let policy = queue.policy.clone();
-    let task = queue
+    let mut task = queue
         .tasks
         .into_iter()
         .find(|t| t.id == task_id)
@@ -124,6 +124,8 @@ pub fn run_task(
     store.update_task(task_id, |t| {
         t.status = "in_progress".into();
         t.branch = Some(branch.clone());
+        t.attempts = t.attempts.saturating_add(1);
+        t.decision_answer = None;
         if t.started_at.is_none() {
             t.started_at = Some(card_started_at);
         }
@@ -157,6 +159,32 @@ pub fn run_task(
     let spec_text = load_spec(store, &task);
     let decisions = store.matching_decisions(&task)?;
 
+    // Detect any pre-existing merge conflict against base_branch BEFORE IMPLEMENT starts so the
+    // worker resolves it up front instead of coding on top of an unmergeable branch.
+    let mut pre_conflict = match pool::sync_with_base(&slot_dir, &policy.base_branch)? {
+        pool::BaseSync::Conflict(detail) => {
+            store.append_feed(
+                task_id,
+                "warn",
+                format!("Branch conflicts with {} at start; instructing worker to resolve first", policy.base_branch),
+            )?;
+            Some(detail)
+        }
+        pool::BaseSync::Merged => {
+            store.append_feed(task_id, "info", format!("Synced branch with latest {}", policy.base_branch))?;
+            None
+        }
+        _ => None,
+    };
+    if let Some(detail) = pre_conflict.take() {
+        let prev = task.merge_feedback.take().unwrap_or_default();
+        task.merge_feedback = Some(if prev.is_empty() {
+            detail
+        } else {
+            format!("{prev}\n\n{detail}")
+        });
+    }
+
     let prior_commits = pool::git(
         &slot_dir,
         &["log", "--oneline", &format!("{}..HEAD", policy.base_branch)],
@@ -164,7 +192,7 @@ pub fn run_task(
     .unwrap_or_default();
 
     // Phase 1: IMPLEMENT
-    let impl_prompt = build_implement_prompt(&task, &spec_text, &decisions, &prior_commits);
+    let impl_prompt = build_implement_prompt(&task, &spec_text, &decisions, &prior_commits, &policy.base_branch);
     store.append_step(task_id, "phase", "impl", None, format!("IMPLEMENT ({worker_kind})"))?;
     slot_phase(store, slot_name, "IMPLEMENT", &worker_kind, 0, "Launching worker")?;
 
@@ -216,51 +244,88 @@ pub fn run_task(
             m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
             return cancel_task(store, slot_name, &policy.base_branch, task_id);
         }
-        store.update_task(task_id, |t| t.status = "verifying".into())?;
-        slot_phase(
-            store,
-            slot_name,
-            "VERIFY",
-            &worker_kind,
-            ci_round,
-            "Acquiring verify slot...",
-        )?;
-        let t_wait = Instant::now();
-        let Some(_verify_permit) = acquire_verify_permit(store, slot_name, task_id, task.priority_rank(), policy.max_verify)? else {
-            let w_s = t_wait.elapsed().as_secs();
-            m.verify_wait_s += w_s;
-            let _ = store.append_step(task_id, "phase_end", "verify_wait", Some(w_s), format!("Verify wait ended ({w_s}s)"));
-            m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
-            return cancel_task(store, slot_name, &policy.base_branch, task_id);
-        };
-        let wait_s = t_wait.elapsed().as_secs();
-        m.verify_wait_s += wait_s;
-        if wait_s > 0 {
-            let _ = store.append_step(task_id, "phase_end", "verify_wait", Some(wait_s), format!("Verify wait finished ({wait_s}s)"));
-        }
-        slot_activity(store, slot_name, "Running wc-dev lint + verify --changed")?;
-        let _ = store.append_step(task_id, "phase", "verify", None, "VERIFY (lint + verify --changed)");
-        if pool::sync_with_base(&slot_dir, &policy.base_branch).unwrap_or(false) {
+        // Auto-commit any forgotten uncommitted edits before syncing/verifying so we never burn a
+        // full FIX round solely because the worker left a dirty tree.
+        if let Some(sha) = autosave_wip(&slot_dir, task_id) {
             let _ = store.append_feed(
                 task_id,
                 "info",
-                format!("Synced branch with latest {} before VERIFY", policy.base_branch),
+                format!("Auto-committed uncommitted edits ({sha}) before VERIFY"),
             );
         }
-        let t_ver = Instant::now();
-        let verify_res = verify_slot(
-            store,
-            slot_name,
-            task_id,
-            &slot_dir,
-            wc_dev_exe,
-            &policy.base_branch,
-            &mut m.uncached_suites,
-        )?;
-        drop(_verify_permit);
-        let ver_s = t_ver.elapsed().as_secs();
-        m.verify_s += ver_s;
-        let _ = store.append_step(task_id, "phase_end", "verify", Some(ver_s), format!("VERIFY finished ({ver_s}s)"));
+        // Check mergeability against base_branch BEFORE even waiting for a verify permit so we
+        // NEVER burn 20+ minutes verifying a branch guaranteed to conflict at merge-queue.
+        let pre_sync = pool::sync_with_base(&slot_dir, &policy.base_branch)?;
+        let verify_res = if let pool::BaseSync::Conflict(detail) = pre_sync {
+            Err(format!(
+                "Branch conflicts with {} (refusing to run VERIFY on an unmergeable branch — run `git merge {}`, resolve conflicts, drop unrelated edits outside spec, and commit):\n{detail}",
+                policy.base_branch, policy.base_branch
+            ))
+        } else {
+            if pre_sync == pool::BaseSync::Merged {
+                let _ = store.append_feed(
+                    task_id,
+                    "info",
+                    format!("Synced branch with latest {} before VERIFY", policy.base_branch),
+                );
+            }
+            store.update_task(task_id, |t| t.status = "verifying".into())?;
+            slot_phase(
+                store,
+                slot_name,
+                "VERIFY",
+                &worker_kind,
+                ci_round,
+                "Acquiring verify slot...",
+            )?;
+            let t_wait = Instant::now();
+            let Some(_verify_permit) = acquire_verify_permit(store, slot_name, task_id, task.priority_rank(), policy.max_verify)? else {
+                let w_s = t_wait.elapsed().as_secs();
+                m.verify_wait_s += w_s;
+                let _ = store.append_step(task_id, "phase_end", "verify_wait", Some(w_s), format!("Verify wait ended ({w_s}s)"));
+                m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
+                return cancel_task(store, slot_name, &policy.base_branch, task_id);
+            };
+            let wait_s = t_wait.elapsed().as_secs();
+            m.verify_wait_s += wait_s;
+            if wait_s > 0 {
+                let _ = store.append_step(task_id, "phase_end", "verify_wait", Some(wait_s), format!("Verify wait finished ({wait_s}s)"));
+            }
+            // Re-check mergeability after acquiring permit in case base_branch advanced while waiting.
+            let res = match pool::sync_with_base(&slot_dir, &policy.base_branch)? {
+                pool::BaseSync::Conflict(detail) => Err(format!(
+                    "Branch conflicts with {} (refusing to run VERIFY on an unmergeable branch — run `git merge {}`, resolve conflicts, drop unrelated edits outside spec, and commit):\n{detail}",
+                    policy.base_branch, policy.base_branch
+                )),
+                sync => {
+                    if sync == pool::BaseSync::Merged {
+                        let _ = store.append_feed(
+                            task_id,
+                            "info",
+                            format!("Synced branch with latest {} before VERIFY", policy.base_branch),
+                        );
+                    }
+                    slot_activity(store, slot_name, "Running wc-dev lint + verify --changed")?;
+                    let _ = store.append_step(task_id, "phase", "verify", None, "VERIFY (lint + verify --changed)");
+                    let t_ver = Instant::now();
+                    let r = verify_slot(
+                        store,
+                        slot_name,
+                        task_id,
+                        &slot_dir,
+                        wc_dev_exe,
+                        &policy.base_branch,
+                        &mut m.uncached_suites,
+                    )?;
+                    let ver_s = t_ver.elapsed().as_secs();
+                    m.verify_s += ver_s;
+                    let _ = store.append_step(task_id, "phase_end", "verify", Some(ver_s), format!("VERIFY finished ({ver_s}s)"));
+                    r
+                }
+            };
+            drop(_verify_permit);
+            res
+        };
         if store.is_cancelled(task_id) {
             m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
             return cancel_task(store, slot_name, &policy.base_branch, task_id);
@@ -364,9 +429,11 @@ pub fn run_task(
             ci_round,
             "Single-pass Opus diff review",
         )?;
+        let diff_stat = pool::git(&slot_dir, &["diff", "--stat", &format!("{}...HEAD", policy.base_branch)])
+            .unwrap_or_default();
         let diff_text = pool::git(&slot_dir, &["diff", &format!("{}...HEAD", policy.base_branch)])
             .unwrap_or_default();
-        let review_prompt = build_review_prompt(&task, &spec_text, &decisions, &diff_text);
+        let review_prompt = build_review_prompt(&task, &spec_text, &decisions, &policy.base_branch, &diff_stat, &diff_text);
         let t_rev = Instant::now();
         let rev_out = invoke_worker(
             store,
@@ -393,10 +460,13 @@ pub fn run_task(
         if let Some(verdict) = parse_review_verdict(&rev_out.last_message) {
             if !verdict.backlog.is_empty() {
                 let note = format!("Review backlog (non-blocking): {}", verdict.backlog.join("; "));
-                store.append_feed(task_id, "info", note.clone())?;
+                store.append_feed(task_id, "info", note)?;
                 store.update_task(task_id, |t| {
-                    let prev = t.notes.take().unwrap_or_default();
-                    t.notes = Some(if prev.is_empty() { note } else { format!("{prev}\n{note}") });
+                    for item in &verdict.backlog {
+                        if !t.review_backlog.contains(item) {
+                            t.review_backlog.push(item.clone());
+                        }
+                    }
                 })?;
             }
             if verdict.verdict == "must_fix" && !verdict.must_fix.is_empty() {
@@ -482,7 +552,10 @@ pub fn run_task(
                         slot_name,
                         &policy.base_branch,
                         task_id,
-                        &format!("Post-review VERIFY failed on {branch}:\n{}", tail_lines(&err, 30)),
+                        &format!(
+                            "Post-review VERIFY failed on {branch}:\n{}",
+                            extract_failure_summary(&err, 45)
+                        ),
                     );
                 }
             } else {
@@ -574,6 +647,7 @@ fn build_implement_prompt(
     spec: &str,
     decisions: &[crate::orch::state::Decision],
     prior_commits: &str,
+    base_branch: &str,
 ) -> String {
     let answer = task
         .decision_answer
@@ -586,7 +660,7 @@ fn build_implement_prompt(
         .map(|fb| {
             format!(
                 "\n## Merge-Queue Feedback (auto-requeued — resolve against latest base branch and re-verify)\n\
-                 Run `git merge probe-windows-findings` (or resolve the listed files), revert any unrelated edits, verify cleanly, and commit.\n\
+                 Run `git merge {base_branch}` (or resolve the listed files), revert any unrelated edits, verify cleanly, and commit.\n\
                  ```\n{fb}\n```\n"
             )
         })
@@ -612,7 +686,7 @@ fn build_implement_prompt(
          {prior}\
          ## Rules (strict)\n\
          1. Removing obsolete code is top priority — never keep backwards-compatibility shims or old versions.\n\
-         2. Stay strictly inside the task spec; do not touch `player/` or unrelated subsystems.\n\
+         2. Stay strictly inside the task spec; do not touch `player/`, `crates/wc-dev/src/orch/` (unless this task is explicitly an orch task), or unrelated subsystems.\n\
          3. `wc-dev` is on PATH. Never run bare `cargo` — always run `wc-dev cargo ...` directly (no path variables).\n\
          4. NEVER run `wc-dev verify all`, `wc-dev verify --changed`, or any test unrelated to your task during IMPLEMENT. Run ONLY `wc-dev lint` and the exact targeted test(s) for the files you are changing; the orchestrator runs impact-scoped verification automatically.\n\
          5. Leave the working tree clean with all changes committed on the current branch.\n\
@@ -662,22 +736,39 @@ fn build_review_prompt(
     task: &Task,
     spec: &str,
     decisions: &[crate::orch::state::Decision],
+    base_branch: &str,
+    diff_stat: &str,
     diff: &str,
 ) -> String {
-    let truncated_diff = if diff.len() > 60_000 {
-        format!("{}\n\n... [diff truncated at 60 KB] ...", &diff[..60_000])
+    const MAX_INLINE_DIFF_BYTES: usize = 60_000;
+    let truncated_diff = if diff.len() > MAX_INLINE_DIFF_BYTES {
+        let cut = diff.floor_char_boundary(MAX_INLINE_DIFF_BYTES);
+        format!(
+            "{}\n\n... [inline diff truncated at {cut} of {} bytes — inspect the remaining files in the worktree with `git diff {base_branch}...HEAD -- <path>` before approving] ...",
+            &diff[..cut],
+            diff.len()
+        )
     } else {
         diff.to_string()
+    };
+    let stat_section = if diff_stat.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\n## Full Diff Stat (`git diff --stat {base_branch}...HEAD`)\n```\n{}\n```\n", diff_stat.trim())
     };
     format!(
         "You are a single-pass, diff-only reviewer for task `{id}` ({title}).\n\
          Judge STRICTLY against the spec and binding human decisions below.\n\
          Do NOT edit files. Do NOT invent new requirements or block on out-of-scope ideas.\n\
-         Put out-of-scope suggestions in `backlog` (non-blocking).\n\
+         Use `must_fix` ONLY for: (1) correctness bugs, broken invariants, or weakened/orphaned tests; \
+         (2) kept shims, old versions, or duplicate owners; (3) violations of binding decisions (e.g. D010 no new Python features); \
+         (4) missing required deletions/deliverables from the spec; or (5) `player/` privacy leaks.\n\
+         ALWAYS put stale comments, doc wording, naming/style nits, and out-of-scope cleanup in `backlog` (non-blocking — never block a merge on comments or nits).\n\
          \n\
          ## Spec\n\
          {spec}\n\
          {decisions}\
+         {stat_section}\
          \n\
          ## Diff\n\
          ```diff\n\
@@ -690,6 +781,7 @@ fn build_review_prompt(
         title = task.title,
         spec = spec.trim(),
         decisions = format_decisions(decisions),
+        stat_section = stat_section,
         truncated_diff = truncated_diff,
     )
 }
@@ -1980,5 +2072,41 @@ mod tests {
         ] {
             assert!(summary.contains(needle), "missing {needle:?} in:\n{summary}");
         }
+    }
+
+    #[test]
+    fn build_review_prompt_handles_multibyte_utf8_at_truncation_boundary() {
+        let task = crate::orch::state::Task {
+            id: "t-utf8".into(),
+            priority: "P0".into(),
+            status: "reviewing".into(),
+            title: "UTF-8 diff test".into(),
+            design_ref: None,
+            depends_on: vec![],
+            worker: None,
+            reviewer: None,
+            deletes: None,
+            proof: None,
+            branch: None,
+            lane: None,
+            commit: None,
+            started_at: None,
+            merged_at: None,
+            tags: vec![],
+            notes: None,
+            decision_prompt: None,
+            decision_answer: None,
+            merge_retries: 0,
+            merge_feedback: None,
+            attempts: 1,
+            attempt_budget: None,
+            review_backlog: vec![],
+        };
+        // Place a 3-byte em-dash right across byte 60_000 (59_999..60_002).
+        let mut diff = "a".repeat(59_999);
+        diff.push_str("—tail");
+        let prompt = super::build_review_prompt(&task, "spec", &[], "main", "foo.rs | 1 +", &diff);
+        assert!(prompt.contains("git diff main...HEAD -- <path>"));
+        assert!(prompt.contains("foo.rs | 1 +"));
     }
 }

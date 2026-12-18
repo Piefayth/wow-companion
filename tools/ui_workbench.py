@@ -26,7 +26,7 @@ if _TOOLS not in sys.path:
     sys.path.insert(0, _TOOLS)
 
 from pathlib import Path
-from wowsim.native import Session, ROOT
+from wowsim.native import Session, ROOT, fixtures
 
 WORKTREE_ROOT = str(ROOT)
 SIZE_PRESETS: Dict[str, Tuple[int, int, int]] = {
@@ -199,7 +199,7 @@ class WorkbenchApp:
             if tree:
                 sim = Session(Path(tree) / "addon")
                 self.sessions.append(sim)
-                boot = sim.call("boot", rich=not self.options["real_saves"], saves=saves)
+                boot = sim.call("boot", fixtures=None if self.options["real_saves"] else fixtures(tree), saves=saves)
                 if len(self.sessions) == 1:
                     self.boot_ms = boot["boot_ms"]
                 w, h, scale, hd = self.display

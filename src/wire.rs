@@ -12,8 +12,10 @@ const DEPTH: usize = panel::DEPTH + 1; // the envelope around a page
 const STRIP0: usize = cells::payload(cells::FACT_CELLS);
 const STRIP1: usize = cells::payload(cells::COLS * cells::FULL_HEIGHT / cells::CELL - cells::FACT_CELLS);
 // Bump for incompatible changes to Mail or stream records.
-pub(crate) const VERSION: u8 = 6;
+pub(crate) const VERSION: u8 = 7;
 
+// The largest stream edit fits a u16 even as one literal (opcode and length).
+const USAGE: usize = COUNT - COUNTED;
 // Approved panel limit, independent of record overhead.
 pub(crate) const PANEL: usize = 5_940;
 pub(crate) const PREVIEW: usize = 16 * 1024;
@@ -190,6 +192,8 @@ impl Field for Page {
 
 macro_rules! key {
     (r#for) => { "for" };
+    (five_reset) => { "fiveReset" };
+    (week_reset) => { "weekReset" };
     ($k:ident) => { stringify!($k) };
 }
 
@@ -237,8 +241,8 @@ record!(Settings { talk: Option<Line>, l1: Option<Line>, l2: Option<Line>, r1: O
     r2: Option<Line>, quick: Option<Line>, say: Option<Line>, feedback: Line, speech: Line,
     mic: Option<Line>, engines: List<Line>, mics: List<Line>, next_slot: Option<Line>,
     catalog: List<Engine, {crate::conversation::CATALOGS.len()}>, agents: List<Agent, {Slot::COUNT}>, archived: List<Archived, {Slot::COUNT}> });
-record!(Context { tokens: UInt, window: UInt, estimated: bool });
-record!(UsageRow { slot: Line, engine: Line, context: Option<Context>, five: Option<Percent>,
+record!(Context { tokens: UInt, window: Id, estimated: bool });
+record!(UsageRow { slot: Slot, engine: Line, context: Option<Context>, five: Option<Percent>,
     week: Option<Percent>, five_reset: Option<UInt>, week_reset: Option<UInt> });
 record!(Helper { id: Serial, child: Line<LABEL> });
 record!(Step { tool: UInt<7,1>, status: UInt<3,1>, secs: UInt<{u16::MAX as u64}>, label: Line<LABEL>, helper: Option<Helper> });
@@ -353,13 +357,13 @@ macro_rules! catalog {
 
 catalog! {
     Transcript line ("ledger", "Once", "Mail.lines", "Mail.write") {
-        slot: Line, n: Id, who: Line, text: Text, job: Option<Id>, reset: Option<bool> }
+        slot: Line, n: Id, who: Line, text: Option<Text>, job: Option<Id> }
     Act act ("agent/spoken", "AtMostOnce", "Mail.write") { slot: Line, of: Id, steps: List<Action> }
     Job job ("ledger (jobs while hearing)", "Held per job", "Mail.jobs", "Mail.write") {
         job: Id, slot: Line, state: Line, lead: Option<Id>, attempt: Option<Serial>, claim: Option<Line> }
     Status status ("settings_page", "Held Wake", "Mail.state") {
         mic: bool, config: Config }
-    Usage usage ("usage", "Held Ride", "Mail.state", "Stream") { at: UInt, rows: List<UsageRow, {Slot::COUNT}> }
+    Usage usage (USAGE, "usage", "Held Ride", "Mail.state", "Stream") { at: UInt, rows: List<UsageRow, {Slot::COUNT}> }
     Panel panel (PANEL, "turn/draft", "Held Ride", "Mail.state", "Stream") {
         slot: Slot, rev: Id, page: Id, job: UInt, writer: UInt, body: Option<Page>; panel_revision(page <= rev) }
     Activity activity ("agent/progress", "Preview", "Stream") {
@@ -563,11 +567,48 @@ impl Steps {
     }
 }
 
+#[derive(Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Reading {
+    pub slot: String,
+    pub engine: String,
+    pub tokens: Option<u64>,
+    pub window: Option<u64>,
+    #[serde(default)]
+    pub estimated: bool,
+    five: Option<u64>,
+    week: Option<u64>,
+    five_reset: Option<u64>,
+    week_reset: Option<u64>,
+}
+
+impl Reading {
+    pub(crate) fn empty(slot: &str, engine: &str) -> Self {
+        Self { slot: slot.into(), engine: engine.into(), ..Self::default() }
+    }
+}
+
+pub(crate) fn usage(at: u64, rows: &[Reading]) -> io::Result<(Msg, Vec<u8>)> {
+    let rows = rows.iter().map(|r| Ok(UsageRow {
+        slot: Slot::conversation(&r.slot).ok_or_else(|| invalid("invalid usage slot"))?,
+        engine: Chars(r.engine.clone()),
+        context: r.tokens.zip(r.window).map(|(tokens, window)| Context {
+            tokens: UInt(tokens), window: UInt(window), estimated: r.estimated,
+        }),
+        five: r.five.map(UInt), week: r.week.map(UInt),
+        five_reset: r.five_reset.map(UInt), week_reset: r.week_reset.map(UInt),
+    })).collect::<io::Result<_>>()?;
+    Message::Usage(Usage { at: UInt(at), rows: List(rows) }).encode()
+}
+
 impl message::Line {
     pub(crate) fn try_msg(&self) -> io::Result<Msg> {
+        if self.who == "reset" && (!self.text.is_empty() || self.job.is_some()) {
+            return Err(invalid("a reset line has neither text nor job"));
+        }
         Message::Transcript(Transcript {
             slot: Chars(self.slot.clone()), n: UInt(self.n), who: Chars(self.who.clone()),
-            text: Chars(self.text.clone()), job: self.job.map(UInt), reset: self.reset,
+            text: (self.who != "reset").then(|| Chars(self.text.clone())), job: self.job.map(UInt),
         }).mail()
     }
 

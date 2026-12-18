@@ -1,5 +1,5 @@
-//! Prepare shared inputs once, run independent checks in parallel, then run Cargo suites
-//! in sequence. All steps share the machine-wide Cargo jobserver.
+//! Prepare shared inputs once, run fast Cargo suites in sequence, then run remaining
+//! independent checks in parallel. All steps share the machine-wide Cargo jobserver.
 mod inputs;
 #[cfg(test)]
 mod tests;
@@ -355,6 +355,9 @@ impl Plan {
                 results.insert(name, State::Blocked);
             }
         }
+        for &name in &self.cargo {
+            results.entry(name).or_insert_with(|| one(name));
+        }
         let ready: Vec<_> = self
             .checks
             .iter()
@@ -378,9 +381,6 @@ impl Plan {
             }
             Ok(())
         })?;
-        for &name in &self.cargo {
-            results.entry(name).or_insert_with(|| one(name));
-        }
         Ok(results)
     }
 }
@@ -781,8 +781,8 @@ pub fn run(opts: Options) -> Result<bool> {
         .prepare
         .iter()
         .copied()
-        .chain(plan.checks.iter().map(String::as_str))
         .chain(plan.cargo.iter().copied())
+        .chain(plan.checks.iter().map(String::as_str))
     {
         println!(
             "  {}",

@@ -110,10 +110,6 @@ impl Msg {
         self
     }
 
-    pub(crate) fn launch(self, lead: u64, attempt: u32) -> Self {
-        self.int("lead", lead).int("attempt", attempt)
-    }
-
     pub(crate) fn int(mut self, key: &'static str, value: impl Into<i128>) -> Msg {
         self.fields.push((key.into(), Value::Int(value.into())));
         self
@@ -208,8 +204,6 @@ pub(crate) struct Line {
     pub(crate) who: String,
     pub(crate) text: String,
     pub(crate) job: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) reset: Option<bool>,
 }
 
 impl Line {
@@ -220,7 +214,6 @@ impl Line {
             who: who.to_string(),
             text: text.to_string(),
             job: None,
-            reset: None,
         }
     }
 
@@ -263,19 +256,8 @@ pub(crate) fn lua_string(text: &str) -> String {
     quoted
 }
 
-pub(crate) fn progress_job(msg: &Msg) -> Option<i128> {
-    (msg.kind() == Some("progress")).then(|| msg.int_of("job")).flatten()
-}
-
-/// What a newer message with the same key makes worthless to the game (the
-/// inbox keeps only the newest, src/inbox.rs): a progress line, its request's
-/// next one; a `dev_load`, the next `dev_load`, so at most one is ever in the
-/// inbox (it also leaves at its answer or its due: src/inbox.rs).
 pub(crate) fn outdated_by(msg: &Msg) -> Option<String> {
-    match msg.kind() {
-        Some("ask") if msg.has("dev_load") => Some("dev_load".into()),
-        _ => progress_job(msg).map(|job| format!("progress {job}")),
-    }
+    (msg.kind() == Some("ask") && msg.has("dev_load")).then(|| "dev_load".into())
 }
 
 #[cfg(test)]
@@ -349,10 +331,10 @@ mod tests {
 
     #[test]
     fn a_message_is_written_as_lua_with_everything_escaped() {
-        let msg = Msg::new("progress").text("text", "reading \"main.rs\"\nC:\\x\r\0").int("job", 1794363312223u64);
+        let msg = Msg::new("dictation").text("text", "reading \"main.rs\"\nC:\\x\r\0").int("job", 1794363312223u64);
         assert_eq!(
             msg.lua(),
-            r#"{ kind = "progress", text = "reading \"main.rs\"\nC:\\x\r\000", job = 1794363312223 }"#
+            r#"{ kind = "dictation", text = "reading \"main.rs\"\nC:\\x\r\000", job = 1794363312223 }"#
         );
     }
 
@@ -365,7 +347,6 @@ mod tests {
             r#"{ kind = "ask", key = "17", due = 1800000000, dev_load = { previous = "none", build = "stamp", holder = "tree", preview = "17", changes = { { path = "WowCompanion/Style.lua", text = "local S = {}\nS.A = \"x\"", installed = "original" }, { path = "WowCompanion_Bags/AuctionCounter.lua", text = "-- b", installed = "original" } } } }"#
         );
         assert_eq!(outdated_by(&msg).as_deref(), Some("dev_load"));
-        assert_eq!(outdated_by(&Msg::new("progress").int("job", 3)).as_deref(), Some("progress 3"));
         assert_eq!(outdated_by(&Msg::new("ask").text("lua", "x")), None);
     }
 

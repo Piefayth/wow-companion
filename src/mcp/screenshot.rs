@@ -3,10 +3,10 @@
 //! the server's parent process) reads them, and the folder goes when the server ends
 //! (`forget`); one a killed server left goes at the next capture, which removes every
 //! folder whose process is gone.
-use super::{Call, run_tool};
+use super::{Call, SCRIPT_TIMEOUT, run_tool};
 use crate::strip;
 use serde_json::{Map, Value, json};
-use std::{fs, io, path::PathBuf, process::Command, time::{Duration, SystemTime, UNIX_EPOCH}};
+use std::{fs, io, path::PathBuf, process::Command, time::{SystemTime, UNIX_EPOCH}};
 use wow_companion_settings as settings;
 
 const NAME: &str = "^[A-Za-z0-9_-]{1,48}$";
@@ -121,7 +121,7 @@ fn capture(name: &str, crop: bool) -> io::Result<String> {
         let reply = strip::ask(crate::wire::Ask::Lua(BOUNDS.into()), 2.0, None)?;
         cmd.arg("-Crop").arg(bounds(&reply)?);
     }
-    if let Err(e) = run_tool(&cmd, Duration::from_secs(5)) {
+    if let Err(e) = run_tool(&cmd, SCRIPT_TIMEOUT) {
         let _ = fs::remove_file(&path);
         return Err(e);
     }

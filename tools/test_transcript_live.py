@@ -131,7 +131,6 @@ WC.WindowStore.SetBuilt(window)
 WC.WindowStore.SetWindowBuilder(function() return window end)
 WC.Companion.window = function() return window end
 WC.Companion.built = function() return window end
-WC.Companion.compacting = function() return false end
 WC.Companion.engineLabel = function() return "Claude" end
 HEARD = true
 WC.Jobs.Mail({{kind="job",slot="",job=99,state="hearing"}})
@@ -161,7 +160,6 @@ local function look(when)
 		not x and "none" or x:IsEnabled() and "on" or "greyed")
 end
 WC.Jobs.Mail({{kind="job",slot="",job=JOB,state="running",lead=JOB,attempt=1}})
-WC.Jobs.Model():Progress({slot="",job=JOB,lead=JOB,attempt=1,round=0,revision=1,text="reading the bags"})
 local began = time()
 time = function() return began+30 end
 look("unheard")
@@ -190,7 +188,7 @@ return table.concat(said, "\n")
 
 HEARTBEAT_WANT = "\n".join([
     "unheard: |cff9d9d9dcompanion not heard from|r, cancel greyed",
-    "heard: 30s  reading the bags, cancel on",
+    "heard: 30s  working, cancel on",
     "unheard: |cff9d9d9dcompanion not heard from|r, cancel greyed",
     "ended unheard: |cffff7777failed|r",
     "command unheard: drawn nil, told false",
@@ -200,7 +198,7 @@ HEARTBEAT_WANT = "\n".join([
 
 REJOIN = r"""
 local id = time()*1000
-local job = {slot="", state="running", lead=id, attempt=1, since=id-30000, text="thinking"}
+local job = {slot="", state="running", lead=id, attempt=1, since=id-30000}
 WowCompanionAgentDB.jobModel = {jobs={[id]=job}}
 local window = CreateFrame("Frame", "WowCompanionLog")
 local t = WC.Transcript.newTranscript(window)
@@ -209,7 +207,6 @@ WC.WindowStore.SetBuilt(window)
 WC.WindowStore.SetWindowBuilder(function() return window end)
 WC.Companion.window = function() return window end
 WC.Companion.built = WC.Companion.window
-WC.Companion.compacting = function() return false end
 WC.Jobs.Refresh()
 local live = t.live
 assert(live.body.fs:GetText()=="" and not live.view and not live.toggle)
@@ -234,7 +231,6 @@ WC.WindowStore.SetBuilt(window)
 WC.WindowStore.SetWindowBuilder(function() return window end)
 WC.Companion.built = function() return window end
 WC.Companion.window = WC.Companion.built
-WC.Companion.compacting = function() return false end
 WC.Rename = { CanRename = function() return false end }
 WC.Companion.CanRename = function() return false end
 WC.Conversations.Label = function() return "Main" end
@@ -497,9 +493,8 @@ assert(not f.thought:GetText():find("Next"))
 WC.Jobs.Preview({kind="activity",slot="",lead=11,attempt=1,round=1,revision=1,phase=1,event=0,
     caption="Thinking",detail="Again",steps={},total=0,active=0,helpers=0,thought="Again"})
 assert(live.drawer==f and f.thought:GetText():find("Again"))
-WC.Jobs.Invalidate("")
-WC.Jobs.PaintPreview("")
-assert(not live.drawer and not live.toggle and live.body.fs:GetText()=="", "Start over kept a draft")
+WC.Jobs.Mail({{kind="job",slot="",job=11,state="running",lead=11,attempt=2}})
+assert(not live.drawer and not live.toggle and live.body.fs:GetText()=="", "A new attempt kept a draft")
 t:Clear()
 released()
 assert(#t.rows==0 and live.head.released and live.line.released and live.body.released)
@@ -691,8 +686,8 @@ assert(opened and offset==fixed)
 frame(0.32)
 local priorHeight=t.height
 assert(offset==fixed and t.scroller.gap:Settled())
-STREAM({kind="progress",slot="",job=10,lead=10,attempt=1,round=0,revision=100,text="line\n|Tliteral"})
-assert(live.line.fs:GetText():find("line ||Tliteral",1,true) and live.body.fs:GetText():find("Heading") and not CAPTION)
+WC.Jobs.Preview(nil)
+assert(live.line.fs:GetText():find("working") and live.body.fs:GetText():find("Heading") and not CAPTION)
 assert(live.drawer==opened and t.height==priorHeight and offset==fixed)
 assert(opened.times[1]:GetText():find("Last seen"))
 live.toggle:Click("LeftButton")

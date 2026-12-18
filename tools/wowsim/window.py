@@ -1093,7 +1093,7 @@ WC.Tap = { Fire = function() end }
 WC.Pad = { State = function() return nil, {} end, Chord = function() return {} end }
 WC.Companion = {
 	LOG_KEEP = 300, modules = function() return {} end, clear = function() end,
-	compacting = function() return false end, CanRename = function() return true end,
+	CanRename = function() return true end,
 	Rename = function() RENAMED = (RENAMED or 0) + 1 end, ConvList = function() end, seen = function() end,
 }
 WC.CanType = function() return false end

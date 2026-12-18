@@ -37,6 +37,8 @@ pub struct Policy {
     pub require_green_base: bool,
     #[serde(default = "default_max_ci_rounds")]
     pub max_ci_rounds: u32,
+    #[serde(default = "default_max_attempts")]
+    pub max_attempts: u32,
     #[serde(default = "default_true")]
     pub p0_starvation_lock: bool,
     #[serde(default = "default_true")]
@@ -51,6 +53,7 @@ impl Default for Policy {
             base_branch: default_base_branch(),
             require_green_base: true,
             max_ci_rounds: default_max_ci_rounds(),
+            max_attempts: default_max_attempts(),
             p0_starvation_lock: true,
             p0_backfill_disjoint: true,
         }
@@ -71,6 +74,9 @@ fn default_true() -> bool {
 }
 fn default_max_ci_rounds() -> u32 {
     2
+}
+fn default_max_attempts() -> u32 {
+    4
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -113,6 +119,15 @@ pub struct Task {
     pub merge_retries: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge_feedback: Option<String>,
+    /// Monotonic count of full slot launches (covers crashes, retries, and merge requeues).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub attempts: u32,
+    /// Per-card attempt budget override (extended by +1 on explicit human approval).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt_budget: Option<u32>,
+    /// Non-blocking reviewer backlog items (kept separate from `notes` so they never feed into specs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub review_backlog: Vec<String>,
 }
 
 fn is_zero_u32(v: &u32) -> bool {
@@ -142,6 +157,10 @@ impl Task {
 
     pub fn effective_worker(&self) -> &str {
         self.worker.as_deref().unwrap_or("astra")
+    }
+
+    pub fn effective_attempt_budget(&self, policy: &Policy) -> u32 {
+        self.attempt_budget.unwrap_or(policy.max_attempts).max(1)
     }
 }
 
@@ -227,11 +246,12 @@ fn is_false(v: &bool) -> bool {
 }
 
 impl SlotState {
-    /// True while either the slot's active child process is alive, or the slot is between child
-    /// spawns (e.g., `PREPARE`, phase transition, or waiting for a verify permit) under a live owner.
+    /// True while either the slot's owning `orch run` process or its active child process is alive.
+    /// Checking `owner_pid` unconditionally prevents `reap_dead_slots()` from falsely reaping a
+    /// live slot in the window after a child (`verify`, `lint`, `codex`) exits before the owner
+    /// clears or replaces `pid`.
     pub fn is_alive(&self) -> bool {
-        self.pid.is_some_and(pid_alive)
-            || (self.pid.is_none() && self.owner_pid.is_some_and(pid_alive))
+        self.owner_pid.is_some_and(pid_alive) || self.pid.is_some_and(pid_alive)
     }
 }
 
@@ -649,16 +669,30 @@ impl Store {
             return Ok(());
         }
         let mut requeued: Vec<String> = Vec::new();
+        let mut crashed_blocked: Vec<(String, u32, u32)> = Vec::new();
         let mut restored_ready: Vec<String> = Vec::new();
         self.with_lock(|| {
             let mut q = self.load_queue()?;
+            let policy = q.policy.clone();
             let mut changed = false;
             for t in &mut q.tasks {
                 if matches!(t.status.as_str(), "in_progress" | "verifying" | "reviewing")
                     && !live_tasks.contains(&t.id)
                 {
-                    t.status = "queued".into();
-                    requeued.push(t.id.clone());
+                    let budget = t.effective_attempt_budget(&policy);
+                    // Ensure at least one attempt is counted even if the process died before run_task persisted it.
+                    let used = t.attempts.max(1);
+                    t.attempts = used;
+                    if used >= budget {
+                        t.status = "blocked_on_decision".into();
+                        t.decision_prompt = Some(format!(
+                            "Slot process exited unexpectedly and exhausted its attempt budget ({used}/{budget}). Inspect feed/branch before approving another retry."
+                        ));
+                        crashed_blocked.push((t.id.clone(), used, budget));
+                    } else {
+                        t.status = "queued".into();
+                        requeued.push(t.id.clone());
+                    }
                     changed = true;
                 } else if t.status == "merging" && !merge_busy {
                     t.status = "ready".into();
@@ -678,6 +712,15 @@ impl Store {
                 "requeued",
                 None,
                 "Re-queued after runner restart (branch commits preserved)",
+            );
+        }
+        for (id, used, budget) in crashed_blocked {
+            let _ = self.append_step(
+                &id,
+                "error",
+                "blocked",
+                None,
+                format!("BLOCKED: slot exited unexpectedly after {used}/{budget} attempt(s)"),
             );
         }
         for id in restored_ready {
@@ -1382,6 +1425,9 @@ mod tests {
             decision_answer: None,
             merge_retries: 0,
             merge_feedback: None,
+            attempts: 0,
+            attempt_budget: None,
+            review_backlog: Vec::new(),
         }
     }
 
@@ -1844,6 +1890,54 @@ mod tests {
         let p_p0 = store.try_acquire_verify_permit(4, 4);
         assert!(p_p0.is_some());
         drop(p_p0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn live_owner_with_exited_child_pid_is_still_alive() {
+        let s = super::SlotState {
+            slot: "slot-1".into(),
+            task_id: Some("t1".into()),
+            branch: Some("orch/t1".into()),
+            phase: "VERIFY".into(),
+            worker: Some("astra".into()),
+            pid: Some(u32::MAX), // dead child PID (e.g. verify just exited)
+            owner_pid: Some(std::process::id()), // live per-slot runner
+            started_at: 100,
+            last_activity: 100,
+            turns: 1,
+            tokens: 0,
+            ci_round: 0,
+            verify_done: None,
+            verify_total: None,
+            waiting_verify: false,
+            last_line: "VERIFY finished".into(),
+        };
+        assert!(s.is_alive(), "live owner_pid must keep slot alive after child exits");
+    }
+
+    #[test]
+    fn reap_dead_slots_blocks_task_once_attempt_budget_is_exhausted() {
+        use super::Store;
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("wc-orch-crashcap-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::open(Some(dir.clone()), Some(dir.join("pool"))).unwrap();
+        let mut t = mk("crasher", "P0", "in_progress", &[], None);
+        t.attempts = 4;
+        store
+            .save_queue(&QueueFile {
+                policy: Policy {
+                    max_attempts: 4,
+                    ..Policy::default()
+                },
+                tasks: vec![t],
+            })
+            .unwrap();
+        store.reap_dead_slots().unwrap();
+        let after = &store.load_queue().unwrap().tasks[0];
+        assert_eq!(after.status, "blocked_on_decision");
+        assert!(after.decision_prompt.as_deref().unwrap().contains("4/4"));
         let _ = fs::remove_dir_all(&dir);
     }
 }
