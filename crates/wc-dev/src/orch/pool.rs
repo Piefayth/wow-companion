@@ -111,25 +111,42 @@ fn ensure_lf_checkout(dir: &Path) {
     }
 }
 
+/// Result of attempting to merge `base_branch` into a clean task worktree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BaseSync {
+    UpToDate,
+    Merged,
+    Dirty,
+    Conflict(String),
+}
+
 /// Fast-forward or cleanly merge `base_branch` into a clean task worktree when it is behind base.
 /// Keeps `behind == 0` so `verify --changed` matches base coverage recordings and `merge-queue`
-/// can skip duplicate verification. Aborts harmlessly on conflict so the worker resolves it.
-pub fn sync_with_base(dir: &Path, base_branch: &str) -> Result<bool> {
+/// can skip duplicate verification. On conflict, aborts cleanly and returns the exact conflict list
+/// so callers NEVER waste a verify run on an unmergeable branch.
+pub fn sync_with_base(dir: &Path, base_branch: &str) -> Result<BaseSync> {
     if !git(dir, &["status", "--porcelain"])?.is_empty() {
-        return Ok(false);
+        return Ok(BaseSync::Dirty);
     }
     let behind: u32 = git(dir, &["rev-list", "--count", &format!("HEAD..{base_branch}")])
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
     if behind == 0 {
-        return Ok(false);
+        return Ok(BaseSync::UpToDate);
     }
-    if git_ok(dir, &["merge", "--no-edit", base_branch]) {
-        Ok(true)
-    } else {
-        let _ = git_ok(dir, &["merge", "--abort"]);
-        Ok(false)
+    match git(dir, &["merge", "--no-edit", base_branch]) {
+        Ok(_) => Ok(BaseSync::Merged),
+        Err(err) => {
+            let files = git(dir, &["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
+            let _ = git_ok(dir, &["merge", "--abort"]);
+            let detail = if files.trim().is_empty() {
+                err.to_string()
+            } else {
+                format!("Conflicting files against {base_branch}:\n{}\n\n{err}", files.trim())
+            };
+            Ok(BaseSync::Conflict(detail))
+        }
     }
 }
 
