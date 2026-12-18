@@ -154,13 +154,6 @@ def controller_addons(root: Path) -> List[str]:
     return sorted(name for name in discover_all_addons(root) if name.startswith("SimpleController"))
 
 
-def compatibility_stack(root: Path) -> List[str]:
-    """The broad compatibility test also boots standalone addons outside the Companion group."""
-    return sorted(name for name, spec in discover_all_addons(root).items()
-                  if not spec.load_on_demand and not name.startswith("WowCompanion_Walk")
-                  and name.startswith(("WowCompanion", "SimpleController", "Compendium_", "Harvest")))
-
-
 def discover_companion_addons(
     addon_root: Path,
     include_walk: bool = False,

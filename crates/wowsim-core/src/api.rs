@@ -315,6 +315,7 @@ macro_rules! prop_bool {
     };
 }
 
+prop_bool!(set_ignore_parent_scale, is_ignoring_parent_scale, ignore_parent_scale);
 prop_f32!(set_scale, get_scale, scale);
 prop_bool!(set_clips_children, get_clips_children, clip);
 prop_f32!(set_vertical_scroll, get_vertical_scroll, scroll[1]);
@@ -1433,6 +1434,8 @@ pub(crate) unsafe fn install(l: *mut lua_State) {
             (c"GetIgnoreParentAlpha", get_ignore_parent_alpha),
             (c"SetScale", set_scale),
             (c"GetScale", get_scale),
+            (c"SetIgnoreParentScale", set_ignore_parent_scale),
+            (c"IsIgnoringParentScale", is_ignoring_parent_scale),
             (c"SetClipsChildren", set_clips_children),
             (c"GetClipsChildren", get_clips_children),
             (c"SetVerticalScroll", set_vertical_scroll),

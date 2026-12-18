@@ -3,10 +3,13 @@ from __future__ import annotations
 
 from dataclasses import asdict
 import json
+import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
+
+from PIL import Image
 
 TOOLS_DIR = Path(__file__).resolve().parent.parent
 REPO_ROOT = TOOLS_DIR.parent
@@ -18,13 +21,11 @@ from ui_design.invariants import (  # noqa: E402
     crawl_screen_input,
 )
 from ui_design.taste import load_taste_ledger  # noqa: E402
-from wowsim.native import populated_session  # noqa: E402
+from wowsim.native import executable, populated_session  # noqa: E402
 from wowsim.storyboard import (  # noqa: E402
     CaptureEntry,
     _render_contact_sheet,
     capture_slug,
-    diff_storyboards,
-    non_blank_metrics,
 )
 
 STYLE_PART_QUICK_REF = """## WC.Style Quick Part Catalog (addon/WowCompanion/Style.lua)
@@ -71,10 +72,9 @@ def _capture_screen_set(
             t0 = time.perf_counter()
             slug = capture_slug(scr, st)
             png_path = out_dir / f"{slug}.png"
-            img = sim.screenshot(png_path, crop_window=True)
+            viols, mets = check_screen_invariants(sim, scr, st, png_path=png_path)
             wall_ms = (time.perf_counter() - t0) * 1000.0
-            non_bg, std_luma = non_blank_metrics(img)
-            viols, mets = check_screen_invariants(sim, scr, st)
+            img = Image.open(png_path)
             has_err = any(v.severity == "error" for v in viols)
             has_warn = any(v.severity == "warn" for v in viols)
             invariants_by_screen[f"{scr}@{st}"] = {
@@ -82,7 +82,7 @@ def _capture_screen_set(
                 "violations": [v.to_dict() for v in viols],
                 "metrics": mets,
             }
-            audit=sim.audit_layout()
+            audit = sim.audit_layout()
             if crawl and st == "populated" and scr != "agent:chat":
                 cr = crawl_screen_input(sim, scr)
                 crawls_by_screen[scr] = cr.to_dict()
@@ -93,15 +93,15 @@ def _capture_screen_set(
                 state=st,
                 slug=slug,
                 title=f"{scr} ({st})",
-                png_path=str(png_path),
+                png_path=png_path.name,
                 width=img.width,
                 height=img.height,
                 wall_ms=round(wall_ms, 1),
                 **audit,
                 lua_errors=list(sim.lua_errors),
                 wc_problems=list(sim.wc_problems),
-                non_blank_coverage=round(non_bg, 4),
-                pixel_std=round(std_luma, 2),
+                non_blank_coverage=mets["non_bg"],
+                pixel_std=mets["std_luma"],
                 status="FAIL" if has_err else ("WARN" if has_warn else "PASS"),
             )
             entries.append(entry)
@@ -222,7 +222,14 @@ def build_review_pack(
     diff_dir = out_dir / "diff"
 
     after_manifest = _capture_screen_set(target_screens, after_dir, states=states, crawl=True, sim=sim)
-    diff_report = diff_storyboards(before_dir, after_dir, out_dir=diff_dir, include_identical_in_sheet=True)
+    diff = subprocess.run(
+        [executable(), "diff", "--before", before_dir, "--after", after_dir,
+         "--out", diff_dir, "--include-identical", "--json"],
+        stdout=subprocess.PIPE,
+    )
+    if not diff.stdout:
+        diff.check_returncode()
+    diff_report = json.loads(diff.stdout)
 
     purity_viols = []
     if purity_paths:
@@ -239,7 +246,7 @@ def build_review_pack(
         f"# UI Review Pack: {design_id}",
         "",
         f"- **Mechanical Gate:** {'PASS (0 errors)' if not all_errors else f'FAIL ({len(all_errors)} errors)'}",
-        f"- **Diff Sheet:** `{diff_report.diff_sheet}`",
+        f"- **Diff Sheet:** `{diff_report['diff_sheet']}`",
         f"- **After Contact Sheet:** `{after_manifest['sheet_path']}`",
         "",
     ]
@@ -251,10 +258,10 @@ def build_review_pack(
         md.append("")
 
     md.append("## Visual Before / After / Diff Summary")
-    for entry in diff_report.entries:
+    for entry in diff_report["entries"]:
         md.append(
-            f"- `{entry.screen}@{entry.state}`: status=`{entry.status}`, "
-            f"SSIM=`{entry.ssim:.4f}`, diff_pixels=`{entry.changed_ratio * 100:.2f}%`"
+            f"- `{entry['screen']}@{entry['state']}`: status=`{entry['status']}`, "
+            f"SSIM=`{entry['ssim']:.4f}`, diff_pixels=`{entry['changed_ratio'] * 100:.2f}%`"
         )
     md.append("")
 
@@ -283,8 +290,8 @@ def build_review_pack(
         "error_count": len(all_errors),
         "errors": all_errors,
         "after_manifest": after_manifest,
-        "diff_sheet_path": diff_report.diff_sheet,
-        "diff_entries": [asdict(e) for e in diff_report.entries],
+        "diff_sheet_path": diff_report["diff_sheet"],
+        "diff_entries": diff_report["entries"],
         "review_md": str(review_md),
     }
     (out_dir / "review.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")

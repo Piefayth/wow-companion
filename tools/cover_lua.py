@@ -7,24 +7,12 @@ import json
 import os
 from pathlib import Path
 import sys
-from functools import cache
 
 import guard
 import inputs
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
-
-
-@cache
-def observe_storyboard(module):
-    capture = module._capture_one
-
-    def observe(sim, screen, *args, **kwargs):
-        sim.lua.globals().__wc.story(screen)
-        return capture(sim, screen, *args, **kwargs)
-
-    module._capture_one = observe
 
 
 def _spawn_executable(event, args):
@@ -227,8 +215,7 @@ def start():
             path = next((p for p in paths if label == p or label.endswith("/" + p)), None)
             if not path:
                 raise ValueError(f"ambiguous unnamed Lua chunk: {paths}")
-        rel = path.removeprefix("forced/")
-        key = os.path.normcase(rel).replace("\\", "/")
+        key = os.path.normcase(path).replace("\\", "/")
         matched[key] += 1
         if compiled:
             pending_compile[key] += 1
@@ -242,8 +229,6 @@ def start():
 
     class LuaRuntime(base):
         def __init__(self, *args, **kwargs):
-            if use_probes and "wowsim.storyboard" in sys.modules:
-                observe_storyboard(sys.modules["wowsim.storyboard"])
             self.library = library
             super().execute(
                 observe,
@@ -268,9 +253,3 @@ def start():
         f"(inputs.record(os.environ['WC_INPUTS'], start=True) if os.environ.get('WC_INPUTS') else None); "
         f"cover_lua.start(); inputs.launch()"
     )
-
-
-if __name__ == "__main__":
-    from wowsim.forced_yields import GUARDS, forced_source
-    variants = {key: forced_source(HERE.parent / "addon" / key, key, set()) for key in GUARDS}
-    Path(sys.argv[1]).write_text(json.dumps(variants), encoding="utf-8")

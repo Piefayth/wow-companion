@@ -12,6 +12,7 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
 pub use crate::host::Toc;
@@ -273,7 +274,7 @@ unsafe fn load_files(
 }
 
 /// Every addon folder in `root`, then each of `extra`, by name.
-fn catalog(root: &Path, extra: &[PathBuf]) -> Result<BTreeMap<String, Addon>> {
+pub(crate) fn catalog(root: &Path, extra: &[PathBuf]) -> Result<BTreeMap<String, Addon>> {
     let mut all = BTreeMap::new();
     crate::record::dir(root);
     for dir in fs::read_dir(root)? {
@@ -353,7 +354,7 @@ unsafe extern "C-unwind" fn is_logged_in_true(l: *mut lua_State) -> c_int {
 
 impl Simulator {
     /// Gives the host `all` and pushes their `(specs, roots)`.
-    unsafe fn register(&mut self, all: BTreeMap<String, Addon>) {
+    unsafe fn register(&mut self, all: Rc<BTreeMap<String, Addon>>) {
         unsafe {
             push_catalog(self.raw_state(), all.iter().map(|(k, v)| (k.as_str(), &v.toc)));
             *(&raw mut (*self.host_ptr()).addons) = all;
@@ -379,7 +380,7 @@ impl Simulator {
         let l = self.raw_state();
         unsafe {
             let top = ffi::lua_gettop(l);
-            self.register(all);
+            self.register(Rc::new(all));
             ffi::lua_pushcfunction(l, load_addon_files);
             ffi::lua_getfield(l, LUA_REGISTRYINDEX, c"dispatch".as_ptr());
             ffi::lua_getfield(l, -1, c"event".as_ptr());
@@ -421,8 +422,16 @@ impl Simulator {
         frames: u32,
         fixture: Option<&str>,
     ) -> Result<Vec<String>> {
+        self.boot_catalog(Rc::new(catalog(root, extra)?), frames, fixture)
+    }
+
+    pub(crate) fn boot_catalog(
+        &mut self,
+        all: Rc<BTreeMap<String, Addon>>,
+        frames: u32,
+        fixture: Option<&str>,
+    ) -> Result<Vec<String>> {
         setup_coverage(self)?;
-        let all = catalog(root, extra)?;
         let l = self.raw_state();
         let mut names = Vec::new();
         unsafe {
