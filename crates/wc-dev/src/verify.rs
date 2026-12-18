@@ -66,7 +66,7 @@ const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked
 const WOWSIM_CORE: &str = release_test!("wowsim-core");
 const ADDONS: &str = release_test!("wowsim-core", "--test addons");
 const CHECKLIST: &str = release_test!("wowsim-core", "--test checklist --test checklist_growth");
-/// The measured VM library shared by Lupa consumers.
+/// The measured Lupa VM library shared by Python checks.
 const WORK_CLOCK: &str = crate::clock::BUILD;
 /// A consumer naming every Python check.
 const PYTHON: &str = "python";
@@ -183,7 +183,7 @@ fn plan(requested: &[String], files: &[String], dependents: &[String]) -> Result
             cargo.extend([SETUP, WOWSIM_CORE]);
         } else {
             cargo.push(ADDONS);
-            if navigation {
+            if areas.iter().any(|area| area != "common") {
                 cargo.push(CHECKLIST);
             }
         }
@@ -316,7 +316,7 @@ fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
         }) {
             cargo.push(ADDONS);
         }
-        if any(|p| matches!(p, "tools/data_coverage_allow.txt" | "tools/luagame_ui.lua")) {
+        if any(|p| matches!(p, "tools/data_coverage_allow.txt" | "tools/luagame_ui.lua" | "src/mcp/live/place.lua")) {
             cargo.push(CHECKLIST);
         }
     }

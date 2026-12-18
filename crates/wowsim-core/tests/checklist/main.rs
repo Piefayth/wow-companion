@@ -8,6 +8,7 @@ mod journal;
 use journal::Random;
 mod atoms;
 mod characterization;
+mod compendium;
 mod coverage;
 mod window;
 
@@ -63,16 +64,34 @@ impl Game {
         g
     }
     fn setup(input: Input, claims: bool) -> Self {
+        let mut g = Self::journal_world(&input, "");
+        if claims {
+            g.claims()
+        }
+        if matches!(input, Input::Packs | Input::Coverage) {
+            g.packs()
+        }
+        g.checklist();
+        if !matches!(input, Input::Packs | Input::Checkpoint) {
+            g.window()
+        }
+        if claims {
+            g.reindex()
+        }
+        g
+    }
+    fn journal_world(input: &Input, before_load: &str) -> Self {
         static ENGINE: LazyLock<String> = LazyLock::new(engine);
         let mut g = Self::ui();
         g.exec("MAP,CHILD,PARENT,NEIGHBOUR,MW,MH=7,9,1,77,380,260");
         g.fixture("game");
+        g.exec(before_load);
         g.exec("HIDE,TIPS,SEED={},'whole',71346");
         let mut rng = Random::new(match input {
-            Input::Random(seed) => seed,
+            Input::Random(seed) => *seed,
             Input::Packs | Input::Checkpoint => 17,
             Input::Coverage => 0,
-            Input::Journal(_, seed) => seed,
+            Input::Journal(_, seed) => *seed,
             _ => 71346,
         });
         g.set("SEED", &json!(rng.below(1 << 30)));
@@ -85,7 +104,7 @@ impl Game {
         g.exec("STYLE_MONEY=WC.Style.Money WC.Style.Money=function(c) return math.floor(c+0.5)..'c' end");
         g.files("WowCompanion", "Nav Chart Aim Pages");
         g.files("Harvest", "Model");
-        match &input {
+        match input {
             Input::Random(_) => rng.journal(&mut g),
             Input::Planted => g.fixture("planted"),
             Input::Journal(chunks, _) => {
@@ -98,28 +117,26 @@ impl Game {
             "HarvestDB={on=true,seq=#chunks,chunks=chunks} HarvestCharacterDB={id='c1'} WCPins={}",
         );
         g.fixture("book_loot");
-        if claims {
-            g.files("WowCompanion_Items", "Items");
-            g.fixture("claims");
-        }
-        if matches!(input, Input::Packs | Input::Coverage) {
-            g.toc("Compendium_EGLink");
-            g.toc("Compendium_DropTables");
-        }
-        g.toc("Compendium_Professions");
-        g.toc("Harvest_Checklist");
-        g.exec("if WALK then for k,v in pairs(WALK) do HarvestChecklist.Sources[k]=v end end");
-        if matches!(input, Input::Packs | Input::Checkpoint) {
-            return g;
-        }
-        g.toc("WowCompanion_Compendium");
-        g.fixture("build");
-        if claims {
-            g.reindex();
-        }
         g
     }
-    fn reindex(&mut self) {
+    fn claims(&mut self) {
+        self.files("WowCompanion_Items", "Items");
+        self.fixture("claims");
+    }
+    fn packs(&mut self) {
+        self.toc("Compendium_EGLink");
+        self.toc("Compendium_DropTables");
+    }
+    fn checklist(&mut self) {
+        self.toc("Compendium_Professions");
+        self.toc("Harvest_Checklist");
+        self.exec("if WALK then for k,v in pairs(WALK) do HarvestChecklist.Sources[k]=v end end");
+    }
+    fn window(&mut self) {
+        self.toc("WowCompanion_Compendium");
+        self.fixture("build");
+    }
+    fn projection(&mut self) {
         let g = self;
         g.exec("PROJECT={}");
         for name in ["Book", "Claims", "Find", "BookFormat", "BookIndex"] {
@@ -129,7 +146,10 @@ impl Game {
             );
         }
         g.fixture("project");
-        g.exec("reindex('CompendiumEGLink') reindex('CompendiumDropTables')");
+    }
+    fn reindex(&mut self) {
+        self.projection();
+        self.exec("reindex('CompendiumEGLink') reindex('CompendiumDropTables')");
     }
 }
 enum Input {

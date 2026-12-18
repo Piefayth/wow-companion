@@ -2,7 +2,6 @@
 (addon/Harvest_Checklist/Places.lua) against where they really stood.
 
     python -I tools/guard.py tools/sim_places.py [seed] [minutes]     the full run: a table per creature
-    python -I tools/guard.py tools/sim_places.py --test               the small fast case (wc-dev verify)
 
 A city of Orgrimmar's size (1,600 x 1,100 yd), a player touring it on foot, and creatures whose
 every second is known: a vendor and a pair of guards standing still, a patrol walking a loop, one
@@ -23,10 +22,6 @@ together and Sure alone: their 4 yd squares):
   seen     the share of its true places while its plate showed that lie in the drawn ground
   all      the same over every second of each life between its first and last sighting
   drawn    the yards drawn over the yards it truly stood in over those seconds (1.0 is exact)
-and every case the solver once got wrong (CASES) is run by tools/test_sim_places.py, which fails
-when a standing creature's true places are not all drawn, while seen or over its lives, or it is called
-moved; a moving one's
-tiers have their recall said (Places' T.Tiers: what its readings bound, never a guarantee).
 """
 import math
 import os
@@ -321,7 +316,7 @@ def drawn(lua, G, T, f, m, npc):
     sure = sq | (squares_of(tiers.sure) if tiers and tiers.sure else set())
     if tiers and tiers.weak:
         sq |= squares_of(tiers.weak)
-    return sq, p, sure
+    return sq, sure
 
 
 def truth(things, seen, npc, S):
@@ -351,61 +346,30 @@ def score(sq, at_seen, at_all):
     return share(at_seen), share(at_all), (len(sq) / true_area if true_area else float("nan"))
 
 
-def run(seed, minutes, sessions=2, quiet=False):
+def run(seed, minutes, sessions=2):
     lua = luagame.runtime()
     G, Rec, T = load(lua)
     m = G.Map(W, H)
     text, things, seen, end = journal(lua, seed, minutes, sessions)
     S = G.SHAPE
     f = fold(lua, Rec, T, text, m)
-    rows = []
+    print("seed %d, %d minutes, %d sessions, %d journal lines" % (seed, minutes, sessions, text.count("\n") + 1))
+    print("%-11s %-6s | Sure + Weakly: seen  all   drawn  sq | Sure: seen  all   drawn  sq" % ("creature", "kind"))
     for name, npc, kind, _ in things:
         npcs = [npc] if npc != 900 else [900 + q for q in range(6)]
-        sq_all, sq_sure, ats, ata, moved = set(), set(), [], [], False
+        sq_all, sq_sure, ats, ata = set(), set(), [], []
         for n in npcs:
             a_s, a_a = truth(things, seen, n, S)
             ats += a_s
             ata += a_a
-            sq, p, sure = drawn(lua, G, T, f, m, n)
+            sq, sure = drawn(lua, G, T, f, m, n)
             sq_all |= sq
             sq_sure |= sure
-            moved = moved or bool(p.moved)
-        rows.append((name, kind, score(sq_all, ats, ata) + (len(sq_all),), score(sq_sure, ats, ata) + (len(sq_sure),), moved))
-    if not quiet:
-        print("seed %d, %d minutes, %d sessions, %d journal lines" % (seed, minutes, sessions, text.count("\n") + 1))
-        print("%-11s %-6s | Sure + Weakly: seen  all   drawn  sq | Sure: seen  all   drawn  sq" % ("creature", "kind"))
-        for name, kind, (a, b, c, n), (sa, sb, sc, sn), _ in rows:
-            print("%-11s %-6s |                %4.2f  %4.2f  %5.1f %4d |       %4.2f  %4.2f  %5.1f %4d" % (name, kind, a, b, c, n, sa, sb, sc, sn))
-    return rows
-
-
-# the cases the solver once got wrong (tools/test_sim_places.py): (seed, minutes)
-CASES = [(1, 30), (7, 15), (11, 30)]
+        print("%-11s %-6s |                %4.2f  %4.2f  %5.1f %4d |       %4.2f  %4.2f  %5.1f %4d" %
+              (name, kind, *score(sq_all, ats, ata), len(sq_all), *score(sq_sure, ats, ata), len(sq_sure)))
 
 
 def main(argv):
-    if argv and argv[0] == "--test":
-        bad = []
-        for seed, minutes in CASES:
-            for name, kind, (seen_share, all_share, drawn_x, _), (s_seen, s_all, s_x, _), moved in run(seed, minutes, quiet=True):
-                if kind == "stands":
-                    # a standing creature never moved: its readings lie within the margins measured (T.RANGE's
-                    # too narrow called Lumak, a trainer, a mover, 2026-12-05)
-                    if moved:
-                        bad.append("seed %d, %d min, %s: standing, called moved" % (seed, minutes, name))
-                    # a standing creature's every true place drawn, while seen and over each life
-                    for what, share in (("seen", seen_share), ("all", all_share)):
-                        if share == share and share < 0.99:
-                            bad.append("seed %d, %d min, %s: %.2f of its true places (%s) drawn" % (seed, minutes, name, share, what))
-                else:
-                    # a moving one's tiers: their recall said, never a guarantee (T.Tiers keeps what its
-                    # readings bound; a creature unseen longer than a plate's reach takes may be anywhere)
-                    print("seed %d, %d min, %-10s Sure + Weakly %.2f seen %.2f all at %.1fx | Sure %.2f seen %.2f all at %.1fx"
-                          % (seed, minutes, name, seen_share, all_share, drawn_x, s_seen, s_all, s_x))
-        for b in bad:
-            print(b)
-        print("sim places: %d cases, %d problems" % (len(CASES), len(bad)))
-        sys.exit(1 if bad else 0)
     seed = int(argv[0]) if argv else 1
     minutes = float(argv[1]) if len(argv) > 1 else 30
     run(seed, minutes)

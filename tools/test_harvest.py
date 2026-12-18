@@ -26,10 +26,8 @@ And for containers that pay with no window: one record per opening, its coin its
 items its own when it settled alone, none and `mixed` when several settled at once; a use
 refused, or a container that showed its loot, makes none.
 """
-import math
 import os
 import random
-import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -819,574 +817,6 @@ def impossible():
     return [] if got == want else [f"check listed {got}, want {want}"]
 
 
-def anchors(inst):
-    """Harvest.Anchors[inst] (addon/Harvest/Anchors.lua) as [(id, x, y, z)]."""
-    lua = luagame.runtime()
-    lua.execute("Harvest = {}")
-    lua.execute(open(os.path.join(HERE, "..", "addon", "Harvest", "Anchors.lua"), encoding="utf-8").read())
-    flat = list(lua.eval("Harvest.Anchors")[inst].values())
-    return [tuple(flat[i:i + 4]) for i in range(0, len(flat), 4)]
-
-
-def height(rng):
-    """Model.lua's M.Height, the player's height from distances to anchors (Height.lua)."""
-    p = []
-    lua = Lua()
-
-    def solve(readings):
-        out = lua.M.Height(lua.lua.table_from([lua.lua.table_from(r) for r in readings]))
-        return out if isinstance(out, tuple) else (out, None)
-
-    # a fix taken in game (2026-12-02, Orgrimmar, standing): the seven nearest Kalimdor anchors'
-    # distances as the game gave them agree to 0.013 yd at z 17.13
-    kal = {a[0]: a for a in anchors(1)}
-    live = {23: 115.1218, 35: 414.6816, 64: 1188.8497, 44: 1997.4556, 61: 2002.5582, 80: 2642.0308, 25: 2789.9434}
-    for ids in ((23, 35, 64, 44), tuple(live)):
-        z, ze = solve([{"x": 1666.6, "y": -4421.5, "ax": kal[i][1], "ay": kal[i][2], "az": kal[i][3], "d": live[i]} for i in ids])
-        if z is None or abs(z - 17.13) > 0.05 or ze > 0.05:
-            p.append(f"height: the Orgrimmar fix of anchors {ids} solved to {z} (error {ze}), not 17.13")
-    # synthetic players among the real anchors, the four nearest read with noise: the height is
-    # found above and below the nearest anchor, its error said within reason (noise up to twice
-    # the misses measured; at 0.1 yd a lone near anchor among far ones can take the mirror height)
-    for anchors_of in (anchors(0), anchors(1)):
-        for _ in range(300):
-            near = rng.choice(anchors_of)
-            x, y = near[1] + rng.uniform(-400, 400), near[2] + rng.uniform(-400, 400)
-            z = near[3] + rng.uniform(-120, 120)
-            noise = rng.choice((0.0, 0.01, 0.02))
-            four = sorted(anchors_of, key=lambda a: (a[1] - x) ** 2 + (a[2] - y) ** 2)[:4]
-            readings = [{"x": x + rng.gauss(0, 0.01), "y": y + rng.gauss(0, 0.01), "ax": a[1], "ay": a[2], "az": a[3],
-                         "d": ((a[1] - x) ** 2 + (a[2] - y) ** 2 + (a[3] - z) ** 2) ** 0.5 + rng.gauss(0, noise)} for a in four]
-            got, ze = solve(readings)
-            if got is None:
-                p.append(f"height: no fix at {x:.1f}, {y:.1f}, {z:.1f} from {four}")
-            elif abs(got - z) > max(1.0, 6 * ze):
-                p.append(f"height: {got:.2f} (error {ze:.3f}) for a true {z:.2f}, noise {noise}, anchors {four}")
-    # one reading cannot tell the sign; anchors all level with the player tell nothing
-    one = [{"x": 0, "y": 0, "ax": 30, "ay": 40, "az": 10, "d": 51}]
-    level = [{"x": 0, "y": 0, "ax": 30, "ay": 40, "az": 5, "d": 50}, {"x": 0, "y": 0, "ax": -60, "ay": 80, "az": 5, "d": 100}]
-    for readings in (one, level, [dict(r, d=r['d'] + 1) for r in level]):
-        if solve(readings)[0] is not None:
-            p.append(f"height: {readings} gave a height {solve(readings)}")
-    return p
-
-
-MODE = os.path.join(HERE, "..", "addon", "Harvest", "Mode.lua")
-MODE_ON = {"nameplateShowFriendlyNpcs": "1", "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1",
-           "nameplateShowAll": "1"}
-MODE_HIDDEN = {"nameplateMinAlpha": "0", "nameplateMaxAlpha": "0", "nameplateSelectedAlpha": "0",
-               "nameplateOccludedAlphaMult": "0"}
-
-
-def mode(rng):
-    """Mode.lua on a stand-in of the game's settings (C_CVar, CVAR_UPDATE fired inside the set,
-    as measured): random switchings of Harvest mode and its hidden plates, the player's own
-    changes, logouts and logins. While the mode is on, each of its settings the player has not
-    changed since holds the mode's value; once it is off, and after every logout, every setting
-    holds exactly the player's own value (their first, or the last they set themselves)."""
-    p = []
-    for _ in range(200):
-        lua = luagame.runtime()
-        first = {name: rng.choice(("0", "1")) for name in MODE_ON}
-        first.update({name: rng.choice(("0.6", "1", "0.4")) for name in MODE_HIDDEN})
-        first["nameplateMaxDistance"] = rng.choice(("20", "45", "60"))
-        lua.execute("""
-            Harvest = {}
-            local handlers = {}
-            function Harvest.Events(_, h) for k, v in pairs(h) do handlers[k] = v end end
-            function Harvest.Calm(fn) return fn end
-            Fire = function(event, ...) if handlers[event] then handlers[event](...) end end
-            CV = {}
-            C_CVar = {
-                GetCVar = function(n) return CV[n] end,
-                SetCVar = function(n, v) CV[n] = tostring(v) Fire("CVAR_UPDATE", n, tostring(v)) return true end,
-            }
-            HarvestDB = {}
-        """)
-        for name, value in first.items():
-            lua.globals().CV[name] = value
-        lua.execute(open(MODE, encoding="utf-8").read())
-        g = lua.globals()
-        g.Fire("PLAYER_LOGIN")
-        truth, touched, steps = dict(first), set(), []
-        on = hidden = False
-        for _ in range(rng.randint(1, 12)):
-            act = rng.choice(("mode", "hidden", "theirs", "logout"))
-            steps.append(act)
-            if act == "mode":
-                on = not on
-                if on:
-                    touched = set()
-                g.HarvestDB.mode = on
-                g.Harvest.ModeApply()
-            elif act == "hidden":
-                hidden = not hidden
-                g.HarvestDB.modeHidden = hidden
-                g.Harvest.ModeApply()
-            elif act == "theirs":
-                name = rng.choice(sorted(first))
-                value = rng.choice(("0", "1", "0.5", "30", "45"))
-                g.C_CVar.SetCVar(name, value)
-                truth[name] = value
-                touched.add(name)
-                steps.append(f"{name}={value}")
-            else:
-                g.Fire("PLAYER_LOGOUT")
-                now = {n: g.CV[n] for n in first}
-                if now != truth:
-                    p.append(f"mode: after logout {now}, wanted {truth} ({steps})")
-                    break
-                g.Fire("PLAYER_LOGIN")
-            now = {n: g.CV[n] for n in first}
-            if not on:
-                if now != truth:
-                    p.append(f"mode: off, settings {now}, wanted the player's {truth} ({steps})")
-                    break
-                continue
-            want = dict(MODE_ON)
-            if hidden:
-                want.update(MODE_HIDDEN)
-            for name, value in want.items():
-                if name not in touched and now[name] != value:
-                    p.append(f"mode: on, {name}={now[name]}, wanted {value} ({steps})")
-            dist = now["nameplateMaxDistance"]
-            if "nameplateMaxDistance" not in touched and float(dist) < 45:
-                p.append(f"mode: on, the plates reach {dist} ({steps})")
-            for name in set(first) - set(want) - {"nameplateMaxDistance"}:
-                if now[name] != truth[name]:
-                    p.append(f"mode: on, {name}={now[name]} changed, wanted the player's {truth[name]} ({steps})")
-            if p:
-                break
-        if p:
-            break
-    return p
-
-
-POIS = os.path.join(HERE, "..", "addon", "Harvest", "Pois.lua")
-
-
-def graveyards():
-    """Pois.lua on a stand-in of the game's map lists: a change of map writes the map's points of
-    interest and no graveyard list (the server's list has not come: before schema 25 an empty one was
-    written then, as known-empty, 308 times); the server's answer (REQUEST_CEMETERY_LIST_RESPONSE,
-    CEMETERY_PREFERENCE_UPDATED) writes the map's graveyards, an empty answer as empty; no entrance
-    record is ever written (its reader is gone)."""
-    p = []
-    lua = luagame.runtime()
-    lua.execute("""
-        Harvest = {}
-        local H = Harvest
-        local handlers, onMap = {}, {}
-        WRITTEN = {}
-        function H.Events(_, h) for k, v in pairs(h) do handlers[k] = v end end
-        function H.MapChanged(_, fn) onMap[#onMap + 1] = fn end
-        function H.Calm(fn) return fn end
-        function H.Count() end
-        function H.Read(_, v) return v end
-        function H.Point(_, pos) if pos then return pos.x * 1000, pos.y * 1000 end end
-        function H.Place() return MAP end
-        function H.Changed() return true end
-        function H.Epoch() return 1 end
-        function H.Write(rec) WRITTEN[#WRITTEN + 1] = rec end
-        Fire = function(event, ...) if handlers[event] then handlers[event](...) end end
-        Move = function() for _, fn in ipairs(onMap) do fn() end end
-        MAP, GRAVES = 1454, nil
-        C_AreaPoiInfo = { GetAreaPOIForMap = function() return { 7 } end,
-            GetAreaPOIInfo = function(_, id) return { areaPoiID = id, position = { x = 0.5, y = 0.5 }, textureIndex = 3 } end }
-        C_DeathInfo = { GetGraveyardsForMap = function() return GRAVES or {} end }
-        C_EncounterJournal = { GetDungeonEntrancesForMap = function() return { { journalInstanceID = 226, areaPoiID = 1, position = { x = 0.1, y = 0.1 } } } end }
-    """)
-    lua.execute(open(POIS, encoding="utf-8").read())
-    g = lua.globals()
-
-    def kinds():
-        out = [(r["kind"], len(list(r["rows"].values())) if r["rows"] else 0) for r in g.WRITTEN.values()]
-        g.WRITTEN = lua.table()
-        return out
-    g.Move()
-    g.Fire("ZONE_CHANGED_NEW_AREA")
-    seen = kinds()
-    if any(k == "graveyard" for k, _ in seen) or ("poi", 1) not in seen:
-        p.append(f"graveyards: a change of map wrote {seen}, wanted its points of interest alone")
-    g.GRAVES = lua.eval("{ { graveyardID = 5, areaPoiID = 9, position = { x = 0.2, y = 0.3 }, isGraveyardSelectable = true } }")
-    g.Fire("REQUEST_CEMETERY_LIST_RESPONSE", False)
-    seen = kinds()
-    if seen != [("graveyard", 1)]:
-        p.append(f"graveyards: the server's list wrote {seen}, wanted its one graveyard")
-    g.GRAVES = lua.table()
-    g.Fire("CEMETERY_PREFERENCE_UPDATED")
-    seen = kinds()
-    if seen != [("graveyard", 0)]:
-        p.append(f"graveyards: the server's empty answer wrote {seen}, wanted an empty list")
-    for event in ("PLAYER_ENTERING_WORLD", "ZONE_CHANGED", "AREA_POIS_UPDATED"):
-        g.Fire(event)
-    if any(k in ("entrance", "graveyard") for k, _ in kinds()):
-        p.append("graveyards: an entrance, or a graveyard list unanswered, written")
-    return p
-
-
-WINDOWS = os.path.join(HERE, "..", "addon", "Harvest", "Windows.lua")
-
-
-def variants():
-    """Windows.lua's variant: an item link's suffix and bonus IDs read from its fields by their places
-    (Blizzard's item string, LinkUtil and the client's own links): real links of this game, a random
-    suffix as a bonus ID (Greenweave Bracers of the Owl), the modifiers after the bonuses on most loot
-    (1:28:5239) neither, a suffix in its own field (-19). Before schema 27 empty fields were dropped:
-    5239 read as a suffix on many items, the Owl's bonus missed."""
-    p = []
-    lua = luagame.runtime()
-    body = open(WINDOWS, encoding="utf-8").read()
-    fn = re.search(r"(?ms)^local function variant\(link\).*?^end$", body)
-    if not fn:
-        return ["variants: Windows.lua's variant not found"]
-    variant = lua.execute(fn.group(0) + " return variant")
-    cases = [
-        ("Shadowcraft Gloves, a modifier after no bonus", "item:16712::::::::1:1485::1::1:28:5239:::::", (None, None)),
-        ("Greenweave Bracers of the Owl, a bonus", "item:9768::::::::23:1484:::1:12720::::::", (None, "12720")),
-        ("two bonuses", "item:15211::::::::30:1484:::2:6654:1691::::::", (None, "6654,1691")),
-        ("a suffix in its own field", "item:15210::::::-19::30:1484:::::::::", (-19, None)),
-        ("a plain item", "item:2592::::::::23:1484:::::::::", (None, None)),
-    ]
-    for what, link, want in cases:
-        got = tuple(variant(link)) if variant(link) is not None else (None, None)
-        got = got + (None,) * (2 - len(got))
-        if got != want:
-            p.append(f"variant, {what}: {got}, wanted {want}")
-    return p
-
-
-RECIPES = os.path.join(HERE, "..", "addon", "Harvest", "Recipes.lua")
-
-
-def learned_recipe():
-    """Recipes.lua on a stand-in of the game: a recipe the game says the character learned is a learned
-    line of its spell alone (the journal's learned fields), read through H.Read; a value the game hides
-    writes nothing."""
-    lua = luagame.runtime()
-    lua.execute("""
-        Harvest = {}
-        local H = Harvest
-        local handlers = {}
-        WRITTEN, HIDDEN = {}, {}
-        function H.Events(_, h) for k, v in pairs(h) do handlers[k] = v end end
-        function H.Read(name, v) if HIDDEN[name] then return nil end return v end
-        function H.Write(rec) WRITTEN[#WRITTEN + 1] = rec end
-        Fire = function(event, ...) if handlers[event] then handlers[event](...) end end
-    """)
-    lua.execute(open(MODEL, encoding="utf-8").read())
-    lua.execute(open(RECIPES, encoding="utf-8").read())
-    p = []
-    got = lua.execute("""
-        Fire("NEW_RECIPE_LEARNED", 2152, nil, nil)
-        local rec = WRITTEN[1]
-        HIDDEN["learned.spell"] = true
-        Fire("NEW_RECIPE_LEARNED", 2153, nil, nil)
-        local n = #WRITTEN
-        local fields = Harvest.Model.Schema.FIELDS.learned
-        return rec and rec.kind, rec and rec.spell, n, fields and table.concat(fields, ",")
-    """)
-    if tuple(got) != ("learned", 2152, 1, "spell"):
-        p.append("learned recipe: %r" % (tuple(got),))
-    return p
-
-
-def empty_source():
-    """Windows.lua on a stand-in of the game: an empty window names what its cast was aimed at only when
-    that is sure: the soft target or the target as the cast was sent, whose name is the name the cast was
-    sent at, still the same at the window, of the kind the cast opens. A herb cast at the soft target node
-    names it with its rank; the target changed before the window, a skinning cast at an object, and a
-    herb gathered with the mouse while the soft target was another node name nothing. A UI error at a
-    world object keeps the words locally, never in the journal."""
-    p = []
-    lua = luagame.runtime()
-    lua.execute("""
-        Harvest = {}
-        local H = Harvest
-        local handlers = {}
-        WRITTEN = {}
-        function H.Events(_, h) for k, v in pairs(h) do handlers[k] = v end end
-        function H.Hook() end
-        function H.Recording() return HarvestDB and HarvestDB.on and true or false end
-        function H.Count() end
-        function H.Read(_, v) return v end
-        function H.Place() return 1454, 500, 600 end
-        function H.Group() return 0 end
-        function H.HarvestRank() return 2 end
-        function H.Professions(fn) fn(182, nil, 1, 0) fn(393, nil, 1, 1) fn(186, nil, 1, 2) end
-        function H.Parse(guid)
-            if not guid then return nil end
-            local kind, id = guid:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)")
-            return ({ GameObject = "object", Creature = "npc" })[kind], tonumber(id)
-        end
-        function H.Write(rec) WRITTEN[#WRITTEN + 1] = rec end
-        Fire = function(event, ...) if handlers[event] then handlers[event](...) end end
-        wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
-        Enum = { SpellBookSpellBank = { Player = 0 } }
-        C_SpellBook = { GetSpellBookItemInfo = function(i) return { spellID = ({2366, 8613, 2575})[i] } end }
-        GUIDS, NAMES = {}, {}
-        UnitGUID = function(unit) return GUIDS[unit] end
-        UnitPlayerControlled = function() return false end
-        UnitName = function(unit) return NAMES[unit] end
-        GetNumLootItems = function() return 0 end
-        IsFishingLoot = function() return false end
-        GetTime = function() return 10 end
-        GetServerTime = function() return 100 end
-        GetGameMessageInfo = function() return "ERR_USE_LOCKED_WITH_SPELL_KNOWN_SI" end
-        CanLootUnit = function() return false end
-        -- a cast sent at a name, with these units then; the units at the window; the empty window's record
-        Cast = function(spell, at, soft, softName, target, targetName, nowSoft, nowTarget)
-            WRITTEN = {}
-            GUIDS, NAMES = { softinteract = soft, target = target }, { softinteract = softName, target = targetName }
-            Fire("UNIT_SPELLCAST_SENT", "player", at, "Cast-1", spell)
-            Fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-1", spell)
-            GUIDS = { softinteract = nowSoft, target = nowTarget }
-            Fire("LOOT_READY")
-            Fire("LOOT_OPENED")
-            Fire("LOOT_CLOSED")
-            return WRITTEN[1]
-        end
-    """)
-    lua.execute(open(MODEL, encoding="utf-8").read())
-    lua.execute(open(WINDOWS, encoding="utf-8").read())
-    g = lua.globals()
-    g.Fire("PLAYER_LOGIN")
-    lua.execute("""
-        local m = Harvest.Model.new({}, Harvest.Write)
-        Harvest.Session = function() return m end
-        Harvest.Model.Kill(m, "corpse", 100, {npc=9, group=0})
-        Harvest.Model.Verdict(m, "corpse", true, 0)
-        Fire("LOOT_OPENED")
-        Harvest.Model.Verdict(m, "corpse", false, 0)
-        Fire("LOOT_CLOSED")
-        assert(#WRITTEN == 3 and WRITTEN[3].kind=="empty" and not WRITTEN[3].src)
-    """)
-    node, other, wolf = "GameObject-0-1-1-1-1617-0000000001", "GameObject-0-1-1-1-1618-0000000002", "Creature-0-1-1-1-2956-0000000003"
-    cases = [
-        ("the soft target node", (2366, "Peacebloom", node, "Peacebloom", None, None, node, None), ("object", 1617, 2)),
-        ("herbed creature", (2366, "Wolf", wolf, "Wolf", None, None, wolf, None), ("npc", 2956, 2)),
-        ("mined creature", (2575, "Wolf", None, None, wolf, "Wolf", None, wolf), ("npc", 2956, 2)),
-        ("the target creature skinned", (8613, "Wolf", None, None, wolf, "Wolf", None, wolf), ("npc", 2956, None)),
-        ("the target changed before the window", (8613, "Wolf", None, None, wolf, "Wolf", None, "Creature-0-1-1-1-2957-0000000004"), None),
-        ("a skinning cast at an object", (8613, "Peacebloom", node, "Peacebloom", None, None, node, None), None),
-        ("a mouse gather, the soft target another node", (2366, "Silverleaf", other, "Peacebloom", None, None, other, None), None),
-    ]
-    for what, args, want in cases:
-        rec = g.Cast(*args)
-        got = (rec["src"], rec["id"], rec["rank"]) if rec and rec["src"] else None
-        if rec is None or rec["kind"] != "empty":
-            p.append(f"empty source, {what}: no empty line written")
-        elif (got[:2] if got and want and want[2] is None else got) != (want[:2] if want and want[2] is None else want):
-            p.append(f"empty source, {what}: {got}, wanted {want}")
-    # a grouped empty window says its group, as a loot window does (Loot tallies it as the party's)
-    lua.execute("Harvest.Group = function() return 3 end")
-    rec = g.Cast(*cases[0][1])
-    line = harvest.parse_line(g.Harvest.Model.Line(rec, 1)) if rec else {}
-    if not rec or rec["group"] != 3 or line.get("group") != 3:
-        p.append(f"empty window in a group: {line}, wanted group 3")
-    lua.execute("Harvest.Group = function() return 0 end")
-    lua.execute("""
-        Enum.LootSlotType = { Item = 1 }
-        GetNumLootItems = function() return 1 end
-        GetLootSlotType = function() return 1 end
-        GetLootSlotLink = function() return "item:101" end
-        GetLootSlotInfo = function() return nil, nil, 2 end
-        C_Item = { GetItemInfoInstant = function() return 101 end }
-        Harvest.Tap = function() end
-        Harvest.UnitOf = function() return "target" end
-        UnitIsDead = function() return true end
-        local mob = "Creature-0-1-1-1-2956-0000000003"
-        GetLootSourceInfo = function() return mob, 1 end
-        for spell, kind in pairs({[2366]="herb", [2575]="mine"}) do
-            local r = Cast(spell, "Wolf", mob, "Wolf", nil, nil, nil, nil)
-            assert(r.src == "npc" and r.window == kind and r.items[101] == 2 and r.rank == 2)
-        end
-        Cast(2575, "Vein", "GameObject-0-1-1-1-1732-0000000003", "Vein")
-        assert(WRITTEN[#WRITTEN].window == "kill", "node cast leaked onto corpse")
-    """)
-    g.WRITTEN = lua.table()
-    g.GUIDS = lua.eval("{ softinteract = 'GameObject-0-1-1-1-1732-0000000003' }")
-    g.HarvestDB = lua.table(on=True)
-    for words in ("Requires Herbalism 175", "Requires Mining 175", "Requires Herbalism 175", None):
-        g.Fire("UI_ERROR_MESSAGE", 1, words)
-    g.HarvestDB.on = False
-    g.Fire("UI_ERROR_MESSAGE", 1, "Not recording")
-    got = [dict(r.items()) for r in g.WRITTEN.values()]
-    if ([r.get("messageID") for r in got] != [1, 2, 1, None, None] or len(g.HarvestDB.messages) != 2
-            or g.Harvest.ErrorText(1) != "Requires Herbalism 175" or g.Harvest.ErrorText(2) != "Requires Mining 175"
-            or any(r.get("kind") != "balk" or r.get("error") != "ERR_USE_LOCKED_WITH_SPELL_KNOWN_SI"
-                   or set(r) - {"kind", "src", "id", "map", "x", "y", "error", "messageID"} for r in got)):
-        p.append(f"balk: {got}, expected local messages and only their IDs on records")
-    return p
-
-
-def travel(rng):
-    """Model.lua's Travel against schedules of travel whose truth is known: walks; flights taken, a flight
-    whose taxi flag the game hid and one under way at a reload; Hearthstone jumps with and without a
-    loading screen (samples taken during it); instances, where the game gives no position; knockbacks;
-    boats that stop at docks; stretches ended by a loading screen (M.TravelEnd); hidden speeds; and a
-    stretch longer than RIDE_MAX rows. Every flight seen whole is one flew with its node and seconds,
-    every jump one jump with its spell and loading seconds, every stretch carried one ride or more
-    whose rows are its samples at their times, from the place before it to its last, and nothing else
-    is written."""
-    p = []
-    lua = Lua()
-    M = lua.M
-    keep = M.RIDE_MAX
-    for _ in range(60):
-        seed = rng.randrange(1 << 30)
-        r = random.Random(seed)
-        M.RIDE_MAX = r.choice([keep, 7])
-        clock = {"t": 100.0}
-        out = []
-
-        def emit(rec):
-            rec = plain(rec)
-            rec["_t"] = clock["t"]
-            out.append(rec)
-        state = {"s": M.Travel(emit)}
-        inst, x, y = 1, 0.0, 0.0
-        node = None
-        seen = {}          # time -> (x, y) of every sample
-        stretches = []     # [first time, last time] of each stretch carried
-        carrying = [False]
-        want = {"flew": [], "jump": []}
-        cast = [None]  # the last spell: a jump says it, however long before
-
-        def sample(speed=0.0, taxi=False, place=True, ride=False):
-            clock["t"] += 0.25
-            t = clock["t"]
-            rec = {"t": t, "inst": inst, "map": inst * 10, "speed": speed, "taxi": taxi, "node": node}
-            if place:
-                rec.update(wx=x, wy=y, x=round(x, 3), y=round(y, 3))
-                seen[round(t, 2)] = (round(x, 1), round(y, 1))
-            if ride:
-                if not carrying[0]:
-                    stretches.append([round(t - 0.25, 2), round(t, 2)])
-                stretches[-1][1] = round(t, 2)
-            carrying[0] = ride
-            M.TravelSample(state["s"], lua.table(**{k: v for k, v in rec.items() if v is not None}))
-
-        def stop():
-            carrying[0] = False
-            sample()
-
-        sample()
-        for _ in range(r.randint(6, 14)):
-            what = r.choice(["walk", "fly", "hidden", "reload", "hearth", "load", "dungeon", "knock", "boat", "unread"])
-            if what == "walk":
-                for _ in range(r.randint(1, 40)):
-                    step = r.uniform(-3.5, 3.5)  # at most 14 yd/s
-                    x += step
-                    sample(speed=abs(step) / 0.25)
-            elif what == "unread":
-                for _ in range(r.randint(1, 10)):
-                    x += r.uniform(-3, 3)
-                    sample(speed=None)
-            elif what in ("fly", "hidden", "reload"):
-                node = r.randint(1, 400)
-                sample()
-                start = clock["t"] + 0.25
-                if what == "reload":
-                    state["s"] = M.Travel(emit)
-                    cast[0] = None
-                n = r.randint(4, 400)
-                hide = r.randrange(n) if what == "hidden" else -1
-                for i in range(n):
-                    x += 7.49  # 29.96 yd/s
-                    sample(taxi=None if i == hide else True)
-                taken, node = node, None
-                sample()
-                if what == "fly":
-                    want["flew"].append((taken, math.floor((clock["t"] - start) * 10 + 0.5) / 10))
-            elif what == "hearth":
-                spell = r.choice([8690, 556, 18960])
-                M.TravelSpell(state["s"], clock["t"] + 0.1, spell)
-                cast[0] = spell
-                x += r.choice([1, -1]) * r.uniform(30, 9000)
-                sample()
-                want["jump"].append((spell, None))
-            elif what == "load":
-                spell = r.choice([8690, 556, 18960, 3567])
-                M.TravelSpell(state["s"], clock["t"] + 0.1, spell)
-                cast[0] = spell
-                M.TravelEnd(state["s"], clock["t"])  # PLAYER_LEAVING_WORLD
-                on = clock["t"] + 0.2
-                M.TravelLoading(state["s"], on, True)
-                if r.random() < 0.5:
-                    inst = 3 - inst
-                x += r.choice([1, -1]) * r.uniform(1, 9000)
-                for _ in range(r.randint(0, 3)):
-                    sample()  # during the loading screen: taken into account nowhere
-                M.TravelLoading(state["s"], clock["t"] + 3.05, False)
-                want["jump"].append((spell, round(clock["t"] + 3.05 - on, 2)))
-                sample()
-            elif what == "dungeon":
-                inst += 100
-                sample(place=False)
-                for _ in range(r.randint(1, 10)):
-                    sample(place=False)
-                inst -= 100
-                sample()
-                want["jump"] += [(cast[0], None), (cast[0], None)]
-            elif what == "knock":
-                for _ in range(r.randint(1, 3)):
-                    x += 3  # 12 yd/s, the player's own speed 0
-                    sample(ride=True)
-                stop()
-            elif what == "boat":
-                for leg in range(r.randint(1, 3)):
-                    for _ in range(r.randint(8, 120)):
-                        x += 2.5  # 10 yd/s
-                        sample(ride=True)
-                    for _ in range(r.randint(1, 20)):
-                        stop()  # docked: nobody moves
-                if r.random() < 0.3:
-                    for _ in range(r.randint(8, 40)):
-                        x += 2.5
-                        sample(ride=True)
-                    M.TravelEnd(state["s"], clock["t"])  # a loading screen ends it
-                    carrying[0] = False
-                    stop()
-        stop()
-        M.TravelEnd(state["s"], clock["t"])
-        got = {k: [rec for rec in out if rec["kind"] == k] for k in ("flew", "jump", "ride")}
-        if len(out) != sum(len(v) for v in got.values()):
-            p.append(f"seed {seed}: other records {[o for o in out if o['kind'] not in got]}")
-        flew = [(rec.get("node"), rec["seconds"]) for rec in got["flew"]]
-        if flew != want["flew"]:
-            p.append(f"seed {seed}: flew {flew}, want {want['flew']}")
-        jumps = [(rec.get("spell"), rec.get("load")) for rec in got["jump"]]
-        if jumps != want["jump"]:
-            p.append(f"seed {seed}: jumps {jumps}, want {want['jump']}")
-        # each ride's rows are samples at their times; each stretch is covered from its start to its end
-        covered = []
-        for rec in got["ride"]:
-            rows = list(rec["rows"].values()) if isinstance(rec["rows"], dict) else rec["rows"]
-            if len(rows) > M.RIDE_MAX + 1:
-                p.append(f"seed {seed}: a ride of {len(rows)} rows, past RIDE_MAX")
-            ts = []
-            for row in rows:
-                t = round(round((rec["_t"] - row["t"]) * 4) / 4, 2)
-                if abs((rec["_t"] - row["t"]) - t) > 0.06 or seen.get(t) != (row["x"], row["y"]):
-                    p.append(f"seed {seed}: a ride's row {row} is no sample at its time")
-                    break
-                ts.append(t)
-            if ts:
-                covered.append((min(ts), max(ts)))
-        for first, last in stretches:
-            mine = [c for c in covered if first <= c[0] and c[1] <= last]
-            if not mine or min(c[0] for c in mine) != first or max(c[1] for c in mine) != last:
-                p.append(f"seed {seed}: the stretch {first}..{last} is written as {mine}")
-                break
-        if len(got["ride"]) < len(stretches):
-            p.append(f"seed {seed}: {len(got['ride'])} rides for {len(stretches)} stretches")
-        if p:
-            break
-    M.RIDE_MAX = keep
-    return p
-
-
 def snapshots():
     """Drive the real event handlers, journal and subscriber, including a delayed height."""
     p = []
@@ -1547,45 +977,6 @@ def snapshots():
     old = harvest.records(["0 session schema=28 time=100\n3 at 1413 500 510 - - - 17 42 789"])
     assert old[1]["ms"] == 789 and "sample" not in old[1] and "rows" not in old[1]
 
-    # Settings.lua Advanced Combat Logging status warning (never touches CVar)
-    for case, combat_log, acl, has_cvar, want_warn, want_log in (
-        ("off while enabled", None, "0", True, True, True),
-        ("on while enabled", True, "1", True, False, True),
-        ("off while disabled", False, "0", True, False, False),
-        ("no C_CVar mock", True, None, False, False, True),
-    ):
-        lua3 = luagame.runtime()
-        lua3.execute("""
-            Harvest = { Kept = function() return 0 end, Switched = function() end, ModeApply = function() end }
-            local H = Harvest
-            HANDLERS, LABELS, LOGGED, SET_CALLS = {}, {}, 0, 0
-            function H.Events(_, h) HANDLERS = h end
-            LoggingCombat = function(v) if v then LOGGED = LOGGED + 1 end end
-            Settings = {
-                VarType = { Boolean = "boolean" },
-                Default = { True = true, False = false },
-                RegisterVerticalLayoutCategory = function() return {} end,
-                RegisterAddOnSetting = function(_, key, _, _, _, label)
-                    LABELS[key] = label
-                    return { SetValueChangedCallback = function() end }
-                end,
-                CreateCheckbox = function() end,
-                RegisterAddOnCategory = function() end,
-            }
-        """)
-        g3 = lua3.globals()
-        g3.HarvestDB = lua3.table_from({} if combat_log is None else {"combatLog": combat_log})
-        if has_cvar:
-            g3.C_CVar = lua3.table_from({
-                "GetCVar": lambda n: acl if n == "advancedCombatLogging" else "0",
-                "SetCVar": lua3.eval("function() SET_CALLS = SET_CALLS + 1 end"),
-            })
-        lua3.execute(open(os.path.join(HERE, "..", "addon", "Harvest", "Settings.lua"), encoding="utf-8").read())
-        g3.HANDLERS["PLAYER_LOGIN"]()
-        label = g3.LABELS["HARVEST_COMBAT_LOG"]
-        has_warn = "Advanced Combat Logging" in label
-        if has_warn != want_warn or (g3.LOGGED > 0) != want_log or g3.SET_CALLS != 0:
-            p.append(f"settings ({case}): label={label!r}, logged={g3.LOGGED}, set_calls={g3.SET_CALLS}")
     return p
 
 
@@ -1677,47 +1068,6 @@ def rerun_height():
     harvest.verified_prefix(db, db["chunks"])
     assert list(g.LINES.values()) == [s for _, c in sorted(db["chunks"].items()) for s in c.splitlines() if " count" not in s]
 
-    # Moving navigation height fix (rec == nil) succeeds across moving frames with final (x, y),
-    # while journal height fixes (rec ~= nil) still abort on movement.
-    lua.execute("""
-        local curX, curY = 1666.6, -4421.5
-        local trueZ = 20
-        Harvest.World = function() return 1, curX, curY end
-        Harvest.Anchors = { [1] = {
-            23, 1600, -4400, 30,
-            35, 1750, -4350, 10,
-            64, 1500, -4600, 45,
-            44, 1800, -4200, 5,
-        } }
-        C_Navigation.GetDistance = function()
-            local list = Harvest.Anchors[1]
-            for i = 1, #list, 4 do
-                if list[i] == PIN then
-                    return math.sqrt((curX - list[i+1])^2 + (curY - list[i+2])^2 + (trueZ - list[i+3])^2)
-                end
-            end
-        end
-        local navZ, navZe, navSample
-        assert(Harvest.Height(function(z, ze, s) navZ, navZe, navSample = z, ze, s end))
-        for _ = 1, 6 do
-            NOW = NOW + 0.016
-            curX = curX + 0.22
-            local frame = Harvest.Frame("Height")
-            if frame.shown then frame.scripts.OnUpdate() end
-        end
-        assert(navZ and math.abs(navZ - trueZ) < 0.05,
-            "moving nav height failed: " .. tostring(navZ) .. " reason=" .. tostring(navSample and navSample.reason))
-        assert(navSample and navSample.reason == nil and navSample.x > 1666.6, "moving nav sample must carry final moving x")
-
-        -- Journal height fix (rec ~= nil) must still abort on movement
-        local jReason
-        local rec = { kind = "at", x = 500, y = 500 }
-        assert(Harvest.Height(function(_, _, s) jReason = s.reason end, rec))
-        NOW = NOW + 0.016
-        curX = curX + 0.5
-        Harvest.Frame("Height").scripts.OnUpdate()
-        assert(jReason == "moved", "journal rec height must still abort on move, got " .. tostring(jReason))
-    """)
 
 
 def evidence():
@@ -1806,6 +1156,35 @@ def journal_queries():
     from pathlib import Path
     from unittest.mock import patch
     from contextlib import redirect_stdout
+    from unittest import TestCase
+
+    result = io.StringIO()
+    with redirect_stdout(result):
+        harvest.quest_lookup(["Eitrigg's", "Wisdom"], [
+            {"kind": "session", "character": "fixture"},
+            {"kind": "done", "base": True, "add": [4903], "drop": [], "at": 100},
+            {"kind": "offer", "window": "detail", "src": "npc", "id": 9077, "at": 110,
+             "rows": [{"quest": 4941, "state": "offer"}]},
+            {"kind": "log", "at": 120, "rows": [{"quest": 4941, "state": "held"}]},
+        ])
+    evidence = result.getvalue()
+    assert all(s in evidence for s in ("[4903]", "successor 4974", "fixture log", "held", "detail npc 9077 offer"))
+    import recipes
+    assert len(list(recipes.seller_terms(252850))) == 2
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        accounts = root / "WTF" / "Account"
+        sv_path = accounts / "First" / "SavedVariables" / "Harvest.lua"
+        sv_path.parent.mkdir(parents=True)
+        link = sv_path.with_name("WowCompanion_Link.lua")
+        other = accounts / "Second" / "SavedVariables" / link.name
+        other.parent.mkdir(parents=True)
+        link.touch()
+        other.hardlink_to(link)
+        with patch.object(harvest.saves.game, "client", return_value=tmp):
+            with TestCase().assertRaisesRegex(ValueError, "ambiguous account"):
+                harvest.saves.newest("WowCompanion_Link")
 
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
@@ -1932,8 +1311,7 @@ def main():
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 300
     base = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     failed = 0
-    for line in (fixed() + impossible() + height(random.Random(base)) + mode(random.Random(base))
-                 + travel(random.Random(base)) + graveyards() + empty_source() + learned_recipe() + variants() + snapshots()):
+    for line in fixed() + impossible() + snapshots():
         failed += 1
         print("fixed:", line)
     print(f"seeds {base} to {base + runs - 1} (one again: python -I tools/guard.py tools/test_harvest.py 1 <seed>)")

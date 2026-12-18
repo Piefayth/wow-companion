@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import combatlog  # noqa: E402
+from make_profession_spells import player_casts
 
 TS = "12/2/2026 20:31:03.123-5  "
 ME = ["Player-1-0A1B2C3D", "Me-Realm", "0x511", "0x0"]
@@ -241,6 +242,12 @@ def check_shape():
 
 def check_snapshot():
     with tempfile.TemporaryDirectory() as tmp:
+        log = Path(tmp) / "log"
+        head = "t  COMBAT_LOG_VERSION,22,ADVANCED_LOG_ENABLED,0,BUILD_VERSION,1.60.1,PROJECT_ID,"
+        cast = 't  SPELL_CAST_SUCCESS,Player-1,"Test",0,0,0,nil,0,0,'
+        log.write_text("\n".join([cast+"1,x", head+"18", cast+"2,x", cast.replace("Player-", "Creature-")+"3,x",
+                                  cast.replace("SUCCESS","FAILED")+"4,x",head+"1",cast+"5,x"])+"\n")
+        assert player_casts([log]) == {2}
         state = Path(tmp, "read.json")
         logs = Path(tmp, "logs")
         logs.mkdir()

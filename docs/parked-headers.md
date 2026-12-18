@@ -29,7 +29,8 @@ corresponding notes. Delete this file when it is empty.
     `Trade.lua` records the steps of posts (`PostModel.lua`, `tools/test_post.py`) and
     purchases (`PurchaseModel.lua`, `tools/test_purchase.py`). `AuctionSearch.lua` exposes
     the player's last search through `WCAHResults`.
-  - Core's `Chart.lua` draws price history. `tools/test_chart.py` checks `WC.ChartLayout`.
+  - Core's `Chart.lua` draws price history. The `chart` test in
+    `crates/wowsim-core/tests/checklist/compendium/journal.rs` checks `WC.ChartLayout`.
 
 ## Places.lua, the Compendium tab (BookTab.lua), and what they draw
 
@@ -64,8 +65,8 @@ corresponding notes. Delete this file when it is empty.
     the walking maps through `C.Ground`; a tile they cannot tell is ground, as with no walking maps: called none, it cut all of Kolark's) and no fragment of 3 squares or fewer (the narrowest band a reading gives, an
     interaction ring's 4.2 yd: a disc of it is 3.5 squares). Each record's bounds are kept as one event a
     record beside the life's bounds (`bound`'s events), which it reads. Measured: the simulator's orphans 99.9% of their
-    true seconds at 5.5 times their ground, Kolark's held-out shadow walk 96.6% where looked (scratchpad agy/report.md);
-    `tools/test_sim_places.py` holds standing creatures whole and says the tiers' recall; never a database's spawn: its spawns are claims about
+    true seconds at 5.5 times their ground, Kolark's held-out shadow walk 96.6% where looked (scratchpad agy/report.md).
+    The solver excludes database spawn points because they make claims about
     a world that changes by season, quest state and phase, the player, 2026-12-03), `Creatures.lua` (the facts folded,
     `C.Facts`, and what the game calls a creature, `C.NpcName`, `C.NpcTitle`: its tooltip's lines), `Book.lua` (pure, the
     entries the Compendium lists), `Find.lua` (the search's index). **The Compendium tab** (`BookTab.lua`; the player, 2026-12-04: the endgame is an in-game
@@ -159,10 +160,10 @@ corresponding notes. Delete this file when it is empty.
     scored (a first letter's 1,232 matches were 41 ms in one frame), the hits shown and drawn in a frame after the
     scoring's last; the box living while its row is on screen. The Map's fog is laid over the view at once
     and its margin a slice a frame after (`UI.fogMore`).
-    `tools/test_book.py` checks how `Book.lua` turns journal records into entries.
+    In `crates/wowsim-core/tests/checklist/compendium.rs`, `book_fold` checks how `Book.lua` turns journal
+    records into entries. `city_walk` requires at least 99% recall for stationary creatures on a simulated city walk.
+    `tools/sim_places.py` reports recall by tier for stationary and moving creatures.
     `tools/test_wowsim_e2e.py` visits Compendium pages and switches between mouse and controller.
-    `tools/sim_places.py` compares the solver's results with known positions on a simulated city walk.
-    `tools/test_sim_places.py` checks coverage for stationary creatures and reports it for moving ones.
     **Every read of another addon is `Sources.lua`'s** (the walking maps, through WowCompanion_Travel's reader, and `S.EGLink`, `S.DropTables`, below; the test holds every other file to it). **The Compendium is the companion's source of places** (`Provide.lua`, the player, 2026-12-05): the `itemSource` capability (`npc`, `object`: its places; `sources`: every shop a read of ours or theirs holds an item, every creature whose corpses held it; `npcName`) and nav's `nearest` (its needs, the player's continent first) and `find`, so Errands, Loot's names and the agents read what Harvest and other players recorded, a creature's place asked of the solver in the background (`C.BookWarm`).
     **The walking maps are ours** (`docs/proposals/navmesh.md`). `crates/wc-nav/src/casc.rs` reads the game client's
     files. Polestar's maps are never an input. `crates/wc-nav/src/geometry.rs` extracts terrain and collision data.
