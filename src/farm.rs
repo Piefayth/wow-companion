@@ -193,7 +193,7 @@ fn vendor_items(row: &str) -> impl Iterator<Item = (u32, u64)> + '_ {
 // The addon omits coin. Read just this field at the same pinned revision as its loot counts.
 fn coins(base: &Path, generation: &Generation, spells: &MapSpells, totals: &mut Map<u32, Samples>) -> io::Result<()> {
     #[derive(serde::Deserialize)]
-    struct Loot {
+    struct CoinRecords {
         sources: Map<String, Coin>,
     }
     #[derive(serde::Deserialize)]
@@ -202,7 +202,7 @@ fn coins(base: &Path, generation: &Generation, spells: &MapSpells, totals: &mut 
         copper: u64,
     }
     generation.datasets(base, &["loot"], |_, _, bytes| {
-        let data: Loot = serde_json::from_slice(bytes)?;
+        let data: CoinRecords = serde_json::from_slice(bytes)?;
         for (key, r) in data.sources {
             if r.copper > 0
                 && let Some(key) = loot_key(&key, spells)

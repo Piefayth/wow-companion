@@ -307,7 +307,7 @@ function Zone.questSections(q,block)
 	items(h and h.choices, c and c.choices, "reward:choice:")
 	section("choose-one", "Choose one", rows, whose)
 	rows = {}
-	for i, rep in ipairs(ti and ti.rewards or {}) do
+	for i, rep in ipairs(c and c.reputation or {}) do
 		rows[#rows+1] = WC.Row.Door{ key="reward:rep:" .. rep.faction .. ":" .. i,
 			name=Fmt.factionName(rep.faction) or "Unknown faction",
 			right=rep.amount and ("%+d rep"):format(rep.amount) or WC.Style.UNKNOWN,
@@ -414,9 +414,18 @@ function Zone.questHowSections(q)
 	end
 	if Q then rows[#rows + 1] = { key = "qhow:yours", note = "What your characters took, did and handed in comes from your play." } end
 	local c = C.Claims.Quest(q)
-	local s = c and C.Claims.Source(c.build, "quests.enUS")
-	if s then
-		rows[#rows + 1] = { key = "qhow:theirs", name = "Other players' records", right = egWords(c.build, c.sources, "quests.enUS") }
+	if c then
+		local source = egWords(c.build, c.sources, "quests.enUS")
+		rows[#rows + 1] = { key = "qhow:theirs", name = "Other players' records", right = source }
+		for _, r in ipairs(c.reputation) do
+			if r.tier or r.override then
+				rows[#rows + 1] = { key = "qhow:rep:" .. r.faction, name = Fmt.factionName(r.faction) or "Unknown faction",
+					right = join(", ", r.tier and "Tier " .. r.tier, r.override and "Override " .. r.override) }
+			end
+		end
+		if #c.reputation > 0 then
+			rows[#rows + 1] = { key = "qhow:reputation", note = ("Faction rewards come from quest definitions in %s."):format(source) }
+		end
 	end
 	local qo = C.Claims.QuestObjectives(q)
 	if qo then
@@ -432,14 +441,10 @@ function Zone.questHowSections(q)
 		end
 	end
 	local ti = C.Claims.TurnIn(q)
-	if ti and (#ti.obs > 0 or #ti.rewards > 0) then
-		for _, r in ipairs(ti.rewards) do
-			if r.tier or r.override then
-				rows[#rows + 1] = { key = "qhow:rep:" .. r.faction, name = Fmt.factionName(r.faction) or "Unknown faction",
-					right = join(", ", r.tier and "Tier " .. r.tier, r.override and "Override " .. r.override) }
-			end
-		end
+	if ti then
+		local src = 0
 		for _, o in ipairs(ti.obs) do
+			src = math.max(src, o.sources)
 			local cond = join(", ", o.level and ("lvl " .. o.level) or nil,
 				o.race,
 				Fmt.SIDE[o.side or ""],
@@ -461,10 +466,8 @@ function Zone.questHowSections(q)
 					name = "  " .. fname, right = rwords, atlas = "poi-town", dest = WC.Row.Place(P.thing("faction:" .. r.faction)) }
 			end
 		end
-		local src = 0
-		for _, o in ipairs(ti.obs) do src = math.max(src, o.sources or 0) end
-		rows[#rows + 1] = { key = "qhow:turnin", note = ("Turn-in payout and faction reward records come from %s."):format(
-			egWords(ti.build, src > 0 and src or nil, "turn_ins")) }
+		rows[#rows + 1] = { key = "qhow:turnin", note = ("Recorded turn-in payouts come from %s."):format(
+			egWords(ti.build, src, "turn_ins")) }
 	end
 	return { { part = "records", label = "Records", right = "", rows = rows },
 		{ part = "credits", label = "Credits", right = "", rows = { { key = "qhow:credits", kind = "door", name = "Credits", right = "", dest = WC.Row.Place(P.thing("credits:1")), icon = NOTE_ICON } } } }
@@ -1106,7 +1109,7 @@ function Zone.factionSections(factionId)
 		if #fr.quests > 0 then
 			local qrows = {}
 			for _, qid in ipairs(fr.quests) do
-				local ti = C.Claims.TurnIn(qid)
+				local ti, quest = C.Claims.TurnIn(qid), C.Claims.Quest(qid)
 				local obsVal, listVal
 				for _, o in ipairs(ti and ti.obs or {}) do
 					for _, r in ipairs(o.rep) do
@@ -1114,7 +1117,7 @@ function Zone.factionSections(factionId)
 					end
 					if obsVal then break end
 				end
-				for _, r in ipairs(ti and ti.rewards or {}) do
+				for _, r in ipairs(quest and quest.reputation or {}) do
 					if r.faction == factionId and r.amount then listVal = r.amount break end
 				end
 				local right = obsVal and ("%s%d rep (observed)"):format(obsVal >= 0 and "+" or "", obsVal)

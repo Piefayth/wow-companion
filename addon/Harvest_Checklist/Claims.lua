@@ -345,24 +345,30 @@ local function counted(f)
 	return out
 end
 
--- a quest: its title, levels, zone (an AreaTable ID), the quest after it and those before it, its
--- objectives ({ kind ("monster", "item", "object", ...), id, amount, objectiveId }), rewards (money, items,
--- choices), who gives and who takes it (the records' NPCs and objects), the sides it is for, the races
--- it is for (races: "*" every playable race, else { [race ID] = true }, the pack's from the client's
--- ChrRaces; nil when none recorded; Cl.ForRace) and its experience (xp: the client's QuestXP at its
--- level and difficulty, times its multiplier, the pack's; nil for a level that scales)
+local function columns(row)
+	local out = {}
+	for v in (row .. ","):gmatch("([^,]*),") do out[#out + 1] = v end
+	return out
+end
+
+-- Listed rewards share the quest definition's build. XP is absent for a scaling level.
+-- Races are "*" for all playable races or a set of ChrRaces IDs.
 function Cl.Quest(id)
 	return cached("quest", id, function(f)
 		local obj = {}
 		for r in (f[7] or ""):gmatch("[^;]+") do
-			local p = {}
-			for v in (r .. ","):gmatch("([^,]*),") do p[#p + 1] = v end
-			obj[#obj + 1] = { kind = p[1] or "", id = num(p[2] or ""), amount = num(p[3] or ""), objectiveId = num(p[4] or "") }
+			local p = columns(r)
+			obj[#obj + 1] = { kind = p[1], id = num(p[2]), amount = num(p[3]), objectiveId = num(p[4]) }
 		end
 		local prev = {}
 		for q in (f[16] or ""):gmatch("%d+") do prev[#prev + 1] = tonumber(q) end
+		local reputation = {}
+		for r in (f[17] or ""):gmatch("[^;]+") do
+			local p = columns(r)
+			reputation[#reputation + 1] = { faction = num(p[1]), tier = num(p[2]), override = num(p[3]), amount = num(p[4]) }
+		end
 		return { title = f[1] ~= "" and f[1] or nil, level = num(f[2]), minLevel = num(f[3]), zone = num(f[4]),
-			next = num(f[5]), objectives = obj, money = num(f[8]), items = counted(f[10]), choices = counted(f[11]),
+			next = num(f[5]), objectives = obj, money = num(f[8]), items = counted(f[10]), choices = counted(f[11]), reputation = reputation,
 			side = f[12], build = num(f[13]), givers = things(f[14]), enders = things(f[15]), prev = prev,
 			races = (f[6] == "*" and "*") or (f[6] and f[6] ~= "" and set(f[6])) or nil, xp = num(f[9] or "") }
 	end)
@@ -583,11 +589,6 @@ end
 local function flag(s)
 	if s == "0" or s == "1" then return s == "1" end
 end
-local function columns(row)
-	local out = {}
-	for v in (row .. ","):gmatch("([^,]*),") do out[#out + 1] = v end
-	return out
-end
 function Cl.Vendor(id)
 	return cached("vendor", id, function(f)
 		local rows = {}
@@ -711,7 +712,7 @@ function Cl.QuestSeen(id)
 	if q and (#q.givers > 0 or #q.enders > 0)
 		or C.Game.OnQuest(id) or C.Game.QuestDone(id) then return true end
 	local ti, obj, also = Cl.TurnIn(id), Cl.QuestObjectives(id), Cl.AlsoDone(id)
-	return ti and #ti.obs > 0 or also and also.characters > 0 or obj and (obj.completed or obj.failed
+	return ti ~= nil or also and also.characters > 0 or obj and (obj.completed or obj.failed
 		or next(obj.ticks) or next(obj.gossip) or next(obj.itemUses))
 end
 function Cl.ItemSeen(id)
@@ -870,11 +871,10 @@ function Cl.EncounterRolls(id) return (Cl.Reverse() or EMPTY_REV).encounter[id] 
 function Cl.ItemRolls(id) return (Cl.Reverse() or EMPTY_REV).item[id] or {} end
 function Cl.HiddenQuest(id) return (Cl.Reverse() or EMPTY_REV).hidden[id] end
 
--- Only a recorded payout can establish a turn-in. Join its reputation changes
--- by observation ID and keep cached reward tiers separate.
+-- Join measured reputation changes to the payout that recorded them.
 function Cl.TurnIn(questId)
 	return cached("turnIn", questId, function(f)
-		local obs, changes, rewards = {}, {}, {}
+		local obs, changes = {}, {}
 		for r in f[2]:gmatch("[^;]+") do
 			local p = columns(r)
 			local idx = num(p[1])
@@ -893,11 +893,7 @@ function Cl.TurnIn(questId)
 				sources = num(p[12]), rep = changes[idx] or {},
 			}
 		end
-		for r in f[3]:gmatch("[^;]+") do
-			local p = columns(r)
-			rewards[#rewards + 1] = { faction = num(p[1]), tier = num(p[2]), override = num(p[3]), amount = num(p[4]) }
-		end
-		return { obs = obs, rewards = rewards, build = num(f[4]) }
+		return { obs = obs, build = num(f[3]) }
 	end)
 end
 

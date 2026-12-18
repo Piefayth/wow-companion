@@ -123,10 +123,14 @@ class Publication(unittest.TestCase):
             assert(cost.currency == 3469 and cost.n == 125)
             local q = thing("quest", 8467)
             assert(q.source.build == "1.60.1.2" and q.payouts.source.build == "1.60.1.1")
+            assert(q.reputation[1].tier == 3 and q.source.link:match("/quests%.enUS%.json$"))
+            assert(q.payouts.source.link:match("/turn_ins%.json$"))
             local o = q.payouts.obs[1]
             assert(o.level == 55 and o.xp == 566 and o.money == 0 and o.sources == 2)
             assert(o.rep[1].faction == 576 and o.rep[1].change == 50 and o.rep[1].to == -2785)
-            assert(not thing("quest", 8468).payouts)
+            local listed = thing("quest", 8468)
+            assert(listed.source.build == "1.60.1.2" and listed.reputation[1].faction == 576)
+            assert(not listed.payouts and not HarvestChecklist.Claims.TurnIn(8468))
         """)
 
     def test_claims_readers(self):

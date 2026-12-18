@@ -477,10 +477,8 @@ impl Book {
                         "questText" => book.record(kind, id).text = row,
                         "questObj" => book.record(kind, id).objectives = row,
                         "turnIn" => {
-                            if !field(&row, 0).is_empty() {
-                                book.record(kind, id);
-                                book.turn_ins.insert(id, row);
-                            }
+                            book.record(kind, id);
+                            book.turn_ins.insert(id, row);
                         }
                         "vendor" => {
                             book.record(kind, id);
@@ -902,7 +900,7 @@ impl Book {
             "quest" => {
                 self.quest(r, &mut c, &mut b);
                 if let Some(row) = self.turn_ins.get(&id) {
-                    let build = self.builds.get(field(row, 3))?;
+                    let build = self.builds.get(field(row, 2))?;
                     c.insert("payouts".into(), json!({"obs": payouts(row)?, "build": build}));
                 }
             }

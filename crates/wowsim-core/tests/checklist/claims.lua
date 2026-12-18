@@ -13,7 +13,7 @@ CompendiumEGLink.npc[901] = "Claimed Wolf\t\t\t10\t12\t1\tBeast\t\t\t\t\t\t\t1\t
 CompendiumEGLink.npc[8] = "Seen Vendor\t\tH\t30\t30\t0\tHumanoid\tmerchant;binder\t" .. m .. ",520,520\t\t\t1\t\t1\t4\t\tH5"
 CompendiumEGLink.vendor[8] = "WARES\t1\t4"
 CompendiumEGLink.npc[907] = "Glimpsed Vendor\t\tH\t30\t30\t0\tHumanoid\tmerchant\t" .. m .. ",600,600\t\t\t1\t\t1\t4\t\tH5"
-CompendiumEGLink.quest[777] = "Claimed Errand\t12\t9\t14\t778\t2;95\tmonster,901,3;item,159,2\t250\t1450\t2589,1\t\tH\t1\tn900\tn8\t"
+CompendiumEGLink.quest[777] = "Claimed Errand\t12\t9\t14\t778\t2;95\tmonster,901,3;item,159,2\t250\t1450\t2589,1\t\tH\t1\tn900\tn8\t\t1,,12500,125"
 local many = { "777", "778@14" }
 for q = 1000, 1299 do many[#many + 1] = tostring(q) end
 CompendiumEGLink.zoneQuests = { [m] = table.concat(many, ";") }
