@@ -120,7 +120,7 @@ jobs:
           $zip = [System.IO.Compression.ZipFile]::OpenRead("dist/wow-companion-windows.zip")
           try {
             $entries = @($zip.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
-            foreach ($need in "wc-dev.exe", "wow-companion.exe", "wow-companion-setup.exe", "wow-companion-cpu.exe", "sherpa-onnx-c-api.dll", "onnxruntime.dll", "player/profile.template.md", "tools/game.py", "tools/agent_usage.py", "tools/auction_catalogue.py") {
+            foreach ($need in "wc-dev.exe", "wow-companion.exe", "wow-companion-setup.exe", "wow-companion-cpu.exe", "sherpa-onnx-c-api.dll", "onnxruntime.dll", "player/profile.template.md") {
               if ($need -notin $entries) { throw "archive missing expected entry: $need" }
             }
           } finally { $zip.Dispose() }
@@ -197,7 +197,7 @@ jobs:
           $zip = [System.IO.Compression.ZipFile]::OpenRead("dist/wow-companion-windows-cuda.zip")
           try {
             $entries = @($zip.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
-            foreach ($need in "wc-dev.exe", "wow-companion.exe", "wow-companion-setup.exe", "wow-companion-cpu.exe", "sherpa-onnx-c-api.dll", "onnxruntime.dll", "cudart64_12.dll", "cublas64_12.dll", "cublasLt64_12.dll", "player/profile.template.md", "tools/game.py") {
+            foreach ($need in "wc-dev.exe", "wow-companion.exe", "wow-companion-setup.exe", "wow-companion-cpu.exe", "sherpa-onnx-c-api.dll", "onnxruntime.dll", "cudart64_12.dll", "cublas64_12.dll", "cublasLt64_12.dll", "player/profile.template.md") {
               if ($need -notin $entries) { throw "archive missing expected entry: $need" }
             }
           } finally { $zip.Dispose() }

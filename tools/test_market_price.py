@@ -13,7 +13,6 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
-import market as pc  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 STANDIN = r"""
@@ -111,7 +110,7 @@ def main():
     got = (price.auction(l77), price.kind(l77), price.auction(plain), price.kind(plain))
     if got != (500, "77:5", 300, "77"):
         problems.append("an item not yet cached: %s, wanted its version priced at once (500, 77:5, 300, 77)" % (got,))
-    # One book for both implementations. Stack depth can be beyond the display's eight rungs.
+    # Stack depth can be beyond the display's eight rungs.
     g.STACK = lua.table_from({5: 20, 6: 1, 7: 20, 8: 20, 9: 20})
     books = {5: [(1, 713), (111, 111 * 1406), (1, 713), (7, 7 * 1405), (30, 0)],
              6: [(1, 400), (1, 50)], 7: [(1, 50), (2, 201)], 8: [(2, 0)],
@@ -120,10 +119,9 @@ def main():
     lua.execute("local scan = { taken = 123, items = BOOK }; WC.Market.Latest = function() return scan end")
     value_of = lua.eval("function(id) return (providers.price.valuation(id)) end")
     for i, expected in {5: 1406, 6: 50, 7: 100.5, 8: None, 9: 20, 10: None}.items():
-        value, basis = pc.valuation([(n, b, 2) for n, b in books[i]], g.STACK[i], None)
-        assert value == expected == value_of(i), i
+        assert expected == value_of(i), i
         if i == 7:
-            assert basis == "thin 3/20" and price.valuation(i)[3:] == ("Thin", 3, 20)
+            assert price.valuation(i)[3:] == ("Thin", 3, 20)
     lua.execute("""
         local p = providers.price
         WowCompanionMarketDemand = { at = 456, Horde = { [5] = { clearing = 1440.25 } } }

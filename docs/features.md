@@ -35,13 +35,13 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 
 - **Market scans** (SHIPS, `WowCompanion_Market`). Scan on the Counter tab, your press (one in 15 minutes, the server's); every listing is saved, and Market is the one source of every auction price of ours. The companion copies each scan to `%LOCALAPPDATA%\wow-companion\market\` and keeps it forever (`src/market.rs`).
 - **Prices in the Compendium** (SHIPS). An item's page: its price now, its usual band, how many leave a day, and its history as a chart; the Market list of what you hold and what moves.
-- **Trading** (SHIPS, `Trade.lua`, `agent/trading.md`). Bid, buy, post, cancel and collect mail, each a press of yours, all in a trade record. The agent keeps a research journal (`tools/journal.py`, `player/journal-*.json`). What to buy, how many and at most at what mean price is an errand's (`bought = { item, count, limit }`), pressed from the Errands tab or its row in an agent panel; no other addon sits in the purchase path.
+- **Trading** (SHIPS, `Trade.lua`, `agent/trading.md`). Bid, buy, post, cancel and collect mail, each a press of yours, all in a trade record. The agent keeps a research journal (`wow-companion journal`, `player/journal-*.json`). What to buy, how many and at most at what mean price is an errand's (`bought = { item, count, limit }`), pressed from the Errands tab or its row in an agent panel; no other addon sits in the purchase path.
 - **Auction posting from the bags** (SHIPS, `WowCompanion_Counter`). Counter tab: what is worth posting and why; posting length from sales evidence.
 
 ## Auction data from Blizzard
 
-- **Blizzard API fetch** (SHIPS, opt-in). With your own develop.battle.net client entered in setup, the watcher (Start) runs `tools/auctions.py` every 5 minutes, game open or not, fetching each house once its snapshot is 15 minutes old: network to Blizzard, needs Python, data deleted after 30 days. The secret is stored in `%LOCALAPPDATA%\wow-companion\blizzard.toml`.
-- **Sales on tooltips** (SHIPS). Units gone at the floor in the last day (bought, or cancelled at the cheapest price that stayed; a commodity gone above a cheaper one is left out) and their median price; `auctions.py` writes `Sales.lua` into the game's AddOns folder.
+- **Blizzard API fetch** (SHIPS, opt-in). With your own develop.battle.net client entered in setup, the watcher (Start) runs `src/auctions.rs` (`wow-companion auctions`) every 5 minutes, game open or not, fetching each house once its snapshot is 15 minutes old: network to Blizzard, data deleted after 30 days. The secret is stored in `%LOCALAPPDATA%\wow-companion\blizzard.toml`.
+- **Sales on tooltips** (SHIPS). Units gone at the floor in the last day (bought, or cancelled at the cheapest price that stayed; a commodity gone above a cheaper one is left out) and their median price; `src/auctions.rs` writes `Sales.lua` into the game's AddOns folder.
 
 ## Bags and items
 
@@ -56,7 +56,7 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 ## Loot and farming
 
 - **Loot tallies and tooltips** (SHIPS, `WowCompanion_Loot`). What your kills, skinning, gathering and fishing gave, read on the Compendium's pages (a creature's drops, an object's, a zone's, the Haul of a session or all time).
-- **Farm ranking** (SHIPS, Python, network). `tools/farm.py` ranks farms from your kills plus other players' kills on Forever (EG Link, CC BY 4.0), downloaded once.
+- **Farm ranking** (SHIPS, network). `wow-companion farm` ranks farms from your kills plus other players' kills on Forever (EG Link, CC BY 4.0), downloaded once.
 - **Game data tables** (SHIPS, Rust, network). `src/items.rs` fetches the client's DB2s from wago.tools once per build.
 
 ## Data collection (Harvest)

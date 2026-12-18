@@ -201,7 +201,7 @@ def plate_reach(record):
 
 
 def journal(args):
-    """Edges with the life's GUID, the path and kills, as journal.py joined them for the sync:
+    """Edges with the life's GUID, the path and kills, as joined for the sync:
     a life number is the UI session's (a login or reload starts a new scope)."""
     import harvest
     maps = pt.frames(args.data)

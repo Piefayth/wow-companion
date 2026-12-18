@@ -3342,13 +3342,16 @@ dependencies = [
 name = "wow-companion"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "crc32fast",
  "flate2",
+ "libc",
  "mlua",
  "raw-window-handle",
  "regex",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "toml",
  "url",
  "webview2-com",
