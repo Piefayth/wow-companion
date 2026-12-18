@@ -887,20 +887,41 @@ impl Store {
         Ok(Ok((effective_limit, max_verify)))
     }
 
-    /// Non-blocking file-locked semaphore for heavy `VERIFY` runs (`0..limit`).
-    /// OS releases the exclusive lock automatically when `VerifyPermit` is dropped or the process dies.
-    pub fn try_acquire_verify_permit(&self, limit: usize) -> Option<VerifyPermit> {
-        let cap = limit.max(1);
-        for idx in 0..cap {
-            let path = self.root.join(format!(".verify-{idx}.lock"));
-            let Ok(file) = OpenOptions::new().create(true).read(true).write(true).open(&path) else {
-                continue;
-            };
-            if file.try_lock().is_ok() {
-                return Some(VerifyPermit { _file: file });
+    /// Non-blocking file-locked semaphore for heavy `VERIFY` runs.
+    /// Counts total active permits across `0..max_verify` before claiming one, so reserving an
+    /// express lane (`effective_limit < max_verify`) can never be bypassed when a P0 holds a
+    /// higher-indexed lock while a lower index frees up. OS releases locks automatically on drop/death.
+    pub fn try_acquire_verify_permit(&self, effective_limit: usize, max_verify: usize) -> Option<VerifyPermit> {
+        let total = max_verify.max(effective_limit).max(1);
+        let cap = effective_limit.clamp(1, total);
+        self.with_lock(|| {
+            let mut busy = 0usize;
+            let mut candidate: Option<fs::File> = None;
+            for idx in 0..total {
+                let path = self.root.join(format!(".verify-{idx}.lock"));
+                let Ok(file) = OpenOptions::new().create(true).read(true).write(true).open(&path) else {
+                    continue;
+                };
+                if file.try_lock().is_ok() {
+                    if candidate.is_none() {
+                        candidate = Some(file);
+                    } else {
+                        let _ = file.unlock();
+                    }
+                } else {
+                    busy += 1;
+                }
             }
-        }
-        None
+            if busy >= cap {
+                if let Some(f) = candidate {
+                    let _ = f.unlock();
+                }
+                return Ok(None);
+            }
+            Ok(candidate.map(|file| VerifyPermit { _file: file }))
+        })
+        .ok()
+        .flatten()
     }
 
     pub fn fingerprint(&self) -> u64 {
@@ -1520,16 +1541,16 @@ mod tests {
     fn verify_permit_enforces_limit_and_releases_on_drop() {
         use super::{Store, free_ram_gb};
         use std::fs;
-        let dir = std::env::temp_dir().join(format!("wc-orch-vperm-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("wc-orch-vperm-basic-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let store = Store::open(Some(dir.clone()), Some(dir.join("pool"))).unwrap();
 
-        let p0 = store.try_acquire_verify_permit(2).expect("permit 0");
-        let p1 = store.try_acquire_verify_permit(2).expect("permit 1");
-        assert!(store.try_acquire_verify_permit(2).is_none(), "limit 2 reached");
+        let p0 = store.try_acquire_verify_permit(2, 2).expect("permit 0");
+        let p1 = store.try_acquire_verify_permit(2, 2).expect("permit 1");
+        assert!(store.try_acquire_verify_permit(2, 2).is_none(), "limit 2 reached");
         drop(p0);
-        let p2 = store.try_acquire_verify_permit(2).expect("re-acquired after drop");
-        assert!(store.try_acquire_verify_permit(2).is_none(), "limit 2 reached again");
+        let p2 = store.try_acquire_verify_permit(2, 2).expect("re-acquired after drop");
+        assert!(store.try_acquire_verify_permit(2, 2).is_none(), "limit 2 reached again");
         drop(p1);
         drop(p2);
         if cfg!(windows) {
@@ -1796,6 +1817,33 @@ mod tests {
         let _guard2 = store.acquire_rebuild_lock().unwrap();
         store.request_cancel("t-cancel").unwrap();
         store.wait_for_rebuild("t-cancel");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn verify_permit_counts_total_busy_so_p1_cannot_steal_reserved_p0_lane() {
+        use super::Store;
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("wc-orch-vperm-express-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::open(Some(dir.clone()), Some(dir.join("pool"))).unwrap();
+
+        // Fill all 4 permits, then release index 2 while index 3 (the P0 express lane) stays held.
+        let _p0 = store.try_acquire_verify_permit(4, 4).unwrap();
+        let _p1 = store.try_acquire_verify_permit(4, 4).unwrap();
+        let p2 = store.try_acquire_verify_permit(4, 4).unwrap();
+        let _p3 = store.try_acquire_verify_permit(4, 4).unwrap();
+        drop(p2);
+
+        // 3 of 4 are busy (0, 1, 3): a P1 capped at 3/4 MUST be refused even though index 2 is free.
+        assert!(
+            store.try_acquire_verify_permit(3, 4).is_none(),
+            "P1 must not take the 4th total slot when P0 express lane (index 3) is held"
+        );
+        // A P0 with limit 4/4 CAN claim the free slot (index 2).
+        let p_p0 = store.try_acquire_verify_permit(4, 4);
+        assert!(p_p0.is_some());
+        drop(p_p0);
         let _ = fs::remove_dir_all(&dir);
     }
 }

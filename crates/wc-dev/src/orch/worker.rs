@@ -287,7 +287,7 @@ pub fn run_task(
                         &format!(
                             "VERIFY failed after {} fix round(s) on branch {branch}:\n{}",
                             policy.max_ci_rounds,
-                            tail_lines(&failure_excerpt, 30)
+                            extract_failure_summary(&failure_excerpt, 45)
                         ),
                     );
                 }
@@ -654,7 +654,7 @@ fn build_fix_prompt(
         title = task.title,
         spec = spec.trim(),
         diff_stat = diff_stat.trim(),
-        failure = tail_lines(failure, 80),
+        failure = extract_failure_summary(failure, 90),
     )
 }
 
@@ -1258,7 +1258,7 @@ fn acquire_verify_permit(
         }
         let msg = match store.verify_slot_budget(my_rank) {
             Ok(Ok((limit, max_verify))) => {
-                if let Some(permit) = store.try_acquire_verify_permit(limit) {
+                if let Some(permit) = store.try_acquire_verify_permit(limit, max_verify) {
                     set_waiting(false);
                     return Ok(Some(permit));
                 }
@@ -1271,7 +1271,7 @@ fn acquire_verify_permit(
             Ok(Err(yield_msg)) => yield_msg,
             Err(_) => {
                 let limit = fallback_max_verify.max(1);
-                if let Some(permit) = store.try_acquire_verify_permit(limit) {
+                if let Some(permit) = store.try_acquire_verify_permit(limit, limit) {
                     set_waiting(false);
                     return Ok(Some(permit));
                 }
@@ -1661,6 +1661,78 @@ pub fn tail_lines(s: &str, n: usize) -> String {
     }
 }
 
+/// Extract every failing check headline plus assertion/panic details from `wc-dev verify` output
+/// so neither FIX prompts nor `decision_prompt` drop earlier `FAIL` suites behind long Cargo tails.
+pub fn extract_failure_summary(output: &str, max_lines: usize) -> String {
+    let lines: Vec<&str> = output.lines().collect();
+    let mut headers: Vec<&str> = Vec::new();
+    for &line in &lines {
+        let t = line.trim();
+        let is_header = t.starts_with("FAIL ")
+            || t.starts_with("blocked ")
+            || t.starts_with("error: ")
+            || t.ends_with("--- FAILED")
+            || t.ends_with(" ... FAILED");
+        if is_header && !headers.contains(&line) {
+            headers.push(line);
+        }
+    }
+
+    let mut details: Vec<&str> = Vec::new();
+    let detail_budget = max_lines.saturating_sub(headers.len() + 4);
+    for (i, &line) in lines.iter().enumerate() {
+        if details.len() >= detail_budget {
+            break;
+        }
+        let t = line.trim();
+        let is_detail_start = t.starts_with("FAIL ")
+            || t.starts_with("blocked ")
+            || (t.starts_with("---- ") && t.ends_with(" stdout ----"))
+            || t.contains("AssertionError")
+            || t.contains("panicked at")
+            || t.starts_with("error[")
+            || t.starts_with("error: ");
+        if !is_detail_start {
+            continue;
+        }
+        let end = (i + 12).min(lines.len());
+        for &l in &lines[i..end] {
+            if details.len() >= detail_budget {
+                break;
+            }
+            if l.trim_start().starts_with("ok   ") && l != line {
+                break;
+            }
+            if !details.contains(&l) {
+                details.push(l);
+            }
+        }
+    }
+
+    if headers.is_empty() && details.is_empty() {
+        return tail_lines(output, max_lines);
+    }
+
+    let mut out: Vec<&str> = Vec::new();
+    if !headers.is_empty() {
+        out.push("Failing checks:");
+        out.extend(headers);
+    }
+    if !details.is_empty() {
+        if !out.is_empty() {
+            out.push("");
+            out.push("Details:");
+        }
+        out.extend(details);
+    }
+    if let Some(&last) = lines.iter().rev().find(|l| !l.trim().is_empty())
+        && !out.contains(&last)
+    {
+        out.push(last);
+    }
+    out.join("\n")
+}
+
 fn first_line(s: &str) -> String {
     s.lines()
         .find(|l| !l.trim().is_empty())
@@ -1875,5 +1947,38 @@ mod tests {
         assert_eq!(v.verdict, "must_fix");
         assert_eq!(v.must_fix, vec!["missing test"]);
         assert_eq!(v.backlog, vec!["refactor later"]);
+    }
+
+    #[test]
+    fn extract_failure_summary_keeps_all_earlier_python_fails_before_long_cargo_tail() {
+        let mut lines = vec![
+            "FAIL test_input_latency.py 10.0s wall".to_string(),
+            "AssertionError: expected usage snapshot".to_string(),
+            "FAIL test_offline_ui.py 50.9s wall".to_string(),
+            "FAIL test_presence_batch.py 18.0s wall".to_string(),
+        ];
+        for i in 0..120 {
+            lines.push(format!("ok   test_unrelated_{i}.py 1.0s wall"));
+        }
+        lines.extend([
+            "FAIL cargo test --workspace --locked --quiet 180s wall".to_string(),
+            "test usage::tests::fresh_resets_once ... FAILED".to_string(),
+            "---- usage::tests::fresh_resets_once stdout ----".to_string(),
+            "thread 'usage::tests::fresh_resets_once' panicked at src/usage.rs:42".to_string(),
+            "105 ok, 0 same, 4 FAIL, 0 blocked, 919.7s wall".to_string(),
+        ]);
+        let summary = super::extract_failure_summary(&lines.join("\n"), 45);
+        for needle in [
+            "FAIL test_input_latency.py",
+            "FAIL test_offline_ui.py",
+            "FAIL test_presence_batch.py",
+            "FAIL cargo test --workspace",
+            "usage::tests::fresh_resets_once ... FAILED",
+            "AssertionError: expected usage snapshot",
+            "panicked at src/usage.rs:42",
+            "105 ok, 0 same, 4 FAIL",
+        ] {
+            assert!(summary.contains(needle), "missing {needle:?} in:\n{summary}");
+        }
     }
 }

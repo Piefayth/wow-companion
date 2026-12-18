@@ -204,10 +204,10 @@ fn commands_and_shared_preparation() -> Result<()> {
             }
             expected.push(prep);
         }
+        expected.extend(p.cargo.iter().filter(|name| !blocked.contains(name)));
         if p.prepare.contains(&TRAVEL) {
             expected.push("independent")
         }
-        expected.extend(p.cargo.iter().filter(|name| !blocked.contains(name)));
         assert_eq!(calls.into_inner().unwrap(), expected);
         for id in blocked {
             assert_eq!(result[id], State::Blocked)
@@ -225,7 +225,7 @@ fn commands_and_shared_preparation() -> Result<()> {
         calls.lock().unwrap().push(name.to_owned());
         if name == WORK_CLOCK { State::Fail } else { State::Ok }
     })?;
-    assert_eq!(calls.into_inner().unwrap(), [WORK_CLOCK, LINT, WORKSPACE]);
+    assert_eq!(calls.into_inner().unwrap(), [WORK_CLOCK, WORKSPACE, LINT]);
     assert_eq!(result["test_a.py"], State::Blocked);
     Ok(())
 }
