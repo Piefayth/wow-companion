@@ -28,14 +28,14 @@ use std::{
 pub enum Action {
     /// Record both reports and refresh the derived impact coverage cache.
     Run {
-        /// Concurrent workers (WC_TEST_WORKERS, default 3).
+        /// Concurrent workers (WC_TEST_WORKERS, else auto-sized by WoW state).
         #[arg(long)]
         jobs: Option<NonZeroUsize>,
         tests: Vec<String>,
     },
     /// Record missing or stale per-suite coverage into target/wc-dev for `wc-dev impact`.
     Record {
-        /// Concurrent workers (WC_TEST_WORKERS, default 3).
+        /// Concurrent workers (WC_TEST_WORKERS, else auto-sized by WoW state).
         #[arg(long)]
         jobs: Option<NonZeroUsize>,
         /// Re-record even when the cached entry is already fresh.
@@ -50,10 +50,10 @@ pub enum Action {
 fn worker_count(jobs: Option<NonZeroUsize>) -> Result<usize> {
     Ok(match jobs {
         Some(n) => n.get(),
-        None => env::var("WC_TEST_WORKERS")
-            .unwrap_or_else(|_| "3".into())
-            .parse::<NonZeroUsize>()?
-            .get(),
+        None => match env::var("WC_TEST_WORKERS") {
+            Ok(v) => v.parse::<NonZeroUsize>()?.get(),
+            Err(_) => crate::queue::budget().test_workers,
+        },
     })
 }
 
