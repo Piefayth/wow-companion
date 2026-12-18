@@ -1,21 +1,3 @@
-"""Exercise the actual HUD each frame. Optional argument: archived fieldlaps/.../poses.csv.
-
-The recording contains sampled bearings, not intermediate frames or altitude. Replay
-each recorded target as a held input and interpolate player facing on its shortest arc.
-This tests presentation, not whether a different solver would find more directions.
-"""
-import csv
-import math
-import sys
-from pathlib import Path
-sys.path.insert(0,str(Path(__file__).resolve().parent))
-import harness_arrow as ar
-import luagame
-
-L=luagame.runtime()
-ar.game(L)
-L.execute(Path(ar.ARROW).read_bytes())
-L.execute("""
 Player.speed=7
 Maps[3000]={name="lab",cont=1,north0=100,west0=200}
 WC.Has=function() return false end
@@ -62,31 +44,30 @@ function replan()
  state().way=nil; ARROW_FRAME:OnUpdate(1/60)
  assert(socket:IsShown() and select(3,WC.Arrow.Display())==nil and WC.Arrow.At()==nil)
 end
-""")
-wrap=lambda x: math.remainder(x,2*math.pi)
-trip,draw=L.globals().trip,L.globals().draw
-for hz in (30,60,144):
-    trip();dt=1/hz
-    assert abs(draw(0,0,dt))<1e-10
-    prev_err=math.pi
-    for i in range(1,hz//2+1):
-        face=2.1 if i>2 else 0
-        got=wrap(draw(math.pi,face,dt)+face)
-        err=abs(wrap(math.pi-got))
-        assert err<=prev_err+1e-9
-        prev_err=err
-    assert prev_err<1e-3
-    assert draw(None,1,dt) is None
-    # no floor: at rest, and a fix after it shown at once
-    L.globals().floors(1,dt)
-    assert abs(draw(.7,1,dt)+.3)<1e-10
-    assert abs(draw(.7,-2,dt)-2.7)<1e-10
-    trip();draw(math.radians(179),0,dt)
-    got=wrap(draw(math.radians(-179),0,dt))
-    assert abs(wrap(math.radians(-179)-got))<math.radians(2)
-    L.globals().replan()
-print("PASS: shortest arc, half-turn <=0.5s, immediate facing, no stale hand across floor loss/replan/re-aim.")
-L.execute("""
+
+local function wrap(a) return (a+math.pi)%(2*math.pi)-math.pi end
+for _,hz in ipairs({30,60,144}) do
+    trip()
+    local dt=1/hz
+    assert(math.abs(draw(0,0,dt))<1e-10)
+    local previous=math.pi
+    for i=1,hz/2 do
+        local face=i>2 and 2.1 or 0
+        local error=math.abs(wrap(math.pi-draw(math.pi,face,dt)-face))
+        assert(error<=previous+1e-9)
+        previous=error
+    end
+    assert(previous<1e-3 and draw(nil,1,dt)==nil)
+    floors(1,dt)
+    assert(math.abs(draw(.7,1,dt)+.3)<1e-10)
+    assert(math.abs(draw(.7,-2,dt)-2.7)<1e-10)
+    trip()
+    draw(math.rad(179),0,dt)
+    assert(math.abs(wrap(math.rad(-179)-draw(math.rad(-179),0,dt)))<math.rad(2))
+    replan()
+end
+
+do
 trip()
 local a;for i=1,60 do local k,v=debug.getupvalue(WC.Arrow.Display,i);if k=='aim' then a=v;break end end
 a.want=nil;a.run=7;a.swim=4.72
@@ -103,10 +84,9 @@ finish(30)
 ARROW_FRAME:OnUpdate(1/60)
 assert(a.at and a.at.p==0 and not a.why and tries==2)
 WC.Travel=nil;Harvest=nil;PROVIDED.release()
-""")
-print("PASS: a busy height reader accepted one retry, no duplicate in-flight probe; ordinal zero recovered.")
+end
 
-L.execute("""
+do
 -- 1. Interrupted height probe (cb(nil)) clears floorQuery and recovers after short backoff
 trip()
 local a;for i=1,60 do local k,v=debug.getupvalue(WC.Arrow.Display,i);if k=='aim' then a=v;break end end
@@ -162,10 +142,9 @@ busy=false
 ARROW_FRAME:OnUpdate(1/60); RunJobs()
 assert(planned==1 and calls==2)
 WC.Travel=nil;Harvest=nil;PROVIDED.release()
-""")
-print("PASS: resolveFloor recovers from cb(nil) and tracked.Corpse; initial plan retries busy height on ambiguous sample.")
+end
 
-L.execute("""
+do
 -- 4. Minimap/map route invariants: stays visible during replan, stays attached (from=true), advances & paints in combat
 -- (its paint a job of the arrow's, which runs in fights)
 local lastLines, clears = nil, 0
@@ -216,8 +195,9 @@ assert(clears == clearsBefore, 'replan cleared minimap route')
 PROVIDED.release()
 assert(clears == clearsBefore + 1, 'release did not clear minimap route')
 WC.Has, WC.Use, WC.Travel, Fight = origHas, origUse, nil, false
-""")
-said = L.execute("""
+end
+
+do
 local words
 for _, m in pairs(Made) do if m.kind == "FontString" then words = words or m end end
 LOAD_TRAVEL = LOAD_TRAVEL or function() end
@@ -231,18 +211,15 @@ for _, fight in ipairs({ true, false }) do
 	PROVIDED.release()
 end
 Fight = false
-return table.concat(out, " | ")
-""")
-assert said == "Finding direction... | Finding direction...", said
-print("PASS: minimap route stays visible during replan, stays attached (from=true), and advances/paints in combat; no stale distance without a direction.")
+assert(table.concat(out, " | ")=="Finding direction... | Finding direction...")
+end
 
-# Loss of contact withdraws the hand until the replacement is steerable.
-looks = L.execute("""
+do
 local words
 for _, m in pairs(Made) do if m.kind == "FontString" then words = words or m end end
 local function aimOf() for i=1,60 do local k,v=debug.getupvalue(WC.Arrow.Display,i);if k=='aim' then return v end end end
 local socket
-for _, m in ipairs(Made) do if rawget(m, "texture") == [[Interface\\Buttons\\UI-RadioButton]] then socket = m end end
+for _, m in ipairs(Made) do if rawget(m, "texture") == [[Interface\Buttons\UI-RadioButton]] then socket = m end end
 Player.north, Player.west, Player.facing, Player.speed = 0, 0, 0, 7
 local T = LAB_TRAVEL
 WC.Travel = T
@@ -291,27 +268,4 @@ end
 assert(plans == 1 and shownNew and waiting >= 10)
 PROVIDED.release()
 WC.Travel = LAB_TRAVEL
-return waiting
-""")
-print("PASS: no stale direction over %d replanning frames, then immediate guidance." % looks)
-
-if len(sys.argv)>1:
-    with open(sys.argv[1],newline="",encoding="utf-8") as f: rows=list(csv.DictReader(f))
-    for hz in (30,60,144):
-        prev=None; old=[];new=[];gaps=0
-        for r in rows:
-            leg,t,f=int(r['leg']),float(r['seconds']),float(r['facing'])
-            a=float(r['companion_angle']) if r['companion_state']=='route' and r['companion_angle']!='-' else None
-            if r['companion_state']=='route' and a is None:gaps+=1
-            moving=float(r['speed'])>0 and r['polestar_state']=='travel' and r['polestar_angle']!='-'
-            if prev is None or leg!=prev[0]:trip();prev=None
-            span=t-prev[1] if prev else 1/hz
-            count=max(1,round(span*hz))
-            face0=prev[2] if prev else f
-            for j in range(1,count+1):
-                h=draw(None if a is None else a+f,face0+wrap(f-face0)*j/count,span/count)
-            if prev and moving and prev[5] and a is not None and prev[3] is not None and span<=.16 and abs(wrap(f-prev[2]))<=math.radians(10):
-                old.append(abs(math.degrees(wrap(a-prev[3]))))
-                new.append(abs(math.degrees(wrap(h-prev[4]))))
-            prev=(leg,t,f,a,h,moving)
-        print(f"{hz} Hz, {len(old)} matched intervals, >90 deg: {sum(i>90 for i in old)} -> {sum(i>90 for i in new)}; max {max(old):.1f} -> {max(new):.1f} deg; {gaps} absent sampled inputs left non-directional.")
+end
