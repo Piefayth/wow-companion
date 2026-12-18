@@ -12,31 +12,18 @@ const AREAS: &[(&str, &str, &str)] = &[
         "agent_ergonomics api_surface game_data guard inputs luagame plants repository_paths requirements",
         "",
     ),
-    (
-        "compendium",
-        "book chart checkpoint claim_zones combatlog compendium_chart_mouse compendium_find_input compendium_foundations
-        compendium_layout compendium_models compendium_mouse_commands compendium_mouse_map
-        compendium_pad_read compendium_pad_sections compendium_passive_facts compendium_precompute
-        compendium_priority_live compendium_providers compendium_quotes compendium_recent
-        compendium_row_input compendium_spells compendium_trail compendium_wave3 creature_map
-        drop_geography eglink_gaps eglink_pack harvest harvest_archive harvest_mode loot lootdata map_look
-        map_overlays npc_identity pack_publish places_fusion places_pack
-        presence_batch record_off sim_places spells_pack terrain_publish",
-        "agent_panel combat_window startup_clock items nav window_cross page_chrome npc_guides crown",
-    ),
+    ("compendium", "", ""),
     (
         "agent",
         "agent_panel agent_usage bar_step combat_window dynamic_tabs export
         jobs link_receipts preview preview_lock preview_session providers sandbox saveguard startup_clock
         stream_channel transcript_live triage wowsim_fidelity",
-        "chat_motion controller_mouse_parity mouse_controls tabs page_chrome window_cross
-        compendium_providers compendium_quotes",
+        "chat_motion controller_mouse_parity mouse_controls tabs page_chrome window_cross",
     ),
     (
         "nav",
         "arrow_display arrow_incidents crown nav_corpse nav_stability npc_guides plan route thunder_bluff",
-        "nav terrain_publish creature_map compendium_precompute compendium_providers
-        errands_route agent_panel",
+        "nav errands_route agent_panel",
     ),
     (
         "market",
@@ -45,8 +32,7 @@ const AREAS: &[(&str, &str, &str)] = &[
         errands_row_input houselog item_asks item_card items mail_places mailbox
         market_price market_scan money_words post purchase reads saves
         selection_leaves tool_page_waits",
-        "chart compendium_quotes compendium_providers presence_batch agent_panel input_parity
-        mouse_buttons page_chrome window_cross",
+        "agent_panel input_parity mouse_buttons page_chrome window_cross",
     ),
     (
         "motion",
@@ -59,8 +45,7 @@ const AREAS: &[(&str, &str, &str)] = &[
     (
         "mcp",
         "",
-        "agent_panel link_receipts sandbox export jobs stream_channel compendium_providers
-        compendium_precompute presence_batch items harvest combatlog crafts market_price
+        "agent_panel link_receipts sandbox export jobs stream_channel items crafts market_price
         market_scan money_words saves errand_kinds errands_route",
     ),
 ];
@@ -73,9 +58,6 @@ pub const COMPANION_BINARY: &[&str] = &[
     "test_guard.py",
     "test_fullstack_sim.py",
     "test_items.py",
-    "test_presence_batch.py",
-    "test_harvest.py",
-    "test_map_overlays.py",
     "test_offline_ui.py",
     "test_ui_design.py",
     "test_window_standalone.py",
@@ -113,11 +95,10 @@ pub fn prebuilt() -> [(&'static str, String); 3] {
 
 const SEEDS: &[(&str, &[&str])] = &[
     (
-        "test_book.py test_chart.py test_market_price.py test_nav.py test_purchase.py test_reads.py",
+        "test_market_price.py test_nav.py test_purchase.py test_reads.py",
         &["300", "71346"],
     ),
     ("test_post.py", &["400", "71346"]),
-    ("test_checkpoint.py", &["6", "71346"]),
     ("test_saveguard.py", &["71346"]),
 ];
 

@@ -1,0 +1,262 @@
+{
+  "SpellName": [
+    {
+      "ID": 1,
+      "Name_lang": "Alpha [50%] \"X\""
+    },
+    {
+      "ID": 2,
+      "Name_lang": "alpha"
+    },
+    {
+      "ID": 3,
+      "Name_lang": "ALPHA"
+    },
+    {
+      "ID": 4,
+      "Name_lang": "QATest dummy"
+    },
+    {
+      "ID": 5,
+      "Name_lang": "  "
+    },
+    {
+      "ID": 6,
+      "Name_lang": "Hidden"
+    },
+    {
+      "ID": 7,
+      "Name_lang": "Tagged"
+    },
+    {
+      "ID": 8,
+      "Name_lang": "Unyielding"
+    },
+    {
+      "ID": 9,
+      "Name_lang": "Example [DNT]"
+    },
+    {
+      "ID": 10,
+      "Name_lang": "Pet"
+    },
+    {
+      "ID": 11,
+      "Name_lang": "Test of Faith"
+    },
+    {
+      "ID": 12,
+      "Name_lang": "Label"
+    }
+  ],
+  "Spell": [
+    {
+      "ID": 1,
+      "NameSubtext_lang": "Rank 2",
+      "Description_lang": "private sentinel tooltip"
+    },
+    {
+      "ID": 7,
+      "NameSubtext_lang": "QASpell"
+    },
+    {
+      "ID": 12,
+      "NameSubtext_lang": "TEST"
+    }
+  ],
+  "SpellEffect": [
+    {
+      "SpellID": 1,
+      "Effect": 6,
+      "EffectAura": 0
+    },
+    {
+      "SpellID": 3,
+      "Effect": 0,
+      "EffectAura": 2
+    }
+  ],
+  "SpellAuraOptions": [
+    {
+      "SpellID": 2,
+      "CumulativeAura": 2,
+      "ProcCharges": 0,
+      "ProcTypeMask_0": 0,
+      "ProcTypeMask_1": 0,
+      "ProcCategoryRecovery": 0,
+      "SpellProcsPerMinuteID": 0
+    },
+    {
+      "SpellID": 8,
+      "CumulativeAura": 0,
+      "ProcCharges": 0,
+      "ProcTypeMask_0": 0,
+      "ProcTypeMask_1": 0,
+      "ProcCategoryRecovery": 0,
+      "SpellProcsPerMinuteID": 0
+    }
+  ],
+  "SpellMisc": [
+    {
+      "SpellID": 1,
+      "SchoolMask": 4,
+      "DifficultyID": 0,
+      "Attributes_0": 32
+    },
+    {
+      "SpellID": 1,
+      "SchoolMask": 8,
+      "DifficultyID": 1,
+      "Attributes_0": 0
+    }
+  ],
+  "SpellCooldowns": [
+    {
+      "SpellID": 1,
+      "DifficultyID": 0,
+      "RecoveryTime": 5,
+      "CategoryRecoveryTime": 7
+    },
+    {
+      "SpellID": 1,
+      "DifficultyID": 1,
+      "RecoveryTime": 9,
+      "CategoryRecoveryTime": 11
+    }
+  ],
+  "ChrClasses": [
+    {
+      "ID": 1
+    },
+    {
+      "ID": 2
+    },
+    {
+      "ID": 8
+    }
+  ],
+  "Profession": [
+    {
+      "SkillLineID": 30
+    }
+  ],
+  "SkillLine": [
+    {
+      "ID": 20,
+      "ParentSkillLineID": 0,
+      "CategoryID": 7
+    },
+    {
+      "ID": 30,
+      "ParentSkillLineID": 0,
+      "CategoryID": 11
+    },
+    {
+      "ID": 31,
+      "ParentSkillLineID": 30,
+      "CategoryID": 11
+    },
+    {
+      "ID": 40,
+      "ParentSkillLineID": 0,
+      "CategoryID": 7
+    },
+    {
+      "ID": 41,
+      "ParentSkillLineID": 0,
+      "CategoryID": 7
+    }
+  ],
+  "SkillRaceClassInfo": [
+    {
+      "SkillID": 20,
+      "ClassMask": 129
+    },
+    {
+      "SkillID": 41,
+      "ClassMask": -1
+    }
+  ],
+  "SkillLineAbility": [
+    {
+      "Spell": 1,
+      "SkillLine": 20,
+      "ClassMask": 128
+    },
+    {
+      "Spell": 2,
+      "SkillLine": 31,
+      "ClassMask": 0
+    },
+    {
+      "Spell": 3,
+      "SkillLine": 20,
+      "ClassMask": 0
+    },
+    {
+      "Spell": 3,
+      "SkillLine": 31,
+      "ClassMask": 0
+    },
+    {
+      "Spell": 10,
+      "SkillLine": 40,
+      "ClassMask": 0
+    },
+    {
+      "Spell": 11,
+      "SkillLine": 41,
+      "ClassMask": 0
+    }
+  ],
+  "TalentTab": [
+    {
+      "ID": 10,
+      "ClassMask": 128
+    }
+  ],
+  "Talent": [
+    {
+      "ID": "7",
+      "TabID": 10,
+      "ClassID": 0,
+      "SpellID": 0,
+      "SpellRank_0": 1,
+      "SpellRank_1": 6
+    }
+  ],
+  "TraitDefinition": [
+    {
+      "ID": "20",
+      "SpellID": 3
+    },
+    {
+      "ID": "21",
+      "SpellID": 8
+    }
+  ],
+  "TraitNodeEntry": [
+    {
+      "ID": "7",
+      "TraitDefinitionID": "20"
+    }
+  ],
+  "TraitNodeXTraitNodeEntry": [
+    {
+      "TraitNodeEntryID": "7",
+      "TraitNodeID": "30"
+    }
+  ],
+  "TraitNode": [
+    {
+      "ID": "30",
+      "TraitTreeID": 40
+    }
+  ],
+  "SkillLineXTraitTree": [
+    {
+      "TraitTreeID": 40,
+      "SkillLineID": 20
+    }
+  ]
+}

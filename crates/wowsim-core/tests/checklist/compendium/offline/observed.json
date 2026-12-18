@@ -1,0 +1,58 @@
+{
+  "playerCasts": {
+    "19049": "2026-12-03"
+  },
+  "files": {
+    "player file name": {}
+  },
+  "creatures": {
+    "10": {
+      "spells": {
+        "1": [
+          "name",
+          2,
+          3,
+          1
+        ],
+        "55": [
+          "aura",
+          0,
+          0,
+          8
+        ]
+      }
+    },
+    "20": {
+      "name": "private creature name",
+      "spells": {
+        "1": [
+          "private spell name",
+          1,
+          2,
+          3
+        ],
+        "4": [
+          "private spell name",
+          2,
+          4,
+          0
+        ],
+        "8": [
+          "zero",
+          0,
+          0,
+          0
+        ],
+        "55": [
+          "aura",
+          0,
+          0,
+          6
+        ]
+      }
+    },
+    "30": {
+      "spells": {}
+    }
+  }
+}
