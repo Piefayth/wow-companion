@@ -44,7 +44,9 @@ local recent, RECENT_FOR = K.recent, 30
 -- drawn red), keep = no expiry. No text clears the row.
 local function setRecent(slot, text, opts)
 	opts = opts or {}
-	recent[slot or ""] = text and { text = text, at = GetTime(), state = opts.state, keep = opts.keep } or nil
+	slot = slot or ""
+	if opts.n and recent[slot] and (recent[slot].n or 0) > opts.n then return end
+	recent[slot] = text and { text = text, n = opts.n, at = GetTime(), state = opts.state, keep = opts.keep } or nil
 end
 function WowCompanion_Recent(slot, text, opts)
 	setRecent(slot, text, opts)
@@ -114,10 +116,11 @@ renderPending = function(tabOnly)
 end
 
 local unreadSet = store.UnreadSet
--- news seen or arrived: the minimap button (Link's Status.lua) hears it
-local function setUnread(slot, on)
-	unreadSet()[slot] = on or nil
-	WC.Link.SetUnread(unreadSet())
+-- The newest unread line can arrive before an earlier reset.
+local function setUnread(slot, n)
+	local unread = unreadSet()
+	unread[slot] = n and math.max(n, tonumber(unread[slot]) or 0) or nil
+	WC.Link.SetUnread(unread)
 end
 local engineLabel = store.EngineLabel
 K.quotas, K.quotaAt = K.quotas or {}, K.quotaAt or 0
@@ -234,7 +237,7 @@ local function setConversation(slot)
 	if not frame then return end
 	if frame.showConversation then frame.showConversation(view) end
 	frame.selectAsk(view)
-	setUnread(view, false)
+	setUnread(view)
 	replayLog()
 end
 
@@ -246,8 +249,9 @@ local function receiveLine(inbox)
 	if not commit then return end
 	store.SetLog(history(inbox, model:Through(inbox.slot)))
 	if inbox.who == "reset" then
-		setUnread(inbox.slot, false)
-		setRecent(inbox.slot)
+		local slot, n = inbox.slot, inbox.n
+		if (tonumber(unreadSet()[slot]) or 0) < n then setUnread(slot) end
+		if recent[slot] and (recent[slot].n or 0) < n then setRecent(slot) end
 		commit()
 	else
 		commit(inbox)
@@ -323,7 +327,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 			for slot, e in pairs(board.recent or {}) do
 				local age = type(e) == "table" and (tonumber(e.age) or 0) + gone
 				if age and e.text and age < RECENT_FOR then
-					recent[slot] = { text = e.text, at = GetTime() - age, state = e.state }
+					recent[slot] = { text = e.text, n = e.n, at = GetTime() - age, state = e.state }
 				end
 			end
 			renderPending()
@@ -337,7 +341,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 			local clock = GetTime()
 			local board = { at = time(), recent = {} }
 			for slot, done in pairs(recent) do
-				board.recent[slot] = { text = done.text, age = clock - done.at, state = done.state }
+				board.recent[slot] = { text = done.text, n = done.n, age = clock - done.at, state = done.state }
 			end
 			store.Set("board", board)
 		end)
@@ -397,11 +401,11 @@ bus:On("JOBS_CHANGED", function(turn)
 		local win = WC.WindowStore.Built()
 		local shown = win and WC.PanelShown(win)
 		local news = turn.who == "claude" or turn.who == "error" and turn.job ~= nil
-		if news and (turn.slot ~= store.ViewSlot() or not shown) then setUnread(turn.slot, true) end
+		if news and (turn.slot ~= store.ViewSlot() or not shown) then setUnread(turn.slot, turn.n or 0) end
 		if not shown and (turn.who == "claude" or turn.who == "error") then
 			local first = (turn.text:match("^%s*([^\n]+)") or ""):gsub("%*%*", ""):gsub("`", "")
 			if #first > 110 then first = first:sub(1, 107) .. "..." end
-			if first ~= "" then setRecent(turn.slot, first, { state = turn.who == "error" and "problem" or nil }) end
+			if first ~= "" then setRecent(turn.slot, first, { n = turn.n, state = turn.who == "error" and "problem" or nil }) end
 		end
 	end
 	renderPending()
@@ -475,7 +479,7 @@ WC.Companion = {
 	engineLabel = engineLabel,
 	built = WC.Window and WC.Window.Built,
 	seen = function(slot)
-		setUnread(slot or "", false)
+		setUnread(slot or "")
 		paintConversations()
 	end,
 }

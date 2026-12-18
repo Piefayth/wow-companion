@@ -159,7 +159,8 @@ function WC.Jobs.PaintPreview(slot)
 	local reply = leader and leader.reply
 	local body = reply and reply.text or ""
 	if not v or live.status then
-		t:SetLive(live, live.status or live.fallback, live.header, body, reply and reply.omitted, nil, details)
+		local status = live.status or ("%ds  working"):format(WC.Jobs.Age(live.since))
+		t:SetLive(live, status, live.header, body, reply and reply.omitted, nil, details)
 		return
 	end
 	local age = WC.Jobs.Age(live.since)
@@ -256,7 +257,6 @@ local function refresh(transcript, view)
 		live.header, live.ids, live.lead, live.since = header, entry.ids, entry.lead, entry.since
 		local status = model:WorkStatus(view)
 		live.status = entry.away and (GREY .. WC.Link.UNHEARD .. "|r") or WORDS[status]
-		live.fallback = ("%ds  working"):format(WC.Jobs.Age(entry.since))
 		WC.Jobs.PaintPreview(view)
 	end
 	for _, job in ipairs(heard) do

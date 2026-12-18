@@ -79,12 +79,18 @@ static USAGE: LazyLock<Mutex<Usage>> = LazyLock::new(Default::default);
 
 impl Usage {
     fn poll(&mut self, mut rows: Vec<Reading>) {
-        for row in &mut rows {
-            // An answer or reset during this poll is newer than its sample.
-            if let Some(old) = self.rows.iter().find(|r| r.slot == row.slot && r.engine == row.engine)
-                && (row.tokens.is_none() || self.changed.contains(&row.slot))
-            {
-                (row.tokens, row.window, row.estimated) = (old.tokens, old.window, old.estimated);
+        // A turn can finish on a new slot or engine while the provider is polling.
+        for current in self.rows.drain(..) {
+            let changed = self.changed.contains(&current.slot);
+            match rows.iter_mut().find(|r| r.slot == current.slot) {
+                Some(row) if row.engine == current.engine => {
+                    if changed || row.tokens.is_none() {
+                        (row.tokens, row.window, row.estimated) = (current.tokens, current.window, current.estimated);
+                    }
+                }
+                Some(row) if changed => *row = current,
+                None if changed => rows.push(current),
+                _ => {}
             }
         }
         self.rows = rows;
@@ -167,12 +173,18 @@ fn polls_merge_quotas_without_reviving_a_reset_or_overwriting_a_newer_answer() {
     usage.changed.clear();
     usage.context("", "codex", Context::Reset);
     usage.context("l1", "agy", Context::Measured(12, 100));
+    usage.context("l2", "claude", Context::Measured(5, 100));
     usage.poll(sample());
     let body = wire::usage(1, &usage.rows).unwrap().0.lua();
     assert!(body.contains(r#"engine = "codex", five = 0, fiveReset = 100"#));
     assert!(body.contains("tokens = 12, window = 100, estimated = false }, week = 40, weekReset = 200"));
     assert!(body.contains("tokens = 10, window = 200, estimated = false"));
+    assert!(body.contains("tokens = 5, window = 100, estimated = false"));
     usage.changed.clear();
+    usage.context("r1", "codex", Context::Measured(7, 150));
     usage.poll(sample());
-    assert!(wire::usage(2, &usage.rows).unwrap().0.lua().contains("tokens = 31, window = 100, estimated = true"));
+    let body = wire::usage(2, &usage.rows).unwrap().0.lua();
+    assert!(body.contains("tokens = 31, window = 100, estimated = true"));
+    assert!(body.contains(r#"slot = "r1", engine = "codex", context = { tokens = 7, window = 150"#));
+    assert!(!body.contains("l2"));
 }

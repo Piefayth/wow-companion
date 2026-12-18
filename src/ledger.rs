@@ -1259,7 +1259,11 @@ mod tests {
         assert!(matches!(b.begin("").unwrap(), Some(Work::Resume(1))));
         b.finish(Line::new("", "claude", "done"), 1, State::Answered).unwrap();
         assert!(matches!(b.begin("").unwrap(), Some(Work::Reset(e)) if e == "first"));
-        assert!(b.resets[""].contains("second"));
+        assert!(b.reset_done("", "first").is_none());
+        assert!(matches!(b.begin("").unwrap(), Some(Work::Reset(e)) if e == "second"));
+        let reset = b.reset_done("", "second").unwrap();
+        assert_eq!((reset.n, reset.who.as_str()), (4, "reset"));
+        assert!(matches!(b.begin("").unwrap(), Some(Work::Launch { lead: 2, .. })));
     }
 
     #[test]

@@ -944,12 +944,14 @@ fn fresh_survives_crash_and_reload_and_clears_only_older_lines_once() {
     w.book.reset("", "claude");
     let restart = |book: &Book| serde_json::from_slice::<Book>(&serde_json::to_vec(book).unwrap()).unwrap();
     w.book = restart(&w.book);
-    let reset = w.book.reset_done("", "claude").unwrap();
-    assert_eq!(reset.n, 3);
-    w.line(3, reset, false);
+    assert_eq!(w.book.reset_done("", "claude").unwrap().n, 3);
+    // Crash between the ledger commit and admission to the live channel.
+    assert!(!w.mail_text().contains(r#"who = "reset""#));
     w.book = restart(&w.book);
     assert!(w.book.reset_done("", "claude").is_none());
-    for e in [Crash, Restart, Line(4, false)] { w.apply(&e, &mut 0); }
+    for e in [Crash, Restart] { w.apply(&e, &mut 0); }
+    assert!(w.mail_text().contains(r#"who = "reset""#));
+    w.apply(&Line(4, false), &mut 0);
 
     let lua = mlua::Lua::new();
     lua.load(r#"
@@ -1008,15 +1010,14 @@ fn turn_progress_spends_no_mail_writes_and_usage_rides() {
     use crate::agent::{Progress::*, Tool, preview_turn};
     let mut w = World::default();
     for e in [Ev::Open, Ev::Reload, Ev::Request(1), Ev::Launch] { w.apply(&e, &mut 0); }
-    let before = w.trace.len();
+    assert_eq!(w.published(), Some(2));
     let live = w.session_now();
     crate::session::before_watch(None, move || Some(live.clone()), || {
         let view = preview_turn([Ready, Thinking("planning"),
             Start { id: "1", tool: Tool::Read, label: "Reading", row: None },
             End { id: "1", failed: false, secs: Some(18) }, Draft("writing", false), Compacting]);
         assert!(view.valid() && view.phase == 5);
-        w.send(std::mem::take(&mut super::queue().waiting));
-        assert_eq!(before, w.trace.len());
+        assert!(super::queue().waiting.is_empty());
         crate::usage::context("", "claude", crate::usage::Context::Measured(80, 100));
         preview_turn([Compacted(20), Finishing(None)]);
         w.send(std::mem::take(&mut super::queue().waiting));
