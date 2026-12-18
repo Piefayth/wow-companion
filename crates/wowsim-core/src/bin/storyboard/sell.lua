@@ -1,15 +1,5 @@
-local cached={}
-local function available(id)
-    return cached[id] or id~=13468 and id~=15417 and id~=12363
-end
-for _,key in ipairs({"GetItemInfo","GetItemNameByID"}) do
-    local original=C_Item[key]
-    C_Item[key]=function(item)
-        local id=tonumber(item) or type(item)=="string" and tonumber(item:match("item:(%d+)"))
-        if available(id) then return original(item) end
-    end
-end
-GetItemInfo=C_Item.GetItemInfo
+local ids={13468,15417,12363}
+for _,id in ipairs(ids) do EvictItem(id) end
 function GetMoney() return 2500000 end
 function C_AuctionHouse.GetItemCommodityStatus() return Enum.ItemCommodityStatus.Item end
 local pending={}
@@ -28,7 +18,7 @@ function SellOpen()
 end
 function Deliver(...)
     for _,id in ipairs({...}) do
-        cached[id]=true
+        CacheItem(id)
         FIRE("GET_ITEM_INFO_RECEIVED",id,true)
     end
     WC.Send("AUCTION_PLAN_CHANGED")
@@ -64,7 +54,7 @@ function Resolve()
 end
 function Trace()
     local ready,rows,known=0,{},{}
-    for _,id in ipairs({13468,15417,12363}) do
+    for _,id in ipairs(ids) do
         if C_Item.IsItemDataCachedByID(id) then known[#known+1]=id end
     end
     for _,e in ipairs(WC.AuctionPlan()) do if e.post then ready=ready+1 end end

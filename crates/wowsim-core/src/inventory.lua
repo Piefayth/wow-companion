@@ -13,8 +13,17 @@ ITEM_QUALITY_COLORS = {
 	[4] = { r = 0.64, g = 0.21, b = 0.93, hex = "|cffa335ee", color = CreateColor(0.64, 0.21, 0.93, 1) },
 	[5] = { r = 1.00, g = 0.50, b = 0.00, hex = "|cffff8000", color = CreateColor(1, 0.5, 0, 1) },
 }
-local items={}
-for _,item in ipairs(...) do items[item.id]=item end
+local items, cached = {}, {}
+for _, item in ipairs(...) do items[item.id], cached[item.id] = item, item end
+function CacheItem(id, data)
+	cached[id] = data or assert(items[id])
+end
+function EvictItem(id)
+	cached[id] = nil
+end
+local function itemID(item)
+	return tonumber(item) or (type(item) == "string" and tonumber(item:match("item:(%d+)")))
+end
 local FIXTURE_SPELLS={
 	[8921] = {name="Moonfire", icon=136096, desc="Burns the enemy for Arcane damage and causes additional Arcane damage over 12 sec."},
 	[2108] = {name="Leatherworking", icon=136247, desc="Craft leather armor and kits from hides and scales."},
@@ -124,9 +133,9 @@ C_NewItems = { RemoveNewItem = function() end }
 function DressUpItemLink() return false end
 
 C_Item = {
-	IsItemDataCachedByID = function(id) return C_Item.GetItemInfo(id) ~= nil end,
+	IsItemDataCachedByID = function(id) return cached[itemID(id)] ~= nil end,
 	RequestLoadItemDataByID = function() end,
-	GetItemNameByID = function(id) local it = items[id] return it and it.name or nil end,
+	GetItemNameByID = function(id) local it = cached[itemID(id)] return it and it.name end,
 	GetItemMaxStackSizeByID = function(id) local it = items[id] return it and it.stack end,
 	GetItemIconByID = function(id) local it = items[id] return it and it.icon or 134400 end,
 	GetItemQualityByID = function(id) local it = items[id] return it and it.quality or 1 end,
@@ -140,8 +149,7 @@ C_Item = {
 		return t and t[tonumber(s) or -1] or "", false
 	end,
 	GetItemInventoryTypeByID = function(id)
-		local nid = tonumber(id) or (type(id) == "string" and tonumber(id:match("item:(%d+)")))
-		local it = nid and items[nid]
+		local it = items[itemID(id)]
 		return it and it.invType or 0
 	end,
 	GetItemLink = function(loc)
@@ -175,11 +183,10 @@ C_Item = {
 	IsUsableItem = function(id) return items[tonumber(id) or 0] ~= nil, false end,
 	GetDetailedItemLevelInfo = function(id) local it = items[id] return it and it.ilvl or 50 end,
 	GetItemInfo = function(id)
-		local nid = tonumber(id)
-		if not nid and type(id) == "string" then nid = tonumber(id:match("item:(%d+)")) end
-		local it = nid and items[nid]
+		local nid = itemID(id)
+		local it = cached[nid]
 		if not it then return nil end
-		local link = itemLinkOf(nid)
+		local link = it.link or itemLinkOf(nid)
 		return it.name, link, it.quality, it.ilvl, it.req, it.cls, it.sub, it.stack, "", it.icon, it.vendor
 	end,
 	GetItemInfoInstant = function(id)
@@ -223,7 +230,7 @@ C_Item = {
 		end
 	end,
 	PickupItem = function(id)
-		local nid = tonumber(id) or (type(id) == "string" and tonumber(id:match("item:(%d+)")))
+		local nid = itemID(id)
 		if nid then cursorItem = { kind = "item", id = nid, link = itemLinkOf(nid) } end
 	end,
 	DropItemOnUnit = function() cursorItem = nil end,
