@@ -32,3 +32,12 @@ serde_json = { version = "1", optional = true }
 [[bin]]
 name = "wowsim"
 required-features = ["lua"]
+
+[dev-dependencies]
+rayon = "1"
+regex = "1"
+sha2 = "0.10"
+
+# The simulator runs the addon in the Lua VM compiled by this package.
+[profile.test.package.wowsim-core]
+opt-level = 3
