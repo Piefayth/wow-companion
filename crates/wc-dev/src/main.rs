@@ -20,7 +20,8 @@ mod job;
 mod lexer;
 mod lua;
 mod memo;
-mod orch;
+mod guard_hook;
+mod install;
 mod plant;
 mod python;
 mod rules;
@@ -195,8 +196,13 @@ enum Command {
     ApiNames,
     /// Generate signatures, classifications and UI usage from the client documentation.
     ApiSurface { #[arg(long)] refresh: bool },
-    /// Deterministic orchestration control plane (status, worktree pool, worker runner, merge-queue, Kanban live-feed board, bundle install).
-    Orch(orch::Orch),
+    /// Claude Code PreToolUse guardrail on stdin (blocks sleep/poll loops, bare cargo, destructive player/ deletes).
+    GuardHook,
+    /// Install the player's bundle with WoW closed: `wc-dev companion`, then `wow-companion install`.
+    Install {
+        #[arg(long)]
+        allow_live: bool,
+    },
 }
 
 impl Command {
@@ -330,15 +336,13 @@ fn check_lua(cmd: &Command, indexed: bool) -> Result<(bool, Option<CheckedAddons
 fn run() -> Result<bool> {
     use clap::Parser;
     let cmd = Command::parse();
-    // Orchestrator control-plane processes skip the kill-on-close job wrapper so `stack.rs`
-    // can hot-reload `loop` on rebuild without killing in-flight slot worker / merge-queue
-    // child processes (every `verify`/`cargo`/`bootstrap` child still creates its own 8 GiB job).
-    if !matches!(cmd, Command::Orch(_)) {
+    // The hook runs on every agent tool call: no job, no freshness check, nothing to slow it.
+    if !matches!(cmd, Command::GuardHook) {
         job::join(Some(job::TOTAL))?;
     }
     if !matches!(
         cmd,
-        Command::Run(_) | Command::Queue(_) | Command::Cargo { .. } | Command::McpDev | Command::WorkClock | Command::Orch(_)
+        Command::Run(_) | Command::Queue(_) | Command::Cargo { .. } | Command::McpDev | Command::WorkClock | Command::GuardHook | Command::Install { .. }
     ) {
         fresh::check()?;
     }
@@ -366,7 +370,11 @@ fn run() -> Result<bool> {
             return Ok(true);
         }
         Command::Coverage { action } => return coverage::execute(action),
-        Command::Orch(o) => return orch::execute(o),
+        Command::GuardHook => std::process::exit(guard_hook::run()?),
+        Command::Install { allow_live } => {
+            install::run(&source::checkout()?, &std::env::current_exe()?, allow_live)?;
+            return Ok(true);
+        }
         other => return check(other),
     };
     std::process::exit(stats.exit_code.unwrap_or(124))

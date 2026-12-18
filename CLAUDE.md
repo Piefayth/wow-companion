@@ -15,7 +15,7 @@ This file is the lean root briefing for developers (in-game agents never load it
 
 - **Zero-cost nested black boxes (`wc-dev seams`, `tools/seams_known.txt`):** Strict bottom-up `.toc`/module DAG; never share mutable state bags across files or add cycles (`wc-dev lint` fails on `NEW`/`GONE`). Keep Lua 5.1 hot paths zero-cost (direct local upvalues, plain parameters).
 - **Standalone tab boundaries:** `Compendium` and `Counter` must never hard-depend on `WowCompanion_Agent` or `WowCompanion_Link`. Personal automations live in `player/tools/`, never hardcoded into shipped Rust.
-- **One-way Rust / Python boundary (no new Python scripts):** Rust owns runtime engines, linters/harnesses/orchestration/hooks (`crates/wc-dev`), nav pipeline (`crates/wc-nav`), and simulator (`crates/wowsim-core`). Never add new throwaway `.py` scripts; continue porting remaining Python tools into Rust crates and deleting the Python originals.
+- **One-way Rust / Python boundary (no new Python scripts):** Rust owns runtime engines, linters/harnesses/hooks (`crates/wc-dev`), orchestration (`crates/wc-orch`), CPU tickets (`crates/wc-tickets`), nav pipeline (`crates/wc-nav`), and simulator (`crates/wowsim-core`). Never add new throwaway `.py` scripts; continue porting remaining Python tools into Rust crates and deleting the Python originals.
 - **Strict Lua 5.1 coroutine discipline:** Never `coroutine.yield()` across C-call/metamethod boundaries (`pcall`, `xpcall`, `WC.Perf.Wrap`, `table.sort`, `string.gsub`, `__index`/`__newindex`); failed background jobs must settle into error state.
 - **Defend timeliness while WoW is open:** Always build and test through `wc-dev` (`wc-dev cargo`, `wc-dev run`, `wc-dev queue`, `wc-dev verify`, `wc-dev coverage`) — never invoke bare build commands or sleep/poll loops inside an agent turn.
 
@@ -27,7 +27,7 @@ This file is the lean root briefing for developers (in-game agents never load it
 - **Full check:** `wc-dev verify all --strict`
 - **Rust builds/tests:** `wc-dev cargo test --workspace` · Player companion build: `wc-dev companion` (`target/companion/wow-companion.exe`)
 - **Fault planting:** `wc-dev plant <patch>... -- <test command>`
-- **Orchestration:** `wc-dev orch status | pool init | run | merge-queue | serve | install` (state in `S:\wc-orch\`)
+- **Orchestration:** `wc-orch status | grant | stop | enqueue | priority | pause | resume | up | down` (`crates/wc-orch`, state in `S:\wc-orch\`); CPU tickets: `wc-tickets status`; bundle install: `wc-dev install`
 - **Python tools:** `python -I tools/guard.py tools/<script>.py`
 
 ## Where the rest lives (read on demand)

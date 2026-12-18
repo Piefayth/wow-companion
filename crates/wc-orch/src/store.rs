@@ -98,6 +98,15 @@ impl Store {
         read_toml(&self.root.join("decisions.toml"))
     }
 
+    /// For the player's own commands (a new decision); the engine never edits decisions.
+    pub fn edit_decisions(&self, f: impl FnOnce(&mut DecisionsFile) -> Result<()>) -> Result<()> {
+        self.locked(|| {
+            let mut d = self.decisions()?;
+            f(&mut d)?;
+            write_atomic(&self.root.join("decisions.toml"), toml::to_string_pretty(&d)?.as_bytes())
+        })
+    }
+
     pub fn spec(&self, task: &Task) -> String {
         let written = fs::read_to_string(self.root.join("specs").join(format!("{}.md", task.id))).unwrap_or_default();
         if !written.trim().is_empty() {
@@ -218,6 +227,19 @@ impl Store {
     fn slot_path(&self, slot: &str) -> PathBuf {
         self.root.join("slots").join(format!("{slot}.json"))
     }
+}
+
+/// The (year, month, day) of a day counted from 1970-01-01.
+pub fn civil(days: u64) -> (i64, u64, u64) {
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe as i64 + era * 400 + i64::from(m <= 2), m, d)
 }
 
 fn read_toml<T: Default + for<'de> Deserialize<'de>>(path: &Path) -> Result<T> {

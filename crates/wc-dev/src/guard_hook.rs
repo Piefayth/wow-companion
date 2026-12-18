@@ -1,4 +1,4 @@
-//! Deterministic Claude Code `PreToolUse` hook (`wc-dev orch guard-hook`).
+//! Deterministic Claude Code `PreToolUse` hook (`wc-dev guard-hook`).
 //! Compiled Rust replacement for `.claude/hooks/guard_tool.py` (<2 ms startup, 0 Python):
 //!   1. Blocks sleep/poll loops inside agent turns.
 //!   2. Blocks bare `cargo` outside `wc-dev cargo`.
@@ -35,7 +35,7 @@ pub fn run() -> Result<i32> {
 pub fn check_command(cmd: &str) -> Option<&'static str> {
     if re!(r"(?i)\b(?:Start-Sleep|sleep\s+\d+|timeout\s+/t\s+\d+)\b").is_match(cmd) {
         return Some(
-            "Blocked by PreToolUse hook: do not sleep/poll inside an agent turn. Run checks synchronously or let wc-dev orch manage execution.",
+            "Blocked by PreToolUse hook: do not sleep/poll inside an agent turn. Run checks synchronously, or let wc-orch manage execution.",
         );
     }
     let stripped = re!(r"(?i)\bwc-dev(?:\.exe)?\s+cargo\b").replace_all(cmd, "");

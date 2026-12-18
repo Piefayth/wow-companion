@@ -1,11 +1,8 @@
-//! Zero-dependency Rust CDP screenshot driver for `wc-dev orch shot`.
+//! Zero-dependency Rust CDP screenshot driver for `wc-orch shot`.
 //! Drives headless Edge via DevTools Protocol (`Emulation.setDeviceMetricsOverride` +
 //! `Page.captureScreenshot`) so phone-width shots (e.g. 390x844), open SSE streams,
 //! `#tab=...&open=...` hashes, and synchronous PNG writes all work reliably without scripts.
-use crate::orch::{
-    serve,
-    state::{Store, kill_process_tree},
-};
+use crate::{agent::kill_tree, serve, store::now};
 use anyhow::{Context, Result, anyhow, bail};
 use sha1::{Digest, Sha1};
 use std::{
@@ -49,7 +46,7 @@ fn find_browser() -> Result<PathBuf> {
             return Ok(p);
         }
     }
-    bail!("could not find Microsoft Edge or Chrome for `wc-dev orch shot`");
+    bail!("could not find Microsoft Edge or Chrome for `wc-orch shot`");
 }
 
 struct ChildGuard {
@@ -61,7 +58,7 @@ impl Drop for ChildGuard {
     fn drop(&mut self) {
         // Kill the entire browser process tree (parent + renderer/GPU/network/utility children)
         // so headless Edge never leaks orphan processes after normal exit, error, or timeout.
-        let _ = kill_process_tree(self.child.id());
+        kill_tree(self.child.id());
         let _ = self.child.kill();
         let _ = self.child.wait();
         let _ = fs::remove_dir_all(&self.profile_dir);
@@ -71,17 +68,17 @@ impl Drop for ChildGuard {
 fn remaining(deadline: Instant, step: &str) -> Result<Duration> {
     let now = Instant::now();
     if now >= deadline {
-        bail!("wc-dev orch shot timed out during {step}");
+        bail!("wc-orch shot timed out during {step}");
     }
     Ok(deadline - now)
 }
 
-pub fn run(store: &Store, repo_root: &Path, opts: ShotOptions) -> Result<()> {
+pub fn run(root: &Path, repo: &Path, opts: ShotOptions) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(opts.timeout_secs.max(3));
     let target_url = if let Some(u) = opts.url {
         append_hash(u, opts.hash.as_deref())
     } else {
-        let port = serve::spawn_ephemeral(store, repo_root.to_path_buf(), opts.fixture)?;
+        let port = serve::spawn(serve::Board { root: root.to_path_buf(), repo: repo.to_path_buf(), token: None, fixture: opts.fixture })?;
         append_hash(format!("http://127.0.0.1:{port}/"), opts.hash.as_deref())
     };
 
@@ -89,7 +86,7 @@ pub fn run(store: &Store, repo_root: &Path, opts: ShotOptions) -> Result<()> {
     let profile_dir = std::env::temp_dir().join(format!(
         "wc-orch-shot-{}-{}",
         std::process::id(),
-        crate::orch::state::now_unix()
+        now()
     ));
     let _ = fs::remove_dir_all(&profile_dir);
     fs::create_dir_all(&profile_dir)?;

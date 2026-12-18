@@ -1,48 +1,159 @@
-//! `wc-orch`: drive the cards in an orchestration directory.
-use anyhow::{Result, bail};
+//! `wc-orch`: drive the cards in an orchestration directory, and serve their board.
+use anyhow::Result;
+use clap::{Parser, Subcommand};
 use std::path::PathBuf;
-use wc_orch::{agent::clip, commands, exec, machine::Stage, os, runner, store::Store};
+use wc_orch::{
+    agent::{clip, first_line},
+    commands, exec, import,
+    machine::Stage,
+    os, panel, runner, serve, shot,
+    stack::{self, Options},
+    store::Store,
+};
 
-const USAGE: &str = "usage: wc-orch [--dir DIR] <command>
-  run                         drive the directory until killed
-  status [--json]             cards, stages and why each waits
-  logs <id> [n]               the card's last n feed lines
-  grant <id> [answer...]      reopen a card waiting on you, with a fresh budget
-  stop <id>                   park a card and kill its job
-  enqueue <title> [--priority P] [--notes N]
-  priority <id> <P0-PRE|P0|P1|P2>
-  pause | resume              stop or restart launching jobs
-  exec <job.json>             (the runner's) run one job";
+#[derive(Parser)]
+#[command(about = "WoW Companion's orchestrator")]
+struct Cli {
+    /// The orchestration directory (default: $WC_ORCH_DIR, else S:\wc-orch).
+    #[arg(long, global = true)]
+    dir: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Drive the directory until killed (the stack runs this).
+    Run,
+    /// Cards, stages and why each waits.
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// A card's last feed lines.
+    Logs {
+        id: String,
+        #[arg(default_value_t = 40)]
+        n: usize,
+    },
+    /// Reopen a card waiting on you (decide or parked) with a fresh budget.
+    Grant { id: String, answer: Vec<String> },
+    /// Park a card and kill its job.
+    Stop { id: String },
+    Enqueue {
+        title: String,
+        #[arg(long, default_value = "P1")]
+        priority: String,
+        #[arg(long)]
+        notes: Option<String>,
+    },
+    Priority { id: String, priority: String },
+    /// Stop launching jobs (running ones finish).
+    Pause,
+    Resume,
+    /// Serve the board on localhost (behind the tunnel, with the passphrase cookie).
+    Serve {
+        #[arg(long, default_value_t = 7420)]
+        port: u16,
+        /// Serve this status JSON read-only, without a passphrase (UI work).
+        #[arg(long)]
+        fixture: Option<PathBuf>,
+    },
+    /// Start the board, runner, panel and tunnel from a copy of this build, and keep them up.
+    Up {
+        #[arg(long, default_value_t = 7420)]
+        port: u16,
+        #[arg(long, default_value = "c2")]
+        slot: String,
+    },
+    /// Stop the stack (running jobs finish on their own).
+    Down,
+    /// Start the stack at sign-in.
+    Startup {
+        #[command(subcommand)]
+        op: StartupOp,
+    },
+    /// Push the cards once to a companion panel.
+    PanelPush {
+        #[arg(long, default_value = "c2")]
+        slot: String,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Keep a companion panel showing the cards.
+    PanelWatch {
+        #[arg(long, default_value = "c2")]
+        slot: String,
+    },
+    /// Screenshot the board at an exact viewport (phone width by default).
+    Shot {
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value_t = 390)]
+        width: u32,
+        #[arg(long, default_value_t = 844)]
+        height: u32,
+        /// URL hash to drive tabs or open a card (e.g. `#open=msg-step-5`).
+        #[arg(long)]
+        hash: Option<String>,
+        #[arg(long)]
+        fixture: Option<PathBuf>,
+        #[arg(long)]
+        url: Option<String>,
+        #[arg(long)]
+        full_page: bool,
+        #[arg(long, default_value_t = 800)]
+        wait_ms: u64,
+        #[arg(long, default_value_t = 15)]
+        timeout_secs: u64,
+    },
+    /// Move the old orchestrator's directory onto this one (once).
+    Import,
+    #[command(hide = true)]
+    Supervise {
+        #[arg(long)]
+        from: PathBuf,
+        #[arg(long)]
+        port: u16,
+        #[arg(long)]
+        slot: String,
+    },
+    #[command(hide = true)]
+    Exec { job: PathBuf },
+}
+
+#[derive(Subcommand)]
+enum StartupOp {
+    Install {
+        #[arg(long, default_value_t = 7420)]
+        port: u16,
+        #[arg(long, default_value = "c2")]
+        slot: String,
+    },
+    Remove,
+    Status,
+}
 
 fn main() -> Result<()> {
-    let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let mut dir = std::env::var_os("WC_ORCH_DIR").map_or_else(|| PathBuf::from(r"S:\wc-orch"), PathBuf::from);
-    if args.first().is_some_and(|a| a == "--dir") && args.len() > 1 {
-        dir = PathBuf::from(args.remove(1));
-        args.remove(0);
-    }
+    let cli = Cli::parse();
+    let dir = cli.dir.or_else(|| std::env::var_os("WC_ORCH_DIR").map(PathBuf::from)).unwrap_or_else(|| PathBuf::from(r"S:\wc-orch"));
     let store = Store::open(dir)?;
-    let Some(cmd) = args.first().cloned() else {
-        bail!("{USAGE}");
-    };
-    let rest = &args[1..];
-    let arg = |i: usize| rest.get(i).cloned().ok_or_else(|| anyhow::anyhow!("{USAGE}"));
-    let flag = |name: &str| rest.iter().position(|a| a == name).and_then(|i| rest.get(i + 1)).cloned();
-    match cmd.as_str() {
-        "run" => runner::run(&store, std::env::current_exe()?)?,
-        "exec" => exec::main(&store, &PathBuf::from(arg(0)?))?,
-        "status" => {
-            let pool = PathBuf::from(store.queue()?.policy.pool);
-            let s = commands::status(&store, os::resource_hold(&pool), 1)?;
-            if rest.iter().any(|a| a == "--json") {
+    let policy = || store.queue().map(|q| q.policy);
+    match cli.command {
+        Cmd::Run => runner::run(&store, std::env::current_exe()?)?,
+        Cmd::Exec { job } => exec::main(&store, &job)?,
+        Cmd::Status { json } => {
+            let s = commands::status(&store, os::resource_hold(std::path::Path::new(&policy()?.pool)), 1)?;
+            if json {
                 println!("{}", serde_json::to_string_pretty(&s)?);
                 return Ok(());
             }
-            println!("base {} | paused {} | {}", s.base_branch, s.paused, s.hold.as_deref().unwrap_or("resources ok"));
+            let cpu = s.tickets.as_ref().map_or_else(|| "CPU idle".into(), |t| format!("CPU {} of {} tickets", t.held, t.budget));
+            println!("base {} | paused {} | {cpu} | {}", s.base_branch, s.paused, s.hold.as_deref().unwrap_or("resources ok"));
             for c in &s.cards {
                 let stage = match &c.state.stage {
                     Stage::Landed { commit } => format!("landed {commit}"),
-                    Stage::Decide { reason } => format!("DECIDE: {}", clip(wc_orch::agent::first_line(reason), 70)),
+                    Stage::Decide { reason } => format!("DECIDE: {}", clip(first_line(reason), 70)),
                     other => {
                         let name = format!("{other:?}").to_lowercase();
                         match (&c.state.running, &c.waiting) {
@@ -55,25 +166,45 @@ fn main() -> Result<()> {
                 println!("[{:<6}] {:<28} {} tries left  {stage}", c.task.priority, c.task.id, c.state.remaining);
             }
         }
-        "logs" => {
-            let n = rest.get(1).and_then(|n| n.parse().ok()).unwrap_or(40);
-            for l in store.feed_tail(&arg(0)?, n) {
+        Cmd::Logs { id, n } => {
+            for l in store.feed_tail(&id, n) {
                 println!("[{}] ({}) {}", l.ts, l.kind, l.msg);
             }
         }
-        "grant" => {
-            let answer = Some(rest[1..].join(" ")).filter(|a| !a.trim().is_empty());
-            commands::grant(&store, &arg(0)?, answer)?;
+        Cmd::Grant { id, answer } => commands::grant(&store, &id, Some(answer.join(" ")).filter(|a| !a.trim().is_empty()))?,
+        Cmd::Stop { id } => commands::stop(&store, &id)?,
+        Cmd::Enqueue { title, priority, notes } => println!("{}", commands::enqueue(&store, &title, &priority, notes)?),
+        Cmd::Priority { id, priority } => commands::set_priority(&store, &id, &priority)?,
+        Cmd::Pause => store.set_paused(true)?,
+        Cmd::Resume => store.set_paused(false)?,
+        Cmd::Serve { port, fixture } => {
+            let token = match fixture {
+                Some(_) => None,
+                None => Some(serve::passphrase(&store.root)?),
+            };
+            let board = serve::Board { root: store.root.clone(), repo: PathBuf::from(&policy()?.repo), token, fixture };
+            serve::run(board, port)?;
         }
-        "stop" => commands::stop(&store, &arg(0)?)?,
-        "enqueue" => {
-            let id = commands::enqueue(&store, &arg(0)?, &flag("--priority").unwrap_or_else(|| "P1".into()), flag("--notes"))?;
-            println!("{id}");
+        Cmd::Up { port, slot } => stack::up(&store, &std::env::current_exe()?, &Options { port, slot })?,
+        Cmd::Supervise { from, port, slot } => stack::supervise(&store, &from, &Options { port, slot })?,
+        Cmd::Down => println!("{}", if stack::down(&store)? { "stopped" } else { "the stack was not running" }),
+        Cmd::Startup { op } => match op {
+            StartupOp::Install { port, slot } => stack::startup_install(&std::env::current_exe()?, &Options { port, slot })?,
+            StartupOp::Remove => stack::startup_remove(&store)?,
+            StartupOp::Status => stack::startup_status(&store)?,
+        },
+        Cmd::PanelPush { slot, dry_run } => panel::push_once(&store, std::path::Path::new(&policy()?.repo), &slot, dry_run)?,
+        Cmd::PanelWatch { slot } => panel::watch(&store, std::path::Path::new(&policy()?.repo), &slot)?,
+        Cmd::Shot { out, width, height, hash, fixture, url, full_page, wait_ms, timeout_secs } => {
+            let opts = shot::ShotOptions { out, width, height, hash, fixture, url, full_page, wait_ms, timeout_secs };
+            shot::run(&store.root, std::path::Path::new(&policy()?.repo), opts)?;
         }
-        "priority" => commands::set_priority(&store, &arg(0)?, &arg(1)?)?,
-        "pause" => store.set_paused(true)?,
-        "resume" => store.set_paused(false)?,
-        _ => bail!("{USAGE}"),
+        Cmd::Import => {
+            let r = import::run(&store)?;
+            println!("landed: {}", r.landed.iter().map(|(id, c)| format!("{id}@{c}")).collect::<Vec<_>>().join(", "));
+            println!("parked: {}", r.parked.iter().map(|(id, s)| format!("{id} (was {s})")).collect::<Vec<_>>().join(", "));
+            println!("queued: {}", r.queued.join(", "));
+        }
     }
     Ok(())
 }

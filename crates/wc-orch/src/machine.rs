@@ -107,6 +107,7 @@ pub struct Tally {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TaskState {
+    #[serde(flatten)]
     pub stage: Stage,
     /// Tries left in this grant.
     pub remaining: u32,

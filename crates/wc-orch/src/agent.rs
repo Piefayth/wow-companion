@@ -1,6 +1,9 @@
 //! One run of an agent CLI (`astra`: Codex, `claude`, `agy`: Antigravity with Gemini models such
 //! as Neon), resumable by session id, with its stream turned into progress lines and usage.
-use crate::{model::WORKERS, store::now};
+use crate::{
+    model::WORKERS,
+    store::{civil, now},
+};
 use anyhow::{Context, Result};
 use std::{
     collections::BTreeMap,
@@ -504,18 +507,6 @@ fn find_rollout(thread: &str) -> Option<PathBuf> {
             p.file_name().is_some_and(|n| n.to_string_lossy().contains(thread)) && p.extension().is_some_and(|e| e == "jsonl")
         })
     })
-}
-
-fn civil(days: u64) -> (i64, u64, u64) {
-    let z = days as i64 + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (yoe as i64 + era * 400 + i64::from(m <= 2), m, d)
 }
 
 fn strip_shell(cmd: &str) -> &str {
