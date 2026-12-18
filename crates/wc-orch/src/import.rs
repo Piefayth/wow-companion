@@ -6,7 +6,7 @@
 //! files are removed, `decisions.toml` among them: the player never approved its rules.
 use crate::{
     machine::{Event, JobKind, Outcome},
-    model::{Policy, QueueFile, Task},
+    model::{Policy, QueueFile, Roles, Task},
     store::Store,
 };
 use anyhow::{Context, Result, bail};
@@ -52,9 +52,13 @@ pub fn run(store: &Store) -> Result<Report> {
             title: s(t, "title").unwrap_or_else(|| id.clone()),
             priority: s(t, "priority").unwrap_or_else(|| "P1".into()),
             depends_on: t.get("depends_on").and_then(Value::as_array).into_iter().flatten().filter_map(|d| d.as_str().map(String::from)).collect(),
-            worker: s(t, "worker"),
-            model: None,
-            reviewer: s(t, "reviewer").map(|r| if r == "opus-diff-only" { "opus".into() } else { r }),
+            // The old engine's reviewers were all Claude models.
+            roles: Roles {
+                worker: s(t, "worker"),
+                model: None,
+                reviewer: s(t, "reviewer").map(|_| "claude".into()),
+                review_model: s(t, "reviewer").map(|r| if r == "opus-diff-only" { "opus".into() } else { r }),
+            },
             branch,
             lane: s(t, "lane"),
             design_ref: s(t, "design_ref"),
@@ -74,7 +78,7 @@ pub fn run(store: &Store) -> Result<Report> {
                 record(Event::Finished { job: job(1), outcome: Outcome::Worked { session: None, head: head() } })?;
                 record(Event::Launched { job: job(2), kind: JobKind::Check, slot: "import".into() })?;
                 record(Event::Finished { job: job(2), outcome: Outcome::Passed { base: head(), head: head() } })?;
-                if task.reviewer.is_some() {
+                if task.roles.reviewer.is_some() {
                     record(Event::Launched { job: job(3), kind: JobKind::Review, slot: "import".into() })?;
                     record(Event::Finished { job: job(3), outcome: Outcome::Approved { backlog: vec![] } })?;
                 }
@@ -192,7 +196,8 @@ rule = "Never use the word 'gates'."
         let q = &view.queue;
         assert_eq!((q.policy.max_wip, q.policy.base_branch.as_str(), q.policy.p0_lock), (4, "probe-windows-findings", true));
         let step4 = &q.tasks[0];
-        assert_eq!((step4.reviewer.as_deref(), step4.branch.as_deref()), (Some("opus"), None), "default branch dropped");
+        assert_eq!((step4.roles.reviewer.as_deref(), step4.roles.review_model.as_deref()), (Some("claude"), Some("opus")));
+        assert_eq!(step4.branch, None, "default branch dropped");
         assert_eq!(step4.notes.as_deref(), Some("Keep it small."), "the engine's backlog line is gone");
         assert_eq!(q.tasks[1].branch.as_deref(), Some("perf/worst-frame"));
         let text = fs::read_to_string(root.join("queue.toml"))?;

@@ -145,7 +145,7 @@ fn resolve_or(id: &str, req: &Request, n: usize, otherwise: impl FnOnce()) {
 #[test]
 fn cards_land_through_failed_checks_reviews_dependencies_and_conflicts() {
     let mut a = card("a", "P0");
-    a.reviewer = Some("opus".into());
+    a.roles.reviewer = Some("claude".into());
     let mut c = card("c", "P1");
     c.depends_on = vec!["a".into()];
     let w = world("flow", vec![a, card("b", "P1"), c, card("x", "P1")], |_| {});
@@ -445,11 +445,13 @@ fn a_card_stopped_during_its_merge_never_lands() {
     assert_eq!(git(&w.repo, &["rev-parse", "main"]).unwrap(), base, "a stopped card landed");
 }
 
-/// A player's answer binds the reviewer too, not only the worker it was given to.
+/// A player's answer binds the reviewer too, not only the worker it was given to; the review runs
+/// on the card's reviewer agent and model.
 #[test]
 fn the_reviewer_hears_the_players_answers() {
     let mut t = card("r", "P1");
-    t.reviewer = Some("opus".into());
+    t.roles.reviewer = Some("agy".into());
+    t.roles.review_model = Some("gemini-x".into());
     let w = world("review-answer", vec![t], |_| {});
     commands::stop(&w.store, "r").unwrap();
     commands::grant(&w.store, "r", Some("Keep the pack tests".into())).unwrap();
@@ -457,8 +459,10 @@ fn the_reviewer_hears_the_players_answers() {
         calls: Mutex::new(Vec::new()),
         act: |id: &str, req: &Request, _| {
             if req.prompt.starts_with("You review") {
+                assert_eq!((req.worker, req.model), ("agy", Some("gemini-x")));
                 return Report { last_message: r#"{"verdict":"approve"}"#.into(), ..Default::default() };
             }
+            assert_eq!((req.worker, req.model), ("astra", None));
             write_commit(req.dir, "r.txt", "r\n");
             worked(id)
         },

@@ -152,7 +152,7 @@ fn run_agent(
 ) -> Result<agent::Report> {
     let card = &job.cards[0];
     let last_message = store.last_message_path(&job.id);
-    let worker = if job.kind == JobKind::Review { "claude" } else { card.worker.as_str() };
+    let worker = card.worker.as_str();
     let req = Request {
         worker,
         model: card.model.as_deref(),

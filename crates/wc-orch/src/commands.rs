@@ -3,9 +3,9 @@ use crate::{
     agent::kill_tree,
     git,
     machine::{Event, JobKind, Stage, TaskState},
-    model::{PRIORITIES, Task, WORKERS},
+    model::{PRIORITIES, Roles, Task, WORKERS},
     runner::View,
-    store::{FeedLine, SlotLive, Store},
+    store::{Entry, FeedLine, SlotLive, Store},
 };
 use anyhow::{Result, bail};
 use serde::Serialize;
@@ -63,7 +63,8 @@ pub fn enqueue(store: &Store, title: &str, priority: &str, notes: Option<String>
             .collect::<Vec<_>>()
             .join("-");
         id = (1..).map(|n| if n == 1 { stem.clone() } else { format!("{stem}-{n}") }).find(|c| q.tasks.iter().all(|t| &t.id != c)).unwrap_or_default();
-        q.tasks.push(Task { id: id.clone(), title: title.into(), priority: priority.into(), notes, ..Default::default() });
+        let roles = q.policy.new_cards.clone();
+        q.tasks.push(Task { id: id.clone(), title: title.into(), priority: priority.into(), notes, roles, ..Default::default() });
         Ok(())
     })?;
     Ok(id)
@@ -80,31 +81,18 @@ pub fn set_priority(store: &Store, id: &str, priority: &str) -> Result<()> {
     })
 }
 
-/// Who works a card and who reviews it. `None` keeps a field; an empty model is the CLI's own
-/// default, and an empty reviewer means no review. It holds from the card's next job; a new worker
-/// starts a fresh session, since only the worker holding a session can resume it.
-pub fn assign(store: &Store, id: &str, worker: Option<&str>, model: Option<&str>, reviewer: Option<&str>) -> Result<()> {
-    if let Some(w) = worker
-        && !WORKERS.contains(&w)
-    {
-        bail!("worker must be one of {WORKERS:?}");
-    }
-    let set = |s: &str| Some(s.trim()).filter(|s| !s.is_empty()).map(String::from);
+/// Change who works and reviews a card (`Roles::apply`). It holds from the card's next job; a new
+/// worker starts a fresh session, since only the worker holding a session can resume it.
+pub fn assign(store: &Store, id: &str, change: &Roles) -> Result<()> {
     store.edit_queue(|q| match q.tasks.iter_mut().find(|t| t.id == id) {
-        Some(t) => {
-            if let Some(w) = worker {
-                t.worker = Some(w.into());
-            }
-            if let Some(m) = model {
-                t.model = set(m);
-            }
-            if let Some(r) = reviewer {
-                t.reviewer = set(r);
-            }
-            Ok(())
-        }
+        Some(t) => t.roles.apply(change),
         None => bail!("no card {id}"),
     })
+}
+
+/// Change who works and reviews the cards the player adds from now on.
+pub fn set_defaults(store: &Store, change: &Roles) -> Result<()> {
+    store.edit_queue(|q| q.policy.new_cards.apply(change))
 }
 
 /// How many worktree slots cards may work in at once (`policy.max_wip`).
@@ -139,8 +127,12 @@ pub struct Status {
     pub paused: bool,
     /// Worktree slots cards may work in at once (`set_slots`).
     pub slots: usize,
-    /// The workers a card may name.
+    /// The agents a card's roles may name.
     pub workers: [&'static str; 3],
+    /// A card's priorities, most urgent first.
+    pub priorities: [&'static str; 4],
+    /// Who works and reviews the cards the player adds.
+    pub new_cards: Roles,
     pub hold: Option<String>,
     /// The machine's CPU tickets now; none while no broker runs (nothing is computing).
     pub tickets: Option<Tickets>,
@@ -166,6 +158,7 @@ pub struct CardStatus {
     pub since: u64,
     /// Why the card is not getting the job it needs.
     pub waiting: Option<String>,
+    pub spent: Spent,
     pub live: Option<SlotLive>,
     pub feed: Vec<FeedLine>,
 }
@@ -179,6 +172,41 @@ pub enum Column {
     Queued,
     InFlight,
     Landed,
+}
+
+/// Seconds a card's ended jobs took, per kind, from its journal; a running job is not in it yet.
+#[derive(Debug, Default, Serialize)]
+pub struct Spent {
+    pub work: u64,
+    pub check: u64,
+    pub review: u64,
+    pub merge: u64,
+}
+
+impl Spent {
+    fn of(journal: &[Entry]) -> Self {
+        let mut spent = Self::default();
+        let mut launched = std::collections::HashMap::new();
+        for e in journal {
+            match &e.event {
+                Event::Launched { job, kind, .. } => {
+                    launched.insert(job.as_str(), (*kind, e.ts));
+                }
+                Event::Finished { job, .. } | Event::Lost { job } | Event::Released { job } => {
+                    if let Some((kind, start)) = launched.remove(job.as_str()) {
+                        *match kind {
+                            JobKind::Work => &mut spent.work,
+                            JobKind::Check => &mut spent.check,
+                            JobKind::Review => &mut spent.review,
+                            JobKind::Merge => &mut spent.merge,
+                        } += e.ts.saturating_sub(start);
+                    }
+                }
+                Event::Granted { .. } | Event::Stopped => {}
+            }
+        }
+        spent
+    }
 }
 
 pub fn column(state: &TaskState) -> Column {
@@ -199,20 +227,24 @@ pub fn status(store: &Store, hold: Option<String>, feed: usize) -> Result<Status
         .tasks
         .into_iter()
         .zip(view.states)
-        .map(|(task, state)| CardStatus {
-            column: column(&state),
-            since: store.journal(&task.id).ok().and_then(|j| j.last().map(|e| e.ts)).unwrap_or(0),
-            waiting: plan.waiting.remove(&task.id),
-            live: state.running.as_ref().and_then(|r| store.slot_live(&r.slot).filter(|l| l.job == r.job)),
-            feed: store.feed_tail(&task.id, feed),
-            task,
-            state,
+        .map(|(task, state)| {
+            let journal = store.journal(&task.id).unwrap_or_default();
+            CardStatus {
+                column: column(&state),
+                since: journal.last().map_or(0, |e| e.ts),
+                spent: Spent::of(&journal),
+                waiting: plan.waiting.remove(&task.id),
+                live: state.running.as_ref().and_then(|r| store.slot_live(&r.slot).filter(|l| l.job == r.job)),
+                feed: store.feed_tail(&task.id, feed),
+                task,
+                state,
+            }
         })
         .collect();
     let tickets = wc_tickets::status(&wc_tickets::pipe_name())
         .ok()
         .map(|t| Tickets { held: t.held, budget: t.budget, waiting: t.waiting, admit: t.admit });
-    Ok(Status { workers: WORKERS, slots: view.queue.policy.max_wip, base_branch: view.queue.policy.base_branch, paused, hold, tickets, cards })
+    Ok(Status { workers: WORKERS, priorities: PRIORITIES, new_cards: view.queue.policy.new_cards, slots: view.queue.policy.max_wip, base_branch: view.queue.policy.base_branch, paused, hold, tickets, cards })
 }
 
 /// Everything about one card, for the board's card view.
@@ -238,3 +270,25 @@ pub fn card(store: &Store, id: &str) -> Result<CardDetail> {
     })
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::machine::Outcome;
+
+    #[test]
+    fn spent_sums_each_ended_job_by_its_kind() {
+        let at = |ts, event| Entry { ts, event };
+        let launched = |job: &str, kind| Event::Launched { job: job.into(), kind, slot: "slot-1".into() };
+        let journal = [
+            at(10, launched("1", JobKind::Work)),
+            at(70, Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into() } }),
+            at(80, launched("2", JobKind::Check)),
+            at(100, Event::Lost { job: "2".into() }),
+            at(110, Event::Granted { answer: None }),
+            at(120, launched("3", JobKind::Check)),
+        ];
+        let s = Spent::of(&journal);
+        assert_eq!((s.work, s.check, s.review, s.merge), (60, 20, 0, 0), "the running check is not in it yet");
+    }
+}

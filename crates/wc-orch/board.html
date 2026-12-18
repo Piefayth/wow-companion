@@ -146,6 +146,7 @@
   .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; margin: 8px 0 2px; }
   .step { font-size: 11px; font-weight: 600; color: var(--faint); min-width: 0; overflow: hidden; white-space: nowrap; }
   .step::before { content: ""; display: block; height: 4px; border-radius: 2px; background: #2a3342; margin-bottom: 3px; }
+  .step i { display: block; font-style: normal; font-family: var(--mono); font-size: 10px; font-weight: 400; color: var(--faint); margin-top: 1px; }
   .step.done { color: var(--muted); }
   .step.done::before { background: #2f4c73; }
   .step.now { color: var(--blue); }
@@ -368,11 +369,7 @@
 </header>
 
 <div id="addBar" class="add-bar">
-  <select id="addPriority">
-    <option value="P0">P0</option>
-    <option value="P1" selected>P1</option>
-    <option value="P2">P2</option>
-  </select>
+  <select id="addPriority"></select>
   <input id="addTitle" placeholder="Card title" enterkeyhint="next" />
   <textarea id="addNotes" rows="2" placeholder="Notes (optional)"></textarea>
   <button class="grow" onclick="toggleAdd()">Cancel</button>
@@ -416,8 +413,8 @@ const STAGE_LABEL = {
 };
 // The four jobs a card goes through; a stage, or the kind of its running job, names its step.
 const STEPS = ['Work', 'Check', 'Review', 'Merge'];
+const STEP_KINDS = ['work', 'check', 'review', 'merge'];
 const STEP_AT = { work: 0, check: 1, review: 2, ready: 3, merge: 3 };
-const PRIORITIES = ['P0-PRE', 'P0', 'P1', 'P2'];
 let STATE = null;
 // Set once the player picks a tab; until then the phone opens on whatever needs them.
 let pickedTab = null;
@@ -538,7 +535,11 @@ function stepsHtml(c) {
     // A card with no reviewer goes from its checks straight to the merge.
     if (i === 2 && !c.task.reviewer) cls = 'skip';
     const counted = i === at && fill;
-    return `<span class="step ${cls}${i === 3 ? ' merge' : ''}${counted ? ' counted' : ''}"${counted ? fill : ''}>${name}</span>`;
+    // Time its ended jobs took (`spent`), plus the job running now.
+    const kind = STEP_KINDS[i];
+    const secs = c.spent[kind] + (s.running && s.running.kind === kind && c.live ? now() - c.live.started_at : 0);
+    const time = secs ? `<i>${fmtDur(secs)}</i>` : '';
+    return `<span class="step ${cls}${i === 3 ? ' merge' : ''}${counted ? ' counted' : ''}"${counted ? fill : ''}>${name}${time}</span>`;
   }).join('')}</div>`;
 }
 // What the card went around for (machine.rs Tally). Repeats are what cost time, so its face names only those.
@@ -557,13 +558,13 @@ const AGENT_JOBS = ['work', 'review'];
 function roleModel(c, role) {
   const s = c.state;
   if (s.running && s.running.kind === role && c.live && c.live.model) return c.live.model;
-  return (role === 'work' ? c.task.model : c.task.reviewer) || 'default';
+  return (role === 'work' ? c.task.model : c.task.review_model) || 'default';
 }
 function whoHtml(c) {
   const t = c.task, kind = c.state.running && c.state.running.kind;
   const work = `<span class="${kind === 'work' ? 'on' : ''}"><b>${esc(t.worker || 'astra')}</b> <code>${esc(roleModel(c, 'work'))}</code></span>`;
   const review = t.reviewer
-    ? `<span class="${kind === 'review' ? 'on' : ''}"><b>review</b> <code>${esc(roleModel(c, 'review'))}</code></span>`
+    ? `<span class="${kind === 'review' ? 'on' : ''}"><b>review ${esc(t.reviewer)}</b> <code>${esc(roleModel(c, 'review'))}</code></span>`
     : '<span>no review</span>';
   return `<div class="who">${work}${review}</div>`;
 }
@@ -715,7 +716,7 @@ function render(st) {
   // Answers first, then parked; launch order for the queue; newest first for what landed.
   cols.you.sort((a, b) => needsYou(b) - needsYou(a) || b.since - a.since);
   cols.in_flight.sort((a, b) => STEP_AT[b.state.stage] - STEP_AT[a.state.stage]);
-  cols.queued.sort((a, b) => PRIORITIES.indexOf(a.task.priority) - PRIORITIES.indexOf(b.task.priority));
+  cols.queued.sort((a, b) => st.priorities.indexOf(a.task.priority) - st.priorities.indexOf(b.task.priority));
   cols.landed.sort((a, b) => b.since - a.since);
 
   document.body.classList.toggle('paused', st.paused);
@@ -867,6 +868,7 @@ function openSummary() {
     : 'idle: no broker running']);
   if (st.hold) facts.push(['hold', esc(st.hold)]);
   html += factsHtml(facts);
+  html += `<div class="detail-sec"><h4>New cards</h4>${rolesForm(st.new_cards, '/api/defaults', 'Who works and reviews each card you add from now on.')}</div>`;
   const running = st.cards.filter(c => c.state.running);
   html += `<div class="detail-sec"><h4>Running now</h4>${running.length ? `<div class="jobs">${running.map(c => {
     const kind = c.state.running.kind;
@@ -903,7 +905,7 @@ async function openCard(id) {
   else if (s.slot) facts.push(['slot', esc(s.slot), true]);
   if (s.stage === 'landed') {
     facts.push(['worker', `${esc(t.worker || 'astra')} · ${esc(roleModel(c, 'work'))}`]);
-    facts.push(['reviewer', esc(t.reviewer || 'none')]);
+    facts.push(['reviewer', t.reviewer ? `${esc(t.reviewer)} · ${esc(roleModel(c, 'review'))}` : 'none']);
   }
   if (t.lane) facts.push(['lane', esc(t.lane), true]);
   facts.push(['branch', esc(t.branch || `orch/${t.id}`), true]);
@@ -913,12 +915,15 @@ async function openCard(id) {
   html += factsHtml(facts);
   // Priority orders launches and the CPU tickets every job asks for, so any card not landed takes it.
   if (s.stage !== 'landed') {
-    html += `<div class="prio"><span>Priority</span>${PRIORITIES.map(p => p === t.priority
+    html += `<div class="prio"><span>Priority</span>${STATE.priorities.map(p => p === t.priority
       ? `<button class="on ${priClass(p)}" disabled>${p}</button>`
       : `<button onclick="postAction('/api/priority/${eid}', { priority: '${p}' }, this)">${p}</button>`).join('')}</div>`;
   }
 
-  if (s.stage !== 'landed') html += assignHtml(c);
+  if (s.stage !== 'landed') {
+    const note = "Holds from the card's next job. A new worker starts a fresh session.";
+    html += `<div class="detail-sec"><h4>Agents</h4>${rolesForm(t, `/api/assign/${encodeURIComponent(t.id)}`, note)}</div>`;
+  }
   if (c.column === 'you') html += `<div class="detail-sec"><h4>${needsYou(c) ? 'Waiting on you' : 'Parked'}</h4>${youHtml(c)}${grantHtml(c)}</div>`;
   if (s.answers.length) {
     html += `<div class="detail-sec"><h4>Your answers <span class="h4-meta">binding on its worker and reviewer</span></h4>
@@ -958,23 +963,26 @@ async function openCard(id) {
   showSheet(t.title, html);
 }
 
-// Who works the card and who reviews it (commands::assign). Model suggestions are every model the board knows of.
-function assignHtml(c) {
-  const t = c.task, id = esc(t.id);
+// One form for a set of roles (model.rs Roles): a card's (/api/assign) or new cards' (/api/defaults).
+// An unset worker is astra; model suggestions are every model the board knows of.
+function rolesForm(r, url, note) {
   const known = new Set();
-  for (const x of STATE.cards) for (const m of [x.task.model, x.task.reviewer, x.live && x.live.model]) if (m) known.add(m);
-  const workers = STATE.workers.map(w => `<option${w === (t.worker || 'astra') ? ' selected' : ''}>${esc(w)}</option>`).join('');
-  return `<div class="detail-sec"><h4>Agents</h4><form class="assign" onsubmit="assignCard(event, '${id}')">
-    <label>Worker</label><select name="worker">${workers}</select>
-    <label>Model</label><input name="model" list="models" value="${esc(t.model || '')}" placeholder="the worker's default" autocomplete="off">
-    <label>Reviewer</label><input name="reviewer" list="models" value="${esc(t.reviewer || '')}" placeholder="Claude model; empty: no review" autocomplete="off">
-    <div class="row"><p>Holds from the card's next job. A new worker starts a fresh session.</p><button class="primary">Save</button></div>
-  </form><datalist id="models">${[...known].sort().map(m => `<option value="${esc(m)}">`).join('')}</datalist></div>`;
+  for (const x of STATE.cards) for (const m of [x.task.model, x.task.review_model, x.live && x.live.model]) if (m) known.add(m);
+  const agents = (pick, none) => [`<option value=""${pick ? '' : ' selected'}>${none}</option>`]
+    .concat(STATE.workers.map(w => `<option${w === pick ? ' selected' : ''}>${esc(w)}</option>`)).join('');
+  return `<form class="assign" onsubmit="saveRoles(event, '${esc(url)}')">
+    <label>Worker</label><select name="worker">${agents(r.worker, 'astra (default)')}</select>
+    <label>Model</label><input name="model" list="models" value="${esc(r.model || '')}" placeholder="the worker's default" autocomplete="off">
+    <label>Reviewer</label><select name="reviewer">${agents(r.reviewer, 'no review')}</select>
+    <label>Model</label><input name="review_model" list="models" value="${esc(r.review_model || '')}" placeholder="the reviewer's default" autocomplete="off">
+    <div class="row"><p>${note}</p><button class="primary">Save</button></div>
+  </form><datalist id="models">${[...known].sort().map(m => `<option value="${esc(m)}">`).join('')}</datalist>`;
 }
-async function assignCard(ev, id) {
+async function saveRoles(ev, url) {
   ev.preventDefault();
   const f = ev.target;
-  await postAction('/api/assign/' + encodeURIComponent(id), { worker: f.worker.value, model: f.model.value, reviewer: f.reviewer.value }, f.querySelector('button'));
+  const roles = { worker: f.worker.value, model: f.model.value, reviewer: f.reviewer.value, review_model: f.review_model.value };
+  await postAction(url, roles, f.querySelector('button'));
 }
 
 // Every action names the button that sent it: the button stays disabled until the
@@ -1015,6 +1023,8 @@ async function setSlots(delta, btn) {
 }
 function toggleAdd() {
   const bar = document.getElementById('addBar');
+  const pick = document.getElementById('addPriority');
+  if (!pick.options.length) pick.innerHTML = STATE.priorities.map(p => `<option${p === 'P1' ? ' selected' : ''}>${esc(p)}</option>`).join('');
   bar.classList.toggle('open');
   if (bar.classList.contains('open')) document.getElementById('addTitle').focus();
 }

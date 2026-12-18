@@ -184,6 +184,7 @@ mod tests {
             state,
             since,
             waiting: None,
+            spent: commands::Spent::default(),
             live: None,
             feed: vec![],
         }
@@ -195,6 +196,8 @@ mod tests {
             base_branch: "main".into(),
             slots: 4,
             workers: crate::model::WORKERS,
+            priorities: crate::model::PRIORITIES,
+            new_cards: Default::default(),
             paused: false,
             hold: None,
             tickets: Some(commands::Tickets { held: 3, budget: 20, waiting: 0, admit: true }),

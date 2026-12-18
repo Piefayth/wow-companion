@@ -80,8 +80,15 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -
         let id = c.task.id.clone();
         let one = |kind, slot: &str| Launch { kind, tasks: vec![id.clone()], slot: slot.to_string() };
         let next = c.state.next_job().expect("pending");
-        if next == JobKind::Work && !WORKERS.contains(&c.task.worker()) {
-            out.waiting.insert(id, format!("unknown worker {:?}; workers are {WORKERS:?}", c.task.worker()));
+        let agent = match next {
+            JobKind::Work => Some(c.task.worker()),
+            JobKind::Review => c.task.roles.reviewer.as_deref(),
+            JobKind::Check | JobKind::Merge => None,
+        };
+        if let Some(a) = agent
+            && !WORKERS.contains(&a)
+        {
+            out.waiting.insert(id, format!("unknown agent {a:?}; agents are {WORKERS:?}"));
             continue;
         }
         match next {
@@ -273,15 +280,20 @@ mod tests {
     }
 
     #[test]
-    fn a_card_naming_an_unknown_worker_waits_and_says_why() {
+    fn a_card_naming_an_unknown_agent_waits_and_says_why() {
         let mut neon = task("n", "P1");
-        neon.worker = Some("agy".into());
-        neon.model = Some("gemini-4-neon-high".into());
+        neon.roles.worker = Some("agy".into());
+        neon.roles.model = Some("gemini-4-neon-high".into());
         let mut typo = task("t", "P1");
-        typo.worker = Some("gemini".into());
-        let plan = run(&[neon, typo], &[TaskState::new(R), TaskState::new(R)], &policy(4));
+        typo.roles.worker = Some("gemini".into());
+        // Its review is next and its reviewer names a model, not an agent.
+        let mut review = task("r", "P1");
+        review.roles.reviewer = Some("opus".into());
+        let tasks = [neon, typo, review];
+        let plan = run(&tasks, &[TaskState::new(R), TaskState::new(R), at(Stage::Review, Some("slot-2"))], &policy(4));
         assert_eq!(launched(&plan), vec![(JobKind::Work, "n".into(), "slot-1".into())]);
-        assert!(plan.waiting["t"].starts_with("unknown worker \"gemini\""));
+        assert!(plan.waiting["t"].starts_with("unknown agent \"gemini\""));
+        assert!(plan.waiting["r"].starts_with("unknown agent \"opus\""));
     }
 
     #[test]

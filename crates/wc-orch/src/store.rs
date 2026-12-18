@@ -61,7 +61,7 @@ pub fn now() -> u64 {
 }
 
 pub fn rules(task: &Task, policy: &Policy) -> Rules {
-    Rules { tries: policy.tries, max_batch: policy.max_batch, review: task.reviewer.is_some() }
+    Rules { tries: policy.tries, max_batch: policy.max_batch, review: task.roles.reviewer.is_some() }
 }
 
 impl Store {
