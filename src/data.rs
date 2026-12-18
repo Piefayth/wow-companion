@@ -280,15 +280,6 @@ mod tests {
         }
         names.sort();
         names.dedup();
-        if !names.is_empty() {
-            let mut args = vec!["grep", "-n", "-I", "-w", "-F"];
-            for name in &names {
-                args.extend(["-e", name.as_str()]);
-            }
-            let out = git_status(root, &args).unwrap();
-            let hits = String::from_utf8_lossy(&out.stdout);
-            assert!(hits.is_empty(), "tracked files name the player's accounts or characters ({names:?}):\n{hits}");
-        }
 
         let mut export_tokens: Vec<String> = Vec::new();
         if let Ok(made) = wow_companion_settings::made_dir() {
@@ -306,18 +297,42 @@ mod tests {
         }
         export_tokens.sort();
         export_tokens.dedup();
-        if !export_tokens.is_empty() {
-            let mut args = vec!["grep", "-n", "-I", "-F"];
-            for tok in &export_tokens {
-                args.extend(["-e", tok.as_str()]);
+
+        std::thread::scope(|scope| {
+            let names_job = (!names.is_empty()).then(|| {
+                let names = &names;
+                scope.spawn(move || {
+                    let mut args = vec!["grep", "-n", "-I", "-w", "-F"];
+                    for name in names {
+                        args.extend(["-e", name.as_str()]);
+                    }
+                    git_status(root, &args).unwrap()
+                })
+            });
+            let tokens_job = (!export_tokens.is_empty()).then(|| {
+                let export_tokens = &export_tokens;
+                scope.spawn(move || {
+                    let mut args = vec!["grep", "-n", "-I", "-F"];
+                    for tok in export_tokens {
+                        args.extend(["-e", tok.as_str()]);
+                    }
+                    git_status(root, &args).unwrap()
+                })
+            });
+            if let Some(job) = names_job {
+                let out = job.join().unwrap();
+                let hits = String::from_utf8_lossy(&out.stdout);
+                assert!(hits.is_empty(), "tracked files name the player's accounts or characters ({names:?}):\n{hits}");
             }
-            let out = git_status(root, &args).unwrap();
-            let hits = String::from_utf8_lossy(&out.stdout);
-            assert!(
-                hits.is_empty(),
-                "tracked files reproduce identifying lines from this PC's character export(s):\n{hits}"
-            );
-        }
+            if let Some(job) = tokens_job {
+                let out = job.join().unwrap();
+                let hits = String::from_utf8_lossy(&out.stdout);
+                assert!(
+                    hits.is_empty(),
+                    "tracked files reproduce identifying lines from this PC's character export(s):\n{hits}"
+                );
+            }
+        });
     }
 
     #[test]
@@ -351,7 +366,7 @@ level: 50
     fn the_source_holds_no_private_server_code_or_data() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let pattern = r"(trinity ?core|c?mangos|vmangos|anocore|azeroth ?core|classic-?db)";
-        let out = git_status(root, &["grep", "-n", "-I", "-i", "-w", "-E", pattern]).unwrap();
+        let out = git_status(root, &["grep", "-n", "-I", "-i", "-w", "-P", pattern]).unwrap();
         let hits = String::from_utf8_lossy(&out.stdout);
         let mut bad = Vec::new();
         for hit in hits.lines() {

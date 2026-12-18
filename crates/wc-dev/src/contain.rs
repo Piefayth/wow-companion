@@ -483,6 +483,13 @@ fn non_system_cache_dir(candidates: &[PathBuf], system_drive: &str) -> Option<Pa
     non_system_dir(candidates, system_drive, "wc-sccache")
 }
 
+/// Shared cache directory off the system drive (e.g. `S:\wc-verify-cache`), reused across all
+/// worktrees of this checkout. Returns `None` when every candidate lives on the system drive.
+pub fn shared_cache_dir(folder: &str) -> Option<PathBuf> {
+    let system_drive = std::env::var("SYSTEMDRIVE").unwrap_or_else(|_| "C:".into());
+    non_system_dir(&default_cache_candidates(), &system_drive, folder)
+}
+
 /// Permanent, never-deleted temp root for shared daemons (`sccache`, `wc-tickets`) that outlive
 /// the job that spawned them.
 fn daemon_temp_dir(candidates: &[PathBuf]) -> Option<PathBuf> {

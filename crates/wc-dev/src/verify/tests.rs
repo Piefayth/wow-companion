@@ -1,16 +1,23 @@
-use super::{Environment, Plan, Scratch, State, command, plan, prerequisite};
+use super::{
+    Environment, FileHasher, Plan, PrepKind, Scratch, State, cargo_suite_digest, command, plan,
+    prerequisites,
+};
 use crate::{
     contain,
     graph::Set,
     source,
     suites::{
-        self, ADDONS, AGENT, BINARY, CHECKLIST, CLI, CLIENT, DEV, GUIDES, LINT, MARKET, NAV,
-        NAVIGATION, ORCH, REPOSITORY, SETUP, SHIPPING, SIM_UI, TESTS, TICKETS, WORKBENCH, WORKSPACE, WOWSIM_CORE,
-        affected_cargo_suites,
+        self, ADDONS, ADDONS_ARROW, ADDONS_LOAD, AGENT, AGENT_PERM, BINARY, CHECKLIST, CLI, CLIENT,
+        COMPENDIUM_INT, DATA_TESTS, DEV, GUIDES, LATENCY, LINT, MARKET, MARKET_TOOLS, MCP_INT,
+        NAV_ALL, NAV_TRAVEL, NAV_WALK, NAVIGATION, ORCH, REPOSITORY, SETUP, SHIPPING, STREAM,
+        TESTS, THIRDPARTY, TICKETS, WORKBENCH, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_BUILD,
+        WORKSPACE_HARVEST, WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET, WOWSIM_ADDON_SUITES,
+        WOWSIM_ALL, WOWSIM_UI, WOWSIM_UNIT, affected_cargo_suites,
     },
 };
 use anyhow::Result;
 use std::{env, fs, sync::Barrier};
+
 fn ids(s: &str) -> Vec<String> {
     s.split_whitespace().map(String::from).collect()
 }
@@ -21,11 +28,21 @@ fn set(s: &str) -> Set {
 #[test]
 fn native_plans() -> Result<()> {
     let full = plan(&ids("all"))?;
-    assert_eq!(full.prepare, [DEV, WORKSPACE]);
+    let prep_kinds: Vec<PrepKind> = full.prepare.iter().map(|(k, _)| *k).collect();
     assert_eq!(
-        full.checks,
-        [TESTS, SHIPPING, CLI, REPOSITORY, NAV, SETUP, WOWSIM_CORE, TICKETS, ORCH, LINT]
+        prep_kinds,
+        [PrepKind::Dev, PrepKind::Companion, PrepKind::Wowsim, PrepKind::Nav]
     );
+    assert_eq!(full.prepare[1].1, WORKSPACE_BUILD);
+    let mut expected = vec![TESTS, SHIPPING, CLI, REPOSITORY];
+    expected.extend(NAV_ALL);
+    expected.push(SETUP);
+    expected.extend(WOWSIM_ALL);
+    expected.extend([TICKETS, ORCH, LINT]);
+    assert!(full.checks.contains(&WORKSPACE));
+    for check in expected {
+        assert!(full.checks.contains(&check), "missing {check}");
+    }
     for area in [
         "agent",
         "motion",
@@ -56,7 +73,10 @@ fn native_plans() -> Result<()> {
             p.checks.contains(&WORKBENCH),
             matches!(area, "bags" | "errands" | "motion")
         );
-        for name in p.prepare.iter().chain(&p.checks) {
+        for (_, name) in &p.prepare {
+            assert!(name.starts_with("cargo "));
+        }
+        for name in &p.checks {
             assert!(*name == LINT || name.starts_with("cargo "));
         }
     }
@@ -77,22 +97,15 @@ fn commands_and_shared_preparation() -> Result<()> {
     assert_eq!(lint.get_args().collect::<Vec<_>>(), ["lint"]);
     assert!(command("unknown", &empty).is_err());
     let plan = plan(&ids("all"))?;
-    for fail in [DEV, BINARY] {
-        let done = plan.schedule(|s| match s {
-            WORKSPACE => State::Same,
-            _ if s == fail => State::Fail,
-            _ => State::Ok,
-        })?;
-        assert_eq!(done[WORKSPACE], State::Same);
-        assert_eq!(done[fail], State::Fail);
+    for (fail_kind, fail_cmd) in &plan.prepare {
+        let done = plan.schedule(|s| if s == fail_cmd { State::Fail } else { State::Ok })?;
+        assert_eq!(done[fail_cmd], State::Fail);
         for &check in &plan.checks {
+            let blocked = prerequisites(check, &plan.prepare).contains(fail_kind);
             assert_eq!(
                 done[check],
-                if prerequisite(check) == Some(fail) {
-                    State::Blocked
-                } else {
-                    State::Ok
-                }
+                if blocked { State::Blocked } else { State::Ok },
+                "fail={fail_cmd} check={check}"
             );
         }
     }
@@ -100,38 +113,56 @@ fn commands_and_shared_preparation() -> Result<()> {
 }
 
 #[test]
-fn workspace_finishes_before_simulators_launch_the_companion() -> Result<()> {
+fn workspace_build_prevents_exe_conflict_and_wowsim_no_run_is_target_scoped() -> Result<()> {
     use std::sync::Mutex;
-    let plan = Plan::new(vec![WOWSIM_CORE, WORKSPACE]);
-    for state in [State::Ok, State::Same, State::Fail] {
-        let calls = Mutex::new(Vec::new());
-        let done = plan.schedule(|name| {
-            if matches!(name, WORKSPACE | BINARY | WOWSIM_CORE) {
-                calls.lock().unwrap().push(name.to_owned());
-            }
-            if name == WORKSPACE { state } else { State::Ok }
-        })?;
-        assert_eq!(done[WORKSPACE], state);
-        assert_eq!(done[WOWSIM_CORE], State::Ok);
-        let calls = calls.into_inner().unwrap();
-        if state == State::Ok {
-            assert_eq!(calls, [WORKSPACE, WOWSIM_CORE]);
-        } else {
-            assert_eq!(calls, [WORKSPACE, BINARY, WOWSIM_CORE]);
+    let p = Plan::new(vec![STREAM, WORKSPACE]);
+    assert_eq!(
+        p.prepare,
+        [
+            (PrepKind::Dev, DEV.to_owned()),
+            (PrepKind::Companion, WORKSPACE_BUILD.to_owned())
+        ]
+    );
+    let order = Mutex::new(Vec::<String>::new());
+    let done = p.schedule(|name| {
+        if matches!(name, WORKSPACE_BUILD | WORKSPACE | STREAM) {
+            order.lock().unwrap().push(name.to_owned());
         }
-    }
+        State::Ok
+    })?;
+    assert_eq!(done[WORKSPACE_BUILD], State::Ok);
+    assert_eq!(done[WORKSPACE], State::Ok);
+    assert_eq!(done[STREAM], State::Ok);
+    assert_eq!(order.into_inner().unwrap()[0], WORKSPACE_BUILD);
+
+    // Non-binary simulator suites (ADDONS, MARKET_TOOLS?) -> ADDONS + CHECKLIST skip companion build
+    // and compile ONLY the selected wowsim-core targets (never unselected ones like market or lua).
+    let pure_sim = Plan::new(vec![ADDONS, CHECKLIST]);
+    assert_eq!(pure_sim.prepare.len(), 2);
+    assert_eq!(pure_sim.prepare[0], (PrepKind::Dev, DEV.to_owned()));
+    assert_eq!(pure_sim.prepare[1].0, PrepKind::Wowsim);
+    let ws_prep = &pure_sim.prepare[1].1;
+    assert!(ws_prep.contains("--no-run") && ws_prep.contains("--test addons") && ws_prep.contains("--test checklist"));
+    assert!(!ws_prep.contains("--test market") && !ws_prep.contains("--lib"));
+
+    // Root integration test + simulator binary consumer builds root integration tests once.
+    let int_sim = Plan::new(vec![COMPENDIUM_INT, STREAM]);
+    assert_eq!(int_sim.prepare[1].0, PrepKind::Companion);
+    assert!(int_sim.prepare[1].1.contains("--no-run"));
+    assert!(int_sim.prepare[1].1.contains("--test compendium_characterization"));
     Ok(())
 }
 
 #[test]
 fn addon_runtime_inputs() {
-    assert_eq!(
-        affected_cargo_suites(&set(suites::SHARED_RANDOM)),
-        [REPOSITORY, WORKSPACE, WOWSIM_CORE]
-    );
+    let shared = affected_cargo_suites(&set(suites::SHARED_RANDOM));
+    assert!(shared.contains(&REPOSITORY) && shared.contains(&WORKSPACE));
+    for s in WOWSIM_ALL {
+        assert!(shared.contains(&s), "shared random missing {s}");
+    }
     assert_eq!(
         affected_cargo_suites(&set("tools/channel_traces/seed-204.json")),
-        [REPOSITORY, WORKSPACE, ADDONS]
+        [REPOSITORY, WORKSPACE, ADDONS, MARKET_TOOLS]
     );
     assert_eq!(
         affected_cargo_suites(&set("docs/api-1.60.1-signatures.txt")),
@@ -139,7 +170,7 @@ fn addon_runtime_inputs() {
     );
     assert_eq!(
         affected_cargo_suites(&set("tools/data_coverage_allow.txt")),
-        [REPOSITORY, WORKSPACE, CHECKLIST]
+        [REPOSITORY, WORKSPACE, CHECKLIST, MARKET_TOOLS]
     );
     assert_eq!(
         affected_cargo_suites(&set("tools/luagame_ui.lua")),
@@ -147,7 +178,15 @@ fn addon_runtime_inputs() {
     );
     assert_eq!(
         affected_cargo_suites(&set("src/mcp/live/place.lua")),
-        [REPOSITORY, WORKSPACE, SHIPPING, CHECKLIST, CLIENT, MARKET]
+        [
+            REPOSITORY,
+            WORKSPACE,
+            SHIPPING,
+            CHECKLIST,
+            STREAM,
+            MARKET_TOOLS,
+            AGENT_PERM
+        ]
     );
     for path in [
         "tools/wowsim/probe.lua",
@@ -155,7 +194,7 @@ fn addon_runtime_inputs() {
     ] {
         assert_eq!(
             affected_cargo_suites(&set(path)),
-            [REPOSITORY, WORKSPACE, CLIENT]
+            [REPOSITORY, WORKSPACE, CLIENT, MARKET_TOOLS]
         );
     }
     for input in [
@@ -164,61 +203,117 @@ fn addon_runtime_inputs() {
         "src/turn/draft.rs",
         "crates/wc-nav/src/casc.rs",
     ] {
-        assert!(affected_cargo_suites(&set(input)).contains(&CLIENT));
+        let got = affected_cargo_suites(&set(input));
+        assert!(
+            got.contains(&STREAM) || got.contains(&CLIENT),
+            "{input}: {got:?}"
+        );
     }
     for input in ["tools/compendium.py", "tools/data/eglink_pack.py"] {
         assert_eq!(
             affected_cargo_suites(&set(input)),
-            [REPOSITORY, WORKSPACE]
+            [REPOSITORY, WORKSPACE, MARKET_TOOLS]
         );
     }
     for input in suites::shipped_tools() {
         assert_eq!(
             affected_cargo_suites(&set(input)),
-            [REPOSITORY, WORKSPACE, TESTS, AGENT]
+            [REPOSITORY, WORKSPACE, TESTS, AGENT, MARKET_TOOLS]
         );
     }
-    assert_eq!(affected_cargo_suites(&set("crates/wc-orch/src/machine.rs")), [REPOSITORY, ORCH]);
-    assert_eq!(affected_cargo_suites(&set("crates/wc-tickets/src/lib.rs")), [REPOSITORY, TESTS, CLI, TICKETS, ORCH]);
+    assert_eq!(
+        affected_cargo_suites(&set("crates/wc-orch/src/machine.rs")),
+        [REPOSITORY, ORCH]
+    );
+    assert_eq!(
+        affected_cargo_suites(&set("crates/wc-tickets/src/lib.rs")),
+        [REPOSITORY, TESTS, CLI, TICKETS, ORCH]
+    );
     for input in ["src/items.rs", "src/items/gamedata.rs"] {
         assert_eq!(
             affected_cargo_suites(&set(input)),
-            [REPOSITORY, WORKSPACE, SHIPPING, CLIENT, MARKET]
+            [
+                REPOSITORY,
+                WORKSPACE,
+                SHIPPING,
+                STREAM,
+                MARKET_TOOLS,
+                AGENT_PERM
+            ]
         );
     }
+    // Leaf addon edits run only the exact workspace suites that read them (never full WORKSPACE).
+    let nav_arrow = affected_cargo_suites(&set("addon/WowCompanion_Nav/Arrow.lua"));
+    assert!(nav_arrow.contains(&DATA_TESTS) && !nav_arrow.contains(&WORKSPACE));
+    assert!(!nav_arrow.contains(&WOWSIM_UNIT));
+    for s in WOWSIM_ADDON_SUITES {
+        assert!(nav_arrow.contains(&s), "Arrow.lua missing {s}");
+    }
+    for s in NAV_ALL {
+        assert!(nav_arrow.contains(&s), "Arrow.lua missing {s}");
+    }
+    // Walk tile edits skip unrelated simulator suites.
+    let walk = affected_cargo_suites(&set("addon/WowCompanion_Walk0/Map.lua"));
+    assert!(walk.contains(&NAV_WALK) && walk.contains(&ADDONS_ARROW) && walk.contains(&ADDONS_LOAD) && walk.contains(&GUIDES));
+    assert!(!walk.contains(&LATENCY) && !walk.contains(&CHECKLIST) && !walk.contains(&AGENT));
+
+    // Addon-specific workspace filters stay exact.
+    assert!(affected_cargo_suites(&set("addon/WowCompanion_Link/Stream.lua")).contains(&WORKSPACE_LINK));
+    assert!(affected_cargo_suites(&set("addon/WowCompanion_Agent/Steps.lua")).contains(&WORKSPACE_AGENT));
+    assert!(affected_cargo_suites(&set("addon/WowCompanion_Market/Coins.lua")).contains(&WORKSPACE_MARKET));
+    assert!(affected_cargo_suites(&set("addon/Harvest/Model.lua")).contains(&WORKSPACE_HARVEST));
+    assert!(affected_cargo_suites(&set("addon/Compendium_EGLink/Data.lua")).contains(&WORKSPACE_ITEMS));
+    assert!(affected_cargo_suites(&set("addon/Compendium_EGLink/Data.lua")).contains(&COMPENDIUM_INT));
+    assert!(affected_cargo_suites(&set("addon/WowCompanion/Row.lua")).contains(&MCP_INT));
+
+    // Targeted wowsim-core test edits run only their own test binary.
+    assert_eq!(
+        affected_cargo_suites(&set("crates/wowsim-core/tests/addons/arrow/stand_in.lua")),
+        [REPOSITORY, ADDONS]
+    );
+    assert_eq!(
+        affected_cargo_suites(&set("crates/wowsim-core/tests/agent/main.rs")),
+        [REPOSITORY, AGENT]
+    );
+    assert_eq!(
+        affected_cargo_suites(&set("crates/wowsim-core/tests/market/schedules.rs")),
+        [REPOSITORY, MARKET]
+    );
+    assert_eq!(
+        affected_cargo_suites(&set("crates/wowsim-core/tests/checklist/cache.rs")),
+        [REPOSITORY, CHECKLIST]
+    );
+    assert_eq!(
+        affected_cargo_suites(&set("crates/wowsim-core/tests/lua.rs")),
+        [REPOSITORY, WOWSIM_UNIT]
+    );
+
     for (path, suite) in [
-        ("addon/WowCompanion_Nav/Arrow.lua", WOWSIM_CORE),
         ("addon/WowCompanion_Pins/Route.lua", NAVIGATION),
         ("addon/WowCompanion/Nav.lua", NAVIGATION),
         ("crates/wc-nav/audit_manifest.json", ADDONS),
-        ("crates/wowsim-core/src/addons.lua", WOWSIM_CORE),
+        ("crates/wowsim-core/src/addons.lua", WOWSIM_UNIT),
         ("addon/Harvest_Checklist/Book.lua", NAVIGATION),
-        (
-            "crates/wowsim-core/tests/addons/arrow/stand_in.lua",
-            WOWSIM_CORE,
-        ),
-        ("addon/SimpleController/SimpleController.toc", WOWSIM_CORE),
-        ("addon/WowCompanion_Bags/BagsEvaluate.lua", WOWSIM_CORE),
-        ("addon/WowCompanion/Art/Slate-6.tga", WOWSIM_CORE),
-        ("crates/wowsim-core/src/layout.rs", WOWSIM_CORE),
+        ("addon/SimpleController/SimpleController.toc", CHECKLIST),
+        ("addon/WowCompanion_Bags/BagsEvaluate.lua", MARKET),
+        ("addon/WowCompanion/Art/Slate-6.tga", WOWSIM_UI),
+        ("crates/wowsim-core/src/layout.rs", WOWSIM_UNIT),
+        ("crates/agent-catalog/src/lib.rs", WORKSPACE),
         ("CLAUDE.md", REPOSITORY),
         (".gitignore", REPOSITORY),
         ("src/backups.rs", REPOSITORY),
     ] {
         assert!(affected_cargo_suites(&set(path)).contains(&suite), "{path}");
     }
-    for suite in [
-        ADDONS,
-        AGENT,
-        CHECKLIST,
-        MARKET,
-        SIM_UI,
-        CLIENT,
-        WORKBENCH,
-        WOWSIM_CORE,
-        REPOSITORY,
-    ] {
-        assert!(super::cargo_suite_digest(suite).is_none());
+
+    // Suites reading unhashed external state must NEVER be cached.
+    let empty_env = Environment::new();
+    let hasher = FileHasher::default();
+    for uncached in [REPOSITORY, THIRDPARTY, CLIENT, NAV_TRAVEL] {
+        assert!(
+            cargo_suite_digest(uncached, &empty_env, &hasher).is_none(),
+            "{uncached} must not be cached"
+        );
     }
 }
 
@@ -276,12 +371,19 @@ fn changed_paths_defaults_to_shared_merge_base_and_plans_from_impact() -> Result
     let sim = Plan::new(affected_cargo_suites(&set(
         "crates/wowsim-core/tests/agent/main.rs",
     )));
-    assert_eq!(sim.checks, [REPOSITORY, WOWSIM_CORE, LINT]);
-    assert_eq!(sim.prepare, [DEV, BINARY]);
+    assert_eq!(sim.checks, [REPOSITORY, AGENT, LINT]);
     assert_eq!(
-        affected_cargo_suites(&set("crates/wc-nav/src/lib.rs")),
-        [REPOSITORY, NAV]
+        sim.prepare,
+        [
+            (PrepKind::Dev, DEV.to_owned()),
+            (PrepKind::Companion, BINARY.to_owned())
+        ]
     );
+    let nav = affected_cargo_suites(&set("crates/wc-nav/src/lib.rs"));
+    assert!(nav.contains(&REPOSITORY));
+    for s in NAV_ALL {
+        assert!(nav.contains(&s));
+    }
     Ok(())
 }
 
@@ -316,20 +418,34 @@ fn verify_cargo_runs_on_tickets_with_the_cache_resolved_once_against_its_env() -
     fs::write(tmp.0.join("sccache.cmd"), "@echo off\r\n")?;
     let envs_of = |env: &Environment| -> Result<std::collections::HashMap<String, String>> {
         let (cmd, resolutions) = contain::count_cache_resolutions(|| command(DEV, env).unwrap());
-        assert_eq!(resolutions, 1, "verify cargo must resolve its build environment exactly once");
+        assert_eq!(
+            resolutions, 1,
+            "verify cargo must resolve its build environment exactly once"
+        );
         Ok(cmd
             .get_envs()
-            .filter_map(|(k, v)| Some((k.to_string_lossy().into_owned(), v?.to_string_lossy().into_owned())))
+            .filter_map(|(k, v)| {
+                Some((
+                    k.to_string_lossy().into_owned(),
+                    v?.to_string_lossy().into_owned(),
+                ))
+            })
             .collect())
     };
-    let tickets = |e: &std::collections::HashMap<String, String>| e["RUSTC_WRAPPER"].to_ascii_lowercase().ends_with("wc-tickets.exe");
+    let tickets = |e: &std::collections::HashMap<String, String>| {
+        e["RUSTC_WRAPPER"]
+            .to_ascii_lowercase()
+            .ends_with("wc-tickets.exe")
+    };
 
     let mut with_cache = Environment::new();
     with_cache.insert("PATH".into(), tmp.0.to_string_lossy().into_owned());
     with_cache.insert("SYSTEMDRIVE".into(), "Z:".into());
     let active = envs_of(&with_cache)?;
     assert!(tickets(&active));
-    assert!(active[wc_tickets::NEXT_WRAPPER_ENV].to_ascii_lowercase().ends_with("sccache.cmd"));
+    assert!(active[wc_tickets::NEXT_WRAPPER_ENV]
+        .to_ascii_lowercase()
+        .ends_with("sccache.cmd"));
     assert!(active["SCCACHE_DIR"].ends_with(r":\wc-sccache"));
     assert_eq!(active["SCCACHE_ALLOW_INCREMENTAL"], "1");
 
@@ -344,5 +460,124 @@ fn verify_cargo_runs_on_tickets_with_the_cache_resolved_once_against_its_env() -
     let off = envs_of(&opted_out)?;
     assert!(tickets(&off), "tickets are not optional; only the cache is");
     assert!(off[wc_tickets::NEXT_WRAPPER_ENV].is_empty() && !off.contains_key("SCCACHE_DIR"));
+    Ok(())
+}
+
+#[test]
+fn content_addressed_cache_and_file_hasher() -> Result<()> {
+    let tmp = Scratch::new(&env::temp_dir())?;
+    let a = tmp.0.join("a.txt");
+    let b = tmp.0.join("b.txt");
+    fs::write(&a, b"alpha")?;
+    fs::write(&b, b"beta")?;
+
+    let hasher = FileHasher::default();
+    let first = hasher.hash_many(&[a.clone(), b.clone()]).unwrap();
+    assert_eq!(first.len(), 2);
+    assert_ne!(first[0].1, first[1].1);
+    assert_eq!(hasher.hash_opt(&tmp.0.join("absent")).unwrap(), None);
+    assert_eq!(hasher.hash_opt(&a).unwrap(), Some(first[0].1));
+
+    let cache_dir = tmp.0.join("cache");
+    fs::create_dir(&cache_dir)?;
+    let d1 = first[0].1;
+    let d2 = first[1].1;
+    assert!(!super::cached_hit(&cache_dir, "suite-a", &d1));
+
+    let pass = super::CargoPass {
+        digest: d1,
+        stats: contain::Stats {
+            exit_code: Some(0),
+            processes: 1,
+            peak_mb: 10.0,
+            cpu_ms: 50.0,
+            wall_ms: 25.0,
+        },
+        when: std::time::SystemTime::now(),
+    };
+    let pub_scratch = Scratch::new(&cache_dir)?;
+    pub_scratch.publish(&super::pass_cache_path(&cache_dir, &d1), &serde_json::to_vec(&pass)?)?;
+    assert!(super::cached_hit(&cache_dir, "suite-a", &d1));
+    assert!(!super::cached_hit(&cache_dir, "suite-a", &d2));
+
+    // A failing pass is never treated as a cache hit.
+    let fail = super::CargoPass {
+        digest: d2,
+        stats: contain::Stats {
+            exit_code: Some(1),
+            processes: 1,
+            peak_mb: 10.0,
+            cpu_ms: 50.0,
+            wall_ms: 25.0,
+        },
+        when: std::time::SystemTime::now(),
+    };
+    pub_scratch.publish(&super::pass_cache_path(&cache_dir, &d2), &serde_json::to_vec(&fail)?)?;
+    assert!(!super::cached_hit(&cache_dir, "suite-a", &d2));
+    Ok(())
+}
+
+#[test]
+fn crate_sources_include_native_and_build_inputs() -> Result<()> {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let hasher = FileHasher::default();
+    let collect = |dir: &std::path::Path, is_root: bool| -> Vec<String> {
+        let mut files = Vec::new();
+        super::collect_crate_dir(dir, is_root, &hasher, &mut files).unwrap();
+        files.iter().map(|p| source::slash(p)).collect()
+    };
+
+    let wowsim = collect(&repo.join("crates/wowsim-core"), false);
+    assert!(wowsim.iter().any(|p| p.ends_with("/crates/wowsim-core/src/blocks.h")));
+    assert!(wowsim.iter().any(|p| p.ends_with("/crates/wowsim-core/src/count.h")));
+    assert!(!wowsim.iter().any(|p| p.contains("/crates/wowsim-core/target/")));
+
+    let nav = collect(&repo.join("crates/wc-nav"), false);
+    assert!(nav.iter().any(|p| p.ends_with("/crates/wc-nav/cpp/rcbake_lib.cpp")));
+    assert!(nav.iter().any(|p| p.ends_with("/crates/wc-nav/recast/Include/Recast.h")));
+    assert!(nav.iter().any(|p| p.ends_with("/crates/wc-nav/recast/Source/Recast.cpp")));
+    assert!(!nav.iter().any(|p| p.contains("/crates/wc-nav/target/")));
+
+    let root = collect(&repo, true);
+    assert!(root.iter().any(|p| p.ends_with("/addon/Harvest/Model.lua")));
+
+    // Editing any native source (.h/.cpp in src/, cpp/, recast/) invalidates the digest,
+    // while target/ artifacts are ignored.
+    let tmp = Scratch::new(&env::temp_dir())?;
+    for sub in ["src", "cpp", "recast/Include", "target/debug"] {
+        fs::create_dir_all(tmp.0.join(sub))?;
+    }
+    fs::write(tmp.0.join("src/lib.rs"), "pub fn f() {}\n")?;
+    fs::write(tmp.0.join("src/count.h"), "#define COUNT 1\n")?;
+    fs::write(tmp.0.join("cpp/wrapper.cpp"), "int x = 1;\n")?;
+    fs::write(tmp.0.join("recast/Include/Recast.h"), "#define RC 1\n")?;
+    fs::write(tmp.0.join("target/debug/out.o"), b"v1")?;
+
+    let digest_of = || -> [u8; 32] {
+        let h = FileHasher::default();
+        let mut files = Vec::new();
+        super::collect_crate_dir(&tmp.0, false, &h, &mut files).unwrap();
+        files.sort();
+        let mut hasher = blake3::Hasher::new();
+        for (p, d) in h.hash_many(&files).unwrap() {
+            hasher.update(source::slash(&p).as_bytes());
+            hasher.update(&d);
+        }
+        hasher.finalize().into()
+    };
+
+    let base = digest_of();
+    fs::write(tmp.0.join("target/debug/out.o"), b"v2")?;
+    assert_eq!(digest_of(), base, "target/ must not affect crate digest");
+
+    for (rel, content) in [
+        ("src/count.h", "#define COUNT 2\n"),
+        ("cpp/wrapper.cpp", "int x = 2;\n"),
+        ("recast/Include/Recast.h", "#define RC 2\n"),
+    ] {
+        let before = digest_of();
+        fs::write(tmp.0.join(rel), content)?;
+        assert_ne!(digest_of(), before, "editing {rel} must invalidate digest");
+    }
     Ok(())
 }

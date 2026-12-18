@@ -359,7 +359,7 @@ impl Root {
         if stage.try_exists()? {
             ntfs::plain(&stage)?;
             require(stage.join(OWNER).is_file(), "foreign stream staging path")?;
-            retry_closed(&stage, "clear stage", &closed, || fs::remove_dir_all(&stage))?;
+            retry_closed(&stage, "clear stage", &closed, || remove_tree(&stage))?;
         }
         fs::create_dir(&stage)?;
         File::create_new(stage.join(OWNER))?;
@@ -367,18 +367,43 @@ impl Root {
         let bank = stage.join("Bank");
         fs::create_dir(&bank)?;
         let mut groups = HashSet::new();
-        for first in (1..=CAPACITY).step_by(GROUP.into()) {
-            let base = slot(&bank, first);
-            replace_file(&base, BLANK)?;
-            for i in first + 1..first + GROUP {
-                fs::hard_link(&base, slot(&bank, i))?;
-            }
-            let (volume, id, links) = ntfs::info(&base, false)?;
+        let starts: Vec<u16> = (1..=CAPACITY).step_by(GROUP.into()).collect();
+        let results: Vec<io::Result<(u32, u64, u32, u64)>> = thread::scope(|scope| {
+            let handles: Vec<_> = starts
+                .chunks(2)
+                .map(|chunk| {
+                    let bank = &bank;
+                    scope.spawn(move || {
+                        let mut out = Vec::with_capacity(chunk.len());
+                        for &first in chunk {
+                            let res = (|| {
+                                let base = slot(bank, first);
+                                replace_file(&base, BLANK)?;
+                                for i in first + 1..first + GROUP {
+                                    fs::hard_link(&base, slot(bank, i))?;
+                                }
+                                let (volume, id, links) = ntfs::info(&base, false)?;
+                                let len = fs::metadata(&base)?.len();
+                                Ok((volume, id, links, len))
+                            })();
+                            out.push(res);
+                        }
+                        out
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|h| h.join().unwrap())
+                .collect()
+        });
+        for res in results {
+            let (volume, id, links, len) = res?;
             require(
                 volume == state.install.volume
                     && groups.insert(id)
                     && links == u32::from(GROUP)
-                    && fs::metadata(&base)?.len() == BLANK.len() as u64,
+                    && len == BLANK.len() as u64,
                 "bad stream hard-link group",
             )?;
         }
@@ -397,7 +422,7 @@ impl Root {
         closed()?;
         for path in old {
             retry_closed(&path, "retire bank", &closed, || fs::rename(&path, &stage))?;
-            retry_closed(&stage, "remove retired bank", &closed, || fs::remove_dir_all(&stage))?;
+            retry_closed(&stage, "remove retired bank", &closed, || remove_tree(&stage))?;
         }
         require(
             context::stream_build(&self.addons)? == state.build && self.install()? == state.install,
@@ -451,6 +476,40 @@ fn retry_closed(
             Err(err) => return Err(err),
         }
     }
+}
+
+fn remove_tree(dir: &Path) -> io::Result<()> {
+    let bank = dir.join("Bank");
+    if bank.is_dir() {
+        let files: Vec<PathBuf> = fs::read_dir(&bank)?
+            .map(|e| e.map(|e| e.path()))
+            .collect::<io::Result<_>>()?;
+        if !files.is_empty() {
+            let chunk = files.len().div_ceil(8);
+            thread::scope(|scope| -> io::Result<()> {
+                let handles: Vec<_> = files
+                    .chunks(chunk)
+                    .map(|batch| {
+                        scope.spawn(move || -> io::Result<()> {
+                            for p in batch {
+                                match fs::remove_file(p) {
+                                    Ok(()) => {}
+                                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                                    Err(e) => return Err(e),
+                                }
+                            }
+                            Ok(())
+                        })
+                    })
+                    .collect();
+                for h in handles {
+                    h.join().unwrap()?;
+                }
+                Ok(())
+            })?;
+        }
+    }
+    fs::remove_dir_all(dir)
 }
 
 fn slot(bank: &Path, n: u16) -> PathBuf {
@@ -658,20 +717,40 @@ mod tests {
             Ok(())
         })?;
         let dir = root.stream.join("00000001/Bank");
-        let mut groups = HashSet::new();
-        let mut id = 0;
-        for n in 1..=CAPACITY {
-            let path = slot(&dir, n);
-            let (_, file, links) = ntfs::info(&path, false)?;
-            if (n - 1) % GROUP == 0 {
-                id = file;
-                assert!(groups.insert(id))
-            }
-            assert_eq!(
-                (file, links, fs::metadata(path)?.len()),
-                (id, 512, BLANK.len() as u64)
-            );
-        }
+        let starts: Vec<u16> = (1..=CAPACITY).step_by(GROUP.into()).collect();
+        let group_ids: Vec<u64> = thread::scope(|scope| {
+            let handles: Vec<_> = starts
+                .chunks(2)
+                .map(|chunk| {
+                    let dir = &dir;
+                    scope.spawn(move || -> io::Result<Vec<u64>> {
+                        let mut ids = Vec::with_capacity(chunk.len());
+                        for &first in chunk {
+                            let mut id = 0;
+                            for n in first..first + GROUP {
+                                let path = slot(dir, n);
+                                let (_, file, links) = ntfs::info(&path, false)?;
+                                if n == first {
+                                    id = file;
+                                    assert_eq!(fs::metadata(&path)?.len(), BLANK.len() as u64);
+                                }
+                                assert_eq!((file, links), (id, 512));
+                            }
+                            ids.push(id);
+                        }
+                        Ok(ids)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap())
+                .collect::<io::Result<Vec<_>>>()
+        })?
+        .into_iter()
+        .flatten()
+        .collect();
+        let groups: HashSet<u64> = group_ids.into_iter().collect();
         assert_eq!(groups.len(), 16);
         for j in 1..=16 {
             idle(&root.bell(j))?;
@@ -843,6 +922,7 @@ mod tests {
         invalid.next_slot = 8;
         invalid.save(&journal)?;
         assert!(new_owner().is_err());
+        remove_tree(&base.join("Interface/AddOns/WowCompanion_Link/Stream/00000003"))?;
         fs::remove_dir_all(base)
     }
 }
