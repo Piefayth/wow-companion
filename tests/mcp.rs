@@ -306,6 +306,9 @@ fn game_tools_read_offline_fixtures_and_share_one_stdio_stream() {
         assert_eq!(result["isError"],false,"{name} {result}");
         assert!(result["content"][0]["text"].as_str().unwrap().contains(expected),"{name} {result}");
     }
+    let quest = call("harvest_query",json!({"action":"quest","query":"Seal of Ascension","blizzard":true}));
+    let text = quest["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("Quest 4742") && text.contains("Blizzard quest requirements unavailable without API settings"), "{quest}");
     let large = call("creature_combat",json!({"query":102}));
     let text = large["content"][0]["text"].as_str().unwrap();
     assert!(text.len() <= 65536 && text.ends_with("\n[truncated]") && !text.contains('�'));

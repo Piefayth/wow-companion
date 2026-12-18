@@ -214,18 +214,63 @@ fn parse_lua_item_rows(item_id: u32, raw: &str) -> io::Result<Vec<(RawRow, Strin
     Ok(out)
 }
 
-/// A Market scan's listings (`items`, plain or in pages with their directory), checked whole
-/// against its listing count `n`.
+/// Market.lua stores listings and price history with the same item directory.
+pub(crate) fn read_items(store: &Lua, mut ingest: impl FnMut(u32, &str) -> io::Result<()>) -> io::Result<()> {
+    let id = |s: &str| s.parse::<u32>().map_err(|_| invalid(format!("invalid market item ID {s:?}")));
+    let Lua::Table(entries) = store else { return Err(invalid("expected a market item table".into())) };
+    match (store.get("pages"), store.get("directory")) {
+        (None, None) => {
+            let mut bare = 0;
+            for (key, value) in entries {
+                let item = match key {
+                    None => { bare += 1; bare }
+                    Some(Lua::Number(n)) if *n == *n as u32 as f64 => *n as u32,
+                    Some(Lua::Text(s)) => id(s)?,
+                    _ => return Err(invalid("invalid market item key".into())),
+                };
+                let Lua::Text(raw) = value else { return Err(invalid(format!("invalid market item {item}"))) };
+                ingest(item, raw)?;
+            }
+        }
+        (Some(Lua::Table(pages)), Some(Lua::Table(directory))) if pages.len() == directory.len() => {
+            for (i, ((p, page), (d, keys))) in pages.iter().zip(directory).enumerate() {
+                let index = Some(Lua::Number((i + 1) as f64));
+                if (p.is_some() && p != &index) || (d.is_some() && d != &index) {
+                    return Err(invalid("mismatched market page/directory index".into()));
+                }
+                let (Lua::Text(page), Lua::Text(keys)) = (page, keys) else {
+                    return Err(invalid("invalid market page".into()));
+                };
+                let page = decode_market_page(page)?;
+                let keys = decode_market_page(keys)?;
+                let mut names = keys.split(',');
+                for row in page.lines() {
+                    let (name, raw) = row.split_once('\t').ok_or_else(|| invalid("malformed market page row".into()))?;
+                    if names.next() != Some(name) {
+                        return Err(invalid("invalid market page directory".into()));
+                    }
+                    ingest(id(name)?, raw)?;
+                }
+                if names.next().is_some() {
+                    return Err(invalid("invalid market page directory".into()));
+                }
+            }
+        }
+        _ => return Err(invalid("mismatched market page/directory".into())),
+    }
+    Ok(())
+}
+
+/// Check the scan's listing count against its header, including unlinked listings.
 fn decode_lua_scan(scan: &Lua, target_id: &str) -> io::Result<ScanData> {
     let items_tbl = scan.get("items").ok_or_else(|| invalid(format!("market scan {target_id}: missing items table")))?;
     let has_unlinked = scan.get("unlinked").is_some();
     let versioned = scan.get("versions").is_some_and(|v| !matches!(v, Lua::Nil | Lua::Bool(false)));
-    let has_pages = items_tbl.get("pages").is_some() || items_tbl.get("directory").is_some();
     let mut data = ScanData::default();
     let mut total_listings = 0usize;
     let mut unlinked = 0usize;
 
-    let mut ingest = |id: u32, raw: &str| -> io::Result<()> {
+    read_items(items_tbl, |id, raw| {
         if id == 0 && has_unlinked {
             // listings the client could not tie to an item: counted in n, not a good
             unlinked += raw.split(';').count();
@@ -241,59 +286,8 @@ fn decode_lua_scan(scan: &Lua, target_id: &str) -> io::Result<ScanData> {
         total_listings += rows.len();
         data.add(id, rows, versioned);
         Ok(())
-    };
-
-    if has_pages {
-        let (Some(pages), Some(directory)) = (items_tbl.get("pages"), items_tbl.get("directory")) else {
-            return Err(invalid("paged market scan missing pages or directory".into()));
-        };
-        let (page_entries, dir_entries) = (pages.entries(), directory.entries());
-        if page_entries.len() != dir_entries.len() {
-            return Err(invalid(format!(
-                "mismatched market page/directory count ({} vs {})",
-                page_entries.len(),
-                dir_entries.len()
-            )));
-        }
-        for ((_, page_val), (_, dir_val)) in page_entries.iter().zip(dir_entries.iter()) {
-            let page_text = decode_market_page(&page_val.text())?;
-            let dir_text = decode_market_page(&dir_val.text())?;
-            let rows: Vec<&str> = page_text.lines().collect();
-            let keys: Vec<&str> = if dir_text.is_empty() { Vec::new() } else { dir_text.split(',').collect() };
-            if rows.len() != keys.len() {
-                return Err(invalid(format!(
-                    "mismatched market page row/directory length ({} vs {})",
-                    rows.len(),
-                    keys.len()
-                )));
-            }
-            for (row, key) in rows.into_iter().zip(keys) {
-                let Some((name, raw)) = row.split_once('\t') else {
-                    return Err(invalid("malformed market page row (missing tab)".into()));
-                };
-                if name != key {
-                    return Err(invalid("invalid market page directory".into()));
-                }
-                let id = name.parse::<u32>().map_err(|_| invalid(format!("invalid market item ID {name:?}")))?;
-                ingest(id, raw)?;
-            }
-        }
-    } else {
-        let mut bare = 0u32;
-        for (k, v) in items_tbl.entries() {
-            let id = match k {
-                None => {
-                    bare += 1;
-                    bare
-                }
-                Some(Lua::Number(n)) if *n >= 0.0 && n.fract() == 0.0 => *n as u32,
-                Some(Lua::Text(s)) => s.parse::<u32>().map_err(|_| invalid(format!("invalid market item ID {s:?}")))?,
-                _ => return Err(invalid("invalid market item key".into())),
-            };
-            ingest(id, &v.text())?;
-        }
-    }
-    if has_pages || scan.get("n").is_some() {
+    })?;
+    if items_tbl.get("pages").is_some() || scan.get("n").is_some() {
         let expected = scan
             .get("n")
             .and_then(Lua::number)

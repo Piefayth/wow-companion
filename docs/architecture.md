@@ -73,7 +73,7 @@ The PC side:
 - `src/companion.rs`: the `Companion` every request is begun through: the conversations' sessions, a request's thread
 - `src/takeover.rs`: taking over from the last companion: the ledger opened, its runs followed, what serves the game started
 - `src/voice_events.rs`: the clip worker pairs releases and results in order and submits gathered speech
-- `src/mcp.rs` serves the player tool registry (`wow_companion`, `wow-companion mcp`) and the separate developer tool registry (`wow_companion_dev`, `wow-companion mcp --dev`, `src/mcp/dev.rs`) over stdio. `src/mcp/live.rs` handles strip requests and follow-ups. `src/mcp/gear.rs` finds usable gear by what it is, beside equipped items, with prices and sources. `src/mcp/python.rs` maps typed player requests to guarded scripts.
+- `src/mcp.rs` serves the player tool registry (`wow_companion`, `wow-companion mcp`) and the separate developer tool registry (`wow_companion_dev`, `wow-companion mcp --dev`, `src/mcp/dev.rs`) over stdio. `src/mcp/live.rs` handles strip requests and follow-ups. `src/mcp/gear.rs` finds usable gear by what it is, beside equipped items, with prices and sources. `src/mcp/python.rs` maps typed requests to native commands and guarded scripts.
 - `src/compendium.rs` reads the bundled records and searches their names in process
 - `src/items.rs` owns Forever item facts (DB2 tables, CASC WDC5, DBCache hotfixes, ItemProbe, Availability.lua, `wow-companion items`)
 - `src/commands.rs`: every command as one table entry; dispatch and the usage text read it
@@ -109,14 +109,14 @@ The PC side:
 - `src/lifecycle.rs`: one companion at a time, PID/lock/lifetime, pause file, clean exit record
 - `src/watcher.rs`: `start`: wakes the companion with WoW; runs the auction data, combat log, data commits, extensions
 - `src/tray.rs`: the watcher's tray icon and menu
-- `src/auctions.rs` fetches Blizzard auction data every five minutes and publishes `Sales.lua`.
+- `src/auctions.rs` checks every five minutes for houses due for a 15-minute refresh and publishes `Sales.lua`. The same Blizzard client serves `wow-companion quest-requirements ID ...` when `harvest_query` requests published prerequisites.
 - `src/journal.rs` scores research predictions from archived scans and trades.
 - `src/farm.rs` ranks kills and traces item sources.
 - `src/plan.rs` reserves supplies and exports profession errands.
 - `src/availability.rs` publishes the Items pack's evidence.
 - `src/eglink.rs` reads the raw observations at the shipped EG Link revision.
 - `src/combatlog.rs`: `tools/combatlog.py read` every 5 minutes while the game runs
-- `src/market.rs` stores and reads Market scans and Blizzard snapshots by auction house.
+- `src/market.rs` stores and reads Market scans and Blizzard snapshots by auction house. Scans and saved price history share one page reader. A mismatched directory stops publication before `Sales.lua` changes.
 - `src/market_report.rs` serves `wow-companion market` and `market_query`.
 - `src/crafts.rs` prices client crafts for `wow-companion crafts` and `economy_plan`.
 - `src/harvest.rs` copies closed journal chunks off the save. Opt-in sharing uploads unsent chunks for the selected install.

@@ -1,6 +1,5 @@
-//! The same field lists describe a tool and compile its arguments. Market, economy and journal
-//! requests run as this exe's own commands, the scripts through `settings::tool`: each a contained child under one deadline.
-//! Live profession reads (`wow-companion plan`, `wow-companion crafts --known`) stay in the shell.
+//! One field list per mode describes and validates each request. Native commands and
+//! guarded scripts run in contained children under one deadline per request.
 use super::{Call, LIMIT, Tool, result, run_tool};
 use serde_json::{Map, Value, json};
 use std::{io::{self, BufRead, Read, Write}, sync::mpsc, time::{Duration, Instant}};
@@ -44,6 +43,7 @@ fn required_flag(key: &'static str, kind: Kind) -> Field {
 enum Target {
     /// A command of this exe (wow-companion <command>), run contained like a script.
     Companion(&'static str),
+    Harvest,
     Python(&'static str),
 }
 
@@ -54,75 +54,69 @@ struct Mode {
     fields: Vec<Field>,
 }
 
-fn mode(name: &'static str, script: &'static str, prefix: Vec<&'static str>, fields: Vec<Field>) -> Mode {
-    Mode { name, target: Target::Python(script), prefix, fields }
-}
-
-fn native_mode(name: &'static str, target: Target, prefix: Vec<&'static str>, fields: Vec<Field>) -> Mode {
+fn mode(name: &'static str, target: Target, prefix: Vec<&'static str>, fields: Vec<Field>) -> Mode {
     Mode { name, target, prefix, fields }
 }
 
 struct Spec {
     description: &'static str,
     selector: Option<&'static str>,
-    default: Option<&'static str>,
     modes: Vec<Mode>,
 }
 
 fn spec(tool: Tool) -> Spec {
     let mut modes = Vec::new();
     let mut selector = Some("mode");
-    let default = None;
     let description = match tool {
         Tool::Harvest => {
             selector = Some("action");
-            modes.push(mode("quest", "harvest.py", vec!["quest"], vec![
+            modes.push(mode("quest", Target::Harvest, vec!["quest"], vec![
                 opt("query", Name), opt("ids", Ids), flag("blizzard", Bool),
             ]));
             for action in ["rates","vendors","stock","trainers","handins","vignettes","questgivers","offers","taxis","pois","respawns","edges"] {
-                modes.push(mode(action, "harvest.py", vec![action], vec![opt("ids", Ids)]));
+                modes.push(mode(action, Target::Harvest, vec![action], vec![opt("ids", Ids)]));
             }
             for action in ["recipes","quests","reps"] {
-                modes.push(mode(action, "harvest.py", vec![action], vec![opt("character", Text)]));
+                modes.push(mode(action, Target::Harvest, vec![action], vec![opt("character", Text)]));
             }
             for action in ["path","measure","compare"] {
-                modes.push(mode(action, "harvest.py", vec![action], vec![]));
+                modes.push(mode(action, Target::Harvest, vec![action], vec![]));
             }
             "Personal observations. Use compendium_lookup for quest instructions and objectives. For personal quest history supply query (title or ID) or ids. blizzard adds a network request for published requirements. questgivers takes map or quest IDs, offers takes NPC, object or quest IDs. Filter recipes/quests/reps by character."
         }
         Tool::Recipe => {
             for name in ["recipe","uses","makes","item"] {
-                modes.push(mode(name, "recipes.py", vec![name], vec![arg("query", Name)]));
+                modes.push(mode(name, Target::Python("recipes.py"), vec![name], vec![arg("query", Name)]));
             }
             "Look up a recipe, crafts using or making an item, or item requirements and vendors by name or ID."
         }
         Tool::Combat => {
             selector = None;
-            modes.push(mode("creature", "combatlog.py", vec!["creature"], vec![arg("query", Name)]));
+            modes.push(mode("creature", Target::Python("combatlog.py"), vec!["creature"], vec![arg("query", Name)]));
             "Recorded health and spells for a creature ID or name."
         }
         Tool::Market => {
-            modes.push(native_mode("board", Target::Companion("market"), vec!["board","--stdout"], vec![
+            modes.push(mode("board", Target::Companion("market"), vec!["board","--stdout"], vec![
                 opt("house", House),
                 Field { position: Position::Filter, ..opt("top", Positive) },
                 Field { position: Position::Filter, ..opt("items", Ids) },
             ]));
-            modes.push(native_mode("dips", Target::Companion("market"), vec!["dips"], vec![opt("house", House)]));
-            modes.push(native_mode("gaps", Target::Companion("market"), vec!["gaps"], vec![opt("limit", Positive)]));
-            modes.push(native_mode("history", Target::Companion("market"), vec!["history"], vec![arg("item", OneOrMany), flag("house", House)]));
-            modes.push(native_mode("gone", Target::Companion("auctions"), vec!["gone"], vec![arg("item", OneOrMany), flag("house", House), flag("hours", Hours)]));
+            modes.push(mode("dips", Target::Companion("market"), vec!["dips"], vec![opt("house", House)]));
+            modes.push(mode("gaps", Target::Companion("market"), vec!["gaps"], vec![opt("limit", Positive)]));
+            modes.push(mode("history", Target::Companion("market"), vec!["history"], vec![arg("item", OneOrMany), flag("house", House)]));
+            modes.push(mode("gone", Target::Companion("auctions"), vec!["gone"], vec![arg("item", OneOrMany), flag("house", House), flag("hours", Hours)]));
             "Auction board (first top rows, default 50, optionally filtered by items IDs) or dips by house, faction gaps (limit), item history over 30 scans or item departures (gone, hours). Departures alone do not prove sales."
         }
         Tool::Economy => {
-            modes.push(native_mode("crafts", Target::Companion("crafts"), vec!["--stdout"], vec![
+            modes.push(mode("crafts", Target::Companion("crafts"), vec!["--stdout"], vec![
                 opt("house", House), flag("skill", Name), flag("rank", Rank), flag("min_demand", Demand), flag("sort", Text),
             ]));
-            modes.push(native_mode("farm", Target::Companion("farm"), vec![], vec![
+            modes.push(mode("farm", Target::Companion("farm"), vec![], vec![
                 opt("level", Positive), flag("zone", Text), flag("character", Text),
                 flag("band", Count), flag("top", Positive), flag("sort", Text),
             ]));
-            modes.push(native_mode("farm_mob", Target::Companion("farm"), vec!["mob"], vec![arg("mob", Name), flag("character", Text)]));
-            modes.push(native_mode("farm_sources", Target::Companion("farm"), vec!["sources"], vec![opt("item", Name), flag("top", Positive), flag("days", Positive)]));
+            modes.push(mode("farm_mob", Target::Companion("farm"), vec!["mob"], vec![arg("mob", Name), flag("character", Text)]));
+            modes.push(mode("farm_sources", Target::Companion("farm"), vec!["sources"], vec![opt("item", Name), flag("top", Positive), flag("days", Positive)]));
             "Crafts by house, skill, rank (LO-HI), min_demand and sort column. Farm by level, zone, band, character, top and sort (per_kill or corpses), farm_mob by mob and character, farm_sources by item or top and days."
         }
         Tool::Journal => {
@@ -140,13 +134,13 @@ fn spec(tool: Tool) -> Spec {
                 ("withdraw", vec![subject, why]), ("resolve", vec![]), ("brief", vec![subject]),
             ] {
                 fields.push(flag("of", Journal));
-                modes.push(native_mode(action, Target::Companion("journal"), vec![action], fields));
+                modes.push(mode(action, Target::Companion("journal"), vec![action], fields));
             }
             "Research journal (of defaults to this conversation, money is shared). Use show to preview scores or resolve to save them. Other actions need subject (text or entry ID). Evidence reads a belief. Belief takes alt ['explanation=probability', ...], evidence lines and why for changes. Predict needs belief ID as subject, claim, p and hours. Retire/withdraw need why, close needs answer, defer needs reason."
         }
         _ => unreachable!(),
     };
-    Spec { description, selector, default, modes }
+    Spec { description, selector, modes }
 }
 
 impl Kind {
@@ -200,9 +194,8 @@ pub(super) fn definition(tool: Tool) -> (&'static str, Value) {
     let mut required = Vec::new();
     if let Some(key) = spec.selector {
         let names: Vec<_> = spec.modes.iter().map(|m| m.name).collect();
-        let mut selector = json!({"type":"string","enum":names});
-        if let Some(default) = spec.default { selector["default"] = default.into(); } else { required.push(key); }
-        props.insert(key.into(), selector);
+        required.push(key);
+        props.insert(key.into(), json!({"type":"string","enum":names}));
     }
     for mode in &spec.modes {
         for field in &mode.fields {
@@ -236,10 +229,7 @@ fn argv(tool: Tool, mut args: Map<String, Value>) -> io::Result<Invocation> {
     let spec = spec(tool);
     let mode = if let Some(key) = spec.selector {
         let selected = args.remove(key);
-        let name = match &selected {
-            Some(v) => v.as_str(),
-            None => spec.default,
-        };
+        let name = selected.as_ref().and_then(Value::as_str);
         spec.modes.iter().find(|m| Some(m.name) == name).ok_or_else(|| io::Error::other(format!("Expected {key}: {}",
             spec.modes.iter().map(|m| m.name).collect::<Vec<_>>().join(", "))))?
     } else { &spec.modes[0] };
@@ -293,12 +283,12 @@ fn argv(tool: Tool, mut args: Map<String, Value>) -> io::Result<Invocation> {
                 }
                 out.push(flag);
             } else {
-                // These scripts parse their own delimiters and have no end-of-options syntax.
+                // Only Journal accepts a positional end-of-options marker.
                 let reserved = !matches!(tool, Tool::Journal) && mode.fields.iter().any(|f| match f.position {
                     Position::Option => text.strip_prefix("--") == Some(f.key),
                     _ => false,
                 });
-                if reserved { return Err(io::Error::other(format!("{key}: {text:?} is a script option. Use an ID."))) }
+                if reserved { return Err(io::Error::other(format!("{key}: {text:?} is an option. Use an ID."))) }
             }
             if !v.is_boolean() { out.push(text); }
         }
@@ -343,7 +333,6 @@ fn required_tables(script: &str, args: &[String]) -> &'static [(&'static str, Op
             Some("item") => &[("SpellName", None)],
             _ => RECIPES,
         },
-        "harvest.py" => harvest_tables_for(args.first().map(String::as_str).unwrap_or("")),
         _ => &[],
     }
 }
@@ -390,13 +379,17 @@ fn attach_rust_data(
     })
 }
 
+fn companion(command: &str, args: &[String]) -> io::Result<std::process::Command> {
+    let mut child = std::process::Command::new(std::env::current_exe()?);
+    platform::hide_window(child.arg(command).args(args));
+    Ok(child)
+}
+
 fn call(Invocation {target, args, filters}: Invocation) -> io::Result<String> {
     let deadline = Instant::now() + TIMEOUT;
     match target {
         Target::Companion(command) => {
-            // a child of this exe, as a script runs: held to the deadline and the runs' memory caps
-            let mut child = std::process::Command::new(std::env::current_exe()?);
-            platform::hide_window(child.arg(command).args(&args));
+            let child = companion(command, &args)?;
             if command == "market" && args.first().map(String::as_str) == Some("board") {
                 const MAX_BOARD: u64 = 16 * 1024 * 1024;
                 let (code, bytes) = platform::capture(&child, TIMEOUT, MAX_BOARD + 1,
@@ -407,8 +400,8 @@ fn call(Invocation {target, args, filters}: Invocation) -> io::Result<String> {
             }
             run_tool(&child, TIMEOUT)
         }
+        Target::Harvest => harvest(args, deadline),
         Target::Python(script) => {
-            if script == "harvest.py" { return harvest(args) }
             let mut command = settings::tool(script, &[]);
             let _snap = attach_rust_data(&mut command, script, &args, deadline)?;
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -510,10 +503,29 @@ impl Harvest {
     }
 }
 
-fn harvest(args: Vec<String>) -> io::Result<String> {
+fn harvest(mut args: Vec<String>, deadline: Instant) -> io::Result<String> {
+    if args[0] != "quest" || args.last().unwrap() != "--blizzard" {
+        return observations(args, deadline);
+    }
+    args.pop();
+    // Resolve the title once so both sources cover the same quest IDs.
+    if args.len() == 2 && !args[1].bytes().all(|b| b.is_ascii_digit()) {
+        let ids = crate::eglink::Generation::load()?.quest_ids(&args[1])?;
+        if ids.is_empty() {
+            return Ok("No matching recorded quest".into());
+        }
+        args.truncate(1);
+        args.extend(ids.into_iter().map(|id| id.to_string()));
+    }
+    let child = companion("quest-requirements", &args[1..])?;
+    let local = observations(args, deadline)?;
+    let published = run_tool(&child, deadline.saturating_duration_since(Instant::now()))?;
+    result(0, format!("{local}\n{published}").as_bytes())
+}
+
+fn observations(args: Vec<String>, deadline: Instant) -> io::Result<String> {
     use std::cell::RefCell;
     thread_local! { static READER: RefCell<Option<Harvest>> = const { RefCell::new(None) }; }
-    let deadline = Instant::now() + TIMEOUT;
     let tables = harvest_tables_for(args.first().map(String::as_str).unwrap_or(""));
     let prepared = if !tables.is_empty() {
         Some(crate::items::with_deadline(deadline, || crate::items::ensure_gamedata_tables(tables))?)
@@ -557,7 +569,7 @@ mod tests {
         check(Tool::Journal,json!({"action":"belief","of":"main","subject":"--of","evidence":["- one","--why"]}),
             Target::Companion("journal"),&["--evidence=- one","--evidence=--why","--of=main","--","belief","--of"]);
         check(Tool::Harvest,json!({"action":"quest","query":"A Quest","blizzard":true}),
-            Target::Python("harvest.py"),&["quest","A Quest","--blizzard"]);
+            Target::Harvest,&["quest","A Quest","--blizzard"]);
         check(Tool::Market,json!({"mode":"gone","item":123,"house":"nEuTral","hours":2.5}),
             Target::Companion("auctions"),&["gone","123","--house","Neutral","--hours","2.5"]);
         check(Tool::Market,json!({"mode":"history","item":[123,"Test Item"],"house":"Alliance"}),
@@ -589,13 +601,13 @@ mod tests {
         assert_eq!(super::required_tables("recipes.py", &s(&["item", "6948"])), &[("SpellName", None)]);
         assert!(super::required_tables("recipes.py", &s(&["uses", "6948"])).iter().any(|&(t, _)| t == "SpellReagents"));
 
-        assert!(super::required_tables("harvest.py", &s(&["quest", "4742"])).is_empty());
-        assert!(super::required_tables("harvest.py", &s(&["compare"])).is_empty());
-        assert_eq!(super::required_tables("harvest.py", &s(&["edges"])), &[("UiMapAssignment", None)]);
-        assert_eq!(super::required_tables("harvest.py", &s(&["respawns"])), &[("UiMapAssignment", None)]);
-        assert_eq!(super::required_tables("harvest.py", &s(&["measure"])), &[("UiMapAssignment", None)]);
-        assert_eq!(super::required_tables("harvest.py", &s(&["path"])), &[("UiMapAssignment", None)]);
-        assert_eq!(super::required_tables("harvest.py", &s(&["recipes"])).len(), 3);
+        assert!(super::harvest_tables_for("quest").is_empty());
+        assert!(super::harvest_tables_for("compare").is_empty());
+        assert_eq!(super::harvest_tables_for("edges"), &[("UiMapAssignment", None)]);
+        assert_eq!(super::harvest_tables_for("respawns"), &[("UiMapAssignment", None)]);
+        assert_eq!(super::harvest_tables_for("measure"), &[("UiMapAssignment", None)]);
+        assert_eq!(super::harvest_tables_for("path"), &[("UiMapAssignment", None)]);
+        assert_eq!(super::harvest_tables_for("recipes").len(), 3);
 
         // Harvest child setup failure MUST propagate rather than spawning a child without build dir.
         let err = super::harvest_command(

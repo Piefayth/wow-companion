@@ -71,6 +71,19 @@ impl Generation {
         Ok(())
     }
 
+    pub(crate) fn quest_ids(&self, title: &str) -> io::Result<Vec<u32>> {
+        let title = title.to_lowercase();
+        let mut ids = Vec::new();
+        self.tables(&["quest"], |_, id, row| {
+            if row.split('\t').next().unwrap().to_lowercase().contains(&title) {
+                ids.push(id.parse().map_err(io::Error::other)?);
+            }
+            Ok(())
+        })?;
+        ids.sort_unstable();
+        Ok(ids)
+    }
+
     pub(crate) fn datasets(
         &self,
         base: &Path,

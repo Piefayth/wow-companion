@@ -2,7 +2,7 @@
 //! fetched by the watcher (`start`, src/watcher.rs) or CLI (`wow-companion auctions ...`),
 //! game open or not, and queried natively by `wow-companion market`, `wow-companion crafts`,
 //! and the MCP server (`src/mcp/`). The client is `%LOCALAPPDATA%\wow-companion\blizzard.toml`
-//! (`load_config`; its ruleset's houses are `blizzard::RULESETS`'), never the repository.
+//! shared with `quest-requirements`. The ruleset selects houses from `blizzard::RULESETS`.
 //!
 //! Kept under `%LOCALAPPDATA%\wow-companion\api\`, nothing past 30 days (Blizzard's terms §2.18):
 //!   houses.json             the ruleset's houses by faction, written at each fetch (`market::houses`)
@@ -322,6 +322,24 @@ fn api_get(base: &Path, cfg: &BlizzardConfig, path: &str, namespace: &str) -> Re
         raw
     };
     serde_json::from_slice(&bytes).map_err(|e| HttpError::Transport(e.to_string()))
+}
+
+pub(crate) fn quest_requirements(args: &[String]) -> io::Result<()> {
+    let ids = args.iter().map(|s| s.parse::<std::num::NonZeroU32>())
+        .collect::<Result<Vec<_>, _>>().map_err(|_| io::Error::other("expected positive quest IDs"))?;
+    let base = crate::items::gamedata::home_dir()?;
+    let Some(cfg) = load_config(&base) else {
+        println!("Blizzard quest requirements unavailable without API settings");
+        return Ok(());
+    };
+    for id in ids {
+        let expression = match api_get(&base, &cfg, &format!("/data/wow/quest/{id}"), "static") {
+            Ok(data) => data["requirements"].get("quests").map(Value::to_string).unwrap_or_else(|| "none supplied".into()),
+            Err(e) => format!("unavailable: {e}"),
+        };
+        println!("Quest {id} Blizzard requirement expression: {expression}");
+    }
+    Ok(())
 }
 
 // --- Departures ---------------------------------------------------------------------------------
@@ -985,60 +1003,38 @@ struct SavedHouseHistory {
     items: HashMap<u32, String>,
 }
 
-fn load_saved_market_history() -> HashMap<String, SavedHouseHistory> {
-    let Ok(Some(path)) = crate::harvest::newest_save("WowCompanion_Market") else {
-        return HashMap::new();
+fn load_saved_market_history() -> io::Result<HashMap<String, SavedHouseHistory>> {
+    let Some(path) = crate::harvest::newest_save("WowCompanion_Market")? else {
+        return Ok(HashMap::new());
     };
-    let Ok(text) = crate::savedvars::read(&path) else {
-        return HashMap::new();
-    };
-    let Some(db) = crate::savedvars::global(&text, "WowCompanionMarketDB") else {
-        return HashMap::new();
-    };
-    let Some(hist) = db.get("history") else {
-        return HashMap::new();
+    saved_market_history(&crate::savedvars::read(&path)?)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {e}", path.display())))
+}
+
+fn saved_market_history(text: &str) -> io::Result<HashMap<String, SavedHouseHistory>> {
+    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid Market history");
+    let Some(db @ Lua::Table(_)) = crate::savedvars::global(text, "WowCompanionMarketDB") else {
+        return Err(invalid());
     };
     let mut out = HashMap::new();
-    for (k, v) in hist.entries() {
-        let Some(Lua::Text(house)) = k else { continue };
+    let Some(history) = db.get("history") else { return Ok(out) };
+    let Lua::Table(houses) = history else { return Err(invalid()) };
+    for (key, row) in houses {
+        let Some(Lua::Text(house)) = key else { return Err(invalid()) };
+        let Some(Lua::Table(times)) = row.get("times") else { return Err(invalid()) };
         let mut h = SavedHouseHistory::default();
-        if let Some(times_tbl) = v.get("times") {
-            for (_, tv) in times_tbl.entries() {
-                if let Some(t) = tv.number() {
-                    h.times.push(t as i64);
-                }
-            }
+        for (_, time) in times {
+            let t = time.number().ok_or_else(invalid)?;
+            if t <= 0.0 || t != t as i64 as f64 { return Err(invalid()) }
+            h.times.push(t as i64);
         }
-        if let Some(items_tbl) = v.get("items") {
-            if let (Some(pages), Some(directory)) = (items_tbl.get("pages"), items_tbl.get("directory")) {
-                for ((_, pv), (_, dv)) in pages.entries().iter().zip(directory.entries().iter()) {
-                    if let (Ok(pt), Ok(dt)) = (market::decode_market_page(&pv.text()), market::decode_market_page(&dv.text())) {
-                        for (row, key) in pt.lines().zip(dt.split(',')) {
-                            if let Some((name, raw)) = row.split_once('\t')
-                                && name == key
-                                && let Ok(id) = name.parse::<u32>()
-                            {
-                                h.items.insert(id, raw.to_owned());
-                            }
-                        }
-                    }
-                }
-            } else {
-                for (ik, iv) in items_tbl.entries() {
-                    let id = match ik {
-                        Some(Lua::Number(n)) => Some(*n as u32),
-                        Some(Lua::Text(s)) => s.parse::<u32>().ok(),
-                        _ => None,
-                    };
-                    if let Some(id) = id {
-                        h.items.insert(id, iv.text());
-                    }
-                }
-            }
-        }
-        out.insert(house.clone(), h);
+        market::read_items(row.get("items").ok_or_else(invalid)?, |id, raw| {
+            if id == 0 || h.items.insert(id, raw.to_owned()).is_some() { return Err(invalid()) }
+            Ok(())
+        })?;
+        if out.insert(house.clone(), h).is_some() { return Err(invalid()) }
     }
-    out
+    Ok(out)
 }
 
 /// The snapshot and history used by both the scan and its catalogue.
@@ -1643,7 +1639,8 @@ fn refresh(base: &Path, cfg: &BlizzardConfig, selected: impl Fn(u32) -> bool) ->
     if let Some(addons) = crate::items::gamedata::addons_dir()
         && addons.join("WowCompanion_Market").is_dir()
     {
-        let (path, count) = publish_sales(base, cfg, &addons, now_secs(), &load_saved_market_history())?;
+        let history = load_saved_market_history()?;
+        let (path, count) = publish_sales(base, cfg, &addons, now_secs(), &history)?;
         out.push_str(&format!("tooltips: {count} items in {}\n", path.display()));
     }
     Ok((ok, out))
@@ -1908,7 +1905,7 @@ fn test_connection(base: &Path) -> io::Result<(bool, String)> {
     }
 }
 
-// --- Watcher & Doctor integration (replaces Python subprocesses) --------------------------------
+// --- Watcher & Doctor --------------------------------------------------------------------------
 
 pub fn start() {
     thread::spawn(|| loop {
@@ -2238,6 +2235,29 @@ mod tests {
         assert_eq!(tick_at(&tmp).unwrap(), (true, String::new()));
         assert!(!dir.join("houses.json").exists());
         fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn saved_history_requires_the_whole_page_and_directory() {
+        assert!(saved_market_history("WowCompanionMarketDB = {}").unwrap().is_empty());
+        assert!(saved_market_history("WowCompanionMarketDB = {").is_err());
+        let read = |rows, keys| {
+            let page = encode_zlib_b64(rows).unwrap();
+            let directory = encode_zlib_b64(keys).unwrap();
+            saved_market_history(&format!(r#"WowCompanionMarketDB = {{
+                ["history"] = {{ ["Horde"] = {{ ["times"] = {{100}}, ["items"] = {{
+                    ["pages"] = {{"{page}"}}, ["directory"] = {{"{directory}"}}
+                }} }} }}
+            }}"#))
+        };
+        let rows = "42\t100,20\n43\t100,25\n";
+        let history = read(rows, "42,43").unwrap();
+        assert_eq!(history["Horde"].times, [100]);
+        assert_eq!(history["Horde"].items[&43], "100,25");
+        assert!(read(rows, "42").is_err());
+        assert!(read(rows, "42,44").is_err());
+        assert!(read(rows, "42,43,44").is_err());
+        assert!(read("42\t100,20\n42\t100,25\n", "42,42").is_err());
     }
 
     #[test]

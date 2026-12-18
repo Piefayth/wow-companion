@@ -27,7 +27,7 @@
                                           crossed, in yards from where its dialog opened, and how they spread
     python -I tools/guard.py tools/harvest.py recipes [character]  the recipes each character knows per
                                           profession, its rank, and when each cooldown is ready
-    python -I tools/guard.py tools/harvest.py quest <ids or title> [--blizzard]  objectives apart from rewards, cache links, observed order and dated personal state
+    python -I tools/guard.py tools/harvest.py quest <ids or title>  objectives apart from rewards, cache links, observed order and dated personal state
     python -I tools/guard.py tools/harvest.py quests [character]   each character's completed quests and when,
                                           its level-ups, and its quest log as last read
     python -I tools/guard.py tools/harvest.py reps [character]     each character's reputation standings, and
@@ -1346,28 +1346,7 @@ def layered(recs):
 REACTIONS = {1: "hated", 2: "hostile", 3: "unfriendly", 4: "neutral", 5: "friendly", 6: "honored", 7: "revered", 8: "exalted"}
 
 
-def blizzard_quest_requirements(quest):
-    """The quest prerequisites Blizzard publishes, asked with the token src/auctions.rs keeps for
-    its client (api/token.json, renewed at each fetch) in the region blizzard.toml names."""
-    import urllib.error
-    import urllib.request
-    try:
-        token = json.load(open(os.path.join(game.HOME, "api", "token.json"), encoding="utf-8"))
-        region = re.search(r'^\s*region\s*=\s*"([a-z]+)"', open(os.path.join(game.HOME, "blizzard.toml"), encoding="utf-8").read(), re.M)
-    except (OSError, ValueError):
-        token, region = None, None
-    if not token or not region or token.get("expires", 0) < time.time() + 60:
-        return "unavailable: no current token of the auction data's client (the setup window's Auction data)"
-    region = region.group(1)
-    url = f"https://{region}.api.blizzard.com/data/wow/quest/{quest}?namespace=static-forever-{region}&locale=en_US"
-    try:
-        req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token["token"]})
-        return json.load(urllib.request.urlopen(req, timeout=30)).get("requirements", {}).get("quests", "none supplied")
-    except urllib.error.URLError as error:
-        return f"unavailable: {getattr(error, 'reason', error)}"
-
-
-def quest_lookup(terms, recs, official=False):
+def quest_lookup(terms, recs):
     """Resolve all IDs or one title against one reading of each character's history."""
     import compendium
     cl = compendium.catalogue("quest", "questText", "also", "instance").Claims
@@ -1412,8 +1391,6 @@ def quest_lookup(terms, recs, official=False):
         if also:
             print(f"These {also.characters} characters ({also.members} members, EG Link {also.source.build}) "
                   f"had also done (direct observed links): {sorted(also.before.values())}")
-        if official:
-            print("Blizzard quest requirement expression:", blizzard_quest_requirements(q))
         for character, c in characters_seen.items():
             who = names.get(character, character)
             if q in c["done"]:
@@ -1554,10 +1531,9 @@ def query(source, argv):
     source.refresh()
     db, chunks = source.db, source.chunks.values()
     if what == "quest":
-        args = [word for word in args if word != "--blizzard"]
         if not args:
-            sys.exit("quest <id or title> [--blizzard]")
-        quest_lookup(args, source.select(QUESTS + " offer"), "--blizzard" in argv)
+            sys.exit("quest <id or title>")
+        quest_lookup(args, source.select(QUESTS + " offer"))
         return
     if db is None:
         print("no journal yet: Harvest writes HarvestDB at the first reload or logout after it is installed")

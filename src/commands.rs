@@ -67,6 +67,9 @@ const COMMANDS: &[Command] = &[
     command("auctions", "fetch | tick | gone <id|name>... [--house H] [--hours N] | status | last | test", "Blizzard Auction House snapshots, demand and departures", |a| {
         Some(crate::auctions::command(a))
     }),
+    command("quest-requirements", "ID ...", "quest prerequisites published by Blizzard", |a| {
+        (!a.is_empty()).then(|| crate::auctions::quest_requirements(a))
+    }),
     command("availability", "", "publish item availability from observations and definitions", |args| args.is_empty().then(crate::availability::bake)),
     command("market", "sales [house] [n] | gaps [n] | dips [house] | board [house] [--stdout] | history <id|name>... [--house H]", "offline auction house scans, board, dips, gaps and item history", |a| {
         Some(crate::market_report::command(a))
