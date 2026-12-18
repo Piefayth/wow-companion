@@ -352,8 +352,10 @@ fn main() -> Result<()> {
     }
     let mut args = env::args().skip(1);
     let command = args.next().unwrap_or_else(|| "stdio".into());
-    // Always named: a built-in default would be the checkout this exe was built in, which a
-    // copy of the exe run for another tree (wc-dev plant's overlay) would load instead.
+    if command == "host-apis" {
+        return host_apis();
+    }
+    // Addon loaders need the caller's checkout, which can differ from the build tree.
     let root = PathBuf::from(env::var_os("WOWSIM_ADDONS").ok_or("set WOWSIM_ADDONS to the addon folder to load")?);
     let extra: Vec<PathBuf> = env::var_os("WOWSIM_EXTRA_ADDONS")
         .map(|v| {
@@ -364,9 +366,6 @@ fn main() -> Result<()> {
         .unwrap_or_default();
     if command == "harvest-archive" {
         return archive::run(&root, args.collect());
-    }
-    if command == "host-apis" {
-        return host_apis();
     }
     let mut sim = pack::load(&root, &extra)?;
     sim.exec_host(include_str!("../session.lua"), "@session.lua")?;
