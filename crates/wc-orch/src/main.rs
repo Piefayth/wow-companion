@@ -60,6 +60,10 @@ enum Cmd {
     Grant { id: String, answer: Vec<String> },
     /// Park a card and kill its job.
     Stop { id: String },
+    /// Archive a non-running card (hides it from the board; auto-deletes after policy.archive_days).
+    Archive { id: String },
+    /// Permanently delete a non-running card and its git branch.
+    Delete { id: String },
     Enqueue {
         title: String,
         #[arg(long, default_value = "P1")]
@@ -207,6 +211,8 @@ fn main() -> Result<()> {
         }
         Cmd::Grant { id, answer } => commands::grant(&store, &id, Some(answer.join(" ")).filter(|a| !a.trim().is_empty()))?,
         Cmd::Stop { id } => commands::stop(&store, &id)?,
+        Cmd::Archive { id } => commands::archive(&store, &id)?,
+        Cmd::Delete { id } => commands::delete(&store, &id)?,
         Cmd::Enqueue { title, priority, notes } => println!("{}", commands::enqueue(&store, &title, &priority, notes)?),
         Cmd::Priority { id, priority } => commands::set_priority(&store, &id, &priority)?,
         Cmd::Assign { id, roles } => commands::assign(&store, &id, &roles.into())?,

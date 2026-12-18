@@ -217,6 +217,19 @@ impl Store {
         Ok(f)
     }
 
+    /// Persist an edited queue and remove every on-disk file for deleted card `id`. Caller holds `.lock`.
+    pub fn delete_card_holding_lock(&self, id: &str, queue: &QueueFile) -> Result<()> {
+        write_atomic(&self.root.join("queue.toml"), toml::to_string_pretty(queue)?.as_bytes())?;
+        for p in [
+            self.journal_path(id),
+            self.root.join("feeds").join(format!("{id}.jsonl")),
+            self.root.join("specs").join(format!("{id}.md")),
+        ] {
+            let _ = fs::remove_file(p);
+        }
+        Ok(())
+    }
+
     /// Where a Codex job writes its last message.
     pub fn last_message_path(&self, job: &str) -> PathBuf {
         self.root.join("jobs").join(format!("{job}.last-message.txt"))

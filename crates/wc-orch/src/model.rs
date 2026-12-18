@@ -21,6 +21,8 @@ pub struct Policy {
     pub tries: u32,
     /// Most cards merged and checked together.
     pub max_batch: usize,
+    /// Days an archived card stays before the runner deletes it and its branch (0 disables).
+    pub archive_days: u32,
     pub push: bool,
     /// The main checkout, which has `base_branch` and which a landing fast-forwards.
     pub repo: String,
@@ -49,6 +51,7 @@ impl Default for Policy {
             base_branch: "probe-windows-findings".into(),
             tries: 6,
             max_batch: 4,
+            archive_days: 14,
             push: true,
             repo: r"S:\github\wow-companion".into(),
             pool: r"S:\wc-pool".into(),

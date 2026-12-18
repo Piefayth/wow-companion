@@ -195,6 +195,7 @@ mod tests {
         let st = Status {
             base_branch: "main".into(),
             slots: 4,
+            archive_days: 14,
             agents: commands::agents(),
             default_worker: crate::model::DEFAULT_WORKER,
             priorities: crate::model::PRIORITIES,
