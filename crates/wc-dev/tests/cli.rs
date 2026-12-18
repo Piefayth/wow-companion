@@ -231,18 +231,16 @@ fn repository_impact() {
         &bags["capability_consumers"]["WowCompanion_Bags:bagsEval"],
         "WowCompanion_Market"
     ));
-    assert!(has(&bags["tests"], "tools/test_bags_evaluate.py"));
     assert!(has(&bags["tests"], "tools/test_wowsim_browse.py"));
     assert!(has(
-        &analyze(&["addon/WowCompanion_Errands/ErrandsRoute.lua"])["tests"],
-        "tools/test_errands_route.py"
+        &analyze(&["addon/WowCompanion_Errands/ErrandsRoute.lua"])["addons"],
+        "WowCompanion_Errands"
     ));
     let backups = analyze(&["src/backups.rs"]);
     assert!(has(&backups["rust_modules"], "backups"));
     assert!(has(&backups["cargo_filters"], "backups::"));
     assert!(has(&backups["linters"], "wc-dev check-deps"));
     assert!(has(&backups["tests"], "tools/test_fullstack_sim.py"));
-    assert!(has(&backups["tests"], "tools/test_items.py"));
     assert!(has(&backups["tests"], "tools/test_repository_paths.py"));
 
     let settings_crate = analyze(&["crates/settings/src/lib.rs"]);

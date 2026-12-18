@@ -35,7 +35,7 @@ Loaded automatically when working on `src/`. See root `CLAUDE.md` for global rul
   thinking time (`agent/think.md`).
 - Python tools use `tools/game.py` to find the game folder, auction house and packages
   (`tools/requirements.txt`). **Every item question is `src/items.rs`'s (`wow-companion items`)** (the shipped tables, the server's
-  rows the client cached over them, the ItemProbe's answers; `tools/test_items.py` fails a tool
+  rows the client cached over them, the ItemProbe's answers; `crates/wowsim-core/tests/market/tools.rs` fails a tool
   that reads the item tables itself). **Blizzard's auction data**: Nothing kept past 30 days (Blizzard's terms);
   the player's client key is `%LOCALAPPDATA%\wow-companion\blizzard.toml`, never the repo.
 - Each engine resumes its own conversation in `%LOCALAPPDATA%\wow-companion\conversation-<engine>-<slot>.json`

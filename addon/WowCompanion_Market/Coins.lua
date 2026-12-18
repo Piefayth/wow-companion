@@ -4,9 +4,8 @@ WC.Trade = WC.Trade or {}
 local T = WC.Trade
 
 -- Copper as coins, each named: 31046 "3g10s46c", 310 "3s10c", 50000 "5g", 0 "0c", -310 "-3s10c";
--- a fraction rounds to the copper. The tools' twin is tools/game.py's money
--- (tools/test_money_words.py holds them alike): the icons GetMoneyString names coins with are
--- stripped from a strip read, and "3 10" was read as 3g10s.
+-- a fraction rounds to the copper. The money_words test compares this with tools/game.py.
+-- Strip reads lose GetMoneyString's icons, which once turned "3 10" into 3g10s.
 function T.Coins(copper)
 	local c = math.floor((copper or 0) + 0.5)
 	local sign = c < 0 and "-" or ""

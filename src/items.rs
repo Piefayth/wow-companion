@@ -4096,7 +4096,7 @@ Display_lang
         assert!(census.get(287040).is_some(), "287040 present");
         assert!(census.get(287043).is_some(), "287043 present");
 
-        // Real Round 18 & Round 2 & Devilsaur regression checks (from test_items.py).
+        // Real Round 18 & Round 2 & Devilsaur regression checks.
         if census.tables.is_some() {
             let c18 = compare_ids(&census, &[252534], &[252536]);
             assert_eq!(c18.deltas.armor, Some(65));
