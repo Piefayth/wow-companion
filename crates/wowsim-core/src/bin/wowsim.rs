@@ -2,6 +2,7 @@
 mod archive;
 mod workbench;
 mod installation;
+mod latency;
 mod image;
 mod storyboard;
 #[cfg(test)]
@@ -401,6 +402,9 @@ fn main() -> Result<()> {
             std::process::exit(1);
         }
         return Ok(());
+    }
+    if command == "input-latency" {
+        return latency::run(args);
     }
     if command == "workbench" {
         return workbench::run(args);

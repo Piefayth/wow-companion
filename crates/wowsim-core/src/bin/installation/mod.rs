@@ -47,3 +47,19 @@ pub fn saves(root: &Path) -> Result<Vec<PathBuf>> {
     }
     Err("no matching addon saves in WTF/Account".into())
 }
+
+pub fn companion() -> Result<PathBuf> {
+    if let Some(path) = env::var_os("WOW_COMPANION_EXE") {
+        return Ok(path.into());
+    }
+    let out = std::process::Command::new("git")
+        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .output()?;
+    if !out.status.success() {
+        return Err("set WOW_COMPANION_EXE outside a checkout".into());
+    }
+    Ok(Path::new(String::from_utf8(out.stdout)?.trim())
+        .parent()
+        .ok_or("no checkout")?
+        .join("target/companion/wow-companion.exe"))
+}
