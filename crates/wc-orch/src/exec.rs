@@ -74,7 +74,7 @@ pub fn run(store: &Store, job: &JobSpec, agents: &dyn Agents) -> Result<()> {
     store.clear_slot_live(&job.slot, &job.id);
     let outcome = outcome.inspect_err(|e| {
         for c in &job.cards {
-            store.feed(&c.id, "error", format!("{:?} job failed: {e:#}", job.kind));
+            store.feed(&c.id, Some(&job.id), "error", format!("{:?} job failed: {e:#}", job.kind));
         }
     })?;
     if let Some(outcome) = outcome {
@@ -119,7 +119,7 @@ fn work(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) 
     let dir = worktree(job, Some(&card.branch))?;
     // A branch that breaks its own tools still gets its worker, who can fix them.
     if let Err(e) = prepare(store, job, &dir, live) {
-        store.feed(&card.id, "warn", format!("Building the branch's tools failed; the worker runs without them:\n{e}"));
+        store.feed(&card.id, Some(&job.id), "warn", format!("Building the branch's tools failed; the worker runs without them:\n{e}"));
     }
     let report = run_agent(store, job, agents, &dir, &card.prompt, card.resume.as_deref(), live)?;
     git::commit_all(&dir, &format!("WIP: {} (committed by the orchestrator after the agent's turn)", card.id))?;
@@ -162,19 +162,19 @@ fn run_agent(
         path_first: tools(job, dir),
         last_message: &last_message,
     };
-    store.feed(&card.id, "phase", format!("{:?} by {worker}{}", job.kind, if resume.is_some() { " (resumed session)" } else { "" }));
+    store.feed(&card.id, Some(&job.id), "phase", format!("{worker}{}", if resume.is_some() { ", resumed session" } else { "" }));
     let report = agents.run(&req, &mut |p| {
         live.turns = p.turns;
         live.tokens = p.tokens;
         live.model.clone_from(&p.model);
         if let Some(line) = &p.line {
-            store.feed(&card.id, "tool", line.clone());
+            store.feed(&card.id, Some(&job.id), "tool", line.clone());
             live.last_line.clone_from(line);
         }
         store.set_slot_live(&job.slot, live);
     })?;
     store.feed(
-        &card.id,
+        &card.id, Some(&job.id),
         if report.failure.is_some() { "warn" } else { "info" },
         format!(
             "{} ({} turns, {} tokens)",
@@ -206,7 +206,7 @@ fn check(store: &Store, job: &JobSpec, live: &mut SlotLive) -> Result<Outcome> {
     // The step that failed, on base alone (after the tool build it needs), still choosing its
     // work from this card's change. If base fails it, or cannot even build its tools, base is
     // broken and the card cannot be judged until it is fixed.
-    store.feed(&card.id, "check", format!("Running the failed step on {base} without the card, to see whether the card broke it"));
+    store.feed(&card.id, Some(&job.id), "check", format!("Running the failed step on {base} without the card, to see whether the card broke it"));
     git::clean(&dir)?;
     git::git(&dir, &["checkout", "-q", "--detach", &base_at])?;
     let probe: Vec<Vec<String>> = if failed > 0 && !job.policy.prepare.is_empty() {
@@ -229,7 +229,7 @@ fn merge(store: &Store, job: &JobSpec, live: &mut SlotLive) -> Result<Option<Out
     let log = store.log_path(&job.id).to_string_lossy().into_owned();
     let names = job.cards.iter().map(|c| c.id.as_str()).collect::<Vec<_>>().join(", ");
     for c in &job.cards {
-        store.feed(&c.id, "phase", format!("Merging [{names}] onto {base}"));
+        store.feed(&c.id, Some(&job.id), "phase", format!("{names} onto {base}"));
     }
     for c in &job.cards {
         let msg = format!("Merge {} ({}): {}", c.branch, c.id, c.title);
@@ -270,13 +270,13 @@ fn merge(store: &Store, job: &JobSpec, live: &mut SlotLive) -> Result<Option<Out
     }
     for c in &job.cards {
         let _ = git::git_ok(&repo, &["branch", "-d", &c.branch]);
-        store.feed(&c.id, "done", format!("Landed on {base} at {short}"));
+        store.feed(&c.id, Some(&job.id), "done", format!("Landed on {base} at {short}"));
     }
     if job.policy.push
         && let Err(e) = git::git(&repo, &["push", "-q", "origin", base])
     {
         for c in &job.cards {
-            store.feed(&c.id, "warn", format!("Landed but not pushed: {e:#}"));
+            store.feed(&c.id, Some(&job.id), "warn", format!("Landed but not pushed: {e:#}"));
         }
     }
     store.clear_slot_live(&job.slot, &job.id);
@@ -297,7 +297,7 @@ fn after_land(store: &Store, job: &JobSpec, repo: &Path) {
         .and_then(|_turn| job.policy.after_land.iter().try_for_each(|c| run_logged(store, job, repo, c, None)));
     if let Err(e) = done {
         for card in &job.cards {
-            store.feed(&card.id, "warn", format!("After landing: {e}"));
+            store.feed(&card.id, Some(&job.id), "warn", format!("After landing: {e}"));
         }
     }
 }
@@ -373,7 +373,7 @@ fn run_logged(store: &Store, job: &JobSpec, dir: &Path, command: &[String], mut 
                 live.last_line = clip(t, 120);
                 store.set_slot_live(&job.slot, live);
                 for c in &job.cards {
-                    store.feed(&c.id, if t.starts_with("FAIL ") { "error" } else { "check" }, clip(t, 120));
+                    store.feed(&c.id, Some(&job.id), if t.starts_with("FAIL ") { "error" } else { "check" }, clip(t, 120));
                 }
             }
             tail.push(line);

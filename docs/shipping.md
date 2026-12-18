@@ -2223,10 +2223,12 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - tools/requirements.txt
 - tools/shot.ps1
 
-## Source (1094)
+## Source (1096)
 
 - Cargo.lock
 - Cargo.toml
+- crates/agent-catalog/Cargo.toml
+- crates/agent-catalog/src/lib.rs
 - crates/pad/Cargo.toml
 - crates/pad/src/descriptor.rs
 - crates/pad/src/keyboard.rs

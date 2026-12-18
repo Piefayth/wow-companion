@@ -3,14 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#171c24">
+<meta name="theme-color" content="#151a22">
 <meta name="color-scheme" content="dark">
-<title>WC Orch — Live Kanban</title>
+<title>WC Orch</title>
 <style>
+  /* One spacing scale (4 8 12 16 24 32) and one type scale (11 12 13 14 15 17); nothing off them. */
   :root {
-    --bg: #0f1217; --surface: #171c24; --card: #1d2430; --border: #2a3342;
-    --text: #e6ecf5; --muted: #8b98ad; --faint: #5f6d82; --green: #3ddc97; --amber: #f5b942;
-    --red: #f26464; --blue: #5aa9ff; --purple: #b388ff; --teal: #4fd1b5;
+    --bg: #0e1116; --surface: #151a22; --raised: #1b212b; --sunk: #0b0e13;
+    --line: #262e3b; --line-soft: #1f2631;
+    --text: #e6ecf5; --muted: #95a1b5; --faint: #627085;
+    --green: #3ddc97; --amber: #f5b942; --red: #f26464; --blue: #5aa9ff; --teal: #4fd1b5;
+    --green-t: #8af0c4; --amber-t: #ffd782; --red-t: #ff9a9a; --blue-t: #9accff;
     --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
     --tap: 32px;
   }
@@ -18,99 +21,102 @@
   * { box-sizing: border-box; }
   html { -webkit-text-size-adjust: 100%; }
   body {
-    margin: 0; font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    margin: 0; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     background: var(--bg); color: var(--text); -webkit-tap-highlight-color: transparent;
     padding-bottom: env(safe-area-inset-bottom);
   }
+  code, .mono { font-family: var(--mono); font-size: .9em; }
 
-  header {
-    position: sticky; top: 0; z-index: 10; background: var(--surface); border-bottom: 1px solid var(--border);
-    padding: calc(8px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 8px calc(12px + env(safe-area-inset-left));
+  button {
+    cursor: pointer; border: 1px solid var(--line); background: var(--raised); color: var(--text);
+    min-height: var(--tap); padding: 0 12px; border-radius: 8px; font: inherit; font-size: 13px; font-weight: 600;
+    touch-action: manipulation;
   }
-  body.paused header { border-bottom-color: var(--amber); }
-  .bar { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
-  .brand { font-weight: 700; font-size: 15px; display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--green); flex: none; }
-  .dot.paused { background: var(--amber); }
-  .dot.offline { background: var(--red); }
-  .run-state { font-size: 12px; font-weight: 600; color: var(--green); }
-  body.paused .run-state { color: var(--amber); }
-  body.offline .run-state { color: var(--red); }
-  .controls { display: flex; gap: 6px; flex: none; align-items: center; }
-  /* How many cards may work at once: the player turns it up and down from here. */
-  .slots { display: flex; align-items: center; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
-  .slots button { border: 0; background: none; min-width: var(--tap); padding: 0; font-size: 17px; line-height: 1; }
-  .slots span { font-size: 12px; color: var(--muted); padding: 0 2px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .slots b { color: var(--text); }
+  @media (hover: hover) { button:hover { border-color: #3a4659; } }
+  button:disabled { opacity: .5; cursor: progress; }
+  button.primary { background: #1e3a5f; border-color: #2f5b8f; }
+  button.ok { background: #163b2d; border-color: #25664b; color: var(--green-t); }
+  button.danger { background: none; border-color: #6a3039; color: #ffb3b3; }
+  button.icon { min-width: var(--tap); padding: 0; font-size: 18px; line-height: 1; }
+  input, select, textarea {
+    background: var(--sunk); color: var(--text); border: 1px solid var(--line);
+    border-radius: 8px; min-height: var(--tap); padding: 0 12px; font: inherit; font-size: 13px; min-width: 0; width: 100%;
+  }
+  textarea { padding: 8px 12px; resize: vertical; display: block; line-height: 1.45; }
+  /* iOS zooms into any focused field under 16px. */
+  @media (pointer: coarse) { input, select, textarea { font-size: 16px; } }
+
+  /* ---- Header ---- */
+  header {
+    position: sticky; top: 0; z-index: 10; background: var(--surface); border-bottom: 1px solid var(--line);
+    padding: calc(8px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) 8px calc(16px + env(safe-area-inset-left));
+  }
+  body.paused header { border-bottom-color: #6b5220; }
+  .bar { display: flex; gap: 8px; align-items: center; }
+  .brand { display: flex; align-items: center; gap: 8px; min-width: 0; margin-right: auto; font-size: 13px; font-weight: 600; color: var(--green-t); }
+  .brand .name { color: var(--text); font-size: 15px; font-weight: 700; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); flex: none; }
+  body.paused .brand { color: var(--amber-t); }
+  body.paused .dot { background: var(--amber); }
+  body.offline .brand { color: var(--red-t); }
+  body.offline .dot { background: var(--red); }
   @media (max-width: 420px) { .brand .name { display: none; } }
+  /* How many cards may work at once: the player turns it up and down from here. */
+  .slots { display: flex; align-items: center; border: 1px solid var(--line); border-radius: 8px; background: var(--sunk); }
+  .slots button { border: 0; background: none; min-width: var(--tap); padding: 0; font-size: 16px; font-weight: 400; color: var(--muted); }
+  .slots span { font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .slots b { color: var(--text); font-weight: 600; }
   .banner {
-    margin-top: 8px; padding: 6px 6px 6px 10px; border-radius: 8px; font-size: 13px;
-    background: #2f2410; border: 1px solid #6b5220; color: #ffe0a3;
-    display: flex; align-items: center; gap: 10px; min-height: calc(var(--tap) + 12px);
+    margin-top: 8px; padding: 4px 4px 4px 12px; border-radius: 8px; font-size: 13px;
+    background: #2a2111; border: 1px solid #5c4720; color: #ffe0a3;
+    display: flex; align-items: center; gap: 12px; min-height: calc(var(--tap) + 8px);
   }
   .banner[hidden] { display: none; }
   .banner span { flex: 1; }
 
-  .pill { padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); background: var(--card); color: var(--text); font-size: 11px; font-weight: 700; white-space: nowrap; }
-  .pill.p0 { border-color: var(--red); color: #ff9a9a; }
-  .pill.p1 { border-color: var(--amber); color: #ffd782; }
-  .pill.p2 { border-color: var(--blue); color: #9accff; }
-
-  button {
-    cursor: pointer; border: 1px solid var(--border); background: var(--card); color: var(--text);
-    min-height: var(--tap); padding: 0 14px; border-radius: 8px; font: inherit; font-size: 13px; font-weight: 600;
-    touch-action: manipulation;
+  /* Phone: one column at a time behind a segmented control. */
+  .tabs { display: none; }
+  @media (max-width: 680px) {
+    .tabs {
+      display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 8px; padding: 2px; gap: 2px;
+      background: var(--sunk); border: 1px solid var(--line); border-radius: 10px;
+    }
+    .tab {
+      border: 0; border-radius: 8px; background: none; min-height: 40px; padding: 0 4px;
+      display: flex; align-items: baseline; justify-content: center; gap: 6px;
+      font-size: 12px; font-weight: 600; color: var(--muted); line-height: 40px;
+    }
+    .tab b { font-size: 14px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+    .tab[aria-selected=true] { background: var(--raised); box-shadow: 0 0 0 1px var(--line); color: var(--text); }
+    /* A card waiting on an answer is the loudest thing on the bar; parked cards keep it quiet. */
+    .tab.you.alert b { color: var(--red-t); }
+    .tab.you.alert::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--red); align-self: center; }
   }
-  @media (hover: hover) { button:hover { border-color: var(--blue); } }
-  button:disabled { opacity: .5; cursor: progress; }
-  button.primary { background: #1e3a5f; border-color: var(--blue); }
-  button.ok { background: #163b2d; border-color: var(--green); color: #b8f7dc; }
-  button.danger { background: none; border-color: #7a3640; color: #ffb3b3; }
-  button.add { min-width: var(--tap); padding: 0; font-size: 20px; line-height: 1; }
-  input, select, textarea {
-    background: var(--bg); color: var(--text); border: 1px solid var(--border);
-    border-radius: 8px; min-height: var(--tap); padding: 0 10px; font: inherit; font-size: 13px; min-width: 0;
-  }
-  textarea { padding: 8px 10px; resize: vertical; width: 100%; display: block; }
-  /* iOS zooms into any focused field under 16px. */
-  @media (pointer: coarse) { input, select, textarea { font-size: 16px; } }
 
   .add-bar {
-    display: none; background: var(--surface); border-bottom: 1px solid var(--border);
-    padding: 10px 12px; gap: 8px; flex-wrap: wrap; align-items: center;
+    display: none; background: var(--surface); border-bottom: 1px solid var(--line);
+    padding: 12px 16px 16px; gap: 8px; flex-wrap: wrap; align-items: center;
   }
   .add-bar.open { display: flex; }
-  .add-bar input, .add-bar textarea { flex: 1 1 100%; }
-  .add-bar .grow { flex: 1; }
+  .add-bar select { width: auto; flex: none; }
+  .add-bar input { flex: 1 1 200px; }
+  .add-bar .actions { display: flex; gap: 8px; margin-left: auto; }
 
-  .tabs { display: none; }
+  /* ---- Board ---- */
   .board {
-    display: grid; gap: 12px; padding: 12px; align-items: start;
+    display: grid; gap: 16px; padding: 16px; align-items: start;
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
   @media (max-width: 1100px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-
-  .col { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px; min-width: 0; }
-  .col-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-weight: 700; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
-  .cnt { background: var(--card); color: var(--text); padding: 1px 7px; border-radius: 999px; font-size: 11px; }
-  .col.you .col-head, .tab.you { color: #ff9a9a; }
-  .col.in_flight .col-head, .tab.in_flight { color: #9accff; }
-  .col.landed .col-head, .tab.landed { color: #8af0c4; }
-
-  /* Phone: one column at a time behind a sticky tab strip. */
+  .col { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+  .list { display: flex; flex-direction: column; }
+  .col-head {
+    display: flex; align-items: baseline; gap: 8px; padding: 0 4px 4px;
+    font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--muted);
+  }
+  .col-head .cnt { font-size: 12px; font-weight: 600; color: var(--faint); letter-spacing: 0; font-variant-numeric: tabular-nums; }
   @media (max-width: 680px) {
-    .tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 8px; }
-    .tab {
-      min-height: 44px; padding: 0 4px; font-size: 12px; color: var(--muted); background: var(--bg);
-      display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 1px; line-height: 1.1;
-    }
-    .tab b { font-size: 15px; color: var(--text); }
-    .tab[aria-selected=true] { background: var(--card); border-color: currentColor; }
-    /* Parked cards alone keep the You tab quiet; a card waiting on an answer is the loudest thing on the bar. */
-    .tab.you.alert { background: #3a1a20; border-color: var(--red); }
-    .tab.you:not(.alert) { color: var(--faint); }
-    .board { display: block; padding: 10px 8px; }
-    .col { background: none; border: 0; padding: 0; }
+    .board { display: block; padding: 12px 12px 24px; }
     .col-head { display: none; }
     body:not([data-tab=you]) .col.you,
     body:not([data-tab=in_flight]) .col.in_flight,
@@ -118,221 +124,207 @@
     body:not([data-tab=landed]) .col.landed { display: none; }
   }
 
+  /* A card is a card when it is doing something or asks something; otherwise it is a row in a list. */
   .card {
-    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
-    padding: 10px 12px; margin-bottom: 8px; cursor: pointer; min-width: 0;
+    background: var(--raised); border: 1px solid var(--line); border-radius: 12px;
+    padding: 12px 16px 16px; cursor: pointer; min-width: 0; margin-bottom: 12px;
   }
-  @media (hover: hover) { .card:hover { border-color: #465570; } }
-  .card:last-child { margin-bottom: 0; }
-  .card.alert { border-color: var(--red); }
-  .card.compact { padding: 8px 12px; margin-bottom: 6px; }
-  .card-top { display: flex; gap: 6px; align-items: center; min-width: 0; margin-bottom: 4px; }
-  .card-id { font-family: var(--mono); font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-  .card-top .tag { margin-left: auto; flex: none; }
-  .card-title { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
-  .compact .card-title { font-weight: 500; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .card-sub { font-size: 12px; color: var(--muted); margin-top: 4px; overflow-wrap: anywhere; }
-  .card-sub .fact { white-space: nowrap; }
-  .card-sub b { color: var(--text); font-weight: 600; }
-  .tag { font-size: 11px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: var(--muted); }
-  .tag.ready { color: #8af0c4; }
-  .tag.parked { color: var(--amber); }
-  .tag.alert { color: #ff9a9a; }
-  .tag.wait { color: var(--amber); }
-  .tag.merge { color: var(--teal); }
-  .tag.commit { font-family: var(--mono); font-weight: 400; text-transform: none; letter-spacing: 0; }
+  .card.alert { border-color: #6a3039; }
+  @media (hover: hover) { .card:hover, .row:hover { background: #1f2631; } }
+  .row {
+    background: var(--raised); border: 1px solid var(--line); border-top-color: var(--line-soft);
+    padding: 12px 16px; cursor: pointer; min-width: 0;
+  }
+  .row + .row { border-top-width: 1px; margin-top: -1px; }
+  :not(.row) + .row, .row:first-child { border-top-color: var(--line); border-radius: 12px 12px 0 0; }
+  .row:last-child, .row:has(+ :not(.row)) { border-radius: 0 0 12px 12px; margin-bottom: 12px; }
+  .row:first-child:last-child, :not(.row) + .row:has(+ :not(.row)), :not(.row) + .row:last-child { border-radius: 12px; }
+  .title { font-size: 15px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+  .row .title { font-size: 14px; font-weight: 500; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .meta { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin-top: 4px; font-size: 12px; color: var(--muted); }
+  .meta .id { font-family: var(--mono); font-size: 11px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .meta .state { margin-left: auto; flex: none; font-weight: 600; }
+  .pri { flex: none; font-size: 11px; font-weight: 700; letter-spacing: .02em; }
+  .p0 { color: var(--red-t); } .p1 { color: var(--amber-t); } .p2 { color: var(--blue-t); }
+  .s-ask { color: var(--red-t); } .s-wait { color: var(--amber-t); } .s-run { color: var(--blue-t); }
+  .s-merge { color: var(--teal); } .s-ok { color: var(--green-t); } .s-quiet { color: var(--faint); }
+  .empty { color: var(--faint); font-size: 13px; padding: 24px 4px; text-align: center; }
 
   /* The card's stage: WORK -> CHECK -> REVIEW -> MERGE. The step under way fills as its job counts. */
-  .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; margin: 8px 0 2px; }
-  .step { font-size: 11px; font-weight: 600; color: var(--faint); min-width: 0; overflow: hidden; white-space: nowrap; }
-  .step::before { content: ""; display: block; height: 4px; border-radius: 2px; background: #2a3342; margin-bottom: 3px; }
-  .step i { display: block; font-style: normal; font-family: var(--mono); font-size: 10px; font-weight: 400; color: var(--faint); margin-top: 1px; }
+  .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 12px; }
+  .step { min-width: 0; overflow: hidden; white-space: nowrap; font-size: 11px; font-weight: 600; color: var(--faint); }
+  .step::before { content: ""; display: block; height: 4px; border-radius: 2px; background: var(--line); margin-bottom: 4px; }
+  .step i { display: block; font-style: normal; font-family: var(--mono); font-weight: 400; color: var(--faint); }
   .step.done { color: var(--muted); }
   .step.done::before { background: #2f4c73; }
-  .step.now { color: var(--blue); }
+  .step.now { color: var(--blue-t); }
   .step.now::before { background: var(--blue); }
   .step.now.counted::before { background: linear-gradient(90deg, var(--blue) var(--fill), #1e3a5f var(--fill)); }
   /* The merge is the merge job's own colour, so it never reads as the worker's. */
   .step.merge.now { color: var(--teal); }
   .step.merge.now::before { background: var(--teal); }
   .step.merge.now.counted::before { background: linear-gradient(90deg, var(--teal) var(--fill), #1f5446 var(--fill)); }
-  .step.skip::before { background: none; border: 1px dashed #2a3342; height: 2px; }
+  .step.skip { color: #3d4757; text-decoration: line-through; }
+  .step.skip::before { background: none; border-top: 1px dashed var(--line); height: 0; margin-bottom: 7px; margin-top: 2px; }
   /* Waiting for its next job (tickets, the merge, a slot): not working, not stuck. */
-  .step.wait { color: var(--amber); }
+  .step.wait { color: var(--amber-t); }
   .step.wait::before { background: repeating-linear-gradient(90deg, var(--amber) 0 6px, transparent 6px 10px); }
 
   /* What is happening this moment: the running job's newest line, or why there is none. */
   .live {
-    display: flex; gap: 6px; align-items: baseline; margin-top: 6px; min-width: 0;
-    font-family: var(--mono); font-size: 11.5px; color: #c8d3e4;
+    display: flex; gap: 8px; align-items: baseline; margin-top: 12px; min-width: 0;
+    font-family: var(--mono); font-size: 12px; color: #c8d3e4;
   }
   .live::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--blue); transform: translateY(-1px); }
-  .live.wait { color: #ffe0a3; }
+  .live.wait { font-family: inherit; color: #ffe0a3; }
   .live.wait::before { background: var(--amber); }
   .live b { flex: none; font-weight: 700; color: var(--text); }
   .live span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .waiting { color: var(--muted); font-size: 12px; margin-top: 3px; }
-  /* Who holds each role, with its model; the role whose job runs now is lit. */
-  .who { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 5px; font-size: 11.5px; color: var(--faint); }
-  .who span { white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .who b { font-weight: 600; color: var(--muted); }
-  .who code { font-family: var(--mono); font-size: 11px; color: var(--muted); }
-  .who .on b, .who .on code { color: var(--blue); }
-
-  .latest {
-    margin-top: 6px; font-size: 12.5px; color: #c8d3e4; overflow-wrap: anywhere;
-    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
-  }
-  .when { font-family: var(--mono); font-size: 10.5px; color: var(--faint); margin-right: 6px; }
+  .said { margin-top: 8px; font-size: 13px; color: #c8d3e4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .foot { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line-soft); font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 16px; }
+  .foot b { color: var(--text); font-weight: 600; }
+  .foot .on { color: var(--blue-t); }
+  .foot .churn { color: #d9b36a; }
+  .foot .churn b { color: var(--amber-t); }
 
   /* Prose the people and workers wrote (specs, notes, answers, reports), typeset as markdown. */
-  .md { font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; }
+  .md { font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
   .md > :first-child { margin-top: 0; }
   .md > :last-child { margin-bottom: 0; }
   .md p { margin: 0 0 8px; }
   .md ul, .md ol { margin: 0 0 8px; padding-left: 20px; }
-  .md li { margin: 2px 0; }
+  .md li { margin: 4px 0; }
   .md li::marker { color: var(--faint); }
-  .md h6 { margin: 14px 0 4px; font-size: 12px; font-weight: 700; color: var(--muted); letter-spacing: .02em; }
-  .md code, .latest code { font-family: var(--mono); font-size: .88em; background: #10141b; border-radius: 3px; padding: 0 2px; }
+  .md h6 { margin: 16px 0 4px; font-size: 13px; font-weight: 700; color: var(--muted); }
+  .md code, .said code { font-family: var(--mono); font-size: .86em; background: var(--sunk); border-radius: 4px; padding: 1px 4px; }
   .md b { color: #fff; }
-  .callout { border-radius: 8px; padding: 9px 11px; margin: 8px 0 6px; border: 1px solid; }
-  .callout.ask { background: #2a181c; border-color: #5c2a32; color: #ffd4d4; }
-  .callout.you { background: #13261f; border-color: #265442; color: #c9f5e2; }
-  .callout.warn { background: #2f2410; border-color: #6b5220; color: #ffe0a3; }
-  .callout.error { background: #2a181c; border-color: #5c2a32; color: #ffb3b3; }
-  .callout.done { background: #13261f; border-color: #265442; color: #8af0c4; font-weight: 600; }
-  .callout-k { display: block; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; opacity: .75; margin-bottom: 3px; }
-  .callout-k code { font-family: var(--mono); text-transform: none; letter-spacing: 0; }
+  .callout { border-radius: 10px; padding: 12px 16px; border: 1px solid; margin-top: 12px; }
+  .callout .md { font-size: 13px; }
+  .callout.ask { background: #24151a; border-color: #52262e; color: #ffd4d4; }
+  .callout.warn { background: #2a2111; border-color: #5c4720; color: #ffe0a3; }
+  .callout.you { background: #12231c; border-color: #234c3b; color: #c9f5e2; }
+  .callout-k { display: block; margin-bottom: 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; opacity: .8; }
+  .callout-k code { text-transform: none; letter-spacing: 0; }
   /* A long report shows its opening lines on the card face; the card's sheet has all of it. */
   .card .callout .md { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+  .grant { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+  .grant button { align-self: flex-end; min-width: 96px; }
 
-  .rels { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 5px 0; font-size: 11.5px; color: var(--muted); }
-  .rel-chip {
-    display: inline-flex; align-items: center; gap: 3px; min-height: 28px; padding: 0 9px; border-radius: 999px;
-    border: 1px solid var(--border); background: #141922; color: var(--text);
-    font-family: var(--mono); font-size: 11px; font-weight: 400; max-width: 100%; overflow-wrap: anywhere;
-  }
-  @media (pointer: coarse) { .rel-chip { min-height: 36px; } }
-  .rel-chip.blocker { border-color: #7a3640; color: #ffb3b3; background: #26161a; }
-  .rel-chip.done { border-color: #265442; color: #7ee3b6; background: #13261f; opacity: .8; }
-  .rel-chip.unblocks { border-color: #2f4c73; color: #9accff; background: #142030; }
-
-  /* A card's repeats on its face, amber because each one is time spent going around again. */
-  .churn { font-size: 12px; color: #d9b36a; margin-top: 4px; }
-  .churn b { color: #ffd782; font-weight: 600; }
-
-  /* The card's journal as a path: one chip per job, coloured by its kind, with its outcome and duration. */
-  .trail { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 4px; }
-  .tr {
-    font-family: inherit; min-height: 0; cursor: pointer; display: inline-flex; gap: 5px; align-items: baseline;
-    font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; border: 1px solid; white-space: nowrap;
-  }
-  .tr i { font-style: normal; font-weight: 400; font-family: var(--mono); font-size: 10.5px; opacity: .85; }
-  .tr-work { color: #9accff; border-color: #2f4c73; background: #142030; }
-  .tr-check { color: #8af0c4; border-color: #265442; background: #13261f; }
-  .tr-review { color: #d4bcff; border-color: #4b3a73; background: #1f1830; }
-  .tr-merge { color: #8af0c4; border-color: #2f6f5a; background: #10231d; }
-  .tr-granted { color: #0f1217; border-color: var(--green); background: var(--green); }
-  .tr-stopped { color: var(--muted); border-color: var(--border); background: #141922; border-style: dashed; }
-  .tr.bad { color: #ffb3b3; border-color: #7a3640; background: #26161a; }
-  .tr.open { box-shadow: 0 0 0 1px currentColor; }
-  .tr.picked { outline: 2px solid var(--text); outline-offset: 1px; }
-  @media (pointer: coarse) { .tr { padding: 5px 9px; } }
-  .step-detail { margin-top: 8px; background: #10141b; border: 1px solid #222a36; border-radius: 8px; padding: 8px 10px; font-size: 12.5px; }
-  .step-detail[hidden] { display: none; }
-
-  /* The card's activity, newest first: phases divide it, the worker's words lead, and its
-     commands and check output fold into counted groups you open only when you want them. */
-  .tl { display: flex; flex-direction: column; gap: 8px; }
-  .tl-phase { display: flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 700; color: var(--blue); letter-spacing: .03em; margin-top: 6px; }
-  .tl-phase::before, .tl-phase::after { content: ""; flex: 1; height: 1px; background: #2f4c73; }
-  .tl-say { display: flex; gap: 2px; flex-direction: column; padding-left: 10px; border-left: 2px solid #2a3342; }
-  /* A long update shows its opening lines; a tap reads the rest. */
-  .tl-say .md { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
-  .tl-say.open .md { display: block; }
-  .tl-group { border: 1px solid #222a36; border-radius: 8px; background: #10141b; }
-  .tl-group summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; min-height: var(--tap); padding: 0 10px; font-size: 12.5px; color: var(--muted); }
-  .tl-group summary::-webkit-details-marker { display: none; }
-  .tl-group summary::after { content: "›"; margin-left: auto; font-size: 16px; transition: transform .15s; }
-  .tl-group[open] summary::after { transform: rotate(90deg); }
-  .tl-group summary b { color: var(--text); font-weight: 600; }
-  .tl-group.check summary b { color: var(--green); }
-  .tl-lines { border-top: 1px solid #1a212c; padding: 6px 10px 8px; display: flex; flex-direction: column; gap: 4px; }
-  .tl-lines code { font-family: var(--mono); font-size: 11px; color: #c8d3e4; overflow-wrap: anywhere; }
-  .grant { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-  .grant button { flex: 1 1 0; }
-  .empty { color: var(--muted); font-size: 13px; padding: 10px 2px; font-style: italic; }
-
+  /* ---- Sheet ---- */
   dialog {
-    background: var(--surface); color: var(--text); border: 1px solid var(--border);
-    border-radius: 12px; max-width: 760px; width: 94vw; max-height: 90vh; padding: 0;
+    background: var(--surface); color: var(--text); border: 1px solid var(--line);
+    border-radius: 14px; max-width: 720px; width: 94vw; max-height: 90vh; padding: 0;
     overscroll-behavior: contain;
   }
   dialog::backdrop { background: rgba(0, 0, 0, .65); }
-  .dlg-head {
-    position: sticky; top: 0; z-index: 1; background: var(--surface); border-bottom: 1px solid var(--border);
-    display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 10px 12px 10px 14px;
+  .sh-head {
+    position: sticky; top: 0; z-index: 1; background: var(--surface); border-bottom: 1px solid var(--line);
+    display: flex; align-items: flex-start; gap: 16px; padding: 12px 12px 12px 16px;
   }
-  .dlg-head strong { overflow-wrap: anywhere; font-size: 15px; padding-top: 4px; }
-  #logBody { padding: 10px 14px 18px; }
+  .sh-head strong { flex: 1; font-size: 17px; line-height: 1.3; font-weight: 700; overflow-wrap: anywhere; padding-top: 4px; }
+  .sh-head button { flex: none; font-weight: 400; color: var(--muted); }
+  #sheetBody { padding: 16px 16px 32px; }
   @media (max-width: 680px) {
     dialog {
       width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0;
       padding-bottom: env(safe-area-inset-bottom);
     }
-    .dlg-head { padding-top: calc(10px + env(safe-area-inset-top)); }
+    .sh-head { padding-top: calc(12px + env(safe-area-inset-top)); }
   }
-  .facts { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin-top: 8px; font-size: 12.5px; }
-  .facts dt { color: var(--muted); }
-  .facts dd { margin: 0; overflow-wrap: anywhere; }
-  .facts dd.mono { font-family: var(--mono); font-size: 12px; }
-  .detail-sec { margin-top: 18px; }
-  .detail-sec h4 { margin: 0 0 8px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
-  details.detail-sec > summary { list-style: none; cursor: pointer; }
-  details.detail-sec > summary::-webkit-details-marker { display: none; }
-  details.detail-sec > summary h4 { display: flex; align-items: center; min-height: var(--tap); margin: 0; }
-  details.detail-sec > summary h4::after { content: "›"; margin-left: auto; font-size: 16px; transition: transform .15s; }
-  details.detail-sec[open] > summary h4::after { transform: rotate(90deg); }
-  /* What the card promises: what it must delete and what proves it done. */
-  .contract { display: grid; gap: 8px; }
-  .contract > div { background: #10141b; border: 1px solid #222a36; border-radius: 8px; padding: 8px 10px; }
-  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); gap: 6px; margin-top: 10px; }
-  .stats div { background: #10141b; border: 1px solid #222a36; border-radius: 6px; padding: 6px 8px; font-size: 11px; color: var(--muted); }
-  .stats b { display: block; font-size: 15px; color: var(--text); }
-  .stats .bad b { color: var(--red); }
-  .h4-meta { text-transform: none; letter-spacing: 0; font-weight: 400; margin-left: 4px; }
-  .prio { display: flex; gap: 6px; align-items: center; margin-top: 12px; font-size: 12px; color: var(--muted); }
-  .prio span { margin-right: auto; }
-  .prio button { min-width: 48px; padding: 0 8px; }
-  .prio button.on { opacity: 1; cursor: default; background: var(--card); }
-  .prio button.on.p0 { border-color: var(--red); color: #ff9a9a; }
-  .prio button.on.p1 { border-color: var(--amber); color: #ffd782; }
-  .prio button.on.p2 { border-color: var(--blue); color: #9accff; }
-  .assign { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; align-items: center; font-size: 12.5px; }
-  .assign label { color: var(--muted); }
-  .assign .row { grid-column: 1 / -1; display: flex; gap: 10px; align-items: center; }
-  .assign .row p { margin: 0; flex: 1; font-size: 12px; color: var(--muted); }
-  .jobs { display: flex; flex-direction: column; gap: 6px; }
-  .job { display: flex; gap: 8px; align-items: baseline; min-width: 0; padding: 6px 9px; border-radius: 6px; background: #10141b; border: 1px solid #222a36; font-size: 12.5px; cursor: pointer; }
-  .job b { flex: none; text-transform: capitalize; }
-  .job code { margin-left: auto; flex: none; font-family: var(--mono); font-size: 11px; color: #9accff; }
-  /* Stopping lives only here, fenced off from scrolling and card taps. */
-  .stop-zone { margin-top: 20px; padding-top: 12px; border-top: 1px solid #3a2228; display: flex; gap: 10px; align-items: center; }
+  .sh-meta { margin-top: 0; font-size: 13px; }
+  .sh-meta .pri { font-size: 12px; }
+  /* What the card is doing now, or what it needs: the first thing the sheet says. */
+  .status { margin-top: 16px; padding: 4px 16px 16px; background: var(--raised); border: 1px solid var(--line); border-radius: 12px; }
+  .status.ask { border-color: #6a3039; }
+  .status-head { display: flex; align-items: center; gap: 8px; padding-top: 12px; min-height: calc(var(--tap) + 12px); font-size: 15px; font-weight: 600; }
+  .status-head span { font-size: 13px; font-weight: 400; color: var(--muted); }
+  .status-head button { margin-left: auto; align-self: center; }
+  .status .steps { margin-top: 12px; }
+  .status .facts-line { margin-top: 12px; font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 16px; }
+  .status .facts-line b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .sec { margin-top: 32px; }
+  .sec > h3, .sec > summary {
+    display: flex; align-items: baseline; gap: 8px; margin: 0 0 12px;
+    font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--muted);
+  }
+  .sec small { font-size: 12px; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--faint); }
+  details.sec > summary { list-style: none; cursor: pointer; min-height: var(--tap); align-items: center; margin: 0; }
+  details.sec[open] > summary { margin-bottom: 8px; }
+  details.sec > summary::-webkit-details-marker { display: none; }
+  details.sec > summary::after { content: "›"; margin-left: auto; font-size: 17px; font-weight: 400; transition: transform .15s; }
+  details.sec[open] > summary::after { transform: rotate(90deg); }
+  .sub { margin: 24px 0 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .sub:first-of-type { margin-top: 0; }
+
+  /* The card's history: its jobs, the player's grants and stops, and every line a job wrote,
+     nested under that job. Newest first. */
+  .hist { list-style: none; margin: 0; padding: 0; }
+  .ev { position: relative; padding: 0 0 24px 24px; min-width: 0; }
+  .ev::before {
+    content: ""; position: absolute; left: 0; top: 6px; width: 10px; height: 10px; border-radius: 50%;
+    background: var(--faint); box-shadow: 0 0 0 4px var(--surface);
+  }
+  .ev::after { content: ""; position: absolute; left: 5px; top: 20px; bottom: 4px; width: 1px; background: var(--line); transform: translateX(-.5px); }
+  .ev:last-child { padding-bottom: 0; }
+  .ev:last-child::after { display: none; }
+  .ev.ok::before { background: var(--green); }
+  .ev.bad::before { background: var(--red); }
+  .ev.now::before { background: var(--blue); box-shadow: 0 0 0 4px var(--surface), 0 0 0 6px #1e3a5f; }
+  .ev.you::before { background: var(--text); }
+  .ev.note::before { background: var(--surface); border: 1px solid var(--faint); }
+  .ev-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .ev-name { font-size: 14px; font-weight: 600; }
+  .ev-out { font-size: 13px; color: var(--muted); }
+  .ev.ok .ev-out { color: var(--green-t); }
+  .ev.bad .ev-out { color: var(--red-t); }
+  .ev.now .ev-out { color: var(--blue-t); }
+  .ev-when { margin-left: auto; flex: none; font-family: var(--mono); font-size: 11px; color: var(--faint); white-space: nowrap; }
+  .ev-by { margin-top: 2px; font-size: 12px; color: var(--faint); }
+  .ev-body { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .ev-body .md { font-size: 13px; }
+  .ev.note .ev-text { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+  .say { cursor: pointer; color: #c8d3e4; }
+  .say .md { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .say.open .md { display: block; }
+  .ln { font-family: var(--mono); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; padding-left: 8px; border-left: 2px solid; }
+  .ln.bad { color: #ffb3b3; border-color: #6a3039; }
+  .ln.warn { color: #ffe0a3; border-color: #5c4720; font-family: inherit; }
+  .ln.ok { color: var(--green-t); border-color: #234c3b; font-family: inherit; }
+  .fold { border: 1px solid var(--line-soft); border-radius: 8px; background: var(--sunk); min-width: 0; }
+  .fold summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; min-height: var(--tap); padding: 0 12px; font-size: 12px; color: var(--muted); }
+  .fold summary::-webkit-details-marker { display: none; }
+  .fold summary::after { content: "›"; margin-left: auto; font-size: 15px; transition: transform .15s; }
+  .fold[open] summary::after { transform: rotate(90deg); }
+  .fold summary b { color: var(--text); font-weight: 600; }
+  .fold summary em { flex: none; font-style: normal; }
+  .fold summary span { color: var(--faint); font-family: var(--mono); font-size: 11px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fold-lines { border-top: 1px solid var(--line-soft); padding: 8px 12px 12px; display: flex; flex-direction: column; gap: 4px; }
+  .fold-lines code, .fold pre { font-family: var(--mono); font-size: 11px; color: #c8d3e4; overflow-wrap: anywhere; white-space: pre-wrap; margin: 0; }
+  .fold pre { border-top: 1px solid var(--line-soft); padding: 8px 12px 12px; max-height: 320px; overflow: auto; }
+
+  /* Settings: a label column and a control column, every row on one grid. */
+  .fields { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 8px 12px; align-items: center; font-size: 13px; }
+  .fields > label, .fields > dt { color: var(--muted); }
+  .fields > dd { margin: 0; overflow-wrap: anywhere; }
+  .fields > dd.mono { font-size: 12px; }
+  .fields .full { grid-column: 1 / -1; display: flex; gap: 12px; align-items: center; }
+  .fields .full p { margin: 0; flex: 1; font-size: 12px; color: var(--faint); }
+  .fields .full button { flex: none; }
+  .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 2px; gap: 2px; background: var(--sunk); border: 1px solid var(--line); border-radius: 8px; }
+  .seg button { border: 0; background: none; min-height: calc(var(--tap) - 6px); padding: 0 8px; border-radius: 6px; color: var(--muted); font-size: 12px; }
+  .seg button.on { background: var(--raised); box-shadow: 0 0 0 1px var(--line); cursor: default; opacity: 1; }
+  .sep { grid-column: 1 / -1; height: 1px; background: var(--line-soft); margin: 4px 0; }
+  .contract { display: grid; gap: 12px; }
+  .contract > div { padding-left: 12px; border-left: 2px solid var(--line); }
+  .stop-zone { margin-top: 32px; padding-top: 16px; border-top: 1px solid #3a2228; display: flex; gap: 12px; align-items: center; }
   .stop-zone p { margin: 0; font-size: 12px; color: var(--muted); flex: 1; }
-  .run-row {
-    display: flex; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 10px;
-    background: #13261f; border: 1px solid #265442;
-  }
-  .run-row.paused { background: #2f2410; border-color: #6b5220; }
-  .run-row div { flex: 1; display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; color: var(--muted); }
-  .run-row b { font-size: 15px; color: var(--green); }
-  .run-row.paused b { color: var(--amber); }
+  .jobs { display: flex; flex-direction: column; }
+  .jobs > .row:last-child { margin-bottom: 0; }
 
   #toast {
     position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%);
     background: #3f1d22; border: 1px solid var(--red); color: #ffd4d4; border-radius: 8px;
-    padding: 10px 14px; font-size: 13px; max-width: 92vw; z-index: 20; display: none;
+    padding: 12px 16px; font-size: 13px; max-width: 92vw; z-index: 20; display: none;
   }
   #toast.show { display: block; }
 </style>
@@ -341,19 +333,17 @@
 <header>
   <div class="bar">
     <div class="brand">
-      <span id="connDot" class="dot"></span>
+      <span class="dot"></span>
       <span class="name">WC Orch</span>
-      <span id="runState" class="run-state">Running</span>
+      <span id="runState">Running</span>
     </div>
-    <div class="controls">
-      <div class="slots" title="Cards that may work at once">
-        <button aria-label="Fewer slots" onclick="setSlots(-1, this)">−</button>
-        <span><b id="slotsBusy">0</b>/<b id="slotsMax">0</b> slots</span>
-        <button aria-label="More slots" onclick="setSlots(1, this)">+</button>
-      </div>
-      <button onclick="openSummary()">Summary</button>
-      <button class="primary add" aria-label="Add card" onclick="toggleAdd()">+</button>
+    <div class="slots" title="Cards that may work at once">
+      <button aria-label="Fewer slots" onclick="setSlots(-1, this)">−</button>
+      <span><b id="slotsBusy">0</b> of <b id="slotsMax">0</b> slots</span>
+      <button aria-label="More slots" onclick="setSlots(1, this)">+</button>
     </div>
+    <button onclick="openSummary()">Summary</button>
+    <button class="primary icon" aria-label="Add card" onclick="toggleAdd()">+</button>
   </div>
   <div id="pausedBanner" class="banner" hidden>
     <span id="pausedText"></span>
@@ -362,45 +352,35 @@
   <div id="holdBanner" class="banner" hidden><span id="holdText"></span></div>
   <nav class="tabs" role="tablist">
     <button class="tab you" role="tab" data-col="you" onclick="selectTab('you')"><b id="tab-you">0</b>You</button>
-    <button class="tab in_flight" role="tab" data-col="in_flight" onclick="selectTab('in_flight')"><b id="tab-in_flight">0</b>In flight</button>
+    <button class="tab in_flight" role="tab" data-col="in_flight" onclick="selectTab('in_flight')"><b id="tab-in_flight">0</b>Flight</button>
     <button class="tab queued" role="tab" data-col="queued" onclick="selectTab('queued')"><b id="tab-queued">0</b>Queued</button>
     <button class="tab landed" role="tab" data-col="landed" onclick="selectTab('landed')"><b id="tab-landed">0</b>Landed</button>
   </nav>
 </header>
 
 <div id="addBar" class="add-bar">
-  <select id="addPriority"></select>
+  <select id="addPriority" aria-label="Priority"></select>
   <input id="addTitle" placeholder="Card title" enterkeyhint="next" />
   <textarea id="addNotes" rows="2" placeholder="Notes (optional)"></textarea>
-  <button class="grow" onclick="toggleAdd()">Cancel</button>
-  <button class="ok grow" onclick="submitAdd(this)">Add</button>
+  <div class="actions">
+    <button onclick="toggleAdd()">Cancel</button>
+    <button class="ok" onclick="submitAdd(this)">Add card</button>
+  </div>
 </div>
 
 <main class="board">
-  <section class="col you">
-    <div class="col-head"><span>You</span><span id="cnt-you" class="cnt">0</span></div>
-    <div id="col-you"></div>
-  </section>
-  <section class="col in_flight">
-    <div class="col-head"><span>In Flight</span><span id="cnt-in_flight" class="cnt">0</span></div>
-    <div id="col-in_flight"></div>
-  </section>
-  <section class="col queued">
-    <div class="col-head"><span>Queued</span><span id="cnt-queued" class="cnt">0</span></div>
-    <div id="col-queued"></div>
-  </section>
-  <section class="col landed">
-    <div class="col-head"><span>Landed</span><span id="cnt-landed" class="cnt">0</span></div>
-    <div id="col-landed"></div>
-  </section>
+  <section class="col you"><div class="col-head">You<span id="cnt-you" class="cnt">0</span></div><div id="col-you" class="list"></div></section>
+  <section class="col in_flight"><div class="col-head">In flight<span id="cnt-in_flight" class="cnt">0</span></div><div id="col-in_flight" class="list"></div></section>
+  <section class="col queued"><div class="col-head">Queued<span id="cnt-queued" class="cnt">0</span></div><div id="col-queued" class="list"></div></section>
+  <section class="col landed"><div class="col-head">Landed<span id="cnt-landed" class="cnt">0</span></div><div id="col-landed" class="list"></div></section>
 </main>
 
-<dialog id="logModal" onclick="if (event.target === this) this.close()">
-  <div class="dlg-head">
-    <strong id="logTitle">Card</strong>
-    <button onclick="document.getElementById('logModal').close()">Close</button>
+<dialog id="sheet" onclick="if (event.target === this) this.close()">
+  <div class="sh-head">
+    <strong id="sheetTitle">Card</strong>
+    <button class="icon" aria-label="Close" onclick="document.getElementById('sheet').close()">✕</button>
   </div>
-  <div id="logBody"></div>
+  <div id="sheetBody"></div>
 </dialog>
 <div id="toast" role="alert"></div>
 
@@ -415,6 +395,7 @@ const STAGE_LABEL = {
 const STEPS = ['Work', 'Check', 'Review', 'Merge'];
 const STEP_KINDS = ['work', 'check', 'review', 'merge'];
 const STEP_AT = { work: 0, check: 1, review: 2, ready: 3, merge: 3 };
+const DOING = { work: 'Working', check: 'Checking', review: 'Reviewing', merge: 'Merging' };
 let STATE = null;
 // Set once the player picks a tab; until then the phone opens on whatever needs them.
 let pickedTab = null;
@@ -430,20 +411,22 @@ function fmtTs(ts) {
 function fmtDur(secs) {
   if (!secs || secs < 0) return '0s';
   const d = Math.floor(secs / 86400), h = Math.floor(secs % 86400 / 3600), m = Math.floor(secs % 3600 / 60), s = secs % 60;
-  if (d) return `${d}d${String(h).padStart(2, '0')}h`;
-  if (h) return `${h}h${String(m).padStart(2, '0')}m`;
-  return m ? `${m}m${String(s).padStart(2, '0')}s` : `${s}s`;
+  if (d) return `${d}d ${h}h`;
+  if (h) return `${h}h ${m}m`;
+  return m ? `${m}m ${String(s).padStart(2, '0')}s` : `${s}s`;
 }
 function fmtTokens(n) {
   if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
   if (!n) return '0';
   return Math.round(n / 1000) + 'k';
 }
+const plural = (n, one, many) => `<b>${n}</b> ${n === 1 ? one : many || one + 's'}`;
 function priClass(p) {
   if (p === 'P0' || p === 'P0-PRE') return 'p0';
   if (p === 'P1') return 'p1';
   return 'p2';
 }
+const priHtml = p => `<span class="pri ${priClass(p)}">${esc(p)}</span>`;
 function toast(msg) {
   const el = document.getElementById('toast');
   el.textContent = msg;
@@ -451,11 +434,9 @@ function toast(msg) {
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => el.classList.remove('show'), 4000);
 }
-function tilesHtml(stats) {
-  return `<div class="stats">${stats.map(([v, k, bad]) => `<div class="${bad ? 'bad' : ''}"><b>${esc(v)}</b>${esc(k)}</div>`).join('')}</div>`;
-}
-function factsHtml(facts) {
-  return facts.length ? `<dl class="facts">${facts.map(([k, v, mono]) => `<dt>${k}</dt><dd${mono ? ' class="mono"' : ''}>${v}</dd>`).join('')}</dl>` : '';
+// [label, value html, monospace?] on the settings grid.
+function fieldsHtml(rows) {
+  return rows.length ? `<dl class="fields">${rows.map(([k, v, mono]) => `<dt>${k}</dt><dd${mono ? ' class="mono"' : ''}>${v}</dd>`).join('')}</dl>` : '';
 }
 
 // Markdown as the specs, notes and workers write it: headings, flat lists, paragraphs,
@@ -493,31 +474,6 @@ function md(text) {
   return `<div class="md">${out.join('')}</div>`;
 }
 
-// Newest first. Each line's kind (exec.rs: phase, tool, check, info, warn, error, done) decides its shape.
-function timelineHtml(lines) {
-  const evs = lines.slice().reverse();
-  const rows = [];
-  for (let i = 0; i < evs.length;) {
-    const ev = evs[i];
-    if (ev.kind === 'tool' || ev.kind === 'check') {
-      let j = i;
-      while (j < evs.length && evs[j].kind === ev.kind) j++;
-      const run = evs.slice(i, j);
-      const noun = ev.kind === 'tool' ? 'command' : 'check line';
-      rows.push(`<details class="tl-group ${ev.kind}"><summary><span class="when">${fmtTs(run[0].ts)}</span><b>${run.length}</b> ${noun}${run.length > 1 ? 's' : ''}</summary>
-        <div class="tl-lines">${run.map(e => `<code>${esc(e.msg)}</code>`).join('')}</div></details>`);
-      i = j;
-      continue;
-    }
-    if (ev.kind === 'phase') rows.push(`<div class="tl-phase">${esc(ev.msg)} · ${fmtTs(ev.ts)}</div>`);
-    else if (ev.kind === 'warn' || ev.kind === 'error' || ev.kind === 'done') {
-      rows.push(`<div class="callout ${ev.kind}"><span class="callout-k">${fmtTs(ev.ts)}</span>${md(ev.msg)}</div>`);
-    } else rows.push(`<div class="tl-say" onclick="this.classList.toggle('open')"><span class="when">${fmtTs(ev.ts)}</span>${md(ev.msg)}</div>`);
-    i++;
-  }
-  return rows.length ? `<div class="tl">${rows.join('')}</div>` : '<div class="empty">Nothing yet</div>';
-}
-
 // The running job's newest line with its count, or why the card has no job now.
 function liveHtml(c) {
   if (c.live) {
@@ -543,15 +499,15 @@ function stepsHtml(c) {
   }).join('')}</div>`;
 }
 // What the card went around for (machine.rs Tally). Repeats are what cost time, so its face names only those.
-function churnHtml(t) {
+function churn(t) {
   const f = [];
-  if (t.work > 1) f.push(`<b>${t.work}</b> work runs`);
-  if (t.failed_checks) f.push(`<b>${t.failed_checks}</b> failed check${t.failed_checks > 1 ? 's' : ''}`);
-  if (t.reviews > 1) f.push(`<b>${t.reviews}</b> reviews`);
-  if (t.merges > 1) f.push(`<b>${t.merges}</b> merge tries`);
-  if (t.lost) f.push(`<b>${t.lost}</b> lost`);
-  if (t.grants) f.push(`<b>${t.grants}</b> grant${t.grants > 1 ? 's' : ''}`);
-  return f.length ? `<div class="churn">${f.join(' · ')}</div>` : '';
+  if (t.work > 1) f.push(plural(t.work, 'work run'));
+  if (t.failed_checks) f.push(plural(t.failed_checks, 'failed check'));
+  if (t.reviews > 1) f.push(plural(t.reviews, 'review'));
+  if (t.merges > 1) f.push(plural(t.merges, 'merge try', 'merge tries'));
+  if (t.lost) f.push(plural(t.lost, 'lost job'));
+  if (t.grants) f.push(plural(t.grants, 'grant'));
+  return f.length ? `<span class="churn">${f.join(' · ')}</span>` : '';
 }
 // The agents and their models are the catalog's (Status.agents, from agent-catalog).
 const agentOf = cli => STATE.agents.find(a => a.cli === cli);
@@ -567,7 +523,7 @@ function modelOptions(cli, pick) {
   return models.map(([id, label]) => `<option value="${esc(id)}"${id === (pick || '') ? ' selected' : ''}>${esc(label)}</option>`).join('');
 }
 // The agent and model a role uses: the model as the CLI reports it while that role's job runs,
-// else as the card names it.
+// else as the card names it; an agent on its default model is named alone.
 const AGENT_JOBS = ['work', 'review'];
 function roleAgent(c, role) {
   return role === 'work' ? c.task.worker || STATE.default_worker : c.task.reviewer;
@@ -575,87 +531,125 @@ function roleAgent(c, role) {
 function roleModel(c, role) {
   const s = c.state;
   const running = s.running && s.running.kind === role && c.live && c.live.model;
-  return modelLabel(roleAgent(c, role), running || (role === 'work' ? c.task.model : c.task.review_model) || '');
+  const id = running || (role === 'work' ? c.task.model : c.task.review_model);
+  return id ? modelLabel(roleAgent(c, role), id) : '';
+}
+function roleName(c, role) {
+  const m = roleModel(c, role);
+  return esc(agentLabel(roleAgent(c, role)) + (m ? ` ${m}` : ''));
 }
 function whoHtml(c) {
-  const t = c.task, kind = c.state.running && c.state.running.kind;
-  const work = `<span class="${kind === 'work' ? 'on' : ''}"><b>${esc(agentLabel(roleAgent(c, 'work')))}</b> <code>${esc(roleModel(c, 'work'))}</code></span>`;
-  const review = t.reviewer
-    ? `<span class="${kind === 'review' ? 'on' : ''}"><b>review ${esc(agentLabel(t.reviewer))}</b> <code>${esc(roleModel(c, 'review'))}</code></span>`
-    : '<span>no review</span>';
-  return `<div class="who">${work}${review}</div>`;
-}
-function liveFacts(l) {
-  const f = [`<b>${fmtDur(now() - l.started_at)}</b> running`];
-  if (l.turns) f.push(`<b>${l.turns}</b> turns`);
-  if (l.tokens) f.push(`<b>${fmtTokens(l.tokens)}</b> tokens`);
-  return f;
+  const kind = c.state.running && c.state.running.kind;
+  const work = kind === 'work' ? `<b class="on">${roleName(c, 'work')}</b>` : roleName(c, 'work');
+  const review = !c.task.reviewer ? 'no review'
+    : `reviewed by ${kind === 'review' ? `<b class="on">${roleName(c, 'review')}</b>` : roleName(c, 'review')}`;
+  return `<span>${work}, ${review}</span>`;
 }
 
-// The journal (store.rs Entry: ts + machine.rs Event) as a path: each launch joined with the
-// event that ended its job, and the player's grants and stops between them.
+// The journal (store.rs Entry: ts + machine.rs Event) and the feed (store.rs FeedLine) as one
+// history: each launch joined with the event that ended its job, every line a job wrote under
+// that job, and the player's grants and stops and the card's own lines between them.
 const OUTCOME = {
   worked: 'done', agent_failed: 'agent failed', passed: 'passed', failed: 'failed', base_broken: 'base broken',
   approved: 'approved', must_fix: 'must fix', no_verdict: 'no verdict', landed: 'landed', merge_failed: 'failed',
 };
 const BAD = new Set(['agent_failed', 'failed', 'base_broken', 'must_fix', 'no_verdict', 'merge_failed']);
-function outcomeDetail(o) {
-  const parts = [];
-  if (o.reason) parts.push(o.reason);
-  if (o.report) parts.push(o.report);
-  if (o.text) parts.push(o.text);
-  if (o.items && o.items.length) parts.push(o.items.map(i => `- ${i}`).join('\n'));
-  if (o.commit) parts.push(`Landed at \`${o.commit}\``);
-  if (o.head) parts.push(`Head \`${o.head}\``);
-  return parts.join('\n\n');
-}
-function journalPasses(journal) {
-  const passes = [];
-  const open = {};
+function historyOf(journal, feed, running) {
+  const items = [], runs = {};
   for (const e of journal) {
     if (e.event === 'launched') {
-      open[e.job] = { kind: e.kind, label: e.kind, ts: e.ts, end: null, detail: `In \`${e.slot}\`` };
-      passes.push(open[e.job]);
+      runs[e.job] = { type: 'run', job: e.job, kind: e.kind, ts: e.ts, end: null, lines: [], now: running === e.job };
+      items.push(runs[e.job]);
     } else if (e.event === 'finished' || e.event === 'lost' || e.event === 'released') {
-      const p = open[e.job];
-      if (!p) continue;
-      delete open[e.job];
-      p.end = e.ts;
-      const o = e.outcome || {};
-      p.outcome = e.event === 'finished' ? OUTCOME[o.outcome] || o.outcome : e.event;
-      p.bad = e.event === 'lost' || BAD.has(o.outcome);
-      if (e.event === 'finished') p.detail = outcomeDetail(o) || p.detail;
-      else p.detail = e.event === 'lost' ? 'The job died without a result.' : 'Its merge batch was stopped; nothing spent.';
+      const r = runs[e.job];
+      if (!r || r.end != null) continue;
+      r.end = e.ts;
+      r.ended = e.event;
+      r.o = e.outcome || {};
     } else if (e.event === 'granted' || e.event === 'stopped') {
-      passes.push({ kind: e.event, label: e.event, ts: e.ts, end: e.ts, detail: e.answer || '' });
+      items.push({ type: e.event, ts: e.ts, answer: e.answer || '' });
     }
   }
-  return passes;
+  for (const l of feed) {
+    if (l.job && runs[l.job]) runs[l.job].lines.push(l);
+    else items.push({ type: 'notes', ts: l.ts, lines: [l] });
+  }
+  // The card's own lines with nothing between them are one stretch of its history.
+  const out = [];
+  for (const it of items.sort((a, b) => a.ts - b.ts)) {
+    const last = out[out.length - 1];
+    if (it.type === 'notes' && last && last.type === 'notes') last.lines.push(...it.lines);
+    else out.push(it);
+  }
+  return out.reverse();
 }
-let sheetPasses = [];
-function journalHtml(journal) {
-  const passes = journalPasses(journal || []);
-  if (!passes.length) return '';
-  sheetPasses = passes;
-  const chips = passes.map((p, i) => {
-    const secs = (p.end ?? now()) - p.ts;
-    const dur = p.kind in STEP_AT ? `<i>${fmtDur(secs)}${p.end == null ? '…' : ''}</i>` : '';
-    const label = p.outcome ? `${p.label} · ${p.outcome}` : p.label;
-    return `<button type="button" class="tr tr-${esc(p.kind)}${p.bad ? ' bad' : ''}${p.end == null ? ' open' : ''}" onclick="pickPass(this, ${i})">${esc(label)}${dur}</button>`;
-  });
-  return `<div class="detail-sec"><h4>Path <span class="h4-meta">${passes.length} events</span></h4>
-    <div class="trail">${chips.join('')}</div><div id="passDetail" class="step-detail" hidden></div></div>`;
+// A job's lines, newest first: its words as prose, its commands and passing check steps folded
+// into counted groups, its failures and warnings in the open.
+function linesHtml(lines) {
+  const evs = lines.filter(l => l.kind !== 'phase').reverse();
+  const out = [];
+  for (let i = 0; i < evs.length;) {
+    const ev = evs[i];
+    if (ev.kind === 'tool' || ev.kind === 'check') {
+      let j = i;
+      while (j < evs.length && evs[j].kind === ev.kind) j++;
+      const run = evs.slice(i, j);
+      const noun = ev.kind === 'tool' ? ['command', 'commands'] : ['check step', 'check steps'];
+      out.push(`<details class="fold"><summary><em><b>${run.length}</b> ${noun[run.length > 1 ? 1 : 0]}</em><span>${esc(run[0].msg)}</span></summary>
+        <div class="fold-lines">${run.map(e => `<code>${esc(e.msg)}</code>`).join('')}</div></details>`);
+      i = j;
+      continue;
+    }
+    if (ev.kind === 'error') out.push(`<div class="ln bad">${esc(ev.msg)}</div>`);
+    else if (ev.kind === 'warn') out.push(`<div class="ln warn">${mdInline(ev.msg)}</div>`);
+    else if (ev.kind === 'done') out.push(`<div class="ln ok">${mdInline(ev.msg)}</div>`);
+    else out.push(`<div class="say" onclick="this.classList.toggle('open')">${md(ev.msg)}</div>`);
+    i++;
+  }
+  return out.join('');
 }
-// Shows a pass's outcome under the trail; a second tap hides it.
-function pickPass(btn, i) {
-  const box = document.getElementById('passDetail');
-  const again = btn.classList.contains('picked');
-  for (const b of document.querySelectorAll('.tr.picked')) b.classList.remove('picked');
-  box.hidden = again;
-  if (again) return;
-  btn.classList.add('picked');
-  const p = sheetPasses[i];
-  box.innerHTML = `<span class="callout-k">${esc(p.label)} · ${fmtTs(p.ts)}${p.end != null && p.end !== p.ts ? `–${fmtTs(p.end)}` : ''}</span>${p.detail ? md(p.detail) : ''}`;
+function runHtml(r) {
+  const o = r.o || {};
+  let out, tone;
+  if (r.now) [out, tone] = ['running', 'now'];
+  else if (r.end == null) [out, tone] = ['no result', ''];
+  else if (r.ended === 'lost') [out, tone] = ['lost', 'bad'];
+  else if (r.ended === 'released') [out, tone] = ['released', ''];
+  else [out, tone] = [OUTCOME[o.outcome] || o.outcome, BAD.has(o.outcome) ? 'bad' : 'ok'];
+  if (o.commit) out += ` · <code>${esc(o.commit)}</code>`;
+  const body = [];
+  if (r.ended === 'lost') body.push('<div class="ln bad">The job died without a result.</div>');
+  if (r.ended === 'released') body.push('<div class="ev-text">Its merge batch was stopped; nothing spent.</div>');
+  if (o.items && o.items.length) body.push(md(o.items.map(i => `- ${i}`).join('\n')));
+  if (o.reason) body.push(`<div class="ln bad">${mdInline(o.reason)}</div>`);
+  if (o.text) body.push(`<div class="say" onclick="this.classList.toggle('open')">${md(o.text)}</div>`);
+  if (o.report) {
+    const first = o.report.split('\n').find(l => l.trim()) || 'Output';
+    body.push(`<details class="fold"><summary><em><b>${o.outcome === 'base_broken' ? 'Base failure' : 'Failure'}</b></em><span>${esc(first)}</span></summary><pre>${esc(o.report)}</pre></details>`);
+  }
+  body.push(linesHtml(r.lines));
+  const by = r.lines.find(l => l.kind === 'phase');
+  const secs = (r.end ?? now()) - r.ts;
+  return `<li class="ev ${tone}">
+    <div class="ev-head"><span class="ev-name">${esc(STEPS[STEP_KINDS.indexOf(r.kind)] || r.kind)}</span><span class="ev-out">${out}</span><span class="ev-when">${fmtTs(r.ts)} · ${fmtDur(secs)}</span></div>
+    ${by ? `<div class="ev-by">${esc(by.msg)}</div>` : ''}
+    ${body.join('') ? `<div class="ev-body">${body.join('')}</div>` : ''}
+  </li>`;
+}
+function historyHtml(journal, feed, running) {
+  const items = historyOf(journal || [], feed || [], running);
+  if (!items.length) return '<div class="empty">Nothing yet</div>';
+  return `<ol class="hist">${items.map(it => {
+    if (it.type === 'run') return runHtml(it);
+    const when = `<span class="ev-when">${fmtTs(it.ts)}</span>`;
+    if (it.type === 'granted') {
+      return `<li class="ev you"><div class="ev-head"><span class="ev-name">You granted</span>${when}</div>${it.answer ? `<div class="ev-body">${md(it.answer)}</div>` : ''}</li>`;
+    }
+    if (it.type === 'stopped') return `<li class="ev you"><div class="ev-head"><span class="ev-name">You stopped it</span>${when}</div></li>`;
+    if (it.lines.length === 1) return `<li class="ev note"><div class="ev-head"><span class="ev-text">${mdInline(it.lines[0].msg)}</span>${when}</div></li>`;
+    const span = `<span class="ev-when">${fmtTs(it.ts)}–${fmtTs(it.lines[it.lines.length - 1].ts)}</span>`;
+    return `<li class="ev note"><div class="ev-head"><span class="ev-text">${it.lines.length} notes on the card</span>${span}</div><div class="ev-body"><details class="fold"><summary><em><b>Show</b></em><span>${esc(it.lines[it.lines.length - 1].msg)}</span></summary><div class="fold-lines">${it.lines.slice().reverse().map(l => `<code>${esc(l.msg)}</code>`).join('')}</div></details></div></li>`;
+  }).join('')}</ol>`;
 }
 
 function buildGraph(cards) {
@@ -668,22 +662,18 @@ const isLanded = (graph, id) => graph.byId[id]?.column === 'landed';
 function openUnblocks(t, graph) {
   return (graph.dependents[t.id] || []).filter(u => !isLanded(graph, u));
 }
+// The cards this one needs and the ones waiting on it, as rows that open them.
 function relsHtml(c, graph) {
-  const t = c.task;
+  const row = (id, note, cls) => {
+    const o = graph.byId[id];
+    return `<div class="row" onclick="openCard('${esc(id)}')"><div class="title">${esc(o ? o.task.title : id)}</div>
+      <div class="meta">${o ? priHtml(o.task.priority) : ''}<span class="id">${esc(id)}</span><span class="state ${cls}">${note}</span></div></div>`;
+  };
   let html = '';
-  const deps = t.depends_on || [];
-  if (deps.length) {
-    const chips = deps.map(d => {
-      const done = isLanded(graph, d);
-      return `<button type="button" class="rel-chip ${done ? 'done' : 'blocker'}" onclick="openCard('${esc(d)}')">${done ? '✓' : '⛔'} ${esc(d)}</button>`;
-    });
-    html += `<div class="rels"><span>Needs:</span>${chips.join('')}</div>`;
-  }
-  const unblocks = c.column === 'landed' ? [] : openUnblocks(t, graph);
-  if (unblocks.length) {
-    const chips = unblocks.map(u => `<button type="button" class="rel-chip unblocks" onclick="openCard('${esc(u)}')">→ ${esc(u)}</button>`);
-    html += `<div class="rels"><span>Unblocks:</span>${chips.join('')}</div>`;
-  }
+  const deps = c.task.depends_on || [];
+  if (deps.length) html += `<div class="sub">Needs</div><div class="jobs">${deps.map(d => isLanded(graph, d) ? row(d, 'Landed', 's-ok') : row(d, 'Blocking', 's-ask')).join('')}</div>`;
+  const unblocks = c.column === 'landed' ? [] : openUnblocks(c.task, graph);
+  if (unblocks.length) html += `<div class="sub">Unblocks</div><div class="jobs">${unblocks.map(u => row(u, 'Waiting', 's-wait')).join('')}</div>`;
   return html;
 }
 
@@ -738,7 +728,6 @@ function render(st) {
 
   document.body.classList.toggle('paused', st.paused);
   document.body.classList.remove('offline');
-  document.getElementById('connDot').className = 'dot' + (st.paused ? ' paused' : '');
   document.getElementById('runState').textContent = st.paused ? 'Paused' : 'Running';
   document.getElementById('pausedBanner').hidden = !st.paused;
   const flying = cols.in_flight.length;
@@ -791,63 +780,44 @@ function patchColumn(host, items) {
   for (const el of old.values()) el.remove();
 }
 
+// What a card is doing, in a word and its tone.
+function stateOf(c) {
+  const s = c.state, kind = s.running && s.running.kind;
+  if (c.column === 'you') return needsYou(c) ? [STAGE_LABEL[s.stage], 's-ask'] : ['Parked', 's-quiet'];
+  if (c.column === 'landed') return [`<code>${esc(String(s.commit).slice(0, 9))}</code>`, 's-quiet'];
+  if (c.column === 'queued') return c.waiting ? ['', ''] : ['Launching', 's-ok'];
+  if (kind) return [DOING[kind], kind === 'merge' ? 's-merge' : 's-run'];
+  return [s.stage === 'ready' ? 'Ready to merge' : 'Waiting', 's-wait'];
+}
+function metaHtml(c) {
+  const [word, tone] = stateOf(c);
+  return `<div class="meta">${priHtml(c.task.priority)}<span class="id">${esc(c.task.id)}</span>${word ? `<span class="state ${tone}">${word}</span>` : ''}</div>`;
+}
 function renderCard(c, graph) {
   const t = c.task, s = c.state;
-  const id = esc(t.id);
-  const top = tag => `<div class="card-top"><span class="pill ${priClass(t.priority)}">${esc(t.priority)}</span><span class="card-id">${id}</span>${tag}</div>`;
-  const open = `onclick="onCardClick(event, '${id}')"`;
-  const churn = churnHtml(s.tally);
+  const open = `onclick="onCardClick(event, '${esc(t.id)}')"`;
+  const head = `<div class="title">${esc(t.title)}</div>${metaHtml(c)}`;
 
-  if (c.column === 'you') {
-    if (!needsYou(c)) {
-      return `<article class="card compact" ${open}>${top('<span class="tag parked">Parked</span>')}<div class="card-title">${esc(t.title)}</div>${whoHtml(c)}${churn}</article>`;
-    }
-    return `<article class="card alert" ${open}>
-      ${top(`<span class="tag alert">${esc(STAGE_LABEL[s.stage])}</span>`)}
-      <div class="card-title">${esc(t.title)}</div>
-      ${youHtml(c)}
-      ${whoHtml(c)}
-      ${churn}
-      ${grantHtml(c)}
-    </article>`;
+  if (c.column === 'you' && needsYou(c)) {
+    return `<article class="card alert" ${open}>${head}${youHtml(c)}${grantHtml(c)}</article>`;
   }
-
   if (c.column === 'in_flight') {
     const kind = s.running ? s.running.kind : null;
-    const tag = kind === 'merge' ? '<span class="tag merge">Merging</span>'
-      : !kind ? `<span class="tag wait">${s.stage === 'ready' ? 'Ready to merge' : 'Waiting'}</span>` : '';
-    const facts = c.live ? liveFacts(c.live) : [`for <b>${fmtDur(now() - c.since)}</b>`];
-    facts.push(`<b>${s.remaining}</b> ${s.remaining === 1 ? 'try' : 'tries'} left`);
+    const foot = [whoHtml(c), `<span>${plural(s.remaining, 'try', 'tries')} left</span>`];
     const unblocks = openUnblocks(t, graph).length;
-    if (unblocks) facts.push(`<b>${unblocks}</b> ${unblocks > 1 ? 'cards wait' : 'card waits'} on it`);
+    if (unblocks) foot.push(`<span>${plural(unblocks, 'card waits', 'cards wait')} on it</span>`);
+    foot.push(churn(s.tally));
     const word = (c.feed || []).slice().reverse().find(l => l.kind === 'info');
     return `<article class="card" ${open}>
-      ${top(tag)}
-      <div class="card-title">${esc(t.title)}</div>
+      ${head}
       ${stepsHtml(c)}
       ${liveHtml(c)}
-      ${word && kind === 'work' ? `<div class="latest"><span class="when">${fmtTs(word.ts)}</span>${mdInline(word.msg)}</div>` : ''}
-      ${whoHtml(c)}
-      <div class="card-sub">${facts.map(f => `<span class="fact">${f}</span>`).join(' · ')}</div>
-      ${churn}
+      ${word && kind === 'work' ? `<div class="said">${mdInline(word.msg)}</div>` : ''}
+      <div class="foot">${foot.join('')}</div>
     </article>`;
   }
-
-  if (c.column === 'queued') {
-    return `<article class="card compact" ${open}>
-      ${top(c.waiting ? '' : '<span class="tag ready">Launching</span>')}
-      <div class="card-title">${esc(t.title)}</div>
-      ${c.waiting ? `<div class="waiting">${esc(c.waiting)}</div>` : ''}
-      ${whoHtml(c)}
-      ${churn}
-    </article>`;
-  }
-
-  return `<article class="card compact" ${open}>
-    ${top(`<span class="tag commit">@${esc(String(s.commit).slice(0, 9))}</span>`)}
-    <div class="card-title">${esc(t.title)}</div>
-    ${churn}
-  </article>`;
+  const why = c.column === 'queued' && c.waiting ? `<div class="meta">${esc(c.waiting)}</div>` : '';
+  return `<article class="row" ${open}>${head}${why}</article>`;
 }
 
 function onCardClick(ev, id) {
@@ -856,9 +826,9 @@ function onCardClick(ev, id) {
 }
 
 function showSheet(title, html) {
-  document.getElementById('logTitle').textContent = title;
-  document.getElementById('logBody').innerHTML = html;
-  const modal = document.getElementById('logModal');
+  document.getElementById('sheetTitle').textContent = title;
+  document.getElementById('sheetBody').innerHTML = html;
+  const modal = document.getElementById('sheet');
   if (!modal.open) modal.showModal();
   modal.scrollTop = 0;
 }
@@ -867,31 +837,52 @@ function showSheet(title, html) {
 function openSummary() {
   const st = STATE;
   const flying = st.cards.filter(c => c.column === 'in_flight');
-  let html = `<div class="run-row${st.paused ? ' paused' : ''}"><div><b>${st.paused ? 'Paused' : 'Running'}</b>
-    <span>${st.paused ? 'Nothing new launches; cards in flight keep running.' : 'New jobs launch as slots and tickets free up.'}</span></div>
-    ${st.paused
-      ? `<button class="ok" onclick="postAction('/api/resume', null, this)">Resume</button>`
-      : `<button onclick="postAction('/api/pause', null, this)">Pause launching</button>`}</div>`;
-  const tk = st.tickets;
-  html += tilesHtml([
-    [`${slotsBusy(st)}/${st.slots}`, 'slots busy'],
-    [flying.filter(c => c.state.running).length, 'jobs running'],
-    [flying.filter(c => !c.state.running).length, 'waiting'],
-    [tk ? `${tk.held}/${tk.budget}` : 'idle', 'CPU tickets'],
-  ]);
-  const facts = [['base', esc(st.base_branch), true]];
-  facts.push(['CPU', tk
-    ? `${tk.held} of ${tk.budget} tickets held, ${tk.waiting} waiting${tk.admit ? '' : '; memory is short, nothing new starts'}`
-    : 'idle: no broker running']);
-  if (st.hold) facts.push(['hold', esc(st.hold)]);
-  html += factsHtml(facts);
-  html += `<div class="detail-sec"><h4>New cards</h4>${rolesForm(st.new_cards, '/api/defaults', 'Who works and reviews each card you add from now on.')}</div>`;
   const running = st.cards.filter(c => c.state.running);
-  html += `<div class="detail-sec"><h4>Running now</h4>${running.length ? `<div class="jobs">${running.map(c => {
+  const tk = st.tickets;
+  let html = `<div class="status"><div class="status-head">${st.paused ? 'Paused' : 'Running'}${st.paused
+      ? `<button class="ok" onclick="postAction('/api/resume', null, this)">Resume</button>`
+      : `<button onclick="postAction('/api/pause', null, this)">Pause launching</button>`}</div>
+    <div class="facts-line"><span>${st.paused ? 'Nothing new launches; cards in flight keep running.' : 'New jobs launch as slots and tickets free up.'}</span></div></div>`;
+  const rows = [
+    ['Slots', `<b>${slotsBusy(st)}</b> of ${st.slots} busy`],
+    ['Jobs', `${running.length} running, ${flying.length - flying.filter(c => c.state.running).length} waiting`],
+    ['CPU', tk ? `${tk.held} of ${tk.budget} tickets held, ${tk.waiting} waiting${tk.admit ? '' : '; memory is short, nothing new starts'}` : 'Idle: no broker running'],
+    ['Base', esc(st.base_branch), true],
+  ];
+  if (st.hold) rows.push(['Hold', esc(st.hold)]);
+  html += `<section class="sec"><h3>Capacity</h3>${fieldsHtml(rows)}</section>`;
+  html += `<section class="sec"><h3>Running now <small>${running.length}</small></h3>${running.length ? `<div class="jobs">${running.map(c => {
     const kind = c.state.running.kind;
-    return `<div class="job" onclick="openCard('${esc(c.task.id)}')"><b>${esc(kind)}</b><span class="card-id">${esc(c.task.id)}</span>${AGENT_JOBS.includes(kind) ? `<code>${esc(roleModel(c, kind))}</code>` : ''}</div>`;
-  }).join('')}</div>` : '<div class="empty">Nothing</div>'}</div>`;
+    return `<div class="row" onclick="openCard('${esc(c.task.id)}')"><div class="title">${esc(c.task.title)}</div>
+      <div class="meta">${priHtml(c.task.priority)}<span class="id">${esc(c.task.id)}</span><span class="state ${kind === 'merge' ? 's-merge' : 's-run'}">${DOING[kind]}${AGENT_JOBS.includes(kind) ? ` · ${roleName(c, kind)}` : ''}</span></div></div>`;
+  }).join('')}</div>` : '<div class="empty">Nothing</div>'}</section>`;
+  html += `<section class="sec"><h3>New cards</h3>${rolesForm(st.new_cards, '/api/defaults', 'Who works and reviews each card you add from now on.')}</section>`;
   showSheet('Summary', html);
+}
+
+// What the card is doing now, or what it needs from the player.
+function nowHtml(c) {
+  const s = c.state;
+  if (c.column === 'you') {
+    const ask = needsYou(c);
+    return `<div class="status${ask ? ' ask' : ''}"><div class="status-head">${ask ? STAGE_LABEL[s.stage] : 'Parked'}<span>${plural(s.remaining, 'try', 'tries')} left</span></div>${youHtml(c)}${grantHtml(c)}</div>`;
+  }
+  if (c.column === 'landed') {
+    return `<div class="status"><div class="status-head">Landed<span>at <code>${esc(s.commit)}</code> · ${fmtTs(c.since)}</span></div></div>`;
+  }
+  if (c.column === 'queued') {
+    return `<div class="status"><div class="status-head">Queued</div><div class="facts-line"><span>${esc(c.waiting || 'Launching')}</span></div></div>`;
+  }
+  const [word] = stateOf(c);
+  const facts = [];
+  if (c.live) {
+    const l = c.live;
+    facts.push(`<span>for <b>${fmtDur(now() - l.started_at)}</b></span>`);
+    if (l.turns) facts.push(`<span>${plural(l.turns, 'turn')}</span>`);
+    if (l.tokens) facts.push(`<span><b>${fmtTokens(l.tokens)}</b> tokens</span>`);
+  } else facts.push(`<span>for <b>${fmtDur(now() - c.since)}</b></span>`);
+  facts.push(`<span>${plural(s.remaining, 'try', 'tries')} left</span>`);
+  return `<div class="status"><div class="status-head">${word}</div>${stepsHtml(c)}${liveHtml(c)}<div class="facts-line">${facts.join('')}</div></div>`;
 }
 
 async function openCard(id) {
@@ -900,78 +891,56 @@ async function openCard(id) {
   if (!res.ok) { toast(`Could not load ${id} (${res.status})`); return; }
   const data = await res.json();
   const t = data.task, s = data.state;
-  // The board's view of the card (column, waiting, live) comes from the state stream.
-  const c = STATE.cards.find(x => x.task.id === t.id) || { task: t, state: s, column: null, feed: [] };
+  // The board's view of the card (column, waiting, live, spent) comes from the state stream.
+  const c = STATE.cards.find(x => x.task.id === t.id) || { task: t, state: s, column: null, feed: [], spent: {} };
   const graph = buildGraph(STATE.cards);
   const eid = esc(t.id);
 
-  let html = `<div class="card-top"><span class="pill ${priClass(t.priority)}">${esc(t.priority)}</span><span class="pill">${esc(STAGE_LABEL[s.stage])}</span><span class="card-id">${eid}</span></div>`;
-  if (c.column === 'in_flight') html += stepsHtml(c) + liveHtml(c);
-  if (c.live) {
-    const l = c.live;
-    const tiles = [[fmtDur(now() - l.started_at), 'running']];
-    if (l.turns) tiles.push([l.turns, 'turns']);
-    if (l.tokens) tiles.push([fmtTokens(l.tokens), 'tokens']);
-    html += tilesHtml(tiles);
-  }
-
-  // [label, value html, monospace?]
-  const facts = [];
-  if (c.waiting && c.column !== 'in_flight') facts.push(['waiting', esc(c.waiting)]);
-  if (s.running) facts.push(['job', `${esc(s.running.kind)} <code>${esc(s.running.job)}</code> in ${esc(s.running.slot)}`]);
-  else if (s.slot) facts.push(['slot', esc(s.slot), true]);
-  if (s.stage === 'landed') {
-    facts.push(['worker', `${esc(agentLabel(roleAgent(c, 'work')))} · ${esc(roleModel(c, 'work'))}`]);
-    facts.push(['reviewer', t.reviewer ? `${esc(agentLabel(t.reviewer))} · ${esc(roleModel(c, 'review'))}` : 'none']);
-  }
-  if (t.lane) facts.push(['lane', esc(t.lane), true]);
-  facts.push(['branch', esc(t.branch || `orch/${t.id}`), true]);
-  if (s.stage === 'landed') facts.push(['commit', esc(s.commit), true]);
-  if (s.stage !== 'landed') facts.push(['tries left', String(s.remaining)]);
-  if (c.since) facts.push(['since', `${fmtTs(c.since)} · ${fmtDur(now() - c.since)} ago`]);
-  html += factsHtml(facts);
-  // Priority orders launches and the CPU tickets every job asks for, so any card not landed takes it.
-  if (s.stage !== 'landed') {
-    html += `<div class="prio"><span>Priority</span>${STATE.priorities.map(p => p === t.priority
-      ? `<button class="on ${priClass(p)}" disabled>${p}</button>`
-      : `<button onclick="postAction('/api/priority/${eid}', { priority: '${p}' }, this)">${p}</button>`).join('')}</div>`;
-  }
-
-  if (s.stage !== 'landed') {
-    const note = "Holds from the card's next job. A new worker starts a fresh session.";
-    html += `<div class="detail-sec"><h4>Agents</h4>${rolesForm(t, `/api/assign/${encodeURIComponent(t.id)}`, note)}</div>`;
-  }
-  if (c.column === 'you') html += `<div class="detail-sec"><h4>${needsYou(c) ? 'Waiting on you' : 'Parked'}</h4>${youHtml(c)}${grantHtml(c)}</div>`;
-  if (s.answers.length) {
-    html += `<div class="detail-sec"><h4>Your answers <span class="h4-meta">binding on its worker and reviewer</span></h4>
-      ${s.answers.map((a, i) => `<div class="callout you"><span class="callout-k">Answer ${i + 1}</span>${md(a)}</div>`).join('')}</div>`;
-  }
+  let html = `<div class="meta sh-meta">${priHtml(t.priority)}<span class="id">${eid}</span></div>`;
+  html += nowHtml(c);
   if (s.feedback.length) {
-    html += `<div class="detail-sec"><h4>For the worker's next turn</h4>${s.feedback.map(f => `<div class="callout warn">${md(f)}</div>`).join('')}</div>`;
+    html += `<section class="sec"><h3>For the worker's next turn</h3>${s.feedback.map(f => `<div class="callout warn">${md(f)}</div>`).join('')}</section>`;
   }
-  const tl = s.tally;
-  html += `<div class="detail-sec"><h4>Counts</h4>${tilesHtml([
-    [tl.work, 'work runs'], [tl.checks, 'checks'], [tl.failed_checks, 'failed', tl.failed_checks > 0], [tl.reviews, 'reviews'],
-    [tl.merges, 'merges'], [tl.lost, 'lost', tl.lost > 0], [tl.grants, 'grants'],
-  ])}</div>`;
-  html += journalHtml(data.journal);
+  html += `<section class="sec"><h3>History <small>${churn(s.tally).replace(/<[^>]+>/g, '')}</small></h3>${historyHtml(data.journal, data.feed, s.running && s.running.job)}</section>`;
 
-  const rels = relsHtml(c, graph);
-  if (rels) html += `<div class="detail-sec"><h4>Relationships</h4>${rels}</div>`;
-  if (t.notes) html += `<div class="detail-sec"><h4>Notes</h4>${md(t.notes)}</div>`;
+  // What the card is for: the player's words, what it must do, what it left behind.
+  let brief = '';
+  if (s.answers.length) brief += `<div class="sub">Your answers, binding on its worker and reviewer</div>${s.answers.map(a => `<div class="callout you">${md(a)}</div>`).join('')}`;
+  if (t.notes) brief += `<div class="sub">Notes</div>${md(t.notes)}`;
   if (t.deletes || t.proof) {
-    html += `<div class="detail-sec"><h4>Done means</h4><div class="contract">
+    brief += `<div class="sub">Done means</div><div class="contract">
       ${t.deletes ? `<div><span class="callout-k">Deleted</span>${md(t.deletes)}</div>` : ''}
       ${t.proof ? `<div><span class="callout-k">Proven by</span>${md(t.proof)}</div>` : ''}
-    </div></div>`;
+    </div>`;
   }
-  if (s.backlog.length) html += `<div class="detail-sec"><h4>Backlog from review</h4>${md(s.backlog.map(b => `- ${b}`).join('\n'))}</div>`;
+  if (s.backlog.length) brief += `<div class="sub">Backlog from review</div>${md(s.backlog.map(b => `- ${b}`).join('\n'))}`;
+  brief += relsHtml(c, graph);
+  if (brief) html += `<section class="sec"><h3>Brief</h3>${brief}</section>`;
   // Waiting cards are read for what they will do; running and finished ones for what they did.
   if (data.spec) {
     const waiting = c.column === 'queued' || c.column === 'you';
-    html += `<details class="detail-sec"${waiting ? ' open' : ''}><summary><h4>Spec</h4></summary>${md(data.spec)}</details>`;
+    html += `<details class="sec"${waiting ? ' open' : ''}><summary>Spec</summary>${md(data.spec)}</details>`;
   }
-  html += `<div class="detail-sec"><h4>Activity</h4>${timelineHtml(data.feed || [])}</div>`;
+
+  // Priority orders launches and the CPU tickets every job asks for, so any card not landed takes it.
+  let settings = '';
+  if (s.stage !== 'landed') {
+    settings += `<div class="fields"><label>Priority</label><div class="seg">${STATE.priorities.map(p => p === t.priority
+      ? `<button class="on ${priClass(p)}" disabled>${p}</button>`
+      : `<button onclick="postAction('/api/priority/${eid}', { priority: '${p}' }, this)">${p}</button>`).join('')}</div></div>`;
+    settings += `<div class="sub">Agents</div>${rolesForm(t, `/api/assign/${encodeURIComponent(t.id)}`, "Takes effect from the card's next job. A new worker starts a fresh session.")}`;
+  } else {
+    settings += fieldsHtml([['Worker', roleName(c, 'work')], ['Reviewer', t.reviewer ? roleName(c, 'review') : 'None']]);
+  }
+  const facts = [];
+  if (s.running) facts.push(['Job', `${esc(s.running.kind)} <code>${esc(s.running.job)}</code>`]);
+  if (s.running || s.slot) facts.push(['Slot', esc(s.running ? s.running.slot : s.slot), true]);
+  if (t.lane) facts.push(['Lane', esc(t.lane), true]);
+  facts.push(['Branch', esc(t.branch || `orch/${t.id}`), true]);
+  if (c.since) facts.push(['Since', `${fmtTs(c.since)} · ${fmtDur(now() - c.since)} ago`]);
+  settings += `<div class="sub">Details</div>${fieldsHtml(facts)}`;
+  html += `<section class="sec"><h3>Settings</h3>${settings}</section>`;
+
   if (s.running) {
     html += `<div class="stop-zone"><p>Kills its ${esc(s.running.kind)} job and everything it started, and parks the card.</p><button class="danger" onclick="stopCard('${eid}', this)">Stop…</button></div>`;
   } else if (s.stage !== 'parked' && s.stage !== 'landed') {
@@ -985,12 +954,13 @@ async function openCard(id) {
 function rolesForm(r, url, note) {
   const agents = (pick, none) => [`<option value=""${pick ? '' : ' selected'}>${esc(none)}</option>`]
     .concat(STATE.agents.map(a => `<option value="${esc(a.cli)}"${a.cli === pick ? ' selected' : ''}>${esc(a.label)}</option>`)).join('');
-  return `<form class="assign" onsubmit="saveRoles(event, '${esc(url)}')">
+  return `<form class="fields" onsubmit="saveRoles(event, '${esc(url)}')">
     <label>Worker</label><select name="worker" onchange="pickAgent(this, 'model')">${agents(r.worker, `${agentLabel(STATE.default_worker)} (default)`)}</select>
     <label>Model</label><select name="model">${modelOptions(r.worker || STATE.default_worker, r.model)}</select>
+    <div class="sep"></div>
     <label>Reviewer</label><select name="reviewer" onchange="pickAgent(this, 'review_model')">${agents(r.reviewer, 'No review')}</select>
     <label>Model</label><select name="review_model"${r.reviewer ? '' : ' disabled'}>${modelOptions(r.reviewer, r.review_model)}</select>
-    <div class="row"><p>${note}</p><button class="primary">Save</button></div>
+    <div class="full"><p>${note}</p><button class="primary">Save</button></div>
   </form>`;
 }
 // A newly picked agent offers its own models, from its default.
@@ -1073,7 +1043,6 @@ function connectSSE() {
     try { render(JSON.parse(ev.data)); } catch {}
   };
   es.onerror = () => {
-    document.getElementById('connDot').className = 'dot offline';
     document.body.classList.add('offline');
     document.getElementById('runState').textContent = 'Offline';
     es.close();
