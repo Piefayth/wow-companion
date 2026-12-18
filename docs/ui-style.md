@@ -106,7 +106,7 @@ give `Style.Summary` a `sample` on the value face and `Style.List` a `rightSampl
 face. Use `hasSubSlot` for a caption that arrives later and `subSample` for its widest format.
 
 Frames made after the window is built are `WC.ChildFrame`'s, made with no parent and parented
-afterwards. `tools/test_wowsim_e2e.py` fails on any parented draw-loop frame.
+afterwards. The `scenarios` test in `crates/wowsim-core/tests/client/main.rs` fails on any parented draw-loop frame.
 
 ## 3. Lists and stops
 

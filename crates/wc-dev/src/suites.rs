@@ -22,15 +22,14 @@ const AREAS: &[(&str, &str, &str)] = &[
         drop_geography eglink_gaps eglink_pack harvest harvest_archive harvest_mode loot lootdata map_look
         map_overlays npc_identity pack_publish places_fusion places_pack
         presence_batch record_off sim_places spells_pack terrain_publish",
-        "agent_panel combat_window startup_clock items nav window_cross page_chrome npc_guides crown",
+        "agent_panel combat_window startup_clock items nav npc_guides crown",
     ),
     (
         "agent",
-        "agent_panel agent_usage bar_step combat_window dynamic_tabs export
+        "agent_panel agent_usage bar_step combat_window dynamic_tabs export fullstack_sim
         jobs link_receipts preview preview_lock preview_session providers sandbox saveguard startup_clock
-        stream_channel transcript_live triage wowsim_fidelity",
-        "chat_motion controller_mouse_parity mouse_controls tabs page_chrome window_cross
-        compendium_providers compendium_quotes",
+        stream_channel transcript_live triage",
+        "compendium_providers compendium_quotes",
     ),
     (
         "nav",
@@ -45,14 +44,11 @@ const AREAS: &[(&str, &str, &str)] = &[
         errands_row_input houselog item_asks item_card items mail_places mailbox
         market_price market_scan money_words post purchase reads saves
         selection_leaves tool_page_waits",
-        "chart compendium_quotes compendium_providers presence_batch agent_panel input_parity
-        mouse_buttons page_chrome window_cross",
+        "chart compendium_quotes compendium_providers presence_batch agent_panel",
     ),
     (
         "motion",
-        "background bars_layout chat_motion controller_mouse_parity input_parity lamp_scale motion_core
-        mouse_buttons mouse_controls nav offline_ui page_chrome sc_collections simplecontroller tabs
-        window_cross window_standalone",
+        "nav",
         "agent_panel combat_window transcript_live dynamic_tabs
         auction_counter bags_full errands_route mail_places arrow_display",
     ),
@@ -76,12 +72,6 @@ pub const COMPANION_BINARY: &[&str] = &[
     "test_presence_batch.py",
     "test_harvest.py",
     "test_map_overlays.py",
-    "test_offline_ui.py",
-    "test_ui_design.py",
-    "test_window_standalone.py",
-    "test_wowsim.py",
-    "test_wowsim_e2e.py",
-    "test_wowsim_fidelity.py",
 ];
 
 /// A Rust artifact the Python harnesses take as built from `var` instead of building it
@@ -158,13 +148,6 @@ pub fn registry(files: &[String]) -> Result<Graph> {
         for id in suites(extra) {
             ensure!(group.insert(id.clone()), "duplicate suite {id} in {name}");
         }
-    }
-    for name in include_str!("../../../tools/companion_boot.txt").split_whitespace() {
-        let id = format!("{name}.py");
-        ensure!(
-            owned.insert(id.clone()) && areas.get_mut("agent").unwrap().insert(id.clone()),
-            "duplicate suite {id}"
-        );
     }
     let known: Set = files.iter().cloned().collect();
     ensure!(files.len() == known.len(), "duplicate suite");

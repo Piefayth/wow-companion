@@ -42,3 +42,4 @@ regex = "1"
 sha1_smol = "1"
 sha2 = "0.10"
 xml-rs = "0.8"
+pyo3 = { version = "0.27", default-features = false, features = ["auto-initialize"] }

@@ -1,0 +1,8 @@
+loginEvent(nil, "PLAYER_LOGIN")
+style=0; CB.Reconcile(); assert(saves==0 and not SimpleControllerBarsDB.hidePrompts, 'mouse reconciled hidden bars')
+style=1; info.layouts[1]={systems={}}; CB.Reconcile(); assert(saves==0, 'missing system resaved')
+info.layouts[1]=layout(0); CB.Reconcile(); assert(saves==1 and activation==1)
+CB.Reconcile(); assert(saves==1 and activation==1, 'layout notification wrote unchanged setting')
+CB.SetEditMode({[4]=false}); assert(saves==2 and info.layouts[1].systems[1].settings[1].value==0)
+info.activeLayout=1; CB.SetEditMode({[4]=false}); assert(saves==2 and #info.layouts==1,'cloned unchanged preset')
+CB.Say=noop; CB.SetEditMode({[4]=true}); assert(saves==3 and activation==3 and #info.layouts==2)

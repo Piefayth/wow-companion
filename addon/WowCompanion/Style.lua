@@ -204,8 +204,8 @@ end
 -- Nothing spills, nothing touches (the player, 2026-12-05): every word's and every icon's ink
 -- stands at least CLEAR, one spacing unit, inside its container's inner edge (a row, a slab, a
 -- tab, the band, the foot, a chip, a button, a field), unless meant and said (a lit row's wash and
--- a label's vine run edge to edge; a map fills its frame). tools/test_tabs.py holds the containers
--- it can by their numbers.
+-- a label's vine run edge to edge, a map fills its frame). The motion::tabs::chrome_clearance
+-- test checks the dimensions of these containers.
 Style.CLEAR = 4
 -- A page (the Companion window's tabs, the settings window) is wells of stone on the window's
 -- rock, standing at the page's edges, the rock showing in a SEAM between them, the thick vine down

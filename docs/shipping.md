@@ -2213,13 +2213,12 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - docs/taint-model.md
 - docs/third-party/ImprovedForever-notes.md
 
-## Tools (21)
+## Tools (20)
 
 - tools/agent_usage.py
 - tools/audit.py
 - tools/chatshot.py
 - tools/combatlog.py
-- tools/companion_boot.txt
 - tools/compendium.py
 - tools/dev_load_refused.txt
 - tools/feedback.py

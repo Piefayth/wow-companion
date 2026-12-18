@@ -1,4 +1,6 @@
 use super::*;
+mod book;
+mod canvas;
 mod latency;
 mod stability;
 mod stream;

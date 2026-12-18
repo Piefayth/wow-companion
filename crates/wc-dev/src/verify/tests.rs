@@ -1,6 +1,7 @@
 use super::{
-    ADDONS, BINARY, CHECKLIST, CLI, DEV, LINT, NAV, Plan, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL,
-    WORK_CLOCK, WORKSPACE, WOWSIM_CORE, command, inputs, passed, plan, plan_from_impact,
+    ADDONS, BINARY, CHECKLIST, CLI, CLIENT, DEV, LINT, MOTION, NAV, Plan, SETUP, SHIPPING, SIM_UI,
+    Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL, WINDOWS, WORK_CLOCK, WORKSPACE, WOWSIM_CORE,
+    command, inputs, passed, plan, plan_from_impact,
 };
 use crate::{contain, graph::Set, queue, source, suites};
 use anyhow::{Result, ensure};
@@ -44,12 +45,48 @@ fn coverage_is_never_scheduled() -> Result<()> {
 #[test]
 fn addon_runtime_inputs() {
     use super::affected_cargo_suites;
-    assert_eq!(affected_cargo_suites(&set("tools/channel_traces/seed-204.json")), [WORKSPACE, ADDONS]);
-    assert_eq!(affected_cargo_suites(&set("docs/api-1.60.1-signatures.txt")), [ADDONS]);
-    for input in ["tools/data_coverage_allow.txt", "tools/luagame_ui.lua"] {
-        assert_eq!(affected_cargo_suites(&set(input)), [WORKSPACE, CHECKLIST]);
+    assert_eq!(
+        affected_cargo_suites(&set("tools/channel_traces/seed-204.json")),
+        [WORKSPACE, ADDONS]
+    );
+    assert_eq!(
+        affected_cargo_suites(&set("docs/api-1.60.1-signatures.txt")),
+        [ADDONS]
+    );
+    assert_eq!(
+        affected_cargo_suites(&set("tools/data_coverage_allow.txt")),
+        [WORKSPACE, CHECKLIST]
+    );
+    assert_eq!(
+        affected_cargo_suites(&set("tools/luagame_ui.lua")),
+        [WORKSPACE, CHECKLIST, CLIENT]
+    );
+    for path in [
+        "tools/ui_design/filmstrips.py",
+        "tools/ui_workbench.py",
+        "tools/wowsim/client.py",
+        "tools/wowsim/native.py",
+        "tools/wowsim/snapshot.lua",
+    ] {
+        assert_eq!(affected_cargo_suites(&set(path)), [WORKSPACE, CLIENT]);
     }
-    for suite in [ADDONS, CHECKLIST, WOWSIM_CORE] {
+    for path in [
+        "addon/SimpleController/SimpleController.toc",
+        "addon/WowCompanion_Bags/BagsEvaluate.lua",
+        "addon/WowCompanion/Art/Slate-6.tga",
+        "crates/wowsim-core/src/layout.rs",
+    ] {
+        assert!(affected_cargo_suites(&set(path)).contains(&WOWSIM_CORE));
+    }
+    for suite in [
+        ADDONS,
+        CHECKLIST,
+        MOTION,
+        SIM_UI,
+        CLIENT,
+        WINDOWS,
+        WOWSIM_CORE,
+    ] {
         assert!(super::cargo_suite_digest(suite).is_none());
     }
 }
@@ -57,7 +94,7 @@ fn addon_runtime_inputs() {
 #[test]
 fn inventory_and_ownership() -> Result<()> {
     let files = files();
-    assert_eq!(files.len(), 134);
+    assert_eq!(files.len(), 110);
     let registry = suites::registry(&files)?;
     assert_eq!(
         registry["common"],
@@ -90,11 +127,11 @@ fn inventory_and_ownership() -> Result<()> {
     assert!(plan(&ids("all"), &files, &private, &[])?.excluded.is_empty());
     for (area, count) in [
         ("common", 0),
-        ("compendium", 53),
-        ("agent", 35),
+        ("compendium", 51),
+        ("agent", 21),
         ("nav", 16),
-        ("market", 37),
-        ("motion", 26),
+        ("market", 33),
+        ("motion", 10),
         ("mcp", 19),
     ] {
         let p = plan(&ids(area), &files, &Set::new(), &[])?;
@@ -114,7 +151,14 @@ fn inventory_and_ownership() -> Result<()> {
             p.cargo,
             match area {
                 "nav" => vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV, ADDONS, CHECKLIST],
-                "compendium" | "motion" => vec![WORKSPACE, TESTS, SHIPPING, CLI, ADDONS, CHECKLIST],
+                "compendium" => vec![WORKSPACE, TESTS, SHIPPING, CLI, ADDONS, CHECKLIST],
+                "agent" => vec![
+                    WORKSPACE, TESTS, SHIPPING, CLI, ADDONS, MOTION, SIM_UI, CLIENT
+                ],
+                "market" => vec![WORKSPACE, TESTS, SHIPPING, CLI, ADDONS, MOTION],
+                "motion" => vec![
+                    WORKSPACE, TESTS, SHIPPING, CLI, ADDONS, CHECKLIST, SIM_UI, WINDOWS
+                ],
                 _ => vec![WORKSPACE, TESTS, SHIPPING, CLI, ADDONS],
             }
         );
@@ -122,7 +166,9 @@ fn inventory_and_ownership() -> Result<()> {
     let p = plan(&ids("motion"), &files, &private, &ids("test_plan.py"))?;
     assert!(p.checks.contains(&"test_plan.py".into()));
     assert_eq!(p.prepare, [WORK_CLOCK, DEV, BINARY]);
-    assert_eq!(plan(&ids("test_offline_ui.py"), &files, &private, &[])?.prepare, [WORK_CLOCK, BINARY]);
+    for suite in [WINDOWS, CLIENT, WOWSIM_CORE] {
+        assert_eq!(super::resolve_prepare(&[], &[suite])?, [WORK_CLOCK, BINARY]);
+    }
     for name in ["bags", "errands"] {
         let p = plan(&ids(name), &files, &private, &[])?;
         assert!(p.cargo.contains(&CHECKLIST));

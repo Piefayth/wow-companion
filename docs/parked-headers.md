@@ -160,7 +160,7 @@ corresponding notes. Delete this file when it is empty.
     scoring's last; the box living while its row is on screen. The Map's fog is laid over the view at once
     and its margin a slice a frame after (`UI.fogMore`).
     `tools/test_book.py` checks how `Book.lua` turns journal records into entries.
-    `tools/test_wowsim_e2e.py` visits Compendium pages and switches between mouse and controller.
+    `crates/wowsim-core/tests/sim/book.rs` visits Compendium pages and switches between mouse and controller.
     `tools/sim_places.py` compares the solver's results with known positions on a simulated city walk.
     `tools/test_sim_places.py` checks coverage for stationary creatures and reports it for moving ones.
     **Every read of another addon is `Sources.lua`'s** (the walking maps, through WowCompanion_Travel's reader, and `S.EGLink`, `S.DropTables`, below; the test holds every other file to it). **The Compendium is the companion's source of places** (`Provide.lua`, the player, 2026-12-05): the `itemSource` capability (`npc`, `object`: its places; `sources`: every shop a read of ours or theirs holds an item, every creature whose corpses held it; `npcName`) and nav's `nearest` (its needs, the player's continent first) and `find`, so Errands, Loot's names and the agents read what Harvest and other players recorded, a creature's place asked of the solver in the background (`C.BookWarm`).

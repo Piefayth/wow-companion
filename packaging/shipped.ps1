@@ -39,7 +39,6 @@ $Tools = @(
     "tools/harvest.py",
     "tools/harvest_upload.py",
     "tools/inputs.py",
-    "tools/companion_boot.txt",
     "tools/luarules_control.lua",
     "tools/perf.py",
     "tools/preview.py",

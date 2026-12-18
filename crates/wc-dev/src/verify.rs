@@ -64,7 +64,11 @@ const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked
 const WOWSIM_CORE: &str = release_test!("wowsim-core");
 const ADDONS: &str = release_test!("wowsim-core", "--test addons");
 const CHECKLIST: &str = release_test!("wowsim-core", "--test checklist --test checklist_growth");
-/// The measured Lupa VM's library, built once for every Python check.
+const MOTION: &str = release_test!("wowsim-core", "--test checklist motion::");
+const SIM_UI: &str = release_test!("wowsim-core", "--bin wowsim -- tests::book:: tests::canvas::");
+const CLIENT: &str = release_test!("wowsim-core", "--test client");
+const WINDOWS: &str = release_test!("wowsim-core", "--test client -- standalone:: workbench::");
+/// The measured Lupa VM's library, shared by the client and Python checks.
 const WORK_CLOCK: &str = crate::clock::BUILD;
 /// A consumer naming every Python check.
 const PYTHON: &str = "python";
@@ -75,6 +79,12 @@ const PREPARE: &[(&str, &str)] = &[
     (TESTS, DEV),
     (SHIPPING, DEV),
     (CLI, DEV),
+    (WOWSIM_CORE, WORK_CLOCK),
+    (WOWSIM_CORE, BINARY),
+    (CLIENT, WORK_CLOCK),
+    (CLIENT, BINARY),
+    (WINDOWS, WORK_CLOCK),
+    (WINDOWS, BINARY),
 ];
 
 fn consumes(consumer: &str, id: &str) -> bool {
@@ -179,6 +189,12 @@ fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[Str
             cargo.push(ADDONS);
             if areas.contains("compendium") || areas.contains("nav") || areas.contains("motion") {
                 cargo.push(CHECKLIST);
+            } else if areas.contains("agent") || areas.contains("market") {
+                cargo.push(MOTION);
+            }
+            if areas.contains("agent") || areas.contains("motion") {
+                cargo.push(SIM_UI);
+                cargo.push(if areas.contains("agent") { CLIENT } else { WINDOWS });
             }
         }
     }
@@ -319,6 +335,22 @@ fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
         }
         if any(|p| matches!(p, "tools/data_coverage_allow.txt" | "tools/luagame_ui.lua")) {
             cargo.push(CHECKLIST);
+        }
+        if any(|p| {
+            p.starts_with("tools/wowsim/")
+                || p.starts_with("tools/ui_design/")
+                || matches!(
+                    p,
+                    "tools/ui_workbench.py"
+                        | "tools/luagame.py"
+                        | "tools/luagame_ui.lua"
+                        | "tools/work_budget.py"
+                        | "docs/trials/market-search-trial.lua"
+                        | "docs/trials/market-search.md"
+                        | "docs/ui-taste.json"
+                )
+        }) {
+            cargo.push(CLIENT);
         }
     }
     cargo
