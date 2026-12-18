@@ -200,6 +200,10 @@ end
 if K.page == WC.SettingsPage then return end
 K.page = WC.SettingsPage
 
+local function unavailable()
+	return WC.Link.Status().error or WC.Link.Unheard()
+end
+
 local function buttonText(key)
 	return function()
 		if K.bindKey == key then
@@ -216,19 +220,15 @@ local function buttonText(key)
 		return table.concat(glyphs, " + ")
 	end
 end
--- what: a string, or a function for one that changes
 local function note(key, what)
 	return function()
-		local text = type(what) == "function" and what() or what
-		local now = settings()
 		local edit = K.pending[key]
 		if edit then
+			local now = settings()
 			local actual = now and now[key]
 			return (K.errors[key] or "Applying...") .. (actual and (" Current: " .. actual .. ".") or "")
 		end
-		if K.errors[key] then return K.errors[key] end
-		if not now then return text .. " The companion has not reported its settings yet." end
-		return text
+		return K.errors[key] or (type(what) == "function" and what() or what)
 	end
 end
 
@@ -254,7 +254,7 @@ local BUTTON_ROWS = {
 for i, def in ipairs(BUTTON_ROWS) do
 	local key, label, what = def[1], def[2], def[3]
 	WC.SettingsPage.Add({
-		kind = "key", section = SECTION, order = 100 + i, key = key, label = label, off = WC.Link.Unheard,
+		kind = "key", section = SECTION, order = 100 + i, key = key, label = label, off = unavailable,
 		text = note(key, what),
 		button = buttonText(key),
 		onClick = function() K.bind(key) end,
@@ -268,7 +268,7 @@ local function current(key)
 end
 local function valueRow(key, order, label, what, options, section)
 	WC.SettingsPage.Add({
-		kind = "dropdown", section = section or SECTION, order = order, key = key, label = label, off = WC.Link.Unheard,
+		kind = "dropdown", section = section or SECTION, order = order, key = key, label = label, off = unavailable,
 		text = note(key, what),
 		options = options,
 		get = function() return current(key) end,

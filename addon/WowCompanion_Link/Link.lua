@@ -206,11 +206,6 @@ local function writeTalkBinding(talk)
 	if changed then SaveBindings(GetCurrentBindingSet()) end
 end
 
--- The companion's state, its last `status` (docs/proposals/settings-in-game.md,
--- Protocol): `mic` false while the chosen microphone is gone (unplugged, or the
--- headset taken by a phone), assumed there at every load until the companion
--- says otherwise (Status.lua draws it); `settings` the values it runs with (none
--- until it has reported them).
 local mic = true
 local lastStatus = {}
 function handlers.status(inbox)
@@ -760,10 +755,10 @@ local function receive(bell)
 	nextSlot = nextSlot + 1
 	WowCompanion_Mail = nil
 	local _, loaded, reason = WC.Perf.Call("Link slot load", C_AddOns.LoadAddOn, ("%s_S%03d"):format(SLOTS_PREFIX, slot))
-	local inbox = WowCompanion_Mail
+	local mail = WowCompanion_Mail
 	WowCompanion_Mail = nil
 	local establishing = needed > 0
-	local last = loaded and position(inbox)
+	local last = loaded and position(mail)
 	if last and (not read or last > read) then
 		if read and needed > 0 then needed = needed - 1 end
 		read, due = last, last + 1
@@ -772,26 +767,26 @@ local function receive(bell)
 	end
 	askReload()
 	if establishing then safely("strip fact", present) end
-	if not loaded or type(inbox) ~= "table" then
+	if not loaded or type(mail) ~= "table" then
 		report("slot " .. slot, "failed: " .. tostring(reason))
 		return
 	end
-	if not accepts(inbox) then return end
-	snapshot(inbox)
+	if not accepts(mail) then return end
+	snapshot(mail)
 	if not last or needed > 0 or last <= applied then return end
 	audit("take", "", ("slot=%d writes %d-%d %s"):format(slot, applied + 1, last, bell))
 	local from = applied
 	applied = last
-	for _, write in ipairs(type(inbox.writes) == "table" and inbox.writes or {}) do
+	for _, write in ipairs(type(mail.writes) == "table" and mail.writes or {}) do
 		if type(write) == "table" and type(write.n) == "number" and write.n > from and write.n <= last then
 			for _, message in ipairs(type(write.messages) == "table" and write.messages or {}) do
 				if type(message) == "table" then dispatch(message, "Mail.write", "write " .. write.n) end
 			end
 		end
 	end
-	if stream and (inbox.stream or streaming) then
-		stream.Join(inbox.stream, last)
-		streaming = inbox.stream and stream
+	if stream and (mail.stream or streaming) then
+		stream.Join(mail.stream, last)
+		streaming = mail.stream and stream
 	end
 end
 
