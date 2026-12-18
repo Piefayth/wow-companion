@@ -1,23 +1,8 @@
 -- The PC reports applied values. Keep a separate edit until confirmed or
 -- replaced, including the refusal or interruption that made a retry necessary.
 --
--- Buttons are set by pressing, as in any game's key settings: confirming a row
--- draws `bind <key> <capture> start`; once the receipt says it is collecting
--- (`binding`), the row says so and takes the press: a pad's button, a key or a
--- mouse button (the companion reads all three). The talk button is one button,
--- or one key held with Shift, Ctrl or Alt (Ctrl+P: the modifiers down first, the
--- key's press ends it; a modifier let go alone is the button itself); a
--- conversation's is a chord, every button that goes down from the first press
--- until all are let go. The row draws `bind <key> <capture> <NAMES>` (WoW names joined
--- with +); the companion takes the buttons that went down between the two, so
--- both sides learn it from the same press, and refuses a chord another key has
--- or one holding any of the talk button's buttons (its modifier too: talking
--- would always pick that conversation), saying so in the row's note. While the
--- row waits, the whole screen takes the press: Escape or a left or right click
--- lets it go. The talk button's tap is a WoW binding we write (Link.lua), so a
--- talk button WoW already binds to something else is refused here, never taken
--- from it.
-
+-- A binding capture starts on the PC. Its receipt arms the row, then both
+-- sides record the same press until release. Escape or a click cancels it.
 local SECTION = "Companion"
 local BIND_SECONDS, APPLY_SECONDS = 30, 30
 -- the game keeps these to itself: Focus UI and the game menu
@@ -39,7 +24,7 @@ local function refresh() if WC.SettingsPage.Refresh then WC.SettingsPage.Refresh
 
 local K = WC.Kept("Link/CompanionSettings")
 K.pending, K.errors = K.pending or {}, K.errors or {}
-function K.apply(key, value, words)
+function K.apply(key, value, capture)
 	local edit = { value = value }
 	K.pending[key], K.errors[key] = edit, nil
 	local function failed(reason)
@@ -48,7 +33,7 @@ function K.apply(key, value, words)
 			refresh()
 		end
 	end
-	WowCompanion_Strip.Command(words, function(ok, receipt)
+	WC.Strip.Post({ kind = capture and "bind" or "set", field = key, capture = capture, value = value }, function(ok, receipt)
 		if K.pending[key] ~= edit then return end
 		if not ok then return failed(receipt and receipt.refused or UNREAD) end
 		-- A no-op has no new status to confirm it.
@@ -81,7 +66,7 @@ local function stopCapture()
 end
 local function cancelBind()
 	if not K.bindKey then return end
-	WowCompanion_Strip.Command(("bind %s %s cancel"):format(K.bindKey, K.capture))
+	WC.Strip.Post({ kind = "bind", field = K.bindKey, capture = K.capture, value = "cancel" })
 	K.bindKey, K.waiting = nil, nil
 	stopCapture()
 	refresh()
@@ -107,7 +92,7 @@ local function startBind(key)
 	local id = ("%d.%d"):format(WC.Link.Loads(), K.serial)
 	K.bindKey, K.capture, K.waiting = key, id, nil
 	if not K.pending[key] then K.errors[key] = nil end
-	WowCompanion_Strip.Command(("bind %s %s start"):format(key, id), function(read, receipt)
+	WC.Strip.Post({ kind = "bind", field = key, capture = id, value = "start" }, function(read, receipt)
 		if read then return end
 		if K.bindKey ~= key or K.capture ~= id or K.waiting then return end
 		K.bindKey = nil
@@ -143,7 +128,7 @@ local function finish()
 	local id = K.capture
 	K.bindKey, K.waiting = nil, nil
 	stopCapture()
-	K.apply(key, names, ("bind %s %s %s"):format(key, id, names))
+	K.apply(key, names, id)
 end
 local function down(name)
 	if not (K.bindKey and K.waiting) or K.isDown[name] then return end
@@ -289,7 +274,7 @@ local function valueRow(key, order, label, what, options, section)
 		get = function() return current(key) end,
 		set = function(value)
 			if not settings() or (value == current(key) and not K.errors[key]) then return end
-			K.apply(key, value, ("set %s %s"):format(key, value))
+			K.apply(key, value)
 		end,
 	})
 end

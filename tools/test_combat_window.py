@@ -1251,7 +1251,7 @@ local settings = {
 	},
 }
 WC.Link.Settings = function() return settings end
-WowCompanion_Strip.Command = function(cmd) table.insert(STRIP_CMDS, cmd) end
+WC.Strip.Post = function(cmd) table.insert(STRIP_CMDS, cmd) end
 local tip = GameTooltip
 function tip:SetOwner(b, anchor) self.owner, self.anchor = b, anchor end
 function tip:IsOwned(b) return self.owner == b end
@@ -1321,7 +1321,7 @@ assert(menu:IsShown() and menu.sel == at and #STRIP_CMDS == 0)
 pad("PAD1")
 pad("PADDDOWN")
 pad("PAD1")
-assert(not menu:IsShown() and STRIP_CMDS[1] == "set agent_cli_main two green")
+assert(not menu:IsShown() and STRIP_CMDS[1].kind == "set" and STRIP_CMDS[1].field == "agent_cli_main" and STRIP_CMDS[1].value == "two green")
 for _, width in ipairs({980, 760, 560, 320}) do
 	win:SetWidth(width)
 	meters:Paint(1, 2, 3, nil, nil, nil, nil, nil, settings.agents[1])
@@ -1342,7 +1342,7 @@ assert(table.concat(tip.lines, "/") == "Second · custom-id/Click to change mode
 badge:Click()
 assert(menu:IsShown() and menu.list[menu.sel][1]:find("custom%-id"))
 menu.hits[row("Green")]:Click()
-assert(STRIP_CMDS[2] == "set agent_cli_l1 two green")
+assert(STRIP_CMDS[2].kind == "set" and STRIP_CMDS[2].field == "agent_cli_l1" and STRIP_CMDS[2].value == "two green")
 WowCompanion_SetConversation("")
 WC.ConvMenu.More()
 menu.hits[row("Conversation")]:Click()
@@ -1356,7 +1356,7 @@ assert(menu:IsShown() and row("Model ·") and #STRIP_CMDS == 2)
 menu.hits[row("Model ·")]:Click()
 menu.hits[row("First · Bright")]:Click()
 menu.hits[row("Low")]:Click()
-assert(STRIP_CMDS[3] == "set agent_cli_main one bright low")
+assert(STRIP_CMDS[3].kind == "set" and STRIP_CMDS[3].field == "agent_cli_main" and STRIP_CMDS[3].value == "one bright low")
 assert(badge.agent.effort == "high", "unconfirmed edit changed the badge")
 settings.agents[1] = { slot="main", cli="one", label="First", model="bright", full="bright",
 	short="Bright", effort="low", rank=1, icon="Sun" }
@@ -1376,7 +1376,7 @@ other.onClick()
 assert(menu:IsShown() and menu.list[menu.sel][1]:find("custom%-id"))
 menu.hits[row("First · Bright")]:Click()
 menu.hits[row("High")]:Click()
-assert(STRIP_CMDS[4] == "set agent_cli_l1 one bright high" and WowCompanion_ViewSlot() == "")
+assert(STRIP_CMDS[4].kind == "set" and STRIP_CMDS[4].field == "agent_cli_l1" and STRIP_CMDS[4].value == "one bright high" and WowCompanion_ViewSlot() == "")
 return "ok"
 """
 

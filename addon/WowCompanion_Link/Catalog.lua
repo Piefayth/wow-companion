@@ -67,26 +67,26 @@ function WC.WireCatalog(record, optional, list, either, one, str, number, boolea
 	-- strip (Rpc)
 	kinds.ask = {cap=279169990723, carriers={["Mail.write"]=true}, check=record({kind=one("ask"),["key"]=str(65535,true),["due"]=optional(number(0,9007199254740991)),["for"]=optional(record({["slot"]=str(65535,true),["lead"]=number(1,9007199254740991),["attempt"]=number(0,4294967295),})),["lua"]=optional(str(65535,nil)),["look"]=optional(list(number(0,4294967295),0,65535)),["dev_load"]=optional(record({["owner"]=optional(str(65535,true)),["release"]=optional(boolean),["previous"]=optional(str(65535,true)),["build"]=optional(str(65535,true)),["holder"]=optional(str(65535,true)),["preview"]=optional(str(65535,true)),["lease"]=optional(number(0,4294967295)),["restore"]=optional(boolean),["changes"]=optional(list(record({["path"]=str(65535,true),["text"]=str(2097152,nil),["installed"]=str(2097152,nil),}),0,65535)),})),},{"lua","look","dev_load"})}
 	-- Link.lua (Preview)
-	kinds.position = {cap=81, carriers={["Strip0"]=true}, check=record({kind=one("position"),["owner"]=str(65535,true),["loads"]=number(0,9007199254740991),["read"]=optional(number(0,9007199254740991)),})}
+	kinds.position = {cap=81, carriers={["Strip0"]=true}, check=record({kind=one("position"),["owner"]=str(65535,true),["loads"]=number(0,9007199254740991),["read"]=optional(number(0,4294967295)),})}
 	-- ask handler (Rpc)
 	kinds.answer = {cap=49041, carriers={["Strip1"]=true}, check=record({kind=one("answer"),["key"]=str(65535,true),["ok"]=boolean,["text"]=str(65535,false),})}
-	-- ChatTab.lua (Once)
-	kinds.ask_cmd = {cap=49041, carriers={["Strip1"]=true}, check=record({kind=one("ask_cmd"),["key"]=str(65535,true),["attempt"]=number(0,4294967295),["slot"]=str(65535,true),["text"]=str(65535,false),})}
-	-- ConvMenu.lua (Once)
-	kinds.compact = {cap=49041, carriers={["Strip1"]=true}, check=record({kind=one("compact"),["key"]=str(65535,true),["attempt"]=number(0,4294967295),["slot"]=str(65535,true),})}
-	-- JobsModel.lua (Once)
-	kinds.cancel = {cap=49041, carriers={["Strip1"]=true}, check=record({kind=one("cancel"),["key"]=str(65535,true),["attempt"]=number(0,4294967295),["slot"]=str(65535,true),["job"]=number(1,9007199254740991),})}
-	-- JobsModel.lua (Once)
-	kinds.now = {cap=49041, carriers={["Strip1"]=true}, check=record({kind=one("now"),["key"]=str(65535,true),["attempt"]=number(0,4294967295),["slot"]=str(65535,true),["job"]=number(1,9007199254740991),})}
-	-- ConvMenu.lua (Once)
-	kinds.fresh = {cap=49041, carriers={["Strip1"]=true}, check=record({kind=one("fresh"),["key"]=str(65535,true),["attempt"]=number(0,4294967295),["slot"]=str(65535,true),})}
-	-- CompanionSettings.lua (Once)
-	kinds.bind = {cap=49041, carriers={["Strip1"]=true}, check=record({kind=one("bind"),["key"]=str(65535,true),["attempt"]=number(0,4294967295),["field"]=str(65535,true),["capture"]=str(65535,true),["value"]=str(65535,true),})}
-	-- CompanionSettings.lua/Conversations.lua (Once)
-	kinds.set = {cap=49041, carriers={["Strip1"]=true}, check=record({kind=one("set"),["key"]=str(65535,true),["attempt"]=number(0,4294967295),["field"]=str(65535,true),["value"]=str(65535,false),})}
 	-- Stream.lua (Once)
-	kinds.stream = {cap=49041, carriers={["Strip1"]=true}, check=record({kind=one("stream"),["key"]=str(65535,true),["attempt"]=number(0,4294967295),})}
+	kinds.stream = {cap=49041, carriers={["Strip1"]=true}, check=record({kind=one("stream"),["key"]=str(65535,true),["attempt"]=number(1,4294967295),})}
+	-- ChatTab.lua (Once)
+	kinds.ask_cmd = {cap=49041, carriers={["Strip1"]=true}, check=record({kind=one("ask_cmd"),["key"]=str(65535,true),["attempt"]=number(1,4294967295),["slot"]=str(65535,true),["text"]=str(65535,false),})}
+	-- ConvMenu.lua (Once)
+	kinds.compact = {cap=49041, carriers={["Strip1"]=true}, check=record({kind=one("compact"),["key"]=str(65535,true),["attempt"]=number(1,4294967295),["slot"]=str(65535,true),})}
+	-- JobsModel.lua (Once)
+	kinds.cancel = {cap=49041, carriers={["Strip1"]=true}, check=record({kind=one("cancel"),["key"]=str(65535,true),["attempt"]=number(1,4294967295),["slot"]=str(65535,true),["job"]=number(1,9007199254740991),})}
+	-- JobsModel.lua (Once)
+	kinds.now = {cap=49041, carriers={["Strip1"]=true}, check=record({kind=one("now"),["key"]=str(65535,true),["attempt"]=number(1,4294967295),["slot"]=str(65535,true),["job"]=number(1,9007199254740991),})}
+	-- ConvMenu.lua (Once)
+	kinds.fresh = {cap=49041, carriers={["Strip1"]=true}, check=record({kind=one("fresh"),["key"]=str(65535,true),["attempt"]=number(1,4294967295),["slot"]=str(65535,true),})}
+	-- CompanionSettings.lua (Once)
+	kinds.bind = {cap=49041, carriers={["Strip1"]=true}, check=record({kind=one("bind"),["key"]=str(65535,true),["attempt"]=number(1,4294967295),["field"]=str(65535,true),["capture"]=str(65535,true),["value"]=str(65535,true),})}
+	-- CompanionSettings.lua/Conversations.lua (Once)
+	kinds.set = {cap=49041, carriers={["Strip1"]=true}, check=record({kind=one("set"),["key"]=str(65535,true),["attempt"]=number(1,4294967295),["field"]=str(65535,true),["value"]=str(65535,false),})}
 	-- game Lua (Once)
-	kinds.video = {cap=49041, carriers={["Strip1"]=true}, check=record({kind=one("video"),["key"]=str(65535,true),["attempt"]=number(0,4294967295),["text"]=str(65535,true),})}
-	return keys, kinds, 33, 16, 7
+	kinds.video = {cap=49041, carriers={["Strip1"]=true}, check=record({kind=one("video"),["key"]=str(65535,true),["attempt"]=number(1,4294967295),["text"]=str(65535,true),})}
+	return keys, kinds, 33, 16, 8
 end

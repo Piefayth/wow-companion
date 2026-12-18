@@ -234,7 +234,7 @@ Use `game_read`. Narrow reads to fit the strip (49 KB per call).
   After a timeout check current state before retrying a change.
   When offline, date any saved evidence as of the last reload.
 
-A delayed strip read that outlives a turn uses a unique unused request ID (`WCREQ <id>` via `WowCompanion_Strip.Send`) and has no player MCP tool yet: the game shows one strip at a time and queues the rest, the reader must be waiting before the game sends (an early read arriving before its reader is dropped), and a watching reader resumes this conversation automatically when the text lands so the player is never asked to prompt again.
+For a delayed strip read that outlives a turn, register the watching reader first with a unique unused request ID. Post the result with `WC.Strip.Post({kind="answer",key=id,ok=true,text=result})`. The game queues answers and displays one at a time. The PC drops answers with no waiting reader. The watcher resumes this conversation when the text arrives. There is no player MCP tool for delayed reads yet.
 For live reads use `game_read` with `mode:"lua"`. Pass `WowCompanion_ExportText("action slots")`
 for an export section or `WCChatText()` for recent chat and captured profession links.
 Read `WowCompanion_ErrorsText()` for the last five errors with stacks before saying there
@@ -250,7 +250,7 @@ is no error. The export's General.log can lag behind the game.
   `chat` step.
 - Renaming a conversation: a `lua` step calling `WC.Conversations.Rename(key, name)`
   (at most 16 characters; "" gives back its default). The player can too, from its menu.
-- Video overlay: supports opening a link or ID, toggling playback, seeking, muting, showing or hiding, captions, placing (`x y w h`) and quitting. From the game, `WowCompanion_Strip.Command("video toggle")` toggles playback; PC-side overlay control has no player MCP tool yet.
+- Video overlay: supports opening a link or ID, toggling playback, seeking, muting, showing or hiding, captions, placing (`x y w h`) and quitting. From the game, `WC.Strip.Post({kind="video",text="toggle"})` toggles playback; PC-side overlay control has no player MCP tool yet.
 - Friends and guild rosters need a sandbox-safe Lua step and a later result read.
   The live expression tool only accepts its listed getters.
 - World refresh, accepting the layer move Blizzard offers (after joining a group on

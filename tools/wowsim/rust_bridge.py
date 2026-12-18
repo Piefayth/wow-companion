@@ -229,8 +229,8 @@ class RustFullStackSim:
 
     def read_strips(self) -> List[Dict[str, Any]]:
         """Feed the drawn payloads back to the companion's command handler."""
-        return [batch for text in self.bridge.pop_strips()
-                for batch in self._stream_op({"op": "strip", "text": text})]
+        return [batch for payload in self.bridge.pop_strips()
+                for batch in self._stream_op({"op": "strip", "bytes": list(payload)})]
 
     def close(self) -> None:
         if self._pump is not None:

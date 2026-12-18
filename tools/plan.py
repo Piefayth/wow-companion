@@ -154,7 +154,7 @@ local ci = C_CurrencyInfo.GetCurrencyInfo(3402)
 o[#o+1] = 'favor ' .. assert(ci and ci.quantity, 'Favor unavailable')
 o[#o+1] = 'gold ' .. GetMoney()
 o[#o+1] = 'complete'
-WowCompanion_Strip.Send(table.concat(o, '\n'))
+WCAnswer(true, table.concat(o, '\n'))
 """
 
 
@@ -648,12 +648,12 @@ local ok, why = pcall(function()
 end)
 if not ok then
   for i = #ids, 1, -1 do E.Remove(ids[i]) end
-  WowCompanion_Strip.Send(tostring(why))
+  WCAnswer(false, tostring(why))
   return
 end
 for _, e in ipairs(old) do if not e.everyone then E.Remove(e.id) end end
 local routed, reason = E.Route(name)
-WowCompanion_Strip.Send(tostring(routed or reason))
+WCAnswer(routed ~= nil, tostring(routed or reason))
 """ % (lua_str(plan), ",\n".join(adds))
     with open(path, "w", encoding="utf-8") as output:
         output.write(lua)

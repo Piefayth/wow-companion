@@ -22,11 +22,11 @@ PAGE = 6000  # characters a strip carries comfortably (measured 7.8 KB)
 def send(lua, seconds=30):
     while True:  # agent Lua waits out a fight: ask again after it
         out = subprocess.run([game.companion(), "strip", "--send", lua, str(seconds)], capture_output=True, text=True, encoding="utf-8")
-        if not out.stdout.startswith("WAITING"):
+        if out.stderr.strip() != "error: Blocked in combat":
             break
         print("waiting for the fight to end", file=sys.stderr)
         time.sleep(3)
-    if out.returncode != 0 or out.stdout.startswith("LUA ERROR"):
+    if out.returncode:
         sys.exit((out.stdout + out.stderr).strip())
     return out.stdout.rstrip("\n")
 
@@ -38,12 +38,12 @@ def main():
     p.add_argument("--read", action="store_true", help="read the last audit, start none")
     args = p.parse_args()
     if not args.read:
-        send("WowCompanion_TaintAudit.Start() WowCompanion_Strip.Send('started')", 30)
+        send("WowCompanion_TaintAudit.Start() WCAnswer(true, 'started')", 30)
     status = ""
     for _ in range(120):
         time.sleep(1)
         status = send("local a = WowCompanion_TaintAudit.result "
-                      "WowCompanion_Strip.Send(('%s %d %d %d'):format(tostring(a.done), a.tables, a.entries, a.count))")
+                      "WCAnswer(true, ('%s %d %d %d'):format(tostring(a.done), a.tables, a.entries, a.count))")
         if status.startswith("true"):
             break
         print("walking:", status, file=sys.stderr)
@@ -54,7 +54,7 @@ def main():
     while True:
         page = send(("local h, out, n = WowCompanion_TaintAudit.result.hits, {}, 0 "
                      "for i = %d, #h do n = n + #h[i] + 1 if n > %d then break end out[#out + 1] = h[i] end "
-                     "WowCompanion_Strip.Send('#' .. #out .. '\\n' .. table.concat(out, '\\n'))") % (at + 1, PAGE))
+                     "WCAnswer(true, '#' .. #out .. '\\n' .. table.concat(out, '\\n'))") % (at + 1, PAGE))
         first, _, body = page.partition("\n")
         n = int(first[1:])
         if n == 0:

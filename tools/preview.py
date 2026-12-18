@@ -48,14 +48,14 @@ def lua_string(text):
     return '"%s"' % text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
-OWNER = '''WowCompanion_Strip.Send(WC.Link.PreviewOwner and ("OWNER " .. WC.Link.PreviewOwner())
+OWNER = '''WCAnswer(true, WC.Link.PreviewOwner and ("OWNER " .. WC.Link.PreviewOwner())
     or "the loaded Link addon lacks preview UI rollback")'''
 
 # Each action answers its own strip ask. Only the opening that the tool
 # actually showed can be measured or closed, even when the same frame reopens.
 OPEN = r"""
 local win, why = P.available()
-if not win then return WowCompanion_Strip.Send("BUSY " .. (why or "window unavailable")) end
+if not win then return WCAnswer(false, why or "window unavailable") end
 local tab = win:GetAttribute("tab")
 local opening
 function P.owns() return win and opening == win.opening and win:IsShown() end
@@ -73,21 +73,21 @@ WC.Tap.Fire()
 opening = win.opening
 P.window = win
 C_Timer.After(%(open_s)s, function()
-	if not P.active() or not P.owns() then return WowCompanion_Strip.Send("BUSY preview window closed") end
+	if not P.active() or not P.owns() then return WCAnswer(false, "preview window closed") end
 	WC.Companion.ShowTab(%(tab)s)
 	if win:GetAttribute("tab") ~= %(tab)s then
-		return WowCompanion_Strip.Send("window did not open on " .. %(tab)s)
+		return WCAnswer(false, "window did not open on " .. %(tab)s)
 	end
 	P.page = win.pages and win.pages[win:GetAttribute("tab")]
 	local ok, err = pcall(function()
 %(setup)s
 	end)
-	WowCompanion_Strip.Send(ok and "OPENED" or ("setup failed: " .. tostring(err)))
+	WCAnswer(ok, ok and "OPENED" or ("setup failed: " .. tostring(err)))
 end)
 """
 
 BOUNDS = r"""
-if not P.owns() then return WowCompanion_Strip.Send("BUSY preview window closed") end
+if not P.owns() then return WCAnswer(false, "preview window closed") end
 local win = P.window
 local l, t, r, b = win:GetLeft(), win:GetTop(), win:GetRight(), win:GetBottom()
 for _, c in ipairs({ win:GetChildren() }) do
@@ -97,14 +97,14 @@ for _, c in ipairs({ win:GetChildren() }) do
 end
 local pw, ph = GetPhysicalScreenSize()
 local px = win:GetEffectiveScale() * ph / 768
-WowCompanion_Strip.Send(("SHOWN %.1f %.1f %.1f %.1f %d %d"):format(l * px, ph - t * px, r * px, ph - b * px, pw, ph))
+WCAnswer(true, ("SHOWN %.1f %.1f %.1f %.1f %d %d"):format(l * px, ph - t * px, r * px, ph - b * px, pw, ph))
 """
 
 
 def action(run_id, body, seconds=ASK_S):
     return ("local P = WCPreview\n"
             "if not P or P.id ~= %s or time() > %d or not (P.renew and P.renew(%d)) then "
-            'return WowCompanion_Strip.Send("preview inactive") end\n' %
+            'return WCAnswer(false, "preview inactive") end\n' %
             (lua_string(run_id), int(time.time()) + math.ceil(seconds), math.ceil(seconds + ASK_S))) + body
 
 

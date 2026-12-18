@@ -771,7 +771,7 @@ fn shrink(mut events: Vec<Ev>, prop: &str) -> Vec<Ev> {
 
 /// Replay these histories and the regressions through Link.lua. The harness
 /// generates the traces in tools/channel_traces and checks they stay current.
-const REPLAYED: &[u64] = &[6, 9, 100];
+const REPLAYED: &[u64] = &[6, 9, 100, 118];
 
 #[test]
 fn the_replayed_traces_are_the_harness_s_own() {

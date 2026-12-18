@@ -3,7 +3,6 @@ execute("Publisher.lua", [[
 WC = {Travel = {}, Module = function() return {On = function() end} end,
     List = function() return {} end, Send = function() end, Held = function() end,
     Capabilities = function() return {} end}
-WowCompanion_Strip = {Send = function() end}
 Registry = {nested = {value = 7, callback = function() end}}
 Registry.self = Registry
 local items = {}

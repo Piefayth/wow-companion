@@ -160,7 +160,7 @@ impl Fuzz {
     }
 }
 
-fn lua() -> Lua {
+pub(crate) fn lua() -> Lua {
     let lua = Lua::new();
     lua.load("assert(_VERSION == 'Lua 5.1'); WC = {}").exec().unwrap();
     lua.load(catalog()).set_name("Catalog.lua").exec().unwrap();
@@ -176,7 +176,7 @@ fn lua() -> Lua {
         function roundTrip(literal, bytes, carriers)
             local a = assert(loadstring("return " .. literal))()
             local b = WC.Wire.Value(bytes)
-            assert(equal(a, b), literal)
+            assert(equal(a, b) and equal(a, WC.Wire.Value(WC.Wire.Bin(a))), literal)
             for _, c in ipairs(carriers) do
                 assert(WC.Wire.Check(a, c) and WC.Wire.Check(b, c), literal)
             end
@@ -193,6 +193,10 @@ fn round_trip(lua: &Lua, (msg, bytes): (Msg, Vec<u8>)) -> mlua::Value {
     let kind = CATALOG.iter().find(|k| Some(k.name) == msg.kind()).unwrap();
     if kind.name == "panel" {
         assert!(super::held_panel(msg.slot().unwrap(), msg.int_of("rev").unwrap() as u64, &msg.lua()), "{}", msg.lua());
+    }
+    if kind.carriers[0].starts_with("Strip") {
+        let bytes: mlua::String = lua.load(format!("return WC.Wire.Bin({})", msg.lua())).eval().unwrap();
+        assert!(super::decode(&bytes.as_bytes(), kind.carriers[0]).is_some(), "{}", msg.lua());
     }
     let call: mlua::Function = lua.globals().get("roundTrip").unwrap();
     call.call((msg.lua(), lua.create_string(&bytes).unwrap(), kind.carriers.to_vec())).unwrap()
