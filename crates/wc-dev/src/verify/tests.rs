@@ -1,5 +1,5 @@
 use super::{
-    ADDONS, BINARY, CHECKLIST, CLI, DEV, LINT, MARKET, NAV, NAVIGATION, Plan,
+    ADDONS, BINARY, CHECKLIST, CLI, DEV, GUIDES, LINT, MARKET, NAV, NAVIGATION, Plan,
     REPOSITORY, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL,
     WORK_CLOCK, WORKSPACE, WOWSIM_CORE, command, inputs, passed, plan, plan_from_impact,
 };
@@ -78,17 +78,17 @@ fn addon_runtime_inputs() {
 #[test]
 fn inventory_and_ownership() -> Result<()> {
     let files = files();
-    assert_eq!(files.len(), 57);
+    assert_eq!(files.len(), 53);
     let registry = suites::registry(&files)?;
     assert_eq!(
         registry["common"],
-        set("test_api_surface.py test_game_data.py test_guard.py test_inputs.py test_luagame.py test_requirements.py")
+        set("test_game_data.py test_guard.py test_inputs.py test_luagame.py test_requirements.py")
     );
     assert_eq!(registry["compendium"], set(
         "test_drop_geography.py test_eglink_pack.py test_map_overlays.py
          test_pack_publish.py test_places_fusion.py test_places_pack.py test_spells_pack.py"
     ));
-    assert!(set("test_npc_guides.py test_thunder_bluff.py").is_subset(&registry["nav"]));
+    assert_eq!(registry["nav"], set("test_agent_panel.py"));
     assert!(registry["market"].is_empty());
     let mcp = "agent_panel link_receipts sandbox export jobs stream_channel";
     assert_eq!(
@@ -105,8 +105,8 @@ fn inventory_and_ownership() -> Result<()> {
     for (area, count) in [
         ("common", 0),
         ("compendium", 7),
-        ("agent", 32),
-        ("nav", 3),
+        ("agent", 31),
+        ("nav", 1),
         ("market", 0),
         ("motion", 20),
         ("mcp", 6),
@@ -127,7 +127,7 @@ fn inventory_and_ownership() -> Result<()> {
         assert_eq!(
             p.cargo,
             match area {
-                "nav" => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, NAV, ADDONS, CHECKLIST, MARKET],
+                "nav" => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, NAV, ADDONS, GUIDES, CHECKLIST, MARKET],
                 "compendium" | "motion" => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, NAVIGATION, ADDONS, CHECKLIST, MARKET],
                 "market" | "mcp" => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, ADDONS, CHECKLIST, MARKET],
                 "common" => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, ADDONS],
@@ -144,7 +144,7 @@ fn inventory_and_ownership() -> Result<()> {
         assert!(p.cargo.contains(&CHECKLIST));
         assert!(p.cargo.contains(&MARKET));
         assert!(p.cargo.contains(if name == "bags" { &NAVIGATION } else { &NAV }));
-        assert_eq!(p.checks.contains(&"test_npc_guides.py".into()), name == "errands");
+        assert_eq!(p.cargo.contains(&GUIDES), name == "errands");
     }
     let p = plan(&ids("test_saveguard.py"), &files, &[])?;
     assert_eq!(p.checks, ["test_saveguard.py"]);

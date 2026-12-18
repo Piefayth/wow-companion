@@ -2844,7 +2844,7 @@ end
 --     OPT_TIME_THR 0.5 s, one agent an update; its own words: "The more inaccurate the agent movement, the more
 --     beneficial this function becomes. Simply adjust the frequency of the call to match the needs to the agent." A
 --     player is not steered by the corridor at all: on the timer the needle pointed back through the portal just crossed
---     for up to half a second each time a cut corner took them off the plan's polygons, tools/arrow_follow.py --cut. Run
+--     for up to half a second each time a cut corner took them off the plan's polygons, wowsim arrow-follow --cut. Run
 --     at every polygon the player entered, its search by the portals' middles bent corridors the visibility ray had made
 --     straight, and the needle went to corners beside a player riding the straight line, Durotar's coast);
 --   findCorners: the funnel from the player through the front's portals and then the stretch's (findStraightPath), to

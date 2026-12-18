@@ -33,7 +33,7 @@ and be ready in well under a second.
 2. **The save.** `HarvestChecklistDB`: each creature's facts one packed string (`npc:<id>`), each
    Book entry one, each map's path and cells one; about 22 k strings, under a tenth of the constant
    budget; about 12 MB packed, parsed at login in about 150 to 200 ms (by Market's 28.6 MB in 295 ms,
-   tools/load_all.py), within the loading screen.
+   wowsim load-all), within the loading screen.
 3. **Correct by construction.** `fold`, a hash of the fold's code (Records, Places, Book, Grid, the
    checklist's fold, Harvest's Model), written by install as Build.lua is: any change refolds from
    scratch. `folded` holds the last closed chunk's number. Closed chunks stay unchanged.

@@ -57,7 +57,7 @@ Run `pier-lip`, `pier-return`, `passage-3-1`, `passage-3-2`, `passage-10-1`, `pa
 
 All five coast variants stopped. In `coast-follow`, after 55.58 s with 741.90 yd left, facing and displayed needle agreed at (-66.666632, -4791.145799), aiming toward (-305.208333, -4814.062500). The forward ray covered zero of that segment. `t303-2-1` chose the faster swim but stopped with 10.94 yd of its current approach left. `gnomeregan` and `to-flight` ran to the horizon with the needle still visible, never getting closer than 57.83 and 33.74 remaining route yards on their last walking legs. There were no exact same-route coordinate revisits after movement. A near-stationary slide can escape an exact-repeat test.
 
-`Walk.lua:2800-2826,2994-3060` chooses and prunes corners. `Walk.lua:2560-2613` raycasts through portals and stops at a speed change or an impassable edge. The harness checks horizontal support and projects attempted steps at `crates/wowsim-core/examples/nav_experience/hud.lua:134-165`. Vertex contact and the game's wall sliding remain uncertain. This is a reproducible mesh disagreement, with client collision still unverified. Replay the saved pose and next corner against swept collision. If the obstruction is real, keep the intervening portal until the outgoing segment is traversable. If collision is clear, correct the mesh seam or shared-vertex traversal. Do not tune the spring from these stops.
+`Walk.lua:2800-2826,2994-3060` chooses and prunes corners. `Walk.lua:2560-2613` raycasts through portals and stops at a speed change or an impassable edge. The harness checks horizontal support and projects attempted steps at `crates/wowsim-core/src/bin/navigation/hud.lua:134-165`. Vertex contact and the game's wall sliding remain uncertain. This is a reproducible mesh disagreement, with client collision still unverified. Replay the saved pose and next corner against swept collision. If the obstruction is real, keep the intervening portal until the outgoing segment is traversable. If collision is clear, correct the mesh seam or shared-vertex traversal. Do not tune the spring from these stops.
 
 ### 4. Route churn and short outages are different
 
@@ -81,7 +81,7 @@ Direct prices come from `Travel.lua:98,117,339` and the tram transfer. Cross-map
 ## Measurement contract and rerunning
 
 * The launcher uses the verified Harvest reader, `tools/nav/walkedpath.py` whole-map conversion and the Arrow stand-in. A Rust example hosts the shipped Lua 5.1 planner, Arrow, Background, Travel and Walk on maps 0, 1 and 2991. Each trip starts cold. The follower tests horizontal support with `T.Sight` and `T.Locate`, including reverse rays at shores and vertices, and allows crossings inside surveyed passage strips. It has no game physics. Recorded sequences break on non-chunk session boundaries, instance and travel events, invalid positions, map changes or non-increasing clocks. They start at the previous interaction or the first usable sample and end at the next interaction. The last pose is held between observations. Height arrives only at measured points. Speeds use the latest recorded change or 7 / 4.72 yd/s. Historical flight knowledge and casts are unknown and omitted.
-* At 60 Hz the synthetic player follows the displayed needle with the 180°/s keyboard turn used by `tools/arrow_follow.py`. The perturbations specify player inputs. After one second of steering the player stops for half a second, makes a quarter turn, or mounts at 14 yd/s. Overshoot holds the old heading for half a second at the first target change. Cases also cover both factions, ghost override, a recorded inn landing, Hearthstone and dungeon entrances. A blocked step stops on an identical rejected pose, heading, target and route with no pending runner. Three identical stationary lost-route publications without steering inside five seconds use the thrash window at `Arrow.lua:1538-1545`.
+* At 60 Hz the synthetic player follows the displayed needle with the 180°/s keyboard turn used by `wowsim arrow-follow`. The perturbations specify player inputs. After one second of steering the player stops for half a second, makes a quarter turn, or mounts at 14 yd/s. Overshoot holds the old heading for half a second at the first target change. Cases also cover both factions, ghost override, a recorded inn landing, Hearthstone and dungeon entrances. A blocked step stops on an identical rejected pose, heading, target and route with no pending runner. Three identical stationary lost-route publications without steering inside five seconds use the thrash window at `Arrow.lua:1538-1545`.
 * The follower uses the existing 3 yd near-end convention and 400 s horizon excluding carried time. The addon's exact arrival condition is separate at `Plan.lua:23`. “Best” is the unsliced production plan at the start, respecting reachable surface and drop policy, with immediate mounted speed for mount comparisons. The benchmark measures the planner’s own cost model. It cannot establish a global optimum or predict actual travel time. A moving corridor can shorten a quote. A failed trip has no finish-time delta.
 * A gap is a visible-to-hidden transition during guidance, a recovery the return of the needle. A line loss measures withdrawal at the Pins boundary. A stale head is detached, on the wrong map or different from the current needle target. Behind means a negative dot product with the last displacement. This includes legitimate turns. A reversal is over 90° of world bearing, sampled both frame-to-frame and at the first frame at least 0.2 s later as in `tools/test_arrow_incidents.py`. Fading counts visible needle body alpha below one (`Arrow.lua:1653` uses 0.65 for an unmapped bearing). No faded needle was observed. Screen compositing and live flicker remain unverified.
 * Frame cost is elapsed wall time around Arrow OnUpdate and the real Background runner (`Background.lua:222`), separately. The latter includes planning, map loading and paint. These timings exclude movement and the post-run comparisons. Recorded means were 0.097 / 0.052 ms, synthetic 0.078 / 0.033 ms. Combined work exceeded the 16 ms spike marker from `Arrow.lua:1663` on 79 recorded frames and 80 synthetic frames. The respective peaks were 40.37 and 90.26 ms. Shared-machine preemption affects both peaks and slice counts. Per-trip p99, totals and maxima are in the JSON. No GPU cost or client CPU claim.
@@ -89,14 +89,12 @@ Direct prices come from `Travel.lua:98,117,339` and the tram transfer. Cross-map
 From the review worktree in PowerShell, the serial guard changes directory, so pass the absolute launcher path.
 
 ```powershell
-$queue = 'S:\wc-think\review-swarm-1215\serial.py'
-$tool = (Resolve-Path tools\nav_experience.py).Path
 $dir = 'S:\wc-think\nav-experience'
-python $queue python -B $tool --list
-python $queue python -B $tool pier-lip pier-return t301-2-1 t303-1-2
-python $queue python -B $tool --walks "$dir\walks.json" gossip-455805
-python $queue python -B $tool --walks "$dir\walks.json" --json "$dir\rerun.json"
-python $queue python -B $tool --capture "$dir\new-walks.json"
+wowsim nav-experience --list
+wowsim nav-experience pier-lip pier-return t301-2-1 t303-1-2
+wowsim nav-experience --walks "$dir\walks.json" gossip-455805
+wowsim nav-experience --walks "$dir\walks.json" --json "$dir\rerun.json"
+wowsim nav-experience --capture "$dir\new-walks.json"
 ```
 
 Omit `--walks` for synthetic only. Capture writes a new private file and exits. Keep the frozen input for before/after comparisons. Only the report and tools belong in Git.

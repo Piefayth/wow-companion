@@ -1,10 +1,15 @@
 //! Trusted local simulator. stdio accepts one JSON command per line. batch reads an array.
 mod archive;
 mod image;
+mod installation;
+mod latency;
+mod navigation;
+mod reload;
 mod storyboard;
 #[cfg(test)]
 #[path = "../../tests/sim/mod.rs"]
 mod tests;
+mod workbench;
 use serde_json::{Value as V, json};
 use std::{
     collections::BTreeMap,
@@ -102,9 +107,9 @@ impl Session<'_> {
         }
         Ok(())
     }
-    fn render(&mut self, count: u64, pad: Option<f32>, path: Option<&Path>) -> Result<(V, Option<image::Image>)> {
+    fn crop(&mut self, pad: Option<f32>) -> Result<Option<Rect>> {
         self.sim.tree_mut().solve();
-        let crop_rect = if let Some(p) = pad {
+        Ok(if let Some(p) = pad {
             let id = self.sim.global_node("WowCompanionLog")?;
             let t = self.sim.tree();
             let r = t[id].solved().rect;
@@ -120,7 +125,15 @@ impl Session<'_> {
             Some(rect)
         } else {
             None
-        };
+        })
+    }
+    fn render(
+        &mut self,
+        count: u64,
+        pad: Option<f32>,
+        path: Option<&Path>,
+    ) -> Result<(V, Option<image::Image>)> {
+        let crop_rect = self.crop(pad)?;
         let t = self.sim.tree();
         if count > 1 {
             self.paint.render(t);
@@ -137,7 +150,8 @@ impl Session<'_> {
             }
             wowsim_core::render::png(&image, BufWriter::new(fs::File::create(path)?))?;
         }
-        let mut result = json!({"render_ms":ms,"missing":self.paint.missing,"frame_count":t.widgets().count()});
+        let mut result =
+            json!({"render_ms":ms,"missing":self.paint.missing,"frame_count":t.widgets().count()});
         let cropped = pad.map(|_| image::Image::from_rgba(&image));
         if let Some(img) = &cropped {
             let (coverage, std) = img.coverage();
@@ -304,7 +318,9 @@ impl Session<'_> {
             "render" => {
                 let count = q["repeat"].as_u64().unwrap_or(1).max(1);
                 let path = q["path"].as_str().filter(|s| !s.is_empty()).map(Path::new);
-                return Ok(self.render(count, flag("crop").then(|| n("pad") as f32), path)?.0);
+                return Ok(self
+                    .render(count, flag("crop").then(|| n("pad") as f32), path)?
+                    .0);
             }
             "audit" | "inspect" | "layout" | "region" | "hit" => {
                 self.sim.tree_mut().solve();
@@ -312,12 +328,16 @@ impl Session<'_> {
                     "audit" => return Ok(inspect::audit(self.sim.tree())),
                     "hit" => {
                         let t = self.sim.tree_mut();
-                        return Ok(t.hit(pos.0, pos.1).map_or(V::Null, |i| inspect::region(t, i)));
+                        return Ok(t
+                            .hit(pos.0, pos.1)
+                            .map_or(V::Null, |i| inspect::region(t, i)));
                     }
                     "inspect" => return Ok(inspect::stack(self.sim.tree(), pos.0, pos.1)),
                     "layout" => {
                         let t = self.sim.tree();
-                        return Ok(V::Array(t.widgets().map(|(i, _)| inspect::region(t, i)).collect()));
+                        return Ok(V::Array(
+                            t.widgets().map(|(i, _)| inspect::region(t, i)).collect(),
+                        ));
                     }
                     "region" => {
                         let id = self.sim.global_node(s("name"))?;
@@ -342,7 +362,12 @@ impl Session<'_> {
 fn host_apis() -> Result<()> {
     let empty = env::temp_dir().join(format!("wowsim-host-apis-{}", std::process::id()));
     fs::create_dir(&empty)?;
-    let mut sim = pack::assemble(Tree::new(0, 0, Fonts::default()), Assets::default(), &[], &json!({}))?;
+    let mut sim = pack::assemble(
+        Tree::new(0, 0, Fonts::default()),
+        Assets::default(),
+        &[],
+        &json!({}),
+    )?;
     let booted = sim.boot_with(&empty, &[], 0, None);
     fs::remove_dir(&empty)?;
     booted?;
@@ -364,7 +389,10 @@ return out"#,
         &V::Null,
     )?;
     let mut out = BufWriter::new(io::stdout().lock());
-    writeln!(out, "# Written by `wowsim host-apis`; tests/lua.rs holds it current.")?;
+    writeln!(
+        out,
+        "# Written by `wowsim host-apis`; tests/lua.rs holds it current."
+    )?;
     for name in names.as_array().ok_or("host-apis: not a list")? {
         writeln!(out, "{}", name.as_str().ok_or("host-apis: not a name")?)?;
     }
@@ -397,11 +425,33 @@ fn main() -> Result<()> {
         }
         return Ok(());
     }
+    if matches!(
+        command.as_str(),
+        "plan-replay"
+            | "arrow-follow"
+            | "nav-experience"
+            | "check-nav-experience"
+            | "audit-service-approach"
+            | "audit-npc-guides"
+    ) {
+        return navigation::run(command, args);
+    }
+    if command == "load-all" {
+        return reload::run(args);
+    }
+    if command == "input-latency" {
+        return latency::run(args);
+    }
+    if command == "workbench" {
+        return workbench::run(args);
+    }
     if command == "host-apis" {
         return host_apis();
     }
     // Addon loaders need the caller's checkout, which can differ from the build tree.
-    let root = PathBuf::from(env::var_os("WOWSIM_ADDONS").ok_or("set WOWSIM_ADDONS to the addon folder to load")?);
+    let root = PathBuf::from(
+        env::var_os("WOWSIM_ADDONS").ok_or("set WOWSIM_ADDONS to the addon folder to load")?,
+    );
     let extra: Vec<PathBuf> = env::var_os("WOWSIM_EXTRA_ADDONS")
         .map(|v| {
             env::split_paths(&v)
@@ -430,7 +480,11 @@ fn with_session<T>(pack: &pack::Pack, f: impl FnOnce(&mut Session) -> Result<T>)
     })
 }
 
-fn commands(session: &mut Session, command: &str, mut args: impl Iterator<Item = String>) -> Result<()> {
+fn commands(
+    session: &mut Session,
+    command: &str,
+    mut args: impl Iterator<Item = String>,
+) -> Result<()> {
     match command {
         "stdio" => {
             for line in io::stdin().lock().lines() {

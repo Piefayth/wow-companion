@@ -802,7 +802,7 @@ function Page.Add(definition)
 	end
 	arrange()
 end
--- how many rows were added (tools/load_all.py --again asks it: a second run adds none)
+-- how many rows were added (wowsim load-all --again asks it: a second run adds none)
 function Page.Count() return #rows end
 
 function Page.Refresh()

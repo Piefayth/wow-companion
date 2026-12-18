@@ -115,7 +115,7 @@ do
 				local line = box.hair[i]
 				if not line.shown or ((i <= 2 and line.h or line.w) or 0) <= 0 then faults[#faults + 1] = "a container's line " .. i .. " is not drawn" end
 				-- a hairline is never snapped to the pixel grid (snapped, the game draws some not at all
-				-- and some two pixels: tools/hairlines.py) and is one screen pixel thick
+				-- and some two pixels: wow-companion hairlines) and is one screen pixel thick
 				if line.snapped ~= false or line.bias ~= 0 then faults[#faults + 1] = "a container's line " .. i .. " is snapped to the pixel grid" end
 				if (i <= 2 and line.h or line.w) ~= WC.Style.Pixel(box.stone.parent) then faults[#faults + 1] = "a container's line " .. i .. " is not one pixel" end
 			end

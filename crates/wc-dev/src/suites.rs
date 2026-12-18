@@ -7,7 +7,7 @@ use anyhow::{Result, ensure};
 use std::path::Path;
 
 const AREAS: &[(&str, &str, &str)] = &[
-    ("common", "api_surface game_data guard inputs luagame requirements", ""),
+    ("common", "game_data guard inputs luagame requirements", ""),
     (
         "compendium",
         "drop_geography eglink_pack map_overlays pack_publish places_fusion places_pack spells_pack",
@@ -17,14 +17,10 @@ const AREAS: &[(&str, &str, &str)] = &[
         "agent",
         "agent_panel bar_step combat_window dynamic_tabs export
         jobs link_receipts preview preview_lock preview_session providers sandbox saveguard startup_clock
-        stream_channel transcript_live triage wowsim_fidelity",
+        stream_channel transcript_live wowsim_fidelity",
         "chat_motion controller_mouse_parity mouse_controls tabs page_chrome window_cross",
     ),
-    (
-        "nav",
-        "npc_guides thunder_bluff",
-        "agent_panel",
-    ),
+    ("nav", "", "agent_panel"),
     ("market", "", ""),
     (
         "motion",

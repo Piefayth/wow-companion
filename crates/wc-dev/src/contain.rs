@@ -140,9 +140,28 @@ pub(crate) fn timeout_millis(timeout: u32) -> u32 {
 /// subcommand, alias or profile) lands elsewhere, so none can replace or flip it.
 pub const COMPANION_PROFILE: &str = "companion";
 
-/// Arguments for `wc-dev cargo`, verify's and coverage's Cargo runs: a test run goes on past a
-/// failing target, so one run lists every failure; the player's profile is refused (it is
-/// `wc-dev companion`'s alone).
+/// Inherit the wc-dev job and keep Cargo free to replace the debug build.
+pub fn mcp_dev() -> Result<bool> {
+    let root = std::env::current_dir()?.join("target");
+    let debug = root.join("debug");
+    let source = debug.join("wow-companion.exe");
+    anyhow::ensure!(source.is_file(), "Build the dev server with `wc-dev cargo build`");
+    let private = tempfile::Builder::new().prefix("mcp-dev-").tempdir_in(root)?;
+    let exe = private.path().join("wow-companion.exe");
+    std::fs::copy(&source, &exe)?;
+    for entry in std::fs::read_dir(debug)? {
+        let entry = entry?;
+        if entry.path().extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dll")) {
+            std::fs::copy(entry.path(), private.path().join(entry.file_name()))?;
+        }
+    }
+    let status = Command::new(exe).args(["mcp", "--dev"])
+        .env(wow_companion_settings::SOURCE_EXE, source).status()?;
+    private.close()?;
+    Ok(status.success())
+}
+
+/// Run every selected test target and reserve the companion profile for `wc-dev companion`.
 fn plan(args: &[String]) -> Result<Vec<String>> {
     let Some((sub, rest)) = args.split_first() else { return Ok(args.to_vec()) };
     let options = &rest[..rest.iter().position(|a| a == "--").unwrap_or(rest.len())];

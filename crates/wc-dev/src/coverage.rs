@@ -8,7 +8,7 @@ mod report;
 pub(crate) mod store;
 
 use crate::{contain, graph, python, source, suites};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use rayon::prelude::*;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -72,14 +72,16 @@ fn lua_set(tools: &python::Tools) -> graph::Set {
     lua
 }
 
+const RELOAD: &str = "load-all";
+
 fn is_lua_suite(id: &str, tools: &python::Tools, lua_mods: &graph::Set) -> bool {
-    id == "load_all.py" || !graph::closure(&tools.graph, id.trim_end_matches(".py")).is_disjoint(lua_mods)
+    id == RELOAD || !graph::closure(&tools.graph, id.trim_end_matches(".py")).is_disjoint(lua_mods)
 }
 
 fn select_tests(requested: Vec<String>, tools: &python::Tools, include_all_suites: bool) -> Result<Vec<String>> {
     let mut files = suites::discover(Path::new("."))?;
     if !include_all_suites {
-        files.push("load_all.py".into());
+        files.push(RELOAD.into());
     }
     if !requested.is_empty() {
         let mut selected = Vec::new();
@@ -734,47 +736,42 @@ fn run_suite(
     let inputs_dir = dir.join("inputs");
     fs::create_dir(&inputs_dir)?;
     let log = fs::File::create(dir.join("output.txt"))?;
-    let mut cmd = Command::new(python);
+    let mut cmd = if id == RELOAD {
+        let mut cmd = Command::new(lua_env.and_then(|e| e.wowsim.as_ref()).context("missing native reload runner")?);
+        cmd.args([RELOAD, "--repo", "--open"]);
+        cmd
+    } else {
+        let mut cmd = Command::new(python);
+        cmd.args(["-I", "-c", if lua_driving {
+            "import os,sys; sys.path.insert(0,os.path.abspath('tools')); import inputs; inputs.record(os.environ['WC_INPUTS'], start=True); import cover_lua; cover_lua.start(); import guard; guard.run()"
+        } else {
+            "import os,sys; sys.path.insert(0,os.path.abspath('tools')); import inputs; inputs.record(os.environ['WC_INPUTS'], start=True); import cover_lua; cover_lua.start_non_lua(); import guard; guard.run()"
+        }]).arg(Path::new("tools").join(id)).args(suites::seeds(id));
+        cmd
+    };
     if lua_driving {
         let env = lua_env.expect("prepared Lua coverage env");
-        cmd.args([
-            "-I",
-            "-c",
-            "import os,sys; sys.path.insert(0,os.path.abspath('tools')); import inputs; inputs.record(os.environ['WC_INPUTS'], start=True); import cover_lua; cover_lua.start(); import guard; guard.run()",
-        ])
-        .env("WC_COVERAGE", &dir)
-        .env("WC_COVERAGE_ROOT", root)
-        .env("WC_COVERAGE_SOURCE", repo_root)
-        .env("WC_COVERAGE_HOOK", &env.hook)
-        .env("WC_COVERAGE_SIZE", env.prepared.size.to_string())
-        .env("WC_COVERAGE_PROBES", if with_probes { "1" } else { "0" })
-        .env(crate::clock::VAR, &env.work_clock);
+        cmd.env("WC_COVERAGE_ROOT", root)
+            .env("WC_COVERAGE_SOURCE", repo_root)
+            .env("WC_COVERAGE_HOOK", &env.hook)
+            .env("WC_COVERAGE_SIZE", env.prepared.size.to_string())
+            .env("WC_COVERAGE_PROBES", if with_probes { "1" } else { "0" })
+            .env(crate::clock::VAR, &env.work_clock);
         if let Some(sim) = &env.wowsim {
             cmd.env(suites::WOWSIM.var, sim);
         }
-    } else {
-        cmd.args([
-            "-I",
-            "-c",
-            "import os,sys; sys.path.insert(0,os.path.abspath('tools')); import inputs; inputs.record(os.environ['WC_INPUTS'], start=True); import cover_lua; cover_lua.start_non_lua(); import guard; guard.run()",
-        ])
-        .env("WC_COVERAGE", &dir);
     }
-    cmd.arg(Path::new("tools").join(id))
-        .args(suites::seeds(id))
+    cmd.env("WC_COVERAGE", &dir)
         .env(suites::COMPANION.var, std::path::absolute(suites::COMPANION.path)?)
         .env("WC_INPUTS", &inputs_dir)
         .env("WC_TEST_WORKERS", "1")
         .stdout(log.try_clone()?)
         .stderr(log);
-    if id == "load_all.py" {
-        cmd.args(["--repo", "--open"]);
-    }
     let stats = contain::run(&mut cmd, contain::DEFAULT_TIMEOUT)?;
     fs::write(dir.join("stats.json"), serde_json::to_vec(&stats)?)?;
     let ok = stats.exit_code == Some(0);
     let mut status_note = String::new();
-    if ok && id != "load_all.py" {
+    if ok && id != RELOAD {
         let executed = if lua_driving {
             parse_hits(&dir, &lua_env.unwrap().prepared)?
         } else {
@@ -905,7 +902,7 @@ pub fn execute(action: Action) -> Result<bool> {
     let python = which::which("python")?;
     let need_companion = work
         .iter()
-        .any(|(id, _, _)| suites::COMPANION_BINARY.contains(&id.as_str()));
+        .any(|(id, _, _)| id == RELOAD || suites::COMPANION_BINARY.contains(&id.as_str()));
     if need_companion {
         let mut build = contain::cargo(
             &"build --locked --bin wow-companion"
@@ -921,7 +918,7 @@ pub fn execute(action: Action) -> Result<bool> {
     let need_lua = work.iter().any(|(_, lua, _)| *lua);
     let need_wowsim = work
         .iter()
-        .any(|(id, _, _)| graph::closure(&tools.graph, id.trim_end_matches(".py")).contains("wowsim/native"));
+        .any(|(id, _, _)| id == RELOAD || graph::closure(&tools.graph, id.trim_end_matches(".py")).contains("wowsim/native"));
     let lua_env = if need_lua {
         Some(prepare_lua_env(&work_root, &player, !record_only, need_wowsim)?)
     } else {
