@@ -7,7 +7,7 @@ use crate::{
     memo, rust, source,
     suites::{
         self, AGENT, BINARY, CLI, CLIENT, DEV, LINT, MARKET, NAV, NAVIGATION, REPOSITORY, SHIPPING,
-        TESTS, WORKBENCH, WOWSIM_CORE, affected_cargo_suites, by_area,
+        TESTS, WORKBENCH, WORKSPACE, WOWSIM_CORE, affected_cargo_suites, by_area,
     },
     ui,
 };
@@ -91,13 +91,18 @@ enum State {
 
 impl Plan {
     fn new(mut checks: Vec<&'static str>) -> Self {
+        let mut prepare = Vec::new();
         if !checks.is_empty() {
-            checks.push(LINT)
+            checks.push(LINT);
+            prepare.push(DEV);
         }
-        let prepare = [DEV, BINARY]
-            .into_iter()
-            .filter(|prep| checks.iter().any(|s| prerequisite(s) == Some(*prep)))
-            .collect();
+        if checks.iter().any(|s| prerequisite(s) == Some(BINARY)) {
+            // Workspace integration tests publish the same debug exe the simulator launches.
+            prepare.push(match checks.iter().position(|s| *s == WORKSPACE) {
+                Some(i) => checks.remove(i),
+                None => BINARY,
+            });
+        }
         Self { prepare, checks }
     }
     fn schedule(
@@ -106,32 +111,47 @@ impl Plan {
         one: impl Fn(&str) -> State + Sync,
     ) -> Result<BTreeMap<&'static str, State>> {
         use rayon::prelude::*;
-        let mut results = BTreeMap::new();
         if self.checks.is_empty() {
-            return Ok(results);
+            return Ok(BTreeMap::new());
         }
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(jobs.min(self.checks.len()))
             .build()?;
-        for batch in [&self.prepare, &self.checks] {
-            let done: Vec<_> = pool.install(|| {
-                batch
-                    .par_iter()
-                    .map(|&name| {
-                        if let Some(dep) = prerequisite(name)
-                            && results.get(dep) == Some(&State::Fail)
-                        {
-                            println!("blocked {name} by {dep}");
-                            (name, State::Blocked)
-                        } else {
-                            (name, one(name))
-                        }
-                    })
-                    .collect()
-            });
-            results.extend(done);
-        }
-        Ok(results)
+        // Each build gates only its consumers. Independent checks can start immediately.
+        let one = &one;
+        let group = |build: Option<&'static str>| {
+            let (dep, workspace) = match build {
+                Some(WORKSPACE) => (Some(BINARY), Some((WORKSPACE, one(WORKSPACE)))),
+                _ => (build, None),
+            };
+            // A cached pass or failed run cannot guarantee a current executable.
+            let built = match workspace {
+                Some((_, State::Ok)) => None,
+                _ => dep.map(|name| (name, one(name))),
+            };
+            let checks = self.checks
+                .par_iter()
+                .copied()
+                .filter(move |name| prerequisite(name) == dep)
+                .map(move |name| {
+                    if let Some((build, State::Fail)) = built {
+                        println!("blocked {name} by {build}");
+                        (name, State::Blocked)
+                    } else {
+                        (name, one(name))
+                    }
+                });
+            workspace.into_par_iter().chain(built).chain(checks)
+        };
+        Ok(pool.install(|| {
+            self.prepare
+                .par_iter()
+                .copied()
+                .map(Some)
+                .chain(rayon::iter::once(None))
+                .flat_map(group)
+                .collect()
+        }))
     }
 }
 struct Scratch(PathBuf);

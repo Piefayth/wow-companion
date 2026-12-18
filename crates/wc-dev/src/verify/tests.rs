@@ -21,20 +21,10 @@ fn set(s: &str) -> Set {
 #[test]
 fn native_plans() -> Result<()> {
     let full = plan(&ids("all"))?;
-    assert_eq!(full.prepare, [DEV, BINARY]);
+    assert_eq!(full.prepare, [DEV, WORKSPACE]);
     assert_eq!(
         full.checks,
-        [
-            WORKSPACE,
-            TESTS,
-            SHIPPING,
-            CLI,
-            REPOSITORY,
-            NAV,
-            SETUP,
-            WOWSIM_CORE,
-            LINT
-        ]
+        [TESTS, SHIPPING, CLI, REPOSITORY, NAV, SETUP, WOWSIM_CORE, LINT]
     );
     for area in [
         "agent",
@@ -88,7 +78,13 @@ fn commands_and_shared_preparation() -> Result<()> {
     assert!(command("unknown", &empty).is_err());
     let plan = plan(&ids("all"))?;
     for fail in [DEV, BINARY] {
-        let done = plan.schedule(2, |s| if s == fail { State::Fail } else { State::Ok })?;
+        let done = plan.schedule(2, |s| match s {
+            WORKSPACE => State::Same,
+            _ if s == fail => State::Fail,
+            _ => State::Ok,
+        })?;
+        assert_eq!(done[WORKSPACE], State::Same);
+        assert_eq!(done[fail], State::Fail);
         for &check in &plan.checks {
             assert_eq!(
                 done[check],
@@ -102,6 +98,31 @@ fn commands_and_shared_preparation() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn workspace_finishes_before_simulators_launch_the_companion() -> Result<()> {
+    use std::sync::Mutex;
+    let plan = Plan::new(vec![WOWSIM_CORE, WORKSPACE]);
+    for state in [State::Ok, State::Same, State::Fail] {
+        let calls = Mutex::new(Vec::new());
+        let done = plan.schedule(3, |name| {
+            if matches!(name, WORKSPACE | BINARY | WOWSIM_CORE) {
+                calls.lock().unwrap().push(name.to_owned());
+            }
+            if name == WORKSPACE { state } else { State::Ok }
+        })?;
+        assert_eq!(done[WORKSPACE], state);
+        assert_eq!(done[WOWSIM_CORE], State::Ok);
+        let calls = calls.into_inner().unwrap();
+        if state == State::Ok {
+            assert_eq!(calls, [WORKSPACE, WOWSIM_CORE]);
+        } else {
+            assert_eq!(calls, [WORKSPACE, BINARY, WOWSIM_CORE]);
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn addon_runtime_inputs() {
     assert_eq!(
