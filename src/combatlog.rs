@@ -547,10 +547,12 @@ mod tests {
                 "x  SPELL_CAST_SUCCESS,{mob},{PLAYER},3,Ice,1,Creature-0-1-2-3-100-0000,0,10,500\n"
             ))?;
         }
-        line(&format!(
-            "12/2/2026 20:31:03.123-5  SPELL_CAST_SUCCESS,{PLAYER},{MOB},5,Craft,1,0\n"
-        ))?;
-        assert_eq!(index.casts["5"], "2026-12-03");
+        let cast = format!("12/2/2026 20:31:03.123-5  SPELL_CAST_SUCCESS,{PLAYER},{MOB},5,Craft,1,0\n");
+        line(&cast)?;
+        line(&cast.replace("SUCCESS", "FAILED").replace(",5,Craft", ",6,Craft"))?;
+        line(&HEADER.replace("PROJECT_ID,18", "PROJECT_ID,1"))?;
+        line(&cast.replace(",5,Craft", ",7,Craft"))?;
+        assert_eq!(index.casts, Map::from([("5".into(), "2026-12-03".into())]));
         assert_eq!(index.creatures["100"].health[&500], 1);
         assert_eq!(index.creatures["100"].spells["3"], ("Ice".into(), 0, 2, 0));
         assert_eq!(day("1/1/2026 00:00:00.000+2").unwrap(), "2025-12-31");

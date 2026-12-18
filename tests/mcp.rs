@@ -868,8 +868,7 @@ fn harvest_compare_respawns_and_build_switch() {
     let t1 = r1["content"][0]["text"].as_str().unwrap();
     assert!(t1.contains("40 yd"), "expected 40 yd for build 1.2.3.456, got: {t1}");
 
-    // 3. Switch active build to 1.2.3.457 (map 1411 width = 2000 yd -> delta 40 = 80 yd) on the SAME
-    // MCP process. The next call must use that build and report 80 yd.
+    // The running server must use the new build's 2000-yard map.
     fs::write(local.join("character.txt"), "client 1.2.3 build 457\nfaction: Horde\n").unwrap();
     fs::write(
         g2.join("UiMapAssignment.csv"),
@@ -879,6 +878,13 @@ fn harvest_compare_respawns_and_build_switch() {
     assert_eq!(r2["isError"], false, "harvest respawns after build switch failed: {r2}");
     let t2 = r2["content"][0]["text"].as_str().unwrap();
     assert!(t2.contains("80 yd"), "Harvest kept stale build instead of switching to 1.2.3.457: {t2}");
+
+    let other = client.join("WTF/Account/OTHER/SavedVariables");
+    fs::create_dir_all(&other).unwrap();
+    fs::hard_link(sv.join("Harvest.lua"), other.join("Harvest.lua")).unwrap();
+    let tied = call("harvest_query", json!({"action":"compare"}));
+    assert_eq!(tied["isError"], true, "{tied}");
+    assert!(tied["content"][0]["text"].as_str().unwrap().contains("ambiguous account"), "{tied}");
 
     drop(call);
     assert!(child.wait().unwrap().success());

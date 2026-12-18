@@ -1,14 +1,22 @@
-"""The Compendium's reverse recipe indexes include item-use crafts and multi-line recipes."""
+"""Profession pack inputs and reverse recipe indexes."""
 import os
 import sys
+import tempfile
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import make_profession_spells
 
 
 def check_pack():
-    """the Compendium's pack holds every craft crafts() knows: an item's use (the Salt Shaker) and a
-    recipe on two lines (Mooncloth here) among them"""
-    import make_profession_spells
+    with tempfile.TemporaryDirectory() as tmp:
+        log = Path(tmp) / "log"
+        head = "t  COMBAT_LOG_VERSION,22,ADVANCED_LOG_ENABLED,0,BUILD_VERSION,1.60.1,PROJECT_ID,"
+        cast = 't  SPELL_CAST_SUCCESS,Player-1,"Test",0,0,0,nil,0,0,'
+        log.write_text("\n".join([cast+"1,x", head+"18", cast+"2,x", cast.replace("Player-", "Creature-")+"3,x",
+                                  cast.replace("SUCCESS","FAILED")+"4,x",head+"1",cast+"5,x"])+"\n")
+        assert make_profession_spells.player_casts([log]) == {2}
+
     c = {
         "19047": {"name": "Cured Rugged Hide", "makes": [("15407", 2)], "reagents": [("8171", 1), ("15409", 1)]},
         "19566": {"name": "Salt Shaker", "makes": [("15409", 1)], "reagents": [("8150", 1)]},

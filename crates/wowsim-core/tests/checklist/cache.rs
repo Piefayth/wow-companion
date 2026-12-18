@@ -3,6 +3,8 @@ use super::*;
 fn world(chunks: Value) -> Game {
     let mut g = Game::setup(Input::Journal(chunks, 71346), true);
     g.fixture("boot");
+    g.fixture("spatial");
+    g.fixture("literal");
     g.fixture("cache");
     g.exec("HarvestDB.install='A'");
     g

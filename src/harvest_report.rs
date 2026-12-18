@@ -565,9 +565,27 @@ mod tests {
         assert_eq!(all["c2"].base, None);
     }
     #[test]
+    fn check_reports_every_impossible_observation() {
+        let chunk = "0 session schema=11 time=1\n\
+            1 kill 5 3242 0 1411 10 10\n\
+            2 kill 5 3242 0 1411 1001 10\n\
+            3 unit plate 1 0 normal 2 1411 0 0\n\
+            4 unit plate 2 -1 elite 2 1411 4 5\n\
+            5 kill 6 3242 0 1411 3 3\n\
+            6 dialog quest n7 1411 3 3\n\
+            6 dialog quest n7 1411 3 3";
+        assert_eq!(check(&[chunk]), [
+            "chunk 1 line 3: 2 kill 5 3242 0 1411 1001 10 (a place off its map)",
+            "chunk 1 line 3: 2 kill 5 3242 0 1411 1001 10 (kill number 5 used before (chunk 1))",
+            "chunk 1 line 4: 3 unit plate 1 0 normal 2 1411 0 0 (a place off its map)",
+            "chunk 1 line 4: 3 unit plate 1 0 normal 2 1411 0 0 (a level no creature has)",
+        ]);
+    }
+
+    #[test]
     fn trainer_items_and_spells_are_independent() {
         let chunks = [
-            "0 session schema=31 install=A time=1\n1 container 42 - - - 1\n1 trainer 42 1 2 3 0 - -/10/1/2/available/99,-/2/1/2/available/98,99/4/1/2/available/- 4 3\n3 unit plate 42 99",
+            "0 session schema=31 install=A time=1\n1 container 42 - - - 1\n1 trainer 42 1 2 3 0 - -/10/1/2/available/99,-/2/1/2/available/98,99/4/1/2/available/- 4 3",
         ];
         let lists = harvest::parse_vendors_and_trainers(&chunks);
         let text = lists.trainer_lines(|_, _, _| true);
@@ -575,6 +593,5 @@ mod tests {
             assert!(text.contains(s), "{text}");
         }
         assert!(!lists.trainer_lines(|_, _, item| item == Some(98)).contains("item 99"));
-        assert!(check(&chunks)[0].contains("chunk 1 line 4"));
     }
 }
