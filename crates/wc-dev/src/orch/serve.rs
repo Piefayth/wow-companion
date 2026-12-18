@@ -350,7 +350,7 @@ fn handle_client(mut stream: TcpStream, ctx: &ServerCtx) -> Result<()> {
             };
             let spec = std::fs::read_to_string(store.spec_path(&id)).ok();
             let feed = store.read_feed(&id, 200);
-            let cycles = store.read_cycles(&id);
+            let cycles = store.read_cycles(&id, true);
             let decisions = store.matching_decisions(&task).unwrap_or_default();
             let card_metrics = metrics::latest_for_task(&store.root, &id);
             let payload = serde_json::json!({
@@ -382,14 +382,14 @@ fn handle_client(mut stream: TcpStream, ctx: &ServerCtx) -> Result<()> {
             let id = percent_decode(&p["/api/park/".len()..]);
             let store = ctx.store()?;
             store.update_task(&id, |t| t.status = "parked".into())?;
-            let _ = store.append_feed(&id, "info", "Parked from board");
+            let _ = store.append_step(&id, "info", "parked", None, "Parked from board");
             write_json_ok(&mut stream, r#"{"ok":true}"#)
         }
         ("POST", p) if p.starts_with("/api/requeue/") => {
             let id = percent_decode(&p["/api/requeue/".len()..]);
             let store = ctx.store()?;
             store.update_task(&id, |t| t.status = "queued".into())?;
-            let _ = store.append_feed(&id, "info", "Re-queued from board");
+            let _ = store.append_step(&id, "info", "requeued", None, "Re-queued from board");
             write_json_ok(&mut stream, r#"{"ok":true}"#)
         }
         ("POST", p) if p.starts_with("/api/stop/") => {
@@ -520,7 +520,7 @@ pub fn approve_task(store: &Store, id: &str, answer: Option<&str>) -> Result<()>
         Some(ans) => format!("Approved & re-queued with decision: {ans}"),
         None => "Approved & re-queued".into(),
     };
-    store.append_feed(id, "info", msg)?;
+    store.append_step(id, "info", "requeued", None, msg)?;
     Ok(())
 }
 
@@ -559,7 +559,7 @@ pub fn stop_task(store: &Store, id: &str) -> Result<()> {
     if !had_slot {
         // No active worker thread to consume the cancel flag.
         store.clear_cancel(id);
-        store.append_feed(id, "warn", "Stopped & parked by operator")?;
+        store.append_step(id, "warn", "parked", None, "Stopped & parked by operator")?;
     } else {
         store.append_feed(id, "warn", "Stop requested — terminating process tree and saving WIP")?;
     }

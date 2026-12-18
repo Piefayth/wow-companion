@@ -239,11 +239,22 @@ impl SlotState {
 pub struct FeedEvent {
     pub ts: u64,
     pub kind: String,
+    /// Structured lifecycle step emitted by workers/merge-queue/serve (`impl`, `verify_wait`,
+    /// `verify`, `fix`, `review`, `review_fix`, `ready`, `merge`, `merge_retry`, `merged`,
+    /// `blocked`, `parked`, `requeued`), removing fragile message-text matching.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
+    /// Measured phase duration in seconds (populated on `kind == "phase_end"` events from the same
+    /// monotonic timer that feeds `metrics.jsonl`, so phase timing has one owner and never counts
+    /// runner downtime).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_s: Option<u64>,
     pub msg: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct StatusSnapshot {
+    pub server_now: u64,
     pub orch_dir: String,
     pub pool_dir: String,
     pub base_branch: String,
@@ -285,6 +296,16 @@ pub struct SlotSnapshot {
     pub last_line: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct CycleStep {
+    pub kind: String,
+    pub ts: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_s: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct TaskCycles {
     pub attempts: u32,
@@ -294,6 +315,8 @@ pub struct TaskCycles {
     pub review_fixes: u32,
     pub merges: u32,
     pub trail: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<CycleStep>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -435,12 +458,39 @@ impl Store {
     }
 
     pub fn append_feed(&self, id: &str, kind: &str, msg: impl Into<String>) -> Result<()> {
-        let msg = msg.into();
-        let ev = FeedEvent {
-            ts: now_unix(),
-            kind: kind.to_string(),
-            msg,
-        };
+        self.append_event(
+            id,
+            FeedEvent {
+                ts: now_unix(),
+                kind: kind.to_string(),
+                step: None,
+                duration_s: None,
+                msg: msg.into(),
+            },
+        )
+    }
+
+    pub fn append_step(
+        &self,
+        id: &str,
+        kind: &str,
+        step: &str,
+        duration_s: Option<u64>,
+        msg: impl Into<String>,
+    ) -> Result<()> {
+        self.append_event(
+            id,
+            FeedEvent {
+                ts: now_unix(),
+                kind: kind.to_string(),
+                step: Some(step.to_string()),
+                duration_s,
+                msg: msg.into(),
+            },
+        )
+    }
+
+    fn append_event(&self, id: &str, ev: FeedEvent) -> Result<()> {
         let mut line = serde_json::to_string(&ev)?;
         line.push('\n');
         let mut f = OpenOptions::new()
@@ -451,7 +501,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn read_cycles(&self, id: &str) -> TaskCycles {
+    pub fn read_cycles(&self, id: &str, include_detail: bool) -> TaskCycles {
         let Ok(text) = fs::read_to_string(self.feed_path(id)) else {
             return TaskCycles::default();
         };
@@ -459,7 +509,7 @@ impl Store {
             .lines()
             .filter_map(|l| serde_json::from_str::<FeedEvent>(l).ok())
             .collect();
-        cycles_from_feed(&events)
+        cycles_from_feed(&events, include_detail)
     }
 
     pub fn read_feed(&self, id: &str, tail: usize) -> Vec<FeedEvent> {
@@ -604,10 +654,22 @@ impl Store {
             Ok(())
         })?;
         for id in requeued {
-            let _ = self.append_feed(&id, "info", "Re-queued after runner restart (branch commits preserved)");
+            let _ = self.append_step(
+                &id,
+                "info",
+                "requeued",
+                None,
+                "Re-queued after runner restart (branch commits preserved)",
+            );
         }
         for id in restored_ready {
-            let _ = self.append_feed(&id, "info", "Restored to ready for merge-queue after runner restart");
+            let _ = self.append_step(
+                &id,
+                "info",
+                "ready",
+                None,
+                "Restored to ready for merge-queue after runner restart",
+            );
         }
         Ok(())
     }
@@ -677,7 +739,7 @@ impl Store {
                 let column = kanban_column(&t.status).to_string();
                 let held_by = held_reason(&queue, &runtime, t, res_hold.as_deref());
                 let has_spec = self.spec_path(&t.id).exists();
-                let cycles = self.read_cycles(&t.id);
+                let cycles = self.read_cycles(&t.id, false);
                 let feed = self.read_feed(&t.id, feed_tail);
                 TaskSnapshot {
                     task: t.clone(),
@@ -693,6 +755,7 @@ impl Store {
         let head_commit = repo_root.and_then(git_head_short);
 
         Ok(StatusSnapshot {
+            server_now: now,
             orch_dir: self.root.display().to_string(),
             pool_dir: self.pool.display().to_string(),
             base_branch: queue.policy.base_branch.clone(),
@@ -1478,29 +1541,63 @@ mod tests {
     #[test]
     fn cycles_from_feed_tracks_multi_round_ping_pong() {
         use super::{FeedEvent, cycles_from_feed};
-        let ev = |kind: &str, msg: &str| FeedEvent {
-            ts: 0,
+        let ev = |ts: u64, kind: &str, step: Option<&str>, dur: Option<u64>, msg: &str| FeedEvent {
+            ts,
             kind: kind.into(),
+            step: step.map(String::from),
+            duration_s: dur,
             msg: msg.into(),
         };
-        let c = cycles_from_feed(&[
-            ev("phase", "IMPLEMENT (astra)"),
-            ev("check", "Running wc-dev lint..."),
-            ev("phase", "FIX round 1/2 (astra)"),
-            ev("check", "Running wc-dev lint..."),
-            ev("phase", "REVIEW (opus diff-only)"),
-            ev("warn", "Review requested must_fix:\n- missing test"),
-            ev("check", "Running wc-dev lint..."),
-            ev("done", "READY for merge-queue (orch/x @ abc)"),
-            ev("merge_step", "Merge-queue testing batch [x] onto main"),
-            ev("warn", "Merge-queue conflict/failure with main — auto-requeued"),
-            ev("phase", "IMPLEMENT (astra)"),
-            ev("check", "Running wc-dev lint..."),
-            ev("phase", "REVIEW (opus diff-only)"),
-            ev("done", "READY for merge-queue (orch/x @ def)"),
-            ev("merge_step", "Merge-queue testing batch [x] onto main"),
-            ev("done", "MERGED onto main @ 999 (pushed)"),
-        ]);
+        let feed = vec![
+            ev(100, "phase", Some("impl"), None, "IMPLEMENT (astra)"),
+            ev(140, "phase_end", Some("impl"), Some(40), "IMPLEMENT finished (40s)"),
+            ev(140, "phase", Some("verify"), None, "VERIFY"),
+            ev(150, "error", None, None, "FAIL test_offline_ui.py 4.9s wall"),
+            ev(160, "phase_end", Some("verify"), Some(20), "VERIFY finished (20s)"),
+            ev(160, "phase", Some("fix"), None, "FIX round 1/2 (astra)"),
+            ev(185, "info", None, None, "Fixed test_offline_ui.py and committed abc."),
+            ev(190, "phase_end", Some("fix"), Some(30), "FIX finished (30s)"),
+            ev(190, "phase", Some("verify"), None, "VERIFY"),
+            ev(205, "check", None, None, "VERIFY passed (lint + verify --changed + privacy)"),
+            ev(205, "phase_end", Some("verify"), Some(15), "VERIFY finished (15s)"),
+            ev(205, "phase", Some("review"), None, "REVIEW (opus diff-only)"),
+            ev(220, "phase_end", Some("review"), Some(15), "REVIEW finished (15s)"),
+            ev(220, "warn", Some("review_fix"), None, "Review requested must_fix:\n- missing test"),
+            ev(245, "phase_end", Some("review_fix"), Some(25), "REVIEW-FIX finished (25s)"),
+            ev(245, "phase", Some("verify"), None, "VERIFY"),
+            ev(255, "phase_end", Some("verify"), Some(10), "VERIFY finished (10s)"),
+            ev(255, "done", Some("ready"), None, "READY for merge-queue (orch/x @ abc)"),
+            ev(260, "merge_step", Some("merge"), None, "Merge-queue testing batch [x] onto main"),
+            ev(270, "phase_end", Some("merge"), Some(10), "Merge finished (10s)"),
+            ev(270, "warn", Some("merge_retry"), None, "Merge-queue conflict/failure with main — auto-requeued"),
+            ev(275, "info", Some("parked"), None, "Parked from board"),
+            // Large runner-down / parked gap (5000s) must NOT inflate any work phase duration.
+            ev(5275, "info", Some("requeued"), None, "Re-queued from board"),
+            ev(5280, "phase", Some("impl"), None, "IMPLEMENT (astra)"),
+            ev(5300, "phase_end", Some("impl"), Some(20), "IMPLEMENT finished (20s)"),
+            ev(5300, "phase", Some("verify"), None, "VERIFY"),
+            ev(5310, "phase_end", Some("verify"), Some(10), "VERIFY finished (10s)"),
+            ev(5310, "phase", Some("review"), None, "REVIEW (opus diff-only)"),
+            ev(5320, "check", None, None, "REVIEW approved"),
+            ev(5320, "phase_end", Some("review"), Some(10), "REVIEW finished (10s)"),
+            ev(5320, "done", Some("ready"), None, "READY for merge-queue (orch/x @ def)"),
+            ev(5325, "merge_step", Some("merge"), None, "Merge-queue testing batch [x] onto main"),
+            ev(5335, "phase_end", Some("merge"), Some(10), "Merge finished (10s)"),
+            ev(5335, "done", Some("merged"), None, "MERGED onto main @ 999 (pushed)"),
+        ];
+
+        // Compact mode (/api/state): keeps steps with kind/ts/duration_s, omits detail.
+        let compact = cycles_from_feed(&feed, false);
+        assert_eq!(compact.steps.len(), compact.trail.len());
+        assert!(compact.steps.iter().all(|s| s.detail.is_none()));
+        assert_eq!(compact.steps[0].duration_s, Some(40));
+        assert_eq!(compact.steps[10].kind, "parked");
+        assert_eq!(compact.steps[10].duration_s, Some(5000));
+        assert_eq!(compact.steps.last().unwrap().kind, "merged");
+        assert_eq!(compact.steps.last().unwrap().duration_s, Some(0));
+
+        // Detailed mode (/api/card/<id>): includes failure/summary details.
+        let c = cycles_from_feed(&feed, true);
         assert_eq!(c.attempts, 2);
         assert_eq!(c.verifies, 4);
         assert_eq!(c.fixes, 1);
@@ -1511,9 +1608,24 @@ mod tests {
             c.trail,
             vec![
                 "impl", "verify", "fix", "verify", "review", "review_fix", "verify", "ready",
-                "merge", "merge_retry", "impl", "verify", "review", "ready", "merge", "merged"
+                "merge", "merge_retry", "parked", "requeued", "impl", "verify", "review", "ready",
+                "merge", "merged"
             ]
         );
+        assert_eq!(c.steps.len(), c.trail.len());
+        assert_eq!(c.steps[1].duration_s, Some(20));
+        assert!(
+            c.steps[1].detail.as_deref().unwrap().contains("test_offline_ui.py"),
+            "verify step should list failing test: {:?}",
+            c.steps[1].detail
+        );
+        assert!(
+            c.steps[2].detail.as_deref().unwrap().contains("Fixed test_offline_ui.py"),
+            "fix step should capture summary: {:?}",
+            c.steps[2].detail
+        );
+        assert_eq!(c.steps[3].detail.as_deref(), Some("PASSED"));
+        assert_eq!(c.steps[14].detail.as_deref(), Some("Approved"));
     }
 
     #[test]
@@ -1576,47 +1688,131 @@ mod tests {
     }
 }
 
-/// Derive a card's full cycle counts and chronological phase trail directly from its append-only
-/// feed log (zero separate counters that can drift across crashes or retries).
-pub fn cycles_from_feed(events: &[FeedEvent]) -> TaskCycles {
+fn clip_detail(s: &str, max: usize) -> String {
+    let one_line = s.trim().replace('\r', "").replace('\n', " ");
+    if one_line.chars().count() <= max {
+        one_line
+    } else {
+        let p: String = one_line.chars().take(max.saturating_sub(3)).collect();
+        format!("{p}...")
+    }
+}
+
+fn is_point_step(step: &str) -> bool {
+    step == "merged"
+}
+
+/// Derive a card's cycle counts, phase trail, and structured `steps` directly from structured
+/// `FeedEvent.step` markers in its append-only feed log (zero message-text matching; `phase_end`
+/// events carry the worker's exact `duration_s` so there is one timing owner and zero downtime gaps).
+/// When `include_detail` is false (`/api/state`), `detail` is omitted to keep SSE updates small.
+pub fn cycles_from_feed(events: &[FeedEvent], include_detail: bool) -> TaskCycles {
     let mut c = TaskCycles::default();
+    let mut verify_fails: Vec<String> = Vec::new();
+
     for ev in events {
         let k = ev.kind.as_str();
         let m = ev.msg.as_str();
-        if k == "phase" && m.starts_with("IMPLEMENT") {
-            c.attempts += 1;
-            c.trail.push("impl".into());
-        } else if (k == "phase" && m.starts_with("VERIFY"))
-            || (k == "check" && m.starts_with("Running wc-dev lint"))
-        {
-            if c.trail.last().map(String::as_str) != Some("verify") {
-                c.verifies += 1;
-                c.trail.push("verify".into());
+
+        if let Some(step) = ev.step.as_deref() {
+            if k == "phase_end" {
+                if let Some(last) = c.steps.last_mut()
+                    && last.kind == step
+                    && last.duration_s.is_none()
+                {
+                    last.duration_s = ev.duration_s.or_else(|| Some(ev.ts.saturating_sub(last.ts)));
+                }
+                continue;
             }
-        } else if k == "phase" && m.starts_with("FIX round") {
-            c.fixes += 1;
-            c.trail.push("fix".into());
-        } else if (k == "phase" && m.starts_with("REVIEW-FIX"))
-            || (k == "warn" && m.starts_with("Review requested must_fix"))
-        {
-            if c.trail.last().map(String::as_str) != Some("review_fix") {
-                c.review_fixes += 1;
-                c.trail.push("review_fix".into());
+            // Close any previous still-open active step before opening the next structured step
+            // (covers crashed runs that never emitted `phase_end`).
+            if let Some(prev) = c.steps.last_mut()
+                && prev.duration_s.is_none()
+            {
+                prev.duration_s = Some(ev.ts.saturating_sub(prev.ts));
             }
-        } else if k == "phase" && m.starts_with("REVIEW") {
-            c.reviews += 1;
-            c.trail.push("review".into());
-        } else if k == "done" && m.starts_with("READY for merge-queue") {
-            c.trail.push("ready".into());
-        } else if (k == "merge_step" || k == "phase") && m.starts_with("Merge-queue testing batch") {
-            c.merges += 1;
-            c.trail.push("merge".into());
-        } else if k == "warn" && m.starts_with("Merge-queue conflict/failure") {
-            c.trail.push("merge_retry".into());
-        } else if k == "done" && m.starts_with("MERGED onto") {
-            c.trail.push("merged".into());
-        } else if k == "error" && (m.starts_with("BLOCKED:") || m.starts_with("Merge-queue BLOCKED:")) {
-            c.trail.push("blocked".into());
+
+            // Avoid duplicate adjacent identical point/wait markers.
+            if (is_point_step(step) || step == "verify_wait")
+                && c.trail.last().map(String::as_str) == Some(step)
+            {
+                continue;
+            }
+
+            let mut detail_text = m.to_string();
+            match step {
+                "impl" => {
+                    c.attempts += 1;
+                    verify_fails.clear();
+                }
+                "verify" => {
+                    c.verifies += 1;
+                    verify_fails.clear();
+                    detail_text = "Running checks".into();
+                }
+                "fix" => {
+                    c.fixes += 1;
+                    if !verify_fails.is_empty() {
+                        detail_text = format!("{m} — fixing: {}", verify_fails.join(", "));
+                    }
+                    verify_fails.clear();
+                }
+                "review" => {
+                    c.reviews += 1;
+                }
+                "review_fix" => {
+                    c.review_fixes += 1;
+                }
+                "merge" => {
+                    c.merges += 1;
+                    verify_fails.clear();
+                }
+                _ => {}
+            }
+
+            c.trail.push(step.into());
+            c.steps.push(CycleStep {
+                kind: step.into(),
+                ts: ev.ts,
+                duration_s: if is_point_step(step) { Some(0) } else { None },
+                detail: include_detail.then(|| clip_detail(&detail_text, 220)),
+            });
+            continue;
+        }
+
+        if include_detail
+            && let Some(last) = c.steps.last_mut()
+        {
+            if k == "error" && m.starts_with("FAIL ") {
+                let suite = m
+                    .trim_start_matches("FAIL ")
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or(m)
+                    .to_string();
+                if !verify_fails.contains(&suite) && verify_fails.len() < 6 {
+                    verify_fails.push(suite);
+                }
+                if matches!(last.kind.as_str(), "verify" | "merge") {
+                    last.detail = Some(clip_detail(&format!("FAILED: {}", verify_fails.join(", ")), 220));
+                }
+            } else if k == "warn"
+                && m.starts_with("VERIFY failed")
+                && last.kind == "verify"
+                && verify_fails.is_empty()
+            {
+                last.detail = Some(clip_detail(m, 220));
+            } else if k == "check" && m.starts_with("VERIFY passed") && last.kind == "verify" {
+                last.detail = Some("PASSED".into());
+            } else if k == "check" && m == "REVIEW approved" && last.kind == "review" {
+                last.detail = Some("Approved".into());
+            } else if k == "info"
+                && matches!(last.kind.as_str(), "impl" | "fix" | "review_fix")
+                && !m.starts_with("Review backlog")
+                && !m.starts_with("Synced branch")
+            {
+                last.detail = Some(clip_detail(m, 220));
+            }
         }
     }
     c
