@@ -79,7 +79,7 @@ The PC side:
 - `src/commands.rs`: every command as one table entry; dispatch and the usage text read it
 - `src/channel.rs`: the sender, the slots and the bells: one sender thread, one write and one bell a batch
 - `src/inbox.rs`: the one inbox (the Mailbox's `Mail.lua`): the session's numbered writes and the ledger's
-- `src/channel_harness.rs` (tests only) drives the real channel and inbox code over seeded histories of game events in an in-memory world, checks the channel's properties after every step and writes traces that `tools/test_channel_replay.py` replays through the real Link.lua
+- `src/channel_harness.rs` (tests only) drives the real channel and inbox code over seeded histories of game events in an in-memory world, checks the channel's properties after every step and writes traces that `crates/wowsim-core/tests/addons/channel_replay.rs` replays through the real Link.lua
 - `src/stream/` holds activity, growing chat and panel drafts for each stable conversation ID, FSB2, the static font and the process-owned NTFS bank. Only ordinary Mail advertises a cursor.
 - `src/message.rs`: every message to the game as a value, written as Lua in one place
 - `src/ledger.rs` keeps numbered lines, launch attempts and the per-leader Mail progress budget on disk. Send now advances the attempt. Recovery retains it. A committed stop or end retires the producer before terminal delivery.

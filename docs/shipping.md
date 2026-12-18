@@ -2237,7 +2237,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - tools/shot.ps1
 - tools/taint_audit.py
 
-## Source (289)
+## Source (340)
 
 - Cargo.lock
 - Cargo.toml
@@ -2416,6 +2416,57 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/src/vm.rs
 - crates/wowsim-core/src/widgets.lua
 - crates/wowsim-core/src/world.lua
+- crates/wowsim-core/tests/addons/addon_load.rs
+- crates/wowsim-core/tests/addons/arrow.rs
+- crates/wowsim-core/tests/addons/arrow/carried_stops.lua
+- crates/wowsim-core/tests/addons/arrow/challenge_costs.lua
+- crates/wowsim-core/tests/addons/arrow/challenges.lua
+- crates/wowsim-core/tests/addons/arrow/chart_replay.lua
+- crates/wowsim-core/tests/addons/arrow/charts.lua
+- crates/wowsim-core/tests/addons/arrow/contacts.lua
+- crates/wowsim-core/tests/addons/arrow/display.lua
+- crates/wowsim-core/tests/addons/arrow/durotar.lua
+- crates/wowsim-core/tests/addons/arrow/errands.lua
+- crates/wowsim-core/tests/addons/arrow/errands_check.lua
+- crates/wowsim-core/tests/addons/arrow/first_way.lua
+- crates/wowsim-core/tests/addons/arrow/floor_dispatch.lua
+- crates/wowsim-core/tests/addons/arrow/floor_guide.lua
+- crates/wowsim-core/tests/addons/arrow/floor_routes.lua
+- crates/wowsim-core/tests/addons/arrow/floor_unknown.lua
+- crates/wowsim-core/tests/addons/arrow/floors.lua
+- crates/wowsim-core/tests/addons/arrow/follow.lua
+- crates/wowsim-core/tests/addons/arrow/footing_and_drawn.lua
+- crates/wowsim-core/tests/addons/arrow/guide.lua
+- crates/wowsim-core/tests/addons/arrow/guide_start.lua
+- crates/wowsim-core/tests/addons/arrow/jump_first.lua
+- crates/wowsim-core/tests/addons/arrow/landing.lua
+- crates/wowsim-core/tests/addons/arrow/loader.lua
+- crates/wowsim-core/tests/addons/arrow/moving_cold_start.lua
+- crates/wowsim-core/tests/addons/arrow/narrow_passage.lua
+- crates/wowsim-core/tests/addons/arrow/pending_pairs.lua
+- crates/wowsim-core/tests/addons/arrow/plan_replay.lua
+- crates/wowsim-core/tests/addons/arrow/recovery_and_paint.lua
+- crates/wowsim-core/tests/addons/arrow/ride.lua
+- crates/wowsim-core/tests/addons/arrow/stand_in.lua
+- crates/wowsim-core/tests/addons/arrow/stationary.lua
+- crates/wowsim-core/tests/addons/arrow/target_moves.lua
+- crates/wowsim-core/tests/addons/arrow/tour_contacts.lua
+- crates/wowsim-core/tests/addons/arrow/walk.lua
+- crates/wowsim-core/tests/addons/arrow/walking.lua
+- crates/wowsim-core/tests/addons/channel.lua
+- crates/wowsim-core/tests/addons/channel_replay.rs
+- crates/wowsim-core/tests/addons/fixtures.rs
+- crates/wowsim-core/tests/addons/load_all/again.lua
+- crates/wowsim-core/tests/addons/load_all/client.lua
+- crates/wowsim-core/tests/addons/load_all/dependencies.lua
+- crates/wowsim-core/tests/addons/load_all/devcheck.lua
+- crates/wowsim-core/tests/addons/load_all/drive.lua
+- crates/wowsim-core/tests/addons/load_all/publication.lua
+- crates/wowsim-core/tests/addons/load_all/published.lua
+- crates/wowsim-core/tests/addons/load_all/reload.lua
+- crates/wowsim-core/tests/addons/load_all/stand_in.lua
+- crates/wowsim-core/tests/addons/load_all/tick.lua
+- crates/wowsim-core/tests/addons/main.rs
 - crates/wowsim-core/tests/engine.rs
 - crates/wowsim-core/tests/lua.rs
 - rust-toolchain.toml
