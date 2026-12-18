@@ -288,12 +288,6 @@ impl Jobserver {
     }
 }
 
-pub fn jobserver_makeflags_with_env(env: impl Fn(&str) -> Option<OsString>) -> Result<String> {
-    let ns = namespace_from(&env)?;
-    let tokens = cargo_tokens_from(&env)?;
-    Ok(format!("--jobserver-auth={}", jobserver_name(&ns, tokens)))
-}
-
 pub fn open_jobserver_with_env(env: impl Fn(&str) -> Option<OsString>) -> Result<Jobserver> {
     let ns = namespace_from(&env)?;
     let tokens = cargo_tokens_from(&env)?;

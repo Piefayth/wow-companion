@@ -122,3 +122,23 @@ pub fn relative(p: &Path) -> Result<PathBuf> {
     let abs = std::path::absolute(p)?;
     Ok(abs.strip_prefix(std::env::current_dir()?).unwrap_or(&abs).to_owned())
 }
+
+#[test]
+fn game_data_checkout() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let main = temp.path();
+    assert_eq!(checkout_of(main).as_deref(), Some(main));
+    let git = main.join(".git/worktrees/w");
+    fs::create_dir_all(&git)?;
+    fs::write(git.join("commondir"), "../..\n")?;
+    let wt = main.join("worktrees/w");
+    fs::create_dir_all(&wt)?;
+    fs::write(wt.join(".git"), "gitdir: ../../.git/worktrees/w\n")?;
+    assert_eq!(
+        checkout_of(&wt).unwrap().canonicalize()?,
+        main.canonicalize()?
+    );
+    fs::write(wt.join(".git"), "damaged")?;
+    assert!(checkout_of(&wt).is_none());
+    Ok(())
+}

@@ -91,8 +91,38 @@ fn joined_len(paths: &[&Vec<[f64; 3]>], k: usize) -> f64 {
     out.windows(2).map(|w| dist3(w[0], w[1])).sum()
 }
 
+fn flight_inputs() {
+    use std::{fs, process::Command};
+    let commit = travel::EGLINK_COMMIT;
+    let dir = wc_nav::env::home_dir().join("data/eglink").join(commit).join("data");
+    let fetch = |name: &str| {
+        let path = dir.join(name);
+        if !path.is_file() {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let url = format!("https://raw.githubusercontent.com/JIVESCORP/eg-link-output-wowf/{commit}/data/{name}");
+            let reply = Command::new("curl")
+                .args(["--fail", "--silent", "--show-error", "--max-time", "30", &url])
+                .output().unwrap();
+            assert!(reply.status.success(), "{url}: {}", String::from_utf8_lossy(&reply.stderr));
+            serde_json::from_slice::<serde_json::Value>(&reply.stdout).unwrap();
+            let part = path.with_extension(format!("{}.part", std::process::id()));
+            fs::write(&part, reply.stdout).unwrap();
+            fs::rename(part, &path).unwrap();
+        }
+        path
+    };
+    let index: serde_json::Value = serde_json::from_slice(&fs::read(fetch("index.json")).unwrap()).unwrap();
+    for (build, datasets) in index["products"]["wowf"].as_object().unwrap() {
+        if datasets.get("flights").is_some() {
+            assert!(build.split('.').all(|n| n.parse::<u32>().is_ok()));
+            fetch(&format!("wowf/{build}/flights.json"));
+        }
+    }
+}
+
 #[test]
 fn travel_data_and_flight_rules() {
+    flight_inputs();
     let root = checkout();
     let nav = root.join("addon").join("WowCompanion_Travel");
     let written = std::fs::read_to_string(nav.join("TravelData.lua"))

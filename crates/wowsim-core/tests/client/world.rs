@@ -728,7 +728,7 @@ fn publish(s: &mut Session, msg: V) {
 fn dev_load_hot_reload() {
     let path = "WowCompanion_Market/Coins.lua";
     let source = fs::read_to_string(root().join(path)).unwrap();
-    storyboard::stream::linked(&root(),8, |_|Ok(()),|s|{
+    storyboard::stream::linked(&root(),8,&json!({}), |_|Ok(()),|s|{
         let cycle=|s:&mut Session,version:u32|{
             for restore in [false,true]{
                 let mut edit=json!({"holder":"sim-agent","previous":s.lua("return WC.Link.PreviewOwner()"),"build":s.lua("return WowCompanion_Build")});

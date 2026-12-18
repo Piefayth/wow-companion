@@ -458,3 +458,33 @@ local was = C.Claims.Generation()
 CompendiumEGLink = {npc={}, builds={}}
 assert(C.Claims.Generation() ~= was and not C.BookStore.known())"#);
 }
+
+#[test]
+fn agent_zone_without_claims() {
+    let mut g = claimed();
+    g.files("WowCompanion", "Pages");
+    g.files("Harvest_Checklist", "Provide");
+    assert_eq!(g.eval(include_str!("zone_panel.lua")), "ok");
+}
+
+#[test]
+fn agent_cold_window() {
+    let mut g = world(
+        71346,
+        &[
+            json!("s\t100\tlogin\tc1\t1\t1\t1\t1\t41\n"),
+            json!("s\t200\treload\tc1\t1\t1\t1\t1\t41\n"),
+        ],
+    );
+    assert_eq!(g.eval(include_str!("cold_window.lua")), "ok");
+}
+
+#[test]
+fn agent_startup() {
+    for (chunks, case) in [(json!([]), "warmed"), (json!([""]), "first_use")] {
+        Game::setup(Input::Journal(chunks, 71309), false).fixture(case);
+    }
+    let mut g = Game::setup(Input::Packs, false);
+    g.window();
+    g.fixture("pack_clock");
+}

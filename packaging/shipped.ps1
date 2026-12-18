@@ -30,7 +30,6 @@ $Tools = @(
     "tools/dev_load_refused.txt",
     "tools/game.py",
     "tools/guard.py",
-    "tools/inputs.py",
     "tools/luarules_control.lua",
     "tools/preview.py",
     "tools/requirements.txt",

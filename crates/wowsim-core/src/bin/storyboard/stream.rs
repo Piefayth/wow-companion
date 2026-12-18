@@ -3,6 +3,7 @@ use super::*;
 pub fn linked<T>(
     root: &Path,
     writes: usize,
+    saves: &V,
     setup: impl FnOnce(&mut Session) -> Result<()>,
     f: impl FnOnce(&mut Session) -> Result<T>,
 ) -> Result<T> {
@@ -44,6 +45,7 @@ pub fn linked<T>(
                 return StreamPlaying and StreamPlaying(path,prefix)
             end
         "#,"@link_signals")?;
+        s.sim.call_host_chunk_json("for key,value in pairs(...) do _G[key]=value end", "@saved", saves)?;
         s.run(&json!({"op":"boot"}))?;
         setup(s)?;
         s.tick(0.25, 6)?;
@@ -63,6 +65,7 @@ pub fn connected<T>(
     linked(
         root,
         0,
+        &json!({}),
         |s| {
             s.sim.call_host_chunk_json(
                 include_str!("stream.lua"),

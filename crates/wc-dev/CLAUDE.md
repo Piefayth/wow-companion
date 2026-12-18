@@ -41,19 +41,16 @@ Choose `common`, `compendium`, `agent`, `nav`, `market`, `bags`, `errands`, `mot
 Add `--plan` to inspect coverage. Every area includes the Lua and dependency checks and CPU workspace
 tests, plus the wc-dev tests for the runner, impact and shipping. Full verification adds setup. Without `--strict`, successful checks with complete,
 unchanged recorded inputs can be reused from `target/verify/`. `--no-cache` disables reuse and publication.
-Use `--jobs N` to schedule checks or pass a suite ID such as `test_dynamic_tabs.py` for one test.
+Use `--jobs N` to schedule checks. Run a single target with `wc-dev cargo test --manifest-path crates/wowsim-core/Cargo.toml --release --test agent`.
 The Rust `repository` target checks agent guidance, repository paths and plant patches.
 For Arrow HUD replay, set `WC_FIELDLAP_POSES` to an archived poses CSV and run
 `wc-dev cargo test --manifest-path crates/wowsim-core/Cargo.toml --release --test addons arrow::navigation::display -- --nocapture`.
 
 **Addon coverage is on demand only.** Ordinary tests run without a coverage hook.
 Neither `wc-dev verify` (including `--changed`), CI, the release checks nor any test runs either report.
-Use `wc-dev coverage run` for the Python suites importing Lua or native WoWSim, including
-transitive imports, and the offline `wowsim load-all --repo --open` reload.
-For a focused recording use e.g. `wc-dev coverage run tools/test_agent_panel.py tools/test_link_receipts.py`.
-Each run replaces the recording. Then use `wc-dev coverage report` to merge workers and write
-both views in the checkout's ignored `target/coverage/`. Failed tests contribute partial evidence
-and give a nonzero exit. Logs and compiled chunks can contain private data. Keep them local.
+Use `wc-dev coverage run` to record the offline `wowsim load-all --repo --open` reload and write both reports.
+Each recording replaces the previous one. Run `wc-dev coverage report` to regenerate the reports in
+`target/coverage/`. Logs and compiled chunks can contain private data. Keep them local.
 
 - `coverage.txt` summarizes addons and files. `functions.txt` lists each Lua 5.1 prototype by
   source range and its missed lines. `lines.tsv` lists the tests reaching each executable line.

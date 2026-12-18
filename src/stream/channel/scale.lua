@@ -1,0 +1,5 @@
+play(true) tick()
+scale=scale+0.1 tick()
+assert(#binds==1 and not WC.Stream.State().armed and not start(k,q))
+assert(start(last+1,q+1))
+calibrated()

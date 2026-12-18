@@ -7,10 +7,10 @@ mod chat;
 mod stability;
 mod stream;
 mod thirdparty;
+#[path = "../shared/platform.rs"]
+mod platform;
+use platform::UI_BUILD_KEY;
 mod visuals;
-
-// Forever 1.60.1.71346 CASC build, shared by the UI indexes and Blizzard strings.
-const UI_BUILD_KEY: &str = "c92e92629e8cc3b3e5c28db0b6429cc4";
 
 pub(crate) fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon")
