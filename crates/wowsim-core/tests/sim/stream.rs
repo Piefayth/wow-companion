@@ -99,3 +99,4 @@ fn combat_stream() {
         s.clean();
     })
 }
+mod fullstack;

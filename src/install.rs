@@ -318,20 +318,69 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_failed_chunk_copy_keeps_the_installed_manifest() {
-        let root = std::env::temp_dir().join(format!("wc-pack-{}", std::process::id()));
-        let (src, dst) = (root.join("source"), root.join("installed"));
-        fs::create_dir_all(&src).unwrap();
-        fs::create_dir_all(dst.join("Data_new.lua")).unwrap();
-        fs::write(dst.join("source.toc"), "Data_old.lua").unwrap();
-        fs::write(dst.join("Data_old.lua"), "old").unwrap();
-        fs::write(src.join("source.toc"), "Data_new.lua").unwrap();
-        fs::write(src.join("Data_new.lua"), "new").unwrap();
-        let files = snapshot(&root, &["source".into()]).unwrap();
-        assert!(copy_dir(&files, "source", &dst).is_err());
-        assert_eq!(fs::read(dst.join("source.toc")).unwrap(), b"Data_old.lua");
-        assert_eq!(fs::read(dst.join("Data_old.lua")).unwrap(), b"old");
-        fs::remove_dir_all(root).unwrap();
+    fn a_failed_chunk_copy_keeps_the_installed_manifest() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let generation = |n: i32| {
+            let suite = root.path().join(n.to_string());
+            let src = suite.join("Fixture");
+            fs::create_dir_all(&src)?;
+            fs::write(src.join(format!("Init{n}.lua")), format!("pack={{{n}}}"))?;
+            fs::write(src.join(format!("Index{n}.lua")), format!("pack[2]={n}"))?;
+            fs::write(src.join(format!("License{n}.txt")), format!("{n}"))?;
+            fs::write(src.join("Fixture.toc"),
+                format!("## X-Data-License: License{n}.txt\nInit{n}.lua\nIndex{n}.lua\n"))?;
+            snapshot(&suite, &["Fixture".into()])
+        };
+        let first = generation(1)?;
+        let second = generation(2)?;
+        let check = |dir: &Path, n: i32| -> io::Result<()> {
+            let lua = mlua::Lua::new();
+            let toc = fs::read_to_string(dir.join("Fixture.toc"))?;
+            assert_eq!(toc, format!("## X-Data-License: License{n}.txt\nInit{n}.lua\nIndex{n}.lua\n"));
+            for line in toc.lines() {
+                if let Some(name) = line.strip_prefix("## X-Data-License: ") {
+                    assert_eq!(fs::read_to_string(dir.join(name))?, n.to_string());
+                } else {
+                    lua.load(fs::read(dir.join(line))?).exec().unwrap();
+                }
+            }
+            assert_eq!(lua.globals().get::<Vec<i32>>("pack").unwrap(), [n, n]);
+            Ok(())
+        };
+        for blocked in ["Index2.lua", "Init2.lua", "License2.txt", #[cfg(windows)] "Fixture.toc"] {
+            let dst = root.path().join(blocked);
+            copy_dir(&first, "Fixture", &dst)?;
+            let target = dst.join(blocked);
+            #[cfg(windows)]
+            let hold = |path: &Path| {
+                use std::os::windows::fs::OpenOptionsExt;
+                fs::OpenOptions::new().read(true).share_mode(1).open(path)
+            };
+            if blocked == "Fixture.toc" {
+                #[cfg(windows)]
+                let _manifest = hold(&target)?;
+                assert!(copy_dir(&second, "Fixture", &dst).is_err());
+            } else {
+                fs::create_dir(&target)?;
+                assert!(copy_dir(&second, "Fixture", &dst).is_err());
+                fs::remove_dir(&target)?;
+            }
+            check(&dst, 1)?;
+            copy_dir(&second, "Fixture", &dst)?;
+            check(&dst, 2)?;
+            #[cfg(windows)]
+            {
+                let old = dst.join("Init1.lua");
+                let _chunk = hold(&old)?;
+                remove_stale(&second, "Fixture", &dst)?;
+                assert!(old.is_file());
+                check(&dst, 2)?;
+            }
+            remove_stale(&second, "Fixture", &dst)?;
+            check(&dst, 2)?;
+            assert_eq!(fs::read_dir(&dst)?.count(), second.len());
+        }
+        Ok(())
     }
 
     #[test]
@@ -515,7 +564,7 @@ mod tests {
         );
     }
 
-    /// Ship the Python tools named by the agents, companion and setup, and their imports.
+    /// Ship the Python tools named by the agents, companion and setup.
     #[cfg(windows)]
     #[test]
     fn the_release_ships_every_tool_the_agents_run() {
@@ -592,11 +641,6 @@ mod tests {
                 }
             }
         }
-        let check = std::process::Command::new("python")
-            .current_dir(root).args(["-I", "tools/guard.py", "packaging/check_tools.py"])
-            .args(shipped.iter().filter(|path| path.ends_with(".py")))
-            .output().unwrap();
-        assert!(check.status.success(), "{}", String::from_utf8_lossy(&check.stderr));
         let missing: Vec<&String> = wanted.iter().filter(|name| !shipped.contains(&format!("tools/{name}.py"))).collect();
         assert!(missing.is_empty(), "the agents or companion run these tools, which do not ship: {missing:?}");
     }

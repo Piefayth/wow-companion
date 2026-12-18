@@ -1,5 +1,7 @@
 //! Latest per-launch state. Only the stream worker reserves or publishes fonts.
 mod bank;
+#[cfg(test)]
+mod channel;
 mod ttf;
 mod wire;
 
@@ -349,7 +351,7 @@ fn publish(
     Ok(at)
 }
 
-/// Headless FSB2 font pump for full-stack offline simulation (`tools/wowsim/rust_bridge.py`).
+/// Headless FSB2 font pump for full-stack simulator tests.
 /// WoWSim's in-memory bank takes the same complete frames as the font writer.
 pub(crate) fn sim_frames() -> io::Result<()> {
     #[derive(serde::Deserialize)]
@@ -500,22 +502,7 @@ mod tests {
         exact_prefix_edit_replaces_an_unfinished_draft(dir);
         progressive_panels(dir);
         concurrent_drafts(dir);
-        let decoded = std::process::Command::new("python")
-            .args([
-                "-I",
-                "tools/guard.py",
-                "tools/test_stream_channel.py",
-                "--fixtures",
-            ])
-            .arg(dir)
-            .output()
-            .unwrap();
-        assert!(
-            decoded.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&decoded.stdout),
-            String::from_utf8_lossy(&decoded.stderr)
-        );
+        channel::fixtures(dir).unwrap();
     }
 
     fn data(n: usize) -> Vec<u8> { (0..n).map(|i| (i % 251) as u8).collect() }

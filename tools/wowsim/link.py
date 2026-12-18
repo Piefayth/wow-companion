@@ -17,38 +17,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-LINK_LUA = Path(__file__).resolve().parents[2] / "addon" / "WowCompanion_Link" / "Link.lua"
-
-# Minimal Link.lua dev_load fixtures used by unit tests (test_preview.py, test_preview_session.py)
-DEV_LOAD_GAME = r"""
-WowCompanion_Build = "stamp"
-WC = { Held = function() return HELD end }
-FIGHT = nil
-SENT = {}
-strip = { Post = function(msg) SENT[#SENT + 1] = msg end }
-WC.Link = {}
-function WCAnswer(ok, text) SENT[#SENT + 1] = {ok=ok,text=text} end
-LOADED = { WowCompanion = true, WowCompanion_Bags = true, WowCompanion_Counter = true }
-C_AddOns = { IsAddOnLoaded = function(name) return LOADED[name] == true end }
-function time() return 1000 end
-ScriptErrorsFrame = { errorData = {} }
-"""
-DEV_LOAD_STYLE = """local Style = {}
-WC.Style = Style
-Style.GOLD = { 1, 0.8, 0 }
-function Style.Name() return "old " .. Style.GOLD[1] end
-"""
-DEV_LOAD_PAGE = "local S = WC.Style\nfunction PAGE_DRAWS() return S.Name(), S.NEW end\n"
-DEV_LOAD_NEW_STYLE = """local Style = {}
-WC.Style = Style
-Style.GOLD = { 0.5, 0.8, 0 }
-Style.NEW = "new field"
-function Style.Name() return "new " .. Style.GOLD[1] end
-function Style.Remember(v) Style.remembered = v end
-"""
-
-FSB2_RAMP = bytes(range(256)) + bytes.fromhex("29058c73")
-FSB2_CAPACITY = 8192
 SLOT_COUNT = 512
 
 

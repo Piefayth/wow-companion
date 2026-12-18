@@ -1,0 +1,20 @@
+local e,d=CompendiumEGLink,CompendiumDropTables
+e.npc[42]='Mira "M"\t\t\t4\t4\t0\t\tmerchant\t\t1\t2\t\t\t1\t1\t\t'
+local function mob(id,live,beta,cells)
+    d.mob[id]=table.concat({"4","4","3,0,0,0,0,3","55,2,4","","",cells or "",live,"8,14","55,2,4",beta},"\t")
+    return HarvestChecklist.Claims.Drops(id)
+end
+local mixed=mob(42,"99,4;101,2","99,8","101,7,2")
+local npc=HarvestChecklist.Claims.Npc(42)
+assert(npc.name=='Mira "M"' and npc.offers[1] and npc.takes[2])
+assert(npc.drops==mixed and mixed.kills==3 and mixed.solo.items[1].qty==4)
+assert(mixed.items[1].item==55 and mixed.items[1].qty==4)
+assert(mixed.solo.items[1].drops==2 and #mixed.skins==0)
+assert(mixed.maps[99]==4 and mixed.maps[101]==2 and mixed.cells[101][1].kills==2)
+assert(mixed.betaReports[1].map==99 and mixed.betaReports[1].kills==8 and #mixed.betaReports==1)
+local beta=mob(43,"","99,8")
+assert(not next(beta.maps) and beta.betaReports[1].kills==8)
+local revised=mob(44,"99,8")
+local excluded=mob(45,"99,4")
+assert(revised.maps[99]==8 and not revised.betaReports)
+assert(excluded.maps[99]==4 and not excluded.betaReports)

@@ -534,6 +534,21 @@ mod tests {
     }
 
     #[test]
+    fn position_owner_uses_its_own_control_flags() {
+        let creature = "Creature-0-1-1-1-7-0001";
+        let vehicle = "Vehicle-0-1-1-1-8-0001";
+        for (owner, flags, expected) in [
+            (creature, "0x1101", None),
+            (creature, "0xa48", Some("7")),
+            (vehicle, "0xa48", None),
+            (creature, "nil", None),
+        ] {
+            let fields = ["SPELL_CAST_SUCCESS", creature, "x", flags, "0", vehicle, "x", "0x1101", "0"];
+            assert_eq!(actor(&fields, owner), expected);
+        }
+    }
+
+    #[test]
     fn spells_health_control_and_utc_casts() -> io::Result<()> {
         let tmp = tempfile::tempdir()?;
         let mut index = Index::load(&tmp.path().join("read.json"))?;

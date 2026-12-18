@@ -15,7 +15,8 @@ fn refuses_to_run_under_a_companion_tool() {
 
 #[test]
 fn edits_and_dependency_ratchet() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/cli-{}", std::process::id()));
+    let root =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/cli-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
     for dir in ["addon/A", "addon/B", "tools", "crates"] {
         fs::create_dir_all(root.join(dir)).unwrap();
@@ -66,26 +67,22 @@ fn edits_and_dependency_ratchet() {
     assert!(run(&["check-deps"], false).contains(&format!("NEW   {fact}")));
     write("tools/seams_known.txt", fact);
     assert!(run(&["check-deps"], true).contains("seams: 1 known"));
-    let score = serde_json::from_str::<serde_json::Value>(&run(&["seams", "--summary", "--json"], true)).unwrap();
+    let score =
+        serde_json::from_str::<serde_json::Value>(&run(&["seams", "--summary", "--json"], true))
+            .unwrap();
     assert_eq!(score["A"]["xf_read"], 1);
     edit("addon/A/Second.lua", "local s=Shared; return s.other");
     assert!(run(&["check-deps"], false).contains(&format!("GONE  {fact}")));
     write("tools/seams_known.txt", "");
 
-    write("tools/harness_one.py", "");
-    write("tools/ordinary.py", "");
-    write("tools/test_other.py", "import ordinary");
-    write("tools/test_b.py", "import harness_one");
-    let tests = || serde_json::from_str::<serde_json::Value>(&run(&["impact", "--json", file], true)).unwrap();
-    let res = tests();
-    assert_eq!(
-        res["tests_fallback"],
-        serde_json::json!(["tools/test_b.py", "tools/test_other.py"])
-    );
-    assert_eq!(res["tests"], res["tests_fallback"]);
-    assert_eq!(
-        res["rejected_recordings"],
-        serde_json::json!({"tools/test_b.py": "missing", "tools/test_other.py": "missing"})
+    let impact =
+        serde_json::from_str::<serde_json::Value>(&run(&["impact", "--json", file], true)).unwrap();
+    assert!(
+        impact["tests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|id| id.as_str().unwrap().starts_with("cargo test "))
     );
 
     fs::create_dir(root.join("addon/Harvest_Checklist")).unwrap();
@@ -93,7 +90,10 @@ fn edits_and_dependency_ratchet() {
         "addon/Harvest_Checklist/Harvest_Checklist.toc",
         "BookPlaces.lua\nBookStore.lua\nEncounters.lua",
     );
-    write("addon/Harvest_Checklist/BookPlaces.lua", "HarvestChecklist.BookPlaces = {}");
+    write(
+        "addon/Harvest_Checklist/BookPlaces.lua",
+        "HarvestChecklist.BookPlaces = {}",
+    );
     write(
         "addon/Harvest_Checklist/BookStore.lua",
         "local C=HarvestChecklist; return C.BookPlaces",
@@ -102,7 +102,8 @@ fn edits_and_dependency_ratchet() {
         "addon/Harvest_Checklist/Encounters.lua",
         "HarvestChecklist.BookPlaces = nil",
     );
-    let reports = serde_json::from_str::<serde_json::Value>(&run(&["seams", "--json"], true)).unwrap();
+    let reports =
+        serde_json::from_str::<serde_json::Value>(&run(&["seams", "--json"], true)).unwrap();
     assert_eq!(reports["Harvest_Checklist"]["score"]["files"], 2);
     assert_eq!(reports["Harvest_Checklist"]["score"]["xf_write"], 0);
     fs::remove_dir_all(root).unwrap();
@@ -110,37 +111,43 @@ fn edits_and_dependency_ratchet() {
 
 #[test]
 fn native_tree_limits_accounting_and_exit_code() {
-    let code = r#"
-import ctypes, subprocess, sys
-k = ctypes.windll.kernel32
-assert k.GetPriorityClass(ctypes.c_void_p(-1)) == 0x4000
-probe = """import ctypes
-assert ctypes.windll.kernel32.GetPriorityClass(ctypes.c_void_p(-1)) == 0x4000
-try:
-    bytearray(256 << 20)
-except MemoryError:
-    print('contained')
-"""
-subprocess.run([sys.executable,'-I','-c',probe], check=True)
-sys.exit(7)
-"#;
-    let output = Command::new(env!("CARGO_BIN_EXE_wc-dev"))
-        .args([
-            "run",
-            "--mem-gb",
-            "0.125",
-            "--total-gb",
-            "0.25",
-            "--",
-            "python",
-            "-I",
-            "-c",
-            code,
+    let exe = std::env::current_exe().unwrap();
+    let spawn = |cmd: &mut Command, role: &str| {
+        cmd.args([
+            "--exact",
+            "native_tree_limits_accounting_and_exit_code",
+            "--nocapture",
         ])
+        .env("WC_MEMORY_PROBE", role)
         .output()
-        .unwrap();
+        .unwrap()
+    };
+    if let Ok(role) = std::env::var("WC_MEMORY_PROBE") {
+        unsafe extern "system" {
+            fn GetPriorityClass(handle: isize) -> u32;
+        }
+        assert_eq!(unsafe { GetPriorityClass(-1) }, 0x4000);
+        assert!(Vec::<u8>::new().try_reserve_exact(256 << 20).is_err());
+        if role == "parent" {
+            let child = spawn(&mut Command::new(exe), "child");
+            assert!(child.status.success(), "{child:?}");
+            println!("contained");
+            std::process::exit(7)
+        }
+        return;
+    }
+    let output = spawn(
+        Command::new(env!("CARGO_BIN_EXE_wc-dev"))
+            .args(["run", "--mem-gb", "0.125", "--total-gb", "0.25", "--"])
+            .arg(exe),
+        "parent",
+    );
     assert_eq!(output.status.code(), Some(7), "{output:?}");
-    assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), "contained");
+    assert!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .contains("contained")
+    );
     let stats: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
     assert_eq!(stats["exit_code"], 7);
     assert_eq!(stats["processes"], 2);
@@ -188,7 +195,10 @@ fn repository_impact() {
     for (paths, file) in [
         (&[".mcp.json", "./.mcp.json"][..], ".mcp.json"),
         (&[r".\.codex\config.toml"], ".codex/config.toml"),
-        (&[".agents/plugins/wc/mcp_config.json"], ".agents/plugins/wc/mcp_config.json"),
+        (
+            &[".agents/plugins/wc/mcp_config.json"],
+            ".agents/plugins/wc/mcp_config.json",
+        ),
     ] {
         let config = analyze(paths);
         assert_eq!(config["files"], json!([file]));
@@ -197,20 +207,32 @@ fn repository_impact() {
     let arrow = analyze(&["addon/WowCompanion_Nav/Arrow.lua"]);
     assert!(has(&arrow["addons"], "WowCompanion_Nav"));
     assert!(has(&arrow["addon_dependents"], "WowCompanion_Errands"));
-    assert!(arrow["capability_consumers"].get("WowCompanion_Nav:nav").is_some());
+    assert!(
+        arrow["capability_consumers"]
+            .get("WowCompanion_Nav:nav")
+            .is_some()
+    );
     assert_eq!(
         arrow["linters"],
         json!(["wc-dev luarules", "wc-dev luaglobals", "wc-dev check-deps"])
     );
     assert_eq!(arrow["shipping_index_affected"], false);
     let pins = analyze(&["addon/WowCompanion_Pins/Route.lua"]);
-    assert!(has(&pins["tests"], "tools/test_fullstack_sim.py"));
-    for (path, name) in [
-        ("tools/wowsim/client.py", "fullstack_sim"),
-        ("crates/wowsim-core/src/addons.lua", "luagame"),
-    ] {
-        assert!(has(&analyze(&[path])["tests"], &format!("tools/test_{name}.py")));
-    }
+    let simulator =
+        "cargo test --manifest-path crates/wowsim-core/Cargo.toml --release --locked --quiet";
+    assert!(has(&pins["tests"], simulator));
+    assert!(has(
+        &analyze(&["crates/wowsim-core/src/addons.lua"])["tests"],
+        simulator
+    ));
+    let sandbox = analyze(&["crates/wowsim-core/tests/agent/sandbox.lua"]);
+    assert!(has(&sandbox["tests"], simulator));
+    assert!(has(&sandbox["tests"], "cargo test --workspace --locked --quiet"));
+    assert!(has(&sandbox["cargo_filters"], "mcp::"));
+    assert!(has(
+        &analyze(&["tools/panel_contract.txt"])["tests"],
+        &format!("{simulator} --test agent")
+    ));
     let bags = analyze(&[
         "addon/WowCompanion_Bags/BagsEvaluate.lua",
         "addon/WowCompanion_Errands/WowCompanion_Errands.toc",
@@ -221,7 +243,7 @@ fn repository_impact() {
         &bags["capability_consumers"]["WowCompanion_Bags:bagsEval"],
         "WowCompanion_Market"
     ));
-    assert!(has(&bags["tests"], "tools/test_fullstack_sim.py"));
+    assert!(has(&bags["tests"], simulator));
     assert!(has(
         &analyze(&["addon/WowCompanion_Errands/ErrandsRoute.lua"])["addons"],
         "WowCompanion_Errands"
@@ -230,18 +252,26 @@ fn repository_impact() {
     assert!(has(&backups["rust_modules"], "backups"));
     assert!(has(&backups["cargo_filters"], "backups::"));
     assert!(has(&backups["linters"], "wc-dev check-deps"));
-    assert!(has(&backups["tests"], "tools/test_fullstack_sim.py"));
-    assert!(has(&backups["tests"], "tools/test_guard.py"));
-
-    let settings_crate = analyze(&["crates/settings/src/lib.rs"]);
-    assert!(has(&settings_crate["tests"], "tools/test_fullstack_sim.py"));
+    for impact in [backups, analyze(&["crates/settings/src/lib.rs"])] {
+        assert!(has(
+            &impact["tests"],
+            "cargo test --workspace --locked --quiet"
+        ));
+        assert!(
+            impact["tests"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s.as_str().unwrap().contains("tests::stream::"))
+        );
+    }
 
     let art = analyze(&["addon/WowCompanion/Art/Slate-6.tga"]);
-    assert!(has(&art["tests"], "tools/test_fullstack_sim.py"));
+    assert!(has(&art["tests"], simulator));
 
     let claude_doc = analyze(&["CLAUDE.md"]);
     assert_eq!(claude_doc["shipping_index_affected"], false);
-    assert!(claude_doc["rejected_recordings"].is_object());
+    assert_eq!(claude_doc["tests"].as_array().unwrap().len(), 1);
 }
 
 fn queue_cmd(ns: &str) -> Command {

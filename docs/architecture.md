@@ -5,7 +5,7 @@ One-page ownership index for engineers and agents. Read this first to jump direc
 ## Verification Entry Point
 
 ```text
-wc-dev verify <common|compendium|agent|nav|market|bags|errands|motion|mcp|all|test_ID.py> [--strict] [--plan]
+wc-dev verify <common|compendium|agent|nav|market|bags|errands|motion|mcp|all> [--strict] [--plan]
 wc-dev verify --changed [--base REF] [--plan]
 wc-dev cargo test --workspace
 wc-dev plant <fault.patch or folder>... -- <test command>
@@ -44,10 +44,10 @@ Build with `./crates/wc-dev/bootstrap.ps1`. The runner in `crates/wc-dev/target/
 | **Install, Settings & Data Sync** | `src/install.rs` (ownership-checked install + 512 slots), `src/settings_page.rs`, `src/harvest.rs` / `src/market.rs` / `src/market_report.rs` / `src/auctions.rs` / `src/crafts.rs` / `src/combatlog.rs` / `src/data.rs`, `packaging/{shipped,addons,package,index}.ps1` |
 | **Workspace Crates** | `crates/settings/` (`lib.rs`, `platform.rs` Win32 jobs/locks/desktops, `changes.rs` install ledger), `crates/voice/` (`lib.rs`, `worker.rs` isolated speech child, `mic.rs`, `stream.rs`, `transcribe.rs`, `targets.rs`), `crates/pad/` (HID/XInput), `crates/setup/` (standalone Setup GUI wizard) |
 
-## Python Tools & Harnesses (`tools/`)
+## Developer tools and tests
 
 - **Verification & lint:** `wc-dev verify`, `wc-dev cargo`, `wc-dev queue`, `wc-dev run`, `tools/guard.py`, `crates/wc-dev/tests/repository.rs`
-- **Lua test harnesses** include `tools/luagame.py` with `tools/luagame_ui.lua` (`luagame.ui()`) and `crates/wc-nav/src/harness.rs` for Nav. Arrow tests in `crates/wowsim-core/tests/addons/arrow.rs` run on WoWSim (`tools/wowsim/`, `crates/wowsim-core/`).
+- Cargo runs the Lua scenarios in `crates/wowsim-core/tests/`, including the Agent, checklist and market suites. Channel tests live in `src/stream/channel/`. Navigation uses `crates/wc-nav/src/harness.rs`.
 - The companion runs player research tools natively. Developer previews use `tools/preview.py`.
 - **Offline data & nav builders (dev-only):** `crates/wc-nav` (CASC, geometry, in-process Recast bake, join, bound, pack, travel, fieldlap, passages), `tools/data/{baseline_pack,compendium_index,eglink,eglink_pack,fetch}.py`, `tools/{pack_publish,places_pack,spells_pack}.py`
 

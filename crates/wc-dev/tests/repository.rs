@@ -10,6 +10,61 @@ use std::{
     sync::LazyLock,
 };
 type Set = BTreeSet<String>;
+
+#[test]
+fn places_journal_prefix() -> mlua::Result<()> {
+    let writer = read("tools/places_pack.py");
+    let (_, body) = writer.split_once("guard = \"\"\"").unwrap();
+    let (guard, _) = body.split_once("\"\"\" if journal").unwrap();
+    let lua = mlua::Lua::new();
+    for file in ["Sources", "Fused"] {
+        lua.load(read(&format!("addon/Harvest_Checklist/{file}.lua"))).exec()?;
+    }
+    lua.load(r#"
+        manifest={install="000123",generation="Gen",cut=2,roots={[2]=77}}
+        Harvest={Chunks=function() return manifest.cut,nil,manifest.install,manifest end}
+        CompendiumPlaces={mine={schema=4,step=4,maps={},entries={},
+            prefix={install="000123",generation="Gen",seq=2,root=77,sha256=string.rep("a",64)}}}
+    "#).exec()?;
+    lua.load(guard).exec()?;
+    lua.load(r#"
+        local header = CompendiumPlaces.mine
+        assert(header.journal["000123"] == 2)
+        manifest.generation = "other"
+        assert(not header.journal and not HarvestChecklist.Fused.Packs())
+        manifest.generation, manifest.cut = "Gen", 1
+        assert(not header.journal and not HarvestChecklist.Fused.Packs())
+        manifest.cut, manifest.roots[2] = 2, 78
+        assert(not header.journal and not HarvestChecklist.Fused.Packs())
+    "#).exec()
+}
+
+#[test]
+fn spell_author_labels() {
+    use rustpython_ast::{Constant, Expr, Stmt};
+    use rustpython_parser::Parse;
+    let path = "tools/spells_pack.py";
+    let code = rustpython_ast::Suite::parse(&read(path), path).unwrap();
+    let pattern = code.iter().find_map(|stmt| {
+        let Stmt::Assign(assign) = stmt else { return None };
+        let [Expr::Name(name)] = assign.targets.as_slice() else { return None };
+        if name.id.as_str() != "AUTHOR_LABEL" {
+            return None;
+        }
+        let Expr::Call(call) = assign.value.as_ref() else { return None };
+        let [Expr::Constant(value), Expr::Attribute(flags)] = call.args.as_slice() else { return None };
+        let Constant::Str(pattern) = &value.value else { return None };
+        assert_eq!(flags.attr.as_str(), "I");
+        Some(regex::RegexBuilder::new(pattern).case_insensitive(true).build().unwrap())
+    }).expect("missing spell author label expression");
+    for label in ["Test of Faith", "Contest", "Light (Rank 2)", "Trial (Test of Strength)", "Alpha (Phase)"] {
+        assert!(!pattern.is_match(label), "{label}");
+    }
+    for label in ["(DNT) Add Threat", "Spell Name (dnt)", "(NYI)", "Magic ( PH )", "Light (TEST)"] {
+        assert!(pattern.is_match(label), "{label}");
+    }
+}
+
 const RECORDS: [&str; 5] = [
     "docs/history.md",
     "docs/looks.md",
