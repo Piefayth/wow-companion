@@ -1,5 +1,6 @@
 use super::{
-    Environment, FileHasher, Plan, Scratch, State, cargo_suite_digest, command, plan, prerequisites,
+    Environment, FileHasher, Plan, PrepKind, Scratch, State, cargo_suite_digest, command, plan,
+    prerequisites,
 };
 use crate::{
     contain,
@@ -8,10 +9,10 @@ use crate::{
     suites::{
         self, ADDONS, ADDONS_ARROW, ADDONS_LOAD, AGENT, AGENT_PERM, BINARY, CHECKLIST, CLI, CLIENT,
         COMPENDIUM_INT, DATA_TESTS, DEV, GUIDES, LATENCY, LINT, MARKET, MARKET_TOOLS, MCP_INT,
-        NAV_ALL, NAV_BUILD, NAV_TRAVEL, NAV_WALK, NAVIGATION, ORCH, REPOSITORY, SETUP, SHIPPING,
-        STREAM, TESTS, THIRDPARTY, TICKETS, WORKBENCH, WORKSPACE, WORKSPACE_AGENT,
+        NAV_ALL, NAV_TRAVEL, NAV_WALK, NAVIGATION, ORCH, REPOSITORY, SETUP, SHIPPING, STREAM,
+        TESTS, THIRDPARTY, TICKETS, WORKBENCH, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_BUILD,
         WORKSPACE_HARVEST, WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET, WOWSIM_ADDON_SUITES,
-        WOWSIM_ALL, WOWSIM_BUILD, WOWSIM_UI, WOWSIM_UNIT, affected_cargo_suites,
+        WOWSIM_ALL, WOWSIM_UI, WOWSIM_UNIT, affected_cargo_suites,
     },
 };
 use anyhow::Result;
@@ -27,7 +28,12 @@ fn set(s: &str) -> Set {
 #[test]
 fn native_plans() -> Result<()> {
     let full = plan(&ids("all"))?;
-    assert_eq!(full.prepare, [DEV, BINARY, WOWSIM_BUILD, NAV_BUILD]);
+    let prep_kinds: Vec<PrepKind> = full.prepare.iter().map(|(k, _)| *k).collect();
+    assert_eq!(
+        prep_kinds,
+        [PrepKind::Dev, PrepKind::Companion, PrepKind::Wowsim, PrepKind::Nav]
+    );
+    assert_eq!(full.prepare[1].1, WORKSPACE_BUILD);
     let mut expected = vec![TESTS, SHIPPING, CLI, REPOSITORY];
     expected.extend(NAV_ALL);
     expected.push(SETUP);
@@ -67,7 +73,10 @@ fn native_plans() -> Result<()> {
             p.checks.contains(&WORKBENCH),
             matches!(area, "bags" | "errands" | "motion")
         );
-        for name in p.prepare.iter().chain(&p.checks) {
+        for (_, name) in &p.prepare {
+            assert!(name.starts_with("cargo "));
+        }
+        for name in &p.checks {
             assert!(*name == LINT || name.starts_with("cargo "));
         }
     }
@@ -88,15 +97,15 @@ fn commands_and_shared_preparation() -> Result<()> {
     assert_eq!(lint.get_args().collect::<Vec<_>>(), ["lint"]);
     assert!(command("unknown", &empty).is_err());
     let plan = plan(&ids("all"))?;
-    for fail in [DEV, BINARY, WOWSIM_BUILD, NAV_BUILD] {
-        let done = plan.schedule(|s| if s == fail { State::Fail } else { State::Ok })?;
-        assert_eq!(done[fail], State::Fail);
+    for (fail_kind, fail_cmd) in &plan.prepare {
+        let done = plan.schedule(|s| if s == fail_cmd { State::Fail } else { State::Ok })?;
+        assert_eq!(done[fail_cmd], State::Fail);
         for &check in &plan.checks {
-            let blocked = prerequisites(check, &plan.prepare).contains(&fail);
+            let blocked = prerequisites(check, &plan.prepare).contains(fail_kind);
             assert_eq!(
                 done[check],
                 if blocked { State::Blocked } else { State::Ok },
-                "fail={fail} check={check}"
+                "fail={fail_cmd} check={check}"
             );
         }
     }
@@ -104,26 +113,43 @@ fn commands_and_shared_preparation() -> Result<()> {
 }
 
 #[test]
-fn binary_builds_once_before_workspace_and_simulator_consumers_run_in_parallel() -> Result<()> {
+fn workspace_build_prevents_exe_conflict_and_wowsim_no_run_is_target_scoped() -> Result<()> {
     use std::sync::Mutex;
     let p = Plan::new(vec![STREAM, WORKSPACE]);
-    assert_eq!(p.prepare, [DEV, BINARY]);
+    assert_eq!(
+        p.prepare,
+        [
+            (PrepKind::Dev, DEV.to_owned()),
+            (PrepKind::Companion, WORKSPACE_BUILD.to_owned())
+        ]
+    );
     let order = Mutex::new(Vec::<String>::new());
     let done = p.schedule(|name| {
-        if matches!(name, BINARY | WORKSPACE | STREAM) {
+        if matches!(name, WORKSPACE_BUILD | WORKSPACE | STREAM) {
             order.lock().unwrap().push(name.to_owned());
         }
         State::Ok
     })?;
-    assert_eq!(done[BINARY], State::Ok);
+    assert_eq!(done[WORKSPACE_BUILD], State::Ok);
     assert_eq!(done[WORKSPACE], State::Ok);
     assert_eq!(done[STREAM], State::Ok);
-    assert_eq!(order.into_inner().unwrap()[0], BINARY);
+    assert_eq!(order.into_inner().unwrap()[0], WORKSPACE_BUILD);
 
-    // Non-binary simulator suites (ADDONS, CHECKLIST) do not pull in BINARY at all.
+    // Non-binary simulator suites (ADDONS, MARKET_TOOLS?) -> ADDONS + CHECKLIST skip companion build
+    // and compile ONLY the selected wowsim-core targets (never unselected ones like market or lua).
     let pure_sim = Plan::new(vec![ADDONS, CHECKLIST]);
-    assert_eq!(pure_sim.prepare, [DEV, WOWSIM_BUILD]);
-    assert!(!pure_sim.prepare.contains(&BINARY));
+    assert_eq!(pure_sim.prepare.len(), 2);
+    assert_eq!(pure_sim.prepare[0], (PrepKind::Dev, DEV.to_owned()));
+    assert_eq!(pure_sim.prepare[1].0, PrepKind::Wowsim);
+    let ws_prep = &pure_sim.prepare[1].1;
+    assert!(ws_prep.contains("--no-run") && ws_prep.contains("--test addons") && ws_prep.contains("--test checklist"));
+    assert!(!ws_prep.contains("--test market") && !ws_prep.contains("--lib"));
+
+    // Root integration test + simulator binary consumer builds root integration tests once.
+    let int_sim = Plan::new(vec![COMPENDIUM_INT, STREAM]);
+    assert_eq!(int_sim.prepare[1].0, PrepKind::Companion);
+    assert!(int_sim.prepare[1].1.contains("--no-run"));
+    assert!(int_sim.prepare[1].1.contains("--test compendium_characterization"));
     Ok(())
 }
 
@@ -346,7 +372,13 @@ fn changed_paths_defaults_to_shared_merge_base_and_plans_from_impact() -> Result
         "crates/wowsim-core/tests/agent/main.rs",
     )));
     assert_eq!(sim.checks, [REPOSITORY, AGENT, LINT]);
-    assert_eq!(sim.prepare, [DEV, BINARY]);
+    assert_eq!(
+        sim.prepare,
+        [
+            (PrepKind::Dev, DEV.to_owned()),
+            (PrepKind::Companion, BINARY.to_owned())
+        ]
+    );
     let nav = affected_cargo_suites(&set("crates/wc-nav/src/lib.rs"));
     assert!(nav.contains(&REPOSITORY));
     for s in NAV_ALL {

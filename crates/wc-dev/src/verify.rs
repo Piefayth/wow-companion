@@ -9,10 +9,10 @@ use crate::{
     suites::{
         self, ADDONS, ADDONS_ARROW, ADDONS_LOAD, AGENT, AGENT_PERM, BINARY, CHECKLIST, CLI, CLIENT,
         COMPENDIUM_INT, DATA_TESTS, DEV, GUIDES, LATENCY, LINT, MARKET, MARKET_TOOLS, MCP_INT,
-        NAV_BUILD, NAV_PREFIX, NAV_REST, NAV_TRAVEL, NAV_WALK, REPOSITORY, SHIPPING, SIM_UI,
-        STREAM, TESTS, THIRDPARTY, WORKBENCH, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_HARVEST,
-        WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET, WOWSIM_BUILD, WOWSIM_PREFIX, WOWSIM_UI,
-        WOWSIM_UNIT, affected_cargo_suites, by_area,
+        NAV_PREFIX, NAV_REST, NAV_TRAVEL, NAV_WALK, REPOSITORY, SHIPPING, SIM_UI, STREAM, TESTS,
+        THIRDPARTY, WORKBENCH, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_BUILD, WORKSPACE_HARVEST,
+        WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET, WOWSIM_PREFIX, WOWSIM_UI, WOWSIM_UNIT,
+        affected_cargo_suites, by_area,
     },
     ui,
 };
@@ -57,11 +57,11 @@ const LOCAL_CACHE: &str = "target/verify";
 const PASS_VERSION: &str = "verify-pass-v2";
 
 fn is_wowsim(name: &str) -> bool {
-    name.starts_with(WOWSIM_PREFIX) && name != WOWSIM_BUILD
+    name.starts_with(WOWSIM_PREFIX) && !name.contains(" --no-run")
 }
 
 fn is_nav(name: &str) -> bool {
-    name.starts_with(NAV_PREFIX) && name != NAV_BUILD
+    name.starts_with(NAV_PREFIX) && !name.contains(" --no-run")
 }
 
 fn is_workspace_check(name: &str) -> bool {
@@ -90,26 +90,80 @@ fn needs_dev(name: &str) -> bool {
     matches!(name, LINT | TESTS | SHIPPING | CLI | REPOSITORY)
 }
 
-fn prerequisites(name: &str, prepare: &[&'static str]) -> Vec<&'static str> {
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum PrepKind {
+    Dev,
+    Companion,
+    Wowsim,
+    Nav,
+}
+
+fn scoped_no_run(prefix: &str, checks: &[&'static str], extra_bin: Option<&str>) -> String {
+    let mut lib = false;
+    let mut bins: Vec<&str> = Vec::new();
+    let mut tests: Vec<&str> = Vec::new();
+    if let Some(bin) = extra_bin {
+        bins.push(bin);
+    }
+    for &c in checks {
+        let before = c.split(" -- ").next().unwrap_or(c);
+        let tokens: Vec<&str> = before.split_whitespace().collect();
+        let mut i = 0;
+        while i < tokens.len() {
+            match tokens[i] {
+                "--lib" => lib = true,
+                "--bin" if i + 1 < tokens.len() => {
+                    if !bins.contains(&tokens[i + 1]) {
+                        bins.push(tokens[i + 1]);
+                    }
+                    i += 1;
+                }
+                "--test" if i + 1 < tokens.len() => {
+                    if !tests.contains(&tokens[i + 1]) {
+                        tests.push(tokens[i + 1]);
+                    }
+                    i += 1;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+    let mut cmd = format!("{prefix} --no-run");
+    if lib {
+        cmd.push_str(" --lib");
+    }
+    for b in bins {
+        cmd.push_str(" --bin ");
+        cmd.push_str(b);
+    }
+    for t in tests {
+        cmd.push_str(" --test ");
+        cmd.push_str(t);
+    }
+    cmd
+}
+
+fn prerequisites(name: &str, prepare: &[(PrepKind, String)]) -> Vec<PrepKind> {
     let mut deps = Vec::new();
-    let has = |p: &'static str| prepare.contains(&p);
-    if needs_dev(name) && has(DEV) {
-        deps.push(DEV);
+    let has = |k: PrepKind| prepare.iter().any(|(kind, _)| *kind == k);
+    if needs_dev(name) && has(PrepKind::Dev) {
+        deps.push(PrepKind::Dev);
     }
-    if (needs_binary(name) || is_workspace_check(name)) && has(BINARY) {
-        deps.push(BINARY);
+    if (needs_binary(name) || is_workspace_check(name)) && has(PrepKind::Companion) {
+        deps.push(PrepKind::Companion);
     }
-    if is_wowsim(name) && has(WOWSIM_BUILD) {
-        deps.push(WOWSIM_BUILD);
+    if is_wowsim(name) && has(PrepKind::Wowsim) {
+        deps.push(PrepKind::Wowsim);
     }
-    if is_nav(name) && has(NAV_BUILD) {
-        deps.push(NAV_BUILD);
+    if is_nav(name) && has(PrepKind::Nav) {
+        deps.push(PrepKind::Nav);
     }
     deps
 }
 
 struct Plan {
-    prepare: Vec<&'static str>,
+    prepare: Vec<(PrepKind, String)>,
     checks: Vec<&'static str>,
 }
 
@@ -151,16 +205,40 @@ impl Plan {
     fn for_checks(checks: Vec<&'static str>) -> Self {
         let mut prepare = Vec::new();
         if checks.iter().any(|s| needs_dev(s)) {
-            prepare.push(DEV);
+            prepare.push((PrepKind::Dev, DEV.to_owned()));
         }
-        if checks.iter().any(|s| needs_binary(s)) {
-            prepare.push(BINARY);
+        let ws_checks: Vec<&'static str> =
+            checks.iter().copied().filter(|s| is_workspace_check(s)).collect();
+        let sim_needs_bin = checks.iter().any(|s| needs_binary(s));
+        let ws_builds_exe =
+            ws_checks.contains(&COMPENDIUM_INT) || ws_checks.contains(&MCP_INT);
+        if ws_checks.contains(&WORKSPACE) && (sim_needs_bin || ws_checks.len() >= 2) {
+            // `cargo test --workspace` unifies workspace features and gives `wow-companion.exe`
+            // a distinct fingerprint from `cargo build --bin wow-companion`. Building once with
+            // `--workspace --no-run` ensures `WORKSPACE` never overwrites `wow-companion.exe`
+            // while concurrent simulator tests execute it.
+            prepare.push((PrepKind::Companion, WORKSPACE_BUILD.to_owned()));
+        } else if ws_builds_exe && (sim_needs_bin || ws_checks.len() >= 2) {
+            // Root integration tests (`tests/*.rs`) build `target/debug/wow-companion.exe` via
+            // `CARGO_BIN_EXE_wow-companion`. Pre-building them once avoids overwriting the exe
+            // while concurrent simulator tests run it.
+            let cmd = scoped_no_run("cargo test --locked --quiet", &ws_checks, None);
+            prepare.push((PrepKind::Companion, cmd));
+        } else if sim_needs_bin {
+            prepare.push((PrepKind::Companion, BINARY.to_owned()));
+        } else if ws_checks.len() >= 2 {
+            let cmd = scoped_no_run("cargo test --locked --quiet", &ws_checks, None);
+            prepare.push((PrepKind::Companion, cmd));
         }
-        if checks.iter().filter(|s| is_wowsim(s)).count() >= 2 {
-            prepare.push(WOWSIM_BUILD);
+        let wowsim_checks: Vec<&'static str> =
+            checks.iter().copied().filter(|s| is_wowsim(s)).collect();
+        if wowsim_checks.len() >= 2 {
+            prepare.push((PrepKind::Wowsim, scoped_no_run(WOWSIM_PREFIX, &wowsim_checks, None)));
         }
-        if checks.iter().filter(|s| is_nav(s)).count() >= 2 {
-            prepare.push(NAV_BUILD);
+        let nav_checks: Vec<&'static str> =
+            checks.iter().copied().filter(|s| is_nav(s)).collect();
+        if nav_checks.len() >= 2 {
+            prepare.push((PrepKind::Nav, scoped_no_run(NAV_PREFIX, &nav_checks, None)));
         }
         Self { prepare, checks }
     }
@@ -168,15 +246,14 @@ impl Plan {
     fn schedule(
         &self,
         one: impl Fn(&str) -> State + Sync,
-    ) -> Result<BTreeMap<&'static str, State>> {
+    ) -> Result<BTreeMap<String, State>> {
         if self.prepare.is_empty() && self.checks.is_empty() {
             return Ok(BTreeMap::new());
         }
-        let slots: BTreeMap<&'static str, (Mutex<Option<State>>, Condvar)> = self
+        let slots: BTreeMap<PrepKind, (Mutex<Option<State>>, Condvar, String)> = self
             .prepare
             .iter()
-            .copied()
-            .map(|name| (name, (Mutex::new(None), Condvar::new())))
+            .map(|(kind, cmd)| (*kind, (Mutex::new(None), Condvar::new(), cmd.clone())))
             .collect();
         let threads = (self.prepare.len() + self.checks.len()).max(1);
         let pool = rayon::ThreadPoolBuilder::new()
@@ -187,17 +264,19 @@ impl Plan {
         let one = &one;
         let slots = &slots;
         let prepare_list = &self.prepare;
-        let results: Mutex<BTreeMap<&'static str, State>> = Mutex::new(BTreeMap::new());
+        let results: Mutex<BTreeMap<String, State>> = Mutex::new(BTreeMap::new());
         pool.install(|| {
             rayon::scope(|s| {
-                for &prep in prepare_list {
+                for (kind, cmd) in prepare_list {
+                    let kind = *kind;
+                    let cmd = cmd.as_str();
                     let results = &results;
                     s.spawn(move |_| {
-                        let st = one(prep);
-                        let (lock, cvar) = &slots[prep];
+                        let st = one(cmd);
+                        let (lock, cvar, _) = &slots[&kind];
                         *lock.lock().unwrap() = Some(st);
                         cvar.notify_all();
-                        results.lock().unwrap().insert(prep, st);
+                        results.lock().unwrap().insert(cmd.to_owned(), st);
                     });
                 }
                 for &chk in &self.checks {
@@ -206,13 +285,13 @@ impl Plan {
                         let deps = prerequisites(chk, prepare_list);
                         let mut blocked_by = None;
                         for dep in deps {
-                            let (lock, cvar) = &slots[dep];
+                            let (lock, cvar, dep_cmd) = &slots[&dep];
                             let mut guard = lock.lock().unwrap();
                             while guard.is_none() {
                                 guard = cvar.wait(guard).unwrap();
                             }
                             if guard.unwrap() == State::Fail && blocked_by.is_none() {
-                                blocked_by = Some(dep);
+                                blocked_by = Some(dep_cmd.as_str());
                             }
                         }
                         let st = if let Some(dep) = blocked_by {
@@ -221,7 +300,7 @@ impl Plan {
                         } else {
                             one(chk)
                         };
-                        results.lock().unwrap().insert(chk, st);
+                        results.lock().unwrap().insert(chk.to_owned(), st);
                     });
                 }
             });
@@ -986,7 +1065,10 @@ pub fn run(opts: Options) -> Result<bool> {
         "{summary}, {} eligible",
         plan.prepare.len() + plan.checks.len()
     );
-    for name in plan.prepare.iter().chain(&plan.checks) {
+    for (_, name) in &plan.prepare {
+        println!("  {name}")
+    }
+    for name in &plan.checks {
         println!("  {name}")
     }
     if opts.plan || plan.checks.is_empty() {
@@ -1017,7 +1099,7 @@ pub fn run(opts: Options) -> Result<bool> {
             .collect()
     };
 
-    let mut results = BTreeMap::new();
+    let mut results: BTreeMap<String, State> = BTreeMap::new();
     let mut remaining = Vec::new();
     for &name in &plan.checks {
         if !opts.no_cache
@@ -1025,7 +1107,7 @@ pub fn run(opts: Options) -> Result<bool> {
             && let Some(Some(digest)) = digests.get(name)
             && cached_hit(&cache_dir, name, digest)
         {
-            results.insert(name, State::Same);
+            results.insert(name.to_owned(), State::Same);
             continue;
         }
         remaining.push(name);

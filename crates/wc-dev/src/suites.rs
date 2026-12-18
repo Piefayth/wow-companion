@@ -7,6 +7,7 @@ pub const SHARED_RANDOM: &str = "crates/wowsim-core/tests/shared/random.rs";
 pub const BINARY: &str = "cargo build --locked --bin wow-companion";
 pub const LINT: &str = "wc-dev lint";
 pub const WORKSPACE: &str = "cargo test --workspace --locked --quiet";
+pub const WORKSPACE_BUILD: &str = "cargo test --workspace --locked --quiet --no-run";
 pub const DATA_TESTS: &str = "cargo test --bin wow-companion --locked --quiet -- data::tests::";
 pub const WORKSPACE_LINK: &str =
     "cargo test --bin wow-companion --locked --quiet -- stream::channel:: wire:: strip:: settings_page::";
@@ -35,7 +36,6 @@ pub const CLI: &str = release_test!("wc-dev", "--test cli");
 pub const REPOSITORY: &str = release_test!("wc-dev", "--test repository");
 
 pub const NAV_PREFIX: &str = release_test!("wc-nav");
-pub const NAV_BUILD: &str = release_test!("wc-nav", "--no-run");
 pub const NAVIGATION: &str = release_test!("wc-nav", "--test navigation");
 pub const NAV_WALK: &str = release_test!("wc-nav", "--test walk");
 pub const NAV_WALKMAPS: &str = release_test!("wc-nav", "--test walkmaps");
@@ -52,7 +52,6 @@ pub const TICKETS: &str = release_test!("wc-tickets");
 pub const ORCH: &str = release_test!("wc-orch");
 
 pub const WOWSIM_PREFIX: &str = release_test!("wowsim-core");
-pub const WOWSIM_BUILD: &str = release_test!("wowsim-core", "--no-run");
 pub const WOWSIM_UNIT: &str = release_test!("wowsim-core", "--lib --test engine --test lua");
 pub const GUIDES: &str = release_test!("wowsim-core", "--bin wowsim -- navigation::");
 pub const ADDONS: &str = release_test!("wowsim-core", "--test addons");
