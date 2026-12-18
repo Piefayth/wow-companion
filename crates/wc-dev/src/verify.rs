@@ -64,6 +64,7 @@ const NAVIGATION: &str = release_test!("wc-nav", "--test navigation");
 const NAV: &str = release_test!("wc-nav");
 const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet";
 const WOWSIM_CORE: &str = release_test!("wowsim-core");
+const GUIDES: &str = release_test!("wowsim-core", "--bin wowsim navigation::");
 const ADDONS: &str = release_test!("wowsim-core", "--test addons");
 const MARKET: &str = release_test!("wowsim-core", "--test market");
 const CHECKLIST: &str = release_test!("wowsim-core", "--test checklist --test checklist_growth");
@@ -193,6 +194,9 @@ fn plan(requested: &[String], files: &[String], dependents: &[String]) -> Result
             cargo.extend([SETUP, WOWSIM_CORE]);
         } else {
             cargo.push(ADDONS);
+            if nav {
+                cargo.push(GUIDES);
+            }
             if areas.iter().any(|area| area != "common") {
                 cargo.push(CHECKLIST);
             }

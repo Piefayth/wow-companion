@@ -73,6 +73,11 @@ const COMMANDS: &[Command] = &[
     command("audit", "[--minutes N] [--slot NAME] [--grep TEXT]", "merge game and PC audit timelines", |a| Some(crate::audit::command(a))),
     command("chatshot", "IMAGE NAME [X0 Y0 X1 Y1] [--max WIDTH]", "prepare a chat texture and print its markup", |a| Some(crate::chatshot::command(a))),
     command("perf", "[report | startup | reset | plans | bench]", "read live Lua timings", |a| Some(crate::diagnostics::perf(a))),
+    command("triage", "[--live] [--sv-only] [--sv-dir DIR] [--json]", "inspect the daemon, saves and live diagnostics", |a| {
+        Some(crate::settings_page::dev_permission(&Settings::load()).and_then(|()| crate::diagnostics::triage(a)).map(|text| println!("{text}")))
+    }),
+    command("hairlines", "[--keep shot.png]", "measure the live game's one-pixel borders and dividers", |a| Some(crate::diagnostics::hairlines(a))),
+    command("houselog", "[visits] [--unanswered]", "inspect saved auction house visits", |a| Some(crate::diagnostics::houselog(a))),
     command("taint-audit", "[--read] [--grep TEXT] [--out FILE]", "inspect game values written by addons", |a| Some(crate::diagnostics::taint(a))),
     command("recipes", "recipe | uses | makes | item NAME_OR_ID | catalogue", "recipes, teachers, vendors and item requirements", |a| Some(crate::recipes::command(a))),
     command("harvest", "[ACTION [ID ... | CHARACTER]] | snapshot [DIR | LAST_CHUNK | -]", "personal observations, quest history and verified journal exports", |a| Some(crate::harvest_report::command(a))),
@@ -253,7 +258,7 @@ pub(crate) fn usage() -> String {
 }
 
 fn usage_for(can_load: bool) -> String {
-    let is_dev = |c: &Command| matches!(c.name,"dev-load" | "sim-stream" | "harvest-archive" | "harvest-pull") || (c.name == "mcp" && c.args == "--dev");
+    let is_dev = |c: &Command| matches!(c.name,"hairlines" | "triage" | "dev-load" | "sim-stream" | "harvest-archive" | "harvest-pull") || (c.name == "mcp" && c.args == "--dev");
     let forms: Vec<_> = COMMANDS.iter().filter(|c| !is_dev(c) || can_load)
         .map(|c| (format!("{} {}", c.name, c.args).trim_end().to_string(), c.help)).collect();
     let width = forms.iter().map(|(form, _)| form.len()).max().unwrap_or(0);

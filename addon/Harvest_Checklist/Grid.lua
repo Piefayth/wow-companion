@@ -969,7 +969,7 @@ end
 -- trapezoid whose two sides run on along the same lines past a cut stays one. Made once and kept;
 -- pace, when given, called after each line, every 256 of its points and each cut, and through its edge's
 -- making (G.Outline: its loops chained, each line made, each hole asked; a roaming creature's took 6 ms
--- at once, and a Silithus creature's 6.2 ms between paces, tools/load_all.py, 2026-12-09).
+-- at once, and a Silithus creature's 6.2 ms between paces, wowsim load-all, 2026-12-09).
 function G.Fill(s, pace)
 	if s.fill then return s.fill end
 	local edges, ys = {}, {}

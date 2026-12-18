@@ -554,8 +554,13 @@ function SetMoney(n)
 end
 local function room()
     for b=0,NUM_BAG_SLOTS do
-        for i=1,capacity[b] or 0 do
-            if not FIXTURE_BAGS[b][i] then return b,i end
+        local slots=C_Container.GetContainerNumSlots(b) or 0
+        if slots>0 then
+            local bag=FIXTURE_BAGS[b]
+            if not bag then bag={} FIXTURE_BAGS[b]=bag end
+            for i=1,slots do
+                if not bag[i] then return b,i end
+            end
         end
     end
 end

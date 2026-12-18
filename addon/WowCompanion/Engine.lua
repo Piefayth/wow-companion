@@ -41,7 +41,7 @@
 -- same table at every run of the file, or via WC.KeptEvents / WC.KeptUpdate / WC.KeptFrame (keyed
 -- replaceable event and OnUpdate frames); a frame kept gets its scripts again from the new code,
 -- a hook kept (WC.KeptHook / WC.KeptSecureHook) calls the newest function. A file that
--- only defines functions and values needs none of it. `python -I tools/guard.py tools/load_all.py --again` runs
+-- only defines functions and values needs none of it. `wowsim load-all --again` runs
 -- every file a second time and fails on one that leaves the session otherwise than it was.
 -- (WC.Kept and its frame/event/hook helpers are Startup.lua's, the first file of ours to load.)
 ---------------------------------------------------------------------------

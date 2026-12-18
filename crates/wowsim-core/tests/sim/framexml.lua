@@ -1,6 +1,8 @@
 Platform()
-function FrameCreated(f)
+local _origFC = FrameCreated
+function FrameCreated(f, template)
     f.w,f.h,f.top=0,0,0
+    if _origFC then _origFC(f, template) end
 end
 local backdrop={}
 for _,suffix in ipairs({"","Color","BorderColor"}) do
@@ -167,9 +169,9 @@ function Apply(f,e,concrete)
             f:SetFontString(label)
             bind(f,b.parentKey,label)
             Apply(label,c)
-        elseif t=="NormalTexture" or t=="PushedTexture" or t=="HighlightTexture" or t=="CheckedTexture" or t=="DisabledTexture" then
+        elseif t=="NormalTexture" or t=="PushedTexture" or t=="HighlightTexture" or t=="CheckedTexture" or t=="DisabledTexture" or t=="ThumbTexture" then
             local tex=f:CreateTexture(resolve(f,b.name))
-            f["Set"..t](f,tex)
+            if f["Set"..t] then f["Set"..t](f,tex) end
             bind(f,b.parentKey,tex)
             Apply(tex,c)
         end

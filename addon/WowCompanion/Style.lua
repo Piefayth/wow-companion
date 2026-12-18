@@ -512,7 +512,7 @@ end
 -- its four lines (outside: round anchor, else inside its edges); hair:Colour(r, g, b, a),
 -- hair:SetShown(on). Its lines are weight hairlines wide at the scale they are shown at (measured again
 -- at every showing) and are never snapped to the pixel grid. Measured on the engine
--- (tools/hairlines.py, 2026-12-06: 24 containers and 24 small frames at fractional steps, inside a scroll frame at the window's
+-- (wow-companion hairlines, 2026-12-06: 24 containers and 24 small frames at fractional steps, inside a scroll frame at the window's
 -- scale, counted on a full-resolution capture): unsnapped, 192 lines of 192 are one full-strength
 -- pixel; snapped, 4 are not drawn at all and 8 are two pixels. The game rounds a snapped line's two
 -- edges on their own around a threshold, so a line whose edge falls near it comes out none or two

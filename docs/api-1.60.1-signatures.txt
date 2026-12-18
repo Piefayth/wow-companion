@@ -1,4 +1,4 @@
--- Blizzard's API documentation for World of Warcraft 1.60.1 build 71346 (its UI source's Blizzard_APIDocumentationGenerated), by tools/api_surface.py
+-- Blizzard's API documentation for World of Warcraft 1.60.1 build 71346 (its UI source's Blizzard_APIDocumentationGenerated), by wc-dev api-surface
 AbbreviateConfigAPI:GetAbbreviateNumberData() -> data: table
 AbbreviateConfigAPI:SetAbbreviateNumberData(data: table) [RequiresRestrictedAbbreviationBreakpoints=true SecretArguments=NotAllowed]
 AbbreviateLargeNumbers(number: number, options: NumberAbbrevOptions?) -> result: string [SecretArguments=AllowedWhenTainted]
