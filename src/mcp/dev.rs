@@ -288,8 +288,8 @@ mod tests {
             &agy["mcpServers"]["dev"],
             &codex["mcp_servers"][SERVER],
         ] {
-            assert_eq!(server["command"], "python");
-            assert_eq!(server["args"], json!(["-I", "tools/guard.py", "tools/mcp_dev.py"]));
+            assert_eq!(server["command"], "wc-dev");
+            assert_eq!(server["args"], json!(["mcp-dev"]));
         }
     }
 

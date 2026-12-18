@@ -130,6 +130,8 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Serve the checkout's developer MCP from a private copy of the debug build.
+    McpDev,
     /// Plan or run verification suites.
     Verify(verify::Options),
     /// Prove a test catches a fault: run it on an overlay of this checkout with the patch applied (exit 0 when it fails). The checkout is never written.
@@ -337,7 +339,7 @@ fn run() -> Result<bool> {
     }
     if !matches!(
         cmd,
-        Command::Run(_) | Command::Queue(_) | Command::Cargo { .. } | Command::WorkClock | Command::Orch(_)
+        Command::Run(_) | Command::Queue(_) | Command::Cargo { .. } | Command::McpDev | Command::WorkClock | Command::Orch(_)
     ) {
         fresh::check()?;
     }
@@ -354,6 +356,7 @@ fn run() -> Result<bool> {
         }
         Command::Cargo { args } => contain::run(&mut contain::cargo(&args)?, contain::DEFAULT_TIMEOUT)?,
         Command::Companion { args } => contain::run(&mut contain::companion(&args)?, contain::DEFAULT_TIMEOUT)?,
+        Command::McpDev => return contain::mcp_dev(),
         Command::Verify(options) => return verify::run(options),
         Command::Plant(plant) => return plant::run(plant),
         Command::AddonScan(s) => return scan::run(s),
