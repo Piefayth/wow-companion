@@ -72,6 +72,7 @@ impl Cell {
 
 struct Queue {
     cells: Vec<Cell>,
+    usage: wire::Lane,
     first: usize,
     session: Option<u64>,
     earliest: Option<Instant>,
@@ -81,6 +82,7 @@ impl Default for Queue {
     fn default() -> Self {
         Self {
             cells: (0..CONVERSATIONS).map(|_| Cell::default()).collect(),
+            usage: wire::Lane::default(),
             first: 0,
             session: None,
             earliest: None,
@@ -89,7 +91,12 @@ impl Default for Queue {
 }
 
 impl Queue {
+    fn dirty(&self) -> bool {
+        self.usage.dirty() || self.cells.iter().any(Cell::dirty)
+    }
+
     fn snapshot(&mut self) {
+        self.usage.snapshot();
         for c in &mut self.cells { c.snapshot() }
     }
 
@@ -108,14 +115,16 @@ impl Queue {
     // Round robin over all producers, including partially sent snapshots.
     fn freeze(&mut self, first: u16, slots: usize) -> Batch {
         let mut batch = Batch::new(first, slots);
-        let lanes = self.cells.len() * 3;
-        while self.cells.iter().any(Cell::dirty) {
+        let lanes = self.cells.len() * 3 + 1;
+        while self.dirty() {
             for _ in 0..lanes {
-                let c = &mut self.cells[self.first / 3];
-                let lane = match self.first % 3 {
-                    0 => &mut c.activity,
-                    1 => &mut c.draft,
-                    _ => &mut c.panel,
+                let lane = match self.cells.get_mut(self.first / 3) {
+                    None => &mut self.usage,
+                    Some(c) => match self.first % 3 {
+                        0 => &mut c.activity,
+                        1 => &mut c.draft,
+                        _ => &mut c.panel,
+                    },
                 };
                 if !lane.emit(&mut batch) { return batch }
                 self.first = (self.first + 1) % lanes;
@@ -130,7 +139,7 @@ static MOVED: Condvar = Condvar::new();
 static WORKER: Mutex<Option<thread::JoinHandle<()>>> = Mutex::new(None);
 
 /// The queue, whoever panicked holding it: its callers include the channel's
-/// only writer (`panel`, a kept hold's step), which a poisoned lock must not
+/// only writer (a kept hold's step), which a poisoned lock must not
 /// unwind.
 fn queue() -> MutexGuard<'static, Option<Queue>> {
     QUEUE.lock().unwrap_or_else(|p| p.into_inner())
@@ -178,7 +187,15 @@ pub(crate) fn panel(conv: u8, panel: Panel) {
     }
 }
 
-pub(crate) fn retire(conv: u8, lead: u64, attempt: u32) {
+pub(crate) fn usage(bytes: Vec<u8>) {
+    if let Some(q) = queue().as_mut() {
+        q.usage.offer(bytes);
+        MOVED.notify_one();
+    }
+}
+
+pub(crate) fn retire(slot: &str, lead: u64, attempt: u32) {
+    let Some(conv) = conversation(slot) else { return };
     if let Some(q) = queue().as_mut() {
         q.retire(conv, lead, attempt)
     }
@@ -287,7 +304,7 @@ fn run(bank: &mut bank::Bank, mut cleanup: Cleanup) -> io::Result<()> {
             return Ok(());
         }
         let j = bell(bank.state.next_seq);
-        let due = q.cells.iter().any(Cell::dirty).then_some(q.earliest.unwrap_or(now))
+        let due = q.dirty().then_some(q.earliest.unwrap_or(now))
             .filter(|_| bank.state.next_slot <= wire::CAPACITY)
             .map(|d| cleanup[j as usize - 1].map_or(d, |t| t.max(d)));
         if !due.is_some_and(|d| d <= now) {
@@ -376,7 +393,7 @@ pub(crate) fn sim_stream(
 
     let flush = |queue: &mut Queue, next_seq: &mut u16, next_slot: &mut u16, font: &mut Vec<u8>| -> io::Result<Vec<serde_json::Value>> {
         let mut emitted = Vec::new();
-        while queue.cells.iter().any(Cell::dirty) && *next_slot <= wire::CAPACITY {
+        while queue.dirty() && *next_slot <= wire::CAPACITY {
             let room = wire::FRAMES.min((wire::CAPACITY + 1 - *next_slot) as usize);
             let batch = queue.freeze(*next_slot, room);
             let frames = batch.frames(generation, *next_seq)?;
@@ -522,6 +539,19 @@ mod tests {
     fn panel(rev: u64, bytes: Vec<u8>) -> Panel { Panel { rev, bytes } }
 
     #[test]
+    fn usage_has_one_lane_and_rejoins_without_a_running_job() {
+        let mut q = Queue::default();
+        let rows = [crate::wire::Reading::empty("", "claude")];
+        q.usage.offer(crate::wire::usage(1, &rows).unwrap().1);
+        for n in 1..=2 {
+            assert!(q.dirty());
+            assert_eq!(q.freeze(n, 1).frames(1, n).unwrap().len(), 1);
+            assert!(!q.dirty());
+            q.snapshot();
+        }
+    }
+
+    #[test]
     fn repeated_resync_and_replacement_finish_the_admitted_panel() {
         let mut q = Queue::default();
         for rev in 1..=6 {
@@ -597,7 +627,7 @@ mod tests {
         let (mut slot, mut seq) = (1, 1);
         let mut measure = |name: &str, q: &mut Queue, limit: usize| {
             let start = slot;
-            while q.cells.iter().any(Cell::dirty) {
+            while q.dirty() {
                 slot += q.freeze(slot, 6).frames(1, seq).unwrap().len() as u16;
                 seq += 1;
             }

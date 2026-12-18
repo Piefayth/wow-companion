@@ -514,13 +514,13 @@ fn handle_culprit(
 ) -> Result<bool> {
     let q = store.load_queue()?;
     let max_retries = q.policy.max_ci_rounds.max(1);
-    let current = q
+    let (current, attempts, budget) = q
         .tasks
         .iter()
         .find(|t| t.id == task_id)
-        .map(|t| t.merge_retries)
-        .unwrap_or(0);
-    if current < max_retries {
+        .map(|t| (t.merge_retries, t.attempts, t.effective_attempt_budget(&q.policy)))
+        .unwrap_or((0, 0, q.policy.max_attempts.max(1)));
+    if current < max_retries && attempts < budget {
         let attempt = current + 1;
         store.update_task(task_id, |t| {
             t.status = "queued".into();
@@ -711,6 +711,9 @@ mod tests {
                 decision_answer: None,
                 merge_retries: 0,
                 merge_feedback: None,
+                attempts: 0,
+                attempt_budget: None,
+                review_backlog: Vec::new(),
             }],
         };
         store.save_queue(&q).unwrap();

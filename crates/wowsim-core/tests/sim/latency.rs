@@ -45,7 +45,7 @@ static SUITE: LazyLock<Suite> = LazyLock::new(|| serde_json::from_str(include_st
 
 fn boot(s: &mut Session, count: bool) {
     s.do_op(json!({"op":"probe","per_ms":if count {json!(PER_MS)}else{json!(false)}}));
-    s.do_op(json!({"op":"boot","rich":true,"saves":[]}));
+    s.do_op(json!({"op":"boot","fixtures":s.pack.fixtures(),"saves":[]}));
     s.sim.exec_named(&SUITE.helpers, "@input_latency_helpers").unwrap();
 }
 
@@ -470,7 +470,7 @@ fn archive_build() {
     assert!(!root().join("Harvest_Archive").exists());
     let run = |build: &str| {
         session(&root(), std::slice::from_ref(&archive), |s| {
-            s.run(&json!({"op":"boot","rich":true,"build":build}))
+            s.run(&json!({"op":"boot","fixtures":s.pack.fixtures(),"build":build}))
                 .map_err(|e| e.to_string())?;
             Ok::<_, String>(s.lua("local v,b=GetBuildInfo() return {v,b,HarvestArchiveDB.build}"))
         })
@@ -526,6 +526,9 @@ fn checkout_paths() {
     mirror(&root(), &tmp.0.join("addon"), |from, to| {
         fs::hard_link(from, to).unwrap()
     });
+    let fixtures = Path::new("crates/wowsim-core/src/fixtures.lua");
+    fs::create_dir_all(tmp.0.join(fixtures.parent().unwrap())).unwrap();
+    fs::copy(root().parent().unwrap().join(fixtures), tmp.0.join(fixtures)).unwrap();
     let mut child = std::process::Command::new(exe)
         .args(["--exact", "tests::latency::checkout_paths"])
         .env("WOWSIM_RELOCATED_TEST", &tmp.0)

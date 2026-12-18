@@ -162,7 +162,7 @@ fn compare(a: &Path, b: &Path) -> V {
 fn mutated_storyboard() -> (Temp, [V; 2]) {
     let after = Temp::new("mutated");
     let entries = session(&root(), &[], |s| {
-        s.do_op(json!({"op":"boot","rich":true}));
+        s.do_op(json!({"op":"boot","fixtures":s.pack.fixtures()}));
         s.do_op(json!({"op":"size","size":"medium"}));
         s.lua(
             r#"

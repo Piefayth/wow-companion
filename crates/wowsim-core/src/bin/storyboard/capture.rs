@@ -129,7 +129,8 @@ impl Options<'_> {
                 if scene == Scene::Cold {
                     s.sim.exec(include_str!("sell.lua"))?;
                 }
-                s.run(&json!({"op":"boot","rich":scene==Scene::Rich}))?;
+                let fixtures = (scene == Scene::Rich).then(|| s.pack.fixtures());
+                s.run(&json!({"op":"boot","fixtures":fixtures}))?;
                 start(s)
             })
         }

@@ -84,6 +84,7 @@ pub fn load_headless(maps: BTreeMap<u32, crate::tree::Map>) -> Result<Simulator>
 
 /// Inputs shared by independent VMs running against the same checkout.
 pub struct Pack {
+    fixtures: PathBuf,
     fonts: Fonts,
     art: Assets,
     maps: BTreeMap<u32, crate::tree::Map>,
@@ -122,12 +123,16 @@ impl Pack {
             );
         }
         Ok(Self {
+            fixtures: root.join("../crates/wowsim-core/src/fixtures.lua"),
             fonts,
             art,
             maps,
             data,
             addons,
         })
+    }
+    pub fn fixtures(&self) -> &Path {
+        &self.fixtures
     }
     pub fn simulator(&self) -> Result<Simulator> {
         let mut tree = Tree::new(1280, 800, self.fonts.clone());

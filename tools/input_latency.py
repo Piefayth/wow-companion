@@ -90,7 +90,7 @@ class Sim:
         try:
             self.s.call("probe", per_ms=INSTR_PER_MS if counting else False)
             self.rich = not saves
-            boot = {"rich": self.rich, "saves": [str(p) for p in saves]}
+            boot = {"fixtures": native.fixtures() if self.rich else None, "saves": [str(p) for p in saves]}
             if build is not None:
                 boot["build"] = build
             self.s.call("boot", **boot)

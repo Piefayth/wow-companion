@@ -3,7 +3,7 @@
 -- under Lua 5.1 against thousands of random schedules (delivery reordered,
 -- repeated, dropped) and checks its invariants (needs lupa). Jobs.lua draws from it.
 --
--- Only Mail advances jobs. A stream only paints a known leader's reply.
+-- Only Mail advances jobs. Stream previews belong to a known running leader.
 -- The design (docs/proposals/ledger.md, conversation-sync.md):
 -- * Job states are a join-semilattice: hearing < queued < running < an end,
 --   the first end wins. A message's state is taken only when it ranks higher.
@@ -31,6 +31,12 @@ local RANK = { hearing = 0, queued = 1, running = 2, answered = 3, cancelled = 3
 M.RANK = RANK
 local RETRY_MS, TRIES = 4000, 3
 
+-- Persist only Mail state, elapsed time and the player's cancel intent.
+local function saved(job)
+	return { slot = job.slot or "", state = job.state, asked = job.asked,
+		since = job.since, lead = job.lead, attempt = job.attempt }
+end
+
 function M.new(deps)
 	local m = setmetatable({ deps = deps, jobs = {}, views = {} }, M)
 	-- both are saved tables the caller owns: a table made here would be lost at
@@ -44,9 +50,10 @@ function M.new(deps)
 		if type(id) ~= "number" or id < cutoff or type(e) ~= "table" or not RANK[e.state] then
 			store.jobs[id] = nil
 		else
-			m.jobs[id] = { id = id, slot = e.slot or "", state = e.state, asked = e.asked,
-				since = e.since, text = e.text, lead = e.lead, attempt = e.attempt,
-				mailRound = e.mailRound, mailRevision = e.mailRevision }
+			local job = saved(e)
+			job.id = id
+			m.jobs[id] = job
+			store.jobs[id] = saved(job)
 		end
 	end
 	return m
@@ -57,18 +64,16 @@ function M:changed(turn)
 	if self.deps.changed then self.deps.changed(turn) end
 end
 
--- Only Mail state survives a reload.
 function M:save(job)
-	self.store.jobs[job.id] = { slot = job.slot, state = job.state, asked = job.asked or nil,
-		since = job.since, text = job.text, lead = job.lead, attempt = job.attempt,
-		mailRound = job.mailRound, mailRevision = job.mailRevision }
+	self.store.jobs[job.id] = saved(job)
 end
 
-local function newer(view, round, revision)
-	return view.round > (round or -1) or (view.round == round and view.revision > revision)
+local function newer(view, previous)
+	return not previous or view.round > previous.round
+		or view.round == previous.round and view.revision > previous.revision
 end
 
-function M:Drop(job)
+local function drop(self, job)
 	if job.id ~= job.lead then return end
 	job.reply, job.details = nil, nil
 	local slot = job.slot
@@ -79,10 +84,6 @@ end
 function M:Preview(view)
 	if not view then
 		if not next(self.views) then return false end
-		for _, previous in pairs(self.views) do
-			local job = self.jobs[previous.lead]
-			job.round, job.revision = nil, nil
-		end
 		self.views = {}
 		return true
 	end
@@ -91,24 +92,21 @@ function M:Preview(view)
 	-- a cancelled job shows nothing more from the press on (the player's rule, 2026-12-16)
 	if not job or job.state ~= "running" or job.cancel or job.slot ~= slot
 		or job.lead ~= job.id or job.attempt ~= view.attempt or not self:Heard() then return false end
-	local reply = job.reply
-	if view.round < math.max(job.mailRound or 0, job.round or 0,
+	local reply, activity = job.reply, self.views[slot]
+	if view.round < math.max(activity and activity.round or 0,
 		reply and reply.round or 0, job.details and job.details.round or 0) then return false end
 	if view.kind == "draft" then
-		if reply and not newer(view, reply.round, reply.revision) then return false end
-		if job.round and view.round > job.round then self.views[slot] = nil end
+		if not newer(view, reply) then return false end
+		if activity and view.round > activity.round then self.views[slot] = nil end
 		job.reply = view
 		return true
 	end
-	if not newer(view, job.round, job.revision)
-		or view.round == job.mailRound and view.revision < job.mailRevision
+	if not newer(view, activity)
 		or job.details and view.round == job.details.round and view.revision < job.details.revision then return false end
 	if reply and view.round > reply.round then job.reply = nil end
-	job.round, job.revision = view.round, view.revision
 	view.received = self.deps.now()
 	self.views[slot] = view
-	-- The headline expires when Mail overtakes a preview. The last set
-	-- of steps belongs to this attempt, not to a particular phase.
+	-- Keep steps readable when the live headline expires.
 	if (view.total or 0) > 0 or (not job.details and (view.thought or "") ~= "") then
 		job.details = view
 	end
@@ -126,7 +124,7 @@ function M:merge(entry)
 			if state ~= "running" or not entry.attempt or job.lead and job.lead ~= entry.lead
 				or job.attempt and job.attempt >= entry.attempt then return false end
 		end
-		if job.state == "running" then self:Drop(job) end
+		if job.state == "running" then drop(self, job) end
 	else
 		job = { id = id, slot = slot }
 		self.jobs[id] = job
@@ -135,7 +133,6 @@ function M:merge(entry)
 	job.state = state
 	if state == "running" then
 		job.lead, job.attempt = entry.lead, entry.attempt
-		job.round, job.revision, job.mailRound, job.mailRevision, job.text = nil, nil, nil, nil, nil
 	elseif RANK[state] == 3 then
 		job.cancel, job.endedAt = nil, self.deps.now()
 	end
@@ -152,34 +149,31 @@ function M:Mail(jobs)
 	if advanced then self:changed() end
 end
 
--- Progress belongs to the current leader and cannot start a job.
-function M:Progress(entry)
-	local job = self.jobs[entry.job]
-	if not job or job.state ~= "running" or job.slot ~= entry.slot or job.lead ~= job.id
-		or entry.lead ~= job.id or entry.attempt ~= job.attempt
-		or not newer(entry, job.mailRound, job.mailRevision) then return end
-	job.mailRound, job.mailRevision, job.text = entry.round, entry.revision, entry.text
-	if newer(entry, job.round, job.revision) then self.views[job.slot] = nil end
-	if job.reply and entry.round > job.reply.round then job.reply = nil end
-	self:save(job)
-	self:changed()
-end
-
 local function copy(t)
 	local out = {}
 	for k, v in pairs(t or {}) do out[k] = v end
 	return out
 end
 
+function M:Through(slot)
+	return self.lines[slot] or 0
+end
+
 -- Publish the line cursor only after the caller has prepared its history.
 function M:Prepare(inbox)
 	local slot, n, lines = inbox.slot or "", inbox.n, self.lines
-	local top = lines[slot] or 0
+	local top = self:Through(slot)
 	local above = lines.above and lines.above[slot]
 	if n then
 		if n <= top or above and above[n] then return end
 		above = copy(above)
-		above[n] = true
+		if inbox.who == "reset" then
+			-- A reset covers every gap below it. Later lines may already be present.
+			top = n
+			for i in pairs(above) do if i <= n then above[i] = nil end end
+		else
+			above[n] = true
+		end
 		while above[top + 1] do
 			top = top + 1
 			above[top] = nil
@@ -332,9 +326,8 @@ function M:Work(slot)
 	end
 	if work then
 		table.sort(work.ids)
-		local leader = self.jobs[work.lead]
 		work.view = self.views[slot]
-		work.text = work.view and work.view.caption or leader and leader.text or "thinking"
+		work.text = work.view and work.view.caption
 	end
 	return hearing, work
 end

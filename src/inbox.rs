@@ -164,8 +164,7 @@ impl Writes {
     /// Add a batch as the next write, at unix second `now`, and return its
     /// number. What the game will never read again leaves the earlier writes
     /// first, so no later slot load reads it:
-    /// - every message a newer one outdates (a progress line its request's, a
-    ///   dev_load the last dev_load: `message::outdated_by`);
+    /// - a dev_load superseded by a newer dev_load;
     /// - every write up to an ask's, once the PC has read the game's answer to
     ///   it (`Msg::receipt_key`): the game draws that answer only as it runs the
     ///   ask, so it has applied that write and every one before;
@@ -636,8 +635,6 @@ impl Writer {
                 else if let Some(reason) = unavailable {
                     alert |= count == SLOTS && key.game.is_some() && !writes.alerted;
                     Some(reason)
-                } else if message::progress_job(msg).is_some() && count + PROGRESS_STOP >= SLOTS {
-                    Some("last bells reserved for replies")
                 } else if !allow(msg) { Some("authorization withdrawn") }
                 else { accepted.extend(line); accepted.push(msg); None };
             results.push((msg, refusal));
@@ -720,9 +717,6 @@ impl Writer {
         Ok(())
     }
 }
-
-/// The final 14 bells are reserved for replies.
-const PROGRESS_STOP: u32 = 14;
 
 pub(crate) fn sent(addons: &Path, session: &Session) -> Option<(u64, u32)> {
     let journal = kept(&state().ok()?).ok()??;
@@ -926,28 +920,6 @@ mod tests {
             v = {}, written = 0, owner = nil, writes = {content} }}\n", crate::wire::VERSION)
     }
 
-    fn progress(job: u64, text: &str) -> Msg {
-        Msg::new("progress").text("text", text).int("job", job)
-    }
-
-    #[test]
-    fn writes_are_numbered_and_a_progress_line_leaves_the_earlier_writes() {
-        let mut writes = Writes::for_session(None, &session(7, Some(1)));
-        assert_eq!(writes.add(&[progress(1, "reading"), crate::wire::job(2, "", crate::message::State::Hearing, None, None)], 0), 1);
-        assert_eq!(writes.add(&[progress(1, "thinking")], 0), 2);
-        assert_eq!(writes.add(&[progress(1, "writing")], 0), 3);
-        assert_eq!(
-            writes.lua(&[], &[], None),
-            mail_fixture(8, 3, "{ \
-             { n = 1, messages = { { kind = \"job\", job = 2, slot = \"\", state = \"hearing\" } } }, \
-             { n = 2, messages = { } }, \
-             { n = 3, messages = { { kind = \"progress\", text = \"writing\", job = 1 } } } },\nstate = { },\nlines = { }, jobs = { }")
-        );
-        // a write left with nothing still says its number, so a gap is a loss
-        writes.add(&[progress(1, "done")], 0);
-        assert!(writes.lua(&[], &[], None).contains("{ n = 3, messages = { } }"));
-    }
-
     #[test]
     fn a_dev_load_leaves_the_last_dev_load_alone_of_the_earlier_writes() {
         let mut writes = Writes::for_session(None, &session(7, Some(1)));
@@ -969,7 +941,7 @@ mod tests {
     fn a_dev_load_leaves_the_inbox_once_the_game_answers_and_the_inbox_is_back_to_its_size() {
         let ordinary = |writes: &mut Writes| {
             writes.add(&[crate::wire::job(2, "", crate::message::State::Hearing, None, None)], 0);
-            writes.add(&[progress(1, "reading")], 0);
+            writes.add(&[Msg::new("notice").text("text", "reading")], 0);
         };
         let mut writes = Writes::for_session(None, &session(7, Some(1)));
         ordinary(&mut writes);
@@ -1167,7 +1139,7 @@ mod tests {
     #[test]
     fn the_writes_survive_a_round_trip_through_their_file() {
         let mut writes = Writes::for_session(None, &session(7, Some(1)));
-        writes.add(&[progress(1794631367206, "a \"quoted\"\nline"), Msg::new("notice").text("text", "hi")], 0);
+        writes.add(&[Msg::new("dictation").text("text", "a \"quoted\"\nline").int("job", 1794631367206u64), Msg::new("notice").text("text", "hi")], 0);
         writes.add(&[], 0);
         let back = serde_json::from_slice::<Writes>(&serde_json::to_vec(&writes).unwrap()).unwrap();
         assert_eq!(back, writes);
@@ -1178,9 +1150,9 @@ mod tests {
         let mut w = sent_in(&session(7, Some(1)), 0);
         assert_eq!(w.reduce(&[Pending::Hold("k".into(), None, 3, Delivery::Wake, None)]).unwrap(), Change::Quiet);
         let mut w: Writes = serde_json::from_value(serde_json::to_value(w).unwrap()).unwrap();
-        assert_eq!(w.reduce(&[Pending::Hold("k".into(), Some(Msg::new("usage")), 2, Delivery::Wake, None)]).unwrap(), Change::None);
+        assert_eq!(w.reduce(&[Pending::Hold("k".into(), Some(Msg::new("status")), 2, Delivery::Wake, None)]).unwrap(), Change::None);
         assert_eq!(w.revision(), 3);
-        assert!(w.reduce(&[Pending::Hold("k".into(), Some(Msg::new("usage")), 3, Delivery::Wake, None)]).is_err());
+        assert!(w.reduce(&[Pending::Hold("k".into(), Some(Msg::new("status")), 3, Delivery::Wake, None)]).is_err());
         let mut bad = serde_json::to_value(&w).unwrap();
         bad["state"] = serde_json::json!({"k":{"v":2,"lua":"{}"}});
         assert!(serde_json::from_value::<Writes>(bad).is_err());
@@ -1219,7 +1191,7 @@ mod tests {
         }
         assert!(kept(&dir).is_err());
         let mut next = kept(&path).unwrap().unwrap();
-        assert_eq!(next.add(&[progress(3, "again")], 0), 21);
+        assert_eq!(next.add(&[Msg::new("notice").text("text", "again")], 0), 21);
         for bad in ["{", "{}", r#"{"number":8,"writes":[]}"#] {
             fs::write(&path, bad).unwrap();
             assert_eq!(kept(&path).unwrap_err().kind(), io::ErrorKind::InvalidData);

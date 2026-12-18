@@ -162,10 +162,13 @@ impl Session<'_> {
                         .ok_or("missing client build")?;
                     self.sim.call_global_str2("SetBuildInfo", version, build)?;
                 }
-                let rich = flag("rich");
-                if rich {
+                let fixtures = if let Some(path) = q["fixtures"].as_str() {
+                    wowsim_core::record::file(Path::new(path));
                     self.sim.call_global_noargs("Populate")?;
-                }
+                    Some(fs::read_to_string(path)?)
+                } else {
+                    None
+                };
                 if let Some(files) = q["saves"].as_array() {
                     for file in files {
                         let path = Path::new(file.as_str().ok_or("save path")?);
@@ -180,10 +183,10 @@ impl Session<'_> {
                 let names = self.pack.boot(
                     self.sim,
                     q["frames"].as_u64().unwrap_or(3) as u32,
-                    rich.then_some(include_str!("../fixtures.lua")),
+                    fixtures.as_deref(),
                 )?;
                 self.sim.call_global_noargs("VerifyArchive")?;
-                if rich {
+                if fixtures.is_some() {
                     self.sim.call_global_noargs("StartSession")?;
                 }
                 return Ok(json!({"addons":names,"boot_ms":start.elapsed().as_secs_f64()*1000.}));
@@ -456,7 +459,7 @@ fn commands(session: &mut Session, command: &str, mut args: impl Iterator<Item =
                 .ok_or("expected SCREEN OUTPUT.png [SIZE] [MODE]")?;
             let path = args.next().ok_or("expected OUTPUT.png")?;
             for q in [
-                json!({"op":"boot","rich":true}),
+                json!({"op":"boot","fixtures":session.pack.fixtures()}),
                 json!({"op":"size","size":args.next().unwrap_or("medium".into())}),
                 json!({"op":"mode","mode":args.next().unwrap_or("controller".into())}),
                 json!({"op":"goto","screen":screen}),

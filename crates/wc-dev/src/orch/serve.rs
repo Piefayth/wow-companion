@@ -372,7 +372,21 @@ fn handle_client(mut stream: TcpStream, ctx: &ServerCtx) -> Result<()> {
         }
         ("POST", p) if p.starts_with("/api/approve/") => {
             let id = percent_decode(&p["/api/approve/".len()..]);
-            let v: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+            let v: serde_json::Value = if body.iter().all(|b| b.is_ascii_whitespace()) {
+                serde_json::Value::Null
+            } else {
+                match serde_json::from_slice(&body) {
+                    Ok(v) => v,
+                    Err(_) => {
+                        return write_response(
+                            &mut stream,
+                            "400 Bad Request",
+                            "application/json",
+                            br#"{"error":"invalid json body"}"#,
+                        );
+                    }
+                }
+            };
             let answer = v.get("answer").and_then(|s| s.as_str()).unwrap_or("").trim().to_string();
             approve_task(&ctx.store()?, &id, (!answer.is_empty()).then_some(answer.as_str()))?;
             write_json_ok(&mut stream, r#"{"ok":true}"#)
@@ -503,14 +517,22 @@ fn serve_sse(stream: &mut TcpStream, ctx: &ServerCtx) -> Result<()> {
 }
 
 pub fn approve_task(store: &Store, id: &str, answer: Option<&str>) -> Result<()> {
-    if let Some(ans) = answer {
-        let _ = store.append_decision(ans, ans, vec!["orchestration".into(), id.to_string()]);
-    }
+    // Card-specific approval answers stay scoped to this task's `decision_answer` (never appended
+    // to global `decisions.toml`, which is reserved for project-wide rules via `/api/decision`).
+    // Explicit human approval extends the monotonic attempt budget by exactly +1 attempt.
+    let policy_max = store
+        .load_queue()
+        .map(|q| q.policy.max_attempts.max(1))
+        .unwrap_or(4);
     store.update_task(id, |t| {
         t.status = "queued".into();
         t.decision_prompt = None;
         t.merge_retries = 0;
         t.merge_feedback = None;
+        let cur_budget = t.attempt_budget.unwrap_or(policy_max);
+        if t.attempts >= cur_budget {
+            t.attempt_budget = Some(t.attempts + 1);
+        }
         if let Some(ans) = answer {
             t.decision_answer = Some(ans.to_string());
         }
@@ -608,6 +630,9 @@ pub fn enqueue_task(store: &Store, title: &str, priority: &str, notes: Option<St
             decision_answer: None,
             merge_retries: 0,
             merge_feedback: None,
+            attempts: 0,
+            attempt_budget: None,
+            review_backlog: Vec::new(),
         });
         store.save_queue(&q)?;
         store.append_feed(&id, "info", format!("Enqueued ({priority}): {title}"))?;
@@ -800,6 +825,30 @@ mod tests {
     }
 
     #[test]
+    fn approve_task_does_not_leak_into_global_decisions_and_extends_budget_by_one() -> anyhow::Result<()> {
+        let base = std::env::temp_dir().join(format!("wc-orch-approve-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let store = Store::open(Some(base.join("orch")), Some(base.join("pool")))?;
+        let id = enqueue_task(&store, "Card A", "P0", None)?;
+        store.update_task(&id, |t| {
+            t.status = "blocked_on_decision".into();
+            t.attempts = 4;
+        })?;
+        approve_task(&store, &id, Some("Card-only instruction"))?;
+        assert!(
+            store.load_decisions()?.decision.is_empty(),
+            "card approval answer must never be appended to global decisions.toml"
+        );
+        let t = store.load_queue()?.tasks.into_iter().find(|t| t.id == id).unwrap();
+        assert_eq!(t.status, "queued");
+        assert_eq!(t.attempts, 4, "attempts must stay monotonic");
+        assert_eq!(t.attempt_budget, Some(5), "approval extends budget by +1");
+        assert_eq!(t.decision_answer.as_deref(), Some("Card-only instruction"));
+        let _ = fs::remove_dir_all(&base);
+        Ok(())
+    }
+
+    #[test]
     fn passphrase_and_cookie_extraction_work() {
         let phrase = generate_passphrase();
         let parts: Vec<&str> = phrase.split('-').collect();
@@ -839,7 +888,7 @@ mod tests {
         assert_eq!(t.status, "queued");
         assert!(t.decision_prompt.is_none());
         assert_eq!(t.decision_answer.as_deref(), Some("No fallback, delete it"));
-        assert_eq!(store.load_decisions()?.decision.len(), 1);
+        assert_eq!(store.load_decisions()?.decision.len(), 0);
         let _ = fs::remove_dir_all(&base);
         Ok(())
     }
