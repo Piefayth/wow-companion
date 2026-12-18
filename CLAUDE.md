@@ -9,7 +9,7 @@ This file is the lean root briefing for developers (in-game agents never load it
 - **No private-server code or data:** Nothing from TrinityCore, CMaNGOS/MaNGOS, VMaNGOS, AnoCore, AzerothCore, or Polestar databases (`data::tests::the_source_holds_no_private_server_code_or_data`). Sole accepted stopgap: GPL-3.0 `Compendium_Baseline` (QuestieDB-Forever tables, shown as unverified Tier 3 only, pared out as Harvest grows).
 - **Never play for the player / never touch the WoW window:** Casting, targeting, moving, spending, and sending are the player's press. API first (`lua` step / export); screenshots (`take_screenshot`) only to read what our own code draws unless explicitly asked.
 - **A replacement removes what it replaces in the same change:** Delete old paths, bindings, settings, fallbacks, and stale notes.
-- **`packaging/shipped.ps1` defines what ships** (`packaging/index.ps1` generates `docs/shipping.md`).
+- **`packaging/shipped.ps1` defines what ships** (`packaging/package.ps1` writes its list, `packaging/index.ps1`, into each release as `SHIPPING.md`).
 
 ## Architecture and performance
 

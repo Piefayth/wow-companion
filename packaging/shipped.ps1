@@ -1,5 +1,5 @@
 # What a release ships from the repository: the one rule package.ps1 copies by and
-# index.ps1 lists (docs/shipping.md). Each item: From (a tracked path) and To (its
+# index.ps1 lists (SHIPPING.md in each release). Each item: From (a tracked path) and To (its
 # path in the release). Beside these the release holds the build's exes and DLLs and
 # the player template and empty models/ (package.ps1).
 #

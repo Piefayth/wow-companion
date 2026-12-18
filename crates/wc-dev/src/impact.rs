@@ -31,7 +31,6 @@ pub struct Impact {
     rust_dependents: Set,
     tool_modules: Set,
     tool_dependents: Set,
-    pub(crate) shipping_index_affected: bool,
     pub(crate) linters: Vec<&'static str>,
     tests: Vec<&'static str>,
     cargo_filters: Vec<String>,
@@ -57,25 +56,6 @@ fn consumers(
         }
     }
     result
-}
-
-fn affects_shipping_index(f: &str) -> bool {
-    (f.starts_with("addon/") && f.ends_with(".toc"))
-        || matches!(
-            f,
-            "README.md"
-                | "CONTRIBUTING.md"
-                | "LICENSE"
-                | "docs/shipping.md"
-                | "docs/game-code-rules.md"
-                | "docs/taint-model.md"
-                | "docs/third-party/ImprovedForever-notes.md"
-        )
-        || f.starts_with("agent/")
-        || f.starts_with("integrations/")
-        || f.starts_with("packaging/")
-        || f.starts_with("THIRD-PARTY-LICENSES/")
-        || f.starts_with("assets/")
 }
 
 impl Impact {
@@ -114,11 +94,6 @@ impl Impact {
         list("Reverse Rust dependents", &self.rust_dependents);
         list("Tool modules", &self.tool_modules);
         list("Reverse tool dependents", &self.tool_dependents);
-        if self.shipping_index_affected {
-            println!(
-                "  Shipping index: AFFECTED (run packaging/index.ps1 + wc-dev cargo test the_shipping_index_is_current)"
-            );
-        }
         if !self.linters.is_empty() {
             println!("  Linters: {}", self.linters.join(" "));
         }
@@ -144,9 +119,6 @@ pub fn analyze(index: &Index, files: Set) -> Impact {
     for f in &result.files {
         if let Some(mods) = rust_includes.get(f) {
             result.rust_modules.extend(mods.iter().cloned());
-        }
-        if affects_shipping_index(f) {
-            result.shipping_index_affected = true;
         }
         if matches!(f.as_str(), "tools/deps_known.txt" | "tools/seams_known.txt") {
             lint_deps = true;
@@ -198,11 +170,6 @@ pub fn analyze(index: &Index, files: Set) -> Impact {
         if !m.contains('/') && !matches!(m.as_str(), "main" | "lib") {
             result.cargo_filters.push(format!("{m}::"));
         }
-    }
-    if result.shipping_index_affected {
-        result
-            .cargo_filters
-            .push("the_shipping_index_is_current".into());
     }
     result
 }

@@ -297,7 +297,6 @@ fn cargo_suite_digest(name: &str) -> Option<[u8; 32]> {
             ".mcp.json",
             ".codex/config.toml",
             ".agents/plugins/wc/mcp_config.json",
-            "docs/shipping.md",
         ] {
             let p = PathBuf::from(f);
             if p.is_file() {

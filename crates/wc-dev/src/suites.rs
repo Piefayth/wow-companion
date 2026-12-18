@@ -103,14 +103,18 @@ pub fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
         return Vec::new();
     }
     let any = |pred: fn(&str) -> bool| changed.iter().any(|p| pred(p.as_str()));
+    // A change inside a crate that a package compiles (its manifests' path dependencies).
+    let within = |crates: &[String]| changed.iter().any(|p| crates.iter().any(|c| p.starts_with(c.as_str())));
+    let (companion, setup, dev) = (
+        crate::rust::compiled_by("Cargo.toml"),
+        crate::rust::compiled_by("crates/setup/Cargo.toml"),
+        crate::rust::compiled_by("crates/wc-dev/Cargo.toml"),
+    );
     // Any tracked file can contain a repository reference or be a plant target.
     let mut cargo = vec![REPOSITORY];
-    if any(|p| {
+    if within(&companion) || any(|p| {
         p.starts_with("src/")
             || p.starts_with("tests/")
-            || p.starts_with("crates/pad/")
-            || p.starts_with("crates/voice/")
-            || p.starts_with("crates/settings/")
             || p.starts_with("addon/")
             || p.starts_with("packaging/")
             || p.starts_with("tools/")
@@ -120,7 +124,6 @@ pub fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
                     | "crates/wowsim-core/tests/agent/sandbox.lua"
                     | "Cargo.toml"
                     | "Cargo.lock"
-                    | "docs/shipping.md"
                     | ".mcp.json"
                     | ".codex/config.toml"
                     | ".agents/plugins/wc/mcp_config.json"
@@ -129,28 +132,18 @@ pub fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
         cargo.push(WORKSPACE);
     }
     let shipped_tool = shipped_tools().any(|path| changed.contains(path));
-    if shipped_tool
-        || any(|p| {
-            p.starts_with("crates/wc-dev/")
-                || p.starts_with("crates/wc-tickets/")
-                || p.starts_with("crates/settings/")
-                || p == "packaging/shipped.ps1"
-        })
-    {
+    if shipped_tool || within(&dev) || any(|p| p == "packaging/shipped.ps1") {
         cargo.push(TESTS);
     }
-    if any(|p| {
+    if within(&companion) || any(|p| {
         p.starts_with("packaging/")
             || p.starts_with("addon/")
             || p.starts_with("src/")
-            || p.starts_with("crates/settings/")
-            || p.starts_with("crates/pad/")
-            || p.starts_with("crates/voice/")
             || p == "crates/wc-dev/tests/shipping.rs"
     }) {
         cargo.push(SHIPPING);
     }
-    if any(|p| p.starts_with("crates/wc-dev/") || p.starts_with("crates/wc-tickets/") || p.starts_with("crates/settings/")) {
+    if within(&dev) {
         cargo.push(CLI);
     }
     // The orchestrator and the dev tools both run on the tickets.
@@ -178,11 +171,7 @@ pub fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
     }) {
         cargo.push(NAVIGATION);
     }
-    if any(|p| {
-        p.starts_with("crates/setup/")
-            || p.starts_with("crates/pad/")
-            || p.starts_with("crates/settings/")
-    }) {
+    if within(&setup) {
         cargo.push(SETUP);
     }
     if any(|p| p.starts_with("crates/wowsim-core/") || p.starts_with("addon/")) {

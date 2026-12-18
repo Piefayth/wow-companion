@@ -174,7 +174,7 @@ The codebase keeps **player tools** and **developer tools** on separate surfaces
 
 - **Player MCP (`wow_companion`, `wow-companion mcp`):** 18 gameplay, Compendium, economy, market gear, navigation, errand, live-draft, and screenshot tools (`src/mcp.rs`). Attached to every in-game conversation and shipped in releases.
 - **Developer MCP (`wow_companion_dev`, `wow-companion mcp --dev`, `.mcp.json` for Claude Code, `.agents/plugins/wc/` for AGY, `.codex/config.toml` for Codex, each started through `wc-dev mcp-dev`):** 4 typed engineering tools (`src/mcp/dev.rs`) running contained commands:
-  - `dev_impact` (`wc-dev impact`): cross-addon, `WC.Provide -> WC.Use`, Rust, shipping-index, and minimal test impact map.
+  - `dev_impact` (`wc-dev impact`): cross-addon, `WC.Provide -> WC.Use`, Rust, and minimal test impact map.
   - `dev_triage` (`wow-companion triage`): disk daemon/ledger/audit summary and Lua 5.1 SavedVariables constant-ceiling Doctor.
   - `dev_load` (`wow-companion dev-load`): hot-load or restore edited Lua files in the running game without `/reload`.
   - `dev_harvest_archive` runs native WoWSim's `harvest-archive` command directly. From the shell use `wow-companion harvest-archive build` to rebuild the private startup addon before installing a new checkpoint format. The compiler replays verified journal copies through the addon's own fold and checks the staged archive. `status` checks coverage. Harvest verifies checkpoint coverage before dropping saved chunks. With Link installed, it also waits for the companion to confirm its copy.
