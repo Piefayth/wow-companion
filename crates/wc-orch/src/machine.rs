@@ -88,6 +88,8 @@ pub enum Event {
     Granted { answer: Option<String> },
     /// A human stops the card; the running job is killed and its result ignored.
     Stopped,
+    /// A human archives the card; hidden off the board and auto-deleted after `archive_days`.
+    Archived,
     Launched { job: JobId, kind: JobKind, slot: String },
     /// Ignored unless `job` names the running job, so a late or duplicate result changes nothing.
     Finished { job: JobId, outcome: Outcome },
@@ -111,6 +113,7 @@ pub enum Stage {
     /// a grant checks the card again (or hands it to its worker, when the grant says something).
     BaseBroken { base: String, report: String },
     Parked,
+    Archived,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -206,7 +209,7 @@ impl TaskState {
             Stage::Check => Some(JobKind::Check),
             Stage::Review => Some(JobKind::Review),
             Stage::Ready => Some(JobKind::Merge),
-            Stage::Landed { .. } | Stage::Decide { .. } | Stage::BaseBroken { .. } | Stage::Parked => None,
+            Stage::Landed { .. } | Stage::Decide { .. } | Stage::BaseBroken { .. } | Stage::Parked | Stage::Archived => None,
         }
     }
 
@@ -222,7 +225,7 @@ impl TaskState {
     pub fn apply(&mut self, rules: Rules, event: &Event) {
         match event {
             Event::Granted { answer } => {
-                if !matches!(self.stage, Stage::Decide { .. } | Stage::BaseBroken { .. } | Stage::Parked) {
+                if !matches!(self.stage, Stage::Decide { .. } | Stage::BaseBroken { .. } | Stage::Parked | Stage::Archived) {
                     return;
                 }
                 self.tally.grants += 1;
@@ -242,6 +245,14 @@ impl TaskState {
                 self.running = None;
                 self.slot = None;
                 self.stage = Stage::Parked;
+            }
+            Event::Archived => {
+                if self.is_landed() {
+                    return;
+                }
+                self.running = None;
+                self.slot = None;
+                self.stage = Stage::Archived;
             }
             Event::Launched { job, kind, slot } => {
                 if self.next_job() != Some(*kind) {
@@ -416,7 +427,7 @@ mod tests {
             Stage::Check => 3,
             Stage::Review => 2,
             Stage::Ready => 1,
-            Stage::Landed { .. } | Stage::Decide { .. } | Stage::BaseBroken { .. } | Stage::Parked => return None,
+            Stage::Landed { .. } | Stage::Decide { .. } | Stage::BaseBroken { .. } | Stage::Parked | Stage::Archived => return None,
         };
         Some((s.remaining, stage, s.batch_limit, u8::from(s.running.is_none())))
     }

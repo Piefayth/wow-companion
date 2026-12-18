@@ -2,13 +2,14 @@
 //! starts, describes each job, records its launch, and hands it to a launcher.
 use crate::{
     exec::{self, JobCard, JobSpec},
-    machine::{Event, JobKind, TaskState},
+    git,
+    machine::{Event, JobKind, Stage, TaskState},
     model::{QueueFile, Task},
     prompts,
     schedule::{self, Card, Plan},
     store::Store,
 };
-use anyhow::Result;
+use anyhow::{Result, bail};
 use std::{
     collections::BTreeMap,
     path::PathBuf,
@@ -81,8 +82,85 @@ impl View {
     }
 }
 
-/// One pass: lost jobs become `Lost`, then every job the plan allows is launched.
+/// Open cards (neither landed nor archived) that list `id` in `depends_on`.
+pub(crate) fn open_dependents(store: &Store, queue: &QueueFile, id: &str) -> Result<Vec<String>> {
+    let mut waiting = Vec::new();
+    for other in &queue.tasks {
+        if other.id == id || !other.depends_on.iter().any(|d| d == id) {
+            continue;
+        }
+        let st = store.state(other, &queue.policy)?;
+        if !matches!(st.stage, Stage::Landed { .. } | Stage::Archived) {
+            waiting.push(other.id.clone());
+        }
+    }
+    Ok(waiting)
+}
+
+/// Permanently remove a non-running card (queue entry, journal, feed, spec) and delete its git
+/// branch unless it is `base_branch`, shared with another remaining card, or checked out.
+pub fn delete(store: &Store, id: &str) -> Result<()> {
+    store.locked(|| {
+        let mut queue = store.queue()?;
+        let Some(pos) = queue.tasks.iter().position(|t| t.id == id) else {
+            bail!("no card {id}");
+        };
+        let state = store.state(&queue.tasks[pos], &queue.policy)?;
+        if state.running.is_some() {
+            bail!("{id} is running; stop it first");
+        }
+        let deps = open_dependents(store, &queue, id)?;
+        if !deps.is_empty() {
+            bail!("cannot delete {id}: waited on by {}", deps.join(", "));
+        }
+        let removed = queue.tasks.remove(pos);
+        let branch = removed.branch_name();
+        let shared = queue.tasks.iter().any(|t| t.branch_name() == branch);
+        store.delete_card_holding_lock(id, &queue)?;
+        let repo = std::path::Path::new(&queue.policy.repo);
+        if branch != queue.policy.base_branch
+            && !shared
+            && repo.exists()
+            && git::git_ok(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")])
+        {
+            let _ = git::git_ok(repo, &["branch", "-D", &branch]);
+        }
+        Ok(())
+    })
+}
+
+/// Permanently delete archived cards whose archive timestamp is older than `policy.archive_days`.
+pub fn sweep_archived(store: &Store, now_ts: u64) -> Result<Vec<String>> {
+    let queue = store.queue()?;
+    if queue.policy.archive_days == 0 {
+        return Ok(Vec::new());
+    }
+    let cutoff = u64::from(queue.policy.archive_days) * 86_400;
+    let mut expired = Vec::new();
+    for task in &queue.tasks {
+        if store.state(task, &queue.policy)?.stage != Stage::Archived {
+            continue;
+        }
+        let since = store.journal(&task.id)?.last().map_or(0, |e| e.ts);
+        if since > 0 && now_ts.saturating_sub(since) >= cutoff {
+            expired.push(task.id.clone());
+        }
+    }
+    let mut deleted = Vec::new();
+    for id in expired {
+        if delete(store, &id).is_ok() {
+            deleted.push(id);
+        }
+    }
+    Ok(deleted)
+}
+
+/// One pass: sweep expired archived cards (when not paused), record lost jobs, then launch every
+/// job the plan allows.
 pub fn tick(store: &Store, launcher: &mut dyn Launcher, hold: Option<&str>) -> Result<()> {
+    if !store.paused() {
+        let _ = sweep_archived(store, crate::store::now());
+    }
     let view = View::read(store)?;
     let mut lost = false;
     for (task, state) in view.queue.tasks.iter().zip(&view.states) {
