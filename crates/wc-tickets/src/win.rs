@@ -47,6 +47,14 @@ unsafe extern "system" {
     fn OpenSemaphoreW(access: u32, inherit: i32, name: *const u16) -> Handle;
     fn ReleaseSemaphore(h: Handle, n: i32, previous: *mut i32) -> i32;
     fn CloseHandle(h: Handle) -> i32;
+    fn CreateJobObjectW(sa: *const c_void, name: *const u16) -> Handle;
+    fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
+    fn TerminateJobObject(job: Handle, code: u32) -> i32;
+}
+
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    fn NtResumeProcess(process: Handle) -> i32;
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -330,6 +338,40 @@ pub fn spawn_detached(program: &std::path::Path, args: &[&str], envs: &[(&str, &
         }
     }
     Err(io::Error::last_os_error())
+}
+
+/// Wait up to `ms` for `handle` (a process) to be signalled; false if the time ran out.
+pub fn wait(handle: Handle, ms: u32) -> bool {
+    // SAFETY: the handle is live for the call.
+    unsafe { WaitForMultipleObjects(1, &handle, 0, ms.min(INFINITE - 1)) == WAIT_OBJECT_0 }
+}
+
+/// A job object holding a program and everything it starts, so all of it can be stopped at once.
+pub fn job() -> io::Result<Owned> {
+    // SAFETY: no attributes, no name.
+    let h = unsafe { CreateJobObjectW(null(), null()) };
+    if h.is_null() { Err(io::Error::last_os_error()) } else { Ok(Owned(h)) }
+}
+
+/// Put a process started suspended into `job`, then let it run: nothing it starts escapes.
+pub fn assign_and_resume(job: &Owned, process: Handle) -> io::Result<()> {
+    // SAFETY: both handles are live for the calls.
+    unsafe {
+        if AssignProcessToJobObject(job.0, process) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let status = NtResumeProcess(process);
+        if status < 0 {
+            return Err(io::Error::other(format!("resuming the process: NTSTATUS {status:#x}")));
+        }
+    }
+    Ok(())
+}
+
+/// Stop every process in `job`.
+pub fn terminate(job: &Owned, code: u32) {
+    // SAFETY: the handle is live for the call.
+    unsafe { TerminateJobObject(job.0, code) };
 }
 
 #[cfg(test)]

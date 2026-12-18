@@ -47,7 +47,6 @@ pub struct Options {
     no_cache: bool,
 }
 
-const TIMEOUT: u32 = contain::DEFAULT_TIMEOUT;
 const CACHE: &str = "target/verify";
 
 fn prerequisite(name: &str) -> Option<&'static str> {
@@ -380,10 +379,10 @@ fn check(name: &str, opts: &Options, env: &Environment) -> Result<State> {
     let output = fs::File::create(&log)?;
     let mut cmd = command(name, env)?;
     cmd.stdout(output.try_clone()?).stderr(output);
-    // Lint computes on one ticket. A Cargo suite holds none: its compiles and test binaries
-    // take their own, so they are not squeezed through one.
-    let _held = if name.starts_with("cargo ") { None } else { contain::on_ticket(&mut cmd)? };
-    let stats = contain::run(&mut cmd, TIMEOUT)?;
+    // Lint computes on one ticket, stopped past the hold limit. A Cargo suite holds none: its
+    // compiles and test binaries take their own (each stopped past the limit), so they are not
+    // squeezed through one.
+    let stats = if name.starts_with("cargo ") { contain::run(&mut cmd)? } else { contain::run_on_ticket(&mut cmd)? };
     let ok = stats.exit_code == Some(0);
     let state = if ok { "ok" } else { "FAIL" };
     println!(
@@ -394,7 +393,7 @@ fn check(name: &str, opts: &Options, env: &Environment) -> Result<State> {
         stats.processes
     );
     if stats.exit_code.is_none() {
-        println!("{name} timed out after {TIMEOUT} s");
+        println!("{}", wc_tickets::overtime(std::ffi::OsStr::new(name)));
     }
     if !ok {
         println!("{}", String::from_utf8_lossy(&fs::read(log)?).trim_end());

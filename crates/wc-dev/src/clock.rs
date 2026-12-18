@@ -8,7 +8,7 @@ pub fn build() -> Result<PathBuf> {
         "build", "--manifest-path", "crates/wc-dev/Cargo.toml", "--release",
         "--locked", "--quiet", "--example", "work_clock",
     ].map(String::from);
-    let stats = contain::run(&mut contain::cargo(&args)?, contain::DEFAULT_TIMEOUT)?;
+    let stats = contain::run(&mut contain::cargo(&args)?)?;
     ensure!(stats.exit_code == Some(0), "work_clock build failed");
     Ok(std::path::absolute(format!(
         "crates/wc-dev/target/release/examples/{}work_clock{}",

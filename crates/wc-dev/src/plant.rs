@@ -65,14 +65,6 @@ pub struct Plant {
     /// Patches `git apply` takes at the checkout root, each planted alone; a folder means its `.patch` files.
     #[arg(required = true)]
     patches: Vec<PathBuf>,
-    /// Each run's limit.
-    #[arg(
-        long,
-        default_value_t = contain::DEFAULT_TIMEOUT,
-        value_parser = clap::value_parser!(u32).range(1..),
-        value_name = "SECONDS"
-    )]
-    timeout: u32,
     /// The test command, run at the overlay's root.
     #[arg(last = true, required = true)]
     test: Vec<String>,
@@ -465,7 +457,7 @@ impl Overlay {
                 cmd.env(var, self.tree.join(path));
             }
         }
-        let (code, output) = teed(cmd, plant.timeout)?;
+        let (code, output) = teed(cmd)?;
         Ok((code, output, start.elapsed().as_secs_f64()))
     }
 
@@ -491,7 +483,7 @@ impl Overlay {
             return Ok((
                 vec![match code {
                     Some(code) => format!("test fails without the plant (exit {code}, {secs:.1} s): it proves nothing"),
-                    None => format!("test runs past {} s without the plant", plant.timeout),
+                    None => format!("a test program ran past the {} s hold limit without the plant", wc_tickets::hold_limit().as_secs()),
                 }],
                 0,
             ));
@@ -508,7 +500,7 @@ impl Overlay {
             let name = &fault.name;
             lines.push(match code {
                 Some(0) => format!("NOT CAUGHT {name}: the test passed ({secs:.1} s)"),
-                None => format!("inconclusive {name}: the test ran past {} s", plant.timeout),
+                None => format!("inconclusive {name}: a test program ran past the {} s hold limit", wc_tickets::hold_limit().as_secs()),
                 Some(code) if !missing.is_empty() => {
                     format!("NOT CAUGHT {name}: the test failed (exit {code}, {secs:.1} s) without printing {missing:?}")
                 }
@@ -534,8 +526,9 @@ fn file_id(path: &Path) -> std::io::Result<(u32, u64)> {
     Ok((info.dwVolumeSerialNumber, (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow)))
 }
 
-/// Run `cmd` contained, its output shown as it comes and returned.
-fn teed(mut cmd: Command, timeout: u32) -> Result<(Option<i32>, String)> {
+/// Run `cmd` contained, its output shown as it comes and returned. The code is none when a test
+/// program in it was stopped for holding its tickets too long: a hang, not a verdict.
+fn teed(mut cmd: Command) -> Result<(Option<i32>, String)> {
     let (mut reader, writer) = std::io::pipe()?;
     cmd.stdout(writer.try_clone()?).stderr(writer);
     let echo = std::thread::spawn(move || {
@@ -546,10 +539,11 @@ fn teed(mut cmd: Command, timeout: u32) -> Result<(Option<i32>, String)> {
         }
         String::from_utf8_lossy(&all).into_owned()
     });
-    let stats = contain::run(&mut cmd, timeout);
+    let stats = contain::run(&mut cmd);
     drop(cmd);
     let output = echo.join().map_err(|_| anyhow::anyhow!("output reader failed"))?;
-    Ok((stats?.exit_code, output))
+    let code = stats?.exit_code.filter(|_| !output.contains(wc_tickets::OVERTIME));
+    Ok((code, output))
 }
 
 fn git_with_index(root: &Path, index: &Path, store: &Store, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>> {

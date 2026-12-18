@@ -42,8 +42,6 @@ unsafe extern "system" {
     fn NtResumeProcess(process: RawHandle) -> i32;
 }
 
-pub const DEFAULT_TIMEOUT: u32 = 900;
-
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct Stats {
     pub exit_code: Option<i32>,
@@ -59,13 +57,6 @@ pub struct Run {
     mem_gb: usize,
     #[arg(long, value_parser = gib)]
     total_gb: Option<usize>,
-    #[arg(
-        long,
-        default_value_t = DEFAULT_TIMEOUT,
-        value_parser = clap::value_parser!(u32).range(1..),
-        value_name = "SECONDS"
-    )]
-    timeout: u32,
     #[arg(long, value_name = "DIR")]
     cwd: Option<PathBuf>,
     #[arg(required = true, trailing_var_arg = true)]
@@ -92,11 +83,6 @@ impl Run {
         Ok(())
     }
 
-    #[cfg(test)]
-    pub(crate) fn timeout(&self) -> u32 {
-        self.timeout
-    }
-
     fn build_command(&self) -> Command {
         let mut command = Command::new(&self.program[0]);
         command.args(&self.program[1..]);
@@ -106,22 +92,13 @@ impl Run {
         command
     }
 
+    /// `wc-dev queue`: on one ticket, stopped past the hold limit.
     pub fn execute(self) -> Result<Stats> {
         self.validate()?;
         let mut command = self.build_command();
-        measure(&mut command, self.mem_gb, self.total_gb, self.timeout)
+        let held = on_ticket(&mut command)?;
+        measure(&mut command, self.mem_gb, self.total_gb, held.as_ref().map(|_| wc_tickets::hold_limit()))
     }
-
-    pub fn execute_queued(self) -> Result<Stats> {
-        self.validate()?;
-        let mut command = self.build_command();
-        let _held = on_ticket(&mut command)?;
-        measure(&mut command, self.mem_gb, self.total_gb, self.timeout)
-    }
-}
-
-pub(crate) fn timeout_millis(timeout: u32) -> u32 {
-    timeout.saturating_mul(1000).min(u32::MAX - 1)
 }
 
 /// The player's companion's Cargo profile (root Cargo.toml): its own folder, `target/companion`,
@@ -382,7 +359,7 @@ fn ensure_cache_server(cmd: &Command) {
 /// Put `cmd` on one CPU ticket, held until the returned guard drops, which its descendants share
 /// as their jobserver (a `wc-dev queue` job, a verify check, a coverage suite). Under an ancestor
 /// that holds tickets, the command already shares that allotment and takes nothing more.
-pub fn on_ticket(cmd: &mut Command) -> Result<Option<(wc_tickets::Lease, wc_tickets::Exported)>> {
+fn on_ticket(cmd: &mut Command) -> Result<Option<(wc_tickets::Lease, wc_tickets::Exported)>> {
     if std::env::var_os(wc_tickets::INHERITED_ENV).is_some_and(|v| !v.is_empty()) {
         return Ok(None);
     }
@@ -418,11 +395,21 @@ fn non_system_cache_dir(candidates: &[PathBuf], system_drive: &str) -> Option<Pa
     None
 }
 
-pub fn run(cmd: &mut Command, timeout: u32) -> Result<Stats> {
-    measure(cmd, job::EACH, Some(job::TOTAL), timeout)
+/// Run `cmd` contained, as long as it takes: it holds no ticket, so no time limit is its own
+/// (whatever it runs on tickets is stopped by its own holder past the hold limit).
+pub fn run(cmd: &mut Command) -> Result<Stats> {
+    measure(cmd, job::EACH, Some(job::TOTAL), None)
 }
 
-fn measure(cmd: &mut Command, each: usize, total: Option<usize>, timeout: u32) -> Result<Stats> {
+/// Run `cmd` contained on one ticket (`on_ticket`), stopped once it has held it past
+/// `wc_tickets::hold_limit`.
+pub fn run_on_ticket(cmd: &mut Command) -> Result<Stats> {
+    let held = on_ticket(cmd)?;
+    measure(cmd, job::EACH, Some(job::TOTAL), held.as_ref().map(|_| wc_tickets::hold_limit()))
+}
+
+/// `exit_code` is none when `limit` ran out and the whole tree was stopped.
+fn measure(cmd: &mut Command, each: usize, total: Option<usize>, limit: Option<Duration>) -> Result<Stats> {
     const SUSPENDED: u32 = 4;
     ensure_cache_server(cmd);
     let start = Instant::now();
@@ -443,12 +430,16 @@ fn measure(cmd: &mut Command, each: usize, total: Option<usize>, timeout: u32) -
         }
         let status = NtResumeProcess(process);
         ensure!(status >= 0, "resume process: NTSTATUS {status:#x}");
-        let millis = timeout_millis(timeout);
+        const INFINITE: u32 = u32::MAX;
+        let millis = limit.map_or(INFINITE, |l| l.as_millis().min(u128::from(INFINITE - 1)) as u32);
         let timed_out = match WaitForSingleObject(process, millis) {
             0 => false,
             258 => true,
             _ => return Err(std::io::Error::last_os_error().into()),
         };
+        if timed_out {
+            eprintln!("{}", wc_tickets::overtime(cmd.get_program()));
+        }
         let mut counts = Accounting::default();
         let mut limits = job::Extended::default();
         loop {
@@ -518,13 +509,6 @@ mod tests {
         for chosen in ["--features vulkan", "--no-default-features", "-F cuda", "--profile dev", "--release", "--manifest-path=x/Cargo.toml"] {
             assert!(companion_plan(&words(chosen), cuda.clone()).is_err(), "{chosen}");
         }
-    }
-
-    #[test]
-    fn timeout_millis_never_returns_infinite() {
-        assert_eq!(timeout_millis(1), 1_000);
-        assert_eq!(timeout_millis(DEFAULT_TIMEOUT), DEFAULT_TIMEOUT * 1000);
-        assert_eq!(timeout_millis(u32::MAX), u32::MAX - 1);
     }
 
     #[test]

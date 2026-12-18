@@ -35,7 +35,7 @@ pub struct Session {
 pub enum Outcome {
     /// The worker ended its turn; everything it wrote is committed at `head`.
     Worked { session: Option<Session>, head: String },
-    /// The agent exited badly or ran out of time.
+    /// The agent exited badly (a crash, a refusal for quota, a bad flag).
     AgentFailed { session: Option<Session>, reason: String },
     Passed { base: String, head: String },
     /// A check failed, or the branch conflicts with base. `log` holds the full output.
@@ -416,7 +416,7 @@ mod tests {
         match kind {
             JobKind::Work => vec![
                 Outcome::Worked { session: s(), head: "h1".into() },
-                Outcome::AgentFailed { session: s(), reason: "timeout".into() },
+                Outcome::AgentFailed { session: s(), reason: "quota".into() },
             ],
             JobKind::Check => vec![
                 Outcome::Passed { base: "b".into(), head: "h1".into() },

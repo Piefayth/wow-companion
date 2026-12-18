@@ -1,6 +1,6 @@
 //! The board in game: pushes the cards to a conversation panel (default `c2`, the Orch tab)
 //! through `wow-companion panel-draft`, costing no tokens. Lives here, never in the shipped
-//! companion (D009).
+//! companion.
 use crate::{
     commands::{self, CardStatus, Column, Status},
     machine::Stage,

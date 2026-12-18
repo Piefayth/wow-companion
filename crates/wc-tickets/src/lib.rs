@@ -42,9 +42,28 @@ pub const NEXT_WRAPPER_ENV: &str = "WC_TICKETS_NEXT_WRAPPER";
 /// Where `serve` reads its budget from, if not the default file.
 pub const BUDGET_ENV: &str = "WC_TICKETS_BUDGET_FILE";
 
+/// Seconds one holder may keep its tickets, if not the default (tests set it).
+pub const HOLD_ENV: &str = "WC_TICKETS_HOLD_SECS";
+const HOLD_DEFAULT_SECS: u64 = 900;
+
 /// Every variable through which a process inherits its ticket setting, for a process that must
 /// start outside it (a test's own broker).
-pub const ENV_VARS: [&str; 8] = [PIPE_ENV, PRIORITY_ENV, TESTS_MAX_ENV, RUSTC_MAX_ENV, NEXT_WRAPPER_ENV, BUDGET_ENV, INHERITED_ENV, IDLE_ENV];
+pub const ENV_VARS: [&str; 9] = [PIPE_ENV, PRIORITY_ENV, TESTS_MAX_ENV, RUSTC_MAX_ENV, NEXT_WRAPPER_ENV, BUDGET_ENV, INHERITED_ENV, IDLE_ENV, HOLD_ENV];
+
+/// The longest a holder may compute on its tickets, counted from their grant, never from when it
+/// asked: time spent waiting for tickets is not running. The holder stops its own work past it.
+pub fn hold_limit() -> Duration {
+    Duration::from_secs(std::env::var(HOLD_ENV).ok().and_then(|s| s.parse().ok()).unwrap_or(HOLD_DEFAULT_SECS))
+}
+
+/// How every holder stopped for overtime says so, so its caller can tell a hang from a failure.
+pub const OVERTIME: &str = "wc-tickets: stopped after holding its tickets for";
+/// The exit code of work stopped for overtime.
+pub const OVERTIME_EXIT: i32 = 124;
+
+pub fn overtime(program: &std::ffi::OsStr) -> String {
+    format!("{OVERTIME} {} s: {}", hold_limit().as_secs(), program.to_string_lossy())
+}
 
 pub fn pipe_name() -> String {
     std::env::var(PIPE_ENV).unwrap_or_else(|_| "wc-tickets".into())
@@ -381,7 +400,8 @@ pub enum Kind {
 
 /// Run `program args` holding tickets: from the jobserver an ancestor exported if there is one,
 /// else from the broker (at least one, up to `max` of those free). The program's jobserver and
-/// test threads match what it holds; its own children inherit the same allotment.
+/// test threads match what it holds; its own children inherit the same allotment. Past
+/// `hold_limit` it is stopped with everything it started, and exits `OVERTIME_EXIT`.
 pub fn run(kind: Kind, name: &str, max: u32, program: OsString, args: &[OsString], start: impl Fn() -> io::Result<()>) -> io::Result<i32> {
     let max = max.max(1);
     // Kept alive until the program exits: the lease, or the inherited tokens taken (given back
@@ -422,11 +442,32 @@ pub fn run(kind: Kind, name: &str, max: u32, program: OsString, args: &[OsString
         Kind::Compiler => cmd.env("CARGO_MAKEFLAGS", format!("-j{held} --jobserver-auth={jobserver}")),
         Kind::Tests => cmd.env_remove("CARGO_MAKEFLAGS").env("RUST_TEST_THREADS", held.to_string()),
     };
-    let status = cmd.status();
+    let shown = cmd.get_program().to_os_string();
+    let code = (|| {
+        use std::os::windows::{io::AsRawHandle, process::CommandExt};
+        const CREATE_SUSPENDED: u32 = 4;
+        // In a job of its own from its first instruction, so past the limit everything it
+        // started stops with it.
+        let job = win::job()?;
+        let mut child = cmd.creation_flags(CREATE_SUSPENDED).spawn()?;
+        if let Err(e) = win::assign_and_resume(&job, child.as_raw_handle()) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(e);
+        }
+        let limit = hold_limit().as_millis().min(u128::from(u32::MAX)) as u32;
+        if win::wait(child.as_raw_handle(), limit) {
+            return Ok(child.wait()?.code().unwrap_or(1));
+        }
+        eprintln!("{}", overtime(&shown));
+        win::terminate(&job, OVERTIME_EXIT as u32);
+        child.wait()?;
+        Ok(OVERTIME_EXIT)
+    })();
     if let Some((sem, n)) = inherited {
         win::give(&sem, n);
     }
-    Ok(status?.code().unwrap_or(1))
+    code
 }
 
 /// Seconds a broker with nothing held or waiting stays up before it exits; the next request

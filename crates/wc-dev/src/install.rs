@@ -1,4 +1,4 @@
-//! Atomic closed-game bundle installer (`D001`):
+//! Atomic closed-game bundle installer:
 //! Checks WoW is closed (unless `--allow-live`), builds the player's companion via
 //! `wc-dev companion`, and installs addons/slots via `target/companion/wow-companion.exe install`.
 use anyhow::{Context, Result, bail};
@@ -7,7 +7,7 @@ use std::{path::Path, process::Command};
 pub fn run(repo_root: &Path, wc_dev_exe: &Path, allow_live: bool) -> Result<()> {
     if !allow_live && wow_running() {
         bail!(
-            "Wow.exe is running. Close WoW first (D001: message-format/bundle installs run with WoW closed), or pass --allow-live."
+            "Wow.exe is running. Close WoW first (installs run with WoW closed), or pass --allow-live."
         );
     }
 

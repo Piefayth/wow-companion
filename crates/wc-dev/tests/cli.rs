@@ -143,9 +143,10 @@ fn native_tree_limits_accounting_and_exit_code() {
         }
         return;
     }
+    let t = tickets("limits", 1);
     let output = spawn(
-        Command::new(env!("CARGO_BIN_EXE_wc-dev"))
-            .args(["run", "--mem-gb", "0.125", "--total-gb", "0.25", "--"])
+        t.cmd()
+            .args(["queue", "--mem-gb", "0.125", "--total-gb", "0.25", "--"])
             .arg(exe),
         "parent",
     );
@@ -163,26 +164,6 @@ fn native_tree_limits_accounting_and_exit_code() {
     assert!((0.0..128.0).contains(&stats["peak_mb"].as_f64().unwrap()));
 }
 
-#[test]
-fn timeout_kills_process_tree_and_rejects_zero() {
-    let run = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_wc-dev")).args(args).output().unwrap();
-    let output = run(&[
-        "run",
-        "--timeout",
-        "1",
-        "python",
-        "-I",
-        "-c",
-        "import subprocess,sys;subprocess.run([sys.executable,'-I','-c','import time;time.sleep(20)'])",
-    ]);
-    assert_eq!(output.status.code(), Some(124), "{output:?}");
-    let stats: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
-    assert!(stats["exit_code"].is_null());
-    assert_eq!(stats["processes"], 2);
-
-    let zero = run(&["run", "--timeout", "0", "--", "python", "-I", "-c", "pass"]);
-    assert!(!zero.status.success(), "--timeout 0 must be rejected: {zero:?}");
-}
 
 #[test]
 fn repository_impact() {
@@ -318,12 +299,10 @@ impl Tickets {
     /// wc-dev as the outermost build, whatever build runs these tests.
     fn cmd(&self) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_wc-dev"));
-        cmd.env(wc_tickets::PIPE_ENV, &self.pipe)
-            .env(wc_tickets::BUDGET_ENV, self.dir.join("budget"))
-            .env_remove(wc_tickets::INHERITED_ENV)
-            .env_remove(wc_tickets::PRIORITY_ENV)
-            .env_remove(wc_tickets::NEXT_WRAPPER_ENV)
-            .env_remove("RUSTC_WRAPPER");
+        for key in wc_tickets::ENV_VARS.iter().chain(&["RUSTC_WRAPPER"]) {
+            cmd.env_remove(key);
+        }
+        cmd.env(wc_tickets::PIPE_ENV, &self.pipe).env(wc_tickets::BUDGET_ENV, self.dir.join("budget"));
         cmd
     }
 
@@ -457,15 +436,27 @@ fn queue_cwd_containment_and_timeout() {
     assert!(!missing.status.success());
     assert!(String::from_utf8_lossy(&missing.stderr).contains("working directory does not exist"));
 
-    let timed_out = t
+    // Held past the hold limit: the job and everything it started are stopped, and it says so.
+    let overtime = t
         .cmd()
-        .args(["queue", "--timeout", "1", "--", "python", "-I", "-c", "import time; time.sleep(20)"])
+        .env(wc_tickets::HOLD_ENV, "1")
+        .args([
+            "queue",
+            "--",
+            "python",
+            "-I",
+            "-c",
+            "import subprocess,sys;subprocess.run([sys.executable,'-I','-c','import time;time.sleep(20)'])",
+        ])
         .output()
         .unwrap();
-    assert_eq!(timed_out.status.code(), Some(124), "{timed_out:?}");
-    let stats: serde_json::Value = serde_json::from_slice(&timed_out.stderr).unwrap();
+    assert_eq!(overtime.status.code(), Some(wc_tickets::OVERTIME_EXIT), "{overtime:?}");
+    let stderr = String::from_utf8_lossy(&overtime.stderr);
+    assert!(stderr.contains(wc_tickets::OVERTIME), "{stderr}");
+    let stats: serde_json::Value = serde_json::from_str(stderr.lines().last().unwrap()).unwrap();
     assert!(stats["exit_code"].is_null());
-    t.until("the timed-out job's ticket back", |s| s.held == 0);
+    assert_eq!(stats["processes"], 2);
+    t.until("the stopped job's ticket back", |s| s.held == 0);
 }
 
 /// A crate of `leaves` independent library crates under one top crate, compiled through
@@ -566,7 +557,7 @@ fn work_nested_under_a_held_ticket_draws_from_it_and_cannot_deadlock() {
         .cmd()
         .current_dir(&ws)
         .env("RUSTC_WRAPPER", ws.join("logger.cmd"))
-        .args(["queue", "--timeout", "600", "--", exe, "cargo", "build", "--offline", "-q"])
+        .args(["queue", "--", exe, "cargo", "build", "--offline", "-q"])
         .output()
         .unwrap();
     assert!(built.status.success(), "{built:?}");

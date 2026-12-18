@@ -20,7 +20,7 @@ pub struct Policy {
     pub tries: u32,
     /// Most cards merged and checked together.
     pub max_batch: usize,
-    /// D007: while a P0 card is in flight or runnable, no other card claims a slot.
+    /// While a P0 card is in flight or runnable, no other card claims a slot.
     pub p0_lock: bool,
     /// While the P0 lock holds, a P1 card whose lane no P0 card uses may still claim a slot.
     pub p0_backfill_disjoint: bool,
@@ -41,8 +41,6 @@ pub struct Policy {
     /// Run in the main checkout after each landing (by the merge job, once it has recorded the
     /// landing), with the checkout's tools first on PATH, one landing at a time.
     pub after_land: Vec<Vec<String>>,
-    /// Seconds an agent run may take before it is stopped and counted as failed.
-    pub agent_timeout_s: u64,
 }
 
 impl Default for Policy {
@@ -75,7 +73,6 @@ impl Default for Policy {
                     "data::tests".into(),
                 ],
             ],
-            agent_timeout_s: 2700,
         }
     }
 }

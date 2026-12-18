@@ -16,7 +16,6 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::mpsc,
-    time::Duration,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -160,7 +159,6 @@ fn run_agent(
         dir,
         prompt,
         resume,
-        timeout: Duration::from_secs(job.policy.agent_timeout_s),
         path_first: tools(job, dir),
         last_message: &last_message,
     };

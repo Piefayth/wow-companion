@@ -17,7 +17,7 @@ This file is the lean root briefing for developers (in-game agents never load it
 - **Standalone tab boundaries:** `Compendium` and `Counter` must never hard-depend on `WowCompanion_Agent` or `WowCompanion_Link`. Personal automations live in `player/tools/`, never hardcoded into shipped Rust.
 - **One-way Rust / Python boundary (no new Python scripts):** Rust owns runtime engines, linters/harnesses/hooks (`crates/wc-dev`), orchestration (`crates/wc-orch`), CPU tickets (`crates/wc-tickets`), nav pipeline (`crates/wc-nav`), and simulator (`crates/wowsim-core`). Never add new throwaway `.py` scripts; continue porting remaining Python tools into Rust crates and deleting the Python originals.
 - **Strict Lua 5.1 coroutine discipline:** Never `coroutine.yield()` across C-call/metamethod boundaries (`pcall`, `xpcall`, `WC.Perf.Wrap`, `table.sort`, `string.gsub`, `__index`/`__newindex`); failed background jobs must settle into error state.
-- **Defend timeliness while WoW is open:** Always build and test through `wc-dev` (`wc-dev cargo`, `wc-dev run`, `wc-dev queue`, `wc-dev verify`, `wc-dev coverage`) — never invoke bare build commands or sleep/poll loops inside an agent turn.
+- **Defend timeliness while WoW is open:** Always build and test through `wc-dev` (`wc-dev cargo`, `wc-dev queue`, `wc-dev verify`, `wc-dev coverage`) — never invoke bare build commands or sleep/poll loops inside an agent turn.
 
 ## Commands (from checkout root)
 

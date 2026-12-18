@@ -49,7 +49,7 @@ pub fn execute(action: Action) -> Result<bool> {
         let args: Vec<_> = command.split_whitespace().map(String::from).collect();
         let mut build = contain::cargo(&args)?;
         ensure!(
-            contain::run(&mut build, contain::DEFAULT_TIMEOUT)?.exit_code == Some(0),
+            contain::run(&mut build)?.exit_code == Some(0),
             "{command} failed"
         )
     }
@@ -87,8 +87,7 @@ pub fn execute(action: Action) -> Result<bool> {
             "WOW_COMPANION_EXE",
             std::path::absolute("target/debug/wow-companion.exe")?,
         );
-    let _held = contain::on_ticket(&mut cmd)?;
-    let stats = contain::run(&mut cmd, contain::DEFAULT_TIMEOUT)?;
+    let stats = contain::run_on_ticket(&mut cmd)?;
     fs::write(dir.join("stats.json"), serde_json::to_vec(&stats)?)?;
     if matches!(action, Action::Run) {
         report::write(&root)

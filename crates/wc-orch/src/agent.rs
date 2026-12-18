@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::mpsc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 pub struct Request<'a> {
@@ -21,7 +21,6 @@ pub struct Request<'a> {
     pub dir: &'a Path,
     pub prompt: &'a str,
     pub resume: Option<&'a str>,
-    pub timeout: Duration,
     /// Put first on the agent's PATH (the branch's own tools).
     pub path_first: Option<PathBuf>,
     /// Where Codex writes its last message: the job's own file.
@@ -164,22 +163,17 @@ impl Agents for Cli {
             "agy" => Stream::Agy(Agy::default()),
             _ => Stream::Claude(Claude::default()),
         };
-        let started = Instant::now();
-        let mut failure = None;
+        // No time limit: what an agent computes runs on tickets, each stopped past the hold
+        // limit, and the rest of its time is the model's or waiting for tickets. The player
+        // stops a stuck run from the board.
         loop {
-            let left = req.timeout.saturating_sub(started.elapsed());
-            match rx.recv_timeout(left.min(Duration::from_secs(5))) {
+            match rx.recv_timeout(Duration::from_secs(5)) {
                 Ok(line) => {
                     let line = stream.parse(&line);
                     progress(&stream.progress(line));
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if left.is_zero() {
-                        kill_tree(pid);
-                        failure = Some(format!("ran past {}s and was stopped", req.timeout.as_secs()));
-                        break;
-                    }
                     stream.poll();
                     progress(&stream.progress(None));
                 }
@@ -189,7 +183,7 @@ impl Agents for Cli {
         stream.poll();
         let (turns, tokens) = stream.usage();
         let said = err_tail.join().unwrap_or_default();
-        let failure = failure.or_else(|| stream.failure()).or_else(|| {
+        let failure = stream.failure().or_else(|| {
             (!status.success()).then(|| match said.is_empty() {
                 true => format!("the agent exited with {status}"),
                 false => format!("the agent exited with {status}:\n{said}"),
@@ -619,7 +613,6 @@ mod tests {
                 dir: &dir,
                 prompt,
                 resume,
-                timeout: Duration::from_secs(180),
                 path_first: None,
                 last_message: &dir.join("last-message.txt"),
             };

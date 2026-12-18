@@ -46,7 +46,7 @@ from `player/profile.template.md` (`packaging/profile.template.md` in the reposi
    prebuilt `sherpa-onnx` DLLs):
    - Build with `./crates/wc-dev/bootstrap.ps1`. Here `wc-dev` means
      `./crates/wc-dev/target/bin/wc-dev.exe`. Use `wc-dev cargo test` for Rust and
-     `wc-dev run -- program args` for other commands.
+     `wc-dev queue -- program args` for other commands.
    - Run `wc-dev verify common --strict` for the common gate including
      all Lua and dependency checks. To check a single file,
      run `wc-dev luacheck <file>`.

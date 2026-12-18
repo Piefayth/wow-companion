@@ -463,3 +463,37 @@ fn a_broker_started_on_demand_never_holds_its_starter_s_pipes() {
     assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok(), "the started broker kept the starter's output open");
     assert!(wc_tickets::status(&pipe).is_ok(), "the broker it started is still up");
 }
+
+/// A program that keeps its tickets past the hold limit is stopped and says so; waiting for
+/// tickets does not count against it.
+#[test]
+fn a_holder_past_its_hold_limit_is_stopped() {
+    let b = broker("overtime", 1);
+    let hog = b.hold("hog", 1, 1, 2);
+    b.until("hog holds the only ticket", |s| s.held == 1);
+    // Each holds for at most a second; `pings` pings take a second less than their count.
+    let run = |pings: u32| {
+        fresh(TICKETS)
+            .args(["tests", "cmd", "/C", &format!("ping -n {pings} 127.0.0.1 >NUL")])
+            .env(wc_tickets::PIPE_ENV, &b.pipe)
+            .env(wc_tickets::HOLD_ENV, "1")
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    // Queued behind the hog for longer than its limit, then given its ticket: it finishes.
+    let waiter = run(1);
+    b.until("the waiter queues", |s| s.waiting == 1);
+    std::thread::sleep(Duration::from_secs(2));
+    b.release("hog");
+    let out = waiter.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    finish(vec![hog]);
+
+    let started = Instant::now();
+    let out = run(6).wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(wc_tickets::OVERTIME_EXIT));
+    assert!(String::from_utf8_lossy(&out.stderr).contains(wc_tickets::OVERTIME));
+    // ping, a grandchild holding stderr open, would keep the output open had it survived.
+    assert!(started.elapsed() < Duration::from_secs(4), "it and everything it started stopped at its limit");
+}
