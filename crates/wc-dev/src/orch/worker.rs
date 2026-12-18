@@ -727,7 +727,10 @@ fn build_review_prompt(
         "You are a single-pass, diff-only reviewer for task `{id}` ({title}).\n\
          Judge STRICTLY against the spec and binding human decisions below.\n\
          Do NOT edit files. Do NOT invent new requirements or block on out-of-scope ideas.\n\
-         Put out-of-scope suggestions in `backlog` (non-blocking).\n\
+         Use `must_fix` ONLY for: (1) correctness bugs, broken invariants, or weakened/orphaned tests; \
+         (2) kept shims, old versions, or duplicate owners; (3) violations of binding decisions (e.g. D010 no new Python features); \
+         (4) missing required deletions/deliverables from the spec; or (5) `player/` privacy leaks.\n\
+         ALWAYS put stale comments, doc wording, naming/style nits, and out-of-scope cleanup in `backlog` (non-blocking — never block a merge on comments or nits).\n\
          \n\
          ## Spec\n\
          {spec}\n\
