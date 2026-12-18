@@ -1,4 +1,4 @@
-//! Solo kill estimates and sources. Loot, gathering and empty corpses have distinct denominators.
+//! Item sources count loot windows. Solo estimates also count empty corpses.
 use crate::{
     auctions, crafts,
     eglink::Generation,
@@ -72,14 +72,29 @@ fn personal(m: &Lua) -> Samples {
     out
 }
 
-fn loot_key(key: &str, spells: &MapSpells) -> Option<(&'static str, u32)> {
+#[derive(Debug, PartialEq)]
+struct LootKey {
+    method: &'static str,
+    id: u32,
+    group: bool,
+}
+
+impl LootKey {
+    fn solo_mob(&self) -> bool {
+        !self.group && matches!(self.method, "drop" | "skin")
+    }
+}
+
+fn loot_key(key: &str, spells: &MapSpells) -> Option<LootKey> {
     let mut parts = key.split('|');
     let (kind, id) = parts.next()?.split_once(':')?;
     let mut spell = None;
+    let mut group = false;
     for part in parts {
-        if matches!(part, "quest" | "group") {
+        if part == "quest" {
             return None;
         }
+        group |= part == "group";
         if let Some(s) = part.strip_prefix("spell:") {
             spell = Some(s.parse().ok()?);
         }
@@ -95,7 +110,7 @@ fn loot_key(key: &str, spells: &MapSpells) -> Option<(&'static str, u32)> {
         "item" => "container",
         _ => return None,
     };
-    Some((method, id.parse().ok()?))
+    Some(LootKey { method, id: id.parse().ok()?, group })
 }
 
 type MapSpells = std::collections::HashMap<u32, String>;
@@ -106,7 +121,15 @@ fn field(s: &str, i: usize) -> &str {
 fn count(s: &str) -> u64 {
     s.parse().unwrap_or_default()
 }
-fn sample(row: &str, method: &str) -> Sample {
+
+struct Loot {
+    key: LootKey,
+    windows: u64,
+    empty: u64,
+    items: Map<u32, (u64, u64)>,
+}
+
+fn loot(row: &str, key: LootKey) -> Loot {
     let mut counts = field(row, 0).split(',');
     let empty = count(counts.nth(1).unwrap_or_default());
     let windows = count(counts.nth(1).unwrap_or_default());
@@ -115,14 +138,44 @@ fn sample(row: &str, method: &str) -> Sample {
         .filter_map(|word| {
             let mut f = word.split(',');
             let id = f.next()?.parse().ok()?;
-            let qty = f.nth(1)?.parse().ok()?;
-            (f.nth(1) != Some("1")).then_some((id, qty))
+            let drops = f.next()?.parse().ok()?;
+            let qty = f.next()?.parse().ok()?;
+            (f.nth(1) != Some("1")).then_some((id, (drops, qty)))
         })
         .collect();
-    Sample {
-        n: windows + if method == "drop" { empty } else { 0 },
-        items,
-        coin: 0,
+    Loot { key, windows, empty, items }
+}
+
+impl Loot {
+    fn trials(&self) -> u64 {
+        self.windows + if self.key.method == "drop" && !self.key.group { self.empty } else { 0 }
+    }
+
+    fn solo(&self) -> Option<Sample> {
+        self.key.solo_mob().then(|| Sample {
+            n: self.trials(),
+            items: self.items.iter().map(|(&item, &(_, units))| (item, units)).collect(),
+            coin: 0,
+        })
+    }
+
+    fn source(&self, item: u32) -> Option<(f64, String)> {
+        let &(drops, units) = self.items.get(&item)?;
+        if self.windows == 0 || drops == 0 {
+            return None;
+        }
+        let rate = units as f64 / self.trials() as f64;
+        let basis = if self.key.group {
+            "group window"
+        } else {
+            match self.key.method {
+                "drop" => "solo kill",
+                "skin" => "skin",
+                "fish" => "catch",
+                _ => "opening",
+            }
+        };
+        Some((rate, format!("{drops}/{} windows, {rate:.2} units per {basis}", self.windows)))
     }
 }
 
@@ -151,10 +204,10 @@ fn coins(base: &Path, generation: &Generation, spells: &MapSpells, totals: &mut 
         let data: Loot = serde_json::from_slice(bytes)?;
         for (key, r) in data.sources {
             if r.copper > 0
-                && let Some((method, id)) = loot_key(&key, spells)
-                && matches!(method, "drop" | "skin")
+                && let Some(key) = loot_key(&key, spells)
+                && key.solo_mob()
             {
-                totals.entry(id).or_default().entry(method.into()).or_default().coin += r.copper;
+                totals.entry(key.id).or_default().entry(key.method.into()).or_default().coin += r.copper;
             }
         }
         Ok(())
@@ -166,7 +219,7 @@ struct Pack {
     npcs: Map<u32, String>,
     objects: Map<u32, String>,
     vendors: Map<u32, Vec<(u32, u64)>>,
-    loot: Vec<(&'static str, u32, Sample)>,
+    loot: Vec<Loot>,
 }
 
 impl Pack {
@@ -174,8 +227,8 @@ impl Pack {
         let mut pack = Self::default();
         generation.tables(&["npc", "object", "vendor", "loot"], |kind, key, row| {
             if kind == "loot" {
-                if let Some((method, id)) = loot_key(key, spells) {
-                    pack.loot.push((method, id, sample(row, method)));
+                if let Some(key) = loot_key(key, spells) {
+                    pack.loot.push(loot(row, key));
                 }
             } else {
                 let id = key.parse().map_err(Error::other)?;
@@ -630,20 +683,16 @@ fn sources(opts: &Options, c: &Census, pack: &Pack, scans: &[market::ScanView]) 
             );
         }
         let mut ways = Map::new();
-        for (how, src, s) in &pack.loot {
-            if s.n == 0 {
-                continue;
-            }
-            let Some(q) = s.items.get(&id) else { continue };
-            let label = match *how {
-                "drop" | "skin" => npc(*src),
-                "fish" => maps.get(src).map_or_else(|| format!("map {src}"), |m| m.0.clone()),
-                "node" => pack.objects.get(src).cloned().unwrap_or_else(|| format!("object {src}")),
-                _ => name(c, *src),
+        for s in &pack.loot {
+            let Some((rate, counts)) = s.source(id) else { continue };
+            let src = s.key.id;
+            let label = match s.key.method {
+                "drop" | "skin" => npc(src),
+                "fish" => maps.get(&src).map_or_else(|| format!("map {src}"), |m| m.0.clone()),
+                "node" => pack.objects.get(&src).cloned().unwrap_or_else(|| format!("object {src}")),
+                _ => name(c, src),
             };
-            ways.entry(*how)
-                .or_insert_with(Vec::new)
-                .push((*q as f64 / s.n as f64, label));
+            ways.entry(s.key.method).or_insert_with(Vec::new).push((rate, format!("{label} ({counts})")));
         }
         for &(src, n) in pack.vendors.get(&id).into_iter().flatten() {
             let stock = if n > 0 { format!(", {n} in stock") } else { String::new() };
@@ -666,26 +715,22 @@ fn sources(opts: &Options, c: &Census, pack: &Pack, scans: &[market::ScanView]) 
         if ways.is_empty() {
             println!("   no source recorded")
         }
-        for (how, label, unit) in [
-            ("drop", "dropped by", "a kill"),
-            ("skin", "skinned from", "a skin"),
-            ("node", "gathered from", "an opening"),
-            ("fish", "fished in", "a catch"),
-            ("container", "inside", "an opening"),
-            ("vendor", "sold by", ""),
-            ("craft", "made by", ""),
+        for (how, label) in [
+            ("drop", "dropped by"),
+            ("skin", "skinned from"),
+            ("node", "gathered from"),
+            ("fish", "fished in"),
+            ("container", "inside"),
+            ("vendor", "sold by"),
+            ("craft", "made by"),
         ] {
             let Some(mut rows) = ways.remove(how) else { continue };
             rows.sort_by(|a, b| b.0.total_cmp(&a.0));
             let mut seen = Set::new();
             let mut parts = Vec::new();
-            for (q, text) in rows {
+            for (_, text) in rows {
                 if seen.insert(text.clone()) && parts.len() < shown {
-                    parts.push(if unit.is_empty() {
-                        text
-                    } else {
-                        format!("{text} {q:.2} {unit}")
-                    })
+                    parts.push(text)
                 }
             }
             if seen.len() > shown {
@@ -733,9 +778,9 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
         savedvars::global(&savedvars::read(&path)?, "WowCompanionLootDB").ok_or_else(|| Error::other("invalid loot record"))?;
     let mine: Map<_, _> = numbered(db.get("mobs")).collect();
     let mut others = Map::new();
-    for (method, id, s) in &pack.loot {
-        if matches!(*method, "drop" | "skin") {
-            pool(others.entry(*id).or_default(), method, s)
+    for s in &pack.loot {
+        if let Some(sample) = s.solo() {
+            pool(others.entry(s.key.id).or_default(), s.key.method, &sample)
         }
     }
     coins(&base, &generation, &c.spell_names, &mut others)?;
@@ -866,11 +911,13 @@ mod tests {
     #[test]
     fn loot_sources_and_gather_denominators() {
         let spells = MapSpells::from([(8613, "Skinning".into()), (2366, "Herbalism".into())]);
-        for key in ["npc:10|quest", "npc:10|group", "npc:10|spell:2366", "npc:10|spell:921"] {
+        for key in ["npc:10|quest", "npc:10|quest|group", "npc:10|spell:2366", "npc:10|spell:921"] {
             assert!(loot_key(key, &spells).is_none())
         }
-        assert_eq!(loot_key("npc:10|spell:8613|bountifulHarvest:2", &spells), Some(("skin", 10)));
-        let mut other = sample("0,2,0,8\t100,4,6;101,1,1;102,2,9,0,1", "drop");
+        let skin = loot_key("npc:10|spell:8613|bountifulHarvest:2", &spells).unwrap();
+        assert_eq!(skin, LootKey { method: "skin", id: 10, group: false });
+        let drop = loot_key("npc:10", &spells).unwrap();
+        let mut other = loot("0,2,0,8\t100,4,6;101,1,1;102,2,9,0,1", drop).solo().unwrap();
         other.coin = 500;
         assert_eq!(other.items, Map::from([(100, 6), (101, 1)]));
         let (mine, _) = Lua::parse(
@@ -881,7 +928,7 @@ mod tests {
         .unwrap();
         let mut total = personal(&mine);
         pool(&mut total, "drop", &other);
-        pool(&mut total, "skin", &sample("0,1,0,4\t200,4,5", "skin"));
+        pool(&mut total, "skin", &loot("0,1,0,4\t200,4,5", skin).solo().unwrap());
         assert_eq!(
             (total["drop"].n, total["drop"].coin, total["drop"].items[&100]),
             (18, 900, 10)
@@ -936,13 +983,20 @@ mod tests {
     }
 
     #[test]
+    fn grouped_hand_of_justice_is_a_source_only() {
+        let key = loot_key("npc:9033|group", &MapSpells::new()).unwrap();
+        let group = loot("0,1,0,4\t11815,2,3", key);
+        assert_eq!(group.key.id, 9033);
+        assert_eq!(group.source(11815), Some((0.75, "2/4 windows, 0.75 units per group window".into())));
+        assert!(group.solo().is_none());
+    }
+
+    #[test]
     fn shipped_farm_sources() {
         let pack = Pack::load(&Generation::load().unwrap(), &MapSpells::from([(8613, "Skinning".into())])).unwrap();
         assert!(!pack.vendors.is_empty());
-        assert!(
-            pack.loot
-                .iter()
-                .any(|(method, id, s)| *method == "drop" && s.n > 0 && !s.items.is_empty() && pack.npcs.contains_key(id))
-        );
+        let boss = pack.loot.iter().find(|s| s.key.id == 9033 && s.key.method == "drop" && s.key.group).unwrap();
+        assert!(pack.npcs.contains_key(&boss.key.id));
+        assert_eq!(boss.source(11816), Some((0.6, "3/5 windows, 0.60 units per group window".into())));
     }
 }
