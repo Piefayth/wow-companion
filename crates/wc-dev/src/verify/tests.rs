@@ -1,5 +1,5 @@
 use super::{
-    ADDONS, BINARY, CLI, DEV, LINT, NAV, PROVE_RESTORE, Plan, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL,
+    ADDONS, BINARY, CHECKLIST, CLI, DEV, LINT, NAV, PROVE_RESTORE, Plan, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL,
     WORK_CLOCK, WORKSPACE, WOWSIM_CORE, command, inputs, passed, plan, plan_from_impact,
 };
 use crate::{contain, graph::Set, queue, source, suites};
@@ -77,7 +77,10 @@ fn addon_runtime_inputs() {
     use super::affected_cargo_suites;
     assert_eq!(affected_cargo_suites(&set("tools/channel_traces/seed-204.json")), [WORKSPACE, ADDONS]);
     assert_eq!(affected_cargo_suites(&set("docs/api-1.60.1-signatures.txt")), [ADDONS]);
-    for suite in [ADDONS, WOWSIM_CORE] {
+    for input in ["tools/data_coverage_allow.txt", "tools/luagame_ui.lua"] {
+        assert_eq!(affected_cargo_suites(&set(input)), [WORKSPACE, CHECKLIST]);
+    }
+    for suite in [ADDONS, CHECKLIST, WOWSIM_CORE] {
         assert!(super::cargo_suite_digest(suite).is_none());
     }
 }
@@ -142,7 +145,8 @@ fn inventory_and_ownership() -> Result<()> {
         assert_eq!(
             p.cargo,
             match area {
-                "nav" => vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV, ADDONS],
+                "nav" => vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV, ADDONS, CHECKLIST],
+                "compendium" | "motion" => vec![WORKSPACE, TESTS, SHIPPING, CLI, ADDONS, CHECKLIST],
                 _ => vec![WORKSPACE, TESTS, SHIPPING, CLI, ADDONS],
             }
         );
@@ -153,6 +157,7 @@ fn inventory_and_ownership() -> Result<()> {
     assert_eq!(plan(&ids("test_offline_ui.py"), &files, &private, &[])?.prepare, [WORK_CLOCK, BINARY]);
     for name in ["bags", "errands"] {
         let p = plan(&ids(name), &files, &private, &[])?;
+        assert!(p.cargo.contains(&CHECKLIST));
         assert!(p.checks.contains(&"test_bags_full.py".into()));
         assert!(p.checks.contains(&"test_errands_route.py".into()));
     }
