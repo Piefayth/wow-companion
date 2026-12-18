@@ -336,13 +336,6 @@ end})
     return publish_pack(out_dir, addon_name, title, notes, chunks(), personal=namespace == "mine")
 
 
-def _archive_chunks(harvest_dir, through_chunk=None):
-    if through_chunk is not None:
-        return pf.chunk_files(Path(through_chunk))
-    harvest_dir = Path(harvest_dir)
-    return sorted((p for p in harvest_dir.glob("*.txt") if p.stem.isdigit()), key=lambda p: int(p.stem))
-
-
 def calm_row(r, rungs):
     if (r.get("dead") is False and r.get("tap") is False and r.get("combat") is False
             and r.get("threat") == -1 and r.get("npc") and r.get("life")):
@@ -847,22 +840,14 @@ def build_cmd(args):
     lives, rungs, kills, walk_path, soft_by_life, census, journal = {}, {}, [], {}, {}, None, {}
     n_chunks = 0
     if args.saved or args.harvest or args.through_chunk:
-        source = compendium.Journal()
-        source.refresh()
-        if not source.db:
+        path = args.through_chunk or args.harvest
+        journal, chunks = compendium.journal() if args.saved else compendium.journal(path)
+        if not journal:
             raise ValueError("a verified Harvest save is required for a local prefix")
-        saved = source.chunks
-        journal = source.prefix
-        if not args.saved:
-            paths = _archive_chunks(args.harvest, args.through_chunk)
-            saved = compendium.archive_prefix(paths, saved, journal["install"])
-        chunks = {n: text for n, text in saved.items() if n > 0}
-        n_chunks = len(chunks)
+        n_chunks = journal["seq"]
         if not n_chunks:
             raise ValueError("empty journal prefix")
-        if n_chunks != journal["seq"]:
-            journal = compendium.verified_prefix(source.db, {n: t for n, t in source.chunks.items() if n}, n_chunks)
-        lives, rungs, kills, walk_path, soft_by_life, census = extract_harvest(sorted(chunks.items()), maps)
+        lives, rungs, kills, walk_path, soft_by_life, census = extract_harvest(enumerate(chunks[-n_chunks:], 1), maps)
         print(f"harvest: {n_chunks} chunks, {len(lives)} lives, {len(kills)} kills, "
               f"{sum(len(v) for v in soft_by_life.values())} soft, journal={journal}", flush=True)
 

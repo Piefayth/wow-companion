@@ -13,6 +13,7 @@ pub(crate) use inbox::{feedback, pull, upload};
 pub(crate) use records::{Record, records, stamp};
 
 use crate::savedvars::Lua;
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap},
     fs, io,
@@ -54,18 +55,15 @@ fn copy(save: &Path, store: &Path) -> Result<usize, String> {
     let Some(db) = crate::savedvars::global(&text, "HarvestDB") else {
         return Ok(0);
     };
-    let install = db.text_of("install");
-    if install.is_empty() || !install.chars().all(|c| c.is_ascii_alphanumeric()) {
-        return Err(format!("no install id to file the chunks under ({install})"));
-    }
-    let dir = store.join(&install);
+    let install = installation(&db).map_err(|e| e.to_string())?;
+    let dir = store.join(install);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let mut copied = 0;
-    for (n, chunk) in numbered(db.get("chunks")) {
+    for (n, chunk) in numbered(db.get("chunks")).map_err(|e| e.to_string())? {
         if !matches!(chunk, Lua::Text(_) | Lua::Bytes(_)) {
             continue;
         }
-        let path = dir.join(format!("{}.txt", n as u64));
+        let path = dir.join(format!("{n}.txt"));
         if path.exists() {
             continue;
         }
@@ -81,29 +79,43 @@ fn copy(save: &Path, store: &Path) -> Result<usize, String> {
     Ok(copied)
 }
 
-/// A table's entries by number: `[n] = value`, and a bare entry (the game writes a
-/// table numbered 1, 2, 3... as a list) by its place among the bare ones.
-fn numbered(table: Option<&Lua>) -> Vec<(f64, &Lua)> {
-    let mut bare = 0.0;
-    let mut out = Vec::new();
-    for (key, value) in table.map(Lua::entries).unwrap_or(&[]) {
-        match key {
-            None => {
-                bare += 1.0;
-                out.push((bare, value));
-            }
-            Some(key) => {
-                if let Some(n) = key.number() {
-                    out.push((n, value));
-                }
-            }
-        }
-    }
-    out
+fn invalid() -> io::Error {
+    io::Error::other("invalid Harvest journal generation")
 }
 
-/// Newest SavedVariables file for `addon` across all accounts (`WTF\Account\*\SavedVariables\{addon}.lua`),
-/// matching `tools/saves.py` (`newest`, rejecting ties).
+fn installation(db: &Lua) -> io::Result<&str> {
+    match db.get("install") {
+        Some(Lua::Text(id)) if !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')) => Ok(id),
+        _ => Err(invalid()),
+    }
+}
+
+fn index(value: &Lua) -> io::Result<usize> {
+    match value {
+        Lua::Number(n) if *n >= 0.0 && n.fract() == 0.0 && *n < usize::MAX as f64 => Ok(*n as usize),
+        _ => Err(invalid()),
+    }
+}
+
+// Bare list entries have their own sequence, independent of explicit keys.
+fn numbered(table: Option<&Lua>) -> io::Result<BTreeMap<usize, &Lua>> {
+    let mut bare = 0;
+    let mut out = BTreeMap::new();
+    let Some(table) = table else { return Ok(out) };
+    let Lua::Table(entries) = table else { return Err(invalid()) };
+    for (key, value) in entries {
+        let n = match key {
+            None => { bare += 1; bare }
+            Some(key) => index(key)?,
+        };
+        if n == 0 || out.insert(n, value).is_some() {
+            return Err(invalid());
+        }
+    }
+    Ok(out)
+}
+
+/// Refuse simultaneous saves from different accounts.
 pub(crate) fn newest_save(addon: &str) -> io::Result<Option<PathBuf>> {
     let Some(client) = crate::items::gamedata::client_dir() else {
         return Ok(None);
@@ -238,12 +250,24 @@ pub(crate) fn vendors_and_trainers() -> io::Result<HarvestLists> {
     ))
 }
 
-pub(crate) fn journal() -> io::Result<Vec<String>> {
+#[derive(Default, Debug)]
+struct Journal {
+    install: String,
+    generation: String,
+    roots: Vec<u64>,
+    chunks: BTreeMap<usize, String>,
+}
+
+fn load() -> io::Result<Journal> {
     let Some(path) = newest_save("Harvest")? else {
-        return Ok(vec![]);
+        return Ok(Journal::default());
     };
     let archive = crate::items::gamedata::home_dir()?.join("harvest");
     read_chunks(&crate::savedvars::read(&path)?, &archive)
+}
+
+pub(crate) fn journal() -> io::Result<Vec<String>> {
+    Ok(load()?.chunks.into_values().collect())
 }
 
 fn digest(data: &[u8], root: u64) -> u64 {
@@ -251,51 +275,64 @@ fn digest(data: &[u8], root: u64) -> u64 {
         .fold(root, |n, &b| (n * 65599 + u64::from(b)) % 4_294_967_291)
 }
 
-fn read_chunks(text: &str, archive_root: &Path) -> io::Result<Vec<String>> {
-    let invalid = || io::Error::other("invalid Harvest journal generation");
+fn chunk_number(path: &Path) -> io::Result<Option<usize>> {
+    let Some(stem) = path.file_name().and_then(|s| s.to_str()).and_then(|s| s.strip_suffix(".txt")) else {
+        return Ok(None);
+    };
+    if stem.is_empty() || !stem.bytes().all(|b| b.is_ascii_digit()) {
+        return Ok(None);
+    }
+    let n: usize = stem.parse().map_err(|_| invalid())?;
+    if stem != n.to_string() {
+        return Err(io::Error::other(format!("ambiguous archive sequence {stem}")));
+    }
+    Ok(Some(n))
+}
+
+fn archive(dir: &Path) -> io::Result<BTreeMap<usize, PathBuf>> {
+    let mut files = BTreeMap::new();
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if let Some(n) = chunk_number(&path)? {
+            files.insert(n, path);
+        }
+    }
+    Ok(files)
+}
+
+fn read_chunks(text: &str, archive_root: &Path) -> io::Result<Journal> {
     let db = crate::savedvars::global(text, "HarvestDB").ok_or_else(invalid)?;
-    let install = db.text_of("install");
+    if matches!(&db, Lua::Table(t) if t.is_empty()) {
+        return Ok(Journal::default());
+    }
+    let install = installation(&db)?;
     let manifest = db.get("manifest").ok_or_else(invalid)?;
-    let seq = db.get("seq").and_then(Lua::number).ok_or_else(invalid)? as u64;
-    let roots: BTreeMap<_, _> = numbered(manifest.get("roots"))
-        .into_iter()
-        .map(|(k, v)| (k as u64, v.number()))
-        .collect();
-    if install.is_empty()
-        || !install
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-        || manifest.text_of("install") != install
-        || manifest.text_of("generation").is_empty()
+    let seq = index(db.get("seq").ok_or_else(invalid)?)?;
+    let Some(Lua::Text(generation)) = manifest.get("generation") else { return Err(invalid()) };
+    let roots = numbered(manifest.get("roots"))?;
+    if manifest.get("install") != db.get("install")
+        || generation.is_empty()
         || manifest.get("cut").and_then(Lua::number) != Some(seq as f64)
-        || roots.len() as u64 != seq
+        || roots.len() != seq
     {
         return Err(invalid());
     }
-    let mut chunks: BTreeMap<u64, String> = BTreeMap::new();
-    for (n, val) in numbered(db.get("chunks")) {
-        if matches!(val, Lua::Text(_) | Lua::Bytes(_)) {
-            chunks.insert(n as u64, val.text());
+    let mut chunks = BTreeMap::new();
+    for (n, val) in numbered(db.get("chunks"))? {
+        if n > seq || !matches!(val, Lua::Text(_) | Lua::Bytes(_)) {
+            return Err(invalid());
         }
+        chunks.insert(n, val.text());
     }
-    let dir = archive_root.join(&install);
+    let dir = archive_root.join(install);
     if dir.try_exists()? {
-        for entry in fs::read_dir(dir)? {
-            let path = entry?.path();
-            if path.extension().is_some_and(|e| e == "txt")
-                && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
-                && let Ok(n) = stem.parse::<u64>()
-            {
-                let data = fs::read_to_string(&path)?;
-                if stem != n.to_string() || n > seq || chunks.get(&n).is_some_and(|v| v != &data) {
-                    return Err(io::Error::other(format!("archive conflict at chunk {stem}")));
-                }
-                chunks.insert(n, data);
+        for (n, path) in archive(&dir)? {
+            let data = fs::read_to_string(path)?;
+            if n > seq || chunks.get(&n).is_some_and(|v| v != &data) {
+                return Err(io::Error::other(format!("archive conflict at chunk {n}")));
             }
+            chunks.insert(n, data);
         }
-    }
-    if chunks.keys().any(|&n| n > seq) {
-        return Err(invalid());
     }
     if let Some(text) = chunks.get(&0) {
         if text.is_empty() {
@@ -316,6 +353,7 @@ fn read_chunks(text: &str, archive_root: &Path) -> io::Result<Vec<String>> {
         }
     }
     let (mut size, mut root) = (0, 1);
+    let mut chain = vec![root];
     for n in 1..=seq {
         let text = chunks
             .get(&n)
@@ -324,7 +362,7 @@ fn read_chunks(text: &str, archive_root: &Path) -> io::Result<Vec<String>> {
         let head = lines.next().ok_or_else(invalid)?;
         let field = |prefix: &str| head.split(' ').find_map(|v| v.strip_prefix(prefix));
         if !head.starts_with("0 session ")
-            || field("install=") != Some(&install)
+            || field("install=") != Some(install)
             || field("time=").and_then(|s| s.parse::<i64>().ok()).is_none()
             || !matches!(field("schema=").unwrap_or("1").parse::<u32>(), Ok(1..=records::VERSION))
             || lines.next_back().and_then(|l| l.split(' ').nth(1)) != Some("count")
@@ -337,7 +375,8 @@ fn read_chunks(text: &str, archive_root: &Path) -> io::Result<Vec<String>> {
             format!("{n}:{}:{};", text.len(), digest(text.as_bytes(), 1)).as_bytes(),
             root,
         );
-        if roots.get(&n) != Some(&Some(root as f64)) {
+        chain.push(root);
+        if roots.get(&n).and_then(|v| v.number()) != Some(root as f64) {
             return Err(io::Error::other(format!("Harvest digest mismatch at chunk {n}")));
         }
     }
@@ -346,7 +385,64 @@ fn read_chunks(text: &str, archive_root: &Path) -> io::Result<Vec<String>> {
     {
         return Err(invalid());
     }
-    Ok(chunks.into_values().collect())
+    Ok(Journal { install: install.into(), generation: generation.clone(), roots: chain, chunks })
+}
+
+impl Journal {
+    // A pack may select a shorter prefix only after the entire save has verified.
+    fn select(&mut self, path: &Path) -> io::Result<()> {
+        let (dir, last) = if path.is_dir() {
+            (path.to_owned(), None)
+        } else {
+            let file = path.canonicalize()?;
+            (file.parent().ok_or_else(invalid)?.to_owned(), Some(chunk_number(&file)?.ok_or_else(invalid)?))
+        };
+        let mut count = 0;
+        for (n, file) in archive(&dir)? {
+            if last.is_some_and(|end| n > end) {
+                break;
+            }
+            if n > 0 {
+                count += 1;
+            }
+            if n != count || self.chunks.get(&n) != Some(&fs::read_to_string(file)?) {
+                return Err(io::Error::other(format!("archive conflict or gap at chunk {n}")));
+            }
+        }
+        if count == 0 || last.is_some_and(|n| n != count) {
+            return Err(io::Error::other("incomplete journal prefix"));
+        }
+        self.chunks.retain(|&n, _| n > 0 && n <= count);
+        self.roots.truncate(count + 1);
+        Ok(())
+    }
+
+    fn export(&self, out: impl io::Write) -> io::Result<()> {
+        let mut hash = Sha256::new();
+        for (n, text) in self.chunks.range(1..) {
+            hash.update(format!("{n}:{}:", text.len()));
+            hash.update(text);
+        }
+        let prefix = self.roots.last().map(|root| serde_json::json!({
+            "install": self.install, "generation": self.generation, "seq": self.roots.len() - 1,
+            "root": root, "sha256": format!("{:x}", hash.finalize()),
+        }));
+        let chunks: Vec<_> = self.chunks.values().collect();
+        serde_json::to_writer(out, &(prefix, chunks))?;
+        Ok(())
+    }
+}
+
+pub(crate) fn snapshot(args: &[String]) -> io::Result<()> {
+    let mut journal = load()?;
+    match args {
+        [] => (),
+        [path] => journal.select(Path::new(path))?,
+        _ => return Err(io::Error::other("expected a chunk directory or the last chunk file")),
+    }
+    let mut out = io::BufWriter::new(io::stdout().lock());
+    journal.export(&mut out)?;
+    io::Write::flush(&mut out)
 }
 
 pub(crate) fn item_observations(mut add: impl FnMut(u32, i64, &str, &str)) -> io::Result<usize> {
@@ -502,23 +598,92 @@ pub(crate) fn parse_vendors_and_trainers(chunks: &[&str]) -> HarvestLists {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use serde_json::json;
+
     #[test]
-    fn verified_chunks_reject_corrupt_evidence() {
-        let archive = std::env::temp_dir().join(format!("wc-harvest-verify-{}", std::process::id()));
-        let chunk = "0 session install=test schema=33 time=100\n1 count";
-        let size = chunk.len();
-        let hash = super::digest(chunk.as_bytes(), 1);
-        let root = super::digest(format!("1:{size}:{hash};").as_bytes(), 1);
-        let save = format!(
-            r#"HarvestDB = {{
-            ["install"]="test", ["seq"]=1, ["chunks"]={{ {chunk:?} }},
-            ["manifest"]={{ ["install"]="test", ["generation"]="a", ["cut"]=1, ["bytes"]={size},
-                           ["roots"]={{ {root} }}, ["root"]={root} }},
-        }}"#
-        );
-        assert_eq!(super::read_chunks(&save, &archive).unwrap(), [chunk]);
-        let error = super::read_chunks(&save.replace("time=100", "time=101"), &archive).unwrap_err();
+    fn digest_matches_the_writer_across_pause_boundaries() -> mlua::Result<()> {
+        let lua = mlua::Lua::new();
+        lua.load(include_str!("../addon/Harvest/Model.lua")).exec()?;
+        let run: mlua::Function = lua.load(r#"
+            return function(text, root)
+                local at = {}
+                local d = Harvest.Model.Digest(text, root, function(n) at[#at+1] = n end)
+                return d, at
+            end
+        "#).eval()?;
+        for size in (0..40).chain(4088..4104).chain([8192, 8199, 12289]) {
+            let bytes: Vec<_> = (0..size).map(|n| (n * 197) as u8).collect();
+            for seed in [None, Some(1), Some(4294967290u64)] {
+                let (got, at): (u64, Vec<usize>) = run.call((lua.create_string(&bytes)?, seed))?;
+                assert_eq!(got, digest(&bytes, seed.unwrap_or(1)));
+                let pauses: Vec<_> = (0..size).step_by(4096).map(|i| size.min(i+4096)).collect();
+                assert_eq!(at, pauses);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn verified_chunks_reject_corrupt_evidence() -> Result<(), Box<dyn std::error::Error>> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path().join("A");
+        fs::create_dir(&dir)?;
+        let first = "0 session time=10 install=A schema=31 start=login\n1 level 41\n2 count";
+        let second = "0 session time=20 install=A schema=31 start=chunk\n3 level 42\n4 count";
+        let lua = mlua::Lua::new();
+        lua.load(include_str!("../addon/Harvest/Model.lua")).exec()?;
+        let (one, two): (u64, u64) = lua.load(r#"
+            local m, model = {bytes=0,roots={}}, Harvest.Model
+            for n,text in ipairs({...}) do model.Commit(m, n, #text, model.Digest(text)) end
+            return m.roots[1],m.root
+        "#).call((first, second))?;
+        let save = format!(r#"HarvestDB = {{
+            ["install"]="A", ["seq"]=2, ["chunks"]={{ [2]={second:?} }},
+            ["manifest"]={{ ["install"]="A", ["generation"]="G", ["cut"]=2, ["bytes"]={},
+                           ["roots"]={{ {one},{two} }}, ["root"]={two} }},
+        }}"#, first.len() + second.len());
+        let read = |text: &str| read_chunks(text, tmp.path());
+        let complete = save.replace("[2]=", &format!("{first:?},"));
+        let original = read(&complete)?;
+        assert_eq!(original.chunks[&1], first);
+        let error = read(&complete.replace("level 41", "level 40")).unwrap_err();
         assert!(error.to_string().contains("digest mismatch"), "{error}");
+        fs::write(dir.join("2.txt"), second)?;
+        assert!(read(&save).is_err());
+        fs::write(dir.join("1.txt"), first)?;
+        assert_eq!(read(&save)?.chunks, original.chunks);
+        for bad in [save.replace("[2]=", "[2.1]="), save.replace("[2]=", "[2]=1,[2]="),
+                    save.replace(r#"["generation"]="G","#, ""), save.replace(&one.to_string(), "0")] {
+            assert!(read(&bad).is_err(), "{bad}");
+        }
+        for (name, data) in [("0.txt", "0 session start=carried install=B"), ("3.txt", second), ("01.txt", first)] {
+            fs::write(dir.join(name), data)?;
+            assert!(read(&save).is_err());
+            fs::remove_file(dir.join(name))?;
+        }
+        fs::write(dir.join("0.txt"), "0 session start=carried time=1")?;
+        let mut journal = read(&save)?;
+        assert_eq!(journal.chunks.len(), 3);
+        let snap = tmp.path().join("snapshot");
+        fs::create_dir(&snap)?;
+        fs::write(snap.join("2.txt"), second)?;
+        assert!(journal.select(&snap).is_err());
+        fs::write(snap.join("1.txt"), first)?;
+        fs::write(snap.join("2.txt"), first)?;
+        assert!(journal.select(&snap).is_err());
+        journal.select(&snap.join("1.txt"))?;
+        let mut out = Vec::new();
+        journal.export(&mut out)?;
+        let hash = Sha256::digest(format!("1:{}:{first}", first.len()));
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&out)?, json!([
+            {"install":"A","generation":"G","seq":1,"root":one,"sha256":format!("{hash:x}")}, [first]
+        ]));
+        fs::write(dir.join("1.txt"), second)?;
+        assert!(read(&save).is_err());
+        assert!(read(&complete).is_err());
+        assert!(read("HarvestDB={}").unwrap().chunks.is_empty());
+        Ok(())
     }
 
     /// Synthetic SavedVariables fixture that always runs (including CI without a local game):
@@ -581,13 +746,12 @@ mod tests {
         let first = super::copy(&save, &tmp);
         let second = super::copy(&save, &tmp);
         let db = crate::savedvars::global(&crate::savedvars::read(&save).unwrap(), "HarvestDB").unwrap();
-        let chunks = super::numbered(db.get("chunks"));
+        let chunks = super::numbered(db.get("chunks")).unwrap();
         assert!(!chunks.is_empty());
         assert_eq!(first, Ok(chunks.len()));
         assert_eq!(second, Ok(0));
         let dir = tmp.join(db.text_of("install"));
         for (n, chunk) in chunks {
-            let n = n as u64;
             assert_eq!(
                 std::fs::read_to_string(dir.join(format!("{n}.txt"))).unwrap(),
                 chunk.text()

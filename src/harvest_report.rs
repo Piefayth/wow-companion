@@ -490,6 +490,9 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
     let (action, args) = args
         .split_first()
         .map_or(("all", &[][..]), |(a, rest)| (a.as_str(), rest));
+    if action == "snapshot" {
+        return harvest::snapshot(args);
+    }
     let chunks = harvest::journal()?;
     let chunks = chunks.iter().map(String::as_str).collect::<Vec<_>>();
     if action == "quest" {

@@ -257,23 +257,20 @@ fn compare(chunks: &[&str]) -> io::Result<()> {
             counts.entry(npc).or_default().1 += 1;
         }
     }
-    let mobs: Map<_, _> = super::numbered(db.get("mobs"))
-        .into_iter()
-        .map(|(id, m)| (id as i64, m))
-        .collect();
+    let mobs = super::numbered(db.get("mobs"))?;
     for ((npc, solo), c) in facts(chunks).creatures {
         counts.entry(npc).or_default().0 += c.kills;
         if !solo || c.opened.windows == 0 {
             continue;
         }
-        let Some(m) = mobs.get(&npc) else { continue };
+        let Some(m) = mobs.get(&(npc as usize)) else { continue };
         let num = |r: &Lua, k: &str| r.get(k).and_then(Lua::number).unwrap_or_default() as u64;
         let corpses = num(m, "n") + num(m, "e");
         let mut items = Map::new();
         for (_, r) in m.get("q").map(Lua::entries).unwrap_or_default() {
             items.insert(num(r, "id") as i64, num(r, "n"));
         }
-        for (id, r) in super::numbered(m.get("i")) {
+        for (id, r) in super::numbered(m.get("i"))? {
             items.insert(id as i64, num(r, "n"));
         }
         for (id, stacks) in c.opened.items {

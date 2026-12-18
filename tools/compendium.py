@@ -1,14 +1,13 @@
 """Offline inputs for Compendium pack builders and collector tests."""
-import os
+import json
 import re
-from collections import defaultdict
+import subprocess
 from functools import lru_cache
-from hashlib import sha256
 from pathlib import Path
 
 from lupa import lua51
 
-import saves
+import game
 
 ADDON = Path(__file__).resolve().parents[1] / "addon"
 
@@ -140,43 +139,6 @@ def records(chunks):
     return [decode(event) for _, event in events(chunks)]
 
 
-def store(db):
-    """The folder the companion copies the journal's chunks into (src/harvest.rs)."""
-    return os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "harvest", str(db.get("install")))
-
-
-class Chunk:
-    """A closed chunk has its own session headers and never depends on its neighbours."""
-
-    def __init__(self, text):
-        self.pending = defaultdict(list)
-        self.index = {}
-        for pos, (kind, event) in enumerate(events([text])):
-            self.pending[kind].append((pos, event))
-        self.count = sum(map(len, self.pending.values()))
-
-    def select(self, kinds):
-        rows = []
-        for kind in kinds or self.pending.keys() | self.index.keys():
-            if kind in self.pending:
-                self.index[kind] = [(pos, decode(event)) for pos, event in self.pending[kind]]
-                del self.pending[kind]
-            rows.extend(self.index.get(kind, ()))
-        rows.sort()
-        return (row for _, row in rows)
-
-
-def numbered(values):
-    return dict(enumerate(values, 1)) if isinstance(values, list) else values
-
-
-def digest(data, root=1):
-    """Model.Digest on decoded wire bytes."""
-    for byte in data:
-        root = (root * 65599 + byte) % 4294967291
-    return root
-
-
 def closed(text, install, seq):
     head = parse_line(text.partition("\n")[0])
     if (head["kind"] != "session" or head["dt"] != 0 or head.get("time") is None
@@ -187,150 +149,5 @@ def closed(text, install, seq):
     return head
 
 
-def verified_prefix(db, chunks, through=None):
-    """The journal's identity through chunk `through` (all of it by default). `chunks` is the whole journal
-    (journal_chunks': the save's, and the archive's copy of each chunk pruned from the save), every link
-    verified against the save's manifest wherever its bytes came from. A filename alone cannot recover a
-    missing chunk."""
-    install, seq = db.get("install"), db.get("seq")
-    m = db.get("manifest") or {}
-    generation = m.get("generation")
-    roots = numbered(m.get("roots") or {})
-    if (not isinstance(install, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", install)
-            or not isinstance(generation, str) or not generation or m.get("install") != install
-            or type(seq) is not int or seq < 0 or m.get("cut") != seq or len(roots) != seq):
-        raise ValueError("incomplete journal generation or sequence")
-    missing = sorted(set(range(1, seq+1)) - set(chunks))
-    if missing:
-        raise ValueError(f"journal chunks {missing[0]}..{missing[-1]} ({len(missing)}) in neither the save nor the archive")
-    if len(chunks) != seq:
-        raise ValueError(f"the archive holds chunks past the save's {seq}")
-    if through is None:
-        through = seq
-    if not 0 <= through <= seq:
-        raise ValueError("journal prefix past the save")
-    root, size, strong = 1, 0, sha256()
-    for n in range(1, through+1):
-        text = chunks[n]
-        closed(text, install, n)
-        raw = text.encode()
-        size += len(raw)
-        root = digest(f"{n}:{len(raw)}:{digest(raw)};".encode(), root)
-        if roots.get(n) != root:
-            raise ValueError(f"journal digest mismatch at chunk {n}")
-        strong.update(f"{n}:{len(raw)}:".encode())
-        strong.update(raw)
-    if through == seq and (size != m.get("bytes") or (seq and root != m.get("root"))):
-        raise ValueError("journal manifest does not match its prefix")
-    return dict(install=install, generation=generation, seq=through, root=root, sha256=strong.hexdigest())
-
-
-def carried(text, install):
-    """The carried import, chunk 0 of the archive: sessions carried from this install or none."""
-    if not text:
-        raise ValueError("empty carried archive")
-    for i, line in enumerate(text.splitlines()):
-        if i == 0 or line.split(" ", 2)[1] == "session":
-            head = parse_line(line)
-            if (head["kind"] != "session" or head.get("start") != "carried"
-                    or head.get("install", install) != install):
-                raise ValueError("invalid carried archive origin")
-    return text
-
-
-def archive(db):
-    """The companion's copies of the save's chunks (src/harvest.rs, their one writer): {path: bytes}."""
-    return {p: p.read_bytes() for p in sorted(Path(store(db)).glob("*.txt")) if p.stem.isdigit()}
-
-
-def journal_chunks(db, archive):
-    """The journal's identity and its chunks by number: the save's, the archive's copy (archive()'s) of each
-    one the archive compiler pruned from the save, and the carried import at zero. A chunk in both is the
-    same bytes in both."""
-    install = db.get("install")
-    chunks = dict(numbered(db.get("chunks") or {}))
-    for path, raw in archive.items():
-        n = int(path.stem)
-        if path.stem != str(n):
-            raise ValueError(f"ambiguous archive sequence {path.name}")
-        if n == 0:
-            chunks[0] = carried(raw.decode(), install)
-        elif n not in chunks:
-            chunks[n] = raw.decode()
-        elif raw != chunks[n].encode():
-            raise ValueError(f"archive conflict at chunk {n}")
-    return verified_prefix(db, {n: text for n, text in chunks.items() if n}), dict(sorted(chunks.items()))
-
-
-def archive_prefix(paths, journal, install):
-    """A snapshot of numbered chunk files that is a prefix of `journal` (journal_chunks'), and its carried import."""
-    result = {}
-    for expected, path in enumerate((p for p in paths if p.stem != "0"), 1):
-        if path.stem != str(expected) or expected not in journal or path.read_bytes() != journal[expected].encode():
-            raise ValueError(f"archive conflict or gap at chunk {path.stem}")
-        result[expected] = journal[expected]
-    for path in paths:
-        if path.stem == "0":
-            result[0] = carried(path.read_bytes().decode(), install)
-    return dict(sorted(result.items()))
-
-
-class Journal:
-    """Index only verified bytes, sharing decoded rows within one generation."""
-
-    def __init__(self):
-        self.path = self.save = self.key = self.db = self.prefix = None
-        self.copied_through = 0  # the last chunk n with the companion's copy of every chunk 1..n
-        self.chunks = {}
-        self.index = {}
-
-    def refresh(self):
-        path = saves.newest("Harvest")
-        if not path:
-            self.__init__()
-            return
-        raw = Path(path).read_bytes()
-        save, db = sha256(raw).digest(), self.db
-        if save != self.save:
-            db = saves.variables(raw.decode("utf-8-sig")).get("HarvestDB")
-            if not db:
-                self.__init__()
-                return
-        copies = archive(db)
-        key = sha256(save)
-        for p, data in copies.items():
-            key.update(f"{p.name}:{len(data)}:".encode())
-            key.update(data)
-        if key.digest() == self.key:
-            return
-        prefix, chunks = journal_chunks(db, copies)
-        numbers, copied_through = {int(p.stem) for p in copies}, 0
-        while copied_through + 1 in numbers:
-            copied_through += 1
-        if not self.prefix or self.prefix["generation"] != prefix["generation"]:
-            self.index.clear()
-        else:
-            self.index = {n: index for n, index in self.index.items() if self.chunks[n] == chunks.get(n)}
-        self.path, self.save, self.key, self.db, self.prefix, self.chunks = path, save, key.digest(), db, prefix, chunks
-        self.copied_through = copied_through
-
-    def select(self, kinds):
-        wanted = {"session", *kinds.split()} if kinds else None
-        rows = []
-        for seq, text in self.chunks.items():
-            if seq not in self.index:
-                self.index[seq] = Chunk(text)
-            rows.extend(self.index[seq].select(wanted))
-        return rows
-
-
-def numbered_journal():
-    """Verified HarvestDB chunks by sequence, with carried imports at zero."""
-    source = Journal()
-    source.refresh()
-    return source.db, source.chunks
-
-
-def journal():
-    db, chunks = numbered_journal()
-    return db, list(chunks.values())
+def journal(*paths):
+    return json.loads(subprocess.check_output([game.companion(), "harvest", "snapshot", *paths]))

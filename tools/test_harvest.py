@@ -34,6 +34,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import luagame  # noqa: E402
 import compendium  # noqa: E402
+import saves  # noqa: E402
 from wowsim.compendium import snapshot as plain, collector
 
 MODEL = os.path.join(HERE, "..", "addon", "Harvest", "Model.lua")
@@ -907,7 +908,11 @@ def rerun_height():
     assert [r["kind"] for r in recs[:5]] == ["session", "at", "layer", "at", "layer"]
     assert recs[1]["z"] is None and recs[3]["z"] == 20
     db = plain(g.HarvestDB)
-    compendium.verified_prefix(db, db["chunks"])
+    m = lua.table(bytes=0, roots=lua.table())
+    for n, text in sorted(db["chunks"].items()):
+        g.Harvest.Model.Commit(m, n, len(text.encode()), g.Harvest.Model.Digest(text))
+    for key in ("cut", "bytes", "root", "roots"):
+        assert plain(m)[key] == db["manifest"][key]
     assert list(g.LINES.values()) == [s for _, c in sorted(db["chunks"].items()) for s in c.splitlines() if " count" not in s]
 
 
@@ -991,8 +996,7 @@ def evidence():
     assert len([r for r in recs if r["kind"]=="variant" and r["src"]=="npc"]) == 1
 
 
-def journal_queries():
-    import json
+def simultaneous_saves():
     import tempfile
     from pathlib import Path
     from unittest.mock import patch
@@ -1007,107 +1011,13 @@ def journal_queries():
         other.parent.mkdir(parents=True)
         link.touch()
         other.hardlink_to(link)
-        with patch.object(compendium.saves.game, "client", return_value=folder):
+        with patch.object(saves.game, "client", return_value=folder):
             with TestCase().assertRaisesRegex(ValueError, "ambiguous account"):
-                compendium.saves.newest("WowCompanion_Link")
-
-        save = root / "synthetic.lua"
-        first = "0 session time=10 install=A schema=31 start=login\n1 level 41\n2 count"
-        second = "0 session time=20 install=A schema=31 start=chunk\n3 level 42\n4 count"
-
-        def put(generation="G", corrupt=0, pruned=False):
-            lua = Lua()
-            m = lua.table(bytes=0, roots={})
-            for n, text in enumerate((first, second), 1):
-                lua.M.Commit(m, n, len(text), lua.M.Digest(text))
-            # pruned: chunk 1 taken off the save (wow-companion harvest-archive prune), its copy in the archive only
-            chunks = "[2]=" + json.dumps(second) if pruned else json.dumps(first) + "," + json.dumps(second)
-            save.write_text('HarvestDB={["install"]="A",["seq"]=2,["chunks"]={%s},'
-                            '["manifest"]={["install"]="A",["generation"]="%s",["cut"]=2,'
-                            '["bytes"]=%d,["root"]=%d,["roots"]={%d,%d}}}' %
-                            (chunks, generation, m.bytes, m.root, m.roots[1]+corrupt, m.root))
-
-        def reject():
-            try:
-                journal.refresh()
-            except ValueError:
-                return
-            raise AssertionError("accepted unverified prefix")
-
-        with patch.object(compendium.saves, "newest", return_value=save), patch.object(compendium, "store", return_value=root):
-            put()
-            journal = compendium.Journal()
-            journal.refresh()
-            last = journal.select("level")[-1]
-            assert last["at"] == 23
-            with patch.object(compendium.saves, "variables", side_effect=AssertionError), patch.object(compendium, "parse_line", side_effect=AssertionError):
-                journal.refresh()
-                assert journal.select("level offer")[-1] is last
-            older, later = root / "1.txt", root / "2.txt"
-            later.write_bytes(second.encode())
-            journal.refresh()
-            assert journal.select("level")[-1] is last
-            assert journal.copied_through == 0, "chunk 2 copied, chunk 1 not yet"
-            put(pruned=True)
-            reject()
-            older.write_bytes(first.encode())
-            journal.refresh()
-            assert journal.select("level")[-1] is last and list(journal.chunks) == [1, 2]
-            assert journal.copied_through == 2
-            # a snapshot of chunk files (places_pack --harvest) is taken only as a prefix of the journal
-            snap = root / "snap"
-            snap.mkdir()
-            (snap / "1.txt").write_bytes(first.encode())
-            assert compendium.archive_prefix([snap / "1.txt"], journal.chunks, "A") == {1: first}
-            (snap / "2.txt").write_bytes(first.encode())
-            for paths in ([snap / "2.txt"], [snap / "1.txt", snap / "2.txt"]):
-                try:
-                    compendium.archive_prefix(paths, journal.chunks, "A")
-                except ValueError:
-                    continue
-                raise AssertionError(f"took a gap or a changed chunk as the journal's: {paths}")
-            older.write_bytes(first.replace("41","40").encode())
-            reject()
-            older.write_bytes(first.encode())
-            put()
-            journal.refresh()
-            assert journal.select("level")[-1] is last
-            older.write_bytes(first.replace("41","40").encode())
-            reject()
-            older.write_bytes(first.encode())
-            tail = root / "3.txt"
-            tail.write_bytes(second.encode())
-            reject()
-            tail.unlink()
-            put(corrupt=1)
-            reject()
-            put("H")
-            journal.refresh()
-            assert journal.prefix["generation"] == "H" and journal.select("level")[-1] is not last
-            (root / "0.txt").write_text("0 session start=carried time=1")
-            journal.refresh()
-            assert list(journal.chunks) == [0,1,2]
-            save.write_text("HarvestDB={}")
-            journal.refresh()
-            assert not journal.chunks
-
-
-def digest():
-    """Model.Digest matches compendium.digest byte by byte, its pause at every 4096 bytes, whatever the length."""
-    lua = Lua().lua
-    run = lua.eval("function(text, sum) local at = {} local d = Harvest.Model.Digest(text, sum, function(n) at[#at + 1] = n end) return d, at end")
-    rng = random.Random(20261216)
-    for size in [*range(0, 40), *range(4088, 4104), 8192, 8199, 12289]:
-        data = bytes(rng.randrange(256) for _ in range(size))
-        root = rng.choice([None, 1, rng.randrange(1, 4294967291)])
-        got, at = run(data, root)
-        assert got == compendium.digest(data, root or 1), size
-        assert list(at.values()) == [min(first + 4095, size) for first in range(1, size + 1, 4096)], size
+                saves.newest("WowCompanion_Link")
 
 
 def main():
-    digest()
-    journal_queries()
+    simultaneous_saves()
     rerun_height()
     evidence()
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 300

@@ -838,14 +838,22 @@ fn harvest_compare_respawns_and_build_switch() {
         ),
     ).unwrap();
 
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
-    cmd.env("LOCALAPPDATA", &root)
-        .env_remove("WC_MARKET_AS_OF")
-        .env_remove("WOW_COMPANION_LAUNCH")
-        .env_remove("WOW_COMPANION_SLOT")
-        .env_remove("WOW_COMPANION_SOURCE_EXE")
-        .env_remove("WOW_COMPANION_WATCH_SOURCE");
-    let (mut child, mut call) = start(cmd);
+    let command = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
+        cmd.env("LOCALAPPDATA", &root).env_remove("PATH")
+            .env_remove("WC_MARKET_AS_OF")
+            .env_remove("WOW_COMPANION_LAUNCH")
+            .env_remove("WOW_COMPANION_SLOT")
+            .env_remove("WOW_COMPANION_SOURCE_EXE")
+            .env_remove("WOW_COMPANION_WATCH_SOURCE");
+        cmd
+    };
+    let snapshot = command().args(["harvest", "snapshot"]).output().unwrap();
+    assert!(snapshot.status.success(), "{snapshot:?}");
+    let exported: Value = serde_json::from_slice(&snapshot.stdout).unwrap();
+    assert_eq!(exported[0]["root"], root_digest);
+    assert_eq!(exported[1], json!([chunk1]));
+    let (mut child, mut call) = start(command());
 
     let quest = call("harvest_query", json!({"action":"quest","query":"Eitrigg's Wisdom"}));
     let answer = quest["content"][0]["text"].as_str().unwrap();
