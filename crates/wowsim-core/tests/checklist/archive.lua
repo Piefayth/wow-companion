@@ -1,4 +1,5 @@
-local head = ...
+local M = Harvest.Model
+local head = chunks[1]:match("^[^\n]+")
 local function chunk(rows)
     local lines = {head}
     for i,row in ipairs(rows) do lines[i+1] = M.Line(row,i) end

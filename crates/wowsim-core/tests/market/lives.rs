@@ -1,34 +1,26 @@
 use super::*;
 use std::fmt::Write;
 
-fn reader<'py>(h: &Bound<'py, PyModule>, out: &[Value]) -> PyResult<Bound<'py, PyList>> {
-    let lines = out
+fn reader(out: &[Value]) -> Vec<Value> {
+    let decoded = out
         .iter()
-        .map(|r| r["line"].as_str().unwrap())
+        .map(|r| parse(r["line"].as_str().unwrap()))
         .collect::<Vec<_>>();
-    let parsed = h
-        .py()
-        .import("builtins")?
-        .call_method1("map", (h.getattr("parse_line")?, lines))?;
-    let list = PyList::new(h.py(), parsed.try_iter()?.collect::<PyResult<Vec<_>>>()?)?;
-    let decoded = value(&list)?;
-    let fields = value(&h.getattr("FIELDS")?)?;
-    let lists = h.getattr("LISTS")?.extract::<BTreeSet<String>>()?;
-    for (back, r) in decoded.as_array().unwrap().iter().zip(out) {
-        for field in fields[r["kind"].as_str().unwrap()].as_array().unwrap() {
+    for (back, r) in decoded.iter().zip(out) {
+        for field in SCHEMA["FIELDS"][r["kind"].as_str().unwrap()].as_array().unwrap() {
             let key = field.as_str().unwrap();
             if key == "source" {
                 for key in ["src", "id"] {
                     assert_eq!(back[key], r[key], "{r}");
                 }
-            } else if lists.contains(key) && r[key].is_null() {
+            } else if list(key) && r[key].is_null() {
                 assert_eq!(back[key], json!([]), "{r}");
             } else {
                 assert_eq!(back[key], r[key], "{r}");
             }
         }
     }
-    Ok(list)
+    decoded
 }
 
 #[test]
@@ -48,29 +40,18 @@ fn expiry_and_skinning() {
  assert(#results==2)
  assert(results[1].result=="empty" and results[1].was==nil and results[1].by=="read")
  assert(results[2].result=="lootable" and results[2].was=="empty" and results[2].by=="open")"#);
-    with_tools(|py| {
-        let h = py.import("harvest")?;
-        reader(&h, g.eval("return out").as_array().unwrap())?;
-        g.run(
-            r#"start()
+    reader(g.eval("return out").as_array().unwrap());
+    g.run(
+        r#"start()
  local guid="Creature-0-1-2-3-9-0000A1"
  kill(guid,9,0)
  M.Verdict(m,guid,true,0)
  M.Window(m,5,0,{{guid=guid,src="npc",id=9,window="skin",copper=0,items={}}})"#,
-        );
-        let recs = reader(&h, g.eval("return out").as_array().unwrap())?;
-        let c = h
-            .call_method1("facts", (recs,))?
-            .get_item(0)?
-            .get_item("solo")?
-            .get_item(9)?;
-        assert!(
-            c.getattr("unopened")?.eq(1)?
-                && c.getattr("skinned")?.eq(1)?
-                && c.getattr("opened")?.getattr("n")?.eq(0)?
-        );
-        Ok(())
-    })
+    );
+    let recs = reader(g.eval("return out").as_array().unwrap());
+    let report = facts(&recs);
+    let c = &report.creatures[&(true, 9)];
+    assert_eq!((c.unopened, c.skinned, c.opened), (1, 1, 0));
 }
 
 struct Life {
@@ -98,7 +79,7 @@ fn sample(mut ids: Vec<usize>, r: &mut Random) -> Vec<usize> {
     chosen
 }
 
-fn world(g: &mut Game, h: &Bound<'_, PyModule>, seed: u32) -> PyResult<()> {
+fn world(g: &mut Game, seed: u32) {
     let mut r = Random::new(seed);
     let mut lives = Vec::<Life>::new();
     let mut kills = vec![];
@@ -124,10 +105,7 @@ fn world(g: &mut Game, h: &Bound<'_, PyModule>, seed: u32) -> PyResult<()> {
                     None
                 } else {
                     kills.push(lives.len());
-                    assert_eq!(
-                        g.eval(&format!("return kill('{guid}',{npc},{now})")),
-                        kills.len()
-                    );
+                    assert_eq!(g.eval(&format!("return kill('{guid}',{npc},{now})")), kills.len());
                     if r.unit() < 0.7 {
                         g.run(&format!("M.Tap(m,'{guid}',{tagged})"));
                     }
@@ -150,9 +128,8 @@ fn world(g: &mut Game, h: &Bound<'_, PyModule>, seed: u32) -> PyResult<()> {
                 });
             }
             6..=10 => {
-                let asked = g.eval(
-                    "local q=M.Unasked(m) table.sort(q,function(a,b) return a.k<b.k end) return q",
-                );
+                let asked =
+                    g.eval("local q=M.Unasked(m) table.sort(q,function(a,b) return a.k<b.k end) return q");
                 for q in asked.as_array().into_iter().flatten() {
                     let life = &lives[kills[q["k"].as_u64().unwrap() as usize - 1]];
                     assert_eq!(q["guid"], life.guid);
@@ -224,14 +201,7 @@ fn world(g: &mut Game, h: &Bound<'_, PyModule>, seed: u32) -> PyResult<()> {
                     None,
                 ));
             }
-            21 => sources.push((
-                "Item-1-0-ABCDEF".into(),
-                "item",
-                5523,
-                "item",
-                "nil".into(),
-                None,
-            )),
+            21 => sources.push(("Item-1-0-ABCDEF".into(), "item", 5523, "item", "nil".into(), None)),
             22 => sources.push((
                 "GameObject-0-1-2-3-35591-000001".into(),
                 "object",
@@ -266,15 +236,9 @@ fn world(g: &mut Game, h: &Bound<'_, PyModule>, seed: u32) -> PyResult<()> {
             } else {
                 "nil".into()
             };
-            write!(
-                code,
-                "source('{guid}','{src}',{id},'{win}',{cast},{copper},{n}),"
-            )
-            .unwrap();
+            write!(code, "source('{guid}','{src}',{id},'{win}',{cast},{copper},{n}),").unwrap();
         }
-        g.run(&format!(
-            "assert(M.Window(m,{now},group,{{{code}}})=={repeats})"
-        ));
+        g.run(&format!("assert(M.Window(m,{now},group,{{{code}}})=={repeats})"));
     }
     let out = g.eval(&format!("M.Expire(m,{}) return out", now + 1801));
     let out = out.as_array().map(Vec::as_slice).unwrap_or_default();
@@ -299,8 +263,7 @@ fn world(g: &mut Game, h: &Bound<'_, PyModule>, seed: u32) -> PyResult<()> {
                     match result {
                         "lootable" => life.loot,
                         "tagged" => life.tagged,
-                        "empty" =>
-                            !life.loot && !life.tagged && life.group == 0 && row["group_now"] == 0,
+                        "empty" => !life.loot && !life.tagged && life.group == 0 && row["group_now"] == 0,
                         "unknown" => true,
                         _ => false,
                     },
@@ -331,36 +294,19 @@ fn world(g: &mut Game, h: &Bound<'_, PyModule>, seed: u32) -> PyResult<()> {
             }
         }
     }
-    let facts = h.call_method1("facts", (reader(h, out)?,))?;
-    let (mut total, mut opened, mut other) = (0, 0, 0);
-    for bucket in facts.get_item(0)?.call_method0("values")?.try_iter()? {
-        for c in bucket?.call_method0("values")?.try_iter()? {
-            let c = c?;
-            total += c.getattr("kills")?.extract::<usize>()?;
-            opened += c.getattr("opened")?.getattr("n")?.extract::<usize>()?;
-        }
-    }
-    for pair in facts.get_item(1)?.call_method0("items")?.try_iter()? {
-        let pair = pair?;
-        if pair.get_item(0)?.get_item(0)?.eq("unlinked kill")? {
-            other += pair.get_item(1)?.getattr("n")?.extract::<usize>()?;
-        }
-    }
-    assert_eq!((total, opened, other), (count, linked, unlinked));
-    Ok(())
+    let report = facts(&reader(out));
+    let total = report.creatures.values().map(|c| c.kills).sum::<usize>();
+    let opened = report.creatures.values().map(|c| c.opened).sum::<usize>();
+    assert_eq!((total, opened, report.unlinked), (count, linked, unlinked));
 }
 
 #[test]
 fn lives() {
     let mut g = model();
     g.fixture("life");
-    with_tools(|py| {
-        let h = py.import("harvest")?;
-        for seed in 1..=300 {
-            world(&mut g, &h, seed)?;
-        }
-        Ok(())
-    })
+    for seed in 1..=300 {
+        world(&mut g, seed);
+    }
 }
 
 struct Opening {
@@ -376,106 +322,102 @@ fn pouches() {
     let mut g = model();
     g.fixture("life");
     g.fixture("pouches");
-    with_tools(|py| {
-        let h = py.import("harvest")?;
-        for seed in 1..=300 {
-            let mut r = Random::new(seed);
-            let mut slots = [0; 5].map(|_| r.int(1, 3));
-            let mut flight = Vec::<Opening>::new();
-            let mut busy = false;
-            let mut owed = vec![];
-            g.call("pouches(...)", &json!(slots));
-            for _ in 0..r.int(5, 40) {
-                if r.unit() < 0.08 {
-                    busy = !busy;
-                    g.run(&format!("M.Busy(m,{busy})"));
-                    for o in &mut flight {
-                        o.busy |= busy;
-                    }
-                    continue;
+    for seed in 1..=300 {
+        let mut r = Random::new(seed);
+        let mut slots = [0; 5].map(|_| r.int(1, 3));
+        let mut flight = Vec::<Opening>::new();
+        let mut busy = false;
+        let mut owed = vec![];
+        g.call("pouches(...)", &json!(slots));
+        for _ in 0..r.int(5, 40) {
+            if r.unit() < 0.08 {
+                busy = !busy;
+                g.run(&format!("M.Busy(m,{busy})"));
+                for o in &mut flight {
+                    o.busy |= busy;
                 }
-                let step = r.unit();
-                let free = (0..slots.len())
-                    .filter(|&i| slots[i] > 0 && flight.iter().all(|o| o.slot != i))
-                    .collect::<Vec<_>>();
-                let waiting = flight.iter().position(|o| !o.closed);
-                if step < 0.35 && !free.is_empty() && flight.len() < 3 {
-                    let slot = r.pick(&free);
-                    g.run(&format!("lock({},true)", slot + 1));
-                    if r.unit() < 0.15 {
-                        g.run(&format!("lock({},false)", slot + 1));
-                    } else if r.unit() < 0.15 && waiting.is_none() {
-                        g.run("M.Window(m,0,0,{}) M.Closed(m,true)");
-                    } else {
-                        flight.push(Opening {
-                            slot,
-                            closed: false,
-                            stayed: false,
-                            coin: r.int(1, 499),
-                            items: if r.unit() < 0.5 { r.int(1, 2) } else { 0 },
-                            busy,
-                        });
-                    }
-                } else if step < 0.7
-                    && let Some(i) = waiting
-                {
-                    let o = &mut flight[i];
-                    o.closed = true;
-                    g.run(&format!("close({})", o.coin));
-                } else if flight.iter().any(|o| o.closed) {
-                    let mut leaving = vec![];
-                    flight.retain_mut(|o| {
-                        if !o.closed {
-                            return true;
-                        }
-                        if !o.stayed && r.unit() >= 0.7 {
-                            o.stayed = true;
-                            return true;
-                        }
-                        slots[o.slot] -= 1;
-                        g.run(&format!("remove({},{})", o.slot + 1, o.items));
-                        leaving.push((o.busy, o.coin, o.items));
-                        false
-                    });
-                    let mixed = leaving.len() > 1 && leaving.iter().any(|o| o.2 > 0);
-                    for (busy, coin, n) in leaving {
-                        let items = if mixed || busy || n == 0 {
-                            json!({})
-                        } else {
-                            json!({"4306":n})
-                        };
-                        owed.push(json!([
-                            5523,
-                            (!busy).then_some(coin),
-                            items,
-                            (!busy).then_some(mixed),
-                            busy.then_some(true)
-                        ]));
-                    }
-                    g.run("bags()");
-                } else if flight.is_empty() {
-                    g.run("bags()");
-                }
+                continue;
             }
-            let out = g.eval("return out");
-            let out = out.as_array().map(Vec::as_slice).unwrap_or_default();
-            reader(&h, out)?;
-            let got = out
-                .iter()
-                .map(|r| {
-                    json!([
-                        r["id"],
-                        r["copper"],
-                        r.get("items").cloned().unwrap_or(json!({})),
-                        r["mixed"],
-                        r["busy"]
-                    ])
-                })
+            let step = r.unit();
+            let free = (0..slots.len())
+                .filter(|&i| slots[i] > 0 && flight.iter().all(|o| o.slot != i))
                 .collect::<Vec<_>>();
-            assert_eq!(got, owed, "seed {seed}");
+            let waiting = flight.iter().position(|o| !o.closed);
+            if step < 0.35 && !free.is_empty() && flight.len() < 3 {
+                let slot = r.pick(&free);
+                g.run(&format!("lock({},true)", slot + 1));
+                if r.unit() < 0.15 {
+                    g.run(&format!("lock({},false)", slot + 1));
+                } else if r.unit() < 0.15 && waiting.is_none() {
+                    g.run("M.Window(m,0,0,{}) M.Closed(m,true)");
+                } else {
+                    flight.push(Opening {
+                        slot,
+                        closed: false,
+                        stayed: false,
+                        coin: r.int(1, 499),
+                        items: if r.unit() < 0.5 { r.int(1, 2) } else { 0 },
+                        busy,
+                    });
+                }
+            } else if step < 0.7
+                && let Some(i) = waiting
+            {
+                let o = &mut flight[i];
+                o.closed = true;
+                g.run(&format!("close({})", o.coin));
+            } else if flight.iter().any(|o| o.closed) {
+                let mut leaving = vec![];
+                flight.retain_mut(|o| {
+                    if !o.closed {
+                        return true;
+                    }
+                    if !o.stayed && r.unit() >= 0.7 {
+                        o.stayed = true;
+                        return true;
+                    }
+                    slots[o.slot] -= 1;
+                    g.run(&format!("remove({},{})", o.slot + 1, o.items));
+                    leaving.push((o.busy, o.coin, o.items));
+                    false
+                });
+                let mixed = leaving.len() > 1 && leaving.iter().any(|o| o.2 > 0);
+                for (busy, coin, n) in leaving {
+                    let items = if mixed || busy || n == 0 {
+                        json!({})
+                    } else {
+                        json!({"4306":n})
+                    };
+                    owed.push(json!([
+                        5523,
+                        (!busy).then_some(coin),
+                        items,
+                        (!busy).then_some(mixed),
+                        busy.then_some(true)
+                    ]));
+                }
+                g.run("bags()");
+            } else if flight.is_empty() {
+                g.run("bags()");
+            }
         }
-        Ok(())
-    })
+        let out = g.eval("return out");
+        let out = out.as_array().map(Vec::as_slice).unwrap_or_default();
+        reader(out);
+        let got = out
+            .iter()
+            .map(|r| {
+                json!([
+                    r["id"],
+                    r["copper"],
+                    r.get("items").cloned().unwrap_or(json!({})),
+                    r["mixed"],
+                    r["busy"]
+                ])
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(got, owed, "seed {seed}");
+    }
 }
 
 #[derive(Default)]
@@ -488,88 +430,82 @@ struct Character {
 fn character_state() {
     let mut g = model();
     g.fixture("state");
-    with_tools(|py| {
-        let h = py.import("harvest")?;
-        for seed in 1..=300 {
-            let mut r = Random::new(seed);
-            let mut chars = [Character::default(), Character::default()];
-            let mut chunks = Vec::<String>::new();
-            let (mut on, mut t, mut t0, mut who) = (true, 1000, 0, 0);
-            g.run("reset()");
-            for _ in 0..r.int(5, 60) {
-                let step = r.unit();
-                t += r.int(1, 100);
-                if step < 0.15 || chunks.is_empty() {
-                    who = r.below(2) as usize;
-                    chunks.push(format!(
-                        "0 session start=login schema=7 time={t} character=c{}",
-                        who + 1
-                    ));
-                    t0 = t;
+    for seed in 1..=300 {
+        let mut r = Random::new(seed);
+        let mut chars = [Character::default(), Character::default()];
+        let mut chunks = Vec::<String>::new();
+        let (mut on, mut t, mut t0, mut who) = (true, 1000, 0, 0);
+        g.run("reset()");
+        for _ in 0..r.int(5, 60) {
+            let step = r.unit();
+            t += r.int(1, 100);
+            if step < 0.15 || chunks.is_empty() {
+                who = r.below(2) as usize;
+                chunks.push(format!(
+                    "0 session start=login schema=7 time={t} character=c{}",
+                    who + 1
+                ));
+                t0 = t;
+                continue;
+            }
+            if step < 0.2 {
+                on = !on;
+                continue;
+            }
+            if step < 0.23 {
+                g.run("reset()");
+                continue;
+            }
+            let c = &mut chars[who];
+            let name = ["c1", "c2"][who];
+            let mut input = json!({"who":name,"on":on,"dt":t-t0});
+            let quest_update = step < 0.6;
+            if quest_update {
+                for _ in 0..r.pick(&[0, 1, 1, 3]) {
+                    c.done.insert(r.int(1, 40));
+                }
+                if r.unit() < 0.1 && !c.done.is_empty() {
+                    let id = r.pick(&c.done.iter().copied().collect::<Vec<_>>());
+                    c.done.remove(&id);
+                }
+                input["done"] = json!(c.done);
+            } else {
+                for _ in 0..r.int(0, 3) {
+                    let reaction = r.int(1, 8);
+                    let standing = r.int(0, 42000);
+                    c.rep.insert(r.int(1, 6), (reaction, standing));
+                }
+                if c.rep.is_empty() {
                     continue;
                 }
-                if step < 0.2 {
-                    on = !on;
-                    continue;
-                }
-                if step < 0.23 {
-                    g.run("reset()");
-                    continue;
-                }
-                let c = &mut chars[who];
-                let name = ["c1", "c2"][who];
-                let mut input = json!({"who":name,"on":on,"dt":t-t0});
-                let quests = step < 0.6;
-                if quests {
-                    for _ in 0..r.pick(&[0, 1, 1, 3]) {
-                        c.done.insert(r.int(1, 40));
-                    }
-                    if r.unit() < 0.1 && !c.done.is_empty() {
-                        let id = r.pick(&c.done.iter().copied().collect::<Vec<_>>());
-                        c.done.remove(&id);
-                    }
-                    input["done"] = json!(c.done);
+                input["rows"]=Value::Array(c.rep.iter().map(|(id,(reaction,standing))|json!({"faction":id,"reaction":reaction,"standing":standing})).collect());
+            }
+            let line = g.call("return update(...)", &input);
+            if let Some(line) = line.as_str() {
+                write!(chunks.last_mut().unwrap(), "\n{line}").unwrap();
+                let recs = records(&chunks);
+                if quest_update {
+                    assert_eq!(
+                        quests(&recs)[name]["done"]
+                            .as_object()
+                            .unwrap()
+                            .keys()
+                            .map(|k| k.parse::<u32>().unwrap())
+                            .collect::<BTreeSet<_>>(),
+                        c.done,
+                        "seed {seed}"
+                    );
                 } else {
-                    for _ in 0..r.int(0, 3) {
-                        let reaction = r.int(1, 8);
-                        let standing = r.int(0, 42000);
-                        c.rep.insert(r.int(1, 6), (reaction, standing));
-                    }
-                    if c.rep.is_empty() {
-                        continue;
-                    }
-                    input["rows"]=Value::Array(c.rep.iter().map(|(id,(reaction,standing))|json!({"faction":id,"reaction":reaction,"standing":standing})).collect());
-                }
-                let line = g.call("return update(...)", &input);
-                if let Some(line) = line.as_str() {
-                    write!(chunks.last_mut().unwrap(), "\n{line}").unwrap();
-                    let recs = h.call_method1("records", (&chunks,))?;
-                    if quests {
-                        let state = h
-                            .call_method1("quests", (recs,))?
-                            .get_item(name)?
-                            .get_item("done")?;
-                        assert_eq!(
-                            state
-                                .extract::<BTreeMap<u32, u32>>()?
-                                .into_keys()
-                                .collect::<BTreeSet<_>>(),
-                            c.done,
+                    let state = &standings(&recs)[name];
+                    assert_eq!(state.as_object().unwrap().len(), c.rep.len());
+                    for (f, (reaction, _)) in &c.rep {
+                        assert!(
+                            array(&state[f.to_string()]).last().unwrap()[1] == *reaction,
                             "seed {seed}"
                         );
-                    } else {
-                        let state = h.call_method1("standings", (recs,))?.get_item(name)?;
-                        assert_eq!(state.len()?, c.rep.len());
-                        for (f, (reaction, _)) in &c.rep {
-                            assert!(
-                                state.get_item(f)?.get_item(-1)?.get_item(1)?.eq(reaction)?,
-                                "seed {seed}"
-                            );
-                        }
                     }
                 }
             }
         }
-        Ok(())
-    })
+    }
 }

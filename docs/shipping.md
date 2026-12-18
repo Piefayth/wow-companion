@@ -2237,7 +2237,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - tools/shot.ps1
 - tools/taint_audit.py
 
-## Source (558)
+## Source (565)
 
 - Cargo.lock
 - Cargo.toml
@@ -2479,6 +2479,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/tests/addons/main.rs
 - crates/wowsim-core/tests/checklist/aim_provider.lua
 - crates/wowsim-core/tests/checklist/answers.lua
+- crates/wowsim-core/tests/checklist/archive.lua
 - crates/wowsim-core/tests/checklist/atoms.rs
 - crates/wowsim-core/tests/checklist/book.lua
 - crates/wowsim-core/tests/checklist/book_loot.lua
@@ -2537,13 +2538,13 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/tests/market/agent.lua
 - crates/wowsim-core/tests/market/agent_reads.lua
 - crates/wowsim-core/tests/market/agreement.lua
-- crates/wowsim-core/tests/market/archive.lua
 - crates/wowsim-core/tests/market/attempts.lua
 - crates/wowsim-core/tests/market/auction_counter.lua
 - crates/wowsim-core/tests/market/auction_house.lua
 - crates/wowsim-core/tests/market/auction_plan.lua
 - crates/wowsim-core/tests/market/away.lua
 - crates/wowsim-core/tests/market/bags.rs
+- crates/wowsim-core/tests/market/bags/client.lua
 - crates/wowsim-core/tests/market/bags/combat.lua
 - crates/wowsim-core/tests/market/bags/destroy.lua
 - crates/wowsim-core/tests/market/bags/fit.lua
@@ -2562,6 +2563,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/tests/market/bids.lua
 - crates/wowsim-core/tests/market/caller.lua
 - crates/wowsim-core/tests/market/changes.lua
+- crates/wowsim-core/tests/market/collector.lua
 - crates/wowsim-core/tests/market/collector.rs
 - crates/wowsim-core/tests/market/counter_buy_mouse.lua
 - crates/wowsim-core/tests/market/counter_buy_mouse_setup.lua
@@ -2611,6 +2613,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/tests/market/models.rs
 - crates/wowsim-core/tests/market/moving.lua
 - crates/wowsim-core/tests/market/names.lua
+- crates/wowsim-core/tests/market/observe.lua
 - crates/wowsim-core/tests/market/open.lua
 - crates/wowsim-core/tests/market/orders.lua
 - crates/wowsim-core/tests/market/ownership.lua
@@ -2629,8 +2632,10 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/tests/market/purchase.lua
 - crates/wowsim-core/tests/market/purchase_game.lua
 - crates/wowsim-core/tests/market/purchase_setup.lua
+- crates/wowsim-core/tests/market/queries.rs
 - crates/wowsim-core/tests/market/read_game.lua
 - crates/wowsim-core/tests/market/read_safety.lua
+- crates/wowsim-core/tests/market/reader.rs
 - crates/wowsim-core/tests/market/readiness.lua
 - crates/wowsim-core/tests/market/reads.lua
 - crates/wowsim-core/tests/market/records.json
@@ -2659,7 +2664,9 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/tests/market/travel.lua
 - crates/wowsim-core/tests/market/valuation.lua
 - crates/wowsim-core/tests/market/window.lua
+- crates/wowsim-core/tests/shared/journal.rs
 - crates/wowsim-core/tests/shared/random.rs
+- crates/wowsim-core/tests/shared/temp.rs
 - crates/wowsim-core/tests/sim/clean.lua
 - crates/wowsim-core/tests/sim/combat.json
 - crates/wowsim-core/tests/sim/compat.lua

@@ -48,7 +48,7 @@ fn addon_runtime_inputs() {
     assert_eq!(affected_cargo_suites(&set("docs/api-1.60.1-signatures.txt")), [ADDONS, MARKET]);
     assert_eq!(affected_cargo_suites(&set("tools/data_coverage_allow.txt")), [WORKSPACE, CHECKLIST]);
     assert_eq!(affected_cargo_suites(&set("tools/luagame_ui.lua")), [WORKSPACE, CHECKLIST, MARKET]);
-    assert_eq!(affected_cargo_suites(&set("tools/harvest.py")), [WORKSPACE, MARKET]);
+    assert_eq!(affected_cargo_suites(&set("tools/harvest.py")), [WORKSPACE]);
     for suite in [ADDONS, CHECKLIST, MARKET, WOWSIM_CORE] {
         assert!(super::cargo_suite_digest(suite).is_none());
     }
@@ -109,8 +109,8 @@ fn inventory_and_ownership() -> Result<()> {
             p.cargo,
             match area {
                 "nav" => vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV, ADDONS, CHECKLIST, MARKET],
-                "compendium" | "motion" => vec![WORKSPACE, TESTS, SHIPPING, CLI, ADDONS, CHECKLIST, MARKET],
-                "market" | "mcp" => vec![WORKSPACE, TESTS, SHIPPING, CLI, ADDONS, MARKET],
+                "market" | "compendium" | "motion" => vec![WORKSPACE, TESTS, SHIPPING, CLI, ADDONS, CHECKLIST, MARKET],
+                "mcp" => vec![WORKSPACE, TESTS, SHIPPING, CLI, ADDONS, MARKET],
                 _ => vec![WORKSPACE, TESTS, SHIPPING, CLI, ADDONS],
             }
         );

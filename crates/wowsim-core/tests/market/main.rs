@@ -6,6 +6,8 @@ mod models;
 #[path = "../shared/random.rs"]
 mod random;
 mod schedules;
+#[path = "../shared/temp.rs"]
+mod temp;
 mod tools;
 use game::Game;
 

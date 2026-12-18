@@ -57,7 +57,7 @@ step("ghost")
 GHOST, WAIT = false,true
 local f = Harvest.Frame("Path")
 function VERTICAL(z)
-    f.scripts.OnUpdate(f,.5)
+    f:GetScript("OnUpdate")(f,.5)
     FIX(z,.01)
 end
 VERTICAL(9)

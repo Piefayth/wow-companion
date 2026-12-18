@@ -3964,8 +3964,12 @@ Display_lang
 
     #[test]
     fn ownership_table_allowlist_and_display_nits() {
-        for bad in ["ItemSparse", "itemsparse", "ITEM", "iTeMeFfEcT", "CreatureDisplayInfo"] {
+        for bad in ["ItemSparse", "itemsparse", "ITEMSPARSE", "Item", "item", "ITEM", "ItemSearchName",
+                    "ItemEffect", "itemeffect", "iTeMeFfEcT", "CreatureDisplayInfo"] {
             assert_eq!(canonical_non_item_table(bad).unwrap_err().kind(), io::ErrorKind::PermissionDenied, "{bad}");
+        }
+        for locale in ["../1.2.3.456/ItemSparse", r"..\1.2.3.456\ItemSparse", "", "en", "enUS/.."] {
+            assert!(gamedata::validate_locale(Some(locale)).is_err());
         }
         assert_eq!(canonical_non_item_table("skillline").unwrap(), "SkillLine");
         assert_eq!(canonical_non_item_table("SpellName").unwrap(), "SpellName");

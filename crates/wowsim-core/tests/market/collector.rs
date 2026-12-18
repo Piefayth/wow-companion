@@ -1,245 +1,215 @@
 use super::*;
 
-fn lines(lua: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
-    lua.call_method1("eval", ("LINES",))?
-        .call_method0("values")?
-        .try_iter()?
-        .map(|line| line?.extract())
-        .collect()
+fn collector() -> Game {
+    let mut g = Game::new();
+    g.fixture("collector");
+    for file in "Model Core Journal Edges Units Soft Path Layers Kills Vendors Recipes Windows Travel Handins"
+        .split_whitespace()
+    {
+        g.run(&read(&format!("addon/Harvest/{file}.lua")));
+    }
+    g.fixture("observe");
+    g
+}
+fn lines(g: &mut Game) -> Vec<String> {
+    serde_json::from_value(g.eval("return LINES")).unwrap()
 }
 
 #[test]
 fn samples() {
-    with_tools(|py| {
-        let h = py.import("harvest")?;
-        let c = py.import("wowsim.compendium")?;
-        let lua = c.call_method0("collector")?;
-        let steps = lua.call_method1("execute", (include_str!("snapshots.lua"),))?;
-        let step = |name: &str| parse(&h, &steps.get_item(name)?.extract::<String>()?);
-        for key in ["empty", "secrets", "populated"] {
-            let e = step(key)?;
-            assert!(e["complete"] == true && e["eligible"] == true && e["missing"] == 0);
-            assert_eq!(
-                e["rows"].as_array().unwrap().len(),
-                if key == "populated" { 3 } else { 0 }
-            );
-        }
-        let e = step("combat")?;
-        assert!(e["restricted"] == true && e["complete"] == false && e["rows"].is_null());
-        assert_eq!(step("missing")?["missing"], 1);
-        let e = step("blocked")?;
-        assert!(e["rows"].is_null() && e["missing"].is_null() && e["eligible"] == false);
-        let after = (1..=5)
-            .map(|i| step(&format!("after{i}")))
-            .collect::<PyResult<Vec<_>>>()?;
+    let mut lua = collector();
+    let steps = lua.eval(include_str!("snapshots.lua"));
+    let step = |name: &str| parse(steps[name].as_str().unwrap());
+    for key in ["empty", "secrets", "populated"] {
+        let e = step(key);
+        assert!(e["complete"] == true && e["eligible"] == true && e["missing"] == 0);
         assert_eq!(
-            after
-                .iter()
-                .map(|r| r.get("edge").unwrap_or(&r["kind"]))
-                .collect::<Vec<_>>(),
-            ["at", "near", "range", "out", "layer"]
+            e["rows"].as_array().unwrap().len(),
+            if key == "populated" { 3 } else { 0 }
         );
-        let f = &after[0];
-        assert!(f["complete"] == true && f["mounted"] == true && f["z"] == 12.3 && f["ze"] == 0.05);
-        assert!(
-            f["map"] == 1413 && f["art"] == 1414 && f["ms"] == 12345 && after[3]["ms"] == 12345
-        );
-        let rows = f["rows"].as_array().unwrap();
-        assert_eq!(
-            rows.iter()
-                .map(|r| json!([r["npc"], r["life"], r["dead"]]))
-                .collect::<Vec<_>>(),
-            [
-                json!([3242, 1, false]),
-                json!([3242, 2, false]),
-                json!([3242, 3, true])
-            ]
-        );
-        let r = &rows[0];
-        assert!(
-            r["near"] == 9
-                && r["range"] == json!({"339":1})
-                && r["combat"] == false
-                && r["tap"] == false
-                && r["threat"] == -1
-        );
-        assert!(rows[1]["combat"] == true && rows[1]["threat"] == 3);
-        let e = step("loading")?;
-        assert!(
-            e["map"] == 7
-                && e["loading"] == true
-                && e["eligible"] == false
-                && e["complete"] == false
-        );
-        assert!(e["rows"][0]["dead"] == true && e["rows"][0]["tap"] == true);
-        let e = step("partial")?;
-        assert!(e["eligible"] == true && e["complete"] == false && e["missing"] == 2);
-        for k in ["threat", "near", "range"] {
-            assert_eq!(e["rows"][0].get(k), Some(&Value::Null));
-        }
-        assert_eq!(step("forbidden")?["missing"], 2);
-        assert_eq!(step("hidden")?["nameplateShowEnemies"], "0");
-        for k in ["hidden", "taxi", "ghost"] {
-            assert_eq!(step(k)?["eligible"], false);
-        }
-        assert_eq!(step("low")?["z"], 9);
-        assert_eq!(step("high")?["z"], 25.2);
-        let resumed = step("resumed")?;
-        assert!(resumed["z"].is_null() && resumed["complete"] == true);
-        let chunks = lua
-            .call_method1("eval", ("HarvestDB.chunks",))?
-            .call_method0("values")?
-            .try_iter()?
-            .map(|c| c?.extract::<String>())
-            .collect::<PyResult<Vec<_>>>()?;
-        let recs = h.call_method1("records", (&chunks,))?;
-        let decoded = value(&recs)?;
-        let of = |kind: &str| {
-            decoded
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|r| r["kind"] == kind)
-                .collect::<Vec<_>>()
-        };
-        let services = of("interaction");
-        assert_eq!(
-            services
-                .iter()
-                .map(|r| json!([r["what"], r["id"], r["z"], r["ze"]]))
-                .collect::<Vec<_>>(),
-            [
-                json!(["merchant", 3331, 6, 0.01]),
-                json!(["merchant", 3331, null, null]),
-                json!(["banker", 3331, 16.4, 0.02])
-            ]
-        );
-        let first = services[0];
-        assert!(first["repair"] == true && first["inst"] == 1 && first["map"] == 7);
-        assert!(first["north"] == 1753.78555322 && first["west"] == -4317.38351367);
-        let actual = recs.try_iter()?.collect::<PyResult<Vec<_>>>()?;
-        let service = actual
+    }
+    let e = step("combat");
+    assert!(e["restricted"] == true && e["complete"] == false && e["rows"].is_null());
+    assert_eq!(step("missing")["missing"], 1);
+    let e = step("blocked");
+    assert!(e["rows"].is_null() && e["missing"].is_null() && e["eligible"] == false);
+    let after = (1..=5).map(|i| step(&format!("after{i}"))).collect::<Vec<_>>();
+    assert_eq!(
+        after
             .iter()
-            .filter(|r| r.get_item("kind").unwrap().eq("interaction").unwrap())
-            .collect::<Vec<_>>();
-        let surface = lua.call_method1("eval", ("Harvest.Model.InteractionSurface",))?;
-        let low = surface.call1((lua.call_method1("table_from", (service[0],))?,))?;
-        assert!(
-            low.getattr("c")?.eq(1)?
-                && low.getattr("x")?.eq(1753.78555322)?
-                && low.getattr("y")?.eq(-4317.38351367)?
-                && low.getattr("z")?.eq(6)?
-                && low.getattr("ze")?.eq(0.065)?
-        );
-        assert!(
-            surface
-                .call1((lua.call_method1("table_from", (service[1],))?,))?
-                .is_none()
-        );
-        assert_eq!(of("vendor").len(), 2);
-        let before = chunks.last().unwrap().split_once(" at ").unwrap().0;
-        assert!(before.contains(" life 1 3242 ") && before.contains(" rungs "));
-        assert_eq!(
-            chunks
-                .iter()
-                .flat_map(|c| c.lines())
-                .filter(|s| !s.contains(" count "))
-                .collect::<Vec<_>>(),
-            lines(&lua)?
-        );
-        let samples = of("at");
-        for (i, r) in samples.iter().enumerate() {
-            assert_eq!(r["sample"], i + 1);
+            .map(|r| r.get("edge").unwrap_or(&r["kind"]))
+            .collect::<Vec<_>>(),
+        ["at", "near", "range", "out", "layer"]
+    );
+    let f = &after[0];
+    assert!(f["complete"] == true && f["mounted"] == true && f["z"] == 12.3 && f["ze"] == 0.05);
+    assert!(f["map"] == 1413 && f["art"] == 1414 && f["ms"] == 12345 && after[3]["ms"] == 12345);
+    let rows = f["rows"].as_array().unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|r| json!([r["npc"], r["life"], r["dead"]]))
+            .collect::<Vec<_>>(),
+        [
+            json!([3242, 1, false]),
+            json!([3242, 2, false]),
+            json!([3242, 3, true])
+        ]
+    );
+    let r = &rows[0];
+    assert!(
+        r["near"] == 9
+            && r["range"] == json!({"339":1})
+            && r["combat"] == false
+            && r["tap"] == false
+            && r["threat"] == -1
+    );
+    assert!(rows[1]["combat"] == true && rows[1]["threat"] == 3);
+    let e = step("loading");
+    assert!(e["map"] == 7 && e["loading"] == true && e["eligible"] == false && e["complete"] == false);
+    assert!(e["rows"][0]["dead"] == true && e["rows"][0]["tap"] == true);
+    let e = step("partial");
+    assert!(e["eligible"] == true && e["complete"] == false && e["missing"] == 2);
+    for k in ["threat", "near", "range"] {
+        assert_eq!(e["rows"][0].get(k), Some(&Value::Null));
+    }
+    assert_eq!(step("forbidden")["missing"], 2);
+    assert_eq!(step("hidden")["nameplateShowEnemies"], "0");
+    for k in ["hidden", "taxi", "ghost"] {
+        assert_eq!(step(k)["eligible"], false);
+    }
+    assert_eq!(step("low")["z"], 9);
+    assert_eq!(step("high")["z"], 25.2);
+    let resumed = step("resumed");
+    assert!(resumed["z"].is_null() && resumed["complete"] == true);
+    let chunks: Vec<String> = serde_json::from_value(lua.eval("return HarvestDB.chunks")).unwrap();
+    let decoded = records(&chunks);
+    let of = |kind: &str| decoded.iter().filter(|r| r["kind"] == kind).collect::<Vec<_>>();
+    let services = of("interaction");
+    assert_eq!(
+        services
+            .iter()
+            .map(|r| json!([r["what"], r["id"], r["z"], r["ze"]]))
+            .collect::<Vec<_>>(),
+        [
+            json!(["merchant", 3331, 6, 0.01]),
+            json!(["merchant", 3331, null, null]),
+            json!(["banker", 3331, 16.4, 0.02])
+        ]
+    );
+    let first = services[0];
+    assert!(first["repair"] == true && first["inst"] == 1 && first["map"] == 7);
+    assert!(first["north"] == 1753.78555322 && first["west"] == -4317.38351367);
+    let surface = "return Harvest.Model.InteractionSurface(...)";
+    let low = lua.call(surface, services[0]);
+    assert!(
+        low["c"] == 1
+            && low["x"] == 1753.78555322
+            && low["y"] == -4317.38351367
+            && low["z"] == 6
+            && low["ze"] == 0.065
+    );
+    assert!(lua.call(surface, services[1]).is_null());
+    assert_eq!(of("vendor").len(), 2);
+    let before = chunks.last().unwrap().split_once(" at ").unwrap().0;
+    assert!(before.contains(" life 1 3242 ") && before.contains(" rungs "));
+    assert_eq!(
+        chunks
+            .iter()
+            .flat_map(|c| c.lines())
+            .filter(|s| !s.contains(" count "))
+            .collect::<Vec<_>>(),
+        lines(&mut lua)
+    );
+    let samples = of("at");
+    for (i, r) in samples.iter().enumerate() {
+        assert_eq!(r["sample"], i + 1);
+    }
+    assert!(samples.iter().map(|r| r["ms"].as_i64().unwrap()).is_sorted());
+    assert!(samples[samples.len() - 2]["z"].is_null());
+    assert_eq!(samples.last().unwrap()["sample"], resumed["sample"]);
+    assert_eq!(layered(&decoded).last(), Some(&3));
+    assert_eq!(of("kill")[0]["ms"], 14500);
+    let mut counts = BTreeMap::<String, (usize, usize)>::new();
+    for r in of("at").into_iter().filter(|r| r.get("sample").is_some()) {
+        let conditions = r
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter(|(k, _)| {
+                matches!(
+                    k.as_str(),
+                    "map" | "art" | "mounted" | "as" | "loading" | "restricted" | "eligible"
+                ) || k.starts_with("nameplate")
+            })
+            .collect::<BTreeMap<_, _>>();
+        let c = counts
+            .entry(serde_json::to_string(&conditions).unwrap())
+            .or_default();
+        c.0 += 1;
+        if r["complete"] != true {
+            c.1 += r["missing"].as_u64().unwrap_or(0) as usize;
         }
-        assert!(
-            samples
-                .iter()
-                .map(|r| r["ms"].as_i64().unwrap())
-                .is_sorted()
-        );
-        assert!(samples[samples.len() - 2]["z"].is_null());
-        assert_eq!(samples.last().unwrap()["sample"], resumed["sample"]);
-        assert!(h.call_method1("layered", (&recs,))?.get_item(-1)?.eq(3)?);
-        assert_eq!(of("kill")[0]["ms"], 14500);
-        let mut attempts = 0;
-        let mut missing = 0;
-        for counter in h
-            .call_method1("snapshot_counts", (&recs,))?
-            .call_method0("values")?
-            .try_iter()?
-        {
-            let c = counter?;
-            attempts += c.get_item("attempts")?.extract::<usize>()?;
-            missing += c.get_item("missing")?.extract::<usize>()?;
-        }
-        assert_eq!((attempts, missing), (samples.len(), 5));
-        Ok(())
-    })
+    }
+    assert_eq!(
+        counts.values().fold((0, 0), |(a, b), (x, y)| (a + x, b + y)),
+        (samples.len(), 5)
+    );
 }
 
 #[test]
 fn height_reload_and_evidence() {
-    with_tools(|py| {
-        let h = py.import("harvest")?;
-        let c = py.import("wowsim.compendium")?;
-        let lua = c.call_method0("collector")?;
-        let height = read("addon/Harvest/Height.lua");
-        for code in [
-            include_str!("rerun_height.lua"),
-            &height,
-            include_str!("before_height.lua"),
-            &height,
-            include_str!("after_height.lua"),
-        ] {
-            lua.call_method1("execute", (code,))?;
-        }
-        let original = lines(&lua)?;
-        let r = original
+    let mut lua = collector();
+    let height = read("addon/Harvest/Height.lua");
+    for code in [
+        include_str!("rerun_height.lua"),
+        &height,
+        include_str!("before_height.lua"),
+        &height,
+        include_str!("after_height.lua"),
+    ] {
+        lua.run(code);
+    }
+    let original = lines(&mut lua);
+    let r = original.iter().map(|l| parse(l)).collect::<Vec<_>>();
+    assert_eq!(
+        r[..5].iter().map(|r| &r["kind"]).collect::<Vec<_>>(),
+        ["session", "at", "layer", "at", "layer"]
+    );
+    assert!(r[1]["z"].is_null() && r[3]["z"] == 20);
+    lua.run(&format!(
+        "local verify=function(...) {} end verify(HarvestDB,{{}},HarvestDB.seq)",
+        include_str!("../../src/bin/archive/verify.lua")
+    ));
+    let chunks: Vec<String> = serde_json::from_value(lua.eval("return HarvestDB.chunks")).unwrap();
+    assert_eq!(
+        original,
+        chunks
             .iter()
-            .map(|l| parse(&h, l))
-            .collect::<PyResult<Vec<_>>>()?;
-        assert_eq!(
-            r[..5].iter().map(|r| &r["kind"]).collect::<Vec<_>>(),
-            ["session", "at", "layer", "at", "layer"]
-        );
-        assert!(r[1]["z"].is_null() && r[3]["z"] == 20);
-        let db = c.call_method1("snapshot", (lua.call_method1("eval", ("HarvestDB",))?,))?;
-        h.call_method1("verified_prefix", (&db, db.get_item("chunks")?))?;
-        let chunks = db.get_item("chunks")?.extract::<BTreeMap<u32, String>>()?;
-        assert_eq!(
-            original,
-            chunks
-                .values()
-                .flat_map(|c| c.lines())
-                .filter(|s| !s.contains(" count"))
-                .collect::<Vec<_>>()
-        );
-        lua.call_method1("execute", (include_str!("moving.lua"),))?;
-        let lua = c.call_method0("collector")?;
-        lua.call_method1("execute", (include_str!("evidence.lua"),))?;
-        let r = lines(&lua)?
-            .iter()
-            .map(|l| parse(&h, l))
-            .collect::<PyResult<Vec<_>>>()?;
-        assert_eq!(
-            r.iter()
-                .filter(|r| r["kind"] == "handin")
-                .map(|r| &r["quest"])
-                .collect::<Vec<_>>(),
-            [27]
-        );
-        let npc = |kind: &str| {
-            r.iter()
-                .filter(|r| r["src"] == "npc" && r["kind"] == kind)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            npc("loot").iter().map(|r| &r["items"]).collect::<Vec<_>>(),
-            [&json!({"9768":2})]
-        );
-        assert_eq!(npc("variant").len(), 1);
-        Ok(())
-    })
+            .flat_map(|c| c.lines())
+            .filter(|s| !s.contains(" count"))
+            .collect::<Vec<_>>()
+    );
+    lua.fixture("moving");
+    let mut lua = collector();
+    lua.fixture("evidence");
+    let r = lines(&mut lua).iter().map(|l| parse(l)).collect::<Vec<_>>();
+    assert_eq!(
+        r.iter()
+            .filter(|r| r["kind"] == "handin")
+            .map(|r| &r["quest"])
+            .collect::<Vec<_>>(),
+        [27]
+    );
+    let npc = |kind: &str| {
+        r.iter()
+            .filter(|r| r["src"] == "npc" && r["kind"] == kind)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        npc("loot").iter().map(|r| &r["items"]).collect::<Vec<_>>(),
+        [&json!({"9768":2})]
+    );
+    assert_eq!(npc("variant").len(), 1);
 }
 
 #[test]
@@ -335,11 +305,5 @@ return {rec and rec.kind, rec and rec.spell, n, fields and table.concat(fields, 
     g.run("Fire('PLAYER_LOGIN')");
     g.fixture("empty_check");
     let line = g.eval("return GROUPED");
-    with_tools(|py| {
-        assert_eq!(
-            parse(&py.import("harvest")?, line.as_str().unwrap())?["group"],
-            3
-        );
-        Ok(())
-    })
+    assert_eq!(parse(line.as_str().unwrap())["group"], 3);
 }

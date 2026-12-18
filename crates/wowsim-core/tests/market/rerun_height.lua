@@ -18,6 +18,6 @@ function TICK()
     for i=1,6 do
         NOW=NOW+.01
         local frame=Harvest.Frame("Height")
-        if frame.shown then frame.scripts.OnUpdate() end
+        if frame:IsShown() then frame:GetScript("OnUpdate")() end
     end
 end

@@ -1,78 +1,65 @@
-use super::tools::with_tools;
-use pyo3::{prelude::*, types::PyDict};
+use super::game::ROOT;
+use serde_json::{Value, json};
+use std::path::Path;
+use wowsim_core::{assets::Assets, pack::assemble, text::Fonts, tree::Tree, vm::Simulator};
 
-fn bags(
-    test: impl FnOnce(&Bound<'_, PyAny>, &Bound<'_, PyAny>, &Bound<'_, PyAny>) -> PyResult<()>,
-) {
-    with_tools(|py| {
-        let kw = PyDict::new(py);
-        kw.set_item(
-            "addons",
-            vec![
-                "SimpleController",
-                "SimpleController_Keyboard",
-                "SimpleController_Bags",
-                "WowCompanion",
-                "WowCompanion_Settings",
-                "WowCompanion_ToolPage",
-                "WowCompanion_Window",
-                "WowCompanion_Market",
-                "WowCompanion_Bags",
-                "WowCompanion_Counter",
-            ],
-        )?;
-        let sim = py
-            .import("wowsim")?
-            .getattr("WoWSim")?
-            .call((), Some(&kw))?;
-        sim.call_method0("boot")?;
-        let errors = sim.getattr("lua_errors")?;
-        assert!(errors.is_empty()?, "{errors}");
-        let lua = sim.getattr("lua")?;
-        let world = sim.getattr("world")?;
-        test(&sim, &lua, &world)?;
-        for issues in [
-            errors,
-            sim.getattr("wc_problems")?,
-            sim.getattr("security")?.getattr("combat_violations")?,
-        ] {
-            assert!(issues.is_empty()?, "{issues}");
-        }
-        Ok(())
-    })
-}
-fn item(
-    world: &Bound<'_, PyAny>,
-    id: i32,
-    name: &str,
-    class: i32,
-    slot: &str,
-    quality: i32,
-) -> PyResult<()> {
-    let py = world.py();
-    let kw = PyDict::new(py);
-    kw.set_item("equip_loc", slot)?;
-    kw.set_item("quality", quality)?;
-    kw.set_item("class_id", class)?;
-    world.getattr("items")?.set_item(
-        id,
-        py.import("wowsim.world")?
-            .getattr("ItemDef")?
-            .call((id, name), Some(&kw))?,
+fn bags(test: impl FnOnce(&mut Simulator)) {
+    let items = [
+        (90001,"Upgrade",4,"INVTYPE_HEAD",1,0),
+        (90101,"Fire Resist Helm",4,"INVTYPE_HEAD",1,0),
+        (90201,"Quest",12,"",1,0),
+        (90501,"Token",15,"",1,0),
+        (90701,"Junk",7,"",0,0),
+        (90010,"Spare",1,"INVTYPE_BAG",1,0),
+        (8170,"Rugged Leather",7,"",1,500),
+        (14047,"Runecloth",7,"",1,400),
+        (13446,"Major Healing Potion",0,"",1,1000),
+        (6948,"Hearthstone",15,"",1,0),
+    ].map(|(id,name,class,slot,quality,vendor)|json!({"id":id,"name":name,"classID":class,"equipLoc":slot,"quality":quality,"vendor":vendor,"icon":134400,"ilvl":1,"req":0,"stack":1,"subclassID":0}));
+    let mut sim = assemble(
+        Tree::new(1280, 800, Fonts::default()),
+        Assets::default(),
+        &items,
+        &json!({}),
     )
+    .unwrap();
+    sim.exec_host(include_str!("../../src/session.lua"), "@session.lua")
+        .unwrap();
+    sim.exec_file(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/market/bags/client.lua"))
+        .unwrap();
+    sim.exec("for b=0,4 do SetBag(b,16,{}) end").unwrap();
+    sim.manage_addons(&Path::new(ROOT).join("addon"), &[], Default::default())
+        .unwrap();
+    for name in [
+        "SimpleController",
+        "SimpleController_Keyboard",
+        "SimpleController_Bags",
+        "WowCompanion",
+        "WowCompanion_Settings",
+        "WowCompanion_ToolPage",
+        "WowCompanion_Window",
+        "WowCompanion_Market",
+        "WowCompanion_Bags",
+        "WowCompanion_Counter",
+    ] {
+        sim.load_addon(name).unwrap();
+    }
+    sim.event("VARIABLES_LOADED", ()).unwrap();
+    sim.event("PLAYER_LOGIN", ()).unwrap();
+    sim.event("PLAYER_ENTERING_WORLD", (true, false)).unwrap();
+    sim.tick(1. / 60.).unwrap();
+    sim.exec("assert(not LUA_ERRORS[1],LUA_ERRORS[1])").unwrap();
+    test(&mut sim);
+    sim.exec(
+        "local d=Diagnostics() assert(not d.errors[1],d.errors[1]) assert(not d.problems[1],d.problems[1])",
+    )
+    .unwrap();
 }
+
 #[test]
 fn layout() {
-    bags(|sim, lua, world| {
-        let py = sim.py();
-        item(world, 90001, "Upgrade", 4, "INVTYPE_HEAD", 1)?;
-        item(world, 90101, "Set helm", 4, "INVTYPE_HEAD", 1)?;
-        item(world, 90201, "Quest", 12, "", 1)?;
-        item(world, 90501, "Token", 15, "", 1)?;
-        item(world, 90701, "Junk", 7, "", 0)?;
-        let execute = lua.getattr("execute")?;
-        execute.call1((include_str!("bags/fit.lua"),))?;
-        let slot = py.import("wowsim.world")?.getattr("BagSlot")?;
+    bags(|sim| {
+        sim.exec(include_str!("bags/fit.lua")).unwrap();
         for (sizes, counts, height) in [
             ([16; 5], [3, 0, 5, 10, 11, 2, 3, 0, 7], 852),
             ([16, 10, 8, 8, 8], [3, 0, 5, 11, 14, 2, 5, 0, 10], 668),
@@ -84,107 +71,87 @@ fn layout() {
                 .zip(counts)
                 .flat_map(|(id, n)| std::iter::repeat_n(id, n))
                 .collect::<Vec<_>>();
-            let mut items = expected.iter().rev();
-            let bags = PyDict::new(py);
-            let capacity = PyDict::new(py);
-            for (b, n) in sizes.into_iter().enumerate() {
-                let contents = PyDict::new(py);
-                for (s, id) in (1..=n).zip(items.by_ref()) {
-                    contents.set_item(s, slot.call1((*id,))?)?
-                }
-                bags.set_item(b, contents)?;
-                capacity.set_item(b, n)?;
-            }
-            world.setattr("bag_sizes", capacity)?;
-            world.setattr("bags", bags)?;
-            execute.call1(("bags:Layout()",))?;
-            let actual = execute.call1((include_str!("bags/order.lua"),))?;
+            sim.call_chunk_json(
+                r#"
+                local t=...
+                local i=#t.ids
+                for b,n in ipairs(t.sizes) do
+                    local slots={}
+                    for s=1,n do
+                        if i>0 then slots[s]={id=t.ids[i], count=1} i=i-1 end
+                    end
+                    SetBag(b-1,n,slots)
+                end
+                bags:Layout()"#,
+                "@bags",
+                &json!({"ids":expected,"sizes":sizes}),
+            )
+            .unwrap();
             expected.resize(sizes.iter().sum(), 0);
-            assert_eq!(actual.len()?, expected.len());
-            for (i, id) in expected.iter().enumerate() {
-                assert_eq!(actual.get_item(i + 1)?.extract::<i32>()?, *id)
-            }
+            let actual = sim
+                .eval_json(include_str!("bags/order.lua"), "@order", &Value::Null)
+                .unwrap();
+            assert_eq!(actual, json!(expected));
             for (h, event) in [(768, "UI_SCALE_CHANGED"), (800, "DISPLAY_SIZE_CHANGED")] {
-                execute.call1((format!("UIParent:SetSize(1280,{h})"),))?;
-                sim.call_method1("fire_event", (event,))?;
-                execute.call1((format!("checkFit({height})"),))?;
+                sim.exec(&format!("UIParent:SetSize(1280,{h})")).unwrap();
+                sim.event(event, ()).unwrap();
+                sim.exec(&format!("checkFit({height})")).unwrap();
             }
         }
-        execute.call1((
-            "bags.prompts[1]:SetWidth(140) bags:Prompt() checkFit(934) BEFORE=bags:GetScale()",
-        ))?;
-        sim.call_method0("enter_combat")?;
-        execute
-            .call1(("UIParent:SetSize(1280,1080) bags.prompts[1]:SetWidth(70) bags:Prompt()",))?;
-        sim.call_method1("fire_event", ("DISPLAY_SIZE_CHANGED",))?;
-        execute.call1(("assert(bags:GetScale()==BEFORE and bags:GetHeight()==934)",))?;
-        sim.call_method0("leave_combat")?;
-        execute.call1(("assert(checkFit(910)==1) UIParent:SetWidth(320)",))?;
-        sim.call_method1("fire_event", ("DISPLAY_SIZE_CHANGED",))?;
-        execute.call1(("checkFit(910)",))?;
-        sim.call_method0("enter_combat")?;
-        execute.call1((
-            "SimpleControllerBagsBagCell1:Click('RightButton') assert(#bags.order==88)",
-        ))?;
-        sim.call_method0("leave_combat")?;
-        execute.call1((
-            "assert(#bags.order==70 and bags:GetHeight()<910) checkFit(bags:GetHeight())",
-        ))?;
-        Ok(())
+        sim.exec("bags.prompts[1]:SetWidth(140) bags:Prompt() checkFit(934) BEFORE=bags:GetScale()")
+            .unwrap();
+        sim.combat(true).unwrap();
+        sim.exec("UIParent:SetSize(1280,1080) bags.prompts[1]:SetWidth(70) bags:Prompt()")
+            .unwrap();
+        sim.event("DISPLAY_SIZE_CHANGED", ()).unwrap();
+        sim.exec("assert(bags:GetScale()==BEFORE and bags:GetHeight()==934)")
+            .unwrap();
+        sim.combat(false).unwrap();
+        sim.exec("assert(checkFit(910)==1) UIParent:SetWidth(320)")
+            .unwrap();
+        sim.event("DISPLAY_SIZE_CHANGED", ()).unwrap();
+        sim.exec("checkFit(910)").unwrap();
+        sim.combat(true).unwrap();
+        sim.exec("SimpleControllerBagsBagCell1:Click('RightButton') assert(#bags.order==88)")
+            .unwrap();
+        sim.combat(false).unwrap();
+        sim.exec("assert(#bags.order==70 and bags:GetHeight()<910) checkFit(bags:GetHeight())")
+            .unwrap();
     })
 }
+
 #[test]
 fn first_use_in_combat() {
-    bags(|sim, lua, world| {
-        let py = sim.py();
-        let execute = lua.getattr("execute")?;
-        let bags = PyDict::new(py);
-        let slot = py.import("wowsim.world")?.getattr("BagSlot")?;
-        for (b, n) in world.getattr("bag_sizes")?.cast::<PyDict>()?.iter() {
-            let row = PyDict::new(py);
-            for i in 1..=n.extract::<usize>()? {
-                row.set_item(i, slot.call1((8170, 2))?)?
-            }
-            bags.set_item(b, row)?;
-        }
-        world.setattr("bags", &bags)?;
-        execute.call1((include_str!("bags/show.lua"),))?;
-        sim.call_method0("enter_combat")?;
-        execute.call1((include_str!("bags/combat.lua"),))?;
-        item(world, 90010, "Spare", 1, "INVTYPE_BAG", 1)?;
-        let last = bags.get_item(4)?.unwrap();
-        last.set_item(15, slot.call1((90010,))?)?;
-        execute.call1((include_str!("bags/spare.lua"),))?;
-        last.del_item(16)?;
-        sim.call_method1("fire_event", ("BAG_UPDATE_DELAYED",))?;
-        execute.call1(("assert(creations==0 and WC.BagsEval.Verdict(4,15)=='sell')",))?;
-        execute.call1((include_str!("bags/menu.lua"),))?;
-        sim.call_method1("tick", (1,))?;
-        execute.call1((include_str!("bags/destroy.lua"),))?;
-        assert!(world.getattr("bag_cursor")?.eq((0, 1))?);
-        sim.call_method0("tick")?;
-        execute.call1(("assert(creations==0)",))?;
-        sim.call_method0("leave_combat")?;
-        execute.call1(("confirm() search()",))?;
-        Ok(())
+    bags(|sim| {
+        sim.exec(
+            "for b=0,4 do local slots={} for s=1,16 do slots[s]={id=8170,count=2} end SetBag(b,16,slots) end",
+        )
+        .unwrap();
+        sim.exec(include_str!("bags/show.lua")).unwrap();
+        sim.combat(true).unwrap();
+        sim.exec(include_str!("bags/combat.lua")).unwrap();
+        sim.exec("local slots={} for i=1,14 do slots[i]={id=8170,count=2} end slots[15]={id=90010,count=1} SetBag(4,16,slots)").unwrap();
+        sim.exec(include_str!("bags/spare.lua")).unwrap();
+        sim.event("BAG_UPDATE_DELAYED", ()).unwrap();
+        sim.exec("assert(creations==0 and WC.BagsEval.Verdict(4,15)=='sell')")
+            .unwrap();
+        sim.exec(include_str!("bags/menu.lua")).unwrap();
+        sim.tick(1.).unwrap();
+        sim.exec(include_str!("bags/destroy.lua")).unwrap();
+        sim.exec("local b,s=CursorSlot() assert(b==0 and s==1)").unwrap();
+        sim.tick(1. / 60.).unwrap();
+        sim.exec("assert(creations==0)").unwrap();
+        sim.combat(false).unwrap();
+        sim.exec("confirm() search()").unwrap();
     })
 }
+
 #[test]
 fn set_and_guid_protection() {
-    bags(|_, lua, world| {
-        let py = lua.py();
-        item(world, 90101, "Fire Resist Helm", 4, "INVTYPE_HEAD", 1)?;
-        let bags = PyDict::new(py);
-        let row = PyDict::new(py);
-        let slot = py.import("wowsim.world")?.getattr("BagSlot")?;
-        for (i, id) in [90101, 8170, 8170].into_iter().enumerate() {
-            row.set_item(i + 1, slot.call1((id,))?)?
-        }
-        bags.set_item(0, &row)?;
-        world.setattr("bags", bags)?;
-        lua.call_method1("execute", (include_str!("bags/lock.lua"),))?;
-        row.get_item(1)?.unwrap().setattr("locked", true)?;
-        lua.call_method1("execute",("local v,w,x=WC.BagsEval.Verdict(0,1) assert(v=='sets' and w=='Fire Resist' and x==nil)",))?;
-        Ok(())
+    bags(|sim| {
+        sim.exec("SetBag(0,16,{{id=90101,count=1},{id=8170,count=1},{id=8170,count=1}})")
+            .unwrap();
+        sim.exec(include_str!("bags/lock.lua")).unwrap();
+        sim.exec("C_Item.LockItem(ItemLocation:CreateFromBagAndSlot(0,1)) local v,w,x=WC.BagsEval.Verdict(0,1) assert(v=='sets' and w=='Fire Resist' and x==nil)").unwrap();
     })
 }

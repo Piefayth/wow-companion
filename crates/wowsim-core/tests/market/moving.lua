@@ -21,7 +21,7 @@ for _ = 1, 6 do
     NOW = NOW + 0.016
     curX = curX + 0.22
     local frame = Harvest.Frame("Height")
-    if frame.shown then frame.scripts.OnUpdate() end
+    if frame:IsShown() then frame:GetScript("OnUpdate")() end
 end
 assert(navZ and math.abs(navZ - trueZ) < 0.05,
     "moving nav height failed: " .. tostring(navZ) .. " reason=" .. tostring(navSample and navSample.reason))
@@ -33,5 +33,5 @@ local rec = { kind = "at", x = 500, y = 500 }
 assert(Harvest.Height(function(_, _, s) jReason = s.reason end, rec))
 NOW = NOW + 0.016
 curX = curX + 0.5
-Harvest.Frame("Height").scripts.OnUpdate()
+Harvest.Frame("Height"):GetScript("OnUpdate")()
 assert(jReason == "moved", "journal rec height must still abort on move, got " .. tostring(jReason))

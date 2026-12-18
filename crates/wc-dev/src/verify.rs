@@ -73,9 +73,7 @@ const PREPARE: &[(&str, &str)] = &[
     (PYTHON, WORK_CLOCK),
     (LINT, DEV),
     (NAV, TRAVEL),
-    (MARKET, WORK_CLOCK),
     (MARKET, BINARY),
-    (WOWSIM_CORE, WORK_CLOCK),
     (WOWSIM_CORE, BINARY),
     (TESTS, DEV),
     (SHIPPING, DEV),
@@ -182,10 +180,11 @@ fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[Str
             cargo.push(WOWSIM_CORE);
         } else {
             cargo.push(ADDONS);
-            if areas.contains("compendium") || areas.contains("nav") || areas.contains("motion") {
+            let checklist = ["market", "compendium", "nav", "motion"].iter().any(|area| areas.contains(*area));
+            if checklist {
                 cargo.push(CHECKLIST);
             }
-            if ["market", "compendium", "nav", "motion", "mcp"].iter().any(|area| areas.contains(*area)) {
+            if checklist || areas.contains("mcp") {
                 cargo.push(MARKET);
             }
         }
@@ -328,9 +327,8 @@ fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
         if any(|p| matches!(p, "tools/data_coverage_allow.txt" | "tools/luagame_ui.lua")) {
             cargo.push(CHECKLIST);
         }
-        if any(|p| p.starts_with("tools/wowsim/") || p.starts_with("src/") || p.starts_with("agent/")
-            || matches!(p, "docs/proposals/ah-trading.md" | "docs/api-1.60.1-signatures.txt" | "tools/luagame.py" | "tools/luagame_ui.lua"
-                | "tools/game.py" | "tools/recipes.py" | "tools/make_profession_spells.py" | "tools/saves.py" | "tools/harvest.py")) {
+        if any(|p| p.starts_with("src/") || p.starts_with("agent/")
+            || matches!(p, "docs/proposals/ah-trading.md" | "docs/api-1.60.1-signatures.txt" | "tools/luagame_ui.lua")) {
             cargo.push(MARKET);
         }
     }

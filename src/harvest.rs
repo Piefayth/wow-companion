@@ -103,12 +103,14 @@ fn numbered(table: Option<&Lua>) -> Vec<(f64, &Lua)> {
     out
 }
 
-/// Newest SavedVariables file for `addon` across all accounts (`WTF\Account\*\SavedVariables\{addon}.lua`),
-/// matching `tools/saves.py` (`newest`, rejecting ties).
 pub(crate) fn newest_save(addon: &str) -> io::Result<Option<PathBuf>> {
     let Some(client) = crate::items::gamedata::client_dir() else {
         return Ok(None);
     };
+    newest_in(&client, addon)
+}
+
+fn newest_in(client: &Path, addon: &str) -> io::Result<Option<PathBuf>> {
     let account_dir = client.join("WTF").join("Account");
     let entries = match fs::read_dir(&account_dir) {
         Ok(e) => e,
@@ -572,6 +574,73 @@ pub(crate) fn parse_vendors_and_trainers(chunks: &[&str]) -> HarvestLists {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn market_saves() {
+        use crate::savedvars::{self, Lua};
+        use std::fs;
+        let client = std::env::temp_dir().join(format!("market-saves-{}", std::process::id()));
+        let folder = client.join("WTF/Account/Test/SavedVariables");
+        let second = client.join("WTF/Account/Other/SavedVariables");
+        fs::create_dir_all(&folder).unwrap();
+        fs::create_dir_all(&second).unwrap();
+        let link = folder.join("WowCompanion_Link.lua");
+        fs::write(&link, "").unwrap();
+        fs::hard_link(&link, second.join("WowCompanion_Link.lua")).unwrap();
+        assert!(
+            super::newest_in(&client, "WowCompanion_Link")
+                .unwrap_err()
+                .to_string()
+                .contains("ambiguous account")
+        );
+        let path = folder.join("Market.lua");
+        let mut bytes =
+            br#"WowCompanionMarketDB = { ["trades"] = { ["Tester"] = { { ["at"] = 10, ["note"] = ""#.to_vec();
+        bytes.extend_from_slice(&"→".as_bytes()[..2]);
+        bytes.extend_from_slice(br#"\124\226\134\146\0007\12\255\a\b\f\n\r\t\v\\\"\'\q"#);
+        bytes.extend_from_slice(b"\\\r\nend\" } } } }");
+        fs::write(&path, bytes).unwrap();
+
+        let found = super::newest_in(&client, "Market").unwrap().unwrap();
+        assert_eq!(found, path);
+        let db = savedvars::global(&savedvars::read(&found).unwrap(), "WowCompanionMarketDB").unwrap();
+        let rows = db
+            .get("trades")
+            .unwrap()
+            .entries()
+            .iter()
+            .flat_map(|(_, v)| v.entries())
+            .collect::<Vec<_>>();
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0].1;
+        assert_eq!(row.entries().len(), 2);
+        assert_eq!(row.get("at"), Some(&Lua::Number(10.)));
+        let Some(Lua::Bytes(note)) = row.get("note") else {
+            panic!("{row:?}")
+        };
+        assert_eq!(
+            String::from_utf8_lossy(note),
+            "�|→\x007\x0c�\x07\x08\x0c\n\r\t\x0b\\\"'q\nend"
+        );
+        let incomplete = folder.join("Incomplete.lua");
+        for bad in [
+            r#"DB = {"\256"}"#,
+            r#"DB = {["gold"]=123,"#,
+            r#"DB = {["gold" = 123}"#,
+            "DB = {1 2}",
+            "DB = {1, junk}",
+            "DB = {[nil]=2}",
+            "DB = {1e999}",
+            r#"GoldDB = {["gold"]=123} OtherDB = {"#,
+        ] {
+            fs::write(&incomplete, bad).unwrap();
+            assert!(
+                savedvars::globals(&savedvars::read(&incomplete).unwrap()).is_err(),
+                "{bad}"
+            );
+        }
+        fs::remove_dir_all(client).unwrap();
+    }
+
     #[test]
     fn verified_chunks_reject_corrupt_evidence() {
         let archive = std::env::temp_dir().join(format!("wc-harvest-verify-{}", std::process::id()));
