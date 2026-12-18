@@ -34,10 +34,29 @@ function AppendChunk()
 	M.Commit(db.manifest,n,#text,M.Digest(text))
 end
 
+function CheckWriter()
+	local d, m = HarvestDB, {roots={}, bytes=0}
+	assert(d.seq == 2)
+	for i=1,d.seq do
+		local text = d.chunks[i]
+		M.Commit(m,i,#text,M.Digest(text))
+		assert(m.roots[i] == d.manifest.roots[i])
+	end
+	assert(m.bytes == d.manifest.bytes and m.root == d.manifest.root)
+	Harvest.Covered(1,m.roots[2])
+	assert(d.chunks[1])
+	Harvest.Covered(1,m.roots[1])
+	assert(not d.chunks[1] and d.chunks[2] and d.manifest.roots[1] and d.manifest.roots[2])
+	-- Reload with the journal truncated behind its manifest.
+	d.seq,d.chunks[2] = 1,nil
+	d.manifest.generation = "truncated"
+end
+
 function CheckCopies()
 	local db, m = HarvestDB, HarvestDB.manifest
 	Harvest.Copied()
 	Harvest.Covered(db.seq, m.root)
+	Harvest.Copied("another", m.generation, db.seq, m.root)
 	Harvest.Copied(db.install, "foreign", db.seq, m.root)
 	Harvest.Copied(db.install, m.generation, db.seq, m.root+1)
 	assert(db.chunks[1])

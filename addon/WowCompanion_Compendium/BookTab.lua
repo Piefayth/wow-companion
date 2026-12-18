@@ -55,7 +55,7 @@ local function dirty(previewOnly)
 	revision = revision + 1
 	if not Store.pending(PAINT) then
 		local job = Store.want(PAINT,PAINT,0,paint)
-		job.onError = cancelPaint
+		job.reader, job.onError = UI.reader, cancelPaint
 	end
 end
 local function changed(kind, key, e, record, at)
@@ -312,6 +312,9 @@ local function updateWait(ent, drawn)
 end
 UI.draws = UI.draws or 0
 local function modelFor(ent)
+	-- Only consume updates that preceded this read. More can arrive while it yields.
+	wipe(touched)
+	UI.drawnMap, UI.drawnX, UI.drawnY = player()
 	if UI.reader.place~=ent then
 		Store.asking("map",nil)
 		Store.visit(ent.place)
@@ -382,16 +385,20 @@ local function publish(ent, model, items, stop, facts)
 	header(ent)
 	if not WC.Mouse() then WC.Send("LEGEND_REFRESH") end
 	if WC.StartupMark and not UI.waiting and not model.waiting then WC.StartupMark("Shown page settled", ent.place.id) end
-	wipe(touched)
-	UI.drawnMap, UI.drawnX, UI.drawnY = player()
 end
 
--- Store owns the coroutine and deadline. Only publication touches the live page.
+-- The same deadline covers inline model reads, row layout and preview facts.
 paint = function()
 	local ent = nav:Top()
 	local version, cursor, row = revision, ent.cursor, ent.row
-	local full = UI.listDirty
-	local model = full and modelFor(ent) or UI.model
+	local full, model = UI.listDirty, UI.model
+	local since = Fmt.arrivalSeq()
+	if full then
+		C.Checkpoint.Slice(Store.pace)
+		model = modelFor(ent)
+		C.Checkpoint.Slice(nil)
+		Fmt.setWants(model.wants)
+	end
 	local items, it, stop, hasStops, facts
 	Store.pace()
 	if ent.place.kind ~= "map" and ent.place.kind ~= "chart" then
@@ -404,8 +411,10 @@ paint = function()
 		facts = Preview.prepare(ent,model,items,it,hasStops,Store.pace)
 		Store.pace()
 	end
+	local awaited = UI.reader.awaited
 	return function()
-		if version ~= revision then return dirty(not full) end
+		if version ~= revision or full and model.wants and not Fmt.current(model.wants, since) then return dirty(not full) end
+		UI.reader.awaited = awaited
 		if not full then return UI.drawShown(false, facts) end
 		if cursor ~= ent.cursor or row ~= ent.row then stop, facts = nil, nil end
 		publish(ent, model, items, stop, facts)
@@ -1105,6 +1114,7 @@ function UI.bindPage(p)
 		if UI.since < 0.5 then return end
 		UI.since = 0
 		Preview.updateMapGuide()
+		if UI.listDirty then return end
 
 		local map, x, y = player()
 		if map ~= UI.drawnMap then return dirty() end

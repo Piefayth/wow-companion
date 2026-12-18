@@ -1,4 +1,4 @@
-"""Guarded reload, pressure, cut isolation and spatial equivalence gates."""
+"""Reload, pressure, cut isolation and spatial equivalence checks."""
 from pathlib import Path
 import work_budget
 from wowsim.blizzard_shared import work_fixture
@@ -83,76 +83,6 @@ function destinations()
     return result
 end
 """
-
-
-def writer():
-    lua = world(SEED, [], start=False)
-    lua.execute("""
-        local h=Harvest
-        h.State=function() return {} end
-        h.Frame=function() journalFrame=CreateFrame("Frame") return journalFrame end
-        h.Tell=function() end
-        h.Instance=function() return {type="none"} end
-        h.Company=function() return {} end
-        h.Professions=function() end
-        h.HarvestRank=function() end
-        h.TakeCounts=function() return {} end
-        h.ResetSession=function() end
-        h.SetReady=function() end
-        h.Read=function(_,v) return v end
-        C_CVar.GetCVar=function() return "1" end
-        UnitRace=function() end
-        UnitClass=function() end
-        UnitLevel=function() return 1 end
-        UnitFactionGroup=function() return "Horde" end
-        GetLocale=function() return "enUS" end
-        C_GameRules={GetForeverExperiencePreset=function() end,GetCurrentGameModeRecordID=function() end}
-    """)
-    path = Path(__file__).resolve().parents[1] / "addon/Harvest/Journal.lua"
-    lua.execute(path.read_text(encoding="utf-8"))
-    lua.execute("""
-        local h,d,fire=Harvest,HarvestDB,journalFrame.scripts.OnEvent
-        fire(nil,"ADDON_LOADED","Harvest")
-        fire(nil,"PLAYER_ENTERING_WORLD",true)
-        local p,job={kind="at",map=7,x=400,y=500},{}
-        assert(h.Write(p,job))
-        h.Write({kind="kill",npc=9,map=7})
-        h.Fixed(20,0.1,nil,job)
-        assert(p.z==20 and p.ze==0.1)
-        fire(nil,"CVAR_UPDATE","nameplateShowAll")
-        h.Write({kind="kill",npc=8,map=7})
-        fire(nil,"PLAYER_LOGOUT")
-        assert(d.seq==2)
-        local m={roots={},bytes=0}
-        for i=1,d.seq do
-            local text=d.chunks[i]
-            h.Model.Commit(m,i,#text,h.Model.Digest(text))
-            assert(m.roots[i]==d.manifest.roots[i])
-        end
-        assert(m.bytes==d.manifest.bytes and m.root==d.manifest.root)
-        -- H.Covered drops what a checkpoint covers; with a copier declared, only what it has taken
-        local roots=d.manifest.roots
-        h.Covered(1,roots[2])
-        assert(d.chunks[1],"a root other than the cut's covers nothing")
-        h.Covered(1,roots[1])
-        assert(not d.chunks[1] and d.chunks[2] and roots[1] and roots[2],"no copier: covered is dropped")
-        h.Copied()
-        h.Covered(2,roots[2])
-        assert(d.chunks[2],"a declared copier has taken nothing yet")
-        h.Copied("another install",d.manifest.generation,2,roots[2])
-        h.Copied(d.install,"old",2,roots[2])
-        h.Copied(d.install,d.manifest.generation,2,roots[1])
-        assert(d.chunks[2],"another install's copies prove nothing")
-        h.Copied(d.install,d.manifest.generation,2,roots[2])
-        assert(not d.chunks[2] and not d.manifest.roots[1] and d.manifest.roots[2]==d.manifest.root,"taken and covered: dropped, its root kept")
-        local first=d.manifest
-        d.seq,d.chunks[2]=1,nil
-        fire(nil,"ADDON_LOADED","Harvest")
-        assert(d.manifest.generation~=first.generation and d.manifest.cut==0)
-        local second=d.manifest
-        h.ReplaceChunks({},0)
-        assert(d.manifest.generation~=second.generation)
-    """)
 
 
 def budget(lua):
@@ -1020,17 +950,6 @@ def yielding_each():
         CompendiumProfessions.LineRecipes[171] = { 999 }
         C.journal.tx = C.journal.tx or {}
         C.journal.tx.restored = true
-        -- An exhausted paint turn leaves the visible rows intact. Navigation cancels
-        -- its continuation before publishing the next page synchronously.
-        local rows, model = WowCompanionCompendium.BookList.items(), U.model
-        S.dirty("list")
-        local paint = assert(S.jobs["Compendium paint"])
-        assert(not WC.Step(paint, 0))
-        assert(U.model == model and WowCompanionCompendium.BookList.items() == rows)
-        U.push(P.thing("npc:7"))
-        assert(not WC.Scheduled(paint) and U:Top().place.key == "npc:7")
-        untilDone(function() return not U.listDirty and not U.model.pendingModel end)
-        assert(U:Top().place.key == "npc:7" and not C.LoadLog.jobError)
         local totalYields = 0
         local origPace = S.pace
         S.pace = function()
@@ -1060,7 +979,6 @@ def yielding_each():
 def main():
     traversal()
     yielding_each()
-    writer()
     chunks=inputs(SEED,True)
     saved,m=warm(chunks)
     suffix(chunks,saved,m)

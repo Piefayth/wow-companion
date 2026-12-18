@@ -105,6 +105,45 @@ function Inspect()
 	end
 end
 
+function Paint()
+	local W = WowCompanionCompendium
+	local U, rows = W.BookUI, W.BookList
+	local function suspend()
+		local items, model, wants = rows.items(), U.model, C.BookFormat.getWants()
+		S.dirty("list")
+		local paint = assert(S.jobs["Compendium paint"])
+		assert(not WC.Step(paint, 0))
+		assert(U.model == model and rows.items() == items)
+		assert(not S.reader() and C.BookFormat.getWants() == wants)
+		return paint
+	end
+	local paint = suspend()
+	U.push(C.BookPlaces.list("zone", 1454, "Orgrimmar"))
+	assert(not WC.Scheduled(paint) and U:Top().place.arg == 1454)
+	local update, patch, patched = U.page:GetScript("OnUpdate"), U.patch
+	U.patch = function(keys)
+		patched = keys["npc:901"]
+		return patch(keys)
+	end
+	paint = suspend()
+	S.dirty("place", "npc:901")
+	update(U.page, 0.5)
+	assert(not patched, "patched rows about to be replaced")
+	assert(WC.Step(paint, math.huge))
+	update(U.page, 0.5)
+	assert(patched, "paint discarded a newer place update")
+	U.patch = patch
+	paint = suspend()
+	U.push(C.BookPlaces.thing("npc:7"))
+	assert(not WC.Scheduled(paint))
+end
+
+function PaintSettled()
+	local U = WowCompanionCompendium.BookUI
+	assert(U:Top().place.key == "npc:7" and not C.LoadLog.jobError, C.LoadLog.jobError)
+	return not U.listDirty and not U.model.pendingModel
+end
+
 function Damage()
 	local saved = HarvestChecklistDB.checkpoint
 	local name = "book.npcs"

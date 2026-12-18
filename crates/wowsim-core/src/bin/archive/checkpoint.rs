@@ -49,6 +49,42 @@ fn until(sim: &mut Simulator, condition: &str) -> Result<()> {
 }
 
 #[test]
+fn checkpoint_writer() -> Result<()> {
+    let mut sim = open(BTreeMap::new(), 2000.)?;
+    sim.event("PLAYER_ENTERING_WORLD", true)?;
+    sim.exec(r#"
+        local p, job = {kind="at", map=1454, x=400, y=500}, {}
+        assert(Harvest.Write(p, job), "height reservation")
+        Harvest.Write({kind="kill", npc=9, map=1454})
+        Harvest.Fixed(20, 0.1, nil, job)
+        assert(p.z==20 and p.ze==0.1)
+    "#)?;
+    sim.event("CVAR_UPDATE", "nameplateShowAll")?;
+    sim.exec(r#"Harvest.Write({kind="kill", npc=8, map=1454})"#)?;
+    sim.event("PLAYER_LOGOUT", ())?;
+    sim.exec_host(include_str!("journal.lua"), "@journal.lua")?;
+    sim.exec("CheckWriter()")?;
+    let saves = BTreeMap::from([("Harvest".into(), save(&mut sim, c"HarvestDB")?)]);
+    let mut restarted = open(saves, 2000.)?;
+    restarted.exec(r#"
+        local d = HarvestDB
+        assert(d.manifest.generation ~= "truncated" and d.manifest.cut == 0)
+        local generation = d.manifest.generation
+        Harvest.ReplaceChunks({}, 0)
+        assert(d.manifest.generation ~= generation)
+    "#)?;
+    Ok(())
+}
+
+fn paint(sim: &mut Simulator) -> Result<()> {
+    sim.load_addon("WowCompanion_Compendium")?;
+    sim.exec(r#"WC.Window.Show() WC.Pages.ShowTab("Compendium")"#)?;
+    until(sim, "return HarvestChecklist.BookStore.claimsReady() and not next(HarvestChecklist.BookStore.jobs)")?;
+    sim.call_global_noargs("Paint")?;
+    until(sim, "return PaintSettled()")
+}
+
+#[test]
 fn checkpoint() -> Result<()> {
     let mut source = open(BTreeMap::new(), 2000.)?;
     source.exec_host(include_str!("journal.lua"), "@journal.lua")?;
@@ -63,6 +99,7 @@ fn checkpoint() -> Result<()> {
     cold.exec("Fold() Expected = HarvestChecklistDB.checkpoint")?;
     let expected = save(&mut cold, c"Expected")?;
     let mut damage = vec![save(&mut cold, c"HarvestChecklistDB")?];
+    paint(&mut cold)?;
     drop(cold);
     for (i, raw) in saves.iter().enumerate() {
         let mut first = read(raw, b"", 2000.)?;
@@ -80,6 +117,7 @@ fn checkpoint() -> Result<()> {
         until(&mut later, "return HarvestChecklist.BookStore.claimsReady()")?;
         later.exec("Inspect() Check(Expected)")?;
         if i == 2 {
+            paint(&mut warm)?;
             damage.push(prefix);
         }
     }
