@@ -334,20 +334,11 @@ pub fn acquire_or_start(name: &str, want: Want, start: impl Fn() -> io::Result<(
     }
 }
 
-/// Start `program args` detached and outside any job the caller runs in (where the job allows
-/// it), so it outlives the build that needed it: the broker, or a shared compiler cache server.
+/// Start `program args` detached, outside any job the caller runs in (where the job allows it)
+/// and holding none of the caller's handles, so it outlives the build that needed it without
+/// keeping that build's output open: the broker, or a shared compiler cache server.
 pub fn start_detached(program: &std::path::Path, args: &[&str], envs: &[(&str, &std::ffi::OsStr)]) -> io::Result<()> {
-    use std::os::windows::process::CommandExt;
-    const DETACHED_PROCESS: u32 = 0x0000_0008;
-    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-    const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
-    let mut cmd = Command::new(program);
-    cmd.args(args).envs(envs.iter().copied()).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-    let flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
-    if cmd.creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB).spawn().is_err() {
-        cmd.creation_flags(flags).spawn()?;
-    }
-    Ok(())
+    win::spawn_detached(program, args, envs)
 }
 
 /// The tickets a process holds, offered to its children as a jobserver.

@@ -283,7 +283,10 @@ fn prepare(store: &Store, job: &JobSpec, dir: &Path, live: &mut SlotLive) -> std
 }
 
 fn run_checks(store: &Store, job: &JobSpec, dir: &Path, live: &mut SlotLive) -> std::result::Result<(), String> {
-    job.policy.checks.iter().try_for_each(|c| run_logged(store, job, dir, c, live))
+    job.policy.checks.iter().try_for_each(|c| {
+        let c: Vec<String> = c.iter().map(|w| w.replace("{base}", &job.policy.base_branch)).collect();
+        run_logged(store, job, dir, &c, live)
+    })
 }
 
 /// Run one command in `dir` with the worktree's tools first on PATH, appending its output to

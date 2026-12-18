@@ -34,7 +34,8 @@ pub struct Policy {
     pub prepare: Vec<String>,
     /// Inside a worktree, where `prepare` puts the tools; first on the PATH of agents and checks.
     pub tool_dir: String,
-    /// Commands a branch must pass, in order.
+    /// Commands a branch must pass, in order. `{base}` is replaced by the base branch, so a check
+    /// judges the card's own change, never whatever else lies between it and some other branch.
     pub checks: Vec<Vec<String>>,
     /// Run in the main checkout after each landing, without waiting.
     pub after_land: Vec<Vec<String>>,
@@ -62,7 +63,7 @@ impl Default for Policy {
             ],
             checks: vec![
                 vec!["wc-dev".into(), "lint".into()],
-                vec!["wc-dev".into(), "verify".into(), "--changed".into()],
+                vec!["wc-dev".into(), "verify".into(), "--changed".into(), "--base".into(), "{base}".into()],
                 vec![
                     "wc-dev".into(),
                     "cargo".into(),

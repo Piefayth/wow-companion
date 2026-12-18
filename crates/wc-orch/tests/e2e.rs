@@ -46,7 +46,11 @@ fn world(name: &str, tasks: Vec<Task>, tune: impl FnOnce(&mut Policy)) -> World 
         pool: root.join("pool").to_string_lossy().into(),
         prepare: vec![],
         tool_dir: String::new(),
-        checks: vec![["cmd", "/C", "if exist BUG (exit 1) else (exit 0)"].map(String::from).to_vec()],
+        checks: vec![
+            ["cmd", "/C", "if exist BUG (exit 1) else (exit 0)"].map(String::from).to_vec(),
+            // Passes only once `{base}` has become the real base branch.
+            ["git", "rev-parse", "--verify", "-q", "{base}"].map(String::from).to_vec(),
+        ],
         after_land: vec![],
         ..Policy::default()
     };

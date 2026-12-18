@@ -250,6 +250,88 @@ pub fn free_ram_gb() -> Option<f64> {
     (unsafe { GlobalMemoryStatusEx(&mut m) } != 0).then(|| m.avail_phys as f64 / (1u64 << 30) as f64)
 }
 
+#[repr(C)]
+struct StartupInfo {
+    cb: u32,
+    rest: [usize; 12],
+}
+
+#[repr(C)]
+struct ProcessInformation {
+    process: Handle,
+    thread: Handle,
+    pid: u32,
+    tid: u32,
+}
+
+const DETACHED_PROCESS: u32 = 0x0000_0008;
+const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+const CREATE_UNICODE_ENVIRONMENT: u32 = 0x0000_0400;
+const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn CreateProcessW(app: *const u16, cmd: *mut u16, psa: *const c_void, tsa: *const c_void, inherit: i32, flags: u32, env: *const u16, cwd: *const u16, si: *const StartupInfo, pi: *mut ProcessInformation) -> i32;
+}
+
+/// One argument quoted the way the C runtime splits a command line back into arguments.
+fn quote(arg: &str, line: &mut String) {
+    if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {
+        line.push_str(arg);
+        return;
+    }
+    line.push('"');
+    let mut slashes = 0;
+    for c in arg.chars() {
+        match c {
+            '\\' => slashes += 1,
+            // Backslashes before a quote are doubled, and the quote escaped.
+            '"' => {
+                line.extend(std::iter::repeat_n('\\', slashes + 1));
+                slashes = 0;
+            }
+            _ => slashes = 0,
+        }
+        line.push(c);
+    }
+    // Backslashes before the closing quote are doubled.
+    line.extend(std::iter::repeat_n('\\', slashes));
+    line.push('"');
+}
+
+/// Start `program args` with this environment plus `envs`, inheriting no handle at all: std's
+/// spawn hands the child every inheritable handle we hold, and a process that outlives us
+/// holding our caller's output pipe keeps that caller reading forever.
+pub fn spawn_detached(program: &std::path::Path, args: &[&str], envs: &[(&str, &std::ffi::OsStr)]) -> io::Result<()> {
+    let mut line = String::new();
+    quote(&program.to_string_lossy(), &mut line);
+    for a in args {
+        line.push(' ');
+        quote(a, &mut line);
+    }
+    let mut cmd = wide(&line);
+    // Sorted and unique by name, ignoring case, as Windows expects of an environment block.
+    let mut vars: std::collections::BTreeMap<String, Vec<u16>> = std::collections::BTreeMap::new();
+    let own = std::env::vars_os();
+    for (k, v) in own.chain(envs.iter().map(|(k, v)| (std::ffi::OsString::from(k), v.to_os_string()))) {
+        let entry = k.encode_wide().chain("=".encode_utf16()).chain(v.encode_wide()).chain(Some(0)).collect();
+        vars.insert(k.to_string_lossy().to_uppercase(), entry);
+    }
+    let mut block: Vec<u16> = vars.into_values().flatten().collect();
+    block.push(0);
+    let si = StartupInfo { cb: size_of::<StartupInfo>() as u32, rest: [0; 12] };
+    let base = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT;
+    for flags in [base | CREATE_BREAKAWAY_FROM_JOB, base] {
+        let mut pi = ProcessInformation { process: null_mut(), thread: null_mut(), pid: 0, tid: 0 };
+        // SAFETY: every pointer is to a live, NUL-terminated buffer or zeroed struct of the right size.
+        if unsafe { CreateProcessW(null(), cmd.as_mut_ptr(), null(), null(), 0, flags, block.as_ptr(), null(), &si, &mut pi) } != 0 {
+            drop((Owned(pi.process), Owned(pi.thread)));
+            return Ok(());
+        }
+    }
+    Err(io::Error::last_os_error())
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -259,5 +341,20 @@ mod tests {
         assert!(super::process_running(&["no-such-program.exe", name]));
         assert!(!super::process_running(&["no-such-program.exe"]));
         assert!(super::free_ram_gb().is_some_and(|g| g > 0.0));
+    }
+
+    #[test]
+    fn arguments_are_quoted_so_the_c_runtime_splits_them_back() {
+        let q = |a: &str| {
+            let mut l = String::new();
+            super::quote(a, &mut l);
+            l
+        };
+        assert_eq!(q("plain"), "plain");
+        assert_eq!(q(""), r#""""#);
+        assert_eq!(q(r"C:\Program Files\x"), r#""C:\Program Files\x""#);
+        assert_eq!(q(r"a dir\"), r#""a dir\\""#);
+        assert_eq!(q(r#"say "hi""#), r#""say \"hi\"""#);
+        assert_eq!(q(r#"x\"y"#), r#""x\\\"y""#);
     }
 }

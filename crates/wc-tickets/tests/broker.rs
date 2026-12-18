@@ -423,3 +423,38 @@ fn low_memory_holds_new_grants_until_it_clears() {
     b.release("second");
     finish(vec![first, second]);
 }
+
+/// The broker a wrapped compiler starts on demand outlives it, but must not hold any handle it
+/// could have inherited: cargo reads the compiler's output until the pipe closes, and a broker
+/// holding that pipe would make it wait forever (seen in the first real run).
+#[test]
+fn a_broker_started_on_demand_never_holds_its_starter_s_pipes() {
+    use std::io::Read;
+    let pipe = format!("wc-tickets-test-pipes-{}", std::process::id());
+    let dir = std::env::temp_dir().join(&pipe);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    assert!(wc_tickets::status(&pipe).is_err(), "no broker yet");
+    let mut child = Command::new(TICKETS)
+        .arg(probe())
+        .arg("jobserver")
+        .arg(dir.join("count"))
+        .env(wc_tickets::PIPE_ENV, &pipe)
+        // Long enough that only an inherited handle, not the broker leaving, could close the pipe late.
+        .env(wc_tickets::IDLE_ENV, "120")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (mut out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut sink = Vec::new();
+        let _ = out.read_to_end(&mut sink);
+        let _ = err.read_to_end(&mut sink);
+        let _ = tx.send(());
+    });
+    assert!(child.wait().unwrap().success());
+    assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok(), "the started broker kept the starter's output open");
+    assert!(wc_tickets::status(&pipe).is_ok(), "the broker it started is still up");
+}
