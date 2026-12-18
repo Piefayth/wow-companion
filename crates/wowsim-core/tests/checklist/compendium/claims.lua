@@ -2,8 +2,8 @@ local Cl,d,dt=C.Claims,CompendiumEGLink,CompendiumDropTables
 local function holds(rows,id,f)
     for _,r in pairs(rows or {}) do if (f and r[f] or r)==id then return true end end
 end
-local unseen=Cl.Ids("npc")
-for _,id in pairs(unseen) do assert(Cl.Npc(id)) end
+local pool=Cl.Ids("npc")
+for _,id in pairs(pool) do assert(Cl.Npc(id)) end
 for _,id in pairs(Cl.Ids("object")) do assert(Cl.Object(id)) end
 for k,get in pairs({vendor=Cl.Vendor,trainer=Cl.Trainer,quest=Cl.Quest,loot=Cl.Loot}) do
     for id in pairs(d[k]) do assert(get(id)) end
@@ -53,15 +53,15 @@ local function keys(t,out)
     for m in pairs(t or {}) do out[m]=true end
     return out
 end
-local pool={}
-for _,id in ipairs(unseen) do pool[#pool+1]=id end
 for run=1,30 do
+    local first -- The catalogue holds only weak references.
     for i=1,20 do
         local j=draw(i,#pool)
         pool[i],pool[j]=pool[j],pool[i]
         local id=pool[i]
         local c=Cl.Npc(id)
         local e=store.applyClaim("npc",id,c)
+        first=first or e
         local maps={}
         for _,t in pairs({c.points,c.died,c.near,c.drops and c.drops.maps,c.drops and c.drops.cells}) do keys(t,maps) end
         assert(e.unseen)
@@ -75,13 +75,13 @@ for run=1,30 do
         assert(B.Claimed(e,"repair")==c.repairs)
     end
     local id=table.remove(pool,1)
-    local union=keys(store.catalogue.npcs[id].maps,{[99999]=true})
+    local union=keys(first.maps,{[99999]=true})
     store.onRecord({kind="unit",npc=id,map=99999,x=500,y=500,level=3},10,"c1")
-    local e=store.catalogue.npcs[id]
-    assert(not e.unseen)
-    equal(keys(e.maps),union)
+    assert(store.catalogue.npcs[id]==first)
+    assert(not first.unseen)
+    equal(keys(first.maps),union)
     store.applyClaim("npc",id,Cl.Npc(id))
-    equal(keys(e.maps),union)
+    equal(keys(first.maps),union)
 end
 for run=1,30 do
     local pts={}

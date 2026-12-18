@@ -101,12 +101,12 @@ fn close_cancels_pending_only() {
     })
 }
 #[test]
-fn funds_and_postage() {
+fn money_and_postage() {
     client(|py| {
         let s = mailbox(py)?;
         let postage = s.lua("return GetSendMailPrice()")?.extract::<i64>()?;
         s.lua("SetSendMailMoney(1000)")?;
-        let send = "SendMail('Bank','Funds','')";
+        let send = "SendMail('Bank','Money','')";
         s.money(1000)?;
         s.hardware(send)?;
         finish(&s)?;
