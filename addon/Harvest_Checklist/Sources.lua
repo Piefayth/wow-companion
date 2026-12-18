@@ -38,6 +38,8 @@ function S.HarvestChunks() return Harvest.Chunks() end
 function S.OpenLines() return Harvest.OpenLines() end
 function S.Digest(...) return Harvest.Model.Digest(...) end
 function S.CommitChunk(...) Harvest.Model.Commit(...) end
+-- a verified checkpoint now holds the journal through cut (root: the manifest's there): Harvest may drop what it covers
+function S.Covered(cut, root) Harvest.Covered(cut, root) end
 function S.ErrorText(id) return Harvest.ErrorText(id) end
 function S.OnHarvest(fn) Harvest.On(fn) end
 function S.CharacterID() return Harvest.CharacterID() end

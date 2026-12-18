@@ -22,10 +22,15 @@ WC.Has = function(name, method) return PROVIDED[name] and (not method or PROVIDE
 
 C.journal.before = HarvestDB.seq
 C.journal.liveSeq = HarvestDB.seq
-C.Read()
+-- Finish verification before warming places so the initial snapshot has a fixed start.
+local reader = C.Read()
 for i = 1, 2000 do
-    TICK(0.05, true)
-    if C.LoadLog.read.ended and S.known() then break end
+    if C.LoadLog.read.ended then
+        TICK(0.05, true)
+        if S.known() then break end
+    else
+        WC.Step(reader, debugprofilestop() + WC.SLICE)
+    end
 end
 assert(C.LoadLog.read.ended and S.known(), "player saves did not settle")
 assert(C.JournalRestored(), "cached WoWSim checkpoint should restore directly")

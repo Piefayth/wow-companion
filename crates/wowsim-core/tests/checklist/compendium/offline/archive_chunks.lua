@@ -22,6 +22,8 @@ local all={
 }
 local m={install="A",generation="g1",cut=0,bytes=0,roots={}}
 for n,text in ipairs(all) do model.Commit(m,n,#text,model.Digest(text)) end
+local manifest="HarvestDB.manifest="..SAVE_LITERAL(m)
+m.roots[1]=nil
 local db={install="A",seq=#all,on=true,chunks={[#all]=all[#all]},manifest=m}
 local version,build=GetBuildInfo()
-return {chunks=all,manifest="HarvestDB.manifest="..SAVE_LITERAL(m),save="HarvestDB="..SAVE_LITERAL(db),build=version.."."..build}
+return {chunks=all,manifest=manifest,save="HarvestDB="..SAVE_LITERAL(db),build=version.."."..build}

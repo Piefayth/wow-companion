@@ -1,5 +1,7 @@
 //! Trusted local simulator. stdio accepts one JSON command per line. batch reads an array.
 mod archive;
+#[cfg(test)]
+mod background;
 mod image;
 mod installation;
 mod latency;

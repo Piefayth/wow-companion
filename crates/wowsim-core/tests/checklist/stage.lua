@@ -34,6 +34,10 @@ C_Map = { GetMapWorldSize = function() return 600, 600 end, GetMapInfo = functio
 local takers = {}
 Harvest.On = function(fn) takers[#takers + 1] = fn end
 Harvest.Chunks = function() return HarvestDB and HarvestDB.seq or 0, HarvestDB and HarvestDB.chunks, HarvestDB and HarvestDB.install end
+Harvest.Covered = function(cut, root)
+	local saved = HarvestChecklistDB.checkpoint
+	assert(saved.cut == cut and saved.root == root)
+end
 Harvest.CharacterID = function() return HarvestCharacterDB and HarvestCharacterDB.id or "?" end
 local headTime
 function LIVE(rec, written)

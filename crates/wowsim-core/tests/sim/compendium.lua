@@ -34,9 +34,12 @@ local function drain(slot)
     while S.jobs[slot] do
         local readerObj = W.BookReader()
         local wants, reader, awaited = fmt.wants, S.reader(), readerObj.awaited
-        WC.Step(S.jobs[slot],0)
-        assert(fmt.wants == wants and S.reader() == reader, "suspended reader leaked "..slot)
-        assert(readerObj.awaited == awaited, "suspended dependencies leaked")
+        local done = WC.Step(S.jobs[slot],0)
+        assert(S.reader() == reader, "reader leaked "..slot)
+        if not done then
+            assert(fmt.wants == wants, "suspended reader leaked "..slot)
+            assert(readerObj.awaited == awaited, "suspended dependencies leaked")
+        end
         n = n+1
         assert(n < 50000, slot)
     end
@@ -50,7 +53,7 @@ function inspect(page)
         resumes = resumes + drain(slot)
         local q = readerObj.spell
         if q then drain(q.slot) end
-        if readerObj.request.result or U.listDirty then W.BookRedraw() end
+        resumes = resumes + drain("Compendium paint")
         local pending = U.model.pendingModel
         for _,row in ipairs(R.items()) do if row.key == "pending" then pending = true end end
         if not pending then break end
@@ -91,7 +94,8 @@ function inspect(page)
         for _,b in ipairs(R.pool()) do
             if b:IsVisible() and b.entry == it then return preview(b) end
         end
-        error("lost row "..it.key)
+        error(("lost row %s on %s, index %d, scroll %s, same list %s"):format(
+            it.key, page.id, it.index, R.scroll(), tostring(it.entries == R.items())))
     end
     local top=R.scroll()
     for _,it in ipairs(targets) do R.setScroll(top) visit(it) end

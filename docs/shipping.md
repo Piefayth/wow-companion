@@ -2223,7 +2223,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - tools/requirements.txt
 - tools/shot.ps1
 
-## Source (1078)
+## Source (1073)
 
 - Cargo.lock
 - Cargo.toml
@@ -2378,10 +2378,17 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/src/arena.rs
 - crates/wowsim-core/src/art.lua
 - crates/wowsim-core/src/assets.rs
+- crates/wowsim-core/src/bin/archive/checkpoint.lua
+- crates/wowsim-core/src/bin/archive/checkpoint.rs
 - crates/wowsim-core/src/bin/archive/fold.lua
+- crates/wowsim-core/src/bin/archive/journal.lua
 - crates/wowsim-core/src/bin/archive/mod.rs
 - crates/wowsim-core/src/bin/archive/same.lua
 - crates/wowsim-core/src/bin/archive/verify.lua
+- crates/wowsim-core/src/bin/background/hold.lua
+- crates/wowsim-core/src/bin/background/mod.rs
+- crates/wowsim-core/src/bin/background/runner.lua
+- crates/wowsim-core/src/bin/background/store.lua
 - crates/wowsim-core/src/bin/image/mod.rs
 - crates/wowsim-core/src/bin/installation/mod.rs
 - crates/wowsim-core/src/bin/latency/journal.lua
@@ -2636,7 +2643,6 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/tests/agent/window.lua
 - crates/wowsim-core/tests/checklist/aim_provider.lua
 - crates/wowsim-core/tests/checklist/answers.lua
-- crates/wowsim-core/tests/checklist/archive.lua
 - crates/wowsim-core/tests/checklist/atoms.rs
 - crates/wowsim-core/tests/checklist/book.lua
 - crates/wowsim-core/tests/checklist/book_loot.lua
@@ -2836,14 +2842,12 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/tests/checklist/loot_live.lua
 - crates/wowsim-core/tests/checklist/main.rs
 - crates/wowsim-core/tests/checklist/motion.rs
-- crates/wowsim-core/tests/checklist/motion/background.lua
 - crates/wowsim-core/tests/checklist/motion/bindings.lua
 - crates/wowsim-core/tests/checklist/motion/book_cross.lua
 - crates/wowsim-core/tests/checklist/motion/book_mouse.lua
 - crates/wowsim-core/tests/checklist/motion/carry.lua
 - crates/wowsim-core/tests/checklist/motion/chat.lua
 - crates/wowsim-core/tests/checklist/motion/chat_keys.lua
-- crates/wowsim-core/tests/checklist/motion/clock.lua
 - crates/wowsim-core/tests/checklist/motion/collection_keys.lua
 - crates/wowsim-core/tests/checklist/motion/collections.lua
 - crates/wowsim-core/tests/checklist/motion/confirmation_revalidates_secure_release.lua
@@ -2859,9 +2863,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/tests/checklist/motion/errands_mouse.lua
 - crates/wowsim-core/tests/checklist/motion/format.lua
 - crates/wowsim-core/tests/checklist/motion/group.lua
-- crates/wowsim-core/tests/checklist/motion/held.lua
 - crates/wowsim-core/tests/checklist/motion/indicators.lua
-- crates/wowsim-core/tests/checklist/motion/input.lua
 - crates/wowsim-core/tests/checklist/motion/jobs.lua
 - crates/wowsim-core/tests/checklist/motion/keys.lua
 - crates/wowsim-core/tests/checklist/motion/lamp.lua
@@ -2886,19 +2888,14 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/tests/checklist/motion/panel_setup.lua
 - crates/wowsim-core/tests/checklist/motion/panel_tab.lua
 - crates/wowsim-core/tests/checklist/motion/parity.lua
-- crates/wowsim-core/tests/checklist/motion/pending.lua
 - crates/wowsim-core/tests/checklist/motion/pins.lua
 - crates/wowsim-core/tests/checklist/motion/posting.lua
 - crates/wowsim-core/tests/checklist/motion/progress_reuse.lua
 - crates/wowsim-core/tests/checklist/motion/prompts.lua
-- crates/wowsim-core/tests/checklist/motion/reader.lua
 - crates/wowsim-core/tests/checklist/motion/reconcile.lua
 - crates/wowsim-core/tests/checklist/motion/release_compares_typed_terms.lua
 - crates/wowsim-core/tests/checklist/motion/rename.lua
 - crates/wowsim-core/tests/checklist/motion/rename_lock.lua
-- crates/wowsim-core/tests/checklist/motion/replay.lua
-- crates/wowsim-core/tests/checklist/motion/replayed.lua
-- crates/wowsim-core/tests/checklist/motion/resume.lua
 - crates/wowsim-core/tests/checklist/motion/row_precedence_and_purity.lua
 - crates/wowsim-core/tests/checklist/motion/rows.lua
 - crates/wowsim-core/tests/checklist/motion/scroll.lua
@@ -2915,9 +2912,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/tests/checklist/motion/standalone/tabs.lua
 - crates/wowsim-core/tests/checklist/motion/standin.lua
 - crates/wowsim-core/tests/checklist/motion/standin_lock.lua
-- crates/wowsim-core/tests/checklist/motion/store.lua
 - crates/wowsim-core/tests/checklist/motion/style.lua
-- crates/wowsim-core/tests/checklist/motion/suspend.lua
 - crates/wowsim-core/tests/checklist/motion/tab_layout.lua
 - crates/wowsim-core/tests/checklist/motion/tabs.rs
 - crates/wowsim-core/tests/checklist/motion/tool_chart_header_and_gutter.lua

@@ -211,7 +211,7 @@ fn first_update() {
             s.lua(
                 r#"
                 local turns, firstTurn = {}
-                WC.Background(function() return true end, turns, true)
+                WC.Background(function() return true end, "input", true, nil, turns)
                 C_Timer.After(0, function() firstTurn = turns.input == 1 and not turns.ran end)
                 function InputYielded() return firstTurn and turns.ran == 1 end
             "#,
@@ -284,7 +284,7 @@ fn saved_problems() {
 }
 
 #[test]
-fn archive_build() {
+fn archive_format() {
     let tmp = Temp::new("archive");
     let archive = tmp.0.join("Harvest_Archive");
     assert!(!root().join("Harvest_Archive").exists());
@@ -292,7 +292,7 @@ fn archive_build() {
         session(&root(), std::slice::from_ref(&archive), |s| {
             s.run(&json!({"op":"boot","fixtures":s.pack.fixtures(),"build":build}))
                 .map_err(|e| e.to_string())?;
-            Ok::<_, String>(s.lua("local v,b=GetBuildInfo() return {v,b,HarvestArchiveDB.build}"))
+            Ok::<_, String>(s.lua("local v,b=GetBuildInfo() return {v,b,HarvestArchiveDB.format}"))
         })
     };
     let build = "1.60.1.71427";
@@ -312,17 +312,16 @@ fn archive_build() {
     let write = |format: u32| {
         fs::write(
             archive.join("Archive.lua"),
-            format!("HarvestArchiveDB = {{ format = {format}, build = '71427' }}"),
+            format!("HarvestArchiveDB = {{ format = {format} }}"),
         )
         .unwrap()
     };
+    write(22);
+    assert_eq!(run(build).unwrap(), json!(["1.60.1", "71427", 22]));
+    assert_eq!(run("1.60.1.99999").unwrap(), json!(["1.60.1", "99999", 22]));
     write(21);
-    assert_eq!(run(build).unwrap(), json!(["1.60.1", "71427", "71427"]));
-    let err = run("1.60.1.99999").unwrap_err();
-    assert!(err.contains("71427") && err.contains("99999"), "{err}");
-    write(20);
     let err = run(build).unwrap_err();
-    assert!(err.contains("20") && err.contains("21"), "{err}");
+    assert!(err.contains("21") && err.contains("22"), "{err}");
 }
 
 #[test]

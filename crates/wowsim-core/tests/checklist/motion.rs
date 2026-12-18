@@ -48,60 +48,6 @@ fn raw() -> Game {
     g
 }
 #[test]
-fn background() {
-    let mut g = raw();
-    g.case("clock");
-    g.files(CORE, "Background");
-    g.case("background");
-}
-#[test]
-fn idle_reload() {
-    let mut g = raw();
-    g.case("clock");
-    g.case("replay");
-    g.files(CORE, "Background");
-    g.case("replayed");
-}
-#[test]
-fn suspended_reload() {
-    for input in [false, true] {
-        for hidden in [false, true] {
-            let mut g = raw();
-            g.case("clock");
-            g.files(CORE, "Background");
-            g.0.call_chunk_json(
-                include_str!("motion/suspend.lua"),
-                "@suspend.lua",
-                &json!([input, hidden]),
-            )
-            .unwrap();
-            g.files(CORE, "Background");
-            g.case("resume");
-        }
-    }
-}
-#[test]
-fn held_input_reload() {
-    let mut g = raw();
-    g.case("input");
-    g.files(CORE, "Startup Background");
-    g.files(WINDOW, "WindowKeys");
-    g.case("pending");
-    g.files(CORE, "Background");
-    g.files(WINDOW, "WindowKeys");
-    g.case("held");
-}
-#[test]
-fn reader_reload() {
-    let mut g = raw();
-    g.case("store");
-    g.files(CORE, "Startup Background");
-    g.files("Harvest_Checklist", "BookStore");
-    g.case("reader");
-    g.files("Harvest_Checklist", "BookStore");
-    g.exec("CHECK_AFTER_RELOAD()");
-}
-#[test]
 fn core_motion() {
     let mut g = Game::new();
     g.case("group");

@@ -13,8 +13,8 @@ const COUNT: usize = u16::MAX as usize;
 const DEPTH: usize = panel::DEPTH + 1; // the envelope around a page
 const STRIP0: usize = cells::payload(cells::FACT_CELLS);
 const STRIP1: usize = cells::payload(cells::COLS * cells::FULL_HEIGHT / cells::CELL - cells::FACT_CELLS);
-// All carriers install together.
-pub(crate) const VERSION: u8 = 8;
+// All carriers share the catalog's key dictionary.
+pub(crate) const VERSION: u8 = 9;
 
 // The largest stream edit fits a u16 even as one literal (opcode and length).
 const USAGE: usize = COUNT - COUNTED;
@@ -404,6 +404,7 @@ catalog! {
             job: Id, slot: Line, state: Line, lead: Option<Id>, attempt: Option<Serial>, claim: Option<Line> }
         Status status ("settings_page", "Held Wake", "Mail.state") {
             mic: bool, config: Config }
+        Harvest harvest ("harvest", "Held Wake", "Mail.state") { install: Line, generation: Line, through: UInt, root: UInt }
         Usage usage (USAGE, "usage", "Held Ride", "Mail.state", "Stream") { at: UInt, rows: List<UsageRow, {Slot::COUNT}> }
         Panel panel (PANEL, "turn/draft", "Held Ride", "Mail.state", "Stream") {
             slot: Slot, rev: Id, page: Id, job: UInt, writer: UInt, body: Option<Page>; panel_revision(page <= rev) }
@@ -764,6 +765,12 @@ impl Response {
 
 pub(crate) fn dictation(job: u64, words: &str) -> io::Result<Msg> {
     Message::Dictation(Dictation { job: UInt(job), text: Chars(words.trim().into()) }).mail()
+}
+
+pub(crate) fn harvest(install: String, generation: String, through: u64, root: u64) -> io::Result<Msg> {
+    Message::Harvest(Harvest {
+        install: Chars(install), generation: Chars(generation), through: UInt(through), root: UInt(root),
+    }).mail()
 }
 
 pub(crate) fn job(id: u64, slot: &str, state: message::State, launch: Option<(u64, u32)>, claim: Option<&str>) -> Msg {

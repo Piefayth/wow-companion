@@ -11,6 +11,7 @@
 -- install stamped, its commit and a hash of the installed files (install::build_id), never
 -- in the repository. The Simple Controller suite never ships with the companion: what of
 -- ours uses it takes it as an optional integration (OptionalDeps), present only when loaded.
+-- When Link loads, Harvest waits for the companion's copy before dropping journal chunks.
 -- Also here: the talk button (WoW's binding of it written from the companion's settings.talk,
 -- below) and /wc (WC.Link.Slash). Saved: WowCompanionLinkDB.
 -- dev-load: never (the channel, never changed in the live game: CLAUDE.md, Changing the channel)
@@ -216,6 +217,12 @@ function handlers.status(inbox)
 	if talk then WC.AfterCombat(function() writeTalkBinding(binding(talk)) end) end
 	WC.Send("COMPANION_STATUS", inbox)
 	return "status: mic " .. tostring(mic)
+end
+
+function handlers.harvest(inbox)
+	if not Harvest then return "harvest: not loaded" end
+	Harvest.Copied(inbox.install, inbox.generation, inbox.through, inbox.root)
+	return "harvest: copied through " .. tostring(inbox.through)
 end
 
 function handlers.notice(inbox)
@@ -634,8 +641,10 @@ local function dispatch(inbox, carrier, label, check, size)
 		assert(WC.Wire.Check(inbox, carrier, check, size))
 		return function() deliver(inbox, label, carrier) end
 	end
-	if (inbox.kind == "receipt" or inbox.kind == "notice" or inbox.kind == "line" or inbox.kind == "act" or inbox.kind == "ask"
-		or inbox.kind == "job" or inbox.kind == "dictation" or inbox.kind == "panel" or inbox.kind == "usage" or inbox.kind == "activity" or inbox.kind == "draft")
+	if (inbox.kind == "harvest" or inbox.kind == "receipt" or inbox.kind == "notice"
+		or inbox.kind == "line" or inbox.kind == "act" or inbox.kind == "ask"
+		or inbox.kind == "job" or inbox.kind == "dictation" or inbox.kind == "panel"
+		or inbox.kind == "usage" or inbox.kind == "activity" or inbox.kind == "draft")
 		and not WC.Wire.Check(inbox, carrier) then
 		report(label, "invalid " .. inbox.kind)
 		return
@@ -876,6 +885,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		-- loads of this save, counted here only: 1 after a higher count means the
 		-- save was lost and the addon loaded empty (read by src/backups.rs)
 		db.loads = (db.loads or 0) + 1
+		if Harvest then Harvest.Copied() end
 	elseif event == "PLAYER_ENTERING_WORLD" then
 		local initial, reload = ...
 		local db = WowCompanionLinkDB

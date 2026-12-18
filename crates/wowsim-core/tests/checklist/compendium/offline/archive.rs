@@ -1,4 +1,6 @@
 use super::*;
+#[path = "../../../shared/journal.rs"]
+mod verified;
 use std::{collections::BTreeSet, path::PathBuf, process::Command};
 
 fn paths(dir: &Path) -> BTreeSet<PathBuf> {
@@ -22,10 +24,8 @@ fn compare(cold: &str, archive: &str) {
 
 #[test]
 fn pruned_journal() -> std::io::Result<()> {
-    let root = std::env::temp_dir().join(format!("wc-pruned-journal-{}", std::process::id()));
-    fs::create_dir(&root)?;
-    let first = root.join("WTF/Account/First/SavedVariables");
-    fs::create_dir_all(&first)?;
+    let tmp = temp::Temp::new("archive");
+    let root = &tmp.0;
     let mut g = Game::journal_world(&Input::Planted, "");
     g.fixture("literal");
     let f = g.eval(include_str!("archive_chunks.lua"));
@@ -55,7 +55,7 @@ fn pruned_journal() -> std::io::Result<()> {
     let addons = root.join("AddOns");
     let target = addons.join("Harvest_Archive");
     let old = target.join("Init.lua");
-    let sv = first.join("Harvest.lua");
+    let sv = root.join("Harvest.lua");
     fs::create_dir_all(&target)?;
     fs::create_dir_all(&archive)?;
     fs::write(&old, "HarvestArchiveDB={format=18}")?;
@@ -79,7 +79,7 @@ fn pruned_journal() -> std::io::Result<()> {
     let run = |mode: &str, ok: bool| {
         let out = Command::new(env!("CARGO_BIN_EXE_wowsim"))
             .args(["harvest-archive", mode])
-            .arg(&root)
+            .arg(root)
             .arg(&addons)
             .arg(&sv)
             .arg(build)
@@ -89,13 +89,15 @@ fn pruned_journal() -> std::io::Result<()> {
         assert_eq!(out.status.success(), ok, "{out:?}");
         String::from_utf8(if ok { out.stdout } else { out.stderr }).unwrap()
     };
-    let listed = paths(&root);
+    let listed = paths(root);
     assert!(run("status", true).contains("copied_through=2"));
-    assert_eq!(paths(&root), listed);
+    assert_eq!(paths(root), listed);
     let first = archive.join("1.txt");
     let planted = chunks[0].as_str().unwrap();
     fs::write(&first, planted.replace("character=c1", "character=c2"))?;
     assert!(run("build", false).contains("digest mismatch") && old.is_file());
+    fs::remove_file(&first)?;
+    assert!(run("build", false).contains("missing chunk 1") && old.is_file());
     fs::write(first, planted)?;
     assert!(run("build", true).contains("cut=2,"));
     assert!(!old.exists());
@@ -106,19 +108,11 @@ fn pruned_journal() -> std::io::Result<()> {
         &format!("HarvestChecklistDB={{checkpoint={prefix}}}"),
         &body,
     );
-    g.exec(save);
-    g.set(
-        "copies",
-        &json!([
-            fs::read_to_string(archive.join("1.txt"))?,
-            fs::read_to_string(archive.join("2.txt"))?
-        ]),
-    );
-    let verified = g.eval(&format!(
-        "local function verify(...)\n{}\nend return verify(HarvestDB,copies,HarvestDB.seq).chunks",
-        include_str!("../../../../src/bin/archive/verify.lua")
-    ));
-    assert_eq!(verified, f["chunks"]);
+    let mut journal = verified::Journal::default();
+    journal.refresh(&sv, &archive)?;
+    assert_eq!(journal.generation(), "g1");
+    assert_eq!(journal.copied_through(), 2);
+    assert_eq!(json!(journal.chunks().values().collect::<Vec<_>>()), f["chunks"]);
     for (n, exp) in [(2, prefix), (3, expected)] {
         let mut g = make(&[]);
         g.exec(&body);
@@ -131,5 +125,5 @@ fn pruned_journal() -> std::io::Result<()> {
     let mut g = make(&[]);
     g.exec(save);
     g.exec(include_str!("archive_missing.lua"));
-    fs::remove_dir_all(root)
+    Ok(())
 }

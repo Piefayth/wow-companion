@@ -66,9 +66,9 @@ fn definition(&(name, tool): &(&str, DevTool)) -> Value {
             false, true, false, true,
         ),
         DevTool::HarvestArchive => (
-            "Inspect (status: the journal and how far the companion's copies of its chunks reach), build (build), or compile-and-prune (prune) the private Harvest_Archive addon, through the last chunk with a copy of every chunk up to it. prune refuses while WoW is running, and unless the pruned save reads back as the save less those chunks and, with the companion's copies, as the same journal.",
+            "Inspect (status: the journal and how far the companion's copies of its chunks reach) or build (build) the private Harvest_Archive addon, through the last chunk with a copy of every chunk up to it.",
             json!({"type":"object","additionalProperties":false,"properties":{
-                "mode":{"type":"string","enum":["status","build","prune"],"default":"status"}
+                "mode":{"type":"string","enum":["status","build"],"default":"status"}
             }}),
             "Manage Harvest archive",
             false, true, false, true,
@@ -193,8 +193,8 @@ fn argv(tool: DevTool, mut args: Map<String, Value>) -> io::Result<Vec<String>> 
         DevTool::HarvestArchive => {
             let mode = match args.remove("mode") {
                 None => "status".to_owned(),
-                Some(Value::String(m)) if matches!(m.as_str(), "status" | "build" | "prune") => m,
-                _ => return Err(io::Error::other("mode: expected status, build or prune")),
+                Some(Value::String(m)) if matches!(m.as_str(), "status" | "build") => m,
+                _ => return Err(io::Error::other("mode: expected status or build")),
             };
             reject_unknown(&args)?;
             Ok(vec![mode])
@@ -333,7 +333,7 @@ mod tests {
         );
         check(DevTool::HarvestArchive, json!({}), &["status"]);
         check(DevTool::HarvestArchive, json!({"mode":"build"}), &["build"]);
-        check(DevTool::HarvestArchive, json!({"mode":"prune"}), &["prune"]);
+        assert!(argv(DevTool::HarvestArchive, json!({"mode":"prune"}).as_object().unwrap().clone()).is_err());
 
         assert!(tool(SERVER, "dev_verify").is_none());
         assert!(argv(DevTool::Triage, json!({"mode":"live"}).as_object().unwrap().clone()).is_err());

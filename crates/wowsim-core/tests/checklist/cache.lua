@@ -85,11 +85,13 @@ DAMAGES={
         rows[key]=digest..":"..(seq-1)..":"..rest
     end,
 }
-function rejected(name,read)
-    untilDone(C.Ready)
-    assert(read()==nil and not C.Ready(),"damaged "..name.." accepted")
-    untilDone(function() return C.Ready() and C.LoadLog.read.ended end)
+function rejected(name)
+    C.Read()
+    local first=C.LoadLog.read
+    untilDone(function() return C.LoadLog.read~=first and C.Ready() and C.LoadLog.read.ended end)
+    assert(first.restored and not first.ended)
     assert(C.LoadLog.checkpointError=="Rejected "..name and not C.LoadLog.read.restored)
+    return first
 end
 
 function commit()
@@ -110,57 +112,6 @@ function trap()
         return chunks[i]
     end})
     RAW=0
-end
-
-function startWriter()
-    local h=Harvest
-    h.State=function() return {} end
-    h.Frame=function() journalFrame=CreateFrame("Frame") return journalFrame end
-    h.Tell=function() end
-    h.Instance=function() return {type="none"} end
-    h.Company=function() return {} end
-    h.Professions=function() end
-    h.HarvestRank=function() end
-    h.TakeCounts=function() return {} end
-    h.ResetSession=function() end
-    h.SetReady=function() end
-    h.Read=function(_,v) return v end
-    C_CVar.GetCVar=function() return "1" end
-    UnitRace=function() end
-    UnitClass=function() end
-    UnitLevel=function() return 1 end
-    UnitFactionGroup=function() return "Horde" end
-    GetLocale=function() return "enUS" end
-    C_GameRules={GetForeverExperiencePreset=function() end,GetCurrentGameModeRecordID=function() end}
-end
-
-function writer()
-    local h,d,fire=Harvest,HarvestDB,journalFrame.scripts.OnEvent
-    fire(nil,"ADDON_LOADED","Harvest")
-    fire(nil,"PLAYER_ENTERING_WORLD",true)
-    local p,job={kind="at",map=7,x=400,y=500},{}
-    assert(h.Write(p,job))
-    h.Write({kind="kill",npc=9,map=7})
-    h.Fixed(20,0.1,nil,job)
-    assert(p.z==20 and p.ze==0.1)
-    fire(nil,"CVAR_UPDATE","nameplateShowAll")
-    h.Write({kind="kill",npc=8,map=7})
-    fire(nil,"PLAYER_LOGOUT")
-    assert(d.seq==2)
-    local m={roots={},bytes=0}
-    for i=1,d.seq do
-        local text=d.chunks[i]
-        h.Model.Commit(m,i,#text,h.Model.Digest(text))
-        assert(m.roots[i]==d.manifest.roots[i])
-    end
-    assert(m.bytes==d.manifest.bytes and m.root==d.manifest.root)
-    local first=d.manifest
-    d.seq,d.chunks[2]=1,nil
-    fire(nil,"ADDON_LOADED","Harvest")
-    assert(d.manifest.generation~=first.generation and d.manifest.cut==0)
-    local second=d.manifest
-    h.ReplaceChunks({},0)
-    assert(d.manifest.generation~=second.generation)
 end
 
 function budget()
@@ -373,11 +324,8 @@ end
 function corruptNpc()
     local rows=HarvestChecklistDB.checkpoint.blocks["book.npcs"]
     rows[7]=rows[7]:sub(1,-2).."!"
-    C.Read()
-    untilDone(C.Ready)
-    assert(not S.book.npcs[7] and not C.Ready())
-    untilDone(function() return C.Ready() and C.LoadLog.read.ended end)
-    assert(C.LoadLog.checkpointError and not C.LoadLog.read.restored and S.book.npcs[7])
+    local first=rejected("book.npcs")
+    assert(first.phases["checkpoint verify"] and S.book.npcs[7])
     compare(HarvestChecklistDB.checkpoint)
 end
 
@@ -386,12 +334,7 @@ function corruptStretch()
     local b=next(rows)
     assert(type(b)=="number", "places.stretches must use integer shard keys")
     rows[b]=rows[b]:sub(1,-2).."!"
-    C.Read()
-    untilDone(C.Ready)
-    local anyKey=K.Keys(C.Facts().stretches)()
-    assert(not anyKey or not C.Facts().stretches[anyKey] or not C.Ready())
-    untilDone(function() return C.Ready() and C.LoadLog.read.ended end)
-    assert(C.LoadLog.checkpointError and not C.LoadLog.read.restored)
+    rejected("places.stretches")
     compare(HarvestChecklistDB.checkpoint)
 end
 
@@ -447,10 +390,7 @@ end
 function archiveDamage(...)
     HarvestArchiveDB=copy(ORIGINAL)
     DAMAGES[...](HarvestArchiveDB.blocks["book.npcs"],7,"book.npcs")
-    C.Read()
-    untilDone(C.Ready)
-    assert(C.LoadLog.read.restoredFrom=="archive")
-    rejected("book.npcs",function() return S.book.npcs[7] end)
+    assert(rejected("book.npcs").restoredFrom=="archive")
     compare(ORIGINAL)
 end
 
@@ -458,9 +398,8 @@ function oldArchive()
     local cp=HarvestChecklistDB.checkpoint
     DAMAGES.swapped(cp.blocks["book.npcs"],7)
     HarvestArchiveDB=copy(cp)
-    HarvestArchiveDB.build="old"
-    C.Read()
-    rejected("book.npcs",function() return S.book.npcs[7] end)
+    HarvestArchiveDB.format=21
+    rejected("book.npcs")
 end
 
 function lifeDamage(...)
@@ -722,8 +661,10 @@ function scaleRestore()
     local count, unpack, pack = 0, C.Game.Unpack, C.Game.Pack
     local step, emptyYields = TICK, 0
     TICK = function(...)
-        local c0, s0 = count, WC.WorkStats.steps
+        local c0, s0, start = count, WC.WorkStats.steps, debugprofilestop()
         step(...)
+        local ms = debugprofilestop() - start
+        assert(ms <= WC.SLICE, "Compendium frame exceeded slice: "..ms.." ms")
         if not C.Ready() and count == c0 and WC.WorkStats.steps == s0 then
             emptyYields = emptyYields + 1
         end

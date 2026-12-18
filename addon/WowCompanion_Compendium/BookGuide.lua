@@ -146,7 +146,7 @@ function GD.crown(g, p, px, py)
 			end
 			g.crown, g.making = c, nil
 			return true
-		end)
+		end, "Guide crown")
 	end
 	return g.crown
 end

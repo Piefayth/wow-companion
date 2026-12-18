@@ -83,7 +83,7 @@ const COMMANDS: &[Command] = &[
     command("harvest", "[ACTION [ID ... | CHARACTER]] | snapshot [DIR | LAST_CHUNK | -]", "personal observations, quest history and verified journal exports", |a| Some(crate::harvest_report::command(a))),
     command("harvest-upload", "", "upload pending chunks for the selected installation", |a| a.is_empty().then(crate::harvest::upload)),
     command("harvest-pull", "[--dest DIR] [--env FILE]", "download new inbox objects", |a| Some(crate::harvest::pull(a))),
-    command("harvest-archive", "status | build | prune", "verify or compile the private journal archive", |a| match a {
+    command("harvest-archive", "status | build", "verify or compile the private journal archive", |a| match a {
         [mode] => Some(crate::mcp::dev::archive(mode)),
         _ => None,
     }),

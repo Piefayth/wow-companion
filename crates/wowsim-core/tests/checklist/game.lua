@@ -126,6 +126,10 @@ Harvest = {
 		return fn(rec, written ~= false, Harvest.Model.Line(rec, rec.kind == "session" and 0 or GetServerTime() - (headTime or GetServerTime())))
 	end end,
 	Chunks = function() return HarvestDB and HarvestDB.seq or 0, HarvestDB and HarvestDB.chunks, HarvestDB and HarvestDB.install, HarvestDB and HarvestDB.manifest end,
+	Covered = function(cut, root)
+		local saved = HarvestChecklistDB.checkpoint
+		assert(saved.cut == cut and saved.root == root)
+	end,
 	CharacterID = function() return HarvestCharacterDB and HarvestCharacterDB.id or "?" end,
 }
 CURSOR = nil

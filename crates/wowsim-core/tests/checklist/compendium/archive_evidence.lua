@@ -15,15 +15,13 @@ WowCompanionItems.baked="shared"
 WowCompanionItems.evidence="\n1\tOther\tobserved:eglink-use=Used by a player\n"
 local tally={type="fish",item=424241,map=7,object=444,drops=1,of=97,denominator="windows"}
 WC.LootData.ItemSamples=function(id) return id==424241 and {tally} or {} end
--- Nothing in game binds the archive's bytes: each block read is hashed, once.
-local decode,hashed=C.Checkpoint.Decode,{}
-C.Checkpoint.Decode=function(name,key,blob,pause,intact)
-    if not intact then
-        local address=name..":"..key
-        assert(not hashed[address],"hashed twice: "..address)
-        hashed[address]=true
-    end
-    return decode(name,key,blob,pause,intact)
+-- The first read or the scan before releasing the journal must hash each archived payload once.
+assert(HarvestArchiveDB.blocks["book.items"][424241], "missing archived fish")
+local digest,hashed=C.Sources.Digest,{}
+C.Sources.Digest=function(text,sum,pause)
+    local result=digest(text,sum,pause)
+    if sum then hashed[result]=(hashed[result] or 0)+1 end
+    return result
 end
 C.Read()
 finish()
@@ -56,8 +54,16 @@ for i,kind in ipairs(kinds) do
     if i==5 then assert(r.quest==448 and r.choice) end
 end
 check(424248,"made",100001)
-assert(hashed["book.items:424241"], "an archive block was trusted unhashed")
-C.Checkpoint.Decode=decode
+C.Sources.Digest=digest
+local function checked(address,blob)
+    local hash=tonumber(blob:match("^(%d+):"))
+    assert(hashed[hash]==1,address.." hashed "..(hashed[hash] or 0).." times")
+    hashed[hash]=nil
+end
+checked("head",HarvestArchiveDB.head)
+for name,blocks in pairs(HarvestArchiveDB.blocks) do
+    for key,blob in pairs(blocks) do checked(name..":"..key,blob) end
+end
 C.journal.fold({kind="vendor",npc=447,rows={}},100010)
 assert(not check(424244,"vendor",100004).offer)
 for i,r in ipairs({

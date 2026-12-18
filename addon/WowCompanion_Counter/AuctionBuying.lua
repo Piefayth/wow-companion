@@ -240,7 +240,7 @@ local function startCatalogue()
 		for key, order in pairs(seed.orders) do K.nxt.seed[key] = order end
 	end
 	K.pending = { ids = ids, i = 1, h = h, blocks = seed and seed.blocks, block = 1, rows = seed and {} }
-	WC.Background(K.run)
+	WC.Background(K.run, "Catalogue")
 end
 -- the orders sorted: a catalogue built behind first (it is shown once they are), else the one shown,
 -- again, when names or the house's answers came since its last
@@ -255,7 +255,7 @@ function sortOrders()
 	local jobs = {}
 	for i, o in ipairs(B.Orders) do jobs[i] = { key = o[1], o = o } end
 	K.sorting = { c = c, jobs = jobs, orders = { named = c.named, live = c.live } }
-	WC.Background(K.run)
+	WC.Background(K.run, "Catalogue")
 end
 -- each order's items gathered, sorted, then read off as IDs, a step at a time within stop
 local function sortSome(stop)
@@ -543,7 +543,7 @@ function X.Inspect(row, id, key, as, force, done)
 	inspected.state = nil
 	if not t.Looking() and not agentCode() then
 		inspected.state, inspected.id, inspected.key, inspected.done = "queued", id, key, done or redraw
-		WC.Background(sendInspected)
+		WC.Background(sendInspected, "Inspect")
 	end
 	return nil, "reading"
 end
@@ -582,7 +582,7 @@ local function make(m, later, stop)
 	making, deadline = m, stop or (debugprofilestop() + BUDGET)
 	local ok, rows, items, counts = coroutine.resume(m.co)
 	making, deadline = nil, nil
-	if coroutine.status(m.co) ~= "dead" then return WC.Background(makeOn) end
+	if coroutine.status(m.co) ~= "dead" then return WC.Background(makeOn, "Auction list") end
 	if not ok then
 		m.rows = {}
 		return geterrorhandler()(WC.Stacked(m.co, rows))
@@ -631,7 +631,7 @@ local function listPlace(id, title, set, viewed)
 			-- a list first asked for (this view, this order) has its first slice in this draw, to show its
 			-- rows at once; a list made again behind its own rows waits for the background's turn (its
 			-- slice in the draw too stacked two budgets in one frame: 7.7 ms as an answer joined, 2026-12-06)
-			if again then WC.Background(makeOn) else make(m) end
+			if again then WC.Background(makeOn, "Auction list") else make(m) end
 		end
 		local now = m.rows and m or m.last or m
 		if now.rows then shown = now end
@@ -769,7 +769,7 @@ local function matches()
 		job = { query = X.query, words = q, version = cat.version, ordered = cat.ordered, n = n,
 			list = cat.orders and cat.orders.sold or {}, i = 1, ids = {}, rows = { field }, kinds = { false, {}, {} }, m = 2, at = 1,
 			only = narrows and shown.ids or nil, since = narrows and shown.n or 0 }
-		WC.Background(find)
+		WC.Background(find, "Auction search")
 	end
 	return shown.rows, true, shown.query
 end
