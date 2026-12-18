@@ -7,7 +7,23 @@ use std::{
     time::UNIX_EPOCH,
 };
 use wowsim_core::{pack, vm::Simulator};
-pub const UI_BUILD_KEY: &str = "c92e92629e8cc3b3e5c28db0b6429cc4";
+
+/// Find the newest `<prefix>-*.<ext>` file in `cache` (so WoW client build-key updates never
+/// break tests against a freshly built asset cache).
+pub fn cached_file(cache: &Path, prefix: &str, ext: &str) -> PathBuf {
+    fs::read_dir(cache)
+        .unwrap_or_else(|e| panic!("{}: {e}", cache.display()))
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with(prefix) && n.ends_with(ext))
+        })
+        .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
+        .unwrap_or_else(|| panic!("no {prefix}*{ext} in {}", cache.display()))
+}
+
 fn root() -> PathBuf {
     wowsim_core::offline::addon().to_owned()
 }
@@ -61,7 +77,7 @@ static DATA: LazyLock<V> = LazyLock::new(|| {
         .to_string();
     let data = |p: PathBuf| serde_json::from_str::<V>(&text(&p)).unwrap();
     let enums = data(cache.join(format!("blizzard_enums-{}.json", &key[..16])));
-    let strings = data(cache.join(format!("global_strings-{UI_BUILD_KEY}.json")));
+    let strings = data(cached_file(&cache, "global_strings-", ".json"));
     let engine = data(
         root()
             .parent()

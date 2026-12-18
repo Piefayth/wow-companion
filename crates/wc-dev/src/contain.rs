@@ -15,6 +15,7 @@ use std::{
     path::{Component, Path, PathBuf, Prefix},
     process::{Command, Stdio},
     ptr::null_mut,
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 
@@ -451,15 +452,62 @@ fn drive_prefix(path: &Path) -> Option<String> {
     }
 }
 
-fn non_system_cache_dir(candidates: &[PathBuf], system_drive: &str) -> Option<PathBuf> {
+fn non_system_dir(candidates: &[PathBuf], system_drive: &str, leaf: &str) -> Option<PathBuf> {
     for path in candidates {
         if let Some(drive) = drive_prefix(path) {
             if !drive.eq_ignore_ascii_case(system_drive.trim()) {
-                return Some(PathBuf::from(format!("{drive}\\wc-sccache")));
+                return Some(PathBuf::from(format!("{drive}\\{leaf}")));
             }
         }
     }
     None
+}
+
+fn non_system_cache_dir(candidates: &[PathBuf], system_drive: &str) -> Option<PathBuf> {
+    non_system_dir(candidates, system_drive, "wc-sccache")
+}
+
+/// Choose a non-system root for a job's `TEMP`/`TMP` when the current `TEMP` is unset or on the
+/// system drive. If `TEMP` is already off the system drive (for example inherited from an outer
+/// `wc-dev` or `wc-orch` job), keep it.
+fn off_system_temp_root(current_temp: Option<&Path>, candidates: &[PathBuf], system_drive: &str) -> Option<PathBuf> {
+    if let Some(cur) = current_temp
+        && let Some(drive) = drive_prefix(cur)
+        && !drive.eq_ignore_ascii_case(system_drive.trim())
+    {
+        return None;
+    }
+    non_system_dir(candidates, system_drive, "wc-tmp")
+}
+
+struct JobTemp(Option<PathBuf>);
+
+impl Drop for JobTemp {
+    fn drop(&mut self) {
+        if let Some(dir) = self.0.take() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+/// Give `cmd` a per-job `TEMP`/`TMP` off the system drive when needed, deleted on drop after the
+/// job object closes. Keeps `link.exe`, `rustc`, and test temp directories off `C:`.
+fn assign_job_temp(cmd: &mut Command) -> JobTemp {
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+    if cmd.get_envs().any(|(k, v)| k.eq_ignore_ascii_case("TEMP") && v.is_some()) {
+        return JobTemp(None);
+    }
+    let system_drive = std::env::var("SYSTEMDRIVE").unwrap_or_else(|_| "C:".into());
+    let current = std::env::var_os("TEMP").filter(|v| !v.is_empty()).map(PathBuf::from);
+    let Some(root) = off_system_temp_root(current.as_deref(), &default_cache_candidates(), &system_drive) else {
+        return JobTemp(None);
+    };
+    let dir = root.join(format!("j-{}-{}", std::process::id(), NEXT_TEMP.fetch_add(1, Ordering::Relaxed)));
+    if std::fs::create_dir_all(&dir).is_err() {
+        return JobTemp(None);
+    }
+    cmd.env("TEMP", &dir).env("TMP", &dir);
+    JobTemp(Some(dir))
 }
 
 /// Run `cmd` contained, as long as it takes: it holds no ticket, so no time limit is its own
@@ -479,6 +527,9 @@ pub fn run_on_ticket(cmd: &mut Command) -> Result<Stats> {
 fn measure(cmd: &mut Command, each: usize, total: Option<usize>, limit: Option<Duration>) -> Result<Stats> {
     const SUSPENDED: u32 = 4;
     ensure_cache_server(cmd);
+    // Declared before `owned`, so `owned` drops first (after active == 0) and `_job_temp` removes
+    // the per-job temp folder once every process in the job is gone.
+    let _job_temp = assign_job_temp(cmd);
     let start = Instant::now();
     let owned = job::create(each, total)?;
     let job = owned.as_raw_handle();
@@ -701,5 +752,25 @@ mod tests {
             .and_then(|(_, v)| v.map(|s| s.to_string_lossy().into_owned()));
         assert_eq!(wrapper.as_deref(), Some(""), "must drop cache wrapper when the port belongs to another service");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn job_temp_moves_off_system_drive_and_keeps_existing_non_system_temp() {
+        let candidates = [PathBuf::from(r"C:\worktree"), PathBuf::from(r"S:\github\wow-companion")];
+        assert_eq!(
+            off_system_temp_root(Some(Path::new(r"C:\Users\Sean\AppData\Local\Temp")), &candidates, "C:"),
+            Some(PathBuf::from(r"S:\wc-tmp"))
+        );
+        assert_eq!(off_system_temp_root(None, &candidates, "C:"), Some(PathBuf::from(r"S:\wc-tmp")));
+        assert_eq!(
+            off_system_temp_root(Some(Path::new(r"S:\wc-tmp\outer")), &candidates, "C:"),
+            None,
+            "already off the system drive: inherit it"
+        );
+        assert_eq!(
+            off_system_temp_root(Some(Path::new(r"C:\Temp")), &[PathBuf::from(r"C:\repo")], "C:"),
+            None,
+            "no non-system drive available"
+        );
     }
 }

@@ -23,6 +23,8 @@ pub struct Request<'a> {
     pub resume: Option<&'a str>,
     /// Put first on the agent's PATH (the branch's own tools).
     pub path_first: Option<PathBuf>,
+    /// Per-job TEMP/TMP off `C:`.
+    pub temp_dir: Option<&'a Path>,
     /// Where Codex writes its last message: the job's own file.
     pub last_message: &'a Path,
 }
@@ -114,6 +116,10 @@ impl Agents for Cli {
             let mut paths = vec![first.clone()];
             paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
             cmd.env("PATH", std::env::join_paths(paths)?);
+        }
+        if let Some(tmp) = req.temp_dir {
+            let _ = fs::create_dir_all(tmp);
+            cmd.env("TEMP", tmp).env("TMP", tmp);
         }
         let mut child = cmd.spawn().with_context(|| format!("starting the {} agent", req.worker))?;
         let pid = child.id();
@@ -614,6 +620,7 @@ mod tests {
                 prompt,
                 resume,
                 path_first: None,
+                temp_dir: None,
                 last_message: &dir.join("last-message.txt"),
             };
             Cli.run(&req, &mut |_| {}).unwrap()

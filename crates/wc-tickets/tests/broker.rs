@@ -38,6 +38,12 @@ struct Broker {
     dir: PathBuf,
 }
 
+impl Drop for Broker {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
 fn broker(test: &str, budget: u32) -> Broker {
     let pipe = format!("wc-tickets-test-{test}-{}", std::process::id());
     let dir = std::env::temp_dir().join(&pipe);

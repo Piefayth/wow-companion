@@ -14,7 +14,7 @@ const RUN: f64 = 7.0;
 const SWIM: f64 = 4.72;
 const CROSS: f64 = 8.0;
 const WORK: i64 = 100_000;
-const WALKS_PATH: &str = r"S:\wc-think\navmesh-proto\today.json";
+const WALKS_PATH: &str = r"S:\wc-cache\nav-walks.json";
 const KNOWN: &[usize] = &[9, 18];
 const SLOWER: &[usize] = &[17];
 

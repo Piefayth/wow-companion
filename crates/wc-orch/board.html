@@ -618,9 +618,18 @@ function linesHtml(lines) {
       i = j;
       continue;
     }
-    if (ev.kind === 'error') out.push(`<div class="ln bad">${esc(ev.msg)}</div>`);
-    else if (ev.kind === 'warn') out.push(`<div class="ln warn">${mdInline(ev.msg)}</div>`);
-    else if (ev.kind === 'done') out.push(`<div class="ln ok">${mdInline(ev.msg)}</div>`);
+    if (ev.kind === 'error' || ev.kind === 'warn') {
+      const msg = String(ev.msg || '');
+      if (msg.includes('\n')) {
+        const first = msg.split('\n').find(l => l.trim()) || (ev.kind === 'error' ? 'Error' : 'Warning');
+        const label = ev.kind === 'error' ? 'Error' : 'Warning';
+        out.push(`<details class="fold"><summary><em><b>${label}</b></em><span>${esc(first)}</span></summary><pre>${esc(msg)}</pre></details>`);
+      } else if (ev.kind === 'error') {
+        out.push(`<div class="ln bad">${esc(msg)}</div>`);
+      } else {
+        out.push(`<div class="ln warn">${mdInline(msg)}</div>`);
+      }
+    } else if (ev.kind === 'done') out.push(`<div class="ln ok">${mdInline(ev.msg)}</div>`);
     else out.push(`<div class="say" onclick="this.classList.toggle('open')">${md(ev.msg)}</div>`);
     i++;
   }
@@ -689,6 +698,7 @@ function roundsHtml(journal, running) {
     else if (r.ended === 'lost') { label = `${name} lost`; tone = 'bad'; }
     else if (r.ended === 'released') { label = `${name} released`; }
     else if (o.outcome === 'worked') { label = `${name}`; tone = ''; }
+    else if (o.outcome === 'agent_failed') { label = `${name} failed`; tone = 'bad'; }
     else if (o.outcome === 'passed') { label = `${name} ok`; tone = 'ok'; }
     else if (o.outcome === 'base_broken') { label = `Base broken`; tone = 'warn'; }
     else if (o.outcome === 'approved') { label = `Approved`; tone = 'ok'; }

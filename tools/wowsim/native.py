@@ -14,7 +14,7 @@ import guard
 
 ROOT = Path(__file__).resolve().parents[2]
 CRATE = ROOT / "crates" / "wowsim-core"
-PACK = Path(os.environ.get("WC_UI_CACHE", r"S:\wc-think\offline-ui-goal\cache")) / "native.json"
+PACK = Path(os.environ.get("WC_UI_CACHE", r"S:\wc-cache\wowsim")) / "native.json"
 
 
 @cache
