@@ -1,96 +1,20 @@
-"""recipes.py's craft reads (how many a craft makes, its cooldown, an item used up), the
-Compendium pack's recipe indexes built from them (make_profession_spells.py)
-(craft pricing itself lives in src/crafts.rs with unit tests):
-    python -I tools/guard.py tools/test_crafts.py"""
+"""The Compendium's reverse recipe indexes include item-use crafts and multi-line recipes."""
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import game  # noqa: E402
-import recipes  # noqa: E402
-
-
-def reagents(spell, *pairs):
-    r = {"SpellID": spell}
-    for i in range(8):
-        item, n = pairs[i] if i < len(pairs) else ("0", "0")
-        r["Reagent_%d" % i], r["ReagentCount_%d" % i] = item, str(n)
-    return r
-
-
-def effect(spell, item, points):
-    return {"SpellID": spell, "Effect": "24", "EffectItemType": item, "DifficultyID": "0", "EffectBasePointsF": points}
-
-
-def sla(spell, line, yellow, grey, acquire="0"):
-    return {"Spell": spell, "SkillLine": line, "TrivialSkillLineRankLow": str(yellow),
-            "TrivialSkillLineRankHigh": str(grey), "AcquireMethod": acquire}
-
-
-def item(i, name, skill=0, rank=0):
-    return game.Item(int(i), "live", name, *(None,) * 8, int(skill), int(rank), None, None, None)
-
-
-TABLES = {
-    "SpellName": [{"ID": s, "Name_lang": n} for s, n in (("19047", "Cured Rugged Hide"), ("19566", "Salt Shaker"),
-                                                            ("18560", "Mooncloth"), ("17187", "Transmute: Arcanite"),
-                                                            ("20040", "Lesser Eternal Essence"))],
-    "items": [item("15846", "Salt Shaker", "165", "250"), item("16203", "Greater Eternal Essence"),
-                   item("14526", "Pattern: Mooncloth", "197", "230"), item("15407", "Cured Rugged Hide"),
-                   item("8171", "Rugged Hide"), item("15409", "Refined Deeprock Salt"), item("14256", "Felcloth"),
-                   item("14342", "Mooncloth")],
-    "SpellReagents": [reagents("19047", ("8171", 1), ("15409", 1)), reagents("19566", ("8150", 1)),
-                      reagents("18560", ("14256", 2)), reagents("17187", ("12359", 1), ("12363", 1))],
-    # the salt's count is written as nothing (one); the hide's as 2
-    "SpellEffect": [effect("19047", "15407", "2"), effect("19566", "15409", ""), effect("18560", "14342", "1"),
-                    effect("17187", "12360", "1"), effect("20040", "16202", "3")],
-    "SpellCooldowns": [{"SpellID": "18560", "DifficultyID": "0", "RecoveryTime": "342000000", "CategoryRecoveryTime": "0"},
-                       {"SpellID": "17187", "DifficultyID": "0", "RecoveryTime": "0", "CategoryRecoveryTime": "169200000"},
-                       {"SpellID": "19566", "DifficultyID": "0", "RecoveryTime": "0", "CategoryRecoveryTime": "255600000"}],
-    "SpellCategories": [{"SpellID": "17187", "Category": "310", "DifficultyID": "0"},
-                        {"SpellID": "19566", "Category": "791", "DifficultyID": "0"}],
-    "SpellCategory": [{"ID": "310", "Name_lang": "Transmute - Alchemy"}, {"ID": "791", "Name_lang": "Item - Salt Shaker"},
-                      {"ID": "1951", "Name_lang": "Enchanting"}],
-    "ItemEffect": [{"ID": "1", "TriggerType": "0", "SpellID": "19566", "Charges": "0", "CoolDownMSec": "0",
-                    "CategoryCoolDownMSec": "255600000", "SpellCategoryID": "791"},
-                   {"ID": "2", "TriggerType": "0", "SpellID": "20040", "Charges": "-1", "CoolDownMSec": "-1",
-                    "CategoryCoolDownMSec": "500", "SpellCategoryID": "1951"},
-                   {"ID": "3", "TriggerType": "6", "SpellID": "18560", "Charges": "0", "CoolDownMSec": "-1",
-                    "CategoryCoolDownMSec": "-1", "SpellCategoryID": "0"}],
-    "ItemXItemEffect": [{"ItemID": "15846", "ItemEffectID": "1"}, {"ItemID": "16203", "ItemEffectID": "2"},
-                        {"ItemID": "14526", "ItemEffectID": "3"}],
-    "SkillLineAbility": [sla("19047", "165", 225, 235), sla("18560", "197", 270, 300), sla("17187", "171", 275, 290)],
-}
-
-
-def check_gamedata():
-    game.db2_table = TABLES.__getitem__
-    game.items_every = lambda: {it.id: it for it in TABLES["items"]}
-    eff_by_id = {r["ID"]: r for r in TABLES["ItemEffect"]}
-    game.item_effects = lambda: [(int(r["ItemID"]), eff_by_id[r["ItemEffectID"]]) for r in TABLES["ItemXItemEffect"]]
-    recipes.CRAFTS = None
-    c = recipes.crafts()
-    assert c["19047"]["makes"] == [("15407", 2)], c["19047"]
-    assert c["19047"]["skill"] == "Leatherworking" and c["19047"]["learn"] is None
-    # an item's use is a craft: the Salt Shaker, not used up, its category's 71 h
-    salt = c["19566"]
-    assert salt["makes"] == [("15409", 1)] and salt["reagents"] == [("8150", 1)], salt
-    assert salt["used"] == "15846" and salt["skill"] == "Leatherworking" and salt["learn"] == 250
-    assert (salt["cooldown"], salt["shared"]) == (255600000, "Item - Salt Shaker"), salt
-    # a spell's own cooldown; a category's, named
-    assert (c["18560"]["cooldown"], c["18560"]["shared"]) == (342000000, None)
-    assert c["18560"]["learn"] == 230 and c["18560"]["taught"] == ["14526"]
-    assert (c["17187"]["cooldown"], c["17187"]["shared"]) == (169200000, "Transmute - Alchemy")
-    # an item used up by its use is a reagent
-    assert c["20040"]["reagents"] == [("16203", 1.0)] and c["20040"]["makes"] == [("16202", 3)], c["20040"]
-    assert game.format_duration(255600000) == "71 h" and game.format_duration(500) == "0.5 s" and game.format_duration(600000) == "10 min"
 
 
 def check_pack():
     """the Compendium's pack holds every craft crafts() knows: an item's use (the Salt Shaker) and a
     recipe on two lines (Mooncloth here) among them"""
     import make_profession_spells
-    c = recipes.crafts()
+    c = {
+        "19047": {"name": "Cured Rugged Hide", "makes": [("15407", 2)], "reagents": [("8171", 1), ("15409", 1)]},
+        "19566": {"name": "Salt Shaker", "makes": [("15409", 1)], "reagents": [("8150", 1)]},
+        "18560": {"name": "Mooncloth", "makes": [("14342", 1)], "reagents": [("14256", 2)]},
+        "20040": {"name": "Lesser Eternal Essence", "makes": [("16202", 3)], "reagents": [("16203", 1)]},
+    }
     _, ix = make_profession_spells.recipe_tables(c, {19047: {165}, 18560: {197, 165}})
     for key, craft in c.items():
         for side, index in (("makes", "RecipesMaking"), ("reagents", "RecipesUsing")):
@@ -101,6 +25,5 @@ def check_pack():
 
 
 if __name__ == "__main__":
-    check_gamedata()
     check_pack()
     print("crafts: all checks pass")

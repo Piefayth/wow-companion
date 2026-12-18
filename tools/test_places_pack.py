@@ -16,6 +16,7 @@ import luagame
 import game
 from wowsim import compendium as book
 import places_fusion as pf
+import pack_publish
 import places_pack as pp
 import places_truth as pt
 
@@ -111,7 +112,7 @@ class PlacesPackTest(unittest.TestCase):
             with patch.object(Path, "replace", interrupt), self.assertRaisesRegex(OSError, "interrupted"):
                 pp.write_pack(out, {**entries, "3:2": "changed"}, {}, 4, "new", {})
             self.assertEqual({p: p.read_bytes() for p in before}, before)
-            with pp.combatlog.writer(out.with_name(".places.pack-lock")), self.assertRaises(OSError):
+            with pack_publish.writer(out.with_name(".places.pack-lock")), self.assertRaises(OSError):
                 pp.write_pack(out, {}, {}, 4, "busy", {})
             latest = pp.write_pack(out, {}, {}, 4, "last", {})
             self.assertEqual(list(out.glob("*.lua")), latest)

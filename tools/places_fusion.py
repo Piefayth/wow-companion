@@ -33,7 +33,6 @@ from pathlib import Path
 from statistics import median
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import combatlog
 import places_truth as pt
 
 TRACK_FIELDS = ("guid", "npc", "seg", "epoch", "ui", "east", "south", "fight", "role", "event")
@@ -55,7 +54,7 @@ def log_lines(lines, maps, seg):
 
     def finish():
         for guid, rows in points.items():
-            npc = int(combatlog.creature_id(guid))
+            npc = int(pt.creature_id(guid))
             for t, ui, x, y, role, event in rows:
                 frame = maps.get(ui)
                 east, south = (round(frame.west - y, 2), round(frame.north - x, 2)) if frame else (None, None)
@@ -83,19 +82,19 @@ def log_lines(lines, maps, seg):
         t = pt.timestamp(when)
         src, dst = f[1], f[5]
         if event in ("UNIT_DIED", "UNIT_DESTROYED"):
-            if combatlog.world_actor(f, dst):
+            if pt.world_actor(f, dst):
                 yield "death", (dst, seg[0], t)
             continue
         if event in pt.ATTACK and src != dst and "0000000000000000" not in (src, dst):
             for guid in (src, dst):
-                if combatlog.world_actor(f, guid):
+                if pt.world_actor(f, guid):
                     hits[guid].add(t)
         ix = pt.BLOCK.get(event)
         if ix is None or len(f) < ix + 17:
             continue
         owner = f[ix]
         role = "both" if owner == src == dst else "src" if owner == src else "dst" if owner == dst else "other"
-        if combatlog.world_actor(f, owner):
+        if pt.world_actor(f, owner):
             points[owner].append((t, int(f[ix+16]), float(f[ix+14]), float(f[ix+15]), role, event))
         elif (owner == src and mine(src, f[3])) or (owner == dst and mine(dst, f[7])):
             frame = maps.get(int(f[ix+16]))
@@ -121,7 +120,7 @@ def tracks(args):
         for name, entry in sorted(files.items()):
             size = entry["offset"]
             with (args.logs/name).open("rb") as src:
-                if combatlog.prefix_hash(src, size).hexdigest() != entry["digest"]:
+                if pt.prefix_hash(src, size).hexdigest() != entry["digest"]:
                     raise ValueError(f"{name}: indexed prefix changed")
                 src.seek(0)
                 for kind, row in log_lines(pt.prefix(src, size), maps, seg):
@@ -203,7 +202,7 @@ def plate_reach(record):
 def journal(args):
     """Edges with the life's GUID, the path and kills, as joined for the sync:
     a life number is the UI session's (a login or reload starts a new scope)."""
-    import harvest
+    import compendium
     maps = pt.frames(args.data)
     clock = Clock()
     recs = []
@@ -214,7 +213,7 @@ def journal(args):
         for line in p.read_text(encoding="utf-8").split("\n"):
             if not line:
                 continue
-            r = harvest.parse_line(line, schema)
+            r = compendium.parse_line(line, schema)
             if r["kind"] == "session":
                 began, schema = r.get("time"), r.get("schema") or 1
                 if r.get("start") != "chunk" or not scope:

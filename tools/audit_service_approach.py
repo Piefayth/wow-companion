@@ -42,8 +42,8 @@ def runtime(journal):
         if m.instance in (0, 1, 2991):
             g.maps[ui] = lua.table_from([m.instance, art.get(ui), *m[1:]])
     if journal:
-        import harvest
-        for ch in harvest.journal()[1]:
+        import compendium
+        for ch in compendium.journal()[1]:
             g.read(ch)
     return lua
 

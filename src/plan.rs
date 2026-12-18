@@ -184,7 +184,7 @@ impl Book {
                 let (Some(price), Some(stack), Some(stock)) = (shops.price(who, *npc, v), v.stack, v.stock) else {
                     continue;
                 };
-                if v.has_items || v.currencies.keys().any(|&k| k != FAVOR) || stack <= 0 || stock != -1 && stock < stack {
+                if v.requires_items() || v.currencies.keys().any(|&k| k != FAVOR) || stack <= 0 || stock != -1 && stock < stack {
                     continue;
                 }
                 let offer = VendorShopOffer {

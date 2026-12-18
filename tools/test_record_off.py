@@ -13,7 +13,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import luagame  # noqa: E402
-import harvest
+import compendium
 from wowsim import compendium as tc  # noqa: E402
 
 ROOT = os.path.join(HERE, "..")
@@ -87,7 +87,7 @@ def epoch():
     """)
     chunk = lua.globals().HarvestDB.chunks[2]
     assert "offonly" not in chunk and "Creature-0-1-1-1-123-1" not in chunk
-    recs = harvest.records([chunk])
+    recs = compendium.records([chunk])
     life, = [r for r in recs if r["kind"] == "life"]
     assert life["guid"].endswith("-2") and life["life"] == 1
     units = [r for r in recs if r["kind"] == "unit"]

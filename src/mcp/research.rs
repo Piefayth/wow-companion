@@ -1,8 +1,7 @@
-//! One field list per mode describes and validates each request. Native commands and
-//! guarded scripts run in contained children under one deadline per request.
+//! Validate mode-specific fields before running a contained companion command.
 use super::{Call, LIMIT, SCRIPT_TIMEOUT, Tool, result, run_tool};
 use serde_json::{Map, Value, json};
-use std::{io::{self, BufRead, Read, Write}, sync::mpsc, time::Instant};
+use std::io;
 use wow_companion_settings::{self as settings, platform};
 
 #[derive(Clone, Copy)]
@@ -39,22 +38,14 @@ fn required_flag(key: &'static str, kind: Kind) -> Field {
     Field { required: true, ..flag(key, kind) }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Target {
-    /// A command of this exe (wow-companion <command>), run contained like a script.
-    Companion(&'static str),
-    Harvest,
-    Python(&'static str),
-}
-
 struct Mode {
     name: &'static str,
-    target: Target,
+    target: &'static str,
     prefix: Vec<&'static str>,
     fields: Vec<Field>,
 }
 
-fn mode(name: &'static str, target: Target, prefix: Vec<&'static str>, fields: Vec<Field>) -> Mode {
+fn mode(name: &'static str, target: &'static str, prefix: Vec<&'static str>, fields: Vec<Field>) -> Mode {
     Mode { name, target, prefix, fields }
 }
 
@@ -70,53 +61,53 @@ fn spec(tool: Tool) -> Spec {
     let description = match tool {
         Tool::Harvest => {
             selector = Some("action");
-            modes.push(mode("quest", Target::Harvest, vec!["quest"], vec![
+            modes.push(mode("quest", "harvest", vec!["quest"], vec![
                 opt("query", Name), opt("ids", Ids), flag("blizzard", Bool),
             ]));
             for action in ["rates","vendors","stock","trainers","handins","vignettes","questgivers","offers","taxis","pois","respawns","edges"] {
-                modes.push(mode(action, Target::Harvest, vec![action], vec![opt("ids", Ids)]));
+                modes.push(mode(action, "harvest", vec![action], vec![opt("ids", Ids)]));
             }
             for action in ["recipes","quests","reps"] {
-                modes.push(mode(action, Target::Harvest, vec![action], vec![opt("character", Text)]));
+                modes.push(mode(action, "harvest", vec![action], vec![opt("character", Text)]));
             }
             for action in ["path","measure","compare"] {
-                modes.push(mode(action, Target::Harvest, vec![action], vec![]));
+                modes.push(mode(action, "harvest", vec![action], vec![]));
             }
             "Personal observations. Use compendium_lookup for quest instructions and objectives. For personal quest history supply query (title or ID) or ids. blizzard adds a network request for published requirements. questgivers takes map or quest IDs, offers takes NPC, object or quest IDs. Filter recipes/quests/reps by character."
         }
         Tool::Recipe => {
             for name in ["recipe","uses","makes","item"] {
-                modes.push(mode(name, Target::Python("recipes.py"), vec![name], vec![arg("query", Name)]));
+                modes.push(mode(name, "recipes", vec![name], vec![arg("query", Name)]));
             }
             "Look up a recipe, crafts using or making an item, or item requirements and vendors by name or ID."
         }
         Tool::Combat => {
             selector = None;
-            modes.push(mode("creature", Target::Python("combatlog.py"), vec!["creature"], vec![arg("query", Name)]));
+            modes.push(mode("creature", "combatlog", vec!["creature"], vec![arg("query", Name)]));
             "Recorded health and spells for a creature ID or name."
         }
         Tool::Market => {
-            modes.push(mode("board", Target::Companion("market"), vec!["board","--stdout"], vec![
+            modes.push(mode("board", "market", vec!["board","--stdout"], vec![
                 opt("house", House),
                 Field { position: Position::Filter, ..opt("top", Positive) },
                 Field { position: Position::Filter, ..opt("items", Ids) },
             ]));
-            modes.push(mode("dips", Target::Companion("market"), vec!["dips"], vec![opt("house", House)]));
-            modes.push(mode("gaps", Target::Companion("market"), vec!["gaps"], vec![opt("limit", Positive)]));
-            modes.push(mode("history", Target::Companion("market"), vec!["history"], vec![arg("item", OneOrMany), flag("house", House)]));
-            modes.push(mode("gone", Target::Companion("auctions"), vec!["gone"], vec![arg("item", OneOrMany), flag("house", House), flag("hours", Hours)]));
+            modes.push(mode("dips", "market", vec!["dips"], vec![opt("house", House)]));
+            modes.push(mode("gaps", "market", vec!["gaps"], vec![opt("limit", Positive)]));
+            modes.push(mode("history", "market", vec!["history"], vec![arg("item", OneOrMany), flag("house", House)]));
+            modes.push(mode("gone", "auctions", vec!["gone"], vec![arg("item", OneOrMany), flag("house", House), flag("hours", Hours)]));
             "Auction board (first top rows, default 50, optionally filtered by items IDs) or dips by house, faction gaps (limit), item history over 30 scans or item departures (gone, hours). Departures alone do not prove sales."
         }
         Tool::Economy => {
-            modes.push(mode("crafts", Target::Companion("crafts"), vec!["--stdout"], vec![
+            modes.push(mode("crafts", "crafts", vec!["--stdout"], vec![
                 opt("house", House), flag("skill", Name), flag("rank", Rank), flag("min_demand", Demand), flag("sort", Text),
             ]));
-            modes.push(mode("farm", Target::Companion("farm"), vec![], vec![
+            modes.push(mode("farm", "farm", vec![], vec![
                 opt("level", Positive), flag("zone", Text), flag("character", Text),
                 flag("band", Count), flag("top", Positive), flag("sort", Text),
             ]));
-            modes.push(mode("farm_mob", Target::Companion("farm"), vec!["mob"], vec![arg("mob", Name), flag("character", Text)]));
-            modes.push(mode("farm_sources", Target::Companion("farm"), vec!["sources"], vec![opt("item", Name), flag("top", Positive), flag("days", Positive)]));
+            modes.push(mode("farm_mob", "farm", vec!["mob"], vec![arg("mob", Name), flag("character", Text)]));
+            modes.push(mode("farm_sources", "farm", vec!["sources"], vec![opt("item", Name), flag("top", Positive), flag("days", Positive)]));
             "Crafts by house, skill, rank (LO-HI), min_demand and sort column. Farm by level, zone, band, character, top and sort (per_kill or corpses), farm_mob by mob and character, farm_sources by item or top and days."
         }
         Tool::Journal => {
@@ -134,7 +125,7 @@ fn spec(tool: Tool) -> Spec {
                 ("withdraw", vec![subject, why]), ("resolve", vec![]), ("brief", vec![subject]),
             ] {
                 fields.push(flag("of", Journal));
-                modes.push(mode(action, Target::Companion("journal"), vec![action], fields));
+                modes.push(mode(action, "journal", vec![action], fields));
             }
             "Research journal (of defaults to this conversation, money is shared). Use show to preview scores or resolve to save them. Other actions need subject (text or entry ID). Evidence reads a belief. Belief takes alt ['explanation=probability', ...], evidence lines and why for changes. Predict needs belief ID as subject, claim, p and hours. Retire/withdraw need why, close needs answer, defer needs reason."
         }
@@ -219,7 +210,7 @@ pub(super) fn definition(tool: Tool) -> (&'static str, Value) {
 const BOARD_ROWS: u64 = 50;
 
 struct Invocation {
-    target: Target,
+    target: &'static str,
     args: Vec<String>,
     filters: Map<String, Value>,
 }
@@ -305,112 +296,18 @@ pub(super) fn prepare(tool: Tool, args: Map<String, Value>) -> io::Result<Call> 
     Ok(Box::new(move || call(invocation)))
 }
 
-fn harvest_tables_for(action: &str) -> &'static [(&'static str, Option<&'static str>)] {
-    match action {
-        "" | "all" | "edges" | "measure" | "path" | "respawns" => &[("UiMapAssignment", None)],
-        "recipes" => &[
-            ("SpellCategories", None),
-            ("SpellCooldowns", None),
-            ("SpellCategory", None),
-        ],
-        _ => &[],
-    }
-}
-
-fn required_tables(script: &str, args: &[String]) -> &'static [(&'static str, Option<&'static str>)] {
-    const RECIPES: &[(&str, Option<&str>)] = &[
-        ("SpellName", None),
-        ("SpellReagents", None),
-        ("SpellEffect", None),
-        ("SpellCategories", None),
-        ("SpellCooldowns", None),
-        ("SpellCategory", None),
-        ("SkillLineAbility", None),
-    ];
-    match script {
-        "recipes.py" => match args.first().map(String::as_str) {
-            Some("item") => &[("SpellName", None)],
-            _ => RECIPES,
-        },
-        _ => &[],
-    }
-}
-
-fn attach_items_with<F>(
-    command: &mut std::process::Command,
-    script: &str,
-    args: &[String],
-    prepare_snapshot: F,
-) -> io::Result<Option<crate::items::SnapshotFile>>
-where
-    F: FnOnce() -> io::Result<(crate::items::SnapshotFile, std::sync::Arc<crate::items::Census>)>,
-{
-    if script != "recipes.py" {
-        return Ok(None);
-    }
-    // Load the census ONCE and bind both the JSON snapshot and any recipe ID resolution to it.
-    let (snap, census) = prepare_snapshot()?;
-    command.env("WC_ITEMS_SNAPSHOT", snap.path());
-    if let Some(query) = args.get(1) {
-        let resolved = census.resolve(query);
-        let map = serde_json::json!({ query: resolved });
-        command.env("WC_ITEMS_RESOLVED", serde_json::to_string(&map)?);
-    }
-    Ok(Some(snap))
-}
-
-fn attach_rust_data(
-    command: &mut std::process::Command,
-    script: &str,
-    args: &[String],
-    deadline: Instant,
-) -> io::Result<Option<crate::items::SnapshotFile>> {
-    crate::items::with_deadline(deadline, || {
-        let snap_guard = attach_items_with(command, script, args, crate::items::prepare_python_snapshot)?;
-        let tables = required_tables(script, args);
-        if !tables.is_empty() {
-            let (build, dir) = crate::items::ensure_gamedata_tables(tables)?;
-            command.env("WC_GAMEDATA_BUILD", build);
-            command.env("WC_GAMEDATA_DIR", dir);
-            command.env("WC_GAMEDATA_ALLOWED", crate::items::allowed_non_item_tables_json()?);
-        }
-        Ok(snap_guard)
-    })
-}
-
-fn companion(command: &str, args: &[String]) -> io::Result<std::process::Command> {
-    let mut child = std::process::Command::new(std::env::current_exe()?);
-    platform::hide_window(child.arg(command).args(args));
-    Ok(child)
-}
-
 fn call(Invocation {target, args, filters}: Invocation) -> io::Result<String> {
-    let deadline = Instant::now() + SCRIPT_TIMEOUT;
-    match target {
-        Target::Companion(command) => {
-            let child = companion(command, &args)?;
-            if command == "market" && args.first().map(String::as_str) == Some("board") {
-                const MAX_BOARD: u64 = 16 * 1024 * 1024;
-                let (code, bytes) = platform::capture(&child, SCRIPT_TIMEOUT, MAX_BOARD + 1,
-                    crate::runs::EACH_GB << 30, crate::runs::TOTAL_GB << 30)?;
-                if code != 0 { return result(code, &bytes) }
-                if bytes.len() as u64 > MAX_BOARD { return Err(io::Error::other("Market board exceeds 16 MiB")) }
-                return board(std::str::from_utf8(&bytes).map_err(io::Error::other)?, &filters);
-            }
-            run_tool(&child, SCRIPT_TIMEOUT)
-        }
-        Target::Harvest => harvest(args, deadline),
-        Target::Python(script) => {
-            let mut command = settings::tool(script, &[]);
-            let _snap = attach_rust_data(&mut command, script, &args, deadline)?;
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, "Tool deadline exceeded during data preparation"));
-            }
-            command.args(args);
-            run_tool(&command, remaining)
-        }
+    let mut child = std::process::Command::new(std::env::current_exe()?);
+    platform::hide_window(child.arg(target).args(&args));
+    if target == "market" && args.first().map(String::as_str) == Some("board") {
+        const MAX_BOARD: u64 = 16 * 1024 * 1024;
+        let (code, bytes) = platform::capture(&child, SCRIPT_TIMEOUT, MAX_BOARD + 1,
+            crate::runs::EACH_GB << 30, crate::runs::TOTAL_GB << 30)?;
+        if code != 0 { return result(code, &bytes) }
+        if bytes.len() as u64 > MAX_BOARD { return Err(io::Error::other("Market board exceeds 16 MiB")) }
+        return board(std::str::from_utf8(&bytes).map_err(io::Error::other)?, &filters);
     }
+    run_tool(&child, SCRIPT_TIMEOUT)
 }
 
 fn board(text: &str, filters: &Map<String, Value>) -> io::Result<String> {
@@ -443,120 +340,10 @@ fn board(text: &str, filters: &Map<String, Value>) -> io::Result<String> {
     Ok(out.trim_end_matches('\n').into())
 }
 
-// The stdio server processes one request at a time. Keep one journal reader
-// for its lifetime. A timeout, broken pipe, or build/directory change retires that reader.
-struct Harvest {
-    _job: platform::Contained,
-    build: String,
-    dir: std::path::PathBuf,
-    send: mpsc::Sender<Vec<String>>,
-    replies: mpsc::Receiver<io::Result<(u32, String)>>,
-}
-
-fn harvest_command_for(build: &str, dir: &std::path::Path) -> io::Result<std::process::Command> {
-    let mut command = settings::tool("harvest.py", &["--serve"]);
-    command.env("WC_GAMEDATA_BUILD", build);
-    command.env("WC_GAMEDATA_DIR", dir);
-    command.env("WC_GAMEDATA_ALLOWED", crate::items::allowed_non_item_tables_json()?);
-    Ok(command)
-}
-
-fn harvest_command(
-    deadline: Instant,
-    resolve_build: impl FnOnce() -> io::Result<(String, std::path::PathBuf)>,
-) -> io::Result<(String, std::path::PathBuf, std::process::Command)> {
-    let (build, dir) = crate::items::with_deadline(deadline, resolve_build)?;
-    let command = harvest_command_for(&build, &dir)?;
-    Ok((build, dir, command))
-}
-
-impl Harvest {
-    fn start_with(build: String, dir: std::path::PathBuf, command: std::process::Command) -> io::Result<Self> {
-        let (job, mut input, output) = platform::piped(&command, platform::Priority::Background, crate::runs::EACH_GB << 30, crate::runs::TOTAL_GB << 30)?;
-        let (send, requests) = mpsc::channel();
-        let (answers, replies) = mpsc::channel();
-        std::thread::Builder::new().spawn(move || {
-            let mut output = io::BufReader::new(output);
-            for args in requests {
-                let reply = (|| -> io::Result<_> {
-                    writeln!(input, "{}", serde_json::to_string(&args)?)?;
-                    let mut line = String::new();
-                    output.by_ref().take((6 * LIMIT + 64) as u64).read_line(&mut line)?;
-                    if !line.ends_with('\n') { return Err(io::Error::other("Incomplete Harvest response")) }
-                    serde_json::from_str(&line).map_err(|_| io::Error::other(line))
-                })();
-                if answers.send(reply).is_err() { break }
-            }
-        })?;
-        Ok(Self { _job: job, build, dir, send, replies })
-    }
-
-    fn start_for(build: String, dir: std::path::PathBuf) -> io::Result<Self> {
-        let command = harvest_command_for(&build, &dir)?;
-        Self::start_with(build, dir, command)
-    }
-
-    fn start(deadline: Instant) -> io::Result<Self> {
-        let (build, dir, command) = harvest_command(deadline, crate::items::gamedata_build_dir)?;
-        Self::start_with(build, dir, command)
-    }
-}
-
-fn harvest(mut args: Vec<String>, deadline: Instant) -> io::Result<String> {
-    if args[0] != "quest" || args.last().unwrap() != "--blizzard" {
-        return observations(args, deadline);
-    }
-    args.pop();
-    // Resolve the title once so both sources cover the same quest IDs.
-    if args.len() == 2 && !args[1].bytes().all(|b| b.is_ascii_digit()) {
-        let ids = crate::eglink::Generation::load()?.quest_ids(&args[1])?;
-        if ids.is_empty() {
-            return Ok("No matching recorded quest".into());
-        }
-        args.truncate(1);
-        args.extend(ids.into_iter().map(|id| id.to_string()));
-    }
-    let child = companion("quest-requirements", &args[1..])?;
-    let local = observations(args, deadline)?;
-    let published = run_tool(&child, deadline.saturating_duration_since(Instant::now()))?;
-    result(0, format!("{local}\n{published}").as_bytes())
-}
-
-fn observations(args: Vec<String>, deadline: Instant) -> io::Result<String> {
-    use std::cell::RefCell;
-    thread_local! { static READER: RefCell<Option<Harvest>> = const { RefCell::new(None) }; }
-    let tables = harvest_tables_for(args.first().map(String::as_str).unwrap_or(""));
-    let prepared = if !tables.is_empty() {
-        Some(crate::items::with_deadline(deadline, || crate::items::ensure_gamedata_tables(tables))?)
-    } else {
-        None
-    };
-    READER.with_borrow_mut(|slot| {
-        let reader = match (slot.take(), prepared) {
-            (Some(reader), Some((build, dir))) if reader.build == build && reader.dir == dir => reader,
-            (_, Some((build, dir))) => Harvest::start_for(build, dir)?,
-            (Some(reader), None) => reader,
-            (None, None) => Harvest::start(deadline)?,
-        };
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "Harvest deadline exceeded during preparation"));
-        }
-        reader.send.send(args).map_err(|_| io::Error::other("Harvest reader stopped"))?;
-        let (code, text) = reader.replies.recv_timeout(remaining).map_err(|e| match e {
-            mpsc::RecvTimeoutError::Timeout => io::Error::new(io::ErrorKind::TimedOut, format!("Harvest timed out after {SCRIPT_TIMEOUT:?}")),
-            mpsc::RecvTimeoutError::Disconnected => io::Error::other("Harvest reader stopped"),
-        })??;
-        *slot = Some(reader);
-        result(code, text.as_bytes())
-    })
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Target, Tool, argv};
+    use super::{Tool, argv};
     use serde_json::{Value, json};
-    use std::{io, time::Duration};
 
     #[test]
     fn only_the_selected_modes_options_reach_target() {
@@ -566,21 +353,23 @@ mod tests {
             assert_eq!(actual.args, expected);
         };
         check(Tool::Journal,json!({"action":"belief","of":"main","subject":"--of","evidence":["- one","--why"]}),
-            Target::Companion("journal"),&["--evidence=- one","--evidence=--why","--of=main","--","belief","--of"]);
+            "journal",&["--evidence=- one","--evidence=--why","--of=main","--","belief","--of"]);
+        check(Tool::Recipe,json!({"mode":"item","query":6948}),"recipes",&["item","6948"]);
+        check(Tool::Combat,json!({"query":"Wolf"}),"combatlog",&["creature","Wolf"]);
         check(Tool::Harvest,json!({"action":"quest","query":"A Quest","blizzard":true}),
-            Target::Harvest,&["quest","A Quest","--blizzard"]);
+            "harvest",&["quest","A Quest","--blizzard"]);
         check(Tool::Market,json!({"mode":"gone","item":123,"house":"nEuTral","hours":2.5}),
-            Target::Companion("auctions"),&["gone","123","--house","Neutral","--hours","2.5"]);
+            "auctions",&["gone","123","--house","Neutral","--hours","2.5"]);
         check(Tool::Market,json!({"mode":"history","item":[123,"Test Item"],"house":"Alliance"}),
-            Target::Companion("market"),&["history","123","Test Item","--house","Alliance"]);
+            "market",&["history","123","Test Item","--house","Alliance"]);
         check(Tool::Economy,json!({"mode":"crafts","min_demand":3,"sort":"margin_copper"}),
-            Target::Companion("crafts"),&["--stdout","--min-demand","3","--sort","margin_copper"]);
+            "crafts",&["--stdout","--min-demand","3","--sort","margin_copper"]);
         check(Tool::Economy,json!({"mode":"farm","level":50,"band":0,"sort":"per_kill"}),
-            Target::Companion("farm"),&["50","--band","0","--sort","per_kill"]);
+            "farm",&["50","--band","0","--sort","per_kill"]);
         check(Tool::Economy,json!({"mode":"farm_mob","mob":123,"character":"Test Character"}),
-            Target::Companion("farm"),&["mob","123","--character","Test Character"]);
+            "farm",&["mob","123","--character","Test Character"]);
         check(Tool::Economy,json!({"mode":"farm_sources","item":"Test Item","days":3}),
-            Target::Companion("farm"),&["sources","Test Item","--days","3"]);
+            "farm",&["sources","Test Item","--days","3"]);
     }
 
     #[test]
@@ -594,53 +383,4 @@ mod tests {
         assert!(page.contains("Showing 1 of 2") && page.contains("\n1999\t") && !page.contains("\n2000\t"));
     }
 
-    #[test]
-    fn prepares_items_and_tables_only_for_operations_that_need_them() {
-        let s = |v: &[&str]| v.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>();
-        assert_eq!(super::required_tables("recipes.py", &s(&["item", "6948"])), &[("SpellName", None)]);
-        assert!(super::required_tables("recipes.py", &s(&["uses", "6948"])).iter().any(|&(t, _)| t == "SpellReagents"));
-
-        assert!(super::harvest_tables_for("quest").is_empty());
-        assert!(super::harvest_tables_for("compare").is_empty());
-        assert_eq!(super::harvest_tables_for("edges"), &[("UiMapAssignment", None)]);
-        assert_eq!(super::harvest_tables_for("respawns"), &[("UiMapAssignment", None)]);
-        assert_eq!(super::harvest_tables_for("measure"), &[("UiMapAssignment", None)]);
-        assert_eq!(super::harvest_tables_for("path"), &[("UiMapAssignment", None)]);
-        assert_eq!(super::harvest_tables_for("recipes").len(), 3);
-
-        // Harvest child setup failure MUST propagate rather than spawning a child without build dir.
-        let err = super::harvest_command(
-            std::time::Instant::now() + Duration::from_secs(5),
-            || Err(io::Error::new(io::ErrorKind::TimedOut, "build lookup timed out")),
-        )
-        .unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
-
-        // recipes.py MUST resolve query IDs from the single census returned by prepare_snapshot,
-        // never triggering a second census load.
-        let mut cmd = std::process::Command::new("python");
-        let mut prepare_calls = 0usize;
-        let snap_guard = super::attach_items_with(
-            &mut cmd,
-            "recipes.py",
-            &s(&["uses", "Synthetic Unique Reagent"]),
-            || {
-                prepare_calls += 1;
-                Ok(crate::items::test_synthetic_snapshot(424242, "Synthetic Unique Reagent"))
-            },
-        )
-        .unwrap();
-        assert!(snap_guard.is_some());
-        assert_eq!(prepare_calls, 1);
-        let resolved_env = cmd
-            .get_envs()
-            .find(|(k, _)| *k == "WC_ITEMS_RESOLVED")
-            .and_then(|(_, v)| v)
-            .and_then(|v| v.to_str())
-            .expect("WC_ITEMS_RESOLVED must be set for recipes.py");
-        assert_eq!(
-            serde_json::from_str::<Value>(resolved_env).unwrap(),
-            json!({"Synthetic Unique Reagent": [424242]})
-        );
-    }
 }

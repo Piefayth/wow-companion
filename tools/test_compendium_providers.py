@@ -637,22 +637,6 @@ def main():
         end
         WC.Use=use
     """)
-    import contextlib
-    import io
-    import harvest
-    result = io.StringIO()
-    with contextlib.redirect_stdout(result):
-        harvest.quest_lookup(["Eitrigg's", "Wisdom"], [
-            {"kind": "session", "character": "fixture"},
-            {"kind": "done", "base": True, "add": [4903], "drop": [], "at": 100},
-            {"kind": "offer", "window": "detail", "src": "npc", "id": 9077, "at": 110,
-             "rows": [{"quest": 4941, "state": "offer"}]},
-            {"kind": "log", "at": 120, "rows": [{"quest": 4941, "state": "held"}]},
-        ])
-    evidence = result.getvalue()
-    assert all(s in evidence for s in ("[4903]", "successor 4974", "fixture log", "held", "detail npc 9077 offer"))
-    import recipes
-    assert len(list(recipes.seller_terms(252850))) == 2
     gc_invariance()
     warmed_map_gc_invariance_and_admits_window()
     long_session_memory_bounds()

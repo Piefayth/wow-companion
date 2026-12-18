@@ -14,7 +14,7 @@ const AREAS: &[(&str, &str, &str)] = &[
     ),
     (
         "compendium",
-        "book chart checkpoint claim_zones combatlog compendium_chart_mouse compendium_find_input compendium_foundations
+        "book chart checkpoint claim_zones compendium_chart_mouse compendium_find_input compendium_foundations
         compendium_layout compendium_models compendium_mouse_commands compendium_mouse_map
         compendium_pad_read compendium_pad_sections compendium_passive_facts compendium_precompute
         compendium_priority_live compendium_providers compendium_quotes compendium_recent
@@ -26,7 +26,7 @@ const AREAS: &[(&str, &str, &str)] = &[
     ),
     (
         "agent",
-        "agent_panel agent_usage bar_step combat_window dynamic_tabs export
+        "agent_panel bar_step combat_window dynamic_tabs export
         jobs link_receipts preview preview_lock preview_session providers sandbox saveguard startup_clock
         stream_channel transcript_live triage wowsim_fidelity wowsim_thirdparty",
         "chat_motion controller_mouse_parity mouse_controls tabs page_chrome window_cross
@@ -60,7 +60,7 @@ const AREAS: &[(&str, &str, &str)] = &[
         "mcp",
         "",
         "agent_panel link_receipts sandbox export jobs stream_channel compendium_providers
-        compendium_precompute presence_batch items harvest combatlog crafts market_price
+        compendium_precompute presence_batch items harvest crafts market_price
         market_scan money_words saves errand_kinds errands_route",
     ),
 ];

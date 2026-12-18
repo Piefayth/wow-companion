@@ -19,7 +19,7 @@ while WoW is closed. A running companion cannot switch to this version with
    Keep your game saves. Keep `inbox.json` and `ledger.json` for account-bound mail.
 3. If you use a private `Harvest_Archive`, rebuild it while WoW is closed from
    the updated source checkout on the PC holding your journal copies:
-   run `python -I tools/guard.py tools/harvest_archive.py` from the checkout root
+   run `wow-companion harvest-archive build` from the checkout root
    and wait for `Built and verified Harvest_Archive`. If verification fails, stop
    before installing. This command leaves your saves and raw journal copies alone.
 4. Unzip this release, run its `wow-companion-setup.exe` and choose **Save and install**
@@ -60,7 +60,7 @@ older checkpoints and archives, and a running client cannot load the recreated
 startup folder. A complete journal can rebuild in game. If earlier chunks have
 been pruned, you will see a missing-history warning and only the available
 history, while your old checkpoint stays intact. To recover the full history,
-exit WoW completely, run `python -I tools/guard.py tools/harvest_archive.py`
+exit WoW completely, run `wow-companion harvest-archive build`
 from the updated source checkout until `Built and verified Harvest_Archive`
 prints, then launch WoW again (a `/reload` will not load it).
 

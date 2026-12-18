@@ -12,7 +12,7 @@ line as the skill it needs (a rogue's Blind needs Poisons, its spell is Subtlety
 profession, so neither is here). A spell on several profession lines tells no lesson's profession, so
 it is left out of that map, and said.
 
-The recipes are every craft tools/recipes.py's crafts() knows (an item's use, the Salt Shaker's, among
+The recipes are every craft in the native recipe catalogue (an item's use, the Salt Shaker's, among
 them), with what makes and uses each item and each line's recipes (a recipe on two lines on both).
 
 For the profession page's catalog (player/research/profession-catalog-design-2026-12-08.md): each
@@ -30,9 +30,8 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import harvest
 import compendium
-import recipes  # noqa: E402
+import subprocess
 import game
 import mmap
 from collections import defaultdict
@@ -99,7 +98,7 @@ def recipe_groups(retained):
 
 def recipe_skills(retained, lessons, crafts):
     """{ spell: skill } the recipes kept need: a trainer lesson's rank (the lowest any record says),
-    else the rank the pattern teaching it needs (recipes.crafts()' learn), else 1 for one learned with
+    else the rank the pattern teaching it needs (the catalogue's learn), else 1 for one learned with
     the profession itself (AcquireMethod 1: Light Armor Kit), else absent"""
     out = {}
     for spell in retained:
@@ -174,9 +173,9 @@ def main():
             lessons[row.spell].add(row.rank)
         witnesses[row.spell].add("Trainer offered")
         trainers[row.spell].add(npc)
-    _, chunks = harvest.journal()
+    _, chunks = compendium.journal()
     for chunk in chunks:
-        for rec in harvest.records([chunk]):
+        for rec in compendium.records([chunk]):
             if rec["kind"] in ("trainer", "recipes"):
                 for row in rec.get("rows") or ():
                     if row.get("spell"):
@@ -193,7 +192,7 @@ def main():
     assert notices["product"] == "wowf"
     official = {r["spell"]: r for r in notices["recipes"]}
     teachers = {}
-    crafts = recipes.crafts()
+    crafts = json.loads(subprocess.check_output([game.companion(), "recipes", "catalogue"]))
     order, indexes = recipe_tables(crafts, lines)
     retained = {int(key) for key in crafts}
     for key, c in order:

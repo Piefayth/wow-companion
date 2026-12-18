@@ -26,9 +26,8 @@ from pathlib import Path
 from statistics import median
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import harvest
+import compendium
 from pack_publish import literal, publish_pack
-import combatlog
 import places_fusion as pf
 import places_truth as pt
 
@@ -398,14 +397,14 @@ def extract_harvest(chunks, maps):
         if seq != expected:
             raise ValueError(f"missing journal chunk {expected}")
         if not install:
-            install = harvest.parse_line(text.partition("\n")[0]).get("install")
-        harvest.closed(text, install, seq)
+            install = compendium.parse_line(text.partition("\n")[0]).get("install")
+        compendium.closed(text, install, seq)
         began, schema = None, 1
         lines = text.splitlines()
         for line in lines:
             if not line:
                 continue
-            r = harvest.parse_line(line, schema)
+            r = compendium.parse_line(line, schema)
             if r["kind"] == "session":
                 began, schema = r.get("time"), r.get("schema") or 1
                 if r.get("start") != "chunk" or not scope:
@@ -565,7 +564,7 @@ def extract_logs(logs_dir, maps, offsets=None):
                 lines = src
             else:
                 entry = offsets[path.name]
-                if combatlog.prefix_hash(src, entry["offset"]).hexdigest() != entry["digest"]:
+                if pt.prefix_hash(src, entry["offset"]).hexdigest() != entry["digest"]:
                     raise ValueError(f"{path.name}: indexed prefix changed")
                 src.seek(0)
                 lines = pt.prefix(src, entry["offset"])
@@ -848,7 +847,7 @@ def build_cmd(args):
     lives, rungs, kills, walk_path, soft_by_life, census, journal = {}, {}, [], {}, {}, None, {}
     n_chunks = 0
     if args.saved or args.harvest or args.through_chunk:
-        source = harvest.Journal()
+        source = compendium.Journal()
         source.refresh()
         if not source.db:
             raise ValueError("a verified Harvest save is required for a local prefix")
@@ -856,13 +855,13 @@ def build_cmd(args):
         journal = source.prefix
         if not args.saved:
             paths = _archive_chunks(args.harvest, args.through_chunk)
-            saved = harvest.archive_prefix(paths, saved, journal["install"])
+            saved = compendium.archive_prefix(paths, saved, journal["install"])
         chunks = {n: text for n, text in saved.items() if n > 0}
         n_chunks = len(chunks)
         if not n_chunks:
             raise ValueError("empty journal prefix")
         if n_chunks != journal["seq"]:
-            journal = harvest.verified_prefix(source.db, {n: t for n, t in source.chunks.items() if n}, n_chunks)
+            journal = compendium.verified_prefix(source.db, {n: t for n, t in source.chunks.items() if n}, n_chunks)
         lives, rungs, kills, walk_path, soft_by_life, census = extract_harvest(sorted(chunks.items()), maps)
         print(f"harvest: {n_chunks} chunks, {len(lives)} lives, {len(kills)} kills, "
               f"{sum(len(v) for v in soft_by_life.values())} soft, journal={journal}", flush=True)

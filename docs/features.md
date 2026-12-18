@@ -63,7 +63,7 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 
 - **Harvest journal** (SHIPS). Loot requires Harvest, so it installs even with the agent Off. By default it records gameplay, locations and character progress, including kills, loot, creatures seen, your route, vendors, trainers and quests (`addon/Harvest`). The companion copies closed journal chunks to `%LOCALAPPDATA%\wow-companion\harvest\` and leaves them in the game save, which keeps growing.
 - **Harvest sharing** (SHIPS, off by default). In Setup, select one install, enter a contributor token and choose **Share selected install**. On game saves, the companion sends **all unsent chunks for that install, including earlier play, and future chunks** to the destination shown in Setup under CC BY-SA 4.0. **Stop sharing** disables further uploads.
-- **Combat log** (SHIPS, on by default). A Harvest setting that turns on WoW's combat log file at every login; read by `tools/combatlog.py`.
+- **Combat log** (SHIPS, on by default). A Harvest setting that turns on WoW's combat log file at every login; read by `wow-companion combatlog`.
 
 ## Settings and keys
 
@@ -102,7 +102,7 @@ Simple Controller suite (Bars, Wheels, Keyboard, Bags, Spin, Interact, QuickCast
 - **Commands**: `tell`, `note`, `think`, `reflect`, `context`, `strip --send`, `transcribe*`, `pads`, `formats`, `speakers`, `voice` (`src/main.rs`).
 - **YouTube overlay** (`video`, `src/video.rs`): in the exe; no shipped addon opens it.
 - **FocusLog** (`player/addons/WowCompanion_FocusLog`, installed by hand): the controller focus record of our windows.
-- **Shipped dev tooling in game**: Perf profiler (always on, spikes saved to `WowCompanionDB`; the agents measure their Lua with it), TaintAudit. Shipped tools: `perf.py`, `taint_audit.py`, `audit.py`, `wc-dev.exe` (Lua syntax, globals and rules).
+- **Shipped dev tooling in game**: Perf profiler (always on, spikes saved to `WowCompanionDB`; the agents measure their Lua with it), TaintAudit. Shipped tools: `wow-companion perf`, `wow-companion taint-audit`, `wow-companion audit`, `wc-dev.exe` (Lua syntax, globals and rules).
 
 ## Decisions before shipping (the player, 2026-12-02)
 

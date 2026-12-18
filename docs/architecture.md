@@ -48,7 +48,7 @@ Build with `./crates/wc-dev/bootstrap.ps1`. The runner in `crates/wc-dev/target/
 
 - **Verification & lint:** `wc-dev verify`, `wc-dev cargo`, `wc-dev queue`, `wc-dev run`, `tools/guard.py`, `tools/test_agent_ergonomics.py`, `tools/test_repository_paths.py`
 - **Canonical Lua test harnesses:** `tools/luagame.py` + `tools/luagame_ui.lua` (`luagame.ui()`), `tools/harness_arrow.py` and `crates/wc-nav/src/harness.rs` (Nav's); every other page runs on WoWSim (`tools/wowsim/`, `crates/wowsim-core/`)
-- **MCP / agent runtime backends (shipped in `packaging/shipped.ps1`):** `tools/{recipes,saves,harvest,combatlog,compendium,agent_usage,audit,preview,harvest_upload}.py`
+- The companion runs player research tools natively. Developer previews use `tools/preview.py`.
 - **Offline data & nav builders (dev-only):** `crates/wc-nav` (CASC, geometry, in-process Recast bake, join, bound, pack, travel, fieldlap, passages), `tools/data/{baseline_pack,compendium_index,eglink,eglink_pack,fetch}.py`, `tools/{pack_publish,places_pack,spells_pack}.py`
 
 ## Parts
@@ -73,7 +73,7 @@ The PC side:
 - `src/companion.rs`: the `Companion` every request is begun through: the conversations' sessions, a request's thread
 - `src/takeover.rs`: taking over from the last companion: the ledger opened, its runs followed, what serves the game started
 - `src/voice_events.rs`: the clip worker pairs releases and results in order and submits gathered speech
-- `src/mcp.rs` serves the player tool registry (`wow_companion`, `wow-companion mcp`) and the separate developer tool registry (`wow_companion_dev`, `wow-companion mcp --dev`, `src/mcp/dev.rs`) over stdio. `src/mcp/live.rs` handles strip requests and follow-ups. `src/mcp/gear.rs` finds usable gear by what it is, beside equipped items, with prices and sources. `src/mcp/python.rs` maps typed requests to native commands and guarded scripts.
+- `src/mcp.rs` serves the player tool registry (`wow_companion`, `wow-companion mcp`) and the separate developer tool registry (`wow_companion_dev`, `wow-companion mcp --dev`, `src/mcp/dev.rs`) over stdio. `src/mcp/live.rs` handles strip requests and follow-ups. `src/mcp/gear.rs` finds usable gear by what it is, beside equipped items, with prices and sources. `src/mcp/research.rs` validates typed requests and runs the companion’s native commands.
 - `src/compendium.rs` reads the bundled records and searches their names in process
 - `src/items.rs` owns Forever item facts (DB2 tables, CASC WDC5, DBCache hotfixes, ItemProbe, Availability.lua, `wow-companion items`)
 - `src/commands.rs`: every command as one table entry; dispatch and the usage text read it
@@ -115,7 +115,7 @@ The PC side:
 - `src/plan.rs` reserves supplies and exports profession errands.
 - `src/availability.rs` publishes the Items pack's evidence.
 - `src/eglink.rs` reads the raw observations at the shipped EG Link revision.
-- `src/combatlog.rs`: `tools/combatlog.py read` every 5 minutes while the game runs
+- `src/combatlog.rs`: `wow-companion combatlog read` every 5 minutes while the game runs
 - `src/market.rs` stores and reads Market scans and Blizzard snapshots by auction house. Scans and saved price history share one page reader. A mismatched directory stops publication before `Sales.lua` changes.
 - `src/market_report.rs` serves `wow-companion market` and `market_query`.
 - `src/crafts.rs` prices client crafts for `wow-companion crafts` and `economy_plan`.

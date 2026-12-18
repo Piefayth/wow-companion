@@ -38,13 +38,13 @@ def _walkedpath_ground(maps, r):
 
 def walks():
     """One uninterrupted breadcrumb sequence ending at a recorded service window."""
-    import harvest
+    import compendium
 
     maps = _walkedpath_regions()
     path = []
     speed = {}
     side = None
-    for number, (kind, event) in enumerate(harvest.events(harvest.journal()[1])):
+    for number, (kind, event) in enumerate(compendium.events(compendium.journal()[1])):
         if kind in ("ride", "jump", "back", "flew", "instance"):
             path.clear()
             continue
@@ -53,13 +53,13 @@ def walks():
         if kind == "at":
             # Skip nameplate rows, which can dwarf the position.
             line, schema, began = event
-            fields = harvest.BEFORE.get(schema, {}).get(kind, harvest.FIELDS[kind])
+            fields = compendium.BEFORE.get(schema, {}).get(kind, compendium.FIELDS[kind])
             if "ms" not in fields:
                 path.clear()
                 continue
             n = fields.index("ms") + 3
             event = (" ".join(line.split(" ", n)[:n]), schema, began)
-        r = harvest.decode(event)
+        r = compendium.decode(event)
         if kind == "session":
             if r.get("start") != "chunk":
                 path.clear()

@@ -50,6 +50,7 @@ struct Recipe {
     name: String,
     line: Option<Id>,
     patterns: Vec<Id>,
+    teachers: Vec<Id>,
 }
 
 /// The Professions pack's recipes and what makes each item.
@@ -256,6 +257,7 @@ impl Crafts {
                     out.making.insert(id, numbers(value));
                 }
                 "ProfessionSpells" => out.recipes.entry(id).or_default().line = value.parse().ok(),
+                "RecipeTrainers" => out.recipes.entry(id).or_default().teachers = numbers(value),
                 "RecipePatterns" => out.recipes.entry(id).or_default().patterns = numbers(value),
                 _ => {}
             }
@@ -265,6 +267,11 @@ impl Crafts {
         }
         Ok(out)
     }
+}
+
+pub(crate) fn recipe_sources(spell: Id) -> io::Result<(&'static [Id], &'static [Id])> {
+    let pack = book()?.crafts.0.as_ref().map_err(|e| io::Error::other(e.clone()))?;
+    Ok(pack.recipes.get(&spell).map_or((&[], &[]), |r| (&r.patterns, &r.teachers)))
 }
 
 impl Book {

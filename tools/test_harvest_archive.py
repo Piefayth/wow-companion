@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import harvest  # noqa: E402
+import compendium  # noqa: E402
 from wowsim import native  # noqa: E402
 from lupa import lua51  # noqa: E402
 from wowsim.compendium import H, MAP, W, inputs, literal, to_lua, world  # noqa: E402
@@ -97,9 +97,9 @@ def main():
         other.parent.mkdir(parents=True)
         link.touch()
         other.hardlink_to(link)
-        with patch.object(harvest.saves.game, "client", return_value=tmp):
+        with patch.object(compendium.saves.game, "client", return_value=tmp):
             with TestCase().assertRaisesRegex(ValueError, "ambiguous account"):
-                harvest.saves.newest("WowCompanion_Link")
+                compendium.saves.newest("WowCompanion_Link")
         archive = root / "harvest" / INSTALL
         addons = root / "AddOns"
         target = addons / "Harvest_Archive"
@@ -144,9 +144,9 @@ def main():
         cold = root / "cold.lua"
         cold.write_text("HarvestChecklistDB = " + literal({"checkpoint": prefix}), encoding="utf-8")
         compare_items(cold, target / "Archive.lua")
-        with patch.object(harvest.saves.game, "client", return_value=tmp), \
-                patch.object(harvest, "store", return_value=str(archive)):
-            pruned = harvest.Journal()
+        with patch.object(compendium.saves.game, "client", return_value=tmp), \
+                patch.object(compendium, "store", return_value=str(archive)):
+            pruned = compendium.Journal()
             pruned.refresh()
             assert list(pruned.chunks.values()) == all_chunks and pruned.copied_through == cut
 
@@ -177,7 +177,7 @@ def main():
         # with the suffix, or mistake either obsolete cache for the journal.
         lua = world(seed, [], manifest=pruned.db["manifest"], start=False)
         lua.globals().HarvestDB.seq = len(all_chunks)
-        lua.globals().HarvestDB.chunks = lua.table_from(harvest.numbered(pruned.db["chunks"]))
+        lua.globals().HarvestDB.chunks = lua.table_from(compendium.numbered(pruned.db["chunks"]))
         lua.execute("""
             local original = {format=19}
             HarvestChecklistDB.checkpoint = original

@@ -280,15 +280,15 @@ class Sim:
         if info is None:
             return
         if not info["loaded"] or not info["present"]:
-            raise ValueError("installed Harvest_Archive did not load HarvestArchiveDB; rebuild with tools/harvest_archive.py")
+            raise ValueError("installed Harvest_Archive did not load HarvestArchiveDB; rebuild with wow-companion harvest-archive build")
         if info["build"] != info["expected_build"]:
             raise ValueError(
-                "installed Harvest_Archive build %r does not match client build %r; rebuild with tools/harvest_archive.py"
+                "installed Harvest_Archive build %r does not match client build %r; rebuild with wow-companion harvest-archive build"
                 % (info["build"], info["expected_build"])
             )
         if info["expected_format"] is not None and info["format"] != info["expected_format"]:
             raise ValueError(
-                "installed Harvest_Archive format %r does not match expected format %r; rebuild with tools/harvest_archive.py"
+                "installed Harvest_Archive format %r does not match expected format %r; rebuild with wow-companion harvest-archive build"
                 % (info["format"], info["expected_format"])
             )
 
@@ -486,7 +486,7 @@ def installed_archive():
         game.need()
     archive = Path(addons_dir) / "Harvest_Archive"
     if not (archive / "Harvest_Archive.toc").is_file():
-        sys.exit(f"installed Harvest_Archive not found at {archive}; rebuild with tools/harvest_archive.py")
+        sys.exit(f"installed Harvest_Archive not found at {archive}; rebuild with wow-companion harvest-archive build")
     build = game.db2_build()
     if not build:
         sys.exit("no active Forever client in the configured installation")

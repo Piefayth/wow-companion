@@ -9,7 +9,22 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from taint_audit import send  # noqa: E402
+import game
+import subprocess
+import time
+
+
+def send(lua, seconds=30):
+    while True:  # agent Lua waits out a fight: ask again after it
+        out = subprocess.run([game.companion(), "strip", "--send", lua, str(seconds)], capture_output=True, text=True, encoding="utf-8")
+        if out.stderr.strip() != "error: Blocked in combat":
+            break
+        print("waiting for the fight to end", file=sys.stderr)
+        time.sleep(3)
+    if out.returncode:
+        sys.exit((out.stdout + out.stderr).strip())
+    return out.stdout.rstrip("\n")
+
 
 PAGE = 40000  # bytes a strip carries in one read (measured 2026-12-05: 40,000 whole; a full read is about 49 KB)
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "api-1.60.1.txt")
