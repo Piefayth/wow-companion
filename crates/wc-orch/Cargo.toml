@@ -10,6 +10,7 @@ rust-version = "1.89"
 publish = false
 
 [dependencies]
+agent-catalog = { path = "../agent-catalog" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }

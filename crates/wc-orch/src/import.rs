@@ -52,9 +52,9 @@ pub fn run(store: &Store) -> Result<Report> {
             title: s(t, "title").unwrap_or_else(|| id.clone()),
             priority: s(t, "priority").unwrap_or_else(|| "P1".into()),
             depends_on: t.get("depends_on").and_then(Value::as_array).into_iter().flatten().filter_map(|d| d.as_str().map(String::from)).collect(),
-            // The old engine's reviewers were all Claude models.
+            // The old engine called Codex `astra`, and its reviewers were all Claude models.
             roles: Roles {
-                worker: s(t, "worker"),
+                worker: s(t, "worker").map(|w| if w == "astra" { "codex".into() } else { w }),
                 model: None,
                 reviewer: s(t, "reviewer").map(|_| "claude".into()),
                 review_model: s(t, "reviewer").map(|r| if r == "opus-diff-only" { "opus".into() } else { r }),
@@ -197,6 +197,7 @@ rule = "Never use the word 'gates'."
         assert_eq!((q.policy.max_wip, q.policy.base_branch.as_str(), q.policy.p0_lock), (4, "probe-windows-findings", true));
         let step4 = &q.tasks[0];
         assert_eq!((step4.roles.reviewer.as_deref(), step4.roles.review_model.as_deref()), (Some("claude"), Some("opus")));
+        assert_eq!(step4.roles.worker.as_deref(), Some("codex"), "the old engine's astra is Codex");
         assert_eq!(step4.branch, None, "default branch dropped");
         assert_eq!(step4.notes.as_deref(), Some("Keep it small."), "the engine's backlog line is gone");
         assert_eq!(q.tasks[1].branch.as_deref(), Some("perf/worst-frame"));

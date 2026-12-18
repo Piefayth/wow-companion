@@ -195,7 +195,8 @@ mod tests {
         let st = Status {
             base_branch: "main".into(),
             slots: 4,
-            workers: crate::model::WORKERS,
+            agents: commands::agents(),
+            default_worker: crate::model::DEFAULT_WORKER,
             priorities: crate::model::PRIORITIES,
             new_cards: Default::default(),
             paused: false,

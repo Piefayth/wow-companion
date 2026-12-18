@@ -106,13 +106,14 @@ pub struct Task {
     pub notes: Option<String>,
 }
 
-/// Who works a card and who reviews it: each an agent (one of `WORKERS`) and its model.
+/// Who works a card and who reviews it: each an agent (an engine of `agent_catalog`) and its model.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Roles {
-    /// `astra` (Codex, the default), `claude` or `agy` (Antigravity).
+    /// `codex`, `claude` or `agy` (Antigravity); `DEFAULT_WORKER` when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker: Option<String>,
-    /// The worker's model, e.g. `gemini-4-neon-high` for agy; the CLI's own default when unset.
+    /// The worker's model, one its catalog offers or another the CLI takes; the CLI's own default
+    /// when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// The agent that reviews the branch after it passes its checks; no review when unset.
@@ -129,8 +130,8 @@ impl Roles {
     pub fn apply(&mut self, change: &Roles) -> Result<()> {
         let set = |s: &String| Some(s.trim()).filter(|s| !s.is_empty()).map(String::from);
         for agent in [&change.worker, &change.reviewer].into_iter().flatten().filter_map(set) {
-            if !WORKERS.contains(&agent.as_str()) {
-                bail!("{agent:?} is not an agent; agents are {WORKERS:?}");
+            if agent_catalog::find(&agent).is_none() {
+                bail!("{agent:?} is not an agent; agents are {:?}", agents());
             }
         }
         for (field, new) in [
@@ -175,11 +176,16 @@ impl Task {
     }
 
     pub fn worker(&self) -> &str {
-        self.roles.worker.as_deref().unwrap_or("astra")
+        self.roles.worker.as_deref().unwrap_or(DEFAULT_WORKER)
     }
 }
 
 pub const PRIORITIES: [&str; 4] = ["P0-PRE", "P0", "P1", "P2"];
 
-/// The workers a card may name.
-pub const WORKERS: [&str; 3] = ["astra", "claude", "agy"];
+/// The agent working a card that names none.
+pub const DEFAULT_WORKER: &str = "codex";
+
+/// The agents a card's roles may name: the engines of `agent_catalog`.
+pub fn agents() -> Vec<&'static str> {
+    agent_catalog::catalogs().map(|c| c.cli).collect()
+}

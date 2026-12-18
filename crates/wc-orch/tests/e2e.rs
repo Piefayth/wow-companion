@@ -462,7 +462,7 @@ fn the_reviewer_hears_the_players_answers() {
                 assert_eq!((req.worker, req.model), ("agy", Some("gemini-x")));
                 return Report { last_message: r#"{"verdict":"approve"}"#.into(), ..Default::default() };
             }
-            assert_eq!((req.worker, req.model), ("astra", None));
+            assert_eq!((req.worker, req.model), ("codex", None));
             write_commit(req.dir, "r.txt", "r\n");
             worked(id)
         },
