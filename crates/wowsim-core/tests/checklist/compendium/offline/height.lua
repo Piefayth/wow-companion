@@ -34,3 +34,21 @@ for inst=0,1 do
 end
 assert(M.Height({{x=0,y=0,ax=30,ay=40,az=10,d=51}})==nil)
 for n=0,1 do assert(M.Height({{x=0,y=0,ax=30,ay=40,az=5,d=50+n},{x=0,y=0,ax=-60,ay=80,az=5,d=100+n}})==nil) end
+
+-- Both ranges read just short of horizontal. Each squared miss is strictly
+-- convex, so symmetry fixes the height halfway up, despite very weak slopes.
+local z,ze=M.Height({
+    {x=0,y=0,ax=1000,ay=0,az=19,d=999.99},
+    {x=0,y=0,ax=0,ay=1000,az=21,d=999.99},
+})
+assert(z and math.abs(z-20)<1e-4, "shallow ranges failed to settle")
+local range=math.sqrt(1000^2+1)
+assert(math.abs(ze-(range-999.99)*range)<1e-4, "height standard error must use the range slopes")
+
+-- The nearest range starts at the stationary point between two mirrored
+-- solutions. The sum of squared misses has a maximum there.
+assert(M.Height({
+    {x=0,y=0,ax=1000,ay=0,az=20,d=1000},
+    {x=0,y=0,ax=0,ay=1100,az=19,d=1100.01},
+    {x=0,y=0,ax=0,ay=-1100,az=21,d=1100.01},
+})==nil)
