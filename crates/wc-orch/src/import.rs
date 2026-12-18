@@ -31,12 +31,6 @@ pub fn run(store: &Store) -> Result<Report> {
     if let Some(b) = s(p, "base_branch") {
         policy.base_branch = b;
     }
-    if let Some(b) = p.get("p0_starvation_lock").and_then(Value::as_bool) {
-        policy.p0_lock = b;
-    }
-    if let Some(b) = p.get("p0_backfill_disjoint").and_then(Value::as_bool) {
-        policy.p0_backfill_disjoint = b;
-    }
 
     let mut queue = QueueFile { policy, tasks: Vec::new() };
     let mut report = Report { landed: Vec::new(), parked: Vec::new(), queued: Vec::new() };
@@ -75,12 +69,12 @@ pub fn run(store: &Store) -> Result<Report> {
                 let commit = s(t, "commit").unwrap_or_else(|| "unknown".into());
                 let head = || commit.clone();
                 record(Event::Launched { job: job(1), kind: JobKind::Work, slot: "import".into() })?;
-                record(Event::Finished { job: job(1), outcome: Outcome::Worked { session: None, head: head() } })?;
+                record(Event::Finished { job: job(1), outcome: Outcome::Worked { session: None, head: head(), summary: String::new() } })?;
                 record(Event::Launched { job: job(2), kind: JobKind::Check, slot: "import".into() })?;
                 record(Event::Finished { job: job(2), outcome: Outcome::Passed { base: head(), head: head() } })?;
                 if task.roles.reviewer.is_some() {
                     record(Event::Launched { job: job(3), kind: JobKind::Review, slot: "import".into() })?;
-                    record(Event::Finished { job: job(3), outcome: Outcome::Approved { backlog: vec![] } })?;
+                    record(Event::Finished { job: job(3), outcome: Outcome::Approved { summary: String::new(), backlog: vec![] } })?;
                 }
                 record(Event::Launched { job: job(4), kind: JobKind::Merge, slot: "merge".into() })?;
                 record(Event::Finished { job: job(4), outcome: Outcome::Landed { commit: commit.clone() } })?;
@@ -194,7 +188,7 @@ rule = "Never use the word 'gates'."
         assert_eq!(stage("next"), Stage::Work);
 
         let q = &view.queue;
-        assert_eq!((q.policy.max_wip, q.policy.base_branch.as_str(), q.policy.p0_lock), (4, "probe-windows-findings", true));
+        assert_eq!((q.policy.max_wip, q.policy.base_branch.as_str()), (4, "probe-windows-findings"));
         let step4 = &q.tasks[0];
         assert_eq!((step4.roles.reviewer.as_deref(), step4.roles.review_model.as_deref()), (Some("claude"), Some("opus")));
         assert_eq!(step4.roles.worker.as_deref(), Some("codex"), "the old engine's astra is Codex");

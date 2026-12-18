@@ -398,11 +398,30 @@ pub enum Kind {
     Tests,
 }
 
+/// True for rustc metadata queries (`-vV`, `-V`, `--version`, or `--print` without output flags)
+/// that Cargo caches in `.rustc_info.json`. They never compile code, so they need neither a CPU
+/// ticket nor `sccache` — routing them through `sccache` lets a single cache drop poison
+/// `.rustc_info.json` for every future build.
+fn is_rustc_probe(args: &[OsString]) -> bool {
+    let compiles = args.iter().any(|a| {
+        let s = a.to_string_lossy();
+        s == "-o" || s == "--out-dir" || s.starts_with("--emit")
+    });
+    !compiles
+        && args.iter().any(|a| {
+            let s = a.to_string_lossy();
+            matches!(s.as_ref(), "-vV" | "-V" | "--version" | "--print") || s.starts_with("--print=")
+        })
+}
+
 /// Run `program args` holding tickets: from the jobserver an ancestor exported if there is one,
 /// else from the broker (at least one, up to `max` of those free). The program's jobserver and
 /// test threads match what it holds; its own children inherit the same allotment. Past
 /// `hold_limit` it is stopped with everything it started, and exits `OVERTIME_EXIT`.
 pub fn run(kind: Kind, name: &str, max: u32, program: OsString, args: &[OsString], start: impl Fn() -> io::Result<()>) -> io::Result<i32> {
+    if kind == Kind::Compiler && is_rustc_probe(args) {
+        return Ok(Command::new(program).args(args).status()?.code().unwrap_or(1));
+    }
     let max = max.max(1);
     // Kept alive until the program exits: the lease, or the inherited tokens taken (given back
     // after), and the semaphore handed to the program.
@@ -544,5 +563,16 @@ mod tests {
         assert_eq!(super::parse_want("want 0 0 3").map(|w| (w.min, w.max)), Some((1, 1)));
         assert!(super::parse_want("give 1 1 1").is_none());
         assert!(super::parse_want("want x").is_none());
+    }
+
+    #[test]
+    fn rustc_probes_bypass_cache_while_compiles_do_not() {
+        let args = |xs: &[&str]| xs.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
+        assert!(super::is_rustc_probe(&args(&["-vV"])));
+        assert!(super::is_rustc_probe(&args(&["-", "--crate-name", "___", "--print=file-names", "--print=cfg"])));
+        assert!(super::is_rustc_probe(&args(&["--print", "sysroot"])));
+        assert!(!super::is_rustc_probe(&args(&["--crate-name", "foo", "src/lib.rs", "--emit=metadata", "--out-dir", "target"])));
+        assert!(!super::is_rustc_probe(&args(&["--crate-name", "foo", "--print=file-names", "-o", "out.rlib"])));
+        assert!(!super::is_rustc_probe(&args(&["jobserver", "count"])));
     }
 }

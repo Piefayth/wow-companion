@@ -262,6 +262,29 @@ pub fn status(store: &Store, hold: Option<String>, feed: usize) -> Result<Status
     Ok(Status { agents: agents(), default_worker: DEFAULT_WORKER, priorities: PRIORITIES, new_cards: view.queue.policy.new_cards, slots: view.queue.policy.max_wip, base_branch: view.queue.policy.base_branch, paused, hold, tickets, cards })
 }
 
+/// Read-only view of the card's branch against base right now (empty before the first commit or
+/// after landing deletes the branch).
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+pub struct BranchNow {
+    /// Non-merge commits ahead of base, newest first: `(short hash, subject)`.
+    pub commits: Vec<(String, String)>,
+    /// `git diff --stat base...branch` output.
+    pub diffstat: String,
+}
+
+fn branch_now(repo: &std::path::Path, base: &str, branch: &str) -> BranchNow {
+    if !repo.exists() || !git::git_ok(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]) {
+        return BranchNow::default();
+    }
+    let commits = git::git(repo, &["log", "--no-merges", "--format=%h\t%s", "-n", "20", &format!("{base}..{branch}")])
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.split_once('\t').map(|(h, s)| (h.to_string(), s.to_string())))
+        .collect();
+    let diffstat = git::git(repo, &["diff", "--stat", &format!("{base}...{branch}")]).unwrap_or_default();
+    BranchNow { commits, diffstat }
+}
+
 /// Everything about one card, for the board's card view.
 #[derive(Serialize)]
 pub struct CardDetail {
@@ -269,19 +292,26 @@ pub struct CardDetail {
     /// The written spec, or the one built from the card's fields.
     pub spec: String,
     pub state: TaskState,
+    pub branch: BranchNow,
     /// Every lifecycle event, oldest first.
     pub journal: Vec<crate::store::Entry>,
     pub feed: Vec<FeedLine>,
 }
 
 pub fn card(store: &Store, id: &str) -> Result<CardDetail> {
-    let (task, state) = card_of(store, id)?;
+    let q = store.queue()?;
+    let Some(task) = q.tasks.iter().find(|t| t.id == id).cloned() else {
+        bail!("no card {id}");
+    };
+    let state = store.state(&task, &q.policy)?;
+    let branch = branch_now(std::path::Path::new(&q.policy.repo), &q.policy.base_branch, &task.branch_name());
     Ok(CardDetail {
         spec: store.spec(&task),
         journal: store.journal(id)?,
         feed: store.feed_tail(id, 200),
         task,
         state,
+        branch,
     })
 }
 
@@ -297,7 +327,7 @@ mod tests {
         let launched = |job: &str, kind| Event::Launched { job: job.into(), kind, slot: "slot-1".into() };
         let journal = [
             at(10, launched("1", JobKind::Work)),
-            at(70, Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into() } }),
+            at(70, Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new() } }),
             at(80, launched("2", JobKind::Check)),
             at(100, Event::Lost { job: "2".into() }),
             at(110, Event::Granted { answer: None }),
@@ -305,5 +335,34 @@ mod tests {
         ];
         let s = Spent::of(&journal);
         assert_eq!((s.work, s.check, s.review, s.merge), (60, 20, 0, 0), "the running check is not in it yet");
+    }
+
+    #[test]
+    fn branch_now_reads_commits_and_diffstat_without_touching_worktree() {
+        let root = std::env::temp_dir().join(format!("wc-orch-branch-now-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let g = |args: &[&str]| git::git(&root, args).unwrap();
+        g(&["init", "-q", "-b", "main"]);
+        g(&["config", "user.email", "t@t"]);
+        g(&["config", "user.name", "t"]);
+        std::fs::write(root.join("a.txt"), "base\n").unwrap();
+        g(&["add", "-A"]);
+        g(&["commit", "-q", "-m", "base"]);
+        assert_eq!(branch_now(&root, "main", "orch/missing"), BranchNow::default());
+
+        g(&["checkout", "-q", "-b", "orch/c1"]);
+        std::fs::write(root.join("a.txt"), "base\nchange\n").unwrap();
+        g(&["add", "-A"]);
+        g(&["commit", "-q", "-m", "First change"]);
+        g(&["checkout", "-q", "main"]);
+        // Dirty main worktree must not break reading orch/c1.
+        std::fs::write(root.join("a.txt"), "uncommitted on main\n").unwrap();
+
+        let b = branch_now(&root, "main", "orch/c1");
+        assert_eq!(b.commits.len(), 1);
+        assert_eq!(b.commits[0].1, "First change");
+        assert!(b.diffstat.contains("a.txt"), "{}", b.diffstat);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

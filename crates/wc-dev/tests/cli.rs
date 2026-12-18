@@ -587,7 +587,11 @@ fn compiles_reach_the_shared_cache_behind_the_tickets() {
     fs::write(dir.join(".cargo/config.toml"), "[alias]\nbx = \"check\"\nb8 = \"check -j 8\"\n").unwrap();
     fs::write(dir.join("src/lib.rs"), "pub fn f() {}\n").unwrap();
     let log = t.dir.join("sccache.log");
-    fs::write(t.dir.join("sccache.cmd"), format!("@echo off\r\necho %SCCACHE_DIR%^|%SCCACHE_BASEDIRS%>>\"{}\"\r\n%*\r\n", log.display())).unwrap();
+    fs::write(
+        t.dir.join("sccache.cmd"),
+        format!("@echo off\r\nif \"%~1\"==\"--show-stats\" exit /b 0\r\necho %SCCACHE_DIR%^|%SCCACHE_BASEDIRS%>>\"{}\"\r\n%*\r\n", log.display()),
+    )
+    .unwrap();
     let mut path = std::ffi::OsString::from(t.dir.as_os_str());
     path.push(";");
     path.push(std::env::var_os("PATH").unwrap_or_default());
