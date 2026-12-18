@@ -2,9 +2,8 @@ use super::*;
 use rayon::prelude::*;
 
 pub(super) fn rules() -> Game {
-    let mut g = Game::new();
-    g.exec("Harvest={} math.randomseed(71346)");
-    g.files("Harvest", "Model");
+    let mut g = Game::model();
+    g.exec("math.randomseed(71346)");
     g.files("Harvest_Checklist", "Grid Sources Records Places");
     g.fixture("rules");
     g

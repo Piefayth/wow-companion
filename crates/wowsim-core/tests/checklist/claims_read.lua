@@ -1,4 +1,3 @@
-local perturb=(function()
 local function of(p, form)
 	if not form then return true end
 	if form:sub(1, 1) == "=" then return p == form:sub(2) end
@@ -19,7 +18,7 @@ local function part(p, k)
 	end
 	return table.concat(slots, "/")
 end
-return function(s, i, j, k, form)
+local function perturb(s, i, j, k, form)
 	local out, n = {}, 0
 	for f in (s .. "\t"):gmatch("([^\t]*)\t") do
 		n = n + 1
@@ -40,19 +39,19 @@ return function(s, i, j, k, form)
 	end
 	return table.concat(out, "\t")
 end
-end)()
-local diff=(function()
 local function key(k) return type(k) == "number" and "#" or tostring(k) end
 local function diff(a, b, path, out)
 	if type(a) ~= "table" or type(b) ~= "table" then
 		if a ~= b then out[path] = true end
 		return
 	end
-	for k, v in pairs(a) do diff(v, b[k], path .. "." .. key(k), out) end
-	for k, v in pairs(b) do if a[k] == nil then diff(nil, v, path .. "." .. key(k), out) end end
+	for k, v in pairs(a) do
+		if not rawequal(v, b[k]) then diff(v, b[k], path .. "." .. key(k), out) end
+	end
+	for k in pairs(b) do
+		if a[k] == nil then out[path .. "." .. key(k)] = true end
+	end
 end
-return function(a, b, path) local out = {} diff(a, b, path, out) return out end
-end)()
 local parser={
     ["eglink:npc"]= "Npc", ["eglink:object"]= "Object", ["eglink:quest"]= "Quest", ["eglink:questText"]= "QuestText", ["eglink:questObj"]= "QuestObjectives",
     ["eglink:encounter"]= "Encounter", ["eglink:roll"]= "Roll", ["eglink:instance"]= "Instance",
@@ -95,7 +94,7 @@ local function changes(shape,atom)
         cl.cache=nil
         local after=ask(fn,id)
         data[id]=original
-        for path in pairs(diff(before,after,fn)) do changed[path]=true end
+        diff(before,after,fn,changed)
     end
     cl.cache=nil
     return changed
@@ -108,7 +107,8 @@ local function ways(key)
         local old=loot[bare]
         loot[bare]=loot[key]
         cl.cache=nil
-        local fields=diff(cl.Loot(key),cl.Loot(bare),"Loot")
+        local fields={}
+        diff(cl.Loot(key),cl.Loot(bare),"Loot",fields)
         fields["Loot.id"]=nil
         assert(next(fields),key.." loses "..way)
         loot[bare]=old

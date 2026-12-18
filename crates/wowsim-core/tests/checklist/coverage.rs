@@ -1,4 +1,5 @@
 use super::*;
+use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 type Names = BTreeSet<String>;
 type Reads = BTreeMap<String, Names>;
@@ -12,10 +13,7 @@ fn reads(g: &mut Game, table: &str) -> Reads {
         .collect()
 }
 fn consumers(g: &mut Game) {
-    let problems =
-        g.0.eval_json(include_str!("consume.lua"), "=consumers", &Value::Null)
-            .unwrap();
-    assert_eq!(problems, json!({}))
+    assert_eq!(g.eval(include_str!("consume.lua")), json!({}));
 }
 fn check(rows: BTreeMap<String, (Names, String)>, harvest: bool) {
     let rules = read("tools/data_coverage_allow.txt");
@@ -27,38 +25,33 @@ fn check(rows: BTreeMap<String, (Names, String)>, harvest: bool) {
             globs.split_whitespace().map(move |pattern| (pattern, why))
         })
         .filter(|(p, _)| p.starts_with("harvest:") == harvest)
-        .map(|(p, w)| {
-            (
-                p,
-                w,
-                Regex::new(&format!("^{}$", regex::escape(p).replace(r"\*", ".*"))).unwrap(),
-            )
-        })
         .collect::<Vec<_>>();
-    let mut used = BTreeSet::new();
+    let patterns = regex::RegexSet::new(allowed.iter().map(|(glob, _)| {
+        format!("^{}$", regex::escape(glob).replace(r"\*", ".*"))
+    }))
+    .unwrap();
+    let table = std::env::var_os("WC_COVERAGE_TABLE").is_some();
+    let mut used = vec![false; allowed.len()];
     let mut problems = vec![];
     for (shape, (by, detail)) in rows {
-        let mut reasons = vec![];
-        for (p, w, r) in &allowed {
-            if r.is_match(&shape) {
-                used.insert(p);
-                reasons.push(*w)
-            }
+        let matches = patterns.matches(&shape);
+        for i in matches.iter() {
+            used[i] = true;
         }
-        let reason = reasons.first().copied().unwrap_or_default();
-        if std::env::var_os("WC_COVERAGE_TABLE").is_some() {
+        let reason = matches.iter().next().map_or("", |i| allowed[i].1);
+        if table {
             println!("{shape}\t{detail}\t{by:?}\t{reason}")
         }
-        if by.is_empty() && reasons.is_empty() {
+        if by.is_empty() && !matches.matched_any() {
             problems.push(format!("{shape} unread ({detail})"))
         }
         if !by.is_empty() && reason.starts_with("gap") {
             problems.push(format!("{shape} read by {by:?}, remove gap"))
         }
     }
-    for (p, _, _) in &allowed {
-        if !used.contains(p) {
-            problems.push(format!("{p} matches nothing"))
+    for ((pattern, _), used) in allowed.into_iter().zip(used) {
+        if !used {
+            problems.push(format!("{pattern} matches nothing"))
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
@@ -373,6 +366,86 @@ impl Schema {
         }
         rec
     }
+    fn chunk(&self, model: &mut Game, version: u32, fields: &Fields, heads: Vec<Value>) -> String {
+        let mut streams = fields
+            .keys()
+            .map(|k| Random::from_text(&format!("{version}:{k}")))
+            .collect::<Vec<_>>();
+        let mut lines = Vec::with_capacity(heads.len() * (1 + 30 * fields.len()));
+        for head in heads {
+            lines.push(Value::Array(vec![json!(0), head]));
+            for i in 0..30 {
+                for ((k, names), r) in fields.iter().zip(&mut streams) {
+                    let mut rec = self.make(r, k, names, false);
+                    if i == 0 && k == "at" && names.iter().any(|f| f == "sample") {
+                        let fixed = json!({"nameplateShowFriendlyNpcs":"1","nameplateShowEnemies":"1","nameplateShowEnemyMinus":"1","nameplateShowAll":"1","nameplateShowOffscreen":"1","nameplateMaxDistance":"45",
+ "x":500,"y":500,"art":1,"sample":1,"ms":1000,"eligible":true,"complete":true,"missing":0,"loading":false,"restricted":false,"mounted":false,"rows":[{"life":1,"npc":9,"dead":false,"tap":false,"combat":false,"threat":-1,"near":9,"range":{"101":1},"speed":0,"runspeed":7,"mine":false}]});
+                        rec.as_object_mut()
+                            .unwrap()
+                            .extend(fixed.as_object().unwrap().clone());
+                        rec.as_object_mut().unwrap().remove("as");
+                    }
+                    if i == 0 && k == "edge" {
+                        let calm = json!({"edge":"in","npc":9,"life":1,"near":9,"dead":false,"loading":false,"x":500,"y":500,"tap":false,"combat":false,"target":false,"threat":-1,"mine":false,"speed":0,"runspeed":7});
+                        for f in names {
+                            if let Some(v) = calm.get(f) {
+                                rec[f] = v.clone()
+                            }
+                        }
+                    }
+                    if i == 29
+                        && names.iter().any(|f| f == "rows")
+                        && let Some(cols) = self.rows.get(k)
+                    {
+                        rec["rows"] = Value::Array(
+                            cols.iter()
+                                .skip(1)
+                                .map(|omit| {
+                                    let mut row = json!({});
+                                    for c in cols {
+                                        if c != omit {
+                                            row[c] = value(
+                                                r,
+                                                &self.flags,
+                                                &format!("{k}.rows"),
+                                                c,
+                                                true,
+                                            )
+                                        }
+                                    }
+                                    row
+                                })
+                                .collect(),
+                        );
+                    }
+                    lines.push(Value::Array(vec![json!(i + 1), rec]));
+                }
+            }
+        }
+        records(model, &Value::Array(lines));
+        model.set("FIELDS", &json!(fields));
+        let lines: Vec<String> = serde_json::from_value(model.eval(
+            "local m = Harvest.Model
+             local f = m.Schema.FIELDS
+             for i,p in ipairs(LIVE) do
+                 local kind = p[2].kind
+                 local current = f[kind]
+                 f[kind] = current or FIELDS[kind]
+                 LIVE[i] = m.Line(p[2],p[1])
+                 f[kind] = current
+             end
+             return LIVE",
+        ))
+        .unwrap();
+        if version == self.version {
+            return lines.join("\n");
+        }
+        lines
+            .iter()
+            .map(|line| self.older(line, fields))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
     fn older(&self, line: &str, fields: &Fields) -> String {
         let mut parts = line.split(' ');
         let dt = parts.next().unwrap();
@@ -414,10 +487,13 @@ fn records(g: &mut Game, rows: &Value) {
 }
 #[test]
 fn harvest() {
-    let mut model = Game::new();
-    model.exec("Harvest={}");
-    model.files("Harvest", "Model");
-    let schema:Schema=serde_json::from_value(model.eval("local s=Harvest.Model.Schema local before={} for i,v in pairs(s.BEFORE) do before[tostring(i)]=v end return {version=s.version,FIELDS=s.FIELDS,ROWS=s.ROWS,FLAGS=s.FLAGS,BEFORE=before}")).unwrap();
+    let schema: Schema = serde_json::from_value(Game::model().eval(
+        "local s = Harvest.Model.Schema
+         local before = {}
+         for i,v in pairs(s.BEFORE) do before[tostring(i)]=v end
+         return {version=s.version,FIELDS=s.FIELDS,ROWS=s.ROWS,FLAGS=s.FLAGS,BEFORE=before}",
+    ))
+    .unwrap();
     let mut shapes = Reads::new();
     let header = header();
     let mut extras = harvest_keys();
@@ -452,16 +528,14 @@ fn harvest() {
         Names::from([schema.version.to_string()]),
     );
     let mut rng = Random::new(7);
-    let mut chunks = vec![];
+    let mut sessions = vec![];
     let mut time = 1000;
     for (&s, fields) in schema
         .before
         .iter()
         .chain([(&schema.version, &schema.fields)])
     {
-        let mut streams = BTreeMap::new();
         for (k, names) in fields {
-            streams.insert(k, Random::from_text(&format!("{s}:{k}")));
             for f in names {
                 let mut add = |n: &str| {
                     shapes
@@ -483,7 +557,7 @@ fn harvest() {
                 }
             }
         }
-        let mut lines = vec![];
+        let mut heads = vec![];
         for _ in 0..6 {
             let mut head = json!({"kind":"session","time":time,"schema":s,"character":"c1","start":rng.pick(&["login","reload","chunk","on"]),"instance":rng.pick(&["none","none","party"]),
  "nameplateShowFriendlyNpcs":"1","nameplateShowEnemies":"1","nameplateShowEnemyMinus":"1","nameplateShowAll":"1","nameplateShowOffscreen":"1","nameplateMaxDistance":"45"});
@@ -493,85 +567,18 @@ fn harvest() {
                     head[k] = v
                 }
             }
-            lines.push(json!([0, head]));
-            for i in 0..30 {
-                for (k, names) in fields {
-                    let r = streams.get_mut(k).unwrap();
-                    let mut rec = schema.make(r, k, names, false);
-                    if i == 0 && k == "at" && names.iter().any(|f| f == "sample") {
-                        let fixed = json!({"nameplateShowFriendlyNpcs":"1","nameplateShowEnemies":"1","nameplateShowEnemyMinus":"1","nameplateShowAll":"1","nameplateShowOffscreen":"1","nameplateMaxDistance":"45",
- "x":500,"y":500,"art":1,"sample":1,"ms":1000,"eligible":true,"complete":true,"missing":0,"loading":false,"restricted":false,"mounted":false,"rows":[{"life":1,"npc":9,"dead":false,"tap":false,"combat":false,"threat":-1,"near":9,"range":{"101":1},"speed":0,"runspeed":7,"mine":false}]});
-                        rec.as_object_mut()
-                            .unwrap()
-                            .extend(fixed.as_object().unwrap().clone());
-                        rec.as_object_mut().unwrap().remove("as");
-                    }
-                    if i == 0 && k == "edge" {
-                        let calm = json!({"edge":"in","npc":9,"life":1,"near":9,"dead":false,"loading":false,"x":500,"y":500,"tap":false,"combat":false,"target":false,"threat":-1,"mine":false,"speed":0,"runspeed":7});
-                        for f in names {
-                            if let Some(v) = calm.get(f) {
-                                rec[f] = v.clone()
-                            }
-                        }
-                    }
-                    if i == 29
-                        && names.iter().any(|f| f == "rows")
-                        && let Some(cols) = schema.rows.get(k)
-                    {
-                        rec["rows"] = Value::Array(
-                            cols.iter()
-                                .skip(1)
-                                .map(|omit| {
-                                    let mut row = json!({});
-                                    for c in cols {
-                                        if c != omit {
-                                            row[c] = value(
-                                                r,
-                                                &schema.flags,
-                                                &format!("{k}.rows"),
-                                                c,
-                                                true,
-                                            )
-                                        }
-                                    }
-                                    row
-                                })
-                                .collect(),
-                        );
-                    }
-                    lines.push(json!([i + 1, rec]));
-                }
-            }
+            heads.push(head);
             time += 1000;
         }
-        records(&mut model, &Value::Array(lines));
-        model.set("FIELDS", &json!(fields));
-        let lines = model.eval(
-            "local m=Harvest.Model local f=m.Schema.FIELDS
- for i,p in ipairs(LIVE) do
- local kind=p[2].kind local current=f[kind]
- f[kind]=current or FIELDS[kind]
- LIVE[i]=m.Line(p[2],p[1])
- f[kind]=current
- end return LIVE",
-        );
-        chunks.push(
-            lines
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|line| {
-                    let line = line.as_str().unwrap();
-                    if s == schema.version {
-                        line.to_string()
-                    } else {
-                        schema.older(line, fields)
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("\n"),
-        );
+        sessions.push((s, fields, heads));
     }
+    // Generate the independent schema chunks concurrently, then replay one ordered journal.
+    let chunks = sessions
+        .into_par_iter()
+        .map_init(Game::model, |model, (version, fields, heads)| {
+            Value::String(schema.chunk(model, version, fields, heads))
+        })
+        .collect();
     let mut live = vec![];
     for _ in 0..300 {
         for (k, fields) in &schema.fields {
@@ -582,7 +589,6 @@ fn harvest() {
             live.push(rec);
         }
     }
-    drop(model);
     // A hidden or already taken slot suppresses the entire loot reader.
     // Exercise each source with a complete window as well as randomized ones.
     for window in WORDS["loot.window"].as_array().unwrap() {
@@ -591,7 +597,7 @@ fn harvest() {
         }
     }
     let live = Value::Array(live);
-    let mut g = Game::setup(Input::Journal(json!(chunks), 0), false);
+    let mut g = Game::setup(Input::Journal(Value::Array(chunks), 0), false);
     records(&mut g, &live);
     g.fixture("proxy");
     g.fixture("harvest_read");

@@ -64,10 +64,14 @@ impl Game {
                 .unwrap()
         }
     }
-    pub(super) fn stage() -> Self {
+    pub(super) fn model() -> Self {
         let mut g = Self::new();
         g.exec("Harvest={}");
         g.files("Harvest", "Model");
+        g
+    }
+    pub(super) fn stage() -> Self {
+        let mut g = Self::model();
         g.fixture("stage");
         g
     }

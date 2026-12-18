@@ -52,9 +52,7 @@ fn heap(g: &mut Game) -> f64 {
 #[test]
 fn facts_and_floors() {
     let mut rng = Random::new(71346);
-    let mut g = Game::new();
-    g.exec("Harvest={}");
-    g.files("Harvest", "Model");
+    let mut g = Game::model();
     g.files("Harvest_Checklist", "Grid Sources Records Places");
     g.fixture("rules");
     g.fixture("records");
