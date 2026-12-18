@@ -7,11 +7,7 @@ use anyhow::{Result, ensure};
 use std::path::Path;
 
 const AREAS: &[(&str, &str, &str)] = &[
-    (
-        "common",
-        "agent_ergonomics api_surface game_data guard inputs luagame plants repository_paths requirements",
-        "",
-    ),
+    ("common", "api_surface game_data guard inputs luagame requirements", ""),
     (
         "compendium",
         "combatlog drop_geography eglink_pack harvest map_overlays pack_publish places_fusion places_pack spells_pack",
@@ -26,8 +22,8 @@ const AREAS: &[(&str, &str, &str)] = &[
     ),
     (
         "nav",
-        "arrow_display arrow_incidents crown nav_corpse nav_stability npc_guides plan route thunder_bluff",
-        "nav errands_route agent_panel",
+        "npc_guides thunder_bluff",
+        "errands_route agent_panel",
     ),
     (
         "market",
@@ -41,10 +37,10 @@ const AREAS: &[(&str, &str, &str)] = &[
     (
         "motion",
         "background bars_layout chat_motion controller_mouse_parity input_parity lamp_scale motion_core
-        mouse_buttons mouse_controls nav offline_ui page_chrome sc_collections simplecontroller tabs
+        mouse_buttons mouse_controls offline_ui page_chrome sc_collections simplecontroller tabs
         window_cross window_standalone",
         "agent_panel combat_window transcript_live dynamic_tabs
-        auction_counter bags_full errands_route mail_places arrow_display",
+        auction_counter bags_full errands_route mail_places",
     ),
     (
         "mcp",
@@ -53,8 +49,6 @@ const AREAS: &[(&str, &str, &str)] = &[
         market_scan money_words saves errand_kinds errands_route",
     ),
 ];
-
-pub const PRIVATE: [(&str, &str); 1] = [("test_arrow_incidents.py", "ArrowIncidents.lua")];
 
 /// Every Python suite that drives `wow-companion.exe` (one owner for both `verify` preparation
 /// and `impact` static Rust-crate fallback).
@@ -101,7 +95,7 @@ pub fn prebuilt() -> [(&'static str, String); 3] {
 
 const SEEDS: &[(&str, &[&str])] = &[
     (
-        "test_market_price.py test_nav.py test_purchase.py test_reads.py",
+        "test_market_price.py test_purchase.py test_reads.py",
         &["300", "71346"],
     ),
     ("test_post.py", &["400", "71346"]),
@@ -161,11 +155,7 @@ pub fn registry(files: &[String]) -> Result<Graph> {
         &owned - &known,
         &known - &owned
     );
-    for id in SEEDS
-        .iter()
-        .flat_map(|(names, _)| names.split_whitespace())
-        .chain(PRIVATE.map(|(id, _)| id))
-    {
+    for id in SEEDS.iter().flat_map(|(names, _)| names.split_whitespace()) {
         ensure!(owned.contains(id), "unknown suite {id}");
     }
     for (name, group) in &areas {

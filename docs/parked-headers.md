@@ -73,7 +73,7 @@ corresponding notes. Delete this file when it is empty.
     Wowhead that discovers by itself and guides to its gaps; its navigation designed without reading this code,
     player/research/compendium-navigation-design-2026-12-04.md, the player: "go ahead w the design as long as we can
     revert if big miss": the tag `pre-compendium-nav` is the state before it): what Harvest saw and what the game says
-    of a thing, nothing of a database. **Places one at a time, a stack** (Core's `Nav.lua`, `WC.Nav`, pure, `tools/test_nav.py`):
+    of a thing, nothing of a database. **Places one at a time, a stack** (Core's `Nav.lua`, `WC.Nav`, pure, `crates/wc-nav/tests/navigation/main.rs`):
     Home at the bottom, cross on a row pushes the place it names, circle pops one, nothing else changes depth; a place
     already on the stack pops back to it; the trail along the top is the stack's names (the middle folded into "N
     more", never an ellipsis), circle's word in the foot names the place behind ("Close" at Home), each entry keeps its

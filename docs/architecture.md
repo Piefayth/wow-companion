@@ -46,14 +46,14 @@ Build with `./crates/wc-dev/bootstrap.ps1`. The runner in `crates/wc-dev/target/
 
 ## Python Tools & Harnesses (`tools/`)
 
-- **Verification & lint:** `wc-dev verify`, `wc-dev cargo`, `wc-dev queue`, `wc-dev run`, `tools/guard.py`, `tools/test_agent_ergonomics.py`, `tools/test_repository_paths.py`
-- **Canonical Lua test harnesses:** `tools/luagame.py` + `tools/luagame_ui.lua` (`luagame.ui()`), `tools/harness_arrow.py` and `crates/wc-nav/src/harness.rs` (Nav's); every other page runs on WoWSim (`tools/wowsim/`, `crates/wowsim-core/`)
+- **Verification & lint:** `wc-dev verify`, `wc-dev cargo`, `wc-dev queue`, `wc-dev run`, `tools/guard.py`, `crates/wc-dev/tests/repository.rs`
+- **Lua test harnesses** include `tools/luagame.py` with `tools/luagame_ui.lua` (`luagame.ui()`) and `crates/wc-nav/src/harness.rs` for Nav. Arrow tests in `crates/wowsim-core/tests/addons/arrow.rs` run on WoWSim (`tools/wowsim/`, `crates/wowsim-core/`).
 - **MCP / agent runtime backends (shipped in `packaging/shipped.ps1`):** `tools/{recipes,saves,harvest,combatlog,compendium,agent_usage,audit,preview,harvest_upload}.py`
 - **Offline data & nav builders (dev-only):** `crates/wc-nav` (CASC, geometry, in-process Recast bake, join, bound, pack, travel, fieldlap, passages), `tools/data/{baseline_pack,compendium_index,eglink,eglink_pack,fetch}.py`, `tools/{pack_publish,places_pack,spells_pack}.py`
 
 ## Parts
 Each addon, crate, `src/*.rs` module and agent CLI has a line here. Its entry file's header holds the rest.
-`python -I tools/guard.py tools/test_repository_paths.py` checks this index and the paths in backticks
+`wc-dev cargo test --manifest-path crates/wc-dev/Cargo.toml --release --test repository` checks this index and the paths in backticks
 in tracked text. It checks whitespace-separated words and values in `--option=value` arguments.
 Paths starting with a top-level repository folder must exist or be ignored by Git.
 History, looks, proposals, release notes and reviews keep the paths of their day.

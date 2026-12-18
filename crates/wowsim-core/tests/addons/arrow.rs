@@ -1,3 +1,5 @@
+mod navigation;
+
 use super::fixtures::{addon, kept, signatures, simulator};
 use serde_json::{Value, json};
 use std::{

@@ -59,6 +59,8 @@ const DEV: &str = release_test!("wc-dev", "--no-run");
 const TESTS: &str = release_test!("wc-dev", "--bin wc-dev");
 const SHIPPING: &str = release_test!("wc-dev", "--test shipping");
 const CLI: &str = release_test!("wc-dev", "--test cli");
+const REPOSITORY: &str = release_test!("wc-dev", "--test repository");
+const NAVIGATION: &str = release_test!("wc-nav", "--test navigation");
 const NAV: &str = release_test!("wc-nav");
 const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet";
 const WOWSIM_CORE: &str = release_test!("wowsim-core");
@@ -75,6 +77,7 @@ const PREPARE: &[(&str, &str)] = &[
     (TESTS, DEV),
     (SHIPPING, DEV),
     (CLI, DEV),
+    (REPOSITORY, DEV),
 ];
 
 fn consumes(consumer: &str, id: &str) -> bool {
@@ -92,7 +95,6 @@ struct Plan {
     prepare: Vec<&'static str>,
     checks: Vec<String>,
     cargo: Vec<&'static str>,
-    excluded: Set,
 }
 
 fn resolve_prepare(checks: &[String], cargo: &[&'static str]) -> Result<Vec<&'static str>> {
@@ -128,7 +130,7 @@ fn resolve_prepare(checks: &[String], cargo: &[&'static str]) -> Result<Vec<&'st
     Ok(prepare)
 }
 
-fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[String]) -> Result<Plan> {
+fn plan(requested: &[String], files: &[String], dependents: &[String]) -> Result<Plan> {
     let registry = suites::registry(files)?;
     for (name, _) in prepare_edges() {
         ensure!(
@@ -168,13 +170,17 @@ fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[Str
     let mut cargo = Vec::new();
     if !areas.is_empty() {
         selected.extend(registry["common"].iter().cloned());
-        cargo.extend([WORKSPACE, TESTS, SHIPPING, CLI]);
-        if areas.contains("all") || areas.contains("nav") {
+        cargo.extend([WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY]);
+        let all = areas.contains("all");
+        let nav = all || areas.contains("nav");
+        let navigation = nav || areas.contains("compendium") || areas.contains("motion");
+        if nav {
             cargo.push(NAV);
+        } else if navigation {
+            cargo.push(NAVIGATION);
         }
-        if areas.contains("all") {
-            cargo.push(SETUP);
-            cargo.push(WOWSIM_CORE);
+        if all {
+            cargo.extend([SETUP, WOWSIM_CORE]);
         } else {
             cargo.push(ADDONS);
             if areas.iter().any(|area| area != "common") {
@@ -190,12 +196,6 @@ fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[Str
         );
     }
     selected.extend(extra);
-    let mut excluded = Set::new();
-    for (id, _) in suites::PRIVATE {
-        if !private.contains(id) && selected.remove(id) {
-            excluded.insert(id.into());
-        }
-    }
     let mut checks = Vec::from_iter(selected);
     if !areas.is_empty() {
         checks.push(LINT.into());
@@ -205,14 +205,12 @@ fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[Str
         prepare,
         checks,
         cargo,
-        excluded,
     })
 }
 
 fn plan_from_impact(
     impact: &crate::impact::Impact,
     files: &[String],
-    private: &Set,
     dependents: &[String],
 ) -> Result<Plan> {
     let mut selected = Set::new();
@@ -227,12 +225,6 @@ fn plan_from_impact(
             selected.insert(id.clone());
         }
     }
-    let mut excluded = Set::new();
-    for (id, _) in suites::PRIVATE {
-        if !private.contains(id) && selected.remove(id) {
-            excluded.insert(id.into());
-        }
-    }
     let mut checks = Vec::from_iter(selected);
     let mut cargo = Vec::new();
     if !impact.files.is_empty() {
@@ -244,16 +236,14 @@ fn plan_from_impact(
         prepare,
         checks,
         cargo,
-        excluded,
     })
 }
 
-/// Select only the Cargo test suites whose static inputs overlap `changed` paths, so editing an
-/// unrelated area never pays for unrelated crates (e.g. `wc-nav` takes ~6 min, `setup` GUI, etc.).
+/// Select Cargo tests by their source and runtime inputs.
 fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
     let any = |pred: fn(&str) -> bool| changed.iter().any(|p| pred(p.as_str()));
-    let mut cargo = Vec::new();
-
+    // Any tracked file can contain a repository reference or be a plant target.
+    let mut cargo = vec![REPOSITORY];
     if any(|p| {
         p.starts_with("src/")
             || p.starts_with("tests/")
@@ -303,6 +293,12 @@ fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
             )
     }) {
         cargo.push(NAV);
+    } else if any(|p| {
+        p.starts_with("addon/WowCompanion_Pins/")
+            || p.starts_with("addon/Harvest_Checklist/")
+            || p == "addon/WowCompanion/Nav.lua"
+    }) {
+        cargo.push(NAVIGATION);
     }
     if any(|p| {
         p.starts_with("crates/setup/")
@@ -314,7 +310,10 @@ fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
     if any(|p| p.starts_with("crates/wowsim-core/") || p.starts_with("addon/")) {
         cargo.push(WOWSIM_CORE);
     } else {
-        if any(|p| p.starts_with("tools/channel_traces/") || p == "docs/api-1.60.1-signatures.txt") {
+        if any(|p| {
+            p.starts_with("tools/channel_traces/")
+                || matches!(p, "docs/api-1.60.1-signatures.txt" | "crates/wc-nav/audit_manifest.json")
+        }) {
             cargo.push(ADDONS);
         }
         if any(|p| matches!(p, "tools/data_coverage_allow.txt" | "tools/luagame_ui.lua" | "src/mcp/live/place.lua")) {
@@ -472,11 +471,9 @@ fn rustc_version() -> &'static str {
     &VER
 }
 
-/// Deterministic content digest for cacheable `cargo test` commands (workspace, wc-nav, setup, wc-dev).
-/// Returns `None` for build-only prepare steps or unrecognized Cargo invocations.
+/// Skip suites whose runtime inputs extend beyond the digest.
 fn cargo_suite_digest(name: &str) -> Option<[u8; 32]> {
-    // WoWSim tests read inputs outside their crate at runtime.
-    if !name.starts_with("cargo test ") || name.contains("--no-run") || name.starts_with(WOWSIM_CORE) {
+    if !name.starts_with("cargo test ") || name.contains("--no-run") || name.starts_with(WOWSIM_CORE) || name == REPOSITORY {
         return None;
     }
     let tokens: Vec<&str> = name.split_whitespace().collect();
@@ -511,6 +508,11 @@ fn cargo_suite_digest(name: &str) -> Option<[u8; 32]> {
         if p.is_file() {
             files.push(p);
         }
+    }
+    if matches!(name, NAV | NAVIGATION) {
+        // Both targets execute the navigation fixtures against the working addon.
+        files.extend(source::files("crates/wc-nav/tests", "lua").ok()?);
+        files.extend(source::files("addon", "lua").ok()?);
     }
     if manifest == Path::new("Cargo.toml") {
         for f in ["Cargo.lock", ".mcp.json", ".codex/config.toml", ".agents/plugins/wc/mcp_config.json", "docs/shipping.md"] {
@@ -707,16 +709,6 @@ fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result
 pub fn run(opts: Options) -> Result<bool> {
     let start = Instant::now();
     let files = suites::discover(Path::new("."))?;
-    let player = if Path::new("player").is_dir() {
-        PathBuf::from("player")
-    } else {
-        source::checkout()?.join("player")
-    };
-    let private = suites::PRIVATE
-        .iter()
-        .filter(|(_, file)| player.join("addons/WowCompanion_Preferences").join(file).is_file())
-        .map(|(id, _)| id.to_string())
-        .collect();
     let env = inputs::environment()?;
     let (summary, plan, rejected) = if opts.changed {
         match suites::changed_paths(Path::new("."), opts.base.as_deref()) {
@@ -737,13 +729,13 @@ pub fn run(opts: Options) -> Result<bool> {
                     .collect();
                 (
                     format!("{} changed paths (base {:.8})", paths.len(), base_rev),
-                    plan_from_impact(&impact, &files, &private, &dependents)?,
+                    plan_from_impact(&impact, &files, &dependents)?,
                     impact.rejected_recordings,
                 )
             }
             Err(e) => (
                 format!("invalid comparison base ({e}): all"),
-                plan(&["all".into()], &files, &private, &[])?,
+                plan(&["all".into()], &files, &[])?,
                 BTreeMap::new(),
             ),
         }
@@ -753,24 +745,20 @@ pub fn run(opts: Options) -> Result<bool> {
                 "requested: {}",
                 join(&opts.areas.iter().cloned().collect(), ", ")
             ),
-            plan(&opts.areas, &files, &private, &[])?,
+            plan(&opts.areas, &files, &[])?,
             BTreeMap::new(),
         )
     };
     println!(
-        "{summary}, {} discovered, {} eligible, {} excluded",
+        "{summary}, {} discovered, {} eligible",
         files.len(),
         plan.prepare.len() + plan.checks.len() + plan.cargo.len(),
-        plan.excluded.len()
     );
     if !rejected.is_empty() {
         println!("rejected recordings ({}):", rejected.len());
         for (suite, reason) in &rejected {
             println!("  {suite}: {reason}");
         }
-    }
-    for name in &plan.excluded {
-        println!("{name}: out of public scope")
     }
     for name in plan
         .prepare
@@ -811,12 +799,11 @@ pub fn run(opts: Options) -> Result<bool> {
     })?;
     let count = |state| results.values().filter(|s| **s == state).count();
     println!(
-        "{} ok, {} same, {} FAIL, {} blocked, {} out of public scope, {:.3}s wall",
+        "{} ok, {} same, {} FAIL, {} blocked, {:.3}s wall",
         count(State::Ok),
         count(State::Same),
         count(State::Fail),
         count(State::Blocked),
-        plan.excluded.len(),
         start.elapsed().as_secs_f64()
     );
     Ok(count(State::Fail) + count(State::Blocked) == 0)
