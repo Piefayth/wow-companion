@@ -204,9 +204,7 @@ fn repository_impact() {
     );
     assert_eq!(arrow["shipping_index_affected"], false);
     let pins = analyze(&["addon/WowCompanion_Pins/Route.lua"]);
-    for name in ["fullstack_sim"] {
-        assert!(has(&pins["tests"], &format!("tools/test_{name}.py")));
-    }
+    assert!(has(&pins["tests"], "tools/test_fullstack_sim.py"));
     for (path, name) in [
         ("tools/wowsim/client.py", "fullstack_sim"),
         ("crates/wowsim-core/src/addons.lua", "luagame"),

@@ -1,7 +1,7 @@
 use super::{
     ADDONS, BINARY, CHECKLIST, CLI, CLIENT, DEV, LINT, MARKET, NAV, NAVIGATION, Plan,
     REPOSITORY, SETUP, SHIPPING, SIM_UI, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL,
-    WINDOWS, WORK_CLOCK, WORKSPACE, WOWSIM_CORE, command, inputs, passed, plan, plan_from_impact,
+    WORKBENCH, WORK_CLOCK, WORKSPACE, WOWSIM_CORE, command, inputs, passed, plan, plan_from_impact,
 };
 use crate::{contain, graph::Set, queue, source, suites};
 use anyhow::{Result, ensure};
@@ -83,7 +83,7 @@ fn addon_runtime_inputs() {
     ] {
         assert!(affected_cargo_suites(&set(path)).contains(&suite), "{path}");
     }
-    for suite in [ADDONS, CHECKLIST, MARKET, SIM_UI, CLIENT, WINDOWS, WOWSIM_CORE, REPOSITORY] {
+    for suite in [ADDONS, CHECKLIST, MARKET, SIM_UI, CLIENT, WORKBENCH, WOWSIM_CORE, REPOSITORY] {
         assert!(super::cargo_suite_digest(suite).is_none());
     }
 }
@@ -142,7 +142,7 @@ fn inventory_and_ownership() -> Result<()> {
             match area {
                 "nav" => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, NAV, ADDONS, CHECKLIST, MARKET],
                 "compendium" => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, NAVIGATION, ADDONS, CHECKLIST, MARKET],
-                "motion" => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, NAVIGATION, ADDONS, CHECKLIST, SIM_UI, WINDOWS, MARKET],
+                "motion" => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, NAVIGATION, ADDONS, CHECKLIST, SIM_UI, WORKBENCH, MARKET],
                 "agent" => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, ADDONS, CHECKLIST, SIM_UI, CLIENT],
                 "market" | "mcp" => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, ADDONS, CHECKLIST, MARKET],
                 "common" => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, ADDONS],
@@ -153,7 +153,7 @@ fn inventory_and_ownership() -> Result<()> {
     let p = plan(&ids("motion"), &files, &ids("test_map_overlays.py"))?;
     assert!(p.checks.contains(&"test_map_overlays.py".into()));
     assert_eq!(p.prepare, [WORK_CLOCK, DEV, BINARY]);
-    for suite in [WINDOWS, CLIENT, WOWSIM_CORE] {
+    for suite in [WORKBENCH, CLIENT, WOWSIM_CORE] {
         assert_eq!(super::resolve_prepare(&[], &[suite])?, [WORK_CLOCK, BINARY]);
     }
     for name in ["bags", "errands"] {

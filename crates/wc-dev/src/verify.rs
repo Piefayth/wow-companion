@@ -67,9 +67,9 @@ const WOWSIM_CORE: &str = release_test!("wowsim-core");
 const ADDONS: &str = release_test!("wowsim-core", "--test addons");
 const MARKET: &str = release_test!("wowsim-core", "--test market");
 const CHECKLIST: &str = release_test!("wowsim-core", "--test checklist --test checklist_growth");
-const SIM_UI: &str = release_test!("wowsim-core", "--bin wowsim -- tests::book:: tests::canvas::");
+const SIM_UI: &str = release_test!("wowsim-core", "--bin wowsim -- tests::book:: tests::canvas:: tests::chat::");
 const CLIENT: &str = release_test!("wowsim-core", "--test client");
-const WINDOWS: &str = release_test!("wowsim-core", "--test client -- standalone:: workbench::");
+const WORKBENCH: &str = release_test!("wowsim-core", "--test client -- workbench::");
 /// The measured Lupa VM library shared by the client and Python checks.
 const WORK_CLOCK: &str = crate::clock::BUILD;
 /// A consumer naming every Python check.
@@ -86,8 +86,8 @@ const PREPARE: &[(&str, &str)] = &[
     (CLI, DEV),
     (CLIENT, WORK_CLOCK),
     (CLIENT, BINARY),
-    (WINDOWS, WORK_CLOCK),
-    (WINDOWS, BINARY),
+    (WORKBENCH, WORK_CLOCK),
+    (WORKBENCH, BINARY),
     (REPOSITORY, DEV),
 ];
 
@@ -199,7 +199,7 @@ fn plan(requested: &[String], files: &[String], dependents: &[String]) -> Result
             }
             if areas.contains("agent") || areas.contains("motion") {
                 cargo.push(SIM_UI);
-                cargo.push(if areas.contains("agent") { CLIENT } else { WINDOWS });
+                cargo.push(if areas.contains("agent") { CLIENT } else { WORKBENCH });
             }
             if ["market", "compendium", "nav", "motion", "mcp"].iter().any(|area| areas.contains(*area)) {
                 cargo.push(MARKET);

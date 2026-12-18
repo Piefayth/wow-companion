@@ -1,5 +1,6 @@
 use super::*;
 mod pages;
+mod standalone;
 mod tabs;
 
 const CORE: &str = "WowCompanion";

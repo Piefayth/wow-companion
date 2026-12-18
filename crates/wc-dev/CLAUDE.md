@@ -41,7 +41,7 @@ Choose `common`, `compendium`, `agent`, `nav`, `market`, `bags`, `errands`, `mot
 Add `--plan` to inspect coverage. Every area includes the Lua and dependency checks and CPU workspace
 tests, plus the wc-dev tests for the runner, impact and shipping. Full verification adds setup. Without `--strict`, successful checks with complete,
 unchanged recorded inputs can be reused from `target/verify/`. `--no-cache` disables reuse and publication.
-Use `--jobs N` to schedule checks or pass a suite ID such as `test_window_cross.py` for one test.
+Use `--jobs N` to schedule checks or pass a suite ID such as `test_dynamic_tabs.py` for one test.
 The Rust `repository` target checks agent guidance, repository paths and plant patches.
 For Arrow HUD replay, set `WC_FIELDLAP_POSES` to an archived poses CSV and run
 `wc-dev cargo test --manifest-path crates/wowsim-core/Cargo.toml --release --test addons arrow::navigation::display -- --nocapture`.

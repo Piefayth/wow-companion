@@ -171,6 +171,7 @@ local function wrap(mode)
     return mode
 end
 function M:SetTexture(v,x,y) self._atlas=nil return texture(self,v,false,wrap(x),wrap(y)) end
+function M:GetTextureFileID() return tonumber(self:GetTexture()) end
 function M:SetAtlas(v) self._atlas=v return texture(self,v,true) end
 function M:GetAtlas() return self._atlas end
 function M:SetGradient(dir,a,b) self:GradientRaw(dir=="VERTICAL",{a:GetRGBA()},{b:GetRGBA()}) end
@@ -482,6 +483,11 @@ function CreateFrame(kind,name,parent,template)
     allFrames[#allFrames+1]=f
     framePos[f]=#allFrames
     if template then attach(f,template) end
+    if kind=="Cooldown" then
+        function f:Clear() self:Hide() end
+        function f:SetSwipeColor(r,g,b,a) self._swipeColor={r,g,b,a or 1} end
+        function f:SetDrawEdge(on) self._drawEdge=on end
+    end
     if template and template:find("%f[%w_]ActionButtonTemplate%f[^%w_]") then
         f.NormalTexture,f.PushedTexture=f:GetNormalTexture(),f:GetPushedTexture()
         f.icon,f.IconMask=f:CreateTexture(),f:CreateMaskTexture()
@@ -489,9 +495,7 @@ function CreateFrame(kind,name,parent,template)
         f.SlotArt,f.SlotBackground,f.CheckedTexture=f:CreateTexture(),f:CreateTexture(),f:CreateTexture()
         f.Count,f.Name=f:CreateFontString(),f:CreateFontString()
         for _,k in ipairs({"cooldown","chargeCooldown"}) do
-            local cd=CreateFrame("Frame",nil,f)
-            function cd:Clear() self:Hide() end
-            f[k]=cd
+            f[k]=CreateFrame("Cooldown",nil,f)
         end
     end
     if template=="GamepadActionBarEditModeFocusBackground" then

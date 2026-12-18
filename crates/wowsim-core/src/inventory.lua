@@ -370,6 +370,15 @@ local function fixturePrice(id, idx)
 	local qtys = { 20, 10, 20 }
 	return math.floor(base * mult), qtys[idx] or 5
 end
+local function post(loc, duration, quantity, prices)
+	local bag = FIXTURE_BAGS[loc.bagID]
+	local item = bag and bag[loc.slotIndex]
+	local index = #_UI_POSTED + 1
+	prices.itemID, prices.dur, prices.qty = item and item.id, duration, quantity
+	_UI_POSTED[index] = prices
+	C_Timer.After(0, function() FIRE("AUCTION_HOUSE_AUCTION_CREATED", 7000 + index) end)
+	return false -- needsConfirmation
+end
 C_AuctionHouse = {
 	IsThrottledMessageSystemReady = function() return true end,
 	IsSellItemValid = function() return true end,
@@ -403,18 +412,10 @@ C_AuctionHouse = {
 	CalculateItemDeposit = function() return 350 end,
 	CalculateCommodityDeposit = function() return 350 end,
 	PostItem = function(loc, dur, qty, bid, buyout)
-		local bag = FIXTURE_BAGS[loc.bagID]
-		local e = bag and bag[loc.slotIndex]
-		_UI_POSTED[#_UI_POSTED + 1] = { itemID = e and e.id, qty = qty, bid = bid, buyout = buyout, dur = dur }
-		C_Timer.After(0, function() FIRE("AUCTION_HOUSE_AUCTION_CREATED", 7000 + #_UI_POSTED) end)
-		return true
+		return post(loc, dur, qty, { bid = bid, buyout = buyout })
 	end,
 	PostCommodity = function(loc, dur, qty, unitPrice)
-		local bag = FIXTURE_BAGS[loc.bagID]
-		local e = bag and bag[loc.slotIndex]
-		_UI_POSTED[#_UI_POSTED + 1] = { itemID = e and e.id, qty = qty, unitPrice = unitPrice, dur = dur }
-		C_Timer.After(0, function() FIRE("AUCTION_HOUSE_AUCTION_CREATED", 7000 + #_UI_POSTED) end)
-		return true
+		return post(loc, dur, qty, { unitPrice = unitPrice })
 	end,
 	HasSearchResults = function() return false end,
 	SendBrowseQuery = function() end,

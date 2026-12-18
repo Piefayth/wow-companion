@@ -1,6 +1,7 @@
 use super::*;
 mod book;
 mod canvas;
+mod chat;
 mod latency;
 mod stability;
 mod stream;

@@ -159,19 +159,9 @@ impl<'py> Sim<'py> {
         Ok(())
     }
 }
-fn inputs(py: Python) -> PyResult<Sim> {
-    let s = Sim::new(py, None)?;
-    s.getattr("link")?
-        .call_method("connect", (), kw!(py, pump = false).as_ref())?;
-    s.boot()?;
-    s.lua(include_str!("controls.lua"))?;
-    Ok(s)
-}
-mod chat;
 mod design;
 mod fidelity;
 mod mail;
-mod standalone;
 mod transactions;
 mod workbench;
 mod world;
