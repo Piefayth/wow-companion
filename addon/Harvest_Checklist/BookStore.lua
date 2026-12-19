@@ -353,7 +353,7 @@ end
 T.Floor(groundAt)
 T.Fetch(function(t,key,pause) return C.Checkpoint.Fetch(t,key,pause) end,
 	function(t,key) C.Checkpoint.Missing(t,key) end)
-T.LooksKept(function(map,m) return Store.checkpoint.readLooks(map,m) end,
+T.LooksKept(function(map,m,pause) return Store.checkpoint.readLooks(map,m,pause) end,
 	function(map,m,final,cells) Store.checkpoint.keepLooks(map,m,final,cells) end)
 T.Packed(function(npc,map,facts)
 	return C.Fused.PackedThrough(C.Fused.Header(npc,map),facts)
@@ -710,10 +710,10 @@ local function enqueue(e,map,key,asker,kind,facts)
 					Store.dirty("place",keyOf(e))
 				end
 			end
-			if KEPT.read(e,map,key) ~= nil and not stale[key] then
+			if KEPT.read(e,map,key,pace) ~= nil and not stale[key] then
 				return function() Store.dirty("place",keyOf(e)) end
 			end
-			local p = T.Places(facts,map,m,e.npc,pace,KEPT.readRegions(key))
+			local p = T.Places(facts,map,m,e.npc,pace,KEPT.readRegions(key,pace))
 			p.revision = rev
 			prepare(p,pace)
 			return function()
@@ -1813,7 +1813,11 @@ local function layers(key)
 	end
 	return type(k.places[key])=="table" and k.places[key] or {},k.places
 end
+local function looksTag(m)
+	return ("%d:%.17g:%.17g:%.17g:%.17g"):format(KEPT.looks,m.w,m.h,G.SHAPE,G.REACH)
+end
 local function version(key,layer,p)
+	if layer=="looks" then return looksTag(p) end
 	local id,map = key:match("^(%d+):(%d+)$")
 	id,map = tonumber(id),tonumber(map)
 	local m,f = C.Map(map),C.Facts()
@@ -1837,10 +1841,12 @@ end
 function Store.setHeat(key,p,v)
 	if p then p.heat,p.heatTag = v,version(key,"heat",p) end
 end
-local function readLayer(row,key,layer,p)
+-- Only the caller knows whether this read runs in a scheduled coroutine.
+local function readLayer(row,key,layer,pause,p)
 	local blob = row[layer]
 	if not blob then return end
-	local ok,answer,_,cut = pcall(K.Decode,layer,key,blob)
+	local ok,answer,_,cut = K.TryDecode(layer,key,blob,pause)
+	if row[layer] ~= blob then return end
 	local before = C.JournalCut()
 	-- one generation's prefix through cut never changes (layers() keeps one generation's)
 	if ok and type(answer)=="table" and cut and before and cut<=before
@@ -1855,11 +1861,11 @@ local function encodeLayer(layer,key,tag,value)
 		row[layer],all[key] = blob,row
 	end
 end
-function KEPT.resume(key,base,facts,count)
+function KEPT.resume(key,base,facts,count,pause)
 	if not (count and C.Ready() and C.ReadRestored()) then return end
-	local delta = readLayer(layers(key),key,"passes")
-	if delta and delta.cursor<=count and delta.pack==C.Fused.PassVersion(base,facts,pace) then
-		return C.Fused.Resume(base,delta,pace)
+	local delta = readLayer(layers(key),key,"passes",pause)
+	if delta and delta.cursor<=count and delta.pack==C.Fused.PassVersion(base,facts,pause) then
+		return C.Fused.Resume(base,delta,pause)
 	end
 end
 function KEPT.passesFor(key,base,view,facts,map)
@@ -1878,9 +1884,9 @@ end
 -- the regions of every life the new records left alone. Only lives the journal's closed chunks hold
 -- whole are kept: a live record is in no journal yet, so the count of a life it touched means nothing
 -- at the next read.
-function KEPT.readRegions(key)
+function KEPT.readRegions(key,pause)
 	if not (C.Ready() and C.ReadRestored()) then return end
-	return readLayer(layers(key),key,"regions")
+	return readLayer(layers(key),key,"regions",pause)
 end
 function KEPT.keepRegions(key,regions)
 	local kept,any = {},false
@@ -1896,19 +1902,10 @@ function KEPT.keepRegions(key,regions)
 end
 -- A map's look counts (Places' looksAt): the journal's points 1..final counted, tagged with what they
 -- were counted under (the map's size, the squares and the reach) and the journal cut they came from.
-local function looksTag(m)
-	return ("%d:%.17g:%.17g:%.17g:%.17g"):format(KEPT.looks,m.w,m.h,G.SHAPE,G.REACH)
-end
-function KEPT.readLooks(map,m)
+function KEPT.readLooks(map,m,pause)
 	if not (C.Ready() and C.ReadRestored()) then return end
 	local key = "looks:"..map
-	local row = layers(key)
-	local blob = row.looks
-	if not blob then return end
-	local ok,answer,_,cut = pcall(K.Decode,"looks",key,blob)
-	local before = C.JournalCut()
-	if ok and type(answer)=="table" and cut and before and cut<=before and answer.tag==looksTag(m) then return answer.value end
-	row.looks = nil
+	return readLayer(layers(key),key,"looks",pause,m)
 end
 function KEPT.keepLooks(map,m,final,cells)
 	local _,root = C.JournalCut()
@@ -1918,19 +1915,19 @@ function KEPT.keepLooks(map,m,final,cells)
 		return encodeLayer("looks",key,tag,{final=final,cells=cells})
 	end,cells,final)
 end
-function KEPT.read(e,map,key)
+function KEPT.read(e,map,key,pause)
 	local p = places[key]
 	if p~=nil or not (C.Ready() and C.ReadRestored()) then return p end
 	local row = layers(key)
-	p = readLayer(row,key,"base")
+	p = readLayer(row,key,"base",pause)
 	if p then
 		if p.moved then
-			local t = readLayer(row,key,"tiers",p)
+			local t = readLayer(row,key,"tiers",pause,p)
 			if t then p.tiers,p.sure,p.weak,p.tierTag = t.tiers,t.sure,t.weak,version(key,"tiers",p) end
 		end
-		p.extent = readLayer(row,key,"extent",p)
-		Store.setHeat(key,p,readLayer(row,key,"heat",p))
-		prepare(p,pace)
+		p.extent = readLayer(row,key,"extent",pause,p)
+		Store.setHeat(key,p,readLayer(row,key,"heat",pause,p))
+		prepare(p,pause)
 	end
 	if p~=nil and (not p or p.revision==T.EvidenceRev(C.Facts(),e.npc,map)) then
 		places[key],stale[key] = p,nil
