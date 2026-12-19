@@ -319,12 +319,12 @@ fn archive_format() {
         )
         .unwrap()
     };
+    write(23);
+    assert_eq!(run(build).unwrap(), json!(["1.60.1", "71427", 23]));
+    assert_eq!(run("1.60.1.99999").unwrap(), json!(["1.60.1", "99999", 23]));
     write(22);
-    assert_eq!(run(build).unwrap(), json!(["1.60.1", "71427", 22]));
-    assert_eq!(run("1.60.1.99999").unwrap(), json!(["1.60.1", "99999", 22]));
-    write(21);
     let err = run(build).unwrap_err();
-    assert!(err.contains("21") && err.contains("22"), "{err}");
+    assert!(err.contains("22") && err.contains("23"), "{err}");
 }
 
 #[test]

@@ -89,6 +89,7 @@ fn failures() {
         "db.format=18",
         "db.format=20",
         "db.format=21",
+        "db.format=22",
         "db.head='broken'",
         "db.blocks['places.rev']=nil",
         "local h=K.Decode('head',db.cut,db.head) h.fields.book.flights=nil db.head=K.Encode('head',db.cut,h,db.cut,0)",
@@ -105,6 +106,7 @@ fn failures() {
     for test in [
         "corruptNpc()",
         "corruptStretch()",
+        "prunedDamage()",
         "C.Read() finish() rehash()",
         "pressure()",
     ] {

@@ -55,7 +55,7 @@ function Fold()
 	while not WC.Step(reader,math.huge) do end
 	local log = C.LoadLog.read
 	assert(C.Ready() and log.ended and not log.missing and not log.error and not C.LoadLog.jobError)
-	assert(HarvestChecklistDB.checkpoint.format == 22)
+	assert(HarvestChecklistDB.checkpoint.format == K.FORMAT)
 	assert(not next(HarvestDB.chunks) and count(HarvestDB.manifest.roots) == 1)
 	local f = C.Facts()
 	assert(count(f.scopes) <= 1 and count(f.rungs) <= 1)
@@ -160,9 +160,9 @@ function Damage()
 	C.Read()
 	local first = C.LoadLog.read
 	function Recovered()
-		if first==C.LoadLog.read or not C.LoadLog.read.ended then return false end
-		assert(first.restored and C.LoadLog.checkpointError == "Rejected "..name, C.LoadLog.checkpointError)
-		assert(saved.cut ~= HarvestDB.seq or first.phases["checkpoint verify"])
+		assert(first==C.LoadLog.read and not first.restored)
+		if not first.ended then return false end
+		assert(C.LoadLog.checkpointError == "Rejected "..name, C.LoadLog.checkpointError)
 		assert(not next(HarvestDB.chunks))
 		return true
 	end

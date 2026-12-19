@@ -36,7 +36,7 @@ end
 function CheckJournal(n, restored, kills)
     local cut, chunks, _, m = Harvest.Chunks()
     local cp = HarvestChecklistDB.checkpoint
-    assert(cut == n and cp.format == 22 and cp.cut == n and cp.root == m.roots[n])
+    assert(cut == n and cp.format == HarvestChecklist.Checkpoint.FORMAT and cp.cut == n and cp.root == m.roots[n])
     assert(not next(chunks) and next(m.roots) == n and not next(m.roots, n))
     assert((HarvestChecklist.ReadRestored() or 0) == restored)
     local C, total = HarvestChecklist, 0

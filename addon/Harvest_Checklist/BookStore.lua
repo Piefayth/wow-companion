@@ -1841,12 +1841,11 @@ end
 function Store.setHeat(key,p,v)
 	if p then p.heat,p.heatTag = v,version(key,"heat",p) end
 end
--- Only the caller knows whether this read runs in a scheduled coroutine.
 local function readLayer(row,key,layer,pause,p)
+	if pause then pause() end
 	local blob = row[layer]
 	if not blob then return end
-	local ok,answer,_,cut = K.TryDecode(layer,key,blob,pause)
-	if row[layer] ~= blob then return end
+	local ok,answer,_,cut = pcall(K.Decode,layer,key,blob)
 	local before = C.JournalCut()
 	-- one generation's prefix through cut never changes (layers() keeps one generation's)
 	if ok and type(answer)=="table" and cut and before and cut<=before
@@ -1855,7 +1854,8 @@ local function readLayer(row,key,layer,pause,p)
 end
 local function encodeLayer(layer,key,tag,value)
 	local cut = C.JournalCut()
-	local blob = K.Encode(layer,key,{tag=tag,value=value},cut,0,pace)
+	local blob = K.Encode(layer,key,{tag=tag,value=value},cut,0)
+	pace()
 	return function()
 		local row,all = layers(key)
 		row[layer],all[key] = blob,row

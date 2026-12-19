@@ -15,16 +15,25 @@ WowCompanionItems.baked="shared"
 WowCompanionItems.evidence="\n1\tOther\tobserved:eglink-use=Used by a player\n"
 local tally={type="fish",item=424241,map=7,object=444,drops=1,of=97,denominator="windows"}
 WC.LootData.ItemSamples=function(id) return id==424241 and {tally} or {} end
--- The first read or the scan before releasing the journal must hash each archived payload once.
+-- Every stream must pass Zlib once before any directory can read the archive.
 assert(HarvestArchiveDB.blocks["book.items"][424241], "missing archived fish")
-local digest,hashed=C.Sources.Digest,{}
-C.Sources.Digest=function(text,sum,pause)
-    local result=digest(text,sum,pause)
-    if sum then hashed[result]=(hashed[result] or 0)+1 end
-    return result
+local inflate,open,checked=C.Game.InflateBlock,K.Open,{}
+C.Game.InflateBlock=function(blob)
+    local raw=inflate(blob)
+    checked[blob]=(checked[blob] or 0)+1
+    return raw
+end
+K.Open=function(...)
+    assert(checked[HarvestArchiveDB.head]==1)
+    for name,blocks in pairs(HarvestArchiveDB.blocks) do
+        for key,blob in pairs(blocks) do assert(checked[blob]==1,name..":"..key) end
+    end
+    C.Game.InflateBlock,K.Open=inflate,open
+    return open(...)
 end
 C.Read()
 finish()
+assert(K.Open==open)
 assert(C.LoadLog.read.restoredFrom=="archive" and C.ReadRestored()==1)
 local q={}
 X.search("Witness",q)
@@ -54,16 +63,6 @@ for i,kind in ipairs(kinds) do
     if i==5 then assert(r.quest==448 and r.choice) end
 end
 check(424248,"made",100001)
-C.Sources.Digest=digest
-local function checked(address,blob)
-    local hash=tonumber(blob:match("^(%d+):"))
-    assert(hashed[hash]==1,address.." hashed "..(hashed[hash] or 0).." times")
-    hashed[hash]=nil
-end
-checked("head",HarvestArchiveDB.head)
-for name,blocks in pairs(HarvestArchiveDB.blocks) do
-    for key,blob in pairs(blocks) do checked(name..":"..key,blob) end
-end
 C.journal.fold({kind="vendor",npc=447,rows={}},100010)
 assert(not check(424244,"vendor",100004).offer)
 for i,r in ipairs({
