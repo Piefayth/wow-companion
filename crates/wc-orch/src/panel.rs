@@ -151,11 +151,16 @@ pub fn payload(st: &Status) -> Value {
             .take(5)
             .map(|c| {
                 let why = match &c.state.stage {
-                    Stage::Gate { gate: Gate::Player } => match c.state.current_revision() {
-                        Some(cur) if cur.revision.has_action() => "Read plan and OK to run",
-                        Some(cur) if cur.revision.has_outputs() && !cur.revision.has_change() => "Review delivery and OK",
-                        _ => "Review and OK to merge",
-                    },
+                    Stage::Gate { gate: Gate::Player } => {
+                        let p = c.produced;
+                        if p.action {
+                            "Read plan and OK to run"
+                        } else if p.outputs && !p.change {
+                            "Review delivery and OK"
+                        } else {
+                            "Review and OK to merge"
+                        }
+                    }
                     Stage::Decide { reason } => reason.as_str(),
                     Stage::BaseBroken { report, .. } => report.as_str(),
                     _ => "parked",
@@ -245,6 +250,7 @@ mod tests {
         state.slot = slot.map(String::from);
         CardStatus {
             task: Task { id: id.into(), title: format!("Title of {id}"), priority: "P1".into(), ..Default::default() },
+            produced: state.produced(),
             gates: vec![Gate::Checks],
             column: commands::column(&state),
             state,

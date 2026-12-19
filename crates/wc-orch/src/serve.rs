@@ -887,6 +887,15 @@ mod tests {
             commands::status(&store, None).unwrap().cards.last().unwrap().state.stage,
             Stage::Gate { gate: Gate::Player }
         );
+        let state_raw = get(port, "GET /api/state HTTP/1.1\r\n\r\n");
+        let state_json: serde_json::Value = serde_json::from_str(state_raw.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        let ru = state_json["cards"].as_array().unwrap().last().unwrap();
+        assert_eq!(ru["produced"], serde_json::json!({ "change": false, "outputs": true, "action": false }));
+        assert_eq!(ru["gates"], serde_json::json!(["player"]));
+        let card_raw = get(port, "GET /api/card/research-ui HTTP/1.1\r\n\r\n");
+        let card_json: serde_json::Value = serde_json::from_str(card_raw.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(card_json["produced"], serde_json::json!({ "change": false, "outputs": true, "action": false }));
+        assert_eq!(card_json["gates"], serde_json::json!(["player"]));
         // Stale approval is rejected with 400; matching approval advances to Done.
         assert!(post(port, "/api/approve/research-ui", r#"{"revision":"j0"}"#, "").starts_with("HTTP/1.1 400"));
         assert!(post(port, "/api/approve/research-ui", r#"{"revision":"j1"}"#, "").contains("\"ok\":true"));

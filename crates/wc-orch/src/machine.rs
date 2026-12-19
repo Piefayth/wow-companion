@@ -198,44 +198,48 @@ pub struct Revision {
     pub plan: Option<ActionPlan>,
 }
 
-impl Revision {
-    /// Whether this revision produced commits beyond base (needs checks, review, and merge).
-    pub fn has_change(&self) -> bool {
-        self.ahead > 0
+/// What a revision produced, derived once from the revision so the engine, panel, and board share
+/// one owner.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Produced {
+    pub change: bool,
+    pub outputs: bool,
+    pub action: bool,
+}
+
+impl Produced {
+    pub fn any(self) -> bool {
+        self.change || self.outputs || self.action
     }
 
-    /// Whether this revision produced an executable `apply.ps1` plan (always requires player OK, then apply).
-    pub fn has_action(&self) -> bool {
-        self.plan.is_some()
-    }
-
-    /// Whether this revision produced non-script output files for the player to view.
-    pub fn has_outputs(&self) -> bool {
-        let script = self.plan.as_ref().map_or(APPLY_SCRIPT, |p| p.script.as_str());
-        self.outputs.iter().any(|f| f != script && f != APPLY_SCRIPT)
-    }
-
-    /// Whether this revision produced at least one valid deliverable.
-    pub fn has_delivery(&self) -> bool {
-        self.has_change() || self.has_action() || self.has_outputs()
-    }
-
-    /// Gates this revision must pass before effects run, in fixed cost order (`Checks < Review < Player`).
+    /// Gates required for what was produced, in fixed cost order (`Checks < Review < Player`).
     /// Single owner of gate derivation:
-    /// - commits (`ahead > 0`) → `Checks`, plus `Review` when `rules.has_reviewer`;
-    /// - `apply.ps1` plan (`plan.is_some()`) or `rules.player` → `Player`.
-    pub fn gates(&self, rules: &Rules) -> BTreeSet<Gate> {
+    /// - commits (`change`) → `Checks`, plus `Review` when `rules.has_reviewer`;
+    /// - `apply.ps1` plan (`action`) or `rules.player` → `Player`.
+    pub fn gates(self, rules: &Rules) -> BTreeSet<Gate> {
         let mut out = BTreeSet::new();
-        if self.has_change() {
+        if self.change {
             out.insert(Gate::Checks);
             if rules.has_reviewer {
                 out.insert(Gate::Review);
             }
         }
-        if self.has_action() || rules.player {
+        if self.action || rules.player {
             out.insert(Gate::Player);
         }
         out
+    }
+}
+
+impl Revision {
+    /// Derive what this revision produced (the single owner used by the engine, panel, and board).
+    pub fn produced(&self) -> Produced {
+        let script = self.plan.as_ref().map_or(APPLY_SCRIPT, |p| p.script.as_str());
+        Produced {
+            change: self.ahead > 0,
+            outputs: self.outputs.iter().any(|f| f != script && f != APPLY_SCRIPT),
+            action: self.plan.is_some(),
+        }
     }
 }
 
@@ -585,12 +589,14 @@ impl TaskState {
         self.revisions.last()
     }
 
-    /// Resolved gates for this card's current revision (or `[Player]` if `rules.player` before any revision).
+    /// What the current revision produced (all false before any revision completes).
+    pub fn produced(&self) -> Produced {
+        self.current_revision().map_or(Produced::default(), |r| r.revision.produced())
+    }
+
+    /// Resolved gates for this card, derived through the single owner `Produced::gates`.
     pub fn gates(&self, rules: &Rules) -> Vec<Gate> {
-        match self.current_revision() {
-            Some(cur) => cur.revision.gates(rules).into_iter().collect(),
-            None => rules.player.then_some(Gate::Player).into_iter().collect(),
-        }
+        self.produced().gates(rules).into_iter().collect()
     }
 
     /// The `(base, head)` pair judged by the current revision's passing checks vote.
@@ -849,10 +855,11 @@ impl TaskState {
                     outputs: outputs.clone(),
                     plan: plan.clone(),
                 };
-                let incomplete_action = rev.outputs.iter().any(|f| f == APPLY_SCRIPT) && rev.plan.is_none();
+                let produced = rev.produced();
+                let incomplete_action = rev.outputs.iter().any(|f| f == APPLY_SCRIPT) && !produced.action;
                 let missing = if incomplete_action {
                     Some("You wrote `apply.ps1` in $WC_ORCH_OUTPUTS, but either the script is empty or your closing message had no plain-language description of what it will do.")
-                } else if !rev.has_delivery() {
+                } else if !produced.any() {
                     Some("You produced nothing: no commits beyond base, no files in $WC_ORCH_OUTPUTS, and no `apply.ps1` plan.")
                 } else {
                     None
@@ -991,7 +998,8 @@ impl TaskState {
             self.stage = Stage::Work;
             return;
         };
-        for gate in rev.revision.gates(rules) {
+        let produced = rev.revision.produced();
+        for gate in produced.gates(rules) {
             if !rev.has_pass(gate) {
                 if gate == Gate::Player {
                     self.slot = None;
@@ -1001,7 +1009,7 @@ impl TaskState {
             }
         }
         self.slot = None;
-        if rev.revision.has_change() && rev.effects.landed.is_none() {
+        if produced.change && rev.effects.landed.is_none() {
             self.batch_limit = rules.max_batch.max(1);
             self.stage = Stage::Effect { effect: EffectKind::Merge };
             return;
@@ -1010,7 +1018,7 @@ impl TaskState {
             self.stage = Stage::Effect { effect: EffectKind::AfterMerge };
             return;
         }
-        if rev.revision.has_action() && rev.effects.applied.is_none() {
+        if produced.action && rev.effects.applied.is_none() {
             self.stage = Stage::Effect { effect: EffectKind::Apply };
             return;
         }
@@ -1241,7 +1249,7 @@ mod tests {
             outputs: vec!["report.md".into(), APPLY_SCRIPT.into()],
             plan: Some(sample_plan()),
         });
-        let gates = r.revision.gates(rules);
+        let gates = r.revision.produced().gates(rules);
         let pass = || GateVote::Machine(Verdict::Pass { judged: Judged { base: "b".into(), head: "h1".into() }, summary: String::new(), backlog: vec![] });
         match stage {
             Stage::Gate { gate: Gate::Checks } => {}
@@ -1385,13 +1393,13 @@ mod tests {
             let Some(kind) = s.next_job() else {
                 return 0;
             };
-            let cur = s.current_revision();
+            let produced = s.produced();
             let k = (
                 rank(s).map_or(0, |r| r.1),
                 s.remaining,
                 s.batch_limit,
-                cur.is_some_and(|r| r.revision.has_change()),
-                cur.is_some_and(|r| r.revision.has_action()),
+                produced.change,
+                produced.action,
             );
             if let Some(&w) = memo.get(&k) {
                 return w;

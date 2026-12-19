@@ -512,7 +512,7 @@
 <div id="toast" role="status" onclick="hideToast()"></div>
 
 <script>
-// A card's `column`, `gates`, current revision (`state.revisions`), and `output_revisions` come
+// A card's `column`, `produced`, `gates`, current revision (`state.revisions`), and `output_revisions` come
 // straight from the server; the board never folds the journal to re-derive state.
 const COLUMNS = ['you', 'in_flight', 'queued', 'done'];
 const DOING = { work: 'Working', check: 'Checking', review: 'Reviewing', merge: 'Merging', after_merge: 'Finishing up after landing', apply: 'Running action' };
@@ -586,19 +586,13 @@ function fieldsHtml(rows) {
 
 // Helpers reading server-provided state directly (never folding journal).
 const currentRev = s => (s.revisions && s.revisions.length ? s.revisions[s.revisions.length - 1] : null);
-const revHasChange = r => Boolean(r && r.ahead > 0);
-const revHasAction = r => Boolean(r && r.plan);
-const revHasOutputs = r => Boolean(r && Array.isArray(r.outputs) && r.outputs.some(f => !r.plan || f !== r.plan.script));
 const isPlayerGate = s => s.stage === 'gate' && s.gate === 'player';
 const needsYou = c => isPlayerGate(c.state) || c.state.stage === 'decide' || c.state.stage === 'base_broken';
 const spentTotal = c => ['work', 'check', 'review', 'merge', 'after_merge', 'apply'].reduce((sum, k) => sum + ((c.spent && c.spent[k]) || 0), 0);
 
-// Player-first wording for a card waiting for the player's OK, derived from what the revision produced.
-function playerAskCopy(s) {
-  const cur = currentRev(s);
-  const act = revHasAction(cur);
-  const out = revHasOutputs(cur);
-  const chg = revHasChange(cur);
+// Player-first wording for a card waiting for the player's OK, from server-derived `produced`.
+function playerAskCopy(p) {
+  const { action: act, outputs: out, change: chg } = p || {};
   if (act && chg) return { title: 'Read the plan and OK to merge & run', okBtn: 'OK — merge & run', badge: 'OK to run' };
   if (act) return { title: 'Read the plan and OK it to run', okBtn: 'OK — run it', badge: 'OK to run' };
   if (out && chg) return { title: 'Look over what it made and OK to merge', okBtn: 'OK — merge it', badge: 'Needs your OK' };
@@ -665,23 +659,23 @@ function liveHtml(c) {
   return c.waiting ? `<div class="live wait"><span>${esc(c.waiting)}</span></div>` : '';
 }
 
-// Build the card's step bar directly from server-resolved gates + produced revision.
+// Build the card's step bar directly from server-resolved gates + produced flags.
 function cardSteps(c) {
   const s = c.state;
-  const cur = currentRev(s);
+  const p = c.produced || {};
   const gates = c.gates || [];
   const steps = [{ id: 'work', label: WORK_STEP[s.work_reason] || 'Work', kind: 'work', tally: 'work', effect: false }];
   if (gates.includes('checks')) steps.push({ id: 'checks', label: 'Checks', kind: 'check', tally: 'checks', effect: false });
   if (gates.includes('review')) steps.push({ id: 'review', label: 'Review', kind: 'review', tally: 'reviews', effect: false });
   if (gates.includes('player')) steps.push({ id: 'player', label: 'Your OK', kind: null, tally: null, effect: false });
-  if (revHasChange(cur)) {
+  if (p.change) {
     steps.push({ id: 'merge', label: 'Merge', kind: 'merge', tally: 'merges', effect: true });
     const showAfter = (s.stage === 'effect' && s.effect === 'after_merge')
       || (s.running && s.running.kind === 'after_merge')
       || (s.tally && s.tally.after_merges > 0);
     if (showAfter) steps.push({ id: 'after_merge', label: 'Finish up', kind: 'after_merge', tally: 'after_merges', effect: true });
   }
-  if (revHasAction(cur)) steps.push({ id: 'apply', label: 'Run', kind: 'apply', tally: 'applies', effect: true });
+  if (p.action) steps.push({ id: 'apply', label: 'Run', kind: 'apply', tally: 'applies', effect: true });
   return steps;
 }
 function activeStepId(s) {
@@ -741,10 +735,9 @@ function roleName(c, role) {
 }
 function whoHtml(c) {
   const kind = c.state.running && c.state.running.kind;
-  const cur = currentRev(c.state);
   const work = kind === 'work' ? `<b class="on">${roleName(c, 'work')}</b>` : roleName(c, 'work');
   const bits = [work];
-  if (((c.gates || []).includes('review') || !cur) && c.task.reviewer) {
+  if (c.task.reviewer) {
     bits.push(`reviewed by ${kind === 'review' ? `<b class="on">${roleName(c, 'review')}</b>` : roleName(c, 'review')}`);
   }
   if (c.task.player) bits.push('waits for your OK');
@@ -1063,10 +1056,11 @@ function standingsHtml(data, c) {
 
   // Active / Decide / Parked cards: show current progress directly from current revision + votes.
   const rows = [];
+  const p = data.produced || {};
   if (branch.commits.length) {
     const statLine = (branch.diffstat || '').trim().split('\n').pop() || '';
     rows.push(['Branch', `${plural(branch.commits.length, 'commit')}${statLine ? ` · ${esc(statLine.trim())}` : ''}`]);
-  } else if (revHasChange(cur) && cur.head) {
+  } else if (p.change && cur && cur.head) {
     rows.push(['Branch', `At <code>${esc(String(cur.head).slice(0, 9))}</code>`]);
   }
   const runningKind = s.running && s.running.kind;
@@ -1197,7 +1191,7 @@ function blockingHtml(c, data, graph) {
 function youHtml(c, onCardFace) {
   const s = c.state;
   if (isPlayerGate(s)) {
-    const copy = playerAskCopy(s);
+    const copy = playerAskCopy(c.produced);
     const cur = currentRev(s);
     let preview = '';
     if (onCardFace && cur) {
@@ -1220,7 +1214,7 @@ function youHtml(c, onCardFace) {
 }
 function playerGateControlsHtml(c) {
   const cur = currentRev(c.state);
-  const copy = playerAskCopy(c.state);
+  const copy = playerAskCopy(c.produced);
   const id = esc(c.task.id);
   const revId = cur ? esc(cur.id) : '';
   return `<div class="approve-bar">
@@ -1347,7 +1341,7 @@ function doneTailHtml(s) {
 function stateOf(c) {
   const s = c.state, kind = s.running && s.running.kind;
   if (c.column === 'you') {
-    if (isPlayerGate(s)) return [playerAskCopy(s).badge, 's-ok'];
+    if (isPlayerGate(s)) return [playerAskCopy(c.produced).badge, 's-ok'];
     if (s.stage === 'decide') return ['Needs you', 's-ask'];
     if (s.stage === 'base_broken') return ['Base broken', 's-wait'];
     return ['Parked', 's-quiet'];
@@ -1479,7 +1473,7 @@ function nowHtml(c) {
   const s = c.state;
   if (c.column === 'you') {
     if (isPlayerGate(s)) {
-      const copy = playerAskCopy(s);
+      const copy = playerAskCopy(c.produced);
       return `<div class="status ok-ask"><div class="status-head">${esc(copy.title)}</div>${grantHtml(c)}</div>`;
     }
     const ask = needsYou(c);
@@ -1522,7 +1516,7 @@ async function openCard(id, keepDraft) {
   if (!res.ok) { toast(`Could not load ${id} (${res.status})`, 'err'); return; }
   const data = await res.json();
   const t = data.task, s = data.state;
-  const c = STATE.cards.find(x => x.task.id === t.id) || { task: t, state: s, gates: data.gates, column: null, spent: {} };
+  const c = { ...(STATE.cards.find(x => x.task.id === t.id) || { column: null, spent: {} }), task: t, state: s, produced: data.produced, gates: data.gates };
   const graph = buildGraph(STATE.cards);
   const eid = esc(t.id);
 
@@ -1572,12 +1566,13 @@ async function openCard(id, keepDraft) {
   // Engine details live only in Details, never on primary surfaces.
   const facts = [];
   const cur = currentRev(s);
+  const p = data.produced || {};
+  const produced = [];
+  if (p.change) produced.push('code change');
+  if (p.outputs) produced.push('files');
+  if (p.action) produced.push('action plan');
+  if (produced.length) facts.push(['Produced', esc(produced.join(', '))]);
   if (cur) {
-    const produced = [];
-    if (revHasChange(cur)) produced.push('code change');
-    if (revHasOutputs(cur)) produced.push('files');
-    if (revHasAction(cur)) produced.push('action plan');
-    if (produced.length) facts.push(['Produced', esc(produced.join(', '))]);
     facts.push(['Revision', `${esc(cur.id)} (${cur.ahead} ahead)`, true]);
     const voteBits = Object.entries(cur.votes || {}).map(([g, v]) => {
       if (v.vote === 'player_approved') return `${g}: approved`;

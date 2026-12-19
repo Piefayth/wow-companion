@@ -24,6 +24,7 @@
         "model": "gemini-4-neon-high",
         "depends_on": []
       },
+      "produced": { "change": false, "outputs": false, "action": true },
       "gates": ["player"],
       "state": {
         "stage": "gate",
@@ -81,6 +82,7 @@
         "review_model": "opus",
         "depends_on": []
       },
+      "produced": { "change": true, "outputs": false, "action": false },
       "gates": ["checks", "review"],
       "state": {
         "stage": "work",
@@ -156,6 +158,7 @@
         "model": "gemini-4-neon-high",
         "depends_on": []
       },
+      "produced": { "change": false, "outputs": true, "action": false },
       "gates": [],
       "state": {
         "stage": "done",

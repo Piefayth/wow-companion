@@ -2,7 +2,7 @@
 use crate::{
     agent::kill_tree,
     git,
-    machine::{Event, JobKind, Outcome, Stage, TaskState},
+    machine::{Event, JobKind, Outcome, Produced, Stage, TaskState},
     model::{DEFAULT_WORKER, Gate, PRIORITIES, QueueFile, Roles, Task},
     runner::View,
     store::{self, Attachment, Entry, FeedLine, MAX_ATTACHMENT_BYTES, SlotLive, Store, attachment_mimes},
@@ -444,6 +444,8 @@ pub struct Tickets {
 pub struct CardStatus {
     pub task: Task,
     pub state: TaskState,
+    /// What this card's current revision produced (all false before any revision completes).
+    pub produced: Produced,
     /// Resolved gates for this card's current revision, in fixed cost order.
     pub gates: Vec<Gate>,
     /// Where the card belongs on a board: the one rule every view uses.
@@ -560,6 +562,7 @@ pub fn status(store: &Store, hold: Option<String>) -> Result<Status> {
         .zip(view.states)
         .map(|(task, state)| {
             let journal = store.journal(&task.id).unwrap_or_default();
+            let produced = state.produced();
             let gates = state.gates(&store::rules(&task, policy));
             CardStatus {
                 column: column(&state),
@@ -569,6 +572,7 @@ pub fn status(store: &Store, hold: Option<String>) -> Result<Status> {
                 live: state.running.as_ref().and_then(|r| store.slot_live(&r.slot).filter(|l| l.job == r.job)),
                 said: state.running.as_ref().and_then(|r| store.latest_said(&task.id, &r.job)),
                 attachments: store.attachments(&task.id).len(),
+                produced,
                 gates,
                 task,
                 state,
@@ -667,6 +671,8 @@ pub struct CardDetail {
     /// The written spec, or the one built from the card's fields.
     pub spec: String,
     pub state: TaskState,
+    /// What this card's current revision produced (all false before any revision completes).
+    pub produced: Produced,
     /// Resolved gates for this card's current revision, in fixed cost order.
     pub gates: Vec<Gate>,
     pub branch: BranchNow,
@@ -722,9 +728,11 @@ pub fn card(store: &Store, id: &str) -> Result<CardDetail> {
     };
     let journal = store.journal(id)?;
     let output_revisions = output_revisions(&journal);
+    let produced = state.produced();
     let gates = state.gates(&store::rules(task, &view.queue.policy));
     Ok(CardDetail {
         spec: store.spec(task),
+        produced,
         gates,
         output_revisions,
         journal,

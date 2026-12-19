@@ -10,7 +10,7 @@ The orchestrator: cards in `S:\wc-orch\queue.toml` produce any non-empty combina
   - `apply.ps1` plan → always requires `player` OK, then runs `apply` (unapproved apply is unrepresentable).
   - A card's optional `player = true` flag ("Wait for my OK before finishing") adds `Gate::Player` to whatever the run produced.
   - Producing nothing (`ahead == 0`, no outputs, no plan) or an incomplete `apply.ps1` spends a try back to Work with feedback.
-- **Gates (`Revision::gates`)** run in fixed cost order: `checks` → `review` → `player`.
+- **Gates (`Produced::gates`)** run in fixed cost order: `checks` → `review` → `player`.
 - **Votes (`Outcome::Vote` and `Event::Approved`).** Check and Review return one vote shape naming the revision and the `(base, head)` pair they judged (`judged` is absent on check failures that judged no tree). A new revision starts with no votes by construction. The player's OK (`Event::Approved { revision }`) is ignored unless it names the current revision; revising is a `Granted` event with feedback.
 - **Effects, in fixed order once every gate has passed:**
   1. **Merge** (if `ahead > 0`): batched merge onto `base_branch` (`Outcome::Merged { commit, after_merge }`; `MergeFailed` bisects or returns to Work). Fast-paths single-card merges whose Checks pass judged the current `(base, head)`. `after_merge` records at landing time whether `policy.after_merge` was non-empty so history never depends on later policy edits.
@@ -21,7 +21,7 @@ The orchestrator: cards in `S:\wc-orch\queue.toml` produce any non-empty combina
 - **One try budget per grant** (`policy.tries`, default 6). Every move that hands a card back to an agent, and every non-Apply job that dies, costs one; `Released` merge batches cost nothing. `machine::tests` prove structural termination across every rule and produced combination.
 - **One output channel (`outputs/<id>/<job>/`).** Every Work job gets a fresh dir in `$WC_ORCH_OUTPUTS`, seeded from the previous Work job's outputs and frozen when the job ends. `serve.rs` serves `/api/output/<id>/<job>/<path>` with `Content-Security-Policy: sandbox allow-scripts` on every response.
 - **One scheduler function** (`schedule::plan`) returns both launches and waiting reasons, serializing `AfterMerge`, `Apply`, and `Merge` on the main checkout (prioritizing `AfterMerge` → `Apply` → `Merge` so after-merge commands always complete before any `Apply` runs at the landed commit).
-- **The board never folds the journal.** `commands::status` / `commands::card` expose `gates`, current cycle `revisions` (votes + effects), and `output_revisions`; `board.html` renders only that in user-first language.
+- **The board never folds the journal.** `commands::status` / `commands::card` expose `produced`, `gates`, current cycle `revisions` (votes + effects), and `output_revisions`; `board.html` renders only that in user-first language.
 - **Compute is not rationed here.** Every compile, test binary and check takes CPU tickets (`crates/wc-tickets`) while it runs.
 
 ## Running it
