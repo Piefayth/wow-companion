@@ -42,54 +42,58 @@ local function window() return WC.Window and WC.Window.Get and WC.Window.Get() e
 local function split(w) return math.floor(math.max(240, math.min(340, w * 0.55))) end
 -- A changed membership needs the whole list. A changed value only needs its row.
 local REACHED = { dialog = true, vendor = true, trainer = true, offer = true, handin = true, kill = true, loot = true }
-local paint = {key="Compendium paint",combat=true}
-function paint.step()
-	paint.frame = WC.WorkStats.frames
-	if UI.page and UI.page:IsVisible() then
-		if UI.listDirty then UI:Draw()
-		elseif UI.heated then
-			UI.heated = false
-			UI.drawShown()
-		end
+local PAINT = "Compendium paint"
+local paint
+local revision = 0
+local function cancelPaint()
+	if Store.pending(PAINT) then Store.asking(PAINT,nil) end
+	UI.listDirty = nil
+end
+local function dirty(previewOnly)
+	if not (UI.page and UI.page:IsVisible()) then return end
+	if not previewOnly then UI.listDirty = true end
+	revision = revision + 1
+	if not Store.pending(PAINT) then
+		local job = Store.want(PAINT,PAINT,0,paint)
+		job.reader, job.onError = UI.reader, cancelPaint
 	end
-	return true
 end
 local function changed(kind, key, e, record, at)
 	local place = nav:Top().place
 	if kind=="list" and key and place.kind=="home" and FX.asked() and not FX.hits[key] then return end
 	if kind == "geometry" then
-		UI.heated = true
+		dirty(true)
 	elseif kind == "item" then
 		Rows.invalidateItem(key)
 		local wanted = Fmt.clearAsked("items", key) or (UI.wants and UI.wants.items[key])
 		if wanted or Preview.hasRecordTip(key) then
 			if UI.wants then UI.wants.items[key] = nil end
-			UI.soon()
+			dirty()
 		end
 	elseif kind == "quest" then
 		local wanted = Fmt.clearAsked("quests", key) or not key or (UI.wants and UI.wants.quests[key])
 		if wanted then
 			if UI.wants and key then UI.wants.quests[key] = nil end
-			UI.soon()
+			dirty()
 		end
 	elseif kind == "npc" then
-		if UI.wants and next(UI.wants.npcs) then UI.soon() end
+		if UI.wants and next(UI.wants.npcs) then dirty() end
 	elseif kind == "map" then
-		if place.set == "zone" and place.arg == key then UI.listDirty = true end
+		if place.set == "zone" and place.arg == key then dirty() end
 	elseif kind == "evidence" then
 		local sub = Map.subject()
 		if sub and sub.e and (not key or sub.e.npc==key) and sub.map==e and UI.page and UI.page:IsVisible() then
 			if Layers.usesFused(sub) then Map.markRefresh()
 			elseif key then touched[keyOf(sub.e)] = true
-			else UI.heated = true end
+			else dirty(true) end
 		end
 	elseif kind == "rerank" then
 		if place.kind == "home" then nav:Top().order = nil end
 	elseif kind == "record" then
 		if e then
-			if place.set=="haul" or place.set=="haulhere" then UI.listDirty = true
+			if place.set=="haul" or place.set=="haulhere" then dirty()
 			elseif place.kind=="thing" then
-				if place.key==key then UI.listDirty = true end
+				if place.key==key then dirty() end
 			elseif place.set~="zones" and (place.kind~="home" or FX.hits[key]) then
 				touched[key] = true
 			end
@@ -100,9 +104,8 @@ local function changed(kind, key, e, record, at)
 			touched[key] = true
 		end
 	else
-		UI.listDirty = true
+		dirty()
 	end
-	if (UI.heated or UI.listDirty) and UI.page and UI.page:IsVisible() then WC.Schedule(paint,0) end
 end
 -- a place's name on the trail: an item's in its quality's colour
 local function trailName(place, fast)
@@ -197,11 +200,11 @@ local function dock(ent)
 	UI.dock:Lay(verbs, ident, UI.dockWidth)
 end
 
-function UI.drawShown(deferHeader)
+function UI.drawShown(deferHeader, facts)
 	local ent = nav:Top()
 	local kind = ent.place.kind
 	if UI.wants then Fmt.setWants(UI.wants) end
-	if kind == "map" then Map.drawMapPlace(ent) else Rows.focus(); Preview.draw() end
+	if kind == "map" then Map.drawMapPlace(ent) else Rows.focus(); Preview.draw(facts) end
 	if WC.Mouse() and kind ~= "map" and kind ~= "chart" then dock(ent) else UI.dock.frame:Hide() end
 	if not deferHeader then
 		header(ent)
@@ -308,11 +311,10 @@ local function updateWait(ent, drawn)
 	return fg, words ~= nil
 end
 UI.draws = UI.draws or 0
-local function draw()
-	if not (UI.page and UI.page:IsVisible()) then return end
-	UI.draws = UI.draws + 1
-
-	local ent = nav:Top()
+local function modelFor(ent)
+	-- Only consume updates that preceded this read. More can arrive while it yields.
+	wipe(touched)
+	UI.drawnMap, UI.drawnX, UI.drawnY = player()
 	if UI.reader.place~=ent then
 		Store.asking("map",nil)
 		Store.visit(ent.place)
@@ -326,23 +328,29 @@ local function draw()
 		local canOpen = Pages and Pages.CanOpen
 		links = { quote = MK.currentVisit(), buy = canOpen and canOpen("buy", id), sell = canOpen and canOpen("selling", id) }
 	end
-	local model = List.prepare(ent,links,UI.reader)
+	return List.prepare(ent,links,UI.reader)
+end
+local function publish(ent, model, items, stop, facts)
+	UI.draws = UI.draws + 1
+	UI.listDirty = nil
+	UI.since = 0
 	UI.wants = model.wants or { items = {}, spells = {}, quests = {}, npcs = {} }
 	Fmt.setWants(UI.wants)
 	local queryChanged = ent.place.kind == "home" and model.query ~= ent.query
 	if model.after ~= ent.after then
+		stop, facts = nil, nil
 		ent.after, ent.row = model.after, 1
 		ent.cursor = not WC.Mouse() and model.query == ent.query and model.first or nil
 		Rows.resetScroll(0)
 	end
 	if ent.place.kind == "home" and FX.asked(UI.reader.search) and model.first and not Editor.typing
 		and not WC.Mouse() and (queryChanged or not ent.cursor or ent.cursor == "home:find") then
+		stop, facts = nil, nil
 		ent.cursor, ent.row = nil, 2
 	end
 	ent.order, ent.query, ent.reorder = model.order, model.query, nil
 	ent.place.items = nil
 	UI.model = model
-	UI.listDirty,UI.heated = false,false
 	UI.chipBar:SetShown(model.chips ~= nil)
 	if model.chips then UI.chipBar:Set(model.chips, model.chip, UI.setFilter) end
 	-- the body under the chips, Style.PANEL_PAD under them as they are under the page's top
@@ -369,20 +377,56 @@ local function draw()
 		Rows.clear(model.items)
 		Preview.clear()
 	else
-		Rows.show(model.items, ent)
+		Rows.show(model.items, ent, items, stop)
 	end
 	-- Update wait after preview/map layers are enqueued so initial map work joins the same bar.
-	UI.drawShown(true)
+	UI.drawShown(true, facts)
 	updateWait(ent, true)
 	header(ent)
 	if not WC.Mouse() then WC.Send("LEGEND_REFRESH") end
 	if WC.StartupMark and not UI.waiting and not model.waiting then WC.StartupMark("Shown page settled", ent.place.id) end
-	wipe(touched)
-	UI.drawnMap, UI.drawnX, UI.drawnY = player()
-	UI.drawnW, UI.drawnH = UI.page:GetWidth(), UI.page:GetHeight()
 end
-draw = WC.Perf.Wrap("Compendium", draw)
-Compendium.BookRedraw = function() draw() end -- the window test draws after sizing the trail
+
+-- The same deadline covers inline model reads, row layout and preview facts.
+paint = function()
+	local ent = nav:Top()
+	local version, cursor, row = revision, ent.cursor, ent.row
+	local full, model = UI.listDirty, UI.model
+	local since = Fmt.arrivalSeq()
+	if full then
+		C.Checkpoint.Slice(Store.pace)
+		model = modelFor(ent)
+		C.Checkpoint.Slice(nil)
+		Fmt.setWants(model.wants)
+	end
+	local items, it, stop, hasStops, facts
+	Store.pace()
+	if ent.place.kind ~= "map" and ent.place.kind ~= "chart" then
+		if full then
+			items,it,stop,hasStops = Rows.prepare(model.items,ent,UI.reader,Store.pace)
+			Store.pace()
+		else
+			items,it,hasStops = Rows.items(),Rows.shownItem(),#Rows.stops()>0
+		end
+		facts = Preview.prepare(ent,model,items,it,hasStops,Store.pace)
+		Store.pace()
+	end
+	local awaited = UI.reader.awaited
+	return function()
+		if version ~= revision or full and model.wants and not Fmt.current(model.wants, since) then return dirty(not full) end
+		UI.reader.awaited = awaited
+		if not full then return UI.drawShown(false, facts) end
+		if cursor ~= ent.cursor or row ~= ent.row then stop, facts = nil, nil end
+		publish(ent, model, items, stop, facts)
+	end
+end
+local draw = WC.Perf.Wrap("Compendium", function()
+	cancelPaint()
+	if not (UI.page and UI.page:IsVisible()) then return end
+	local ent = nav:Top()
+	publish(ent, modelFor(ent))
+end)
+Compendium.BookRedraw = draw
 
 function UI:Draw() draw() end
 function UI:Later() UI.drawShown() end
@@ -621,7 +665,6 @@ function UI.more(it, current)
 					local label = p.icon and ("|T%s:16:16:0:0|t %s"):format(p.icon, name) or name
 					add(label, function()
 						FX.SetHomePick(slot, p.key)
-						UI.listDirty = true
 						draw()
 					end)
 				end
@@ -895,49 +938,37 @@ local function build(p)
 	end
 end
 
--- the game sent a name the page asked for, or the quest log changed: the page again, soon
-do
-	function UI.soon()
-		if not (UI.page and UI.page:IsVisible()) or UI.soonWaiting then return end
-		UI.soonWaiting = true
-		C_Timer.After(0.2, function()
-			UI.soonWaiting = false
-			UI.listDirty = true
-			draw()
-		end)
+WC.KeptEvents("WowCompanionCompendium/SpellData", "SPELL_DATA_LOAD_RESULT", function(_, _, id, ok)
+	id = R.Arrived("spell", id, ok)
+	if id and UI.page and UI.page:IsVisible()
+		and ((UI.wants and UI.wants.spells[id]) or Preview.wantsSpell(id) or nav:Top().place.key == "spell:" .. id) then
+		if UI.wants then UI.wants.spells[id] = nil end
+		dirty()
 	end
-	WC.KeptEvents("WowCompanionCompendium/SpellData", "SPELL_DATA_LOAD_RESULT", function(_, _, id, ok)
-		id = R.Arrived("spell", id, ok)
-		if id and UI.page and UI.page:IsVisible()
-			and ((UI.wants and UI.wants.spells[id]) or Preview.wantsSpell(id) or nav:Top().place.key == "spell:" .. id) then
-			if UI.wants then UI.wants.spells[id] = nil end
-			UI.soon()
-		end
-	end)
-	WC.KeptEvents("WowCompanionCompendium/QuestLog", {
-		"QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN",
-		"UNIT_QUEST_LOG_CHANGED", "QUEST_LOG_CRITERIA_UPDATE",
-	}, function(_, event, unit)
-		if event == "UNIT_QUEST_LOG_CHANGED" and unit and unit ~= "player" then return end
-		if not (UI.page and UI.page:IsVisible()) then return end
-		local place = nav:Top().place
-		if place.set == "spells" then return end
-		if place.kind == "home" or place.kind == "thing" then return UI.soon() end
-		for _, it in ipairs(Rows.items()) do
-			if (it.e and B.QuestsAt(it.e)) or (it.key and it.key:find("^quest:")) then return UI.soon() end
-		end
-	end)
-end
+end)
+WC.KeptEvents("WowCompanionCompendium/QuestLog", {
+	"QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN",
+	"UNIT_QUEST_LOG_CHANGED", "QUEST_LOG_CRITERIA_UPDATE",
+}, function(_, event, unit)
+	if event == "UNIT_QUEST_LOG_CHANGED" and unit and unit ~= "player" then return end
+	if not (UI.page and UI.page:IsVisible()) then return end
+	local place = nav:Top().place
+	if place.set == "spells" then return end
+	if place.kind == "home" or place.kind == "thing" then return dirty() end
+	for _, it in ipairs(Rows.items()) do
+		if (it.e and B.QuestsAt(it.e)) or (it.key and it.key:find("^quest:")) then return dirty() end
+	end
+end)
 C.SpellRecent.OnDirty(function(id)
 	FX.indexSpell(id)
 	if not (UI.page and UI.page:IsVisible()) then return end
 	local place = nav:Top().place
 	local key = place.key or ""
 	if place.kind == "home" or place.set == "spells" or key:match("^npc:") or key:match("^spell:") then
-		UI.listDirty = true
+		dirty()
 	end
 end)
-function UI.aimChanged() if UI.page and UI.page:IsVisible() then UI.listDirty = true end end
+function UI.aimChanged() dirty() end
 if firstLoad then WC.Aim.OnChange(function() UI.aimChanged() end) end
 
 -- the tests open a place as a step does: Home, then the List of a door or a filter
@@ -998,6 +1029,7 @@ UI.retext = wrap("Compendium retext", UI.retext)
 UI.wordsMoved = wrap("Compendium words moved", UI.wordsMoved)
 
 function UI.bindPage(p)
+	cancelPaint()
 	UI.header.back:SetScript("OnEnter", function(self)
 		local name = nav:BackName(P.name)
 		if not name then return end
@@ -1009,7 +1041,7 @@ function UI.bindPage(p)
 	UI.body:SetScript("OnSizeChanged", function(_, width, height)
 		UI.shift:SetSize(width, height)
 		UI.lay()
-		UI.listDirty = true
+		dirty()
 	end)
 	local hadPad = p.pad ~= nil
 	p.pad = {
@@ -1070,7 +1102,7 @@ function UI.bindPage(p)
 		local _, hasWork = updateWait(ent, false)
 		if wasActive and not hasWork then
 			if UI.model and UI.model.waiting then
-				UI.listDirty = true
+				dirty()
 			else
 				updateWait(ent, true)
 				header(ent)
@@ -1078,35 +1110,25 @@ function UI.bindPage(p)
 		elseif not wasActive and hasWork then
 			header(ent)
 		end
-		if UI.listDirty then
-			UI.since = 0
-			draw()
-			return
-		end
-		if UI.heated then
-			UI.heated = false
-			UI.drawShown()
-		end
 		UI.since = UI.since + elapsed
 		if UI.since < 0.5 then return end
 		UI.since = 0
 		Preview.updateMapGuide()
+		if UI.listDirty then return end
 
 		local map, x, y = player()
+		if map ~= UI.drawnMap then return dirty() end
 		local moved = x and (x ~= UI.drawnX or y ~= UI.drawnY) and UI.wordsMoved(map, x, y)
-		if map ~= UI.drawnMap or p:GetWidth() ~= UI.drawnW or p:GetHeight() ~= UI.drawnH then
-			draw()
-			return
-		end
 		-- places solved and records of things shown, while the things listed stayed: their rows made
 		-- again in place (the whole page only when they cannot be)
 		if next(touched) then
-			if not UI.patch(touched) then return draw() end
+			if not UI.patch(touched) then return dirty() end
 			wipe(touched)
 		end
 		if moved then UI.retext(map, x, y) end
 	end))
 	WC.KeptHook(UI, "pageHide", p, "OnHide", function()
+		cancelPaint()
 		UI.cross.Cancel()
 		if UI.wait then UI.wait:Cancel() end
 		UI.waiting = false
@@ -1136,16 +1158,13 @@ function UI.bindPage(p)
 	-- what the Market's reads, the trades and the bags say changes while the page is open (a scan, a
 	-- purchase, a post, an auction up or gone, what is carried): a Market list's rows and an item's
 	-- page say it, so the page again at the next tick
-	local function again() if p:IsVisible() then UI.listDirty = true end end
+	local function again() dirty() end
 	UI.bus = UI.bus or WC.Module("Compendium")
 	local bus = UI.bus
 	bus:On("INPUT_MODE", function() if p:IsVisible() then Map.stopPointer(); draw() end end)
 	bus:On("COMBAT_CHANGED", function(inCombat)
 		if inCombat then Editor.done(true) end
-		if p:IsVisible() then
-			UI.listDirty = true
-			draw()
-		end
+		dirty()
 	end)
 	bus:On("MARKET_SCAN", function()
 		MK.invalidate()

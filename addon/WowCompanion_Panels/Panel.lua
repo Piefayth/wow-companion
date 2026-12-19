@@ -1995,9 +1995,13 @@ local function present(slot, keepLive)
 		K.dirty[slot] = true
 		return
 	end
+	local wasDirty = K.dirty[slot]
 	K.dirty[slot] = nil
 	local frame = WC.WindowStore.Built()
-	if slot ~= currentSlot() then return WC.Send("PANEL_SLOTS_CHANGED", frame) end
+	if slot ~= currentSlot() then
+		if not keepLive or wasDirty then WC.Send("PANEL_SLOTS_CHANGED", frame) end
+		return
+	end
 	local ui = K.ui
 	local prior, record = ui and ui.record, activeRecord()
 	local keep = keepLive and prior and record and ui.slot == slot
@@ -2057,7 +2061,10 @@ local function present(slot, keepLive)
 		end
 		K.nav, K.chosen, K.hovered, K.built, K.freeScroll = nil, nil, nil, nil, nil
 	end
-	if not frame or not frame:IsShown() or frame:GetAttribute("tab") ~= frame:GetAttribute("panelTab") then return WC.Send("PANEL_SLOTS_CHANGED", frame) end
+	if not frame or not frame:IsShown() or frame:GetAttribute("tab") ~= frame:GetAttribute("panelTab") then
+		if not keepLive or wasDirty then WC.Send("PANEL_SLOTS_CHANGED", frame) end
+		return
+	end
 	K.drawnLive = live(record)
 	layout({ first = not scroll, follow = follow, live = K.drawnLive })
 	ui = K.ui

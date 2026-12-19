@@ -1,4 +1,6 @@
 _UI_ACTIVE_MENU = nil
+-- The client owns its menu widgets, even when an addon hooks CreateFrame.
+local create = CreateFrame
 MenuUtil = {}
 function MenuUtil.CreateContextMenu(owner, generator)
 	if _UI_ACTIVE_MENU then _UI_ACTIVE_MENU:Hide() end
@@ -28,7 +30,7 @@ function MenuUtil.CreateContextMenu(owner, generator)
 	if generator then generator(owner, rootDesc) end
 	if #items == 0 then return nil end
 
-	local menu = CreateFrame("Frame", "WCOfflineContextMenu", UIParent)
+	local menu = create("Frame", "WCOfflineContextMenu", UIParent)
 	menu:SetFrameStrata("TOOLTIP")
 	menu:SetFrameLevel(100)
 	menu:EnableMouse(true)
@@ -57,7 +59,7 @@ function MenuUtil.CreateContextMenu(owner, generator)
 			maxW = math.max(maxW, (fs:GetUnboundedStringWidth() or 80) + 24)
 			y = y - 20
 		else
-			local b = CreateFrame("Button", nil, menu)
+			local b = create("Button", nil, menu)
 			b:SetHeight(24)
 			b:EnableMouse(true)
 			b:SetPoint("TOPLEFT", menu, "TOPLEFT", 6, y)

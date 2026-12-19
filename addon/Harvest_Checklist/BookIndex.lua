@@ -203,9 +203,11 @@ function FX.posting(name,id,pause)
 		end
 	end
 end
+-- BookStore's entry reader; the postings read through the last one stay (a second run of BookStore,
+-- dev-load's, reads the same kept store)
 function FX.install(entry)
 	lookup = entry
-	FX.resetPostings()
+	if not FX.revisions then FX.resetPostings() end
 end
 function FX.projectMaps(e)
 	for map in pairs(e.maps) do

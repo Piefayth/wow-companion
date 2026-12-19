@@ -39,11 +39,14 @@ local function create()
     end
     created=#FRAMES
 end
-local function call(f,key,...)
-    create()
+local function arguments(...)
     local args={}
     for i=1,select("#",...) do args[i]=literal(select(i,...)) end
-    return ref(f)..":"..key.."("..table.concat(args,",")..")"
+    return table.concat(args,",")
+end
+local function call(f,key,...)
+    create()
+    return ref(f)..":"..key.."("..arguments(...)..")"
 end
 local function flush()
     create()
@@ -73,7 +76,8 @@ for key in ([[
     wrap(key,function(f,...) emit(call(f,key,...)) end)
 end
 wrap("SetGradient",function(f,dir,a,b)
-    local function color(c) return "CreateColor("..table.concat({c:GetRGBA()},",")..")" end
+    create()
+    local function color(c) return "CreateColor("..arguments(c:GetRGBA())..")" end
     emit(ref(f)..":SetGradient("..literal(dir)..","..color(a)..","..color(b)..")")
 end)
 wrap("SetText",function(f)

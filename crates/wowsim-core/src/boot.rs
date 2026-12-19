@@ -1,7 +1,7 @@
 //! The addon manager (`addons.lua`) for every simulator: booted, the eager Companion group with transitive
 //! requirements and present optional dependencies; headless, each addon loaded on request.
 use crate::{
-    host::{Addon, Toc, host_ptr},
+    host::{Addon, host_ptr},
     lua_ffi::{self as ffi, Error, LUA_GLOBALSINDEX, LUA_REGISTRYINDEX, Result, lua_State},
     vm::Simulator,
 };
@@ -12,9 +12,13 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
-fn parse(src: &str) -> Toc {
+pub use crate::host::Toc;
+
+/// Read the ordered files and dependencies from a WoW addon manifest.
+pub fn parse(src: &str) -> Toc {
     let mut t = Toc::default();
     for line in src.trim_start_matches('\u{feff}').lines().map(str::trim) {
         if let Some((key, val)) = line.strip_prefix("##").and_then(|s| s.split_once(':')) {
@@ -85,7 +89,7 @@ unsafe fn push_catalog<'a>(
             ffi::lua_rawset(l, specs);
             ffi::lua_pop(l, 1);
 
-            if companion(t) {
+            if t.metadata.get("Group").is_some_and(|g| g == "WowCompanion") {
                 root_idx += 1;
                 ffi::push_str(l, name);
                 ffi::lua_rawseti(l, roots, root_idx);
@@ -120,11 +124,11 @@ unsafe extern "C-unwind" fn record_nondet(l: *mut lua_State) -> c_int {
 // trees, so only substitute bytecode for identical files in the checkout coverage names.
 /// The checkout whose addon/ the coverage chunks were compiled from and whose tools/cover.lua
 /// collects (`WC_COVERAGE_SOURCE`, set by wc-dev coverage): never the one this exe was built in.
-fn coverage_source() -> Result<PathBuf> {
+pub(crate) fn coverage_source() -> Result<PathBuf> {
     env::var_os("WC_COVERAGE_SOURCE").map(PathBuf::from).ok_or_else(|| Error("missing coverage source".into()))
 }
 
-fn setup_coverage(sim: &mut Simulator) -> Result<()> {
+pub(crate) fn setup_coverage(sim: &mut Simulator) -> Result<()> {
     let Some(dir) = env::var_os("WC_COVERAGE") else {
         return Ok(());
     };
@@ -269,37 +273,8 @@ unsafe fn load_files(
     }
 }
 
-fn companion(t: &Toc) -> bool {
-    t.metadata.get("Group").is_some_and(|g| g == "WowCompanion")
-}
-
-/// Account saves for the eager Companion group and its required dependencies.
-pub fn companion_saves(root: &Path, dirs: &[PathBuf]) -> Result<Vec<PathBuf>> {
-    let all = catalog(root, &[])?;
-    let mut pending: Vec<_> = all.iter()
-        .filter(|(_, a)| companion(&a.toc) && !a.toc.metadata.get("LoadOnDemand")
-            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes")))
-        .map(|(n, _)| n).collect();
-    let mut seen = std::collections::BTreeSet::new();
-    while let Some(name) = pending.pop() {
-        if !seen.insert(name) {
-            continue;
-        }
-        let toc = &all.get(name).ok_or_else(|| Error(format!("missing {name}")))?.toc;
-        pending.extend(&toc.required);
-    }
-    for dir in dirs {
-        let paths: Vec<_> = seen.iter().map(|name| dir.join(format!("{name}.lua")))
-            .filter(|p| p.is_file()).collect();
-        if !paths.is_empty() {
-            return Ok(paths);
-        }
-    }
-    Err(Error("no Companion saves found".into()))
-}
-
 /// Every addon folder in `root`, then each of `extra`, by name.
-fn catalog(root: &Path, extra: &[PathBuf]) -> Result<BTreeMap<String, Addon>> {
+pub(crate) fn catalog(root: &Path, extra: &[PathBuf]) -> Result<BTreeMap<String, Addon>> {
     let mut all = BTreeMap::new();
     crate::record::dir(root);
     for dir in fs::read_dir(root)? {
@@ -379,7 +354,7 @@ unsafe extern "C-unwind" fn is_logged_in_true(l: *mut lua_State) -> c_int {
 
 impl Simulator {
     /// Gives the host `all` and pushes their `(specs, roots)`.
-    unsafe fn register(&mut self, all: BTreeMap<String, Addon>) {
+    unsafe fn register(&mut self, all: Rc<BTreeMap<String, Addon>>) {
         unsafe {
             push_catalog(self.raw_state(), all.iter().map(|(k, v)| (k.as_str(), &v.toc)));
             *(&raw mut (*self.host_ptr()).addons) = all;
@@ -405,7 +380,7 @@ impl Simulator {
         let l = self.raw_state();
         unsafe {
             let top = ffi::lua_gettop(l);
-            self.register(all);
+            self.register(Rc::new(all));
             ffi::lua_pushcfunction(l, load_addon_files);
             ffi::lua_getfield(l, LUA_REGISTRYINDEX, c"dispatch".as_ptr());
             ffi::lua_getfield(l, -1, c"event".as_ptr());
@@ -447,8 +422,16 @@ impl Simulator {
         frames: u32,
         fixture: Option<&str>,
     ) -> Result<Vec<String>> {
+        self.boot_catalog(Rc::new(catalog(root, extra)?), frames, fixture)
+    }
+
+    pub(crate) fn boot_catalog(
+        &mut self,
+        all: Rc<BTreeMap<String, Addon>>,
+        frames: u32,
+        fixture: Option<&str>,
+    ) -> Result<Vec<String>> {
         setup_coverage(self)?;
-        let all = catalog(root, extra)?;
         let l = self.raw_state();
         let mut names = Vec::new();
         unsafe {

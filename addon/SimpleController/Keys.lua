@@ -1,4 +1,4 @@
--- The buttons, with no game API (tested by tools/test_simplecontroller.py): a bar's
+-- The buttons, with no game API (tested by motion::simplecontroller). A bar's
 -- eight, and which bar the buttons held pick (the shoulders and triggers, and any other
 -- a bar's chord has), in the order they were pressed (docs/proposals/ordered-chords.md).
 local _, SC = ...

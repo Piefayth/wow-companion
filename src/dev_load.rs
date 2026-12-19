@@ -44,14 +44,9 @@ pub(crate) fn lease(id: &str, release: bool) -> io::Result<()> {
     if !release {
         permission(&Settings::read()?)?;
     }
-    let answer = strip::ask(Ask::Lease { owner: id.into(), release }, SECONDS, None)?;
-    let reply = String::from_utf8(answer).map_err(io::Error::other)?;
-    if (release && reply.starts_with("RESTORED: ")) || (!release && reply == "RENEWED") {
-        println!("{reply}");
-        Ok(())
-    } else {
-        Err(io::Error::other(reply))
-    }
+    let reply = strip::ask(Ask::Lease { owner: id.into(), release }, SECONDS, None)?;
+    println!("{reply}");
+    Ok(())
 }
 
 pub(crate) fn command(worktree: &Path, mode: Mode<'_>) -> io::Result<()> {
@@ -63,10 +58,8 @@ pub(crate) fn command(worktree: &Path, mode: Mode<'_>) -> io::Result<()> {
         Mode::Load | Mode::Restore => {
             let slot = std::env::var(wow_companion_settings::AGENT_SLOT).ok();
             let holder = serde_json::to_string(&(slot, worktree.canonicalize()?))?;
-            let read = strip::send(r#"WowCompanion_Strip.Send("OWNER " .. WC.Link.PreviewOwner())"#.into(), None)?;
-            let previous = std::str::from_utf8(&read).map_err(io::Error::other)?.strip_prefix("OWNER ")
-                .filter(|s| !s.is_empty()).ok_or_else(|| io::Error::other("cannot read live edit revision"))?;
-            (previous.into(), if mode == Mode::Load { Edit::Load(holder) } else { Edit::Restore(holder) })
+            let previous = strip::send(r#"WCAnswer(true, WC.Link.PreviewOwner())"#.into(), None)?;
+            (previous, if mode == Mode::Load { Edit::Load(holder) } else { Edit::Restore(holder) })
         }
     };
     let Plan { build, files, not_sent } = if mode == Mode::Restore {
@@ -77,13 +70,7 @@ pub(crate) fn command(worktree: &Path, mode: Mode<'_>) -> io::Result<()> {
         return Err(io::Error::other("every change must have a live, restorable copy"));
     }
     if mode == Mode::Load && files.is_empty() { return Err(io::Error::other("nothing to load")) }
-    let reply = String::from_utf8(strip::ask(Ask::Edit { previous, build, action, files }, SECONDS, None)?).map_err(io::Error::other)?;
-    let success = match mode {
-        Mode::Load => reply.starts_with("LOADED "),
-        Mode::Restore => reply.starts_with("RESTORED: "),
-        Mode::Preview { .. } => reply.starts_with("PREVIEW "),
-    };
-    if !success { return Err(io::Error::other(reply)) }
+    let reply = strip::ask(Ask::Edit { previous, build, action, files }, SECONDS, None)?;
     println!("{reply}");
     Ok(())
 }
@@ -185,7 +172,7 @@ const NEVER: &[&str] = &[
 ];
 
 /// What the worktree's own check found no file may run again: { "Addon/File.lua": why }, from
-/// tools/dev_load_refused.txt, which `python -I tools/guard.py tools/load_all.py --again` writes (a file whose
+/// tools/dev_load_refused.txt, which `wowsim load-all --again` writes (a file whose
 /// second run left the session broken, one that uses its addon's private table, one marked
 /// `-- dev-load: never (why)`).
 fn refused(worktree: &Path) -> io::Result<HashMap<String, String>> {

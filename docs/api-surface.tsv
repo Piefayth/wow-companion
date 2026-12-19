@@ -186,7 +186,7 @@ BNGetBlockedInfo	read	no			6	6
 BNGetDisplayName	read	no			1	1		
 BNGetFOFInfo	read	no			1	1		
 BNGetFriendIndex	read	no			2	2		
-BNGetFriendInviteInfo	unknown	no			1	1		
+BNGetFriendInviteInfo	blizzard-lua	no			1	1		
 BNGetInfo	read	no			23	23		
 BNGetNumBlocked	read	no			3	3		
 BNGetNumFOF	read	no			1	1		
@@ -194,7 +194,7 @@ BNGetNumFriendInvites	read	no			10	10
 BNGetNumFriends	read	no			5	5		
 BNGetSelectedBlock	read	no			5	5		
 BNGetSelectedFriend	dormant	no			0	0		
-BNInviteFriend	unknown	no			1	1		
+BNInviteFriend	blizzard-lua	no			1	1		
 BNIsBlocked	read	no			1	1		
 BNIsFriend	read	no			2	2		
 BNIsSelf	read	no			1	1		
@@ -203,11 +203,11 @@ BNRequestFOFInfo	read	no			1	1
 BNRequestInviteFriend	read	no			3	3		
 BNSendFriendInvite	read	no			3	3		
 BNSendFriendInviteByID	read	no			2	2		
-BNSendGameData	unknown	no			1	1		
-BNSendVerifiedBattleTagInvite	unknown	no			1	1		
-BNSendWhisper	unknown	no			1	1		
+BNSendGameData	blizzard-lua	no			1	1		
+BNSendVerifiedBattleTagInvite	blizzard-lua	no			1	1		
+BNSendWhisper	blizzard-lua	no			1	1		
 BNSetBlocked	read	no			1	1		
-BNSetCustomMessage	unknown	no			1	1		
+BNSetCustomMessage	blizzard-lua	no			1	1		
 BNSetFriendFavoriteFlag	read	no			6	6		
 BNSetFriendNote	read	no			2	2		
 BNSetSelectedBlock	read	no			3	3		
@@ -5357,7 +5357,7 @@ CanWithdrawGuildBankMoney	read	no			3	3
 CancelAnimations	blizzard-lua	no			1	1		
 CancelAreaSpiritHeal	change	yes			1	1		CancelAreaSpiritHeal()
 CancelDuel	change	no			4	4		
-CancelEmote	unknown	no			1	1		
+CancelEmote	blizzard-lua	no			1	1		
 CancelItemTempEnchantment	blizzard-lua	no			2	2		
 CancelLogout	change	yes			6	7		CancelLogout()
 CancelMasterLootRoll	dormant	no			0	0		
@@ -6262,7 +6262,7 @@ DisplayInterfaceActionBlockedMessage	blizzard-lua	no			14	16
 DisplayPvpRatingLink	blizzard-lua	no			2	2		
 DisplayUnitPopupTooltip	blizzard-lua	no			2	2		
 DisplayUniversalAccessDialogIfRequiredForVoiceChatKeybind	blizzard-lua	no			2	2		
-DoEmote	unknown	no			1	1		
+DoEmote	blizzard-lua	no			1	1		
 DoMasterLootRoll	change	no			2	2		
 DoReadyCheck	blizzard-lua	no			1	1		
 DoesActivePlayerHaveMentorStatus	blizzard-lua	no			3	3		
@@ -8374,7 +8374,7 @@ InboxFrameItem_OnEnter	blizzard-lua	no			1	1
 InboxFrame_OnClick	blizzard-lua	no			2	2		
 InboxFrame_OnModifiedClick	blizzard-lua	no			1	1		
 InboxItemCanDelete	read	no			4	4		
-InitializeEnumerateContainerFrames	unknown	no			3	3		
+InitializeEnumerateContainerFrames	blizzard-lua	no			3	3		
 InitializeSlotLocationInfo	blizzard-lua	no			2	2		
 InitiateRolePoll	change	yes			2	2		InitiateRolePoll() -> result: bool
 InitiateTrade	change	yes		AllowedWhenUntainted	2	2		InitiateTrade(guid: UnitToken)
@@ -8448,9 +8448,9 @@ IsDisplayChannelOwner	read	no			3	3
 IsDrivableArea	read	yes			1	1		IsDrivableArea() -> result: bool
 IsDropdownButtonIntrinsic	blizzard-lua	no			3	3		
 IsDualWielding	read	yes			4	7		IsDualWielding() -> result: bool
-IsEncounterInProgress	unknown	no			1	1		
-IsEncounterLimitingResurrections	unknown	no			1	1		
-IsEncounterSuppressingRelease	unknown	no			1	1		
+IsEncounterInProgress	blizzard-lua	no			1	1		
+IsEncounterLimitingResurrections	blizzard-lua	no			1	1		
+IsEncounterSuppressingRelease	blizzard-lua	no			1	1		
 IsEquippedAction	blizzard-lua	no			1	1		
 IsEuropeanNumbers	dormant	yes			0	0		IsEuropeanNumbers() -> enabled: bool
 IsEveryoneAssistant	read	no			6	6		
@@ -9851,10 +9851,10 @@ RaidInfoInstance_OnClick	blizzard-lua	no			1	1
 RaidInfoInstance_OnEnter	blizzard-lua	no			1	1		
 RaidInfoInstance_OnMouseDown	blizzard-lua	no			1	1		
 RaidInfoInstance_OnMouseUp	blizzard-lua	no			1	1		
-RaidNotice_AddMessage	unknown	no			1	1		
-RaidNotice_Clear	unknown	no			1	1		
-RaidNotice_FadeInit	unknown	no			1	1		
-RaidNotice_UpdateSlot	unknown	no			1	1		
+RaidNotice_AddMessage	blizzard-lua	no			1	1		
+RaidNotice_Clear	blizzard-lua	no			1	1		
+RaidNotice_FadeInit	blizzard-lua	no			1	1		
+RaidNotice_UpdateSlot	blizzard-lua	no			1	1		
 RaidParentFrame_OnLoad	blizzard-lua	no			1	1		
 RaidParentFrame_SetView	blizzard-lua	no			2	3		
 RaidProfileExists	dormant	no			0	0		
@@ -10105,7 +10105,7 @@ SelectedRealmName	dormant	yes			0	0		SelectedRealmName() -> selectedRealmName: c
 SelectionFrameCancelButton_OnClick	blizzard-lua	no			1	1		
 SelectionFrameOkayButton_OnClick	blizzard-lua	no			1	1		
 SellCursorItem	change	yes			1	1		SellCursorItem()
-SendChatMessage	unknown	no			1	1		
+SendChatMessage	blizzard-lua	no			1	1		
 SendMail	change	no	wiki:noscript		2	2		
 SendMailAttachmentButton_OnClick	blizzard-lua	no			1	1		
 SendMailAttachmentButton_OnDropAny	blizzard-lua	no			2	2		

@@ -1,0 +1,103 @@
+[
+  {
+    "conversation": "main",
+    "title": "Full-Stack Live Panel",
+    "lead": "Real Rust MCP -> TTF -> Lua -> PNG",
+    "replace": true,
+    "sections": [
+      {
+        "id": "sec_status",
+        "kind": "summary",
+        "label": "Build Status",
+        "items": [
+          {
+            "id": "kpi_uptime",
+            "label": "Uptime",
+            "value": "100%",
+            "sub": "23 terrains",
+            "role": "lead",
+            "tone": "good"
+          },
+          {
+            "id": "kpi_trans",
+            "label": "Transports",
+            "value": "13/13",
+            "sub": "all wired"
+          }
+        ]
+      },
+      {
+        "id": "sec_facts",
+        "kind": "facts",
+        "label": "Metrics",
+        "rows": [
+          {
+            "id": "r_trans",
+            "label": "Transports",
+            "value": "13/13",
+            "kind": "text"
+          },
+          {
+            "id": "r_up",
+            "label": "Uptime",
+            "n": 100,
+            "kind": "percent"
+          }
+        ]
+      },
+      {
+        "id": "sec_plan",
+        "kind": "plan",
+        "label": "Pipeline",
+        "steps": [
+          {
+            "id": "s1",
+            "label": "Rust MCP validation",
+            "state": "done"
+          },
+          {
+            "id": "s2",
+            "label": "FSB2 TTF encoding",
+            "state": "done"
+          },
+          {
+            "id": "s3",
+            "label": "Lua PanelBuild render",
+            "state": "running"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "conversation": "main",
+    "patch": [
+      {
+        "op": "upsert_section",
+        "section": {
+          "id": "sec_status",
+          "kind": "summary",
+          "label": "Build Status (Patched)",
+          "items": [
+            {
+              "id": "kpi_uptime",
+              "label": "Uptime",
+              "value": "100%",
+              "sub": "patched live",
+              "role": "lead",
+              "tone": "gold"
+            }
+          ]
+        }
+      },
+      {
+        "op": "remove_section",
+        "id": "sec_plan"
+      }
+    ]
+  },
+  {
+    "conversation": "main",
+    "clear": true
+  }
+]

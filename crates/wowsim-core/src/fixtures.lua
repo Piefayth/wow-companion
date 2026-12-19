@@ -117,8 +117,9 @@ local function seedHarvest()
 end
 local function seedChat()
 	local now = GetServerTime()
+	WowCompanionWindowDB = WowCompanionWindowDB or {}
+	WowCompanionWindowDB.windowSize = 2
 	WowCompanionAgentDB = WowCompanionAgentDB or {}
-	WowCompanionAgentDB.windowSize = 2
 	WowCompanionAgentDB.log = {
 		{ who = "you", at = now - 240, text = "Where is the best place to farm Rugged Leather and what is the current Horde AH price?" },
 		{ who = "claude", at = now - 220, engine = "Claude Opus", text = "Rugged Leather is currently 14s 35c on Horde AH (2,198 listed, ~25k sold/day)." },
@@ -180,12 +181,12 @@ function StartSession()
     local say = WC.Say
     WC.Say = error
     WC.Link.Dispatch({kind = "status", settings = {agents = agents, archived = {}}}, "Mail.state", "status")
-    WC.Link.Dispatch({kind = "context", tokens = 42000, window = 200000}, "Mail.state", "context")
-    WC.Link.Dispatch({kind = "usage", at = GetServerTime(), rows = {{slot = "", engine = "claude", five = 64, week = 82}}}, "Mail.state", "usage")
+    WC.Link.Dispatch({kind = "usage", at = GetServerTime() * 1000, rows = {{
+        slot = "", engine = "claude", five = 64, week = 82,
+        context = {tokens = 42000, window = 200000, estimated = false},
+    }}}, "Mail.state", "usage")
     WC.Say = say
     assert(WC.Link.Settings().agents == agents)
-    local context = WC.AgentStore.ContextSet()[""]
-    assert(context.tokens == 42000 and context.window == 200000)
     seedErrands()
     WC.Errands.SetTracker(false)
     FIRE("AUCTION_HOUSE_SHOW")

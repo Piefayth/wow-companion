@@ -390,7 +390,8 @@ def render():
 PX = 2.7
 ORIGIN = (28.8, 208.8)
 SIZE = (760.0, 520.0)
-SHOT = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "shots", "full4.png")
+import guard as _guard
+SHOT = os.path.join(_guard.data_home(), "shots", "full4.png")
 SLATE = os.path.join(ROOT, "addon", "WowCompanion", "Art", "%s-6.tga")  # Style.lua's STONE
 GLOW_ART = os.path.join(OUT, "Focus-%s-2.tga")  # make_focus_art.py's: Glow and Tab, -<style> after either
 TAB_ART = os.path.join(OUT, "Tab-%s-7.tga")  # make_tab_art.py's

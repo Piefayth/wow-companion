@@ -167,15 +167,11 @@ def _default_base() -> str:
     return git("merge-base", "HEAD", "refs/heads/" + SHARED)
 
 
-def profile_parser(**kwargs):
-    parser = argparse.ArgumentParser(allow_abbrev=False, **kwargs)
-    parser.add_argument("--base", metavar="COMMIT", help="compare measurements to this commit")
-    return parser
-
-
 def suite_args():
     """Leave suite options and unittest selectors to the test runner."""
-    args, rest = profile_parser(add_help=False).parse_known_args()
+    parser = argparse.ArgumentParser(allow_abbrev=False, add_help=False)
+    parser.add_argument("--base", metavar="COMMIT", help="compare measurements to this commit")
+    args, rest = parser.parse_known_args()
     return args, [sys.argv[0], *rest]
 
 

@@ -1,5 +1,4 @@
-# With WOWSIM_ADDONS set to the checkout's addon directory, run
-# wowsim --slice 3000 --saves CLIENT [--archive DIR] [--saves-from DIR]
+# wowsim input-latency --saves --slice 3000 [--archive DIR] [--saves-from DIR]
 # Each entry names a local function and explains how to remove the exception.
 Harvest_Checklist/Checkpoint.lua decodeBlock  Verify each block during the paced read before publication so the directory's synchronous __index can skip hashing it.
 WowCompanion_Errands/Errands.lua measure  Schedule each provider's answer so the watch can read it without resolving every errand synchronously.

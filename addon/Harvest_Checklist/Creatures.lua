@@ -10,6 +10,7 @@ state.facts = state.facts or T.Facts()
 -- what Harvest's records say of where creatures stood: the Compendium's places (T.Places) read them
 function C.Facts() return state.facts end
 C.Kept("places", state, "facts", T.Facts)
+T.Retirer(C.Checkpoint.Retire)
 if not state.listening then
 	state.listening = true
 	C.OnRecord(function(rec, time, _, reach, scope) T.Add(state.facts, rec, time, scope, reach) end, T.RecordKinds(), true)
@@ -39,7 +40,7 @@ local function retry()
 	if delay>0 then C_Timer.After(delay,retry); return end
 	index.due=nil
 	local r=index.head
-	if r then waiting[r]=true; WC.Background(refresh) end
+	if r then waiting[r]=true; WC.Background(refresh, "Creatures") end
 end
 local function read(r)
 	local n,t,h,complete=R.CreatureIdentity(r.id)
@@ -74,7 +75,7 @@ end
 function C.NpcIndexReady()
 	if index.scheduled~=index.revision then
 		index.limit=#indexed; index.remaining=index.limit; index.scheduled=index.revision
-		if index.limit>0 then index.cursor=(index.cursor-1)%index.limit+1; WC.Background(refresh) end
+		if index.limit>0 then index.cursor=(index.cursor-1)%index.limit+1; WC.Background(refresh, "Creatures") end
 	end
 	return index.remaining==0
 end
@@ -103,7 +104,7 @@ function C.NpcUpdate(event,arg,searching)
 		r=records[R.UnitNpc(arg)]
 		if event=="NAME_PLATE_UNIT_ADDED" and r and r.complete then return end
 	end
-	if r and not waiting[r] then waiting[r]=true; WC.Background(refresh) end
+	if r and not waiting[r] then waiting[r]=true; WC.Background(refresh, "Creatures") end
 end
 function C.NpcLabel(id,claim,knownOnly)
 	local r=records[id]

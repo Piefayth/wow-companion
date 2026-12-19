@@ -1,6 +1,7 @@
 ## Interface: 16001
 ## Title: Compendium: Professions and recipes
 ## Notes: Profession lines, spells, recipes, notices, skills, patterns and trainers for Compendium.
+# Trainer lists and ranks derived from Efficient Games (https://efficient.games), CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
 ## Group: WowCompanion
 
 Data.lua

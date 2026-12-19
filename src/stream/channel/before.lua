@@ -1,0 +1,6 @@
+assert(start(1,1)) calibrated()
+play(true) play(true) drain(1)
+assert(#views==1 and WowCompanionLinkDB.stream.spent==1)
+assert(WC.Stream.Join(ad(2,2),2))
+play(true) play(true) drain(2)
+assert(#views==2 and views[2].text=="before reload" and clears==0)

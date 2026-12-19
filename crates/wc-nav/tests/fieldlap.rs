@@ -2,7 +2,7 @@
 use mlua::Table;
 use std::path::PathBuf;
 
-use wc_nav::{env, fieldlap, harness, places};
+use wc_nav::{fieldlap, harness, places};
 
 fn checkout() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -51,8 +51,11 @@ fn table_to_trace(t: &Table) -> fieldlap::TraceData {
 #[test]
 fn fieldlap_and_companion_hud() {
     let root = checkout();
-    let src_path = env::main_checkout_root(&root)
-        .join("player")
+    let Some(player) = wow_companion_settings::player_dir() else {
+        eprintln!("skip fieldlap: companion data home unavailable");
+        return;
+    };
+    let src_path = player
         .join("addons")
         .join("WowCompanion_Preferences")
         .join("FieldLap.lua");

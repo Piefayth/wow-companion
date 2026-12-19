@@ -3,8 +3,8 @@
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
+use wc_casc::{Storage, chunks};
 
-use crate::casc::{Storage, chunks};
 use crate::gamedata;
 
 pub const WATER: u8 = 1;

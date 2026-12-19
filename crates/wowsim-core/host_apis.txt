@@ -1,4 +1,5 @@
 # Written by `wowsim host-apis`; tests/lua.rs holds it current.
+AcceptQuestRecord
 AddBagItem
 AnchorMixin.Get
 AnchorMixin.GetRelativeTo
@@ -12,6 +13,7 @@ AnchorMixin.SetRelativeTo
 BNGetNumFriends
 BreakUpLargeNumbers
 ButtonFrameTemplate_HidePortrait
+BuyMerchantItem
 C_AddOnProfiler.GetAddOnMetric
 C_AddOnProfiler.GetApplicationMetric
 C_AddOnProfiler.GetOverallMetric
@@ -118,6 +120,7 @@ C_Container.GetItemCooldown
 C_Container.PickupContainerItem
 C_Container.SetItemSearch
 C_Container.SplitContainerItem
+C_Container.UseContainerItem
 C_CreatureInfo.GetClassInfo
 C_CreatureInfo.GetCreatureTypeInfo
 C_CurrencyInfo.GetCoinTextureString
@@ -320,6 +323,7 @@ C_UnitAuras.GetPlayerAuraBySpellID
 C_VignetteInfo.GetVignetteInfo
 C_VignetteInfo.GetVignettePosition
 C_VignetteInfo.GetVignettes
+CacheItem
 CanLootUnit
 CanMerchantRepair
 ChatEdit_GetActiveWindow
@@ -339,6 +343,7 @@ ClearCursor
 ClearOverrideBindings
 ClickSendMailItemButton
 CloseMail
+CloseMerchant
 ContainerFrame_GetContainerNumSlots
 CopyTable
 CreateAnchor
@@ -351,6 +356,7 @@ CreateFromMixins
 CreateMacro
 CreateVector2D
 CursorHasItem
+CursorSlot
 DEFAULT_CHAT_FRAME.AddMessage
 DeleteCursorItem
 DeleteInboxItem
@@ -358,6 +364,8 @@ DeleteMacro
 DisplayInterfaceActionBlockedMessage
 DressUpItemLink
 EnumerateFrames
+EquipItem
+EvictItem
 FIRE
 FormatPercentage
 GRAY_FONT_COLOR.GetRGB
@@ -564,6 +572,7 @@ IsMouseButtonDown
 IsPlayerMoving
 IsPlayerSpell
 IsQuestCompletable
+IsSendMailShowing
 IsShiftKeyDown
 IsSpellKnown
 IsSwimming
@@ -583,6 +592,7 @@ NumberFontNormal.SetFont
 NumberFontNormal.SetShadowColor
 NumberFontNormal.SetShadowOffset
 NumberFontNormal.SetTextColor
+OpenMerchant
 PanelTemplates_GetSelectedTab
 PanelTemplates_SetNumTabs
 PanelTemplates_SetTab
@@ -594,15 +604,21 @@ PlaySound
 PlaySoundFile
 PlayerPosition
 Populate
+ProgressQuest
 PutItemInBackpack
 PutItemInBag
 PutKeyInKeyRing
 RED_FONT_COLOR.GetRGB
 RED_FONT_COLOR.GetRGBA
+ReceiveMail
 RegionalUniqueNamesEnabled
 RegisterStateDriver
 RegisterUnitWatch
+ReloadUI
+RemoveBagItem
+RepairAllItems
 ReturnInboxItem
+ReturnedMail
 Round
 SaveBindings
 ScreenFingerprint
@@ -613,12 +629,17 @@ SecureHandlerUnwrapScript
 SecureHandlerWrapScript
 SendMail
 SendMailFrame_SendMail
+SentMail
+SetBag
 SetBinding
 SetBindingClick
 SetBuildInfo
 SetCVar
+SetDead
+SetInboxCOD
 SetItemRef
 SetModifiers
+SetMoney
 SetMouseMode
 SetOverrideBinding
 SetOverrideBindingClick
@@ -658,6 +679,7 @@ TakeTaxiNode
 TaxiGetNodeSlot
 TaxiNodeCost
 TooltipDataProcessor.AddTooltipPostCall
+TurnInQuest
 UnitAffectingCombat
 UnitCanAttack
 UnitClass

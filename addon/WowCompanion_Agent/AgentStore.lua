@@ -2,7 +2,16 @@
 -- session-wide handles kept across dev-load (WC.Kept("Agent/Store")). Loaded first so
 -- every sibling file depends strictly downward with zero raw DB or frame reads.
 
-WC.Saved("WowCompanion_Agent", "WowCompanionAgentDB")
+-- Retired/moved top-level keys discarded once at load (panels moved to
+-- WowCompanionPanelsDB; windowSize/windowScale moved to WowCompanionWindowDB;
+-- the rest belonged to retired Agent UI/chord features).
+local RETIRED = {
+	"panels", "windowSize", "windowScale", "windowFontScale",
+	"frameLook", "wellStyle", "convLook", "focusGlow", "offers",
+	"viewSlot", "windowCombat", "contextSize",
+	"chords", "chordsFixed", "chordStats", "chordMisses",
+}
+WC.Saved("WowCompanion_Agent", "WowCompanionAgentDB", nil, RETIRED)
 
 local K = WC.Kept("Agent/Store")
 K.viewSlot = K.viewSlot or ""
@@ -59,15 +68,6 @@ end
 
 function S.UnreadSet()
 	return S.Table("unread")
-end
-
-function S.ContextSet()
-	return S.Table("contextSize")
-end
-
-function S.Compacting(slot)
-	local c = S.ContextSet()[slot or ""]
-	return c and c.compacting or false
 end
 
 function S.EngineLabel(slot)

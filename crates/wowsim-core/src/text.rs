@@ -84,7 +84,7 @@ pub struct Lines {
     pub truncated: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Fonts {
     faces: Vec<FontArc>,
     names: HashMap<String, usize>,

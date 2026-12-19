@@ -55,7 +55,7 @@ unsafe fn stack(l: *mut ffi::lua_State) -> String {
     out.join(" < ")
 }
 
-/// What the VM was resizing (`build.rs`'s `global_State::alloc_trace.what`), as the site's first frame.
+/// The VM's `global_State::alloc_trace.what` tag names the site's first frame.
 const WHAT: [&str; 5] = [
     "",
     "[thread stack] < ",

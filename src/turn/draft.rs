@@ -22,6 +22,7 @@ pub(crate) fn launch(slot: &str, job: u64, attempt: u32) -> String {
 struct Edit<'a> {
     file: Option<&'a str>,
     append: bool,
+    update: bool,
     clear: bool,
     headers: Map<String, Value>,
 }
@@ -38,12 +39,14 @@ impl<'a> Edit<'a> {
             match (kind, arg.as_str()) {
                 (_, "--file") if edit.file.is_none() => edit.file = Some(args.next()?),
                 (Chat, "--append") | (Panel, "--add") if !edit.append => edit.append = true,
+                (Panel, "--update") if !edit.update => edit.update = true,
                 (Panel, "--title" | "--lead" | "--to" | "--part") => {
                     if edit.headers.insert(arg[2..].into(), Value::String(args.next()?.clone())).is_some() { return None }
                 }
                 _ => return None,
             }
         }
+        if edit.update && (edit.append || !edit.headers.is_empty()) { return None }
         if !edit.headers.is_empty() && !edit.append && edit.file.is_some() { return None }
         Some(edit)
     }
@@ -60,6 +63,10 @@ impl<'a> Edit<'a> {
         let from = store.explicit();
         if self.clear {
             store.replace(from, None)?;
+            return Ok(());
+        }
+        if self.update {
+            store.update_in_place(from, read_json(input)?)?;
             return Ok(());
         }
         if !self.append && self.headers.is_empty() {
@@ -223,15 +230,24 @@ impl PanelStore {
         Ok(Self { file: local.join("panels").join(format!("{}.json", slot.wire())), slot: slot.key() })
     }
 
+    fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        fs::File::open(path)?.take((panel::INPUT_LIMIT + 256) as u64).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
+
     // A file that is not a snapshot (an older companion's) holds no panel.
-    fn read_snapshot(path: &Path) -> io::Result<Snapshot> {
-        let file = fs::File::open(path)?;
-        let snapshot: Snapshot = serde_json::from_reader(io::BufReader::new(file.take((panel::INPUT_LIMIT + 256) as u64)))
+    fn parse_snapshot(bytes: &[u8]) -> io::Result<Snapshot> {
+        let snapshot: Snapshot = serde_json::from_slice(bytes)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         if !crate::wire::panel_revision(snapshot.page, snapshot.rev) || (snapshot.page == 0) != (snapshot.rev == 0) {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid panel revision"));
         }
         Ok(snapshot)
+    }
+
+    fn read_snapshot(path: &Path) -> io::Result<Snapshot> {
+        Self::parse_snapshot(&Self::read_bytes(path)?)
     }
 
     pub(crate) fn latest(&self) -> io::Result<Snapshot> {
@@ -283,14 +299,7 @@ impl PanelStore {
         }
     }
 
-    /// The write, numbered under the file's lock; `None` when `source` names a
-    /// write already taken. `replace` starts an idle source's new page.
-    fn update(&self, source: Source, replace: bool, merge: impl FnOnce(Value) -> io::Result<Value>) -> io::Result<Option<u64>> {
-        let _lock = self.lock()?;
-        let prev = match self.latest() {
-            Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::InvalidData) => Snapshot::default(),
-            other => other?,
-        };
+    fn apply_locked(&self, prev: Snapshot, source: Source, replace: bool, merge: impl FnOnce(Value) -> io::Result<Value>) -> io::Result<Option<u64>> {
         let mut next = prev.clone();
         let (writer, fresh) = match source {
             Source::Idle => (None, replace),
@@ -313,6 +322,36 @@ impl PanelStore {
         }
         self.write(&next)?;
         Ok(Some(next.rev))
+    }
+
+    /// The write, numbered under the file's lock; `None` when `source` names a
+    /// write already taken. `replace` starts an idle source's new page.
+    fn update(&self, source: Source, replace: bool, merge: impl FnOnce(Value) -> io::Result<Value>) -> io::Result<Option<u64>> {
+        let _lock = self.lock()?;
+        let prev = match self.latest() {
+            Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::InvalidData) => Snapshot::default(),
+            other => other?,
+        };
+        self.apply_locked(prev, source, replace, merge)
+    }
+
+    /// Replace an idle panel's body in place on its existing page (skipping
+    /// identical writes). Starts a new page only when the panel is closed,
+    /// empty, or owned by a turn.
+    pub(crate) fn update_in_place(&self, source: Source, page: Value) -> io::Result<Option<u64>> {
+        if !page.is_object() {
+            return Err(io::Error::other("expected a panel object"));
+        }
+        let _lock = self.lock()?;
+        let prev = match self.latest() {
+            Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::InvalidData) => Snapshot::default(),
+            other => other?,
+        };
+        let replace = matches!(source, Source::Idle) && prev.owner.is_some();
+        if !replace && !prev.body.is_null() && prev.body == page {
+            return Ok(None);
+        }
+        self.apply_locked(prev, source, replace, |_| Ok(page))
     }
 
     pub(crate) fn add(&self, source: Source, fields: Map<String, Value>) -> io::Result<Option<u64>> {
@@ -661,12 +700,15 @@ struct Slot {
     /// What keeps the slot from being carried, as last said: a refusal that
     /// persists is said once, not at every pass.
     refused: Option<String>,
+    /// Raw file `(len, crc32)` last inspected cleanly, so unchanged panel files
+    /// skip JSON parsing and wire encoding on every 250 ms poll.
+    fingerprint: Option<(usize, u32)>,
 }
 
 pub(crate) struct Seen([Slot; crate::stream::CONVERSATIONS]);
 
 impl Default for Seen {
-    fn default() -> Self { Self([const { Slot { carried: None, refused: None } }; crate::stream::CONVERSATIONS]) }
+    fn default() -> Self { Self([const { Slot { carried: None, refused: None, fingerprint: None } }; crate::stream::CONVERSATIONS]) }
 }
 
 fn report(refused: &mut Option<String>, slot: &str, now: Option<String>) {
@@ -696,25 +738,39 @@ pub(crate) fn carry_new(local: &Path, seen: &mut Seen, carry: Carry<'_>) {
         let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { continue };
         let Some(slot) = crate::typed::conversation(stem) else { continue };
         let Some(conv) = crate::stream::conversation(slot) else { continue };
-        let Ok(mut snapshot) = PanelStore::read_snapshot(&path) else { continue };
-        let Slot { carried, refused } = &mut seen.0[conv as usize];
+        let Ok(bytes) = PanelStore::read_bytes(&path) else { continue };
+        let fp = (bytes.len(), crc32fast::hash(&bytes));
+        let Slot { carried, refused, fingerprint } = &mut seen.0[conv as usize];
+        if carried.is_some() && refused.is_none() && *fingerprint == Some(fp) { continue }
+        let Ok(mut snapshot) = PanelStore::parse_snapshot(&bytes) else { continue };
         let carried = match carried {
             Some(carried) => carried,
             last @ None => match crate::inbox::held_of(local, &held_key(slot)).and_then(|held| Ok(start(held, shown(local, slot)?))) {
                 Ok(start) => last.insert(start),
-                Err(err) => { report(refused, slot, Some(format!("waits for the inbox and the game's save: {err}"))); continue }
+                Err(err) => {
+                    *fingerprint = None;
+                    report(refused, slot, Some(format!("waits for the inbox and the game's save: {err}")));
+                    continue;
+                }
             },
         };
+        let mut renumbered = false;
         let result = snapshot.encode(slot).and_then(|encoded| {
             if !snapshot.needs_number(&encoded.0, carried) { return Ok(encoded) }
+            renumbered = true;
             snapshot = PanelStore::in_dir(local, slot)?.renumber(carried.0)?;
             snapshot.encode(slot)
         });
         let (msg, bytes) = match result {
             Ok(value) => value,
-            Err(err) => { report(refused, slot, Some(format!("not carried: {err}"))); continue }
+            Err(err) => {
+                *fingerprint = None;
+                report(refused, slot, Some(format!("not carried: {err}")));
+                continue;
+            }
         };
         report(refused, slot, None);
+        *fingerprint = (!renumbered).then_some(fp);
         if snapshot.rev <= carried.0 { continue }
         *carried = (snapshot.rev, Some(msg.lua()));
         carry(held_key(slot), msg, snapshot.rev, (conv, crate::stream::Panel { rev: snapshot.rev, bytes }));
@@ -1310,4 +1366,56 @@ fn panel_store_patch_preserves_and_updates_section_weights_and_rejects_text_styl
         assert!(store.patch(Source::Idle, Map::new(), bad).is_err());
     }
     assert_eq!(store.latest().unwrap().rev, rev);
+}
+
+#[test]
+fn panel_draft_update_keeps_idle_page_and_skips_identical_writes() {
+    let dir = &crate::stream::fixtures().0;
+    let store = PanelStore::in_dir(dir, "c2").unwrap();
+    let put = |args: &[&str], input: &str| {
+        let args: Vec<_> = args.iter().map(|s| s.to_string()).collect();
+        Edit::parse(Panel, &args).unwrap().submit_panel(&store, &mut input.as_bytes())
+    };
+    assert!(Edit::parse(Panel, &["--update".into(), "--add".into()]).is_none());
+    assert!(Edit::parse(Panel, &["--update".into(), "--title".into(), "X".into()]).is_none());
+
+    let mut seen = Seen::default();
+    let mut pass = || {
+        let mut carried = Vec::new();
+        carry_new(dir, &mut seen, &mut |_, _, rev, _| carried.push(rev));
+        carried
+    };
+
+    put(&["--update"], r#"{"title":"WC Orch","sections":[{"id":"s","kind":"text","body":"v1"}]}"#).unwrap();
+    assert_eq!(pass(), [1]);
+    let first = store.latest().unwrap();
+    assert_eq!((first.rev, first.page), (1, 1));
+
+    // Identical body is a no-op: no rev bump, nothing new to carry.
+    put(&["--update"], r#"{"title":"WC Orch","sections":[{"id":"s","kind":"text","body":"v1"}]}"#).unwrap();
+    assert_eq!(store.latest().unwrap().rev, 1);
+    assert_eq!(pass(), Vec::<u64>::new());
+
+    // Changed body updates the same idle page in place.
+    put(&["--update"], r#"{"title":"WC Orch","sections":[{"id":"s","kind":"text","body":"v2"}]}"#).unwrap();
+    assert_eq!(pass(), [2]);
+    let second = store.latest().unwrap();
+    assert_eq!((second.rev, second.page), (2, 1), "--update keeps the existing idle page");
+    assert_eq!(pass(), Vec::<u64>::new(), "unchanged fingerprint skips carrying");
+
+    // After a clear, --update starts a fresh page.
+    put(&["--clear"], "").unwrap();
+    assert_eq!(pass(), [3]);
+    put(&["--update"], r#"{"title":"WC Orch","sections":[{"id":"s","kind":"text","body":"v3"}]}"#).unwrap();
+    assert_eq!(pass(), [4]);
+    let reopened = store.latest().unwrap();
+    assert_eq!((reopened.rev, reopened.page), (4, 4));
+
+    // Over a turn-owned panel, an idle --update starts its own idle page rather than mutating the turn's.
+    store.replace(Source::Turn { job: 9, attempt: 1, at: None }, Some(json!({"to":"item:9"}))).unwrap();
+    assert_eq!(pass(), [5]);
+    put(&["--update"], r#"{"title":"WC Orch","sections":[{"id":"s","kind":"text","body":"v4"}]}"#).unwrap();
+    assert_eq!(pass(), [6]);
+    let after_turn = store.latest().unwrap();
+    assert_eq!((after_turn.rev, after_turn.page, after_turn.job()), (6, 6, 0));
 }

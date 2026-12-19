@@ -263,11 +263,12 @@ def main():
     pack = eglink_pack.Pack()
     pack.add("1.60.1.1")
     recs = pack.records()
-    ti8467 = dict(recs["turnIn"]).get(8467, "").split("\t")
+    quest = dict(recs["quest"])[8467].split("\t")
+    assert quest[12] == "1" and quest[16] == "576,3,,50;87,-5,,-500;529,0,7500,75"
+    ti8467 = dict(recs["turnIn"])[8467].split("\t")
     want_ti = [
         "1,0,H,Scourge,55,566,0,,,,e,2;2,1,H,Skyborne,60,0,1200,1,1,5,c,1",
         "1,576,50,-2785,5;2,576,55,-2730,",
-        "576,3,,50;87,-5,,-500;529,0,7500,75",
         "1",
     ]
     if ti8467 != want_ti:

@@ -15,9 +15,11 @@ mod cbor;
 mod host;
 #[cfg(feature = "lua")]
 pub mod inspect;
+#[cfg(feature = "lua")]
+pub mod installation;
 mod layout;
 #[cfg(feature = "lua")]
-pub mod lua_ffi;
+pub use wowsim_lua as lua_ffi;
 #[cfg(feature = "lua")]
 pub mod pack;
 pub mod record;
@@ -26,3 +28,5 @@ pub mod text;
 pub mod tree;
 #[cfg(feature = "lua")]
 pub mod vm;
+#[cfg(feature = "lua")]
+pub mod offline;

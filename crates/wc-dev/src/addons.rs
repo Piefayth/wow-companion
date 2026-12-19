@@ -1,14 +1,13 @@
 use crate::{
+    bindings::{Analyses, Kind},
     graph::{Graph, Set, closure, cycles, join},
     lexer::{Code, lex},
     source,
 };
-use anyhow::{Context, Result};
+use anyhow::Result;
 use rayon::prelude::*;
 use std::{
     collections::BTreeMap,
-    fs::File,
-    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -17,7 +16,7 @@ pub struct Addon {
     pub deps: Set,
     optional: Set,
     saves: Set,
-    pub files: Vec<(String, String)>,
+    files: Vec<String>,
     omitted_generated: bool,
     loads: Set,
     pub sends: Set,
@@ -32,11 +31,14 @@ pub struct Addons {
 }
 
 impl Addon {
-    pub fn handwritten<'a>(&'a self, name: &'a str) -> impl Iterator<Item = (&'a str, PathBuf)> {
+    pub fn paths<'a>(&'a self, name: &'a str) -> impl Iterator<Item = (&'a str, PathBuf)> {
         self.files
             .iter()
-            .filter(move |(rel, _)| !generated(name, rel))
-            .map(move |(rel, _)| (rel.as_str(), Path::new("addon").join(name).join(rel)))
+            .map(move |rel| (rel.as_str(), Path::new("addon").join(name).join(rel)))
+    }
+
+    pub fn handwritten<'a>(&'a self, name: &'a str) -> impl Iterator<Item = (&'a str, PathBuf)> {
+        self.paths(name).filter(move |(rel, _)| !generated(name, rel))
     }
 }
 pub fn generated_pack(name: &str) -> bool {
@@ -64,35 +66,6 @@ fn pack(name: &str, rel: &str) -> bool {
     name.starts_with("WowCompanion_Walk") && matches!(rel, "Map.lua" | "Tiles.lua")
         || name.starts_with("Compendium_") && (rel == "Data.lua" || rel.starts_with("Data_"))
         || name == "WowCompanion_Items" && matches!(rel, "Data.lua" | "Availability.lua")
-}
-
-// Dependency references in generated packs live in the first five 1024-character reads.
-fn header(raw: &str) -> String {
-    let mut s = raw;
-    let mut head = String::new();
-    for _ in 0..5 {
-        if s.is_empty() {
-            break;
-        }
-        let n = s
-            .chars()
-            .take(1024)
-            .take_while(|&c| c != '\n')
-            .map(char::len_utf8)
-            .sum::<usize>();
-        let len = n + usize::from(s.as_bytes().get(n) == Some(&b'\n') && s[..n].chars().count() < 1024);
-        let line = &s[..len];
-        s = &s[len..];
-        if line.chars().count() >= 256 {
-            if let Some(m) = re!(r#"=\s*(?:"|\[=+\[)"#).find(line) {
-                head.push_str(&line[..m.start()]);
-                head.push_str("= \"\"\n");
-                continue;
-            }
-        }
-        head.push_str(line);
-    }
-    head
 }
 
 fn boot_value(value: &str) -> Option<String> {
@@ -139,7 +112,8 @@ pub fn tracked() -> Result<Option<Set>> {
         .map(PathBuf::from)
         .unwrap_or_else(|| dir.join("index"));
     // ls-files --cached depends on the index, never the working file timestamps.
-    let fingerprint = || Some(*blake3::keyed_hash(&crate::memo::binary()?, &std::fs::read(&index).ok()?).as_bytes());
+    let fingerprint =
+        || Some(*blake3::keyed_hash(&crate::memo::binary()?, &std::fs::read(&index).ok()?).as_bytes());
     let key = fingerprint();
     if let Some(paths) = key.and_then(|k| crate::memo::load("tracked", &k)) {
         return Ok(Some(paths));
@@ -201,14 +175,15 @@ pub fn manifests(inventory: &Inventory, tracked: Option<&Set>, check: bool) -> R
                 let (key, value) = (key.trim(), value.trim());
                 if matches!(
                     key,
-                    "Dependencies" | "RequiredDeps" | "SavedVariables" | "SavedVariablesPerCharacter" | "OptionalDeps"
+                    "Dependencies"
+                        | "RequiredDeps"
+                        | "SavedVariables"
+                        | "SavedVariablesPerCharacter"
+                        | "OptionalDeps"
                 ) {
                     fields.insert(key, csv(value));
                 }
-                if !matches!(
-                    key,
-                    "Group" | "Dependencies" | "RequiredDeps" | "Deps" | "Dep"
-                ) {
+                if !matches!(key, "Group" | "Dependencies" | "RequiredDeps" | "Deps" | "Dep") {
                     continue;
                 }
                 if let Some(v) = boot_value(value) {
@@ -243,7 +218,7 @@ pub fn manifests(inventory: &Inventory, tracked: Option<&Set>, check: bool) -> R
                 }
                 continue;
             }
-            a.files.push((rel, String::new()));
+            a.files.push(rel);
         }
         result.parts.insert(name, a);
     }
@@ -264,12 +239,13 @@ pub fn manifests(inventory: &Inventory, tracked: Option<&Set>, check: bool) -> R
 
 pub type Parsed<'a> = BTreeMap<&'a PathBuf, Code<'a>>;
 
-pub fn scan(result: &mut Addons, raw: &Sources, parsed: &Parsed, check: bool) -> Result<()> {
+pub fn scan(result: &mut Addons, parsed: &Parsed) -> Result<()> {
     result.parts.par_iter_mut().try_for_each(|(name, a)| -> Result<_> {
         let calls: Vec<_> = a
             .files
-            .par_iter_mut()
-            .map(|(rel, code)| scan_file(name, rel, code, raw, parsed, check))
+            .par_iter()
+            .filter(|rel| !pack(name, rel))
+            .map(|rel| scan_file(&Path::new("addon").join(name).join(rel), parsed))
             .collect::<Result<_>>()?;
         for (method, value) in calls.into_iter().flatten() {
             let set = match method.as_str() {
@@ -286,50 +262,16 @@ pub fn scan(result: &mut Addons, raw: &Sources, parsed: &Parsed, check: bool) ->
     Ok(())
 }
 
-fn scan_file(
-    name: &str,
-    rel: &str,
-    code: &mut String,
-    raw: &Sources,
-    parsed: &Parsed,
-    check: bool,
-) -> Result<Vec<(String, String)>> {
-    let data = pack(name, rel);
+fn scan_file(path: &PathBuf, parsed: &Parsed) -> Result<Vec<(String, String)>> {
     let mut found = Vec::new();
-    if data && !check {
-        return Ok(found);
-    }
-    let path = Path::new("addon").join(name).join(rel);
-    let owned;
-    let text = if let Some(s) = raw.get(&path) {
-        s
-    } else {
-        owned = if data {
-            let mut bytes = Vec::new();
-            File::open(&path)
-                .with_context(|| path.display().to_string())?
-                .take(5 * 1024 * 4)
-                .read_to_end(&mut bytes)?;
-            source::normalize(String::from_utf8_lossy(&bytes).into_owned())
-        } else {
-            source::read(&path)?
-        };
-        &owned
-    };
-    if data {
-        *code = lex(&header(text)).text;
-        return Ok(found);
-    }
-    let local;
-    let file = if let Some(c) = parsed.get(&path) {
+    let (text, local);
+    let file = if let Some(c) = parsed.get(path) {
         c
     } else {
-        local = lex(text);
+        text = source::read(path)?;
+        local = lex(&text);
         &local
     };
-    if check {
-        code.clone_from(&file.text);
-    }
     for (i, t) in file.tokens.iter().enumerate() {
         let Some(value) = t.literal() else { continue };
         let at = |n: usize| file.tokens.get(n).map_or("", |v| v.s);
@@ -355,21 +297,6 @@ fn scan_file(
     Ok(found)
 }
 
-fn locals(text: &str) -> Set {
-    let mut set = Set::new();
-    for pattern in [
-        re!(r"\blocal\s+(?:function\s+([A-Za-z_]\w*)|([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*))"),
-        re!(r"\bfunction\b[^(]*\(([^)]*)\)"),
-        re!(r"\bfor\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s+(?:in|=)"),
-    ] {
-        for m in pattern.captures_iter(text) {
-            set.extend(csv(m.get(1).or_else(|| m.get(2)).unwrap().as_str()));
-        }
-    }
-    set.remove("...");
-    set
-}
-
 fn external(word: &str) -> Option<&str> {
     Some(match word {
         "DungeonNavFrame" | "DungeonNavLocator" | "DungeonNavUrlBox" => "DungeonNav",
@@ -381,35 +308,32 @@ fn external(word: &str) -> Option<&str> {
 }
 
 impl Addons {
-    pub fn violations(&self) -> Set {
+    pub fn violations(&self, parsed: &Analyses) -> Set {
+        // Only globals and direct WC members cross addon boundaries.
         let mut names = Graph::new();
-        let mut subs = Graph::new();
         let files: Vec<_> = self
             .parts
-            .par_iter()
-            .flat_map_iter(|(name, a)| a.files.iter().map(move |(rel, text)| (name, rel, text, locals(text))))
+            .iter()
+            .flat_map(|(name, addon)| {
+                addon
+                    .paths(name)
+                    .map(move |(rel, path)| (name, rel, &parsed[&path].accesses))
+            })
             .collect();
         for (name, a) in &self.parts {
             for save in &a.saves {
                 names.entry(save.clone()).or_default().insert(name.clone());
             }
         }
-        for &(name, _, text, ref mine) in &files {
-            for m in re!(r"(?m)^(?:function\s+([A-Za-z_]\w*)\s*\(|([A-Za-z_]\w*)\s*=)").captures_iter(text) {
-                if m.get(2).is_some() && text[m.get(0).unwrap().end()..].starts_with('=') {
-                    continue;
+        for &(name, _, accesses) in &files {
+            for access in accesses {
+                let path = &access.path;
+                if matches!(access.kind, Kind::Write | Kind::Function | Kind::Namespace)
+                    && !path.starts_with(['$', '@'])
+                    && !path.strip_prefix("WC.").unwrap_or(path).contains('.')
+                {
+                    names.entry(path.clone()).or_default().insert(name.clone());
                 }
-                let word = m.get(1).or_else(|| m.get(2)).unwrap().as_str();
-                if !mine.contains(word) {
-                    names.entry(word.into()).or_default().insert(name.clone());
-                }
-            }
-            for m in re!(r"(?:\bfunction\s+WC\.([A-Za-z_]\w*)\s*\(|\bWC\.([A-Za-z_]\w*)\s*=)").captures_iter(text) {
-                if m.get(2).is_some() && text[m.get(0).unwrap().end()..].starts_with('=') {
-                    continue;
-                }
-                let word = m.get(1).or_else(|| m.get(2)).unwrap().as_str();
-                subs.entry(word.into()).or_default().insert(name.clone());
             }
         }
         names.insert("WC".into(), Set::from(["WowCompanion".into()]));
@@ -442,77 +366,35 @@ impl Addons {
         }
         let reads: Vec<_> = files
             .into_par_iter()
-            .map(|(name, rel, text, mine)| {
+            .map(|(name, rel, accesses)| {
                 let mut errors = Set::new();
                 let mut uses = Set::new();
                 let mut seen = std::collections::HashSet::new();
                 let declared = &decl[name];
-                for m in re!(r"\b[A-Za-z_][A-Za-z0-9_]*\b").find_iter(text) {
-                    let w = m.as_str();
-                    let prefix = &text[..m.start()];
-                    let sub = prefix
-                        .strip_suffix("WC.")
-                        .is_some_and(|s| !s.chars().next_back().is_some_and(crate::word));
-                    if !sub {
-                        let rest = text[m.end()..].trim_start();
-                        if prefix.ends_with(['.', ':'])
-                            || rest.starts_with('=') && !rest.starts_with("==")
-                            || mine.contains(w)
-                            || matches!(
-                                w,
-                                "_G" | "self"
-                                    | "true"
-                                    | "false"
-                                    | "nil"
-                                    | "and"
-                                    | "or"
-                                    | "not"
-                                    | "end"
-                                    | "then"
-                                    | "do"
-                                    | "if"
-                                    | "else"
-                                    | "elseif"
-                                    | "for"
-                                    | "while"
-                                    | "repeat"
-                                    | "until"
-                                    | "function"
-                                    | "local"
-                                    | "return"
-                                    | "break"
-                                    | "in"
-                            )
-                        {
-                            continue;
-                        }
-                        if let Some(owner) = external(w) {
-                            if !declared.contains(owner) {
-                                errors.insert(format!("undeclared {name} -> {owner} ({w})"));
-                            }
-                            continue;
-                        }
-                    }
-                    let Some(own) = (if sub { &subs } else { &names }).get(w) else {
+                for access in accesses {
+                    if access.kind != Kind::Read {
                         continue;
-                    };
-                    if own.contains(name) || !seen.insert((sub, w)) {
+                    }
+                    let w = access.path.as_str();
+                    if let Some(owner) = external(w) {
+                        if !declared.contains(owner) {
+                            errors.insert(format!("undeclared {name} -> {owner} ({w})"));
+                        }
+                        continue;
+                    }
+                    let Some(own) = names.get(w) else { continue };
+                    if own.contains(name) || !seen.insert(w) {
                         continue;
                     }
                     uses.extend(own.iter().cloned());
-                    if !sub
-                        && own
-                            .iter()
-                            .any(|o| self.parts.get(o).is_some_and(|owner| owner.saves.contains(w)))
+                    if own
+                        .iter()
+                        .any(|o| self.parts.get(o).is_some_and(|owner| owner.saves.contains(w)))
                     {
                         errors.insert(format!("save {name}/{rel} -> {} ({w})", join(own, "/")));
                     }
                     if own.is_disjoint(declared) {
-                        errors.insert(format!(
-                            "undeclared {name} -> {} ({}{w})",
-                            join(own, "/"),
-                            if sub { "WC." } else { "" }
-                        ));
+                        errors.insert(format!("undeclared {name} -> {} ({w})", join(own, "/")));
                     }
                 }
                 (name, uses, errors)
@@ -563,6 +445,52 @@ impl Addons {
 mod tests {
     use super::*;
 
+    fn check(addons: &mut Addons, raw: &Sources) -> Set {
+        let code = raw.iter().map(|(p, s)| (p, lex(s))).collect();
+        scan(addons, &code).unwrap();
+        addons.violations(&crate::lua::analyze(&code).unwrap())
+    }
+
+    #[test]
+    fn explicit_globals_ignore_local_bindings() {
+        for definition in [
+            "CreateFrame(kind(), 'WCTalkKey')",
+            "_G['WCTalkKey'] = 1",
+            "_G.WCTalkKey = 1",
+        ] {
+            for expr in ["_G.WCTalkKey", "_G['WCTalkKey']"] {
+                let mut addons = Addons::default();
+                let mut raw = Sources::new();
+                for (name, lua) in [("A", definition.to_owned()), ("B", format!("local WCTalkKey = {expr}"))] {
+                    raw.insert(Path::new("addon").join(name).join("Main.lua"), lua);
+                    addons
+                        .parts
+                        .entry(name.into())
+                        .or_default()
+                        .files
+                        .push("Main.lua".into());
+                }
+                assert_eq!(
+                    check(&mut addons, &raw),
+                    Set::from(["undeclared B -> A (WCTalkKey)".into()])
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn local_tables_and_dynamic_frame_names_do_not_publish_globals() {
+        let mut addons = Addons::default();
+        for name in ["Owner", "Reader"] {
+            addons.parts.entry(name.into()).or_default().files.push("Main.lua".into());
+        }
+        let raw = Sources::from([
+            ("addon/Owner/Main.lua".into(), "local _G = {}\n_G.X = 1\nCreateFrame('Frame', 'Prefix' .. suffix)".into()),
+            ("addon/Reader/Main.lua".into(), "print(X, Prefix)".into()),
+        ]);
+        assert!(check(&mut addons, &raw).is_empty());
+    }
+
     #[test]
     fn reads_are_checked_against_owners_and_declared_edges() {
         let mut parts = Addons::default();
@@ -571,7 +499,7 @@ mod tests {
             "Owner".into(),
             Addon {
                 saves: Set::from(["Secret".into()]),
-                files: vec![("Defs.lua".into(), "Api = {}\nWC.Other = {}".into())],
+                files: vec!["Defs.lua".into()],
                 ..Default::default()
             },
         );
@@ -581,22 +509,25 @@ mod tests {
             Addon {
                 optional: Set::from(["Other".into()]),
                 loads: Set::from(["LayerSwap".into()]),
-                files: vec![(
-                    "Read.lua".into(),
-                    "local Api=1\nlocal x=Secret\nWC.Other.run()\nGearQuest.show()".into(),
-                )],
+                files: vec!["Read.lua".into()],
                 ..Default::default()
             },
         );
         parts.graph.insert("Reader".into(), Set::from(["Other".into()]));
+        let raw = Sources::from([
+            ("addon/Owner/Defs.lua".into(), "Api = {}\nWC.Other = {}\n_G.OwnerGlobal = 1\nCreateFrame('Button', 'OwnerFrame')".into()),
+            ("addon/Reader/Read.lua".into(), "local Api=1\nlocal x=Secret\nWC.Other.run()\nGearQuest.show()\nlocal f=_G.OwnerFrame\nlocal g=_G['OwnerGlobal']".into()),
+        ]);
         assert_eq!(
-            parts.violations(),
+            check(&mut parts, &raw),
             [
                 "undeclared Owner -> WowCompanion (WC)",
                 "undeclared Reader -> WowCompanion (WC)",
                 "save Reader/Read.lua -> Owner (Secret)",
                 "undeclared Reader -> Owner (Secret)",
                 "undeclared Reader -> Owner (WC.Other)",
+                "undeclared Reader -> Owner (OwnerFrame)",
+                "undeclared Reader -> Owner (OwnerGlobal)",
                 "undeclared Reader -> GearQuestForever (GearQuest)",
                 "undeclared Reader -> LayerSwap (IsAddOnLoaded/LoadAddOn)",
                 "unused Reader -> Other"
@@ -609,10 +540,6 @@ mod tests {
 
     #[test]
     fn packs_and_game_types() {
-        assert_eq!(
-            header(&format!("d=\"{}\"\nb\nc\nd\ne\nf\n", "z".repeat(300))),
-            "d= \"\"\nb\nc\nd\ne\n"
-        );
         assert_eq!(boot_value("A [AllowLoadGameType Foo, Camelot]").as_deref(), Some("A"));
         assert_eq!(boot_value("A [ExcludeLoadGameType Mainline]"), None);
         assert!(pack("WowCompanion_Walk1_4", "Tiles.lua"));
@@ -652,11 +579,16 @@ mod tests {
         ]);
         let mut addons = manifests(&Inventory { tocs, lua }, Some(&tracked), true).unwrap();
         let mut raw = Sources::new();
-        raw.insert(PathBuf::from("addon/WowCompanion_Link/Link.lua"), "LinkApi = {}\n".into());
-        raw.insert(PathBuf::from("addon/WowCompanion_Agent/Core.lua"), "local x = 1\n".into());
-        scan(&mut addons, &raw, &Parsed::new(), true).unwrap();
+        raw.insert(
+            PathBuf::from("addon/WowCompanion_Link/Link.lua"),
+            "LinkApi = {}\n".into(),
+        );
+        raw.insert(
+            PathBuf::from("addon/WowCompanion_Agent/Core.lua"),
+            "local x = 1\n".into(),
+        );
         assert_eq!(
-            addons.violations(),
+            check(&mut addons, &raw),
             Set::from([
                 "unused Empty -> WowCompanion_Link".into(),
                 "unused WowCompanion_Agent -> WowCompanion_Link".into(),
@@ -672,7 +604,7 @@ mod tests {
             "Provider".into(),
             Addon {
                 deps: Set::from(["WowCompanion".into()]),
-                files: vec![("Tool.lua".into(), "function WC.Foo(x)\nreturn x\nend".into())],
+                files: vec!["Tool.lua".into()],
                 ..Default::default()
             },
         );
@@ -680,7 +612,7 @@ mod tests {
             "Declared".into(),
             Addon {
                 deps: Set::from(["WowCompanion".into(), "Provider".into()]),
-                files: vec![("Use.lua".into(), "local y = WC.Foo(1)".into())],
+                files: vec!["Use.lua".into()],
                 ..Default::default()
             },
         );
@@ -688,22 +620,29 @@ mod tests {
             "Undeclared".into(),
             Addon {
                 deps: Set::from(["WowCompanion".into()]),
-                files: vec![("Miss.lua".into(), "local y = WC.Foo(2)".into())],
+                files: vec!["Miss.lua".into()],
                 ..Default::default()
             },
         );
         parts
             .graph
             .insert("Provider".into(), Set::from(["WowCompanion".into()]));
-        parts.graph.insert(
-            "Declared".into(),
-            Set::from(["WowCompanion".into(), "Provider".into()]),
-        );
+        parts
+            .graph
+            .insert("Declared".into(), Set::from(["WowCompanion".into(), "Provider".into()]));
         parts
             .graph
             .insert("Undeclared".into(), Set::from(["WowCompanion".into()]));
+        let raw = Sources::from([
+            (
+                "addon/Provider/Tool.lua".into(),
+                "function WC.Foo(x)\nreturn x\nend".into(),
+            ),
+            ("addon/Declared/Use.lua".into(), "local y = WC.Foo(1)".into()),
+            ("addon/Undeclared/Miss.lua".into(), "local y = WC.Foo(2)".into()),
+        ]);
         assert_eq!(
-            parts.violations(),
+            check(&mut parts, &raw),
             Set::from(["undeclared Undeclared -> Provider (WC.Foo)".into()])
         );
     }

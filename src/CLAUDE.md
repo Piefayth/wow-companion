@@ -6,8 +6,12 @@ Loaded automatically when working on `src/`. See root `CLAUDE.md` for global rul
 `wow-companion` with no arguments prints every command (src/commands.rs).
 
 - `wow-companion run` (options from `settings.toml`, written by the setup window; `run
-  <AddOns> mic=<name> …` overrides them) starts the companion. It runs from a copy (with its
-  DLLs) under `%LOCALAPPDATA%\wow-companion\bin`, so the workspace can build while it runs.
+  <AddOns> mic=<name> …` overrides them) starts the companion. All player data (`player/`)
+  and companion state (`settings.toml`, models, logs, caches, runs, conversations) live
+  together in one update-safe data home outside the program folder (`wow_companion_settings::dir()`:
+  `WOW_COMPANION_DATA`, else `%LOCALAPPDATA%\wow-companion\data-home.txt`, else
+  `%LOCALAPPDATA%\wow-companion`; relocate with `wow-companion data-home <folder>`).
+  `run` executes from a copy (with its DLLs) under `<data_home>\bin`, so the workspace can build while it runs.
   **Conversation tabs** use stable keys. The `conversations` setting orders tabs and
   keeps archived keys with a leading minus. Dictation never streams. Each stream value
   names its conversation by key. The writer fills up to six frames per publication and
@@ -33,12 +37,9 @@ Loaded automatically when working on `src/`. See root `CLAUDE.md` for global rul
 - `tell <conversation> <text>` is a request from Dev (the developers' session); `note` the same
   from the companion's own tools; `ponder` a note whose run begins with the conversation's
   thinking time (`agent/think.md`).
-- Every tool finds the game's folder and the house it reads through `tools/game.py`, never a
-  path or a faction written into it; importing it puts the tools' packages
-  (`tools/requirements.txt`) in reach. The offline tools (`market.py`, `auctions.py`,
-  `farm.py`, `recipes.py`, `journal.py`, `harvest.py`...) each say what they do in
-  their docstring. **Every item question is `src/items.rs`'s (`wow-companion items`)** (the shipped tables, the server's
-  rows the client cached over them, the ItemProbe's answers; `tools/test_items.py` fails a tool
+- Python tools use `tools/game.py` to find the game folder, auction house and packages
+  (`tools/requirements.txt`). **Every item question is `src/items.rs`'s (`wow-companion items`)** (the shipped tables, the server's
+  rows the client cached over them, the ItemProbe's answers; `crates/wowsim-core/tests/market/tools.rs` fails a tool
   that reads the item tables itself). **Blizzard's auction data**: Nothing kept past 30 days (Blizzard's terms);
   the player's client key is `%LOCALAPPDATA%\wow-companion\blizzard.toml`, never the repo.
 - Each engine resumes its own conversation in `%LOCALAPPDATA%\wow-companion\conversation-<engine>-<slot>.json`
@@ -73,8 +74,8 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
   refusal once and waits for the process, save or journal to change.
 - **Persistence** starts with `inbox.json`. Each held key keeps its highest revision
   and either a value or an explicit absence. Its producer states at hold time how a
-  change reaches the game (`inbox::Delivery`): `Wake` (status, usage) writes and rings
-  now; `Ride` (panels) is published in Mail without a bell and reaches the game with
+  change reaches the game (`inbox::Delivery`): `Wake` (status) writes and rings
+  now. `Ride` (panels and usage) is published in Mail without a bell and reaches the game with
   the next write or load. Equal content only advances the revision, without a bell. The ledger owns unsaved lines and jobs. The writer projects both
   records into `WowCompanion_Mailbox/Mail.lua` at takeover and on changes. Failed
   I/O stays pending. After commit only publication and missing rings need repair.
@@ -118,7 +119,7 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
   messages. A missing or obscured frame supplies no observation. Command retries
   keep the same receipt key and identify each presentation. Stream recovery requests
   a fresh snapshot without a Mail receipt. The pulse indicator is independent.
-- **Verification** uses `src/channel_harness.rs` and `tools/test_channel_replay.py`
+- **Verification** uses `src/channel_harness.rs` and `crates/wowsim-core/tests/addons/channel_replay.rs`
   to replay publications, clears, rings, reads and decisions through Link.
   Keep the companion and addons on the same protocol. Takeover rejects nonempty
   Mail without the publication header or ahead of the journal; v0.6.4's records
@@ -176,15 +177,15 @@ files to escape a wedged one is a sign the change should not have shipped, not a
 The codebase keeps **player tools** and **developer tools** on separate surfaces so player conversations never pay schema overhead for engineering tools and cannot invoke repo/maintenance operations:
 
 - **Player MCP (`wow_companion`, `wow-companion mcp`):** 18 gameplay, Compendium, economy, market gear, navigation, errand, live-draft, and screenshot tools (`src/mcp.rs`). Attached to every in-game conversation and shipped in releases.
-- **Developer MCP (`wow_companion_dev`, `wow-companion mcp --dev`, `.mcp.json` for Claude Code, `.agents/plugins/wc/` for AGY, `.codex/config.toml` for Codex, each started through `tools/guard.py`):** 4 typed engineering tools (`src/mcp/dev.rs`) running contained commands:
-  - `dev_impact` (`wc-dev impact`): cross-addon, `WC.Provide -> WC.Use`, Rust, shipping-index, and minimal test impact map.
-  - `dev_triage` (`tools/triage.py`): disk daemon/ledger/audit summary and Lua 5.1 SavedVariables constant-ceiling Doctor.
+- **Developer MCP (`wow_companion_dev`, `wow-companion mcp --dev`, `.mcp.json` for Claude Code, `.agents/plugins/wc/` for AGY, `.codex/config.toml` for Codex, each started through `wc-dev mcp-dev`):** 4 typed engineering tools (`src/mcp/dev.rs`) running contained commands:
+  - `dev_impact` (`wc-dev impact`): cross-addon, `WC.Provide -> WC.Use`, Rust, and minimal test impact map.
+  - `dev_triage` (`wow-companion triage`): disk daemon/ledger/audit summary and Lua 5.1 SavedVariables constant-ceiling Doctor.
   - `dev_load` (`wow-companion dev-load`): hot-load or restore edited Lua files in the running game without `/reload`.
-  - `dev_harvest_archive` runs native WoWSim's `harvest-archive` command directly. From the shell use `python -I tools/guard.py tools/harvest_archive.py` to rebuild the private startup addon before installing a new checkpoint format. The compiler replays verified journal copies through the addon's own fold and checks the staged archive. `--dry-run` checks coverage. `--prune` backs up the save and removes verified copies from it only with WoW closed.
-- **Executable selection.** Each external developer client runs a private copy of this checkout's `target/debug/wow-companion.exe` under `target/` and removes its own copy on exit (`tools/mcp_dev.py`). Shell tools using `game.companion()` take `WOW_COMPANION_EXE` from the agent or shell (verify, coverage and plant set it to the checkout's test build, `target/debug`). Without it they use the player's companion: the main checkout's `target/companion` build or the executable at the root of a release.
-- **Both servers** launch Python tools through `settings::tool`. Run scripts that drive Rust (`plan.py`, `crafts.py --known`, `preview.py`, `taint_audit.py`, `triage.py --live`, `wowsim/cli.py`) from a shell with `python -I tools/guard.py <tool>`.
-- **Run `wc-dev verify` from a shell.** Its test launcher bypasses `settings::tool`. The full-stack Python test starts wow-companion and simulator tests start wowsim. The only wc-dev command exposed over MCP is `impact`, which parses Python source in Rust.
-- **Access boundary & launcher guardrail:** `wow_companion_dev` is gated by `src/settings_page.rs::dev_permission`. It is available to external repo coding agents (via `.mcp.json`, no `WOW_COMPANION_SLOT` set) and to in-game conversations only when `dev_load_<slot>` is enabled. Repo-only scripts (`triage.py`, `harvest_archive.py`) never ship in end-user releases. `tools/guard.py` enforces the same authoritative `wow-companion dev-permission` decision before allowing `-c`, `-m`, or paths outside `tools/` when `WOW_COMPANION_SLOT` is set; this is a launcher guardrail rather than a hard security boundary while agent clients retain shell execution for operations lacking dedicated MCP tools (a hard boundary requires host-level execution limits).
+  - `dev_harvest_archive` runs native WoWSim's `harvest-archive` command directly. From the shell use `wow-companion harvest-archive build` to rebuild the private startup addon before installing a new checkpoint format. The compiler replays verified journal copies through the addon's own fold and checks the staged archive. `status` checks coverage. Harvest verifies checkpoint coverage before dropping saved chunks. With Link installed, it also waits for the companion to confirm its copy.
+- **Executable selection.** Each external developer client runs a private copy of this checkout's `target/debug/wow-companion.exe` under `target/` and removes its own copy on exit (`wc-dev mcp-dev`). Shell tools using `game.companion()` take `WOW_COMPANION_EXE` from the agent or shell (verify, coverage and plant set it to the checkout's test build, `target/debug`). Without it they use the player's companion: the main checkout's `target/companion` build or the executable at the root of a release.
+- Player research runs as contained native companion commands. Use `wow-companion plan`, `wow-companion crafts --known` or `wow-companion taint-audit` from the shell. Run `wow-companion triage --live` for diagnostics. Developer scripts such as `preview.py` and `wowsim/cli.py` run through `python -I tools/guard.py <tool>`.
+- **Run `wc-dev verify` from a shell.** The Rust test suites use the checkout's companion and native WoWSim. Only `impact` is exposed over MCP.
+- **Access boundary & launcher guardrail:** `wow_companion_dev` is gated by `src/settings_page.rs::dev_permission`. It is available to external repo coding agents (via `.mcp.json`, no `WOW_COMPANION_SLOT` set) and to in-game conversations only when `dev_load_<slot>` is enabled. `tools/guard.py` enforces the same authoritative `wow-companion dev-permission` decision before allowing `-c`, `-m`, or paths outside `tools/` when `WOW_COMPANION_SLOT` is set; this is a launcher guardrail rather than a hard security boundary while agent clients retain shell execution for operations lacking dedicated MCP tools (a hard boundary requires host-level execution limits).
 
 ## The agent
 Each conversation selects Claude Code (default), Gemini via `agy` or Codex. Claude runs

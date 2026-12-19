@@ -81,9 +81,7 @@ function Recipe.dayOf(s)
 	return ("%d %s"):format(tonumber(d), MONTHS[tonumber(m)] or m)
 end
 local factsMemo = {}
--- The Items pack's facts of an item (tools/item_availability.py: other players' records and the
--- game's own data, never one player's play, which the Compendium reads live): seen when any is an
--- observation
+-- src/availability.rs separates observations from recipe and quest definitions.
 function Recipe.itemFacts(id)
 	local evidence, batch, _, types = Src.ItemAvailability(id)
 	local f = factsMemo[id]

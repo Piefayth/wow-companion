@@ -1,4 +1,4 @@
--- Harvest's rules, with no game calls (property-tested: python -I tools/guard.py tools/test_harvest.py):
+-- Harvest's rules have no game calls. The Market suite exercises
 -- what became of each corpse, which loot windows are new, containers that pay with no
 -- window, the character's state as what changed, and a record's journal line. The game files
 -- read the game, hand what they read to these, and every record made here goes out through
@@ -288,15 +288,16 @@ function M.Bags(m, slot, counts)
 	m.have = now
 end
 
--- The player's height from ranges to anchors whose places are known (Height.lua): readings
--- { { x, y, ax, ay, az, d }, ... }, the player's x, y when each was read, the anchor's place and
--- the 3D distance the game gave to it. The height z making the ranges sqrt(h^2 + (z - az)^2)
--- (h the horizontal distance) fit the distances best, least squares in the distances: from
--- each of the nearest reading's two heights (az plus or minus sqrt(d^2 - h^2)), Newton's steps
--- on the sum of squared misses (Gauss-Newton: the misses' slopes are (z - az) / range); the
--- start that ends with the smaller sum wins, so two anchors at different heights tell the sign.
--- Returns z and its standard error (the misses' spread over the slopes; yards), nil when fewer
--- than two readings or no slope (every anchor level with the player: the height is not told).
+-- Each of n readings {x, y, ax, ay, az, d} gives the player's position (x,y)
+-- at that reading, the anchor (ax,ay,az) and the measured 3D distance d in yards.
+-- For horizontal distance h between them, range = sqrt(h^2 + (z-az)^2).
+-- Fit a single height z by minimizing the squared range errors S = sum((range-d)^2).
+-- Start at the two heights implied by the nearest anchor's range. If that
+-- range is no greater than the horizontal distance, start once at its height.
+-- Return the best fit's z and standard error sqrt(S / (n-1) / sum(j^2)),
+-- both in yards, where j = (z-az)/range is the range slope (zero at zero range).
+-- Return nil for fewer than two readings, equal anchor heights or no converged
+-- fit with nonzero slope information and positive curvature.
 function M.Height(readings)
 	local n = #readings
 	if n < 2 then return nil end
@@ -309,26 +310,48 @@ function M.Height(readings)
 	-- Equal-height anchors give identical ranges at both mirrored heights.
 	if not distinct then return nil end
 	local function fit(z)
+		local accepted, best = nil, math.huge
 		for _ = 1, 30 do
-			local sum, slope, gradient = 0, 0, 0
+			local sum, slope, gradient, curvature = 0, 0, 0, 0
 			for i, r in ipairs(readings) do
 				local dz = z - r.az
 				local range = math.sqrt(h2[i] + dz * dz)
-				local miss, j = range - r.d, range > 0 and dz / range or 0
-				sum, slope, gradient = sum + miss * miss, slope + j * j, gradient + j * miss
+				local miss = range - r.d
+				sum = sum + miss * miss
+				if range > 0 then
+					local j = dz / range
+					slope = slope + j * j
+					gradient = gradient + j * miss
+					curvature = curvature + miss * (1 - j * j) / range
+				end
 			end
-			if slope == 0 then break end
-			local step = gradient / slope
-			if math.abs(step) < 1e-4 then return z, sum, slope end
-			z = z - step
+			if sum > best then
+				z = (accepted + z) / 2
+			else
+				if slope == 0 then break end
+				-- DungeonNav's Levenberg-Marquardt fit adjusts damping by trial.
+				-- With only z unknown, the exact curvature of S/2 costs one
+				-- extra sum. Its positive correction damps Gauss-Newton when
+				-- ranges are nearly horizontal. A negative correction would
+				-- amplify the step or reverse it. Only halve uphill trials.
+				local step = gradient / (slope + math.max(0, curvature))
+				if math.abs(step) < 1e-4 then
+					if slope + curvature <= 0 then break end
+					return z, sum, slope
+				end
+				accepted, best = z, sum
+				z = z - step
+			end
 		end
 		return nil, math.huge
 	end
 	local r = readings[near]
 	local up = math.sqrt(math.max(0, r.d * r.d - h2[near]))
 	local z, sum, slope = fit(r.az + up)
-	local z2, sum2, slope2 = fit(r.az - up)
-	if sum2 < sum then z, sum, slope = z2, sum2, slope2 end
+	if up > 0 then
+		local z2, sum2, slope2 = fit(r.az - up)
+		if sum2 < sum then z, sum, slope = z2, sum2, slope2 end
+	end
 	if not z then return nil end
 	return z, math.sqrt(sum / (n - 1) / slope)
 end
@@ -593,7 +616,7 @@ for schema = 1, 31 do
 	journalSchema.BEFORE[schema].empty = journalSchema.BEFORE[schema].empty or { "window", "map", "x", "y", "rank", "source" }
 end
 -- The fields (and rows' values) that are booleans, written "1" and "0": a reader turns them back
--- into true and false by this set (Records.lua and tools/harvest.py), never by
+-- into true and false by this set (Records.lua and wow-companion harvest), never by
 -- the word ("0" is a true value in Lua)
 journalSchema.FLAGS = {}
 for _, name in ipairs({ "tap", "mixed", "filtered", "usable", "repair", "known", "dead", "base", "attack", "raid", "won", "busy",
@@ -699,7 +722,7 @@ end
 --         and its last, t seconds before the record, x and y in yards, written as it ends (a sample
 --         not carried, another instance, M.TravelEnd at a loading screen or logout) or reaches
 --         RIDE_MAX rows (the next begins there): a boat's or zeppelin's course and time, so its
---         phase; tools/harvest.py joins a ride's stretches across its stops
+--         phase; wow-companion harvest joins a ride's stretches across its stops
 -- M.TravelSample returns carried (as above) and unexplained (moved faster than the player's own
 -- speed explains, on no taxi: whether GetUnitSpeed reads 0 on a boat at all; Travel.lua counts both).
 M.JUMP, M.CARRIED, M.RIDE_EVERY, M.RIDE_MAX = 100, 0.5, 1, 900

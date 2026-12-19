@@ -1,9 +1,22 @@
 # Capture only WoW's client, even when the agent runs on a hidden desktop.
 param(
-    [string]$OutFile = (Join-Path $env:LOCALAPPDATA "wow-companion\shots\now.png"),
+    [string]$OutFile,
     [ValidatePattern('^(?:[0-9]+,){5}[0-9]+$')][string]$Crop
 )
 $ErrorActionPreference = "Stop"
+if (-not $OutFile) {
+    $dataHome = $env:WOW_COMPANION_DATA
+    if (-not $dataHome) {
+        $defaultHome = Join-Path $env:LOCALAPPDATA "wow-companion"
+        $pointer = Join-Path $defaultHome "data-home.txt"
+        if (Test-Path -LiteralPath $pointer) {
+            $configured = (Get-Content -Raw -Encoding UTF8 -LiteralPath $pointer).Trim()
+            if ($configured) { $dataHome = $configured }
+        }
+        if (-not $dataHome) { $dataHome = $defaultHome }
+    }
+    $OutFile = Join-Path $dataHome "shots\now.png"
+}
 Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @"
 using System;
 using System.Diagnostics;
@@ -52,7 +65,6 @@ public static class WcShot {
     }
 
     public static void Take(string path, int[] crop) {
-        // PowerShell's own thread already owns windows and cannot switch desktops.
         IntPtr desktop = OpenInputDesktop(0, false, 0x10000000);
         if (desktop == IntPtr.Zero) throw new Exception("Cannot reach the visible desktop");
         Exception error = null;
@@ -61,8 +73,12 @@ public static class WcShot {
                 if (!SetThreadDesktop(desktop)) throw new Exception("Cannot switch to the visible desktop");
                 Capture(path, crop);
             } catch (Exception e) { error = e; }
-        });
-        try { worker.Start(); worker.Join(); }
+        }) { IsBackground = true };
+        try {
+            worker.Start();
+            // PrintWindow can block on WoW. Start its clock after PowerShell and Add-Type finish.
+            if (!worker.Join(TimeSpan.FromSeconds(5))) throw new TimeoutException("WoW window capture timed out after 5s");
+        }
         finally { CloseDesktop(desktop); }
         if (error != null) throw error;
     }

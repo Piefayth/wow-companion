@@ -1,6 +1,6 @@
 -- WowCompanion_Agent: the transcript, the player's conversation. Its lines only append; agent
 -- code's output goes to the run record, never here (Steps.lua). Its frames, made in fights too,
--- are WC.ChildFrame's (python -I tools/guard.py tools/test_wowsim_e2e.py).
+-- are WC.ChildFrame's (checked by the wowsim-core client scenarios).
 
 local K = WC.Kept("Agent/Transcript")
 
@@ -12,7 +12,7 @@ local K = WC.Kept("Agent/Transcript")
 -- `code` and **bold** inline colour, ![name](icon:spell:8921) a game icon in
 -- the line and [Moonfire](spell:8921) a game link (spell, item, quest) the
 -- cursor can stop on; a line that is only ![caption](shot:name:WxH) a picture
--- across the text's width (a screenshot an agent cropped: tools/chatshot.py
+-- across the text's width (a screenshot an agent cropped: wow-companion chatshot
 -- writes Shots/<name>.tga, padded to powers of two; shown after a reload). A ScrollingMessageFrame
 -- cannot do any of that (one font, no hanging indent), so this is a scroll
 -- frame of font strings, one per line, stacked top to bottom.

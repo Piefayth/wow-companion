@@ -28,28 +28,17 @@ struct Look {
     reply: u64,
 }
 
-/// The same leader can be relaunched by Send now. Its Mail budget spans attempts.
+/// Send now relaunches the same leader with a new attempt.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Launch {
     lead: u64,
     attempt: u32,
     interrupted: bool,
-    sent: u8,
-    last: (u32, u32),
 }
 
 impl Launch {
     fn first(lead: u64) -> Self {
-        Self { lead, attempt: 1, interrupted: false, sent: 0, last: (0, 0) }
-    }
-
-    fn reserve(&mut self, lead: u64, attempt: u32, order: (u32, u32)) -> bool {
-        if self.interrupted || (self.lead, self.attempt) != (lead, attempt) || self.sent >= 16 || order <= self.last {
-            return false;
-        }
-        self.sent += 1;
-        self.last = order;
-        true
+        Self { lead, attempt: 1, interrupted: false }
     }
 }
 
@@ -211,10 +200,17 @@ impl Book {
         self.number(Line::new(slot, "you", &from.shown(words)).job(id))
     }
 
-    fn reset(&mut self, slot: &str, engine: &str) {
+    pub(crate) fn reset(&mut self, slot: &str, engine: &str) {
         self.resets.entry(slot.into()).or_default().insert(engine.into());
         self.withdrawn.remove(slot);
         if slot.is_empty() { self.look = None; }
+    }
+
+    pub(crate) fn reset_done(&mut self, slot: &str, engine: &str) -> Option<Line> {
+        let pending = self.resets.get_mut(slot)?;
+        if !pending.remove(engine) || !pending.is_empty() { return None }
+        self.resets.remove(slot);
+        Some(self.number(Line::new(slot, "reset", "")))
     }
 
     pub(crate) fn begin(&mut self, slot: &str) -> io::Result<Option<Work>> {
@@ -226,7 +222,6 @@ impl Book {
         let lead = if let Some(launch) = self.leaders.get_mut(slot) {
             launch.attempt = launch.attempt.checked_add(1).ok_or_else(|| io::Error::other("launch attempts exhausted"))?;
             launch.interrupted = false;
-            launch.last = (0, 0);
             launch.lead
         } else {
             let Some(&(id, ..)) = self.jobs.iter().find(|(_, key, s)| key == slot && *s == State::Queued) else { return Ok(None) };
@@ -618,7 +613,7 @@ fn validate(path: &Path, book: &Book) -> io::Result<()> {
             || !(Slot::conversation(slot).map(Slot::key) == Some(slot) || (slot == Slot::DICTATION.key() && state.ended())))
         || book.words.keys().any(|id| !jobs.contains(id))
         || book.claims.iter().any(|(key, id)| !valid_claim(key) || !book.words.contains_key(id))
-        || book.leaders.iter().any(|(slot, l)| l.attempt == 0 || l.sent > 16 || book.state(l.lead, slot) != Some(State::Running))
+        || book.leaders.iter().any(|(slot, l)| l.attempt == 0 || book.state(l.lead, slot) != Some(State::Running))
         || book.jobs.iter().any(|(id, slot, state)| *state == State::Running && (!book.words.contains_key(id) || !book.leaders.contains_key(slot)))
         || book.module_rev > crate::wire::UINT
         || book.next.values().any(|n| *n == 0 || *n > crate::wire::UINT + 1)
@@ -818,12 +813,6 @@ fn apply_cursor(slot: &str) -> io::Result<()> {
     })
 }
 
-pub(crate) fn reserve_progress(slot: &str, lead: u64, attempt: u32, order: (u32, u32)) -> io::Result<bool> {
-    with_store(|store| store.change(|book| {
-        book.leaders.get_mut(slot).is_some_and(|l| l.reserve(lead, attempt, order))
-    }))
-}
-
 #[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum RunOwner {
     Command,
@@ -930,12 +919,13 @@ pub(crate) fn reset(slot: &str, engine: &str) -> io::Result<()> {
 }
 
 pub(crate) fn reset_done(slot: &str, engine: &str) -> io::Result<()> {
-    with_store(|store| store.change(|book| {
-        if let Some(pending) = book.resets.get_mut(slot) {
-            pending.remove(engine);
-            if pending.is_empty() { book.resets.remove(slot); }
+    let destination = session::destination();
+    with_store(|store| {
+        if let Some(line) = store.change(|book| book.reset_done(slot, engine))? {
+            (store.outlet.numbered)(destination, line);
         }
-    }))
+        Ok(())
+    })
 }
 
 pub(crate) fn fail(lead: u64, quota: bool) -> io::Result<Option<Line>> {
@@ -1126,6 +1116,7 @@ mod tests {
         if env::var_os("WC_ARCHIVE_PROFILE").is_none() {
             let output = std::process::Command::new(env::current_exe().unwrap())
                 .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                .env_remove(wow_companion_settings::DATA_DIR)
                 .env("LOCALAPPDATA", &root).env("WC_ARCHIVE_PROFILE", &root).output().unwrap();
             fs::remove_dir_all(root).unwrap();
             assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -1238,21 +1229,17 @@ mod tests {
     }
 
     #[test]
-    fn progress_budget_and_revision_survive_handover_and_interruption() {
+    fn attempts_advance_across_handover_and_interruption_without_wrapping() {
         let mut book = Book::default();
         book.queue(1, "", jobs::Sender::Think, "first", None);
         book.begin("").unwrap();
-        let launch = book.leaders.get_mut("").unwrap();
-        assert!(launch.reserve(1, 1, (0, 8)));
-        assert!(!launch.reserve(1, 1, (0, 8)));
         let mut book: Book = serde_json::from_slice(&serde_json::to_vec(&book).unwrap()).unwrap();
         assert!(matches!(book.begin("").unwrap(), Some(Work::Resume(1))));
         book.queue(2, "", jobs::Sender::Player, "now", None);
         assert!(book.interrupt("", 2));
         book.begin("").unwrap();
         let launch = book.leaders.get_mut("").unwrap();
-        assert!(!launch.reserve(1, 1, (1, 9)));
-        for n in 1..=16 { assert_eq!(launch.reserve(1, 2, (0, n)), n <= 15); }
+        assert_eq!(launch.attempt, 2);
         launch.attempt = u32::MAX;
         launch.interrupted = true;
         assert!(book.begin("").is_err());
@@ -1273,7 +1260,11 @@ mod tests {
         assert!(matches!(b.begin("").unwrap(), Some(Work::Resume(1))));
         b.finish(Line::new("", "claude", "done"), 1, State::Answered).unwrap();
         assert!(matches!(b.begin("").unwrap(), Some(Work::Reset(e)) if e == "first"));
-        assert!(b.resets[""].contains("second"));
+        assert!(b.reset_done("", "first").is_none());
+        assert!(matches!(b.begin("").unwrap(), Some(Work::Reset(e)) if e == "second"));
+        let reset = b.reset_done("", "second").unwrap();
+        assert_eq!((reset.n, reset.who.as_str()), (4, "reset"));
+        assert!(matches!(b.begin("").unwrap(), Some(Work::Launch { lead: 2, .. })));
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use std::{fs, io, path::Path, time::Instant};
 use crate::{agent, channel::post, context::agent_context, typed::conversation, jobs, agent::execution};
-use crate::{message::Line, wire::{Response, Setting}};
+use crate::{message::Line, wire::{Command, Response, Setting}};
 
 /// A reload turns a pending look into a durable queued request. Takeover can
 /// dispatch it whether the previous copy left before or after this transaction.
@@ -20,7 +20,7 @@ pub(crate) fn watch_for_looks(begin: impl Fn(u64)) {
 
 fn command(
     nonce: &str,
-    line: &str,
+    cmd: Command,
     begin: impl Fn(&str) -> io::Result<()>,
     submit: impl Fn(&str, &str, &str) -> io::Result<()>,
 ) -> io::Result<Response> {
@@ -28,41 +28,29 @@ fn command(
         Ok(setting) => Response::Changed(setting),
         Err(why) => Response::Refused { field: Some(field.into()), why },
     });
-    let words: Vec<&str> = line.split_whitespace().collect();
     let target = |slot: &str| conversation(slot).ok_or_else(|| io::Error::other(format!("no conversation {slot:?}")));
-    let value = || line.splitn(3, ' ').nth(2).unwrap_or_default();
-    match words.as_slice() {
-        [verb @ ("cancel" | "now"), slot, req, ..] => {
-            let slot = if *slot == "say" { "say" } else { target(slot)? };
-            let req = req.parse().map_err(io::Error::other)?;
-            if *verb == "now" {
-                execution::interrupt(slot, req)?;
-            } else {
-                execution::cancel(slot, req)?;
-            }
-        }
-        ["fresh", slot] => {
-            let slot = target(slot)?;
-            let engine = agent::engine::selected(slot)?;
-            crate::ledger::reset(slot, engine)?;
+    let job_slot = |slot: &str| if slot == "say" { Ok("say") } else { target(slot) };
+    match cmd {
+        Command::Cancel { slot, job } => execution::cancel(job_slot(&slot)?, job)?,
+        Command::Now { slot, job } => { execution::interrupt(job_slot(&slot)?, job)?; }
+        Command::Fresh { slot } => {
+            let slot = target(&slot)?;
+            crate::ledger::reset(slot, agent::engine::selected(slot)?)?;
             if let Err(err) = begin(slot) {
                 crate::logfile::failed(&format!("reset [{slot}] stays queued for recovery: {err}"));
             }
         }
-        ["compact", slot] => submit(nonce, target(slot)?, jobs::COMPACT)?,
-        ["ask", slot, ..] => {
-            let text = value().trim();
-            if text.is_empty() { return Err(io::Error::other("empty request")); }
-            submit(nonce, target(slot)?, text)?;
+        Command::Compact { slot } => submit(nonce, target(&slot)?, jobs::COMPACT)?,
+        Command::AskCmd { slot, text } => {
+            if text.trim().is_empty() { return Err(io::Error::other("empty request")); }
+            submit(nonce, target(&slot)?, &text)?;
         }
-        // the game's video wheel (src/video.rs); with no video open, nothing to do
-        #[cfg(windows)]
-        ["video", words @ ..] => {
-            let _ = crate::video::send(&words.join(" "));
+        Command::Video { text } => {
+            #[cfg(windows)]
+            let _ = crate::video::send(&text);
         }
-        ["bind", key, id, what] => return page(key, crate::settings_page::bind(key, id, what)),
-        ["set", key, ..] => return page(key, crate::settings_page::set(key, value())),
-        _ => return Err(io::Error::other("invalid command")),
+        Command::Bind { field, capture, value } => return page(&field, crate::settings_page::bind(&field, &capture, &value)),
+        Command::Set { field, value } => return page(&field, crate::settings_page::set(&field, &value)),
     }
     Ok(Response::Read)
 }
@@ -71,27 +59,30 @@ pub(crate) fn watch_commands(
     begin: impl Fn(&str) -> io::Result<()>,
     submit: impl Fn(&str, &str, &str) -> io::Result<()>,
 ) {
-    crate::strip::serve(|nonce, line| command(nonce, line, &begin, &submit))
+    crate::strip::serve(|nonce, cmd| command(nonce, cmd, &begin, &submit))
 }
 
 #[test]
 fn command_submission_keeps_the_original_key_without_a_screen_reader() {
-    command("17943", "ask l2 sell the ore  then mail it ", |_| unreachable!(), |key, slot, text| {
-        assert_eq!((key, slot, text), ("17943", "l2", "sell the ore  then mail it"));
+    let ask = |text: &str| Command::AskCmd { slot: "l2".into(), text: text.into() };
+    let question = "sell the ore\n  then mail it ";
+    command("17943", ask(question), |_| unreachable!(), |key, slot, text| {
+        assert_eq!((key, slot, text), ("17943", "l2", question));
         Ok(())
     }).unwrap();
-    for empty in ["ask main", "ask main   "] {
-        assert!(command("17943", empty, |_| unreachable!(), |_, _, _| unreachable!()).is_err());
+    for empty in ["", "  \n "] {
+        assert!(command("17943", ask(empty), |_| unreachable!(), |_, _, _| unreachable!()).is_err());
     }
 }
 
 #[test]
 fn refused_settings_name_the_row_and_the_strip_item() {
-    for (words, field) in [("set feedback invalid", "feedback"), ("bind missing 1 start", "missing")] {
-        let text = format!("WCCMD 17 1 {words}");
-        let (key, response) = crate::strip::command_receipt(&text, || unreachable!(),
-            |key, line| command(key, line, |_| unreachable!(), |_, _, _| unreachable!())).unwrap();
-        let receipt = response.receipt(key);
+    for (cmd, field) in [
+        (Command::Set { field: "feedback".into(), value: "invalid".into() }, "feedback"),
+        (Command::Bind { field: "missing".into(), capture: "1".into(), value: "start".into() }, "missing"),
+    ] {
+        let response = command("17", cmd, |_| unreachable!(), |_, _, _| unreachable!()).unwrap();
+        let receipt = response.receipt("17");
         assert_eq!(receipt.receipt_key(), Some("17"));
         assert!(receipt.has("refused") && !receipt.has("answer"));
         assert!(receipt.lua().contains(&format!("field = {field:?}")));
