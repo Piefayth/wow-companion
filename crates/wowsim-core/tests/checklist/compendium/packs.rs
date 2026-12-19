@@ -215,6 +215,58 @@ fn place_evidence() {
 }
 
 #[test]
+fn honor_vendors() {
+    let mut g = pack_world(17);
+    g.exec(
+        r#"
+local C = HarvestChecklist
+local B, FX, Store, P, List = C.Book, C.BookIndex, C.BookStore, C.BookPlaces, C.BookListModel
+C.Read()
+for i = 1, 200 do TICK(0.05, true); if C.Ready() and Store.known() then break end end
+assert(C.Ready() and Store.known())
+
+-- Browse -> Services includes Honor vendors and opens the honor pick list.
+local browse = List.of({ place = P.list("browse", nil, "Browse") })
+local hasServices
+for _, r in ipairs(browse.items) do if r.key == "browse:services" then hasServices = true end end
+assert(hasServices, "Browse must include Services")
+
+local services = List.of({ place = P.list("services", nil, "Services") })
+local honorRow
+for _, r in ipairs(services.items) do if r.key == "pick:honor" then honorRow = r end end
+assert(honorRow and honorRow.name == "Honor vendors" and honorRow.dest.place.arg == "honor")
+
+-- Real EGLink pack: Honor vendors (currency 1792) are listed; other currency/coin vendors are not.
+local list = List.of({ place = P.list("pick", "honor", "Honor vendors") })
+local found = {}
+for _, r in ipairs(list.items) do if r.e and r.e.npc then found[r.e.npc] = true end end
+for _, id in ipairs({ 12792, 12793, 14581 }) do
+    assert(found[id], "expected EGLink honor vendor " .. id)
+end
+for _, id in ipairs({ 12796, 14828, 227853, 248197 }) do
+    assert(not found[id], "unexpected non-honor vendor " .. id)
+end
+
+-- Harvest vendor records: live table currencies, journal-restored string currencies, non-honor, and unchecked.
+local pick = assert(FX.pick("honor"))
+local function check(npc, rows, want)
+    local e = B.blank(npc)
+    e.windows.merchant = 1
+    if rows ~= nil then e.vendor = { rows = rows } end
+    assert(FX.answers(e, pick) == want, ("npc %d: got %s want %s"):format(npc, FX.answers(e, pick), want))
+end
+check(900001, { { item = 1, currencies = { [1792] = 7500 } } }, "yes")
+check(900002, { { item = 1, currencies = "1792*7500" } }, "yes")
+check(900003, { { item = 1, currencies = "515*10+1792*500" } }, "yes")
+check(900004, { { item = 1, currencies = "17920*10" } }, "no")
+check(900005, { { item = 1, currencies = { [515] = 10 } } }, "no")
+check(900006, { { item = 1, currencies = "" } }, "no")
+check(900007, nil, "unchecked")
+"#,
+    );
+}
+
+#[test]
 fn catalog_db2() {
     let mut g = Game::new();
     g.toc("Compendium_Spells");

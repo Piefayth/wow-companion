@@ -813,11 +813,14 @@ end
 function FX.searching() return next(FX.searches)~=nil end
 function FX.asked(s) return FX.searches[s or FX]~=nil end
 
--- The quick picks: a need, and what answers it: a service, or a fact of a kind of thing (Book's
--- B.FACTS: a vendor that repairs; a trainer of a kind the game gave, C_Trainer.GetTrainerType, 0
--- general (class trainers, weapon masters), 2 a profession's, 3 a pet trainer's; riding
--- unmeasured). A need on a fact older records lack is never a dead end: a thing of that kind whose
--- fact is not known is "unchecked", listed under its own heading with what would check it.
+local HONOR_CURRENCY = 1792 -- Honor (Constants.CurrencyConsts.HONOR_CURRENCY_ID)
+
+-- The quick picks: a need, and what answers it: a service, a vendor ware class or currency cost, or
+-- a fact of a kind of thing (Book's B.FACTS: a vendor that repairs; a trainer of a kind the game
+-- gave, C_Trainer.GetTrainerType, 0 general (class trainers, weapon masters), 2 a profession's, 3 a
+-- pet trainer's; riding unmeasured). A need on a fact older records lack is never a dead end: a
+-- thing of that kind whose fact is not known is "unchecked", listed under its own heading with what
+-- would check it.
 FX.PICKS = {
 	{ key = "vendor", icon = [[Interface\Icons\INV_Misc_Coin_01]], name = "Vendor", atlas = "crosshair_buy_32", of = "vendor" },
 	{ key = "repair", icon = [[Interface\Icons\Trade_BlackSmithing]], name = "Repair", atlas = "crosshair_repairnpc_32", of = "vendor", fact = "repair", want = true, surface = "repair" },
@@ -834,6 +837,7 @@ FX.PICKS = {
 	{ key = "reagent", icon = [[Interface\Icons\INV_Misc_Dust_02]], name = "Reagent vendor", short = "Reagents", atlas = "crosshair_buy_32", of = "vendor", sells = "reagent" },
 	{ key = "general", icon = [[Interface\Icons\INV_Misc_Bag_07]], name = "General goods", short = "General goods", atlas = "crosshair_buy_32", of = "vendor", sells = "general" },
 	{ key = "food", icon = [[Interface\Icons\INV_Drink_07]], name = "Food and drink", short = "Food & Drink", atlas = "crosshair_buy_32", of = "vendor", sells = "food" },
+	{ key = "honor", icon = R and R.CurrencyIcon and R.CurrencyIcon(HONOR_CURRENCY) or [[Interface\Icons\INV_BannerPVP_01]], name = "Honor vendors", short = "Honor", atlas = "crosshair_buy_32", of = "vendor", sells = "honor" },
 }
 FX.DEFAULT_PICKS = { "vendor", "repair", "mailbox", "bank", "flight", "inn", "auction", "class", "profession", "stable" }
 local SURFACE_OF = { vendor = "merchant", trainer = "trainer" }
@@ -875,21 +879,41 @@ local function itemMatchesSells(id, kind)
 	if kind == "food" then return classID == 0 and subClassID == 5 end
 	return false
 end
+local function rowCostsCurrency(r, currencyID)
+	if type(r) ~= "table" then return false end
+	local c = r.currencies
+	if type(c) == "table" then
+		if (c[currencyID] or 0) > 0 then return true end
+	elseif type(c) == "string" and c ~= "" then
+		for id, n in c:gmatch("(%d+)%*(%d+)") do
+			if tonumber(id) == currencyID and tonumber(n) > 0 then return true end
+		end
+	end
+	if r.costs then
+		for _, cost in ipairs(r.costs) do
+			if cost.currency == currencyID and (cost.n or 0) > 0 then return true end
+		end
+	end
+	return false
+end
+local function rowMatchesSells(r, kind)
+	if kind == "honor" then return rowCostsCurrency(r, HONOR_CURRENCY) end
+	local id = type(r) == "table" and (r.id or r.item) or r
+	return itemMatchesSells(id, kind)
+end
 local function vendorSells(e, kind)
 	local seen = false
 	if e.vendor and e.vendor.rows then
 		seen = true
 		for _, r in ipairs(e.vendor.rows) do
-			local id = type(r) == "table" and (r.id or r.item) or r
-			if itemMatchesSells(id, kind) then return "yes" end
+			if rowMatchesSells(r, kind) then return "yes" end
 		end
 	end
 	local cl = e.npc and C.Claims and C.Claims.Vendor and C.Claims.Vendor(e.npc)
 	if cl and cl.rows then
 		seen = true
 		for _, r in ipairs(cl.rows) do
-			local id = type(r) == "table" and (r.id or r.item) or r
-			if itemMatchesSells(id, kind) then return "yes" end
+			if rowMatchesSells(r, kind) then return "yes" end
 		end
 	end
 	return seen and "no" or "unchecked"
