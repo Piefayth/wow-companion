@@ -7,7 +7,7 @@
 use crate::{
     git,
     machine::{Event, JobKind, Judged, Outcome, Session, Verdict},
-    model::{Deliverable, Deliverables, Gate, QueueFile},
+    model::{Gate, QueueFile},
     store::{Entry, Store},
 };
 use anyhow::{Context, Result, bail};
@@ -123,8 +123,8 @@ enum OldOutcome {
     },
 }
 
-/// Migrate every `journal/*.jsonl` (and `policy.after_land` / legacy `deliver` in `queue.toml`)
-/// all-or-nothing under the store lock.
+/// Migrate every `journal/*.jsonl` (and `policy.after_land` in `queue.toml`) all-or-nothing under
+/// the store lock.
 pub fn run(store: &Store) -> Result<Report> {
     store.locked(|| {
         let queue_path = store.root.join("queue.toml");
@@ -180,8 +180,7 @@ pub fn run(store: &Store) -> Result<Report> {
     })
 }
 
-/// Move legacy `policy.after_land` into `policy.after_merge` and convert any legacy task
-/// `deliver = "player"` into `deliverables = ["outputs"]` (existing code cards default to `{change}`).
+/// Move legacy `policy.after_land` into `policy.after_merge`.
 fn migrate_queue_value(queue: &mut QueueFile, raw_text: Option<&str>) -> Result<bool> {
     let Some(text) = raw_text else {
         return Ok(false);
@@ -195,18 +194,6 @@ fn migrate_queue_value(queue: &mut QueueFile, raw_text: Option<&str>) -> Result<
             queue.policy.after_merge = after_land_val.clone().try_into().context("parsing policy.after_land")?;
         }
         changed = true;
-    }
-    if let Some(tasks) = raw.get("tasks").and_then(toml::Value::as_array) {
-        for (idx, t) in tasks.iter().enumerate() {
-            if let Some(d) = t.get("deliver").and_then(toml::Value::as_str) {
-                if d == "player"
-                    && let Some(task) = queue.tasks.get_mut(idx)
-                {
-                    task.deliverables = Deliverables::new([Deliverable::Outputs], false)?;
-                }
-                changed = true;
-            }
-        }
     }
     Ok(changed)
 }
@@ -613,8 +600,8 @@ priority = "P1"
         let rules = crate::machine::Rules {
             tries: 3,
             max_batch: 4,
-            deliverables: Deliverables::default(),
-            gates: [Gate::Checks].into_iter().collect(),
+            has_reviewer: false,
+            player: false,
         };
         let folded = crate::machine::TaskState::fold(
             &rules,

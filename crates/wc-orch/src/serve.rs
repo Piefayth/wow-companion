@@ -211,30 +211,6 @@ fn read_body(reader: &mut BufReader<TcpStream>, length: usize, max: usize) -> Re
     Ok(Some(body))
 }
 
-fn parse_deliverables_request(json: &serde_json::Value) -> Result<(Option<Vec<crate::model::Deliverable>>, Option<bool>)> {
-    let items = match json.get("deliverables") {
-        None | Some(serde_json::Value::Null) => None,
-        Some(v) => {
-            let Some(arr) = v.as_array() else {
-                anyhow::bail!("deliverables must be a list of change, outputs, action");
-            };
-            let parsed: Vec<crate::model::Deliverable> = arr
-                .iter()
-                .map(|x| {
-                    serde_json::from_value(x.clone())
-                        .map_err(|_| anyhow::anyhow!("deliverables items must be \"change\", \"outputs\", or \"action\""))
-                })
-                .collect::<Result<_>>()?;
-            Some(parsed)
-        }
-    };
-    let player = match json.get("player") {
-        None | Some(serde_json::Value::Null) => None,
-        Some(v) => Some(v.as_bool().ok_or_else(|| anyhow::anyhow!("player must be a boolean"))?),
-    };
-    Ok((items, player))
-}
-
 fn string_list(v: &serde_json::Value, key: &str) -> Result<Vec<String>> {
     let Some(arr) = v.get(key) else {
         return Ok(Vec::new());
@@ -404,7 +380,10 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
                     let staged = string_list(&json, "staged")?;
                     let depends_on = string_list(&json, "depends_on")?;
                     let store = board.store()?;
-                    let (deliverables, player) = parse_deliverables_request(&json)?;
+                    let player = match json.get("player") {
+                        None | Some(serde_json::Value::Null) => false,
+                        Some(v) => v.as_bool().ok_or_else(|| anyhow::anyhow!("player must be a boolean"))?,
+                    };
                     commands::enqueue(
                         &store,
                         &title,
@@ -413,7 +392,6 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
                         &staged,
                         &depends_on,
                         parked,
-                        deliverables.as_deref(),
                         player,
                     )
                 })();
@@ -874,17 +852,13 @@ mod tests {
         let (_, auth_port) = board("outputs-auth", Some("amber-anvil-aspen-atlas"));
         assert!(get(auth_port, "GET /api/output/c1/j1/report.md HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 401"));
 
-        // Enqueue with deliverables + player validation, approve, and revise via /api/grant.
-        assert!(post(port, "/api/enqueue", r#"{"title":"Bad empty","deliverables":[]}"#, "").starts_with("HTTP/1.1 400"));
-        assert!(post(port, "/api/enqueue", r#"{"title":"Bad dup","deliverables":["change","change"]}"#, "").starts_with("HTTP/1.1 400"));
-        assert!(post(port, "/api/enqueue", r#"{"title":"Bad act","deliverables":["action"],"player":false}"#, "").starts_with("HTTP/1.1 400"));
-        assert!(post(port, "/api/enqueue", r#"{"title":"Bad act2","deliverables":["action"]}"#, "").starts_with("HTTP/1.1 400"));
-        assert!(post(port, "/api/enqueue", r#"{"title":"Bad kind","deliverables":["mars"]}"#, "").starts_with("HTTP/1.1 400"));
+        // Enqueue with player validation, approve, and revise via /api/grant (no deliverables choice).
+        assert!(post(port, "/api/enqueue", r#"{"title":"Bad player","player":"yes"}"#, "").starts_with("HTTP/1.1 400"));
 
-        let enq = post(port, "/api/enqueue", r#"{"title":"Research UI","deliverables":["outputs"],"player":true}"#, "");
+        let enq = post(port, "/api/enqueue", r#"{"title":"Research UI","player":true}"#, "");
         assert!(enq.starts_with("HTTP/1.1 200") && enq.contains("research-ui"), "{enq}");
         let task = store.queue().unwrap().tasks.last().unwrap().clone();
-        assert!(task.deliverables.has(crate::model::Deliverable::Outputs) && task.deliverables.player());
+        assert!(task.player);
 
         use crate::{
             machine::{Event, JobKind, Outcome, Stage},
@@ -913,6 +887,15 @@ mod tests {
             commands::status(&store, None).unwrap().cards.last().unwrap().state.stage,
             Stage::Gate { gate: Gate::Player }
         );
+        let state_raw = get(port, "GET /api/state HTTP/1.1\r\n\r\n");
+        let state_json: serde_json::Value = serde_json::from_str(state_raw.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        let ru = state_json["cards"].as_array().unwrap().last().unwrap();
+        assert_eq!(ru["produced"], serde_json::json!({ "change": false, "outputs": true, "action": false }));
+        assert_eq!(ru["gates"], serde_json::json!(["player"]));
+        let card_raw = get(port, "GET /api/card/research-ui HTTP/1.1\r\n\r\n");
+        let card_json: serde_json::Value = serde_json::from_str(card_raw.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(card_json["produced"], serde_json::json!({ "change": false, "outputs": true, "action": false }));
+        assert_eq!(card_json["gates"], serde_json::json!(["player"]));
         // Stale approval is rejected with 400; matching approval advances to Done.
         assert!(post(port, "/api/approve/research-ui", r#"{"revision":"j0"}"#, "").starts_with("HTTP/1.1 400"));
         assert!(post(port, "/api/approve/research-ui", r#"{"revision":"j1"}"#, "").contains("\"ok\":true"));

@@ -125,8 +125,8 @@ pub fn rules(task: &Task, policy: &Policy) -> Rules {
     Rules {
         tries: policy.tries,
         max_batch: policy.max_batch,
-        deliverables: task.deliverables.clone(),
-        gates: policy.gates_for(&task.deliverables, task.roles.reviewer.is_some()),
+        has_reviewer: task.roles.reviewer.is_some(),
+        player: task.player,
     }
 }
 

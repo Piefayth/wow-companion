@@ -765,14 +765,11 @@ fn player_block_holds_a_ready_card_until_its_blocker_lands_and_unblock_releases_
 }
 
 #[test]
-fn player_delivery_card_reaches_done_and_revise_resumes_with_new_job_dir() {
-    use wc_orch::{
-        machine::{Event, Outcome},
-        model::{Deliverable, Deliverables},
-    };
+fn report_card_ends_with_outputs_and_no_merge_without_any_upfront_choice() {
+    use wc_orch::machine::{Event, Outcome};
     let mut t = card("inv", "P1");
-    t.deliverables = Deliverables::new([Deliverable::Outputs], false).unwrap();
-    // Even if a reviewer is configured, outputs-only cards have no code gates or merge.
+    t.title = "Write a report comparing panel layouts".into();
+    // Even if a reviewer is configured, producing only outputs (no commits) runs no code gates or merge.
     t.roles.reviewer = Some("claude".into());
     let w = world("player-deliver", vec![t], |_| {});
     let base_before = git(&w.repo, &["rev-parse", "main"]).unwrap();
@@ -841,7 +838,7 @@ fn player_delivery_card_reaches_done_and_revise_resumes_with_new_job_dir() {
     assert_eq!(log.len(), 3);
     assert_eq!(log[0].0, None);
     assert_eq!(log[1].0.as_deref(), Some("sess-inv"));
-    assert!(log[1].2.to_lowercase().contains("you delivered nothing in $wc_orch_outputs"), "{}", log[1].2);
+    assert!(log[1].2.to_lowercase().contains("you produced nothing"), "{}", log[1].2);
     assert_eq!(log[2].0.as_deref(), Some("sess-inv"));
     assert!(log[2].2.contains("add chart.png and expand report"), "{}", log[2].2);
     assert_ne!(log[1].1, log[2].1);
@@ -930,10 +927,11 @@ fn reopening_a_done_card_cuts_a_fresh_branch_from_base_and_lands_again() {
 fn combined_change_outputs_and_action_runs_gates_merge_after_merge_and_apply_in_order() {
     use wc_orch::{
         machine::{Event, Outcome},
-        model::{Deliverable, Deliverables, Gate},
+        model::Gate,
     };
+    // No upfront choice and player = false: producing commits + outputs + apply.ps1 derives all
+    // gates (including mandatory Player OK for apply.ps1) and runs Merge -> AfterMerge -> Apply.
     let mut t = card("mig", "P0");
-    t.deliverables = Deliverables::new([Deliverable::Change, Deliverable::Outputs, Deliverable::Action], true).unwrap();
     t.roles.reviewer = Some("claude".into());
 
     let w = world("all-deliv", vec![t], |p| {
@@ -1000,9 +998,8 @@ fn combined_change_outputs_and_action_runs_gates_merge_after_merge_and_apply_in_
 
 #[test]
 fn failed_after_merge_blocks_apply_and_goes_to_decide_until_granted() {
-    use wc_orch::model::{Deliverable, Deliverables, Gate};
-    let mut t = card("amfail", "P0");
-    t.deliverables = Deliverables::new([Deliverable::Change, Deliverable::Action], true).unwrap();
+    use wc_orch::model::Gate;
+    let t = card("amfail", "P0");
     let w = world("fail-after-merge", vec![t], |p| {
         p.after_merge = vec![vec!["cmd".into(), "/C".into(), "echo bootstrap broken && exit 1".into()]];
     });
@@ -1046,11 +1043,10 @@ fn failed_after_merge_blocks_apply_and_goes_to_decide_until_granted() {
 
 #[test]
 fn failed_apply_goes_to_decide_without_retrying_and_merge_fast_path_uses_judged_pair() {
-    use wc_orch::model::{Deliverable, Deliverables, Gate};
+    use wc_orch::model::Gate;
 
-    // Part 1: Failed apply goes straight to Decide even with tries left.
-    let mut act = card("badact", "P0");
-    act.deliverables = Deliverables::new([Deliverable::Action], true).unwrap();
+    // Part 1: Failed apply goes straight to Decide even with tries left (no upfront choice needed).
+    let act = card("badact", "P0");
     let w = world("fail-apply", vec![act], |p| p.tries = 5);
     struct BadApplyAgent;
     impl Agents for BadApplyAgent {
@@ -1162,5 +1158,42 @@ fn stopped_and_lost_runs_count_their_tokens() {
     assert_eq!(st.cards[0].state.tally.lost, 1);
     assert_eq!(st.cards[0].spent.tokens, 32_000 + 18_500 + 100_000);
     assert!(w.store.slot_live("slot-1").is_none());
+    let _ = fs::remove_dir_all(&w.root);
+}
+
+#[test]
+fn player_ok_flag_gates_both_code_changes_and_outputs_before_finishing() {
+    use wc_orch::model::Gate;
+    let mut code = card("code-ok", "P0");
+    code.player = true;
+    let mut rep = card("rep-ok", "P1");
+    rep.player = true;
+    let w = world("player-ok-flag", vec![code, rep], |_| {});
+    let agents = Scripted {
+        calls: Mutex::new(Vec::new()),
+        act: |id, req, _| {
+            if id == "code-ok" {
+                write_commit(req.dir, "code.txt", "ok\n");
+            } else {
+                fs::write(req.outputs_dir.unwrap().join("summary.md"), "# Summary\n").unwrap();
+            }
+            worked(id)
+        },
+    };
+    let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
+    let v1 = settle(&w, &mut l);
+    assert_eq!(*stage(&v1, "code-ok"), Stage::Gate { gate: Gate::Player });
+    assert_eq!(*stage(&v1, "rep-ok"), Stage::Gate { gate: Gate::Player });
+    assert!(!w.repo.join("code.txt").exists(), "code change waits for OK before merging");
+
+    let code_rev = v1.states[0].current_revision().unwrap().revision.id.clone();
+    let rep_rev = v1.states[1].current_revision().unwrap().revision.id.clone();
+    commands::approve(&w.store, "code-ok", &code_rev).unwrap();
+    commands::approve(&w.store, "rep-ok", &rep_rev).unwrap();
+
+    let v2 = settle(&w, &mut l);
+    assert!(matches!(stage(&v2, "code-ok"), Stage::Done { landed: Some(_), applied: None }));
+    assert_eq!(*stage(&v2, "rep-ok"), Stage::Done { landed: None, applied: None });
+    assert!(w.repo.join("code.txt").exists());
     let _ = fs::remove_dir_all(&w.root);
 }
