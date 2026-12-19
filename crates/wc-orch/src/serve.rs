@@ -432,19 +432,15 @@ fn events(stream: &mut TcpStream, board: &Board) -> Result<()> {
 
 fn login(stream: &mut TcpStream, token: &str, https: bool) -> Result<()> {
     let secure = if https { "; Secure" } else { "" };
-    stream.write_all(
-        format!(
-            "HTTP/1.1 303 See Other\r\nLocation: /\r\nSet-Cookie: {COOKIE_NAME}={}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict{secure}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            token.trim()
-        )
-        .as_bytes(),
-    )?;
-    Ok(stream.flush()?)
+    let extra = format!(
+        "Location: /\r\nSet-Cookie: {COOKIE_NAME}={}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict{secure}\r\n",
+        token.trim()
+    );
+    respond_with(stream, "303 See Other", "text/plain", "no-store", &extra, b"")
 }
 
 fn redirect(stream: &mut TcpStream, location: &str) -> Result<()> {
-    stream.write_all(format!("HTTP/1.1 303 See Other\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes())?;
-    Ok(stream.flush()?)
+    respond_with(stream, "303 See Other", "text/plain", "no-store", &format!("Location: {location}\r\n"), b"")
 }
 
 fn parse_output_path(path: &str) -> Option<(String, String, String)> {
