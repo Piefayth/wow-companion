@@ -80,17 +80,18 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -
             out.waiting.insert(id, format!("unknown agent {a:?}; agents are {:?}", agents()));
             continue;
         }
+        let missing: Vec<&str> =
+            c.task.depends_on.iter().map(String::as_str).filter(|d| !landed.contains(d)).collect();
         match next {
-            JobKind::Merge => ready.push(i),
             _ if c.state.holds_slot() => out.launches.push(one(next, c.state.slot.as_deref().unwrap_or_default())),
+            _ if !missing.is_empty() => {
+                out.waiting.insert(id, format!("waiting on {}", missing.join(", ")));
+            }
+            JobKind::Merge => ready.push(i),
             // A card without a worktree (new, reopened, or rechecked after a base break) takes a free one.
             _ => {
-                let missing: Vec<&str> =
-                    c.task.depends_on.iter().map(String::as_str).filter(|d| !landed.contains(d)).collect();
                 let lane = c.task.lane.as_deref();
-                let why = if !missing.is_empty() {
-                    Some(format!("waiting on {}", missing.join(", ")))
-                } else if let Some(holder) = lane.and_then(|l| lanes.get(l)) {
+                let why = if let Some(holder) = lane.and_then(|l| lanes.get(l)) {
                     Some(format!("lane {} is used by {holder}", lane.unwrap_or_default()))
                 } else if free_slots.is_empty() {
                     Some("all slots busy".to_string())
@@ -197,6 +198,21 @@ mod tests {
         let plan = run(&tasks, &states, &policy(4));
         assert_eq!(launched(&plan), vec![(JobKind::Work, "p1".into(), "slot-1".into())]);
         assert_eq!(plan.waiting["a"], "waiting on zzz");
+    }
+
+    #[test]
+    fn a_ready_card_waits_for_an_unlanded_blocker_before_merging() {
+        let mut blocked = task("a", "P0");
+        blocked.depends_on = vec!["b".into()];
+        let tasks = [blocked, task("b", "P1")];
+        let plan = run(&tasks, &[at(Stage::Ready, None), TaskState::new(R)], &policy(4));
+        assert_eq!(launched(&plan), vec![(JobKind::Work, "b".into(), "slot-1".into())]);
+        assert_eq!(plan.waiting["a"], "waiting on b");
+
+        let landed_b = at(Stage::Landed { commit: "abc".into() }, None);
+        let plan = run(&tasks, &[at(Stage::Ready, None), landed_b], &policy(4));
+        assert_eq!(launched(&plan), vec![(JobKind::Merge, "a".into(), MERGE_SLOT.into())]);
+        assert!(plan.waiting.is_empty());
     }
 
     #[test]

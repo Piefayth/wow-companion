@@ -208,16 +208,16 @@ fn read_body(reader: &mut BufReader<TcpStream>, length: usize, max: usize) -> Re
     Ok(Some(body))
 }
 
-fn staged_names(v: &serde_json::Value) -> Result<Vec<String>> {
-    let Some(arr) = v.get("staged") else {
+fn string_list(v: &serde_json::Value, key: &str) -> Result<Vec<String>> {
+    let Some(arr) = v.get(key) else {
         return Ok(Vec::new());
     };
     let Some(items) = arr.as_array() else {
-        anyhow::bail!("staged must be a list");
+        anyhow::bail!("{key} must be a list");
     };
     items
         .iter()
-        .map(|it| it.as_str().map(String::from).context("staged attachment name must be a string"))
+        .map(|it| it.as_str().map(String::from).with_context(|| format!("{key} item must be a string")))
         .collect()
 }
 
@@ -334,6 +334,14 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
             let (card_id, name) = pair("/api/detach/").unwrap_or_default();
             done(&mut stream, board.store().and_then(|s| commands::detach(&s, &card_id, &name)))
         }
+        "POST" if id("/api/block/").is_some() => match text("blocker") {
+            None => respond(&mut stream, "400 Bad Request", "application/json", br#"{"error":"missing blocker"}"#),
+            Some(blocker) => done(&mut stream, board.store().and_then(|s| commands::add_blocker(&s, &id("/api/block/").unwrap_or_default(), &blocker))),
+        },
+        "POST" if id("/api/unblock/").is_some() => match text("blocker") {
+            None => respond(&mut stream, "400 Bad Request", "application/json", br#"{"error":"missing blocker"}"#),
+            Some(blocker) => done(&mut stream, board.store().and_then(|s| commands::remove_blocker(&s, &id("/api/unblock/").unwrap_or_default(), &blocker))),
+        },
         "POST" if id("/api/priority/").is_some() => done(
             &mut stream,
             board.store().and_then(|s| commands::set_priority(&s, &id("/api/priority/").unwrap_or_default(), &text("priority").unwrap_or_default())),
@@ -351,11 +359,13 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
             None => respond(&mut stream, "400 Bad Request", "application/json", br#"{"error":"missing title"}"#),
             Some(title) => {
                 let parked = json.get("parked").and_then(|v| v.as_bool()).unwrap_or(false);
-                let res = staged_names(&json).and_then(|staged| {
+                let res = (|| {
+                    let staged = string_list(&json, "staged")?;
+                    let depends_on = string_list(&json, "depends_on")?;
                     board
                         .store()
-                        .and_then(|s| commands::enqueue(&s, &title, &text("priority").unwrap_or_else(|| "P1".into()), text("notes"), &staged, parked))
-                });
+                        .and_then(|s| commands::enqueue(&s, &title, &text("priority").unwrap_or_else(|| "P1".into()), text("notes"), &staged, &depends_on, parked))
+                })();
                 match res {
                     Ok(id) => respond(&mut stream, "200 OK", "application/json", serde_json::json!({ "ok": true, "id": id }).to_string().as_bytes()),
                     Err(e) => err_json(&mut stream, e),
@@ -552,6 +562,13 @@ mod tests {
         assert!(post(port, "/api/enqueue", r#"{"title":"Someday idea","priority":"P2","parked":true}"#, "").contains("someday-idea"));
         let st = commands::status(&store, None).unwrap();
         assert_eq!(st.cards.iter().find(|c| c.task.id == "someday-idea").unwrap().state.stage, crate::machine::Stage::Parked);
+        assert!(post(port, "/api/enqueue", r#"{"title":"After fix","depends_on":["fix-the-thing"]}"#, "").contains("after-fix"));
+        assert_eq!(store.queue().unwrap().tasks.iter().find(|t| t.id == "after-fix").unwrap().depends_on, vec!["fix-the-thing"]);
+        assert!(post(port, "/api/block/fix-the-thing", r#"{"blocker":"c1"}"#, "").contains("\"ok\":true"));
+        assert!(post(port, "/api/block/c1", r#"{"blocker":"after-fix"}"#, "").starts_with("HTTP/1.1 400"), "cycle rejected");
+        assert!(post(port, "/api/block/c1", r#"{}"#, "").starts_with("HTTP/1.1 400"), "missing blocker rejected");
+        assert!(post(port, "/api/unblock/fix-the-thing", r#"{"blocker":"c1"}"#, "").contains("\"ok\":true"));
+        assert!(store.queue().unwrap().tasks.iter().find(|t| t.id == "fix-the-thing").unwrap().depends_on.is_empty());
         assert!(post(port, "/api/pause", "", "").contains("\"ok\":true"));
         assert!(store.paused());
     }

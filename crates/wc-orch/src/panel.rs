@@ -233,6 +233,7 @@ mod tests {
         CardStatus {
             task: Task { id: id.into(), title: format!("Title of {id}"), priority: "P1".into(), ..Default::default() },
             column: commands::column(&state),
+            can_block: commands::can_block(&state).is_ok(),
             state,
             since,
             waiting: None,

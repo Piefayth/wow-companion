@@ -695,3 +695,35 @@ fn follow_up_review_resumes_reviewer_session_with_prior_context() {
     assert!(calls[1].1.contains("..HEAD") && !calls[1].1.contains("main...HEAD"), "uses incremental diff range: {}", calls[1].1);
     let _ = fs::remove_dir_all(&w.root);
 }
+
+#[test]
+fn player_block_holds_a_ready_card_until_its_blocker_lands_and_unblock_releases_waiting_work() {
+    let w = world("dynamic-block", vec![card("a", "P0"), card("b", "P1"), card("c", "P1")], |_| {});
+    // `a` is already Ready to merge; the player blocks `a` on `b` and `c` on `b`.
+    ready(&w, &["a"]);
+    commands::add_blocker(&w.store, "a", "b").unwrap();
+    commands::add_blocker(&w.store, "c", "b").unwrap();
+
+    // Unblocking `c` lets `c` start right away alongside `b`, while `a` still waits for `b` to land.
+    commands::remove_blocker(&w.store, "c", "b").unwrap();
+    let agents = Scripted {
+        calls: Mutex::new(Vec::new()),
+        act: |id, req, _| {
+            write_commit(req.dir, &format!("{id}.txt"), "ok\n");
+            worked(id)
+        },
+    };
+    let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
+    let v = settle(&w, &mut l);
+    for id in ["a", "b", "c"] {
+        assert!(matches!(stage(&v, id), Stage::Landed { .. }), "{id}: {:?}", stage(&v, id));
+    }
+    let merge_of = |target: &str| {
+        l.jobs
+            .iter()
+            .position(|(k, tasks)| *k == JobKind::Merge && tasks.iter().any(|t| t == target))
+            .unwrap()
+    };
+    assert!(merge_of("b") < merge_of("a"), "a must not merge before its blocker b lands: {:?}", l.jobs);
+    let _ = fs::remove_dir_all(&w.root);
+}

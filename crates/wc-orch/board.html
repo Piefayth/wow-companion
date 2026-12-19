@@ -99,11 +99,23 @@
   }
   .add-bar.open { display: flex; }
   .add-bar select { width: auto; flex: none; }
+  .add-bar .dep-pick { flex: 0 1 260px; max-width: 100%; }
   .add-bar input { flex: 1 1 200px; }
   .add-bar .actions { display: flex; gap: 8px; margin-left: auto; }
   .att-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; }
   .att-hint, .att-note { font-size: 12px; color: var(--faint); }
   @media (pointer: coarse) { .att-hint { display: none; } }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
+    padding: 0 4px 0 8px; min-height: var(--tap); border-radius: 8px;
+    background: var(--raised); border: 1px solid var(--line); font-size: 12px; color: var(--text);
+  }
+  .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip button {
+    border: 0; background: none; color: var(--muted); min-height: 24px; min-width: 24px;
+    padding: 0; font-size: 12px; border-radius: 4px;
+  }
   .thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
   .thumb {
     position: relative; width: 72px; height: 72px; border-radius: 8px; overflow: hidden;
@@ -367,6 +379,14 @@
   .stop-zone p { margin: 0; font-size: 12px; color: var(--muted); flex: 1; }
   .jobs { display: flex; flex-direction: column; }
   .jobs > .row:last-child { margin-bottom: 0; }
+  .rel-row { display: flex; align-items: center; gap: 8px; }
+  .rel-info { flex: 1; min-width: 0; }
+  .rel-row .rm-rel { flex: none; font-size: 13px; color: var(--muted); background: none; border-color: transparent; }
+  @media (hover: hover) { .rel-row .rm-rel:hover { border-color: #6a3039; color: #ffb3b3; } }
+  .rel-add { display: flex; gap: 8px; margin-top: 8px; }
+  .rel-add select { flex: 1; min-width: 0; }
+  .rel-add button { flex: none; }
+  .sub-note { font-size: 12px; font-weight: 400; color: var(--faint); margin-left: 8px; }
 
   #toast {
     position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%);
@@ -409,6 +429,10 @@
   <select id="addPriority" aria-label="Priority"></select>
   <input id="addTitle" placeholder="Card title" enterkeyhint="next" />
   <textarea id="addNotes" rows="2" placeholder="Notes (optional)"></textarea>
+  <div id="addDepsBar" class="att-bar" hidden>
+    <select id="addBlocker" class="dep-pick" aria-label="Blocked by" onchange="addStagedBlocker(this)"></select>
+    <div id="addDeps" class="chips"></div>
+  </div>
   <div class="att-bar">
     <input id="addFiles" type="file" multiple hidden onchange="stageAddFiles(this.files); this.value=''" />
     <button type="button" onclick="document.getElementById('addFiles').click()">+ Image</button>
@@ -472,6 +496,7 @@ let pickedTab = null;
 let openCardId = null;
 let openCardCanAttach = false;
 let stagedAdd = [];
+let stagedBlockers = [];
 
 const now = () => Math.floor(Date.now() / 1000);
 function esc(s) {
@@ -885,23 +910,87 @@ function buildGraph(cards) {
   for (const c of cards) for (const dep of (c.task.depends_on || [])) if (dependents[dep]) dependents[dep].push(c.task.id);
   return { byId, dependents };
 }
+function dependsOnReaches(graph, start, target) {
+  const stack = [start], seen = new Set();
+  while (stack.length) {
+    const cur = stack.pop();
+    if (cur === target) return true;
+    if (seen.has(cur)) continue;
+    seen.add(cur);
+    const node = graph.byId[cur];
+    if (node) for (const dep of (node.task.depends_on || [])) stack.push(dep);
+  }
+  return false;
+}
 const isLanded = (graph, id) => graph.byId[id]?.column === 'landed';
 function openUnblocks(t, graph) {
-  return (graph.dependents[t.id] || []).filter(u => !isLanded(graph, u));
+  return (graph.dependents[t.id] || []).filter(u => {
+    const col = graph.byId[u]?.column;
+    return col !== 'landed' && col !== 'archived';
+  });
 }
-// The cards this one needs and the ones waiting on it, as rows that open them.
-function relsHtml(c, graph) {
-  const row = (id, note, cls) => {
-    const o = graph.byId[id];
-    return `<div class="row" onclick="openCard('${esc(id)}')"><div class="title">${esc(o ? o.task.title : id)}</div>
-      <div class="meta">${o ? priHtml(o.task.priority) : ''}<span class="id">${esc(id)}</span><span class="state ${cls}">${note}</span></div></div>`;
+const COL_ORDER = { in_flight: 0, queued: 1, you: 2 };
+function cardOptionLabel(c) {
+  const title = c.task.title.length > 56 ? c.task.title.slice(0, 55) + '…' : c.task.title;
+  return `${c.task.priority} · ${title}`;
+}
+function cardOptionsHtml(cards, placeholder) {
+  const sorted = cards.slice().sort((a, b) =>
+    (COL_ORDER[a.column] ?? 3) - (COL_ORDER[b.column] ?? 3)
+    || STATE.priorities.indexOf(a.task.priority) - STATE.priorities.indexOf(b.task.priority));
+  return [`<option value="">${esc(placeholder)}</option>`]
+    .concat(sorted.map(x => `<option value="${esc(x.task.id)}">${esc(cardOptionLabel(x))}</option>`))
+    .join('');
+}
+// The cards this one needs and the ones waiting on it, with add/remove controls for both directions.
+function blockingHtml(c, canBlock, graph) {
+  const t = c.task, s = c.state, id = t.id;
+  const frozen = s.stage === 'landed' || s.stage === 'archived';
+  const deps = t.depends_on || [];
+  const unblocks = frozen ? [] : openUnblocks(t, graph);
+  const addableBlockers = canBlock
+    ? STATE.cards.filter(x => x.task.id !== id && x.column !== 'landed' && x.column !== 'archived'
+        && !deps.includes(x.task.id) && !dependsOnReaches(graph, x.task.id, id))
+    : [];
+  const addableDependents = !frozen
+    ? STATE.cards.filter(x => x.task.id !== id && x.can_block
+        && !(x.task.depends_on || []).includes(id) && !dependsOnReaches(graph, id, x.task.id))
+    : [];
+  if (frozen && !deps.length) return '';
+
+  const row = (targetId, note, cls, rm) => {
+    const o = graph.byId[targetId];
+    const rmBtn = rm
+      ? `<button type="button" class="icon rm-rel" aria-label="Remove blocking link" data-id="${esc(rm.id)}" data-blocker="${esc(rm.blocker)}" onclick="event.stopPropagation(); unblockCard(this.dataset.id, this.dataset.blocker, this)">✕</button>`
+      : '';
+    return `<div class="row rel-row" data-open="${esc(targetId)}" onclick="openCard(this.dataset.open)"><div class="rel-info"><div class="title">${esc(o ? o.task.title : targetId)}</div>
+      <div class="meta">${o ? priHtml(o.task.priority) : ''}<span class="id">${esc(targetId)}</span><span class="state ${cls}">${note}</span></div></div>${rmBtn}</div>`;
   };
+
   let html = '';
-  const deps = c.task.depends_on || [];
-  if (deps.length) html += `<div class="sub">Needs</div><div class="jobs">${deps.map(d => isLanded(graph, d) ? row(d, 'Landed', 's-ok') : row(d, 'Blocking', 's-ask')).join('')}</div>`;
-  const unblocks = c.column === 'landed' ? [] : openUnblocks(c.task, graph);
-  if (unblocks.length) html += `<div class="sub">Unblocks</div><div class="jobs">${unblocks.map(u => row(u, 'Waiting', 's-wait')).join('')}</div>`;
-  return html;
+  const showBlockedBy = deps.length || (canBlock ? addableBlockers.length : !frozen);
+  if (showBlockedBy) {
+    const note = !canBlock && !frozen ? '<span class="sub-note">stop card to add blockers</span>' : '';
+    html += `<div class="sub">Blocked by${note}</div>`;
+    if (deps.length) {
+      html += `<div class="jobs">${deps.map(d => isLanded(graph, d)
+        ? row(d, 'Landed', 's-ok', null)
+        : row(d, 'Blocking', 's-ask', frozen ? null : { id, blocker: d })).join('')}</div>`;
+    }
+    if (canBlock && addableBlockers.length) {
+      html += `<div class="rel-add"><select aria-label="Add blocker">${cardOptionsHtml(addableBlockers, 'Add a blocker…')}</select><button type="button" class="primary" data-id="${esc(id)}" onclick="addBlockerFromSelect(this.dataset.id, this, false)">Add</button></div>`;
+    }
+  }
+  if (!frozen && (unblocks.length || addableDependents.length)) {
+    html += `<div class="sub">Blocks</div>`;
+    if (unblocks.length) {
+      html += `<div class="jobs">${unblocks.map(u => row(u, 'Waiting', 's-wait', { id: u, blocker: id })).join('')}</div>`;
+    }
+    if (addableDependents.length) {
+      html += `<div class="rel-add"><select aria-label="Block another card">${cardOptionsHtml(addableDependents, 'Block a card…')}</select><button type="button" class="primary" data-id="${esc(id)}" onclick="addBlockerFromSelect(this.dataset.id, this, true)">Add</button></div>`;
+    }
+  }
+  return html ? `<section class="sec"><h3>Blocking</h3>${html}</section>` : '';
 }
 
 // Why a card in the You column waits on the player, and the grant that answers it.
@@ -977,6 +1066,7 @@ function render(st) {
     patchColumn(document.getElementById('col-' + key), items);
   }
   document.querySelector('.tab.you').classList.toggle('alert', cols.you.some(needsYou));
+  if (document.getElementById('addBar').classList.contains('open')) renderStagedBlockers();
   applyTab();
 }
 
@@ -1195,8 +1285,8 @@ async function openCard(id, keepDraft) {
     </div>`;
   }
   if (s.backlog.length) brief += `<div class="sub">Backlog from review</div>${md(s.backlog.map(b => `- ${b}`).join('\n'))}`;
-  brief += relsHtml(c, graph);
   if (brief) html += `<section class="sec"><h3>Brief</h3>${brief}</section>`;
+  html += blockingHtml(c, Boolean(data.can_block), graph);
   // Waiting cards are read for what they will do; running and finished ones for what they did.
   if (data.spec) {
     const waiting = c.column === 'queued' || c.column === 'you';
@@ -1320,8 +1410,46 @@ function toggleAdd() {
   const pick = document.getElementById('addPriority');
   if (!pick.options.length) pick.innerHTML = STATE.priorities.map(p => `<option${p === 'P1' ? ' selected' : ''}>${esc(p)}</option>`).join('');
   bar.classList.toggle('open');
-  if (bar.classList.contains('open')) document.getElementById('addTitle').focus();
-  else clearStagedAdd();
+  if (bar.classList.contains('open')) {
+    renderStagedBlockers(true);
+    document.getElementById('addTitle').focus();
+  } else {
+    clearStagedAdd();
+    clearStagedBlockers();
+  }
+}
+function addStagedBlocker(sel) {
+  const id = sel.value;
+  if (!id) return;
+  if (!stagedBlockers.includes(id)) stagedBlockers.push(id);
+  renderStagedBlockers(true);
+}
+function removeStagedBlocker(id) {
+  stagedBlockers = stagedBlockers.filter(x => x !== id);
+  renderStagedBlockers(true);
+}
+function clearStagedBlockers() {
+  stagedBlockers = [];
+  renderStagedBlockers(true);
+}
+function renderStagedBlockers(force = false) {
+  const bar = document.getElementById('addDepsBar');
+  const sel = document.getElementById('addBlocker');
+  const host = document.getElementById('addDeps');
+  if (!bar || !sel || !host || !STATE) return;
+  const open = STATE.cards.filter(c => c.column !== 'landed' && c.column !== 'archived');
+  const avail = open.filter(c => !stagedBlockers.includes(c.task.id));
+  bar.hidden = !open.length && !stagedBlockers.length;
+  if (force || document.activeElement !== sel) {
+    sel.innerHTML = cardOptionsHtml(avail, 'Blocked by…');
+    sel.value = '';
+    sel.hidden = !avail.length;
+  }
+  const byId = new Map(STATE.cards.map(c => [c.task.id, c]));
+  host.innerHTML = stagedBlockers.map(id => {
+    const label = byId.has(id) ? byId.get(id).task.title : id;
+    return `<span class="chip"><span>${esc(label)}</span><button type="button" aria-label="Remove blocker" data-id="${esc(id)}" onclick="removeStagedBlocker(this.dataset.id)">✕</button></span>`;
+  }).join('');
 }
 function stageAddFiles(files) {
   for (const file of files || []) {
@@ -1377,15 +1505,44 @@ async function submitAdd(btn, parked = false) {
   }
   const body = { title, priority, notes };
   if (staged.length) body.staged = staged;
+  if (stagedBlockers.length) body.depends_on = stagedBlockers;
   if (parked) body.parked = true;
   const ok = await postAction('/api/enqueue', body, btn);
   if (!ok) return;
   document.getElementById('addTitle').value = '';
   document.getElementById('addNotes').value = '';
   clearStagedAdd();
+  clearStagedBlockers();
   document.getElementById('addBar').classList.remove('open');
   toast(parked ? `Added parked: ${title}` : `Queued: ${title}`);
 }
+function addBlockerFromSelect(cardId, btn, reverse) {
+  const sel = btn.previousElementSibling;
+  const picked = sel && sel.value;
+  if (!picked) { if (sel) sel.focus(); return; }
+  if (reverse) blockCard(picked, cardId, btn);
+  else blockCard(cardId, picked, btn);
+}
+async function mutateBlocker(endpoint, id, blocker, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch(`${endpoint}/${encodeURIComponent(id)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ blocker }),
+    });
+    if (res.status === 401) { location.reload(); return; }
+    if (!res.ok) { toast(await errText(res)); return; }
+    await refresh();
+    if (openCardId) await openCard(openCardId, true);
+  } catch (e) {
+    toast(`Request failed: ${e.message}`);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+const blockCard = (id, blocker, btn) => mutateBlocker('/api/block', id, blocker, btn);
+const unblockCard = (id, blocker, btn) => mutateBlocker('/api/unblock', id, blocker, btn);
 async function uploadCardFiles(files) {
   const id = openCardId;
   if (!id || !openCardCanAttach) return;
