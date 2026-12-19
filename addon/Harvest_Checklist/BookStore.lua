@@ -82,17 +82,20 @@ local function join(kind,id,claim)
 		setmetatable(e,{__index=kind=="npc" and B.blank(id) or B.blank(nil,id)})
 	end
 	if claim then e.claims = claim end
-	if claim or not rawget(e,"maps") then membership(e) end
+	if claim or not rawget(e,"maps") then
+		if C.Checkpoint.Has(Store.book[side],id) then C.Checkpoint.Fetch(Store.book[side],id) end
+		membership(e)
+	end
 	return e
 end
 
-function Store.observations(id) return Store.book.items[id] or empty end
+function Store.observations(id) return C.Checkpoint.Fetch(Store.book.items, id) or empty end
 function Store.hasReward(id) return Store.observations(id).rewards ~= nil end
 function Store.surfaces(e, map, service)
 	if not e then return end
 	local id = e.npc or -e.object
 	local node = e.npc and C.Claims.Flight(e.npc)
-	if not (node or C.Facts().interactions[id]) then return end
+	if not (node or C.Checkpoint.Has(C.Facts().interactions, id)) then return end
 	local inst, top, left = R.MapOrigin(map)
 	local pick = service and FX.pick(service)
 	local confirmed = pick and FX.answers(e,pick) == "yes"
@@ -116,13 +119,13 @@ function Store.wareIn(vendor, id)
 end
 function Store.vendors(id, visit)
 	for npc, v in pairs(Store.observations(id).vendors or empty) do
-		local e = Store.book.npcs[npc]
+		local e = C.Checkpoint.Fetch(Store.book.npcs, npc)
 		visit(npc, Store.wareIn(e and e.vendor, id), v)
 	end
 end
 function Store.trainers(id, visit)
 	for npc, v in pairs(Store.observations(id).trainers or empty) do
-		local e = Store.book.npcs[npc]
+		local e = C.Checkpoint.Fetch(Store.book.npcs, npc)
 		visit(npc, Store.wareIn(e and e.trainer, id), v)
 	end
 end
@@ -311,26 +314,18 @@ function Store.eachAsker(slot, fn)
 	if not j then return end
 	for who in pairs(j.askers) do fn(who) end
 end
-function Store.setSliceEnd(stop) Store.sliceEnd = stop end
-function Store.sliceLeft() return Store.sliceEnd > debugprofilestop() end
-function Store.withSlice(deadline, fn, ...)
-	if not deadline then return fn(...) end
-	local prev = Store.sliceEnd
-	Store.sliceEnd = deadline
-	local ok, a, b, c = pcall(fn, ...)
-	Store.sliceEnd = prev
-	if not ok then error(a, 0) end
-	return a, b, c
+function Store.setSliceEnd(stop, pressing)
+	Store.sliceEnd = stop or 0
+	Store.pressing = pressing or nil
 end
-function Store.step(slot, deadline)
+function Store.sliceLeft()
+	return Store.pressing == true and Store.sliceEnd > debugprofilestop()
+end
+function Store.step(slot)
 	local j = jobs[slot]
-	if not j then return false end
+	if not j or not Store.sliceLeft() then return false end
 	local prev = Store.sliceEnd
-	local stop = deadline or Store.sliceEnd
-	if stop <= debugprofilestop() then return false end
-	j.inline = true
-	local done = WC.Step(j, stop)
-	j.inline = nil
+	local done = WC.Step(j, prev)
 	Store.sliceEnd = prev
 	return done
 end
@@ -381,7 +376,8 @@ T.Packed(function(npc,map,facts)
 	return C.Fused.PackedThrough(C.Fused.Header(npc,map),facts)
 end)
 local function spent() return debugprofilestop() >= Store.sliceEnd end
-local function pace()
+local function pace(cold)
+	if cold and Store.pressing and Store.sliceEnd > debugprofilestop() then coroutine.yield() end
 	if spent() then coroutine.yield() end
 end
 function Store.placeRevision() return Store.solves end
@@ -1776,7 +1772,11 @@ end
 function Store.entryOf(key)
 	local side, id = key:match("^(%a+):(%d+)$")
 	id = tonumber(id)
-	if side == "npc" or side == "object" then return Store.entry(side, id) end
+	if side == "npc" or side == "object" then
+		local dir = Store.book[side == "npc" and "npcs" or "objects"]
+		if C.Checkpoint.Has(dir, id) then C.Checkpoint.Fetch(dir, id) end
+		return Store.entry(side, id)
+	end
 end
 local function needsCounts(place)
 	return place.set=="zones" or place.set=="zone" and place.arg=="none"

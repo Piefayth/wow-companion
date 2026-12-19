@@ -49,10 +49,19 @@ for i=3,#all do
 end
 local chips=UI.model.chips
 assert(#chips==5 and chips[1].name=="Recent 4")
+-- Another reader waiting on a shared spell slot is still notified when a press finishes it inline.
+local peerNotified = false
+local peer = C.BookStore.mount(function(kind) if kind == "list" then peerNotified = true end end)
+C.BookListModel.prepare({ place = C.BookPlaces.spells(), filter = "spell" }, nil, peer)
+assert(not peerNotified)
 for _,chip in ipairs(chips) do
     local k=chip.key
     measured(k,function() UI.setFilter(k) end)
     assert(not UI.model.waiting, "expected first-frame spell chip " .. k)
+    if k == "spell" then
+        assert(peerNotified, "shared spell slot failed to notify waiting peer reader")
+        peer.close()
+    end
     settle(k)
     local n=0
     if k=="recent" then n=4

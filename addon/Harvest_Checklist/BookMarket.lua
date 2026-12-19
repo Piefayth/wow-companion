@@ -319,7 +319,7 @@ MK.bus:On("ITEM_ARRIVED", function(ids)
 end)
 function MK.bankState()
 	if R.BankOpen() then return { open = true } end
-	local at = Store.book.banked and Store.book.banked[me()]
+	local at = Store.book.banked and C.Checkpoint.Fetch(Store.book.banked, me())
 	if at then return { open = false, at = at, age = MK.ago(at) } end
 end
 -- Closed bank tabs cannot be enumerated. Keep their identities per character

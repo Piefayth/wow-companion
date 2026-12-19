@@ -47,7 +47,7 @@ function Entity.heatRow(e, map, placed, opts)
 	local row = { "Heat", value, role = "detail", sub = sub, hasSubSlot = true }
 	-- Reserve both widths before the occupancy job finishes. Each path point can
 	-- count once per square. Looks extend one nameplate reach past each map edge.
-	local path, m, grid = C.Facts().paths[map], C.Map(map), C.Grid
+	local path, m, grid = C.Checkpoint.Fetch(C.Facts().paths, map), C.Map(map), C.Grid
 	if path and m then
 		local function span(size)
 			return math.floor((size + grid.REACH) / grid.SHAPE) - math.floor(-grid.REACH / grid.SHAPE) + 1

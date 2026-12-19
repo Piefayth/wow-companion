@@ -20,9 +20,11 @@ function FX.personalQuests() return FX.personal.byQuest end
 -- profession window's list, a recipe learned), the same records that witness it (FX.witnessOf)
 function FX.knownBy(spell)
 	local other
-	for who, known in C.Checkpoint.Each(C.Journal("book").recipes or {}) do
+	local recipes = C.Journal("book").recipes or {}
+	for who in C.Checkpoint.Keys(recipes) do
 		C.Checkpoint.Pace()
-		if known[spell] then
+		local known = C.Checkpoint.Fetch(recipes, who)
+		if known and known[spell] then
 			if who == Fmt.me() then return "you" end
 			other = "another"
 		end
@@ -32,16 +34,18 @@ end
 function FX.trainers(spell)
 	local shared = Src.Professions().RecipeTrainers
 	local personal = C.Journal("book").trainerSpells
-	return shared and shared[spell], personal and personal[spell]
+	return shared and shared[spell], personal and C.Checkpoint.Fetch(personal, spell)
 end
 -- A spell's witness words, nil when no record witnesses it: a character's recipe list ("Known by a
 -- player"), a craft or a player's cast ("Cast by a player"), a trainer's list, ours or other players'
 -- ("Trainer offered"), the strongest.
 function FX.witnessOf(spell)
 	local book = C.Journal("book")
-	for _, known in C.Checkpoint.Each(book.recipes or {}) do
+	local recipes = book.recipes or {}
+	for who in C.Checkpoint.Keys(recipes) do
 		C.Checkpoint.Pace()
-		if known[spell] then return "Known by a player" end
+		local known = C.Checkpoint.Fetch(recipes, who)
+		if known and known[spell] then return "Known by a player" end
 	end
 	if C.Spells.PlayerCast(spell) or book.crafts ~= nil and C.Checkpoint.Has(book.crafts, spell) then return "Cast by a player" end
 	local shared, personal = FX.trainers(spell)
@@ -80,7 +84,7 @@ function FX.spellSeen(id)
 	return C.Spells.Observed(id) or FX.witnessOf(id) ~= nil
 end
 function FX.questSeen(id)
-	return C.Journal("book").quests[id] or C.Claims.QuestSeen(id)
+	return C.Checkpoint.Has(C.Journal("book").quests, id) or C.Claims.QuestSeen(id)
 end
 
 function FX.indexSpell(id)
@@ -142,7 +146,7 @@ function FX.setPackedMaps(packed) FX.packedMaps = packed or {} end
 function FX.packedMap(npc) return FX.packedMaps[npc] end
 local function readPosting(name,id,pause)
 	local pages = FX.personal[name]
-	local tail = pages[id]
+	local tail = C.Checkpoint.Fetch(pages, id, pause)
 	local start,limit = tail and tail.start,tail and #tail
 	local list,seen = {},{}
 	local function take(kind,n)
@@ -161,7 +165,7 @@ local function readPosting(name,id,pause)
 	end
 	if tail then
 		for offset=0,start,POSTINGS do
-			local page = offset==start and tail or pages[id..":"..offset]
+			local page = offset==start and tail or C.Checkpoint.Fetch(pages, id..":"..offset, pause)
 			for i=1,offset==start and limit or POSTINGS do address(page[i]) end
 		end
 	end

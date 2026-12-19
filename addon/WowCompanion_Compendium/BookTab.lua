@@ -311,7 +311,7 @@ local function updateWait(ent, drawn)
 	return fg, words ~= nil
 end
 UI.draws = UI.draws or 0
-local function modelFor(ent, deadline)
+local function modelFor(ent)
 	-- Only consume updates that preceded this read. More can arrive while it yields.
 	wipe(touched)
 	UI.drawnMap, UI.drawnX, UI.drawnY = player()
@@ -328,7 +328,7 @@ local function modelFor(ent, deadline)
 		local canOpen = Pages and Pages.CanOpen
 		links = { quote = MK.currentVisit(), buy = canOpen and canOpen("buy", id), sell = canOpen and canOpen("selling", id) }
 	end
-	return List.prepare(ent,links,UI.reader,deadline)
+	return List.prepare(ent,links,UI.reader)
 end
 local function publish(ent, model, items, stop, facts)
 	UI.draws = UI.draws + 1
@@ -427,7 +427,11 @@ local draw = WC.Perf.Wrap("Compendium", function()
 	cancelPaint()
 	if not (UI.page and UI.page:IsVisible()) then return end
 	local ent = nav:Top()
-	publish(ent, modelFor(ent, debugprofilestop() + WC.SLICE))
+	Store.setSliceEnd(debugprofilestop() + WC.SLICE, true)
+	local model = modelFor(ent)
+	Store.setSliceEnd(0)
+	cancelPaint()
+	publish(ent, model)
 end)
 Compendium.BookRedraw = draw
 

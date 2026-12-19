@@ -167,7 +167,7 @@ local function finish(items, recent)
 end
 
 -- Share pre-sorted spell rows across views. Each query filters in order without re-sorting.
-local function build(c, request, job)
+local function build(c, request)
 	local pace = Store.pace
 	collect(c, pace)
 	local text, filter = request.text, request.filter
@@ -184,6 +184,19 @@ local function build(c, request, job)
 	local fastAll = needle == "" and not mask and not source
 	local ni, nj = #primary, #extra
 	if fastAll then
+		local function copyRange(dst, n, src, from, to)
+			for base = from, to, 4096 do
+				local stop = base + 4095
+				if stop > to then stop = to end
+				for k = base, stop do
+					n = n + 1
+					dst[n] = src[k]
+				end
+				request.at = n
+				pace()
+			end
+			return n
+		end
 		local i = 1
 		for j = 1, nj do
 			local ex = extra[j]
@@ -192,20 +205,12 @@ local function build(c, request, job)
 				local mid = math.floor((lo + hi) * 0.5)
 				if before(primary[mid], ex) then lo = mid + 1 else hi = mid end
 			end
-			for k = i, lo - 1 do
-				out = out + 1
-				items[out] = primary[k]
-				if k % 4096 == 0 then request.at = out; pace() end
-			end
+			out = copyRange(items, out, primary, i, lo - 1)
 			out = out + 1
 			items[out] = ex
 			i = lo
 		end
-		for k = i, ni do
-			out = out + 1
-			items[out] = primary[k]
-			if k % 4096 == 0 then request.at = out; pace() end
-		end
+		out = copyRange(items, out, primary, i, ni)
 	else
 		local i, j, step = 1, 1, 0
 		while i <= ni or j <= nj do
@@ -229,17 +234,13 @@ local function build(c, request, job)
 		end
 	end
 	finish(items)
-	if not (job and job.inline) then
-		Store.eachAsker(request.slot, function(who)
-			if type(who)=="table" and who.stage then who.stage(items,pace,who) end
-		end)
-	end
+	Store.eachAsker(request.slot, function(who)
+		if type(who)=="table" and who.stage then who.stage(items,pace,who) end
+	end)
 	return function(askers)
 		request.items = items
-		if not (job and job.inline) then
-			for who in pairs(askers) do
-				if type(who)=="table" and who.spell==request and who.notify then who.notify("list") end
-			end
+		for who in pairs(askers) do
+			if type(who)=="table" and who.spell==request and who.notify then who.notify("list") end
 		end
 	end
 end
@@ -288,17 +289,14 @@ function M.list(ent)
 		end
 		items = not q.failed and q.items or nil
 		if not q.failed and not items then
-			local job = Store.reuse(reader, q.slot, Store.RANK.spells, q)
-			if not job then
-				job = Store.want(reader,q.slot,Store.RANK.spells,function() return build(c,q,job) end,q,nil,
+			if not Store.reuse(reader, q.slot, Store.RANK.spells, q) then
+				local job = Store.want(reader,q.slot,Store.RANK.spells,function() return build(c,q) end,q,nil,
 					function() return c==M.catalogue() and q.live==c.live end)
 				job.label = q.slot
 				job.onError = function(err)
 					q.failed = tostring(err)
-					if not job.inline then
-						for who in pairs(job.askers) do
-							if type(who)=="table" and who.spell==q and who.notify then who.notify("list") end
-						end
+					for who in pairs(job.askers) do
+						if type(who)=="table" and who.spell==q and who.notify then who.notify("list") end
 					end
 				end
 			end
