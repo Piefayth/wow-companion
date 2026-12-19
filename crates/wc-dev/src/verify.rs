@@ -971,14 +971,15 @@ fn check(
     let scratch = Scratch::new(Path::new(LOCAL_CACHE))?;
     let log = scratch.0.join("output");
     let output = fs::File::create(&log)?;
-    let mut cmd = command(name, env)?;
-    cmd.stdout(output.try_clone()?).stderr(output);
     // Lint computes on one ticket, stopped past the hold limit. A Cargo suite holds none: its
     // compiles and test binaries take their own (each stopped past the limit), so they are not
     // squeezed through one.
-    let stats = if name.starts_with("cargo ") {
-        contain::run(&mut cmd)?
+    let stats = if let Some(args) = name.strip_prefix("cargo ") {
+        let argv: Vec<String> = args.split_whitespace().map(String::from).collect();
+        contain::run_cargo(&argv, Some(env), Some(&output))?
     } else {
+        let mut cmd = command(name, env)?;
+        cmd.stdout(output.try_clone()?).stderr(output);
         contain::run_on_ticket(&mut cmd)?
     };
     let ok = stats.exit_code == Some(0);

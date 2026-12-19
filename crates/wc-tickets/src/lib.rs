@@ -14,6 +14,7 @@ pub mod pool;
 mod win;
 
 pub use pool::Want;
+pub use win::{DetachError, Detached};
 use pool::{Id, Pool};
 use std::{
     collections::HashMap,
@@ -357,11 +358,18 @@ pub fn acquire_or_start(name: &str, want: Want, start: impl Fn() -> io::Result<(
     }
 }
 
-/// Start `program args` detached, outside any job the caller runs in (where the job allows it)
-/// and holding none of the caller's handles, so it outlives the build that needed it without
-/// keeping that build's output open: the broker, or a shared compiler cache server.
-pub fn start_detached(program: &std::path::Path, args: &[&str], envs: &[(&str, &std::ffi::OsStr)]) -> io::Result<()> {
+/// Start `program args` detached, outside every Windows job object containing the caller, and
+/// holding none of the caller's handles. Fails with `DetachError::CannotBreakAway` without
+/// running the child if the caller's job (or an outer nested job) forbids breakaway.
+pub fn start_detached(program: &std::path::Path, args: &[&str], envs: &[(&str, &std::ffi::OsStr)]) -> Result<(), DetachError> {
     win::spawn_detached(program, args, envs)
+}
+
+/// Start `program args` detached and holding none of the caller's handles, leaving the caller's
+/// job when allowed and falling back to running inside it otherwise. Only for restartable helpers
+/// (the ticket broker, sccache) that are fine dying if a non-breakaway caller job ends.
+pub fn start_detached_or_in_job(program: &std::path::Path, args: &[&str], envs: &[(&str, &std::ffi::OsStr)]) -> io::Result<Detached> {
+    win::spawn_detached_or_in_job(program, args, envs)
 }
 
 /// The tickets a process holds, offered to its children as a jobserver.
@@ -518,7 +526,8 @@ pub fn cli() -> ! {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let name = pipe_name();
     let exe = std::env::current_exe().expect("own path");
-    let start = || start_detached(&exe, &["serve"], &[]);
+    // The ticket broker is restarted on demand by the next build, so staying in a non-breakaway caller job is fine.
+    let start = || start_detached_or_in_job(&exe, &["serve"], &[]).map(|_| ());
     let max = |env: &str, default: u32| std::env::var(env).ok().and_then(|m| m.parse().ok()).unwrap_or(default);
     let result = match args.first().and_then(|a| a.to_str()) {
         Some("serve") => {

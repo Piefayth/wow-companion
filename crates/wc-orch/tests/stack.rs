@@ -71,3 +71,147 @@ fn up_runs_from_a_copy_and_hands_over_to_each_new_build() {
     wait("everything stopped", || !pid_alive(last) && children.iter().all(|p| !pid_alive(*p)));
     assert!(running(&store).is_none());
 }
+
+mod win_job {
+    use std::{
+        ffi::c_void,
+        os::windows::{io::AsRawHandle, process::CommandExt},
+        process::{Command, Output},
+        ptr::{null, null_mut},
+    };
+
+    const CREATE_SUSPENDED: u32 = 0x0000_0004;
+    const JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION: u32 = 1;
+    const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: u32 = 9;
+    pub const BREAKAWAY_OK: u32 = 0x0800;
+    pub const KILL_ON_JOB_CLOSE: u32 = 0x2000;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct BasicAccounting {
+        times: [i64; 4],
+        page_faults: u32,
+        total_processes: u32,
+        active_processes: u32,
+        terminated_processes: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct BasicLimit {
+        times: [i64; 2],
+        flags: u32,
+        ws: [usize; 2],
+        active: u32,
+        affinity: usize,
+        priority: u32,
+        scheduling: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct ExtendedLimit {
+        basic: BasicLimit,
+        io: [u64; 6],
+        mem: [usize; 4],
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateJobObjectW(sa: *const c_void, name: *const u16) -> *mut c_void;
+        fn SetInformationJobObject(job: *mut c_void, class: u32, info: *const ExtendedLimit, size: u32) -> i32;
+        fn QueryInformationJobObject(job: *mut c_void, class: u32, info: *mut BasicAccounting, size: u32, ret: *mut u32) -> i32;
+        fn AssignProcessToJobObject(job: *mut c_void, process: *mut c_void) -> i32;
+        fn CloseHandle(h: *mut c_void) -> i32;
+    }
+
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtResumeProcess(process: *mut c_void) -> i32;
+    }
+
+    pub struct Job(*mut c_void);
+
+    impl Drop for Job {
+        fn drop(&mut self) {
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+
+    impl Job {
+        pub fn create(flags: u32) -> Self {
+            let h = unsafe { CreateJobObjectW(null(), null()) };
+            assert!(!h.is_null(), "CreateJobObjectW failed");
+            let job = Self(h);
+            let mut ext = ExtendedLimit::default();
+            ext.basic.flags = flags;
+            let ok = unsafe { SetInformationJobObject(job.0, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, &ext, size_of::<ExtendedLimit>() as u32) };
+            assert_ne!(ok, 0, "SetInformationJobObject failed");
+            job
+        }
+
+        pub fn active_processes(&self) -> u32 {
+            let mut acc = BasicAccounting::default();
+            let ok = unsafe {
+                QueryInformationJobObject(self.0, JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION, &mut acc, size_of::<BasicAccounting>() as u32, null_mut())
+            };
+            assert_ne!(ok, 0, "QueryInformationJobObject failed");
+            acc.active_processes
+        }
+    }
+
+    pub fn run_in_jobs(mut cmd: Command, jobs: &[&Job]) -> Output {
+        let child = cmd
+            .creation_flags(CREATE_SUSPENDED)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        for job in jobs {
+            let ok = unsafe { AssignProcessToJobObject(job.0, child.as_raw_handle()) };
+            assert_ne!(ok, 0, "AssignProcessToJobObject failed: {}", std::io::Error::last_os_error());
+        }
+        assert!(unsafe { NtResumeProcess(child.as_raw_handle()) } >= 0, "NtResumeProcess failed");
+        child.wait_with_output().unwrap()
+    }
+}
+
+#[test]
+fn up_fails_loudly_and_starts_nothing_inside_a_job_without_breakaway() {
+    for (label, nested_breakaway) in [("direct", false), ("nested-breakaway-inner", true)] {
+        let root = std::env::temp_dir().join(format!("wc-orch-nobreakaway-{label}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let store = Store::open(root.join("orch")).unwrap();
+        fs::write(root.join("orch/queue.toml"), "[policy]\nmax_wip = 1\n").unwrap();
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+
+        let outer = win_job::Job::create(win_job::KILL_ON_JOB_CLOSE);
+        let inner = nested_breakaway.then(|| win_job::Job::create(win_job::BREAKAWAY_OK));
+        let mut jobs: Vec<&win_job::Job> = vec![&outer];
+        if let Some(j) = inner.as_ref() {
+            jobs.push(j);
+        }
+
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_wc-orch"));
+        cmd.args(["--dir"]).arg(&store.root).args(["up", "--port", &port.to_string(), "--slot", "c2"]);
+        let out = win_job::run_in_jobs(cmd, &jobs);
+
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{label}: up must exit non-zero inside a no-breakaway job (stdout={stdout:?}, stderr={stderr:?})");
+        assert!(
+            stderr.contains("run wc-orch up from a normal shell, or sign in again: the Run entry starts it"),
+            "{label}: expected clear guidance in stderr, got: {stderr}"
+        );
+        assert!(!stdout.contains("wc-orch stack starting"), "{label}: stdout must not claim stack started: {stdout}");
+        assert!(running(&store).is_none(), "{label}: stack.json must not be created");
+        assert!(TcpStream::connect(("127.0.0.1", port)).is_err(), "{label}: board must not be listening");
+        let staged: Vec<_> = fs::read_dir(store.root.join("bin")).into_iter().flatten().flatten().collect();
+        assert!(staged.is_empty(), "{label}: staged copy must be cleaned up on refusal, found {staged:?}");
+        assert_eq!(outer.active_processes(), 0, "{label}: no process may remain running in the caller's job");
+
+        drop(inner);
+        drop(outer);
+        let _ = fs::remove_dir_all(&root);
+    }
+}

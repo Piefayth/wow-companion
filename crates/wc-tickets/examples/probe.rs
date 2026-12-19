@@ -2,6 +2,9 @@
 //! - `hold <min> <max> <priority> <gate> <log>`: take a lease, keep it until the file `gate` exists.
 //! - `jobserver <log>` (as a compiler under `wc-tickets`): count the jobserver tokens it can take.
 //! - `threads <log>` (as a test binary under `wc-tickets tests`): record its RUST_TEST_THREADS.
+//! - `touch <path>`: create `<path>` and exit immediately.
+//! - `detach-strict <program> <args...>`: call `wc_tickets::start_detached` and print its outcome.
+//! - `detach-fallback <program> <args...>`: call `wc_tickets::start_detached_or_in_job` and print its outcome.
 //! - `<program> <args...>` (as the next wrapper under `wc-tickets`): log the run into $WC_PROBE_LOGS.
 use std::{ffi::c_void, fs, io::Write, time::Duration};
 
@@ -49,6 +52,23 @@ fn main() {
             fs::write(&a[1], taken.to_string()).unwrap();
         }
         "threads" => fs::write(&a[1], std::env::var("RUST_TEST_THREADS").unwrap_or_default()).unwrap(),
+        "touch" => fs::write(&a[1], "ok").unwrap(),
+        "detach-strict" => {
+            let rest: Vec<&str> = a[2..].iter().map(String::as_str).collect();
+            match wc_tickets::start_detached(std::path::Path::new(&a[1]), &rest, &[]) {
+                Ok(()) => println!("ok"),
+                Err(wc_tickets::DetachError::CannotBreakAway) => println!("cannot-break-away"),
+                Err(wc_tickets::DetachError::Io(e)) => println!("io:{e}"),
+            }
+        }
+        "detach-fallback" => {
+            let rest: Vec<&str> = a[2..].iter().map(String::as_str).collect();
+            match wc_tickets::start_detached_or_in_job(std::path::Path::new(&a[1]), &rest, &[]) {
+                Ok(wc_tickets::Detached::OutsideJob) => println!("outside-job"),
+                Ok(wc_tickets::Detached::InCallerJob) => println!("in-caller-job"),
+                Err(e) => println!("io:{e}"),
+            }
+        }
         // As the next wrapper: `<program> <args...>`, logged into $WC_PROBE_LOGS.
         _ => {
             let dir = std::env::var("WC_PROBE_LOGS").expect("probe: unknown mode and no WC_PROBE_LOGS");

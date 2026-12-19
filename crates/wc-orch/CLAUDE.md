@@ -21,12 +21,12 @@ The orchestrator: cards in `S:\wc-orch\queue.toml` deliver any non-empty combina
 - **Compute is not rationed here.** Every compile, test binary and check takes CPU tickets (`crates/wc-tickets`) while it runs.
 
 ## Running it
-- `wc-orch up` runs the board, the runner, the in-game panel and the tunnel from a copy under `S:\wc-orch\bin`, so the build output is never locked. A new build hands over to a new copy; jobs are their own processes and keep going. `wc-orch down` stops the stack, not the jobs.
+- `wc-orch up` runs the board, the runner, the in-game panel and the tunnel from a copy under `S:\wc-orch\bin`, so the build output is never locked. A new build hands over to a new copy; jobs are their own processes and keep going. `wc-orch down` stops the stack, not the jobs. `wc-orch up` fails loudly if the supervisor cannot leave the caller's job object: **agents must never run `wc-orch up` or host the stack in a shell** — report a stopped stack to Sean (he runs `wc-orch up` from a normal shell, or signing in runs the Run entry).
 - Player commands: `wc-orch status | logs | approve <id> [--revision <rev>] | grant <id> [answer] | stop <id> | archive <id> | delete <id> | enqueue [--deliverable change|outputs|action]... [--player] [--attach <file>...] [--depends-on <id>...] [--parked] | block <id> --on <blocker> | unblock <id> --on <blocker> | attach <id> <files...> | detach <id> <name> | priority | assign <id> | defaults | slots <n> | pause | resume | migrate`. The board (`serve.rs`) calls the same `commands` functions.
 - The board page is `board.html`, read from the checkout on every request. `wc-orch serve --fixture <status.json>` serves it read-only for UI work, and `wc-orch shot` screenshots it.
 
 ## Cutover (one-shot journal migration)
-`wc-orch pause` → wait until no job is running → `wc-orch down` → build release binary → `wc-orch migrate` (all-or-nothing rewrite of `journal/*.jsonl` and `policy.after_land` → `policy.after_merge`) → `wc-orch up` → `wc-orch resume`. A follow-up card deletes `migrate.rs` and `wc-orch migrate` once it has run.
+`wc-orch pause` → wait until no job is running → `wc-orch down` → build release binary → `wc-orch migrate` (all-or-nothing rewrite of `journal/*.jsonl` and `policy.after_land` → `policy.after_merge`) → `wc-orch up` (from Sean's normal shell, never an agent shell) → `wc-orch resume`. A follow-up card deletes `migrate.rs` and `wc-orch migrate` once it has run.
 
 ## Tests
 `wc-dev cargo test --release --locked --manifest-path crates/wc-orch/Cargo.toml`:
@@ -34,7 +34,7 @@ The orchestrator: cards in `S:\wc-orch\queue.toml` deliver any non-empty combina
 - `schedule`: worktree slot and main-checkout effect scheduling;
 - `migrate`: all-or-nothing migration on real-shaped journals;
 - `crates/wc-orch/tests/e2e.rs`: real runner, executors, git, reopen, combined deliverables, apply & merge fast path;
-- `crates/wc-orch/tests/stack.rs`: real processes and the build hand-over;
+- `crates/wc-orch/tests/stack.rs`: real processes, breakaway refusal inside a non-breakaway job, and the build hand-over;
 - `serve`: the board's HTTP API, approve/grant validation, and CSP output sandbox.
 
 `agent::tests::real_agy_answers_and_resumes` spends real quota and is opt-in (`-- --ignored`).

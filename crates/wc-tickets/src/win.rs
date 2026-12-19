@@ -50,6 +50,12 @@ unsafe extern "system" {
     fn CreateJobObjectW(sa: *const c_void, name: *const u16) -> Handle;
     fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
     fn TerminateJobObject(job: Handle, code: u32) -> i32;
+    fn GetCurrentProcess() -> Handle;
+    fn IsProcessInJob(process: Handle, job: Handle, result: *mut i32) -> i32;
+    fn QueryInformationJobObject(job: Handle, class: u32, info: *mut ExtendedLimitInformation, size: u32, ret: *mut u32) -> i32;
+    fn SetInformationJobObject(job: Handle, class: u32, info: *const ExtendedLimitInformation, size: u32) -> i32;
+    fn ResumeThread(thread: Handle) -> u32;
+    fn TerminateProcess(process: Handle, code: u32) -> i32;
 }
 
 #[link(name = "ntdll")]
@@ -272,10 +278,105 @@ struct ProcessInformation {
     tid: u32,
 }
 
+#[repr(C)]
+#[derive(Default)]
+struct BasicLimitInformation {
+    per_process_user_time_limit: i64,
+    per_job_user_time_limit: i64,
+    limit_flags: u32,
+    minimum_working_set_size: usize,
+    maximum_working_set_size: usize,
+    active_process_limit: u32,
+    affinity: usize,
+    priority_class: u32,
+    scheduling_class: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct ExtendedLimitInformation {
+    basic: BasicLimitInformation,
+    io: [u64; 6],
+    process_memory_limit: usize,
+    job_memory_limit: usize,
+    peak_process_memory_used: usize,
+    peak_job_memory_used: usize,
+}
+
+const CREATE_SUSPENDED: u32 = 0x0000_0004;
 const DETACHED_PROCESS: u32 = 0x0000_0008;
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 const CREATE_UNICODE_ENVIRONMENT: u32 = 0x0000_0400;
 const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+const ERROR_ACCESS_DENIED: i32 = 5;
+const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: u32 = 9;
+const JOB_OBJECT_LIMIT_BREAKAWAY_OK: u32 = 0x0800;
+const JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK: u32 = 0x1000;
+
+/// Where a detached child landed relative to the caller's Windows job object(s).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Detached {
+    /// The child is not associated with any job object.
+    OutsideJob,
+    /// The child stayed inside a caller job object that forbids breakaway.
+    InCallerJob,
+}
+
+/// Why starting a strictly detached child failed.
+#[derive(Debug)]
+pub enum DetachError {
+    /// A Windows job object containing the caller forbids breakaway, so the child was not run.
+    CannotBreakAway,
+    /// Starting the child failed for another OS reason.
+    Io(io::Error),
+}
+
+impl std::fmt::Display for DetachError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::CannotBreakAway => f.write_str("caller's Windows job object forbids breakaway"),
+            Self::Io(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for DetachError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::CannotBreakAway => None,
+            Self::Io(e) => Some(e),
+        }
+    }
+}
+
+fn process_in_job(process: Handle) -> io::Result<bool> {
+    let mut in_job = 0;
+    // SAFETY: `process` is a valid process handle; NULL queries membership in any job.
+    if unsafe { IsProcessInJob(process, null_mut(), &mut in_job) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(in_job != 0)
+}
+
+fn caller_job_forbids_breakaway() -> bool {
+    // SAFETY: GetCurrentProcess returns a valid pseudo-handle.
+    let current = unsafe { GetCurrentProcess() };
+    if !process_in_job(current).unwrap_or(false) {
+        return false;
+    }
+    let mut info = ExtendedLimitInformation::default();
+    // SAFETY: NULL queries the job directly containing this process; `info` matches class 9.
+    let ok = unsafe {
+        QueryInformationJobObject(
+            null_mut(),
+            JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+            &mut info,
+            size_of::<ExtendedLimitInformation>() as u32,
+            null_mut(),
+        )
+    };
+    ok != 0 && (info.basic.limit_flags & (JOB_OBJECT_LIMIT_BREAKAWAY_OK | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK)) == 0
+}
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -310,14 +411,24 @@ fn quote(arg: &str, line: &mut String) {
 /// Start `program args` with this environment plus `envs`, inheriting no handle at all: std's
 /// spawn hands the child every inheritable handle we hold, and a process that outlives us
 /// holding our caller's output pipe keeps that caller reading forever.
-pub fn spawn_detached(program: &std::path::Path, args: &[&str], envs: &[(&str, &std::ffi::OsStr)]) -> io::Result<()> {
+///
+/// When `require_breakaway` is true, the child must not remain in any job object (neither the
+/// immediate job nor an outer nested job); if breakaway is forbidden, the child is never run and
+/// `DetachError::CannotBreakAway` is returned. When false, staying in the caller's job is allowed
+/// and reported as `Detached::InCallerJob`.
+fn spawn_detached_inner(
+    program: &std::path::Path,
+    args: &[&str],
+    envs: &[(&str, &std::ffi::OsStr)],
+    require_breakaway: bool,
+) -> Result<Detached, DetachError> {
     let mut line = String::new();
     quote(&program.to_string_lossy(), &mut line);
     for a in args {
         line.push(' ');
         quote(a, &mut line);
     }
-    let mut cmd = wide(&line);
+    let cmd = wide(&line);
     // Sorted and unique by name, ignoring case, as Windows expects of an environment block.
     let mut vars: std::collections::BTreeMap<String, Vec<u16>> = std::collections::BTreeMap::new();
     let own = std::env::vars_os();
@@ -329,15 +440,86 @@ pub fn spawn_detached(program: &std::path::Path, args: &[&str], envs: &[(&str, &
     block.push(0);
     let si = StartupInfo { cb: size_of::<StartupInfo>() as u32, rest: [0; 12] };
     let base = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT;
-    for flags in [base | CREATE_BREAKAWAY_FROM_JOB, base] {
-        let mut pi = ProcessInformation { process: null_mut(), thread: null_mut(), pid: 0, tid: 0 };
-        // SAFETY: every pointer is to a live, NUL-terminated buffer or zeroed struct of the right size.
-        if unsafe { CreateProcessW(null(), cmd.as_mut_ptr(), null(), null(), 0, flags, block.as_ptr(), null(), &si, &mut pi) } != 0 {
-            drop((Owned(pi.process), Owned(pi.thread)));
-            return Ok(());
+
+    // Start suspended with CREATE_BREAKAWAY_FROM_JOB so we can verify via IsProcessInJob that
+    // the child did not stay trapped inside an outer nested job that forbids breakaway.
+    let mut cmd_try = cmd.clone();
+    let mut pi = ProcessInformation { process: null_mut(), thread: null_mut(), pid: 0, tid: 0 };
+    // SAFETY: every pointer is to a live, NUL-terminated buffer or zeroed struct of the right size.
+    let ok = unsafe {
+        CreateProcessW(
+            null(),
+            cmd_try.as_mut_ptr(),
+            null(),
+            null(),
+            0,
+            base | CREATE_BREAKAWAY_FROM_JOB | CREATE_SUSPENDED,
+            block.as_ptr(),
+            null(),
+            &si,
+            &mut pi,
+        )
+    };
+    if ok != 0 {
+        let (process, thread) = (Owned(pi.process), Owned(pi.thread));
+        let abort = |p: &Owned| {
+            // SAFETY: process is live and still suspended; wait until its image is unmapped so
+            // callers (e.g. `wc-orch up`) can immediately delete a staged executable.
+            unsafe { TerminateProcess(p.0, 1) };
+            let _ = wait(p.0, 5_000);
+        };
+        let in_job = match process_in_job(process.0) {
+            Ok(v) => v,
+            Err(e) => {
+                abort(&process);
+                return Err(DetachError::Io(e));
+            }
+        };
+        if in_job && require_breakaway {
+            abort(&process);
+            return Err(DetachError::CannotBreakAway);
         }
+        // SAFETY: primary thread of a suspended process we just created.
+        if unsafe { ResumeThread(thread.0) } == u32::MAX {
+            let err = io::Error::last_os_error();
+            abort(&process);
+            return Err(DetachError::Io(err));
+        }
+        return Ok(if in_job { Detached::InCallerJob } else { Detached::OutsideJob });
     }
-    Err(io::Error::last_os_error())
+
+    let err = io::Error::last_os_error();
+    let breakaway_denied = err.raw_os_error() == Some(ERROR_ACCESS_DENIED) && caller_job_forbids_breakaway();
+    if !breakaway_denied {
+        return Err(DetachError::Io(err));
+    }
+    if require_breakaway {
+        return Err(DetachError::CannotBreakAway);
+    }
+
+    let mut cmd_fallback = cmd;
+    let mut pi = ProcessInformation { process: null_mut(), thread: null_mut(), pid: 0, tid: 0 };
+    // SAFETY: every pointer is to a live, NUL-terminated buffer or zeroed struct of the right size.
+    if unsafe { CreateProcessW(null(), cmd_fallback.as_mut_ptr(), null(), null(), 0, base, block.as_ptr(), null(), &si, &mut pi) } != 0 {
+        drop((Owned(pi.process), Owned(pi.thread)));
+        return Ok(Detached::InCallerJob);
+    }
+    Err(DetachError::Io(io::Error::last_os_error()))
+}
+
+/// Start `program args` detached and outside every Windows job object containing the caller.
+pub fn spawn_detached(program: &std::path::Path, args: &[&str], envs: &[(&str, &std::ffi::OsStr)]) -> Result<(), DetachError> {
+    spawn_detached_inner(program, args, envs, true).map(|_| ())
+}
+
+/// Start `program args` detached, falling back to running inside the caller's job if breakaway is
+/// forbidden, and reporting whether it left or stayed in the job.
+pub fn spawn_detached_or_in_job(program: &std::path::Path, args: &[&str], envs: &[(&str, &std::ffi::OsStr)]) -> io::Result<Detached> {
+    match spawn_detached_inner(program, args, envs, false) {
+        Ok(d) => Ok(d),
+        Err(DetachError::Io(e)) => Err(e),
+        Err(DetachError::CannotBreakAway) => unreachable!("require_breakaway is false"),
+    }
 }
 
 /// Wait up to `ms` for `handle` (a process) to be signalled; false if the time ran out.
@@ -346,14 +528,30 @@ pub fn wait(handle: Handle, ms: u32) -> bool {
     unsafe { WaitForMultipleObjects(1, &handle, 0, ms.min(INFINITE - 1)) == WAIT_OBJECT_0 }
 }
 
-/// A job object holding a program and everything it starts, so all of it can be stopped at once.
+/// A job object holding a program and everything it starts, so all of it can be stopped at once
+/// on overtime. Allows `CREATE_BREAKAWAY_FROM_JOB` so detached services (the ticket broker,
+/// sccache, or `wc-orch up` in tests) can leave while ordinary children stay in the job.
 pub fn job() -> io::Result<Owned> {
-    // SAFETY: no attributes, no name.
+    let mut limits = ExtendedLimitInformation::default();
+    limits.basic.limit_flags = JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+    // SAFETY: no attributes, no name; `limits` matches class 9.
     let h = unsafe { CreateJobObjectW(null(), null()) };
-    if h.is_null() { Err(io::Error::last_os_error()) } else { Ok(Owned(h)) }
+    if h.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let owned = Owned(h);
+    let ok = unsafe {
+        SetInformationJobObject(
+            owned.0,
+            JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+            &limits,
+            size_of::<ExtendedLimitInformation>() as u32,
+        )
+    };
+    if ok == 0 { Err(io::Error::last_os_error()) } else { Ok(owned) }
 }
 
-/// Put a process started suspended into `job`, then let it run: nothing it starts escapes.
+/// Put a process started suspended into `job`, then let it run.
 pub fn assign_and_resume(job: &Owned, process: Handle) -> io::Result<()> {
     // SAFETY: both handles are live for the calls.
     unsafe {
