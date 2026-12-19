@@ -284,11 +284,7 @@ fn apply_build_env(
 ) {
     #[cfg(test)]
     CACHE_RESOLUTIONS.with(|c| c.set(c.get() + 1));
-    let runner = match cmd.get_args().next().and_then(|a| a.to_str()) {
-        Some("run" | "r") => "run",
-        _ => "tests",
-    };
-    cmd.env("RUSTC_WRAPPER", tickets).env(RUNNER_ENV, format!("{} {runner}", tickets.display()));
+    cmd.env("RUSTC_WRAPPER", tickets).env(RUNNER_ENV, format!("{} tests", tickets.display()));
     // Cargo schedules with its own private jobserver; only its wrapped compilers draw tickets. A
     // cargo holding tokens from the pool its compilers wait on could deadlock.
     for key in ["CARGO_MAKEFLAGS", "MAKEFLAGS", "MFLAGS"] {
@@ -340,8 +336,7 @@ fn apply_build_env(
         .env("SCCACHE_ALLOW_INCREMENTAL", "1");
 }
 
-/// Cargo's target runner for this machine's binaries: test binaries run under `wc-tickets tests`,
-/// and `cargo run` binaries run under `wc-tickets run`.
+/// Cargo's target runner for this machine's binaries: test binaries run under `wc-tickets tests`.
 const RUNNER_ENV: &str = "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER";
 
 /// High, unallocated port band for `sccache` servers (away from Windows/IANA services like 4800
@@ -737,16 +732,6 @@ mod tests {
         assert_eq!(bare["RUSTC_WRAPPER"], r"S:\bin\wc-tickets.exe");
         assert_eq!(bare[RUNNER_ENV], r"S:\bin\wc-tickets.exe tests");
         assert!(bare[wc_tickets::NEXT_WRAPPER_ENV].is_empty() && !discovered);
-
-        // `cargo run` uses `wc-tickets run` (single ticket passthrough) rather than `tests`.
-        let mut run_cmd = Command::new("cargo");
-        run_cmd.arg("run");
-        apply_build_env(&mut run_cmd, &tickets, |_| None, || mixed.to_vec(), || roots.clone());
-        let run_runner = run_cmd
-            .get_envs()
-            .find(|(k, _)| *k == RUNNER_ENV)
-            .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()));
-        assert_eq!(run_runner.as_deref(), Some(r"S:\bin\wc-tickets.exe run"));
 
         let defaults = [("PATH", path), ("SYSTEMDRIVE", "C:")];
         let (active, discovered) = envs(&defaults, &mixed);

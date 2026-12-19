@@ -330,12 +330,10 @@ fn broker_gone(e: &io::Error) -> bool {
     matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::UnexpectedEof | io::ErrorKind::BrokenPipe)
 }
 
-/// Wait for tickets from the broker on `name`, cancelling and returning `Ok(None)` if `cancel`
-/// is signalled before the grant arrives.
-pub(crate) fn acquire_cancelable(name: &str, want: Want, cancel: &win::Owned) -> io::Result<Option<Lease>> {
+fn acquire_inner(name: &str, want: Want, cancel: Option<&win::Owned>) -> io::Result<Option<Lease>> {
     let pipe = win::open_pipe_overlapped(name)?;
     let req = format!("want {} {} {}\n", want.min, want.max, want.priority);
-    let Some(reply) = ask_overlapped(&pipe, &req, Some(cancel))? else {
+    let Some(reply) = ask_overlapped(&pipe, &req, cancel)? else {
         return Ok(None);
     };
     let tickets = reply
@@ -345,16 +343,15 @@ pub(crate) fn acquire_cancelable(name: &str, want: Want, cancel: &win::Owned) ->
     Ok(Some(Lease { tickets, _pipe: pipe }))
 }
 
+/// Wait for tickets from the broker on `name`, cancelling and returning `Ok(None)` if `cancel`
+/// is signalled before the grant arrives.
+pub(crate) fn acquire_cancelable(name: &str, want: Want, cancel: &win::Owned) -> io::Result<Option<Lease>> {
+    acquire_inner(name, want, Some(cancel))
+}
+
 /// Wait for tickets from the broker on `name`. `NotFound` if no broker runs there.
 pub fn acquire(name: &str, want: Want) -> io::Result<Lease> {
-    let pipe = win::open_pipe_overlapped(name)?;
-    let req = format!("want {} {} {}\n", want.min, want.max, want.priority);
-    let reply = ask_overlapped(&pipe, &req, None)?.expect("uncancelled");
-    let tickets = reply
-        .strip_prefix("granted ")
-        .and_then(|n| n.trim().parse().ok())
-        .ok_or_else(|| io::Error::other(format!("the ticket broker said {reply:?}")))?;
-    Ok(Lease { tickets, _pipe: pipe })
+    Ok(acquire_inner(name, want, None)?.expect("uncancelled"))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -511,14 +508,16 @@ fn run_compiler(name: &str, max: u32, program: OsString, args: &[OsString], star
     let code = (|| {
         use std::os::windows::{io::AsRawHandle, process::CommandExt};
         const CREATE_SUSPENDED: u32 = 4;
-        let job = win::job_kill_on_close()?;
+        // In a job of its own from its first instruction, so past the limit everything it
+        // started stops with it.
+        let job = win::job()?;
         let mut child = cmd.creation_flags(CREATE_SUSPENDED).spawn()?;
         if let Err(e) = win::assign_and_resume(&job, child.as_raw_handle()) {
             let _ = child.kill();
             let _ = child.wait();
             return Err(e);
         }
-        let limit = hold_limit().as_millis().min(u128::from(u32::MAX - 1)) as u32;
+        let limit = hold_limit().as_millis().min(u128::from(u32::MAX)) as u32;
         if win::wait(child.as_raw_handle(), limit) {
             return Ok(child.wait()?.code().unwrap_or(1));
         }
@@ -557,8 +556,7 @@ fn exit_when_idle(name: String) {
 }
 
 /// The `wc-tickets` command: `serve` runs the broker; as cargo's RUSTC_WRAPPER it is
-/// `wc-tickets <rustc> <args>`; as cargo's target runner, `wc-tickets tests <binary> <args>`
-/// (dynamic ticket per running test) or `wc-tickets run <binary> <args>` (one ticket).
+/// `wc-tickets <rustc> <args>`; as cargo's target runner, `wc-tickets tests <binary> <args>`.
 pub fn cli() -> ! {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let name = pipe_name();
@@ -579,10 +577,9 @@ pub fn cli() -> ! {
         Some("tests") if args.len() > 1 => {
             runner::run_tests(&name, max(TESTS_MAX_ENV, u32::MAX), args[1].clone(), &args[2..], start)
         }
-        Some("run") if args.len() > 1 => runner::run_one(&name, args[1].clone(), &args[2..], start),
         Some(_) => run_compiler(&name, max(RUSTC_MAX_ENV, 4), args[0].clone(), &args[1..], start),
         None => {
-            eprintln!("usage: wc-tickets serve | wc-tickets status | wc-tickets tests <binary> <args...> | wc-tickets run <binary> <args...> | wc-tickets <compiler> <args...>");
+            eprintln!("usage: wc-tickets serve | wc-tickets status | wc-tickets tests <binary> <args...> | wc-tickets <compiler> <args...>");
             std::process::exit(2);
         }
     };

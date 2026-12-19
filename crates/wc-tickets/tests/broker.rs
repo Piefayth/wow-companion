@@ -474,20 +474,32 @@ fn two_suites_together_share_tickets_and_never_hold_idle_tickets() {
     b.until("all returned", |s| s.held == 0 && s.waiting == 0);
 }
 
-/// Zero runnable tests hold zero tickets; a single test holds one ticket; TESTS_MAX_ENV,
-/// `--test-threads`, and `INHERITED_ENV` each bound concurrent tests cleanly.
+/// Discovery probes run under a ticket; a single test holds one ticket; `--skip` reports exact
+/// filtered counts; TESTS_MAX_ENV, `--test-threads`, and `INHERITED_ENV` each bound concurrency.
 #[test]
 fn single_zero_capped_and_inherited_test_suites_respect_bounds() {
     let b = broker("bounds", 5);
-    // Zero runnable tests (all ignored): finishes without waiting even when budget is full.
+    // Zero runnable tests (all ignored): waits for a ticket to run its `--list` probe, then drops it.
     let hog = b.hold("hog", 5, 5, 2);
     b.until("budget full", |s| s.held == 5);
     let zero_dir = b.dir.join("zero");
     let zero = spawn_suite(&b, &zero_dir, "", &[], &[("WC_PROBE_IGNORED", "ign0,ign1")]);
-    assert!(zero.wait_with_output().unwrap().status.success());
+    b.until("zero-test suite waits for a ticket before probing", |s| s.waiting == 1);
     b.release("hog");
     finish(vec![hog]);
-    b.until("budget empty", |s| s.held == 0);
+    assert!(zero.wait_with_output().unwrap().status.success());
+    b.until("budget empty", |s| s.held == 0 && s.waiting == 0);
+
+    // Filtered run computes exact filtered-out count in the summary.
+    let filt_dir = b.dir.join("filt");
+    let filt = spawn_suite(&b, &filt_dir, "keep0,keep1,drop0", &["--skip", "drop"], &[]);
+    for t in ["keep0", "keep1"] {
+        fs::write(filt_dir.join(format!("gate-{t}")), "").unwrap();
+    }
+    let out = filt.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("2 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out"), "{stdout}");
 
     // One test on a 5-ticket broker holds exactly 1 ticket and sets RUST_TEST_THREADS=1, RAYON_NUM_THREADS=1.
     let one_dir = b.dir.join("one");
@@ -677,7 +689,7 @@ fn a_holder_past_its_hold_limit_is_stopped() {
     b.until("hog holds both tickets", |s| s.held == 2);
     let run = |hold: &str, program: &[&str]| {
         fresh(TICKETS)
-            .arg("run")
+            .arg("tests")
             .args(program)
             .env(wc_tickets::PIPE_ENV, &b.pipe)
             .env(wc_tickets::HOLD_ENV, hold)

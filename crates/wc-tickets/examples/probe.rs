@@ -36,13 +36,15 @@ fn run_suite(dir: &Path, a: &[String]) -> ! {
     let failing = env_list("WC_PROBE_FAIL");
     let is_list = a.iter().any(|x| x == "--list");
     let is_ignored = a.iter().any(|x| x == "--ignored");
+    let skips: Vec<&str> = a.windows(2).filter(|w| w[0] == "--skip").map(|w| w[1].as_str()).collect();
+    let keep = |t: &&String| !skips.iter().any(|s| t.contains(s));
     if is_list {
         if is_ignored {
-            for t in &ignored {
+            for t in ignored.iter().filter(keep) {
                 println!("{t}: test");
             }
         } else {
-            for t in tests.iter().chain(&ignored) {
+            for t in tests.iter().chain(&ignored).filter(keep) {
                 println!("{t}: test");
             }
         }

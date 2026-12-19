@@ -33,11 +33,7 @@ fn mode(cap: usize, items: usize) -> Mode {
     if std::env::var_os(INHERITED_ENV).is_some_and(|v| !v.is_empty()) {
         return Mode::Sequential;
     }
-    let threads = std::env::var("RUST_TEST_THREADS")
-        .ok()
-        .and_then(|s| s.parse::<usize>().ok())
-        .filter(|&n| n > 0)
-        .unwrap_or_else(|| std::thread::available_parallelism().map(usize::from).unwrap_or(4));
+    let threads = std::thread::available_parallelism().map(usize::from).unwrap_or(1);
     let extra_max = threads.min(want).saturating_sub(1);
     if extra_max == 0 {
         Mode::Sequential
