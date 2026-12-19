@@ -33,3 +33,10 @@ What is used:
 
 Walking ground: our walking maps are ours (WowCompanion_Walk<map>, built from the
 game client's own files by `crates/wc-nav`); Polestar's are never an input.
+
+Player fork (`guide-native-focus`, rebased on upstream `v0.5.0.3`): in
+`Polestar/UI/GamepadGuide.lua`, with Forever's gamepad interface enabled, the focus
+binding registers `PolestarGuideFrame` into the game's native focus cycle (`ShowUIPanel`,
+`GamepadMode.FrameControlsManager`, leaving on combat activation and refocusing after).
+The superseded `nav-ground` branch (`Path.Ground` / `Polestar_Nav/Routing/Ground.lua`)
+was removed once `WowCompanion_Walk<map>` replaced it.
