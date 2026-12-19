@@ -20,10 +20,7 @@ return function(dt)
             elseif t.at <= GAMETIME then due[#due + 1] = t else keep[#keep + 1] = t end
         end
         TIMERS = keep
-        FIRED_TIMERS = FIRED_TIMERS or {}
         for _, t in ipairs(due) do
-            local info = type(t.fn) == "function" and debug.getinfo(t.fn, "S")
-            if info then FIRED_TIMERS[info.source .. ":" .. info.linedefined] = true end
             local ms, _, ticks = RUN("timer " .. HandlerLabel(t, t.fn), "timer", t.fn, t)
             total, work = total + ms, work + ticks
             if t.every and (not t.left or t.left > 1) then

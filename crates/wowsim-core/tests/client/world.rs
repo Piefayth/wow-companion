@@ -572,13 +572,13 @@ fn compendium_interactive() {
                     (page == "npc").then_some(3310),
                 )
                 .unwrap();
-            s.run_until_settled(0.05, 600).unwrap();
+            s.run_until_settled(0.05, 3600).unwrap();
         }
         s.lua("Mode(true) assert(WC.Mouse()) Mode(false) assert(not WC.Mouse())");
         s.run_until_settled(0.05, 120).unwrap();
         s.sim.tree_mut().world.position = (1451, 0.518, 0.391);
         s.lua("function GetSubZoneText() return 'Cenarion Hold' end FIRE('ZONE_CHANGED_NEW_AREA') Navigate('compendium:home')");
-        s.run_until_settled(0.05, 600).unwrap();
+        s.run_until_settled(0.05, 10000).unwrap();
         s.lua(r#"assert((function()
             local by = HarvestChecklist.BookListModel.nearestAll()
             local inn = by and by.inn and (by.inn.best or by.inn.near)

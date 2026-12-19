@@ -322,10 +322,17 @@ RESTRICTED[Enum.AddOnRestrictionType.Combat] = false
 FIRE("PLAYER_REGEN_ENABLED")
 FIRE("ADDON_RESTRICTION_STATE_CHANGED", Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionState.Inactive)
 SIM_SECURITY.combat()
-for _ = 1, 60 do
-    tickWindowKeys(0.05)
-    if COUNT_BINDINGS(win) == 11 and EFFECTIVE_BUTTON("PAD1") == "WCWinCross" and EFFECTIVE_BUTTON("PAD2") == "WCWinBack" then break end
+local function settleWindowKeys()
+    local prev
+    for _ = 1, 60 do
+        tickWindowKeys(0.05)
+        local sig = table.concat({ COUNT_BINDINGS(win), tostring(EFFECTIVE_BUTTON("PAD1")), tostring(EFFECTIVE_BUTTON("PAD2")), tostring(WC.ConvMenu.Open()) }, ":")
+        if sig == prev then return end
+        prev = sig
+    end
+    error("window keys did not settle within 60 frames")
 end
+settleWindowKeys()
 assert(COUNT_BINDINGS(win) == 11 and EFFECTIVE_BUTTON("PAD1") == "WCWinCross" and EFFECTIVE_BUTTON("PAD2") == "WCWinBack")
 WC.ConvMenu.Close()
 
@@ -333,10 +340,7 @@ WC.ConvMenu.Close()
 ENTER_COMBAT()
 assert(PRESS_KEY("PAD4", true) and WC.ConvMenu.Open())
 LEAVE_COMBAT()
-for _ = 1, 60 do
-    tickWindowKeys(0.05)
-    if COUNT_BINDINGS(win) == 11 and EFFECTIVE_BUTTON("PAD1") == "WCWinCross" then break end
-end
+settleWindowKeys()
 assert(COUNT_BINDINGS(win) == 11 and EFFECTIVE_BUTTON("PAD1") == "WCWinCross")
 WC.ConvMenu.Close()
 

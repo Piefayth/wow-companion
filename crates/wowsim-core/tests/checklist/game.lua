@@ -133,72 +133,16 @@ function SELECT(b)
 	if was and was.scripts.OnLeave then was.scripts.OnLeave(was) end
 	if b and b.scripts.OnEnter then b.scripts.OnEnter(b) end
 end
-local function settlePending()
-	local C = HarvestChecklist
-	local fight = InCombatLockdown() == true
-	local missingMaps = C and C.LoadLog and (C.LoadLog.pendingClaimZones or 0) > 0
-	local bg = WC and WC.Kept and WC.Kept("Background")
-	if bg then
-		for _, job in ipairs(bg.jobs) do
-			local name = bg.names[job]
-			if name ~= "Journal tiles" and (not fight or bg.combat[job]) then return "bg.jobs (" .. tostring(name) .. ")" end
-		end
-		for _, job in ipairs(bg.urgent) do
-			if not fight or bg.combat[job] then return "bg.urgent (" .. tostring(bg.names[job]) .. ")" end
-		end
-		if #bg.first > 0 then return "bg.first (" .. tostring(bg.names[bg.first[1]]) .. ")" end
-		local d = bg.deferred and bg.deferred.head
-		while d do
-			if not fight or d.combat then return "bg.deferred (" .. tostring(d.key) .. ")" end
-			d = d.next
-		end
-		if bg.repeatInput then return "bg.repeatInput" end
-		for tier = 0, 3 do
-			local n = bg.ready and bg.ready[tier] and bg.ready[tier].head
-			while n do
-				if (not fight or n.combat) and not (tier == 0 and n.key == "viewport" and missingMaps) then
-					return "bg.ready[" .. tier .. "] (" .. tostring(n.key) .. ")"
-				end
-				n = n.next
-			end
-		end
-	end
-	if C and not fight then
-		local r = C.LoadLog and C.LoadLog.read
-		if r and not (r.ended or r.error) then return "journal read active" end
-		if r and r.kept and not (r.kept.ended or r.kept.error) then return "journal kept read active" end
-		if C.BookStore and next(C.BookStore.jobs) ~= nil then return "BookStore job " .. tostring((next(C.BookStore.jobs))) end
-	end
-	if not fight and not missingMaps and WowCompanionCompendium and WowCompanionCompendium.BookUI then
-		local u = WowCompanionCompendium.BookUI
-		if u.page and u.page:IsVisible() and (u.waiting or (u.model and u.model.waiting)) then return "BookUI waiting" end
-	end
-	return nil
-end
-local function settleSig()
-	local C = HarvestChecklist
-	local solves = C and C.BookStore and C.BookStore.solves or 0
-	local built = C and C.BookIndex and C.BookIndex.built and 1 or 0
-	local claims = C and C.BookStore and C.BookStore.claimsDone and 1 or 0
-	local draws = WowCompanionCompendium and WowCompanionCompendium.BookUI and WowCompanionCompendium.BookUI.draws or 0
-	return table.concat({ solves, built, claims, draws, #(FRAMES or {}) }, ":")
-end
 function SETTLE(dt, limit, shown)
-	dt, limit = dt or 0.6, limit or 600
-	local prev, lastWhy
-	for frame = 1, limit do
-		TICK(dt, shown)
-		local why = settlePending()
-		if why then
-			prev, lastWhy = nil, why
-		else
-			local sig = settleSig()
-			if sig == prev then return frame end
-			lastWhy = prev and ("state changed " .. prev .. " -> " .. sig) or ("quiet " .. sig)
-			prev = sig
-		end
-	end
-	error("did not settle within " .. limit .. " frames: " .. tostring(lastWhy), 2)
+	return RunUntilSettled({
+		dt = dt or 0.6,
+		limit = limit,
+		step = function(_, d) TICK(d, shown) end,
+		extraState = function()
+			local draws = WowCompanionCompendium and WowCompanionCompendium.BookUI and WowCompanionCompendium.BookUI.draws or 0
+			return draws .. ":" .. #(FRAMES or {})
+		end,
+	})
 end
 function UNTIL(cond, dt, limit, shown, what)
 	dt, limit = dt or 0.6, limit or 600

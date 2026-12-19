@@ -184,6 +184,30 @@ fn collect_ui(entry: fs::DirEntry, globals: &mut Names, known: &mut Methods) -> 
     Ok(())
 }
 
+pub fn client_maps(build: Option<&str>) -> Result<Value> {
+    let version = match build {
+        Some(b) => b.to_owned(),
+        None => crate::installation::build()
+            .map_err(|e| ffi::Error(e.to_string()))?
+            .version,
+    };
+    let dir = crate::installation::gamedata(&version).map_err(|e| ffi::Error(e.to_string()))?;
+    let maps = crate::installation::load_maps(&dir).map_err(|e| ffi::Error(e.to_string()))?;
+    let mut data = json!({});
+    for (id, m) in maps {
+        let mut entry = json!({"name":m.name,"parent":m.parent,"type":m.kind});
+        if let Some((instance, [left, right, bottom, top])) = m.bounds {
+            entry["inst"] = json!(instance);
+            entry["left"] = json!(left);
+            entry["right"] = json!(right);
+            entry["bottom"] = json!(bottom);
+            entry["top"] = json!(top);
+        }
+        data[id.to_string()] = entry;
+    }
+    Ok(data)
+}
+
 pub fn client_names() -> Result<Value> {
     let dirs = std::sync::Mutex::new(fs::read_dir(interface()?.join("AddOns"))?);
     let mut globals = Names::new();
@@ -324,6 +348,7 @@ pub fn run(
         )?;
     }
     crate::boot::setup_coverage(&mut sim)?;
+    sim.exec_host(crate::SETTLE_LUA, "@settle.lua")?;
     let metrics = sim.eval_json(include_str!("reload.lua"), "@reload", config)?;
     Ok((sim, metrics))
 }

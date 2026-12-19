@@ -8,7 +8,7 @@ use std::{
 };
 use wowsim_core::{
     lua_ffi::Result,
-    offline::reload::{catalogue, client_names, driver, run},
+    offline::reload::{catalogue, client_maps, client_names, driver, run},
 };
 
 fn selected(chain: &[&str], settings: &str) -> Result<Value> {
@@ -114,6 +114,7 @@ fn coroutine_watchdog() -> Result<()> {
 fn reload(
     root: &Path,
     window: Option<String>,
+    maps: Option<Value>,
     ui: impl FnOnce() -> Result<Value>,
 ) -> Result<Value> {
     let specs = if window.is_some() {
@@ -123,6 +124,9 @@ fn reload(
     };
     let mut config = json!({"root":root,"window":window,"open":"home",
         "player":"Kaelor","realm":"Nightslayer","version":"1.60.1","build":"0"});
+    if let Some(maps) = maps {
+        config["maps"] = maps;
+    }
     if window.is_some() {
         config["frames"] = json!(2);
     } else {
@@ -150,6 +154,7 @@ fn reload_regressions() -> Result<()> {
         small:SetScript("OnUpdate", function() work(FRAMENO == 1 and 10 or {frame}) end)
     "#
             )),
+            None,
             || Ok(json!([{}, {}])),
         )
     };
@@ -225,29 +230,28 @@ fn load_all() -> Result<()> {
     const OTHER: &str = "WOWSIM_RELOAD_CHECKOUT";
     if let Some(dir) = env::var_os(OTHER) {
         let dir = PathBuf::from(dir);
-        let metrics = reload(&dir.join("addon"), None, || {
-            Ok(serde_json::from_str(&io::read_to_string(io::stdin())?).unwrap())
-        })?;
+        let mut input: Value = serde_json::from_str(&io::read_to_string(io::stdin())?).unwrap();
+        let maps = input["maps"].take();
+        let names = input["names"].take();
+        let metrics = reload(&dir.join("addon"), None, Some(maps), || Ok(names))?;
         fs::write(dir.join("metrics.json"), metrics.to_string())?;
         return Ok(());
     }
     // Scan the client once while both processes read their own addon manifests.
-    let ui = std::thread::spawn(client_names);
+    let ui = std::thread::spawn(|| -> Result<(Value, Value)> { Ok((client_names()?, client_maps(None)?)) });
     let checkout = Checkout::new()?;
     let mut child = Command::new(env::current_exe()?)
         .env(OTHER, &checkout.0)
         .stdin(Stdio::piped())
         .args(["--exact", "addon_load::load_all"])
         .spawn()?;
-    let here = reload(addon(), None, || {
-        let names = ui.join().unwrap()?;
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(&serde_json::to_vec(&names).unwrap())?;
-        Ok(names)
-    });
+    let (names, maps) = ui.join().unwrap()?;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&serde_json::to_vec(&json!({"names": names, "maps": maps})).unwrap())?;
+    let here = reload(addon(), None, Some(maps), || Ok(names));
     let status = child.wait()?;
     let here = here?;
     assert!(status.success(), "{status}");

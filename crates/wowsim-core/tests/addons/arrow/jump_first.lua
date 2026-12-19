@@ -46,10 +46,18 @@ local function tick(step)
 end
 PROVIDED.aim(3000, 0, 0, "Far")
 for i = 1, 60 do local k, v = debug.getupvalue(WC.Arrow.Display, i); if k == "aim" then a = v; break end end
+local prev, settled
 for _ = 1, 60 do
     tick(0)
-    if a.way and words:GetText() ~= "Planning route..." and #Jobs == 0 then break end
+    if #Jobs == 0 and not (a.search or a.continue or a.pending) then
+        local sig = table.concat({ PLANS, tostring(a.way ~= nil), tostring(a.way and a.way.walks), tostring(words:GetText()) }, ":")
+        if sig == prev then settled = true break end
+        prev = sig
+    else
+        prev = nil
+    end
 end
+assert(settled, "jump_first initial aim did not settle within 60 frames")
 assert(a.way and a.way.walks == 0 and words:GetText() == "Cast Hearthstone" and PLANS == 1, tostring(words:GetText()))
 -- riding on (0.2 yd a frame) to 70 yd: the hearth stays, planned once only
 while p.north < 70 do tick(0.2) end

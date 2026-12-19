@@ -555,6 +555,10 @@ impl Simulator {
                 ffi::set_field_cfunc(l, -1, c"GetAtlasInfo", get_atlas_info);
                 ffi::lua_pop(l, 1);
 
+                // settle.lua (host test harness helper, loaded after API guard)
+                ffi::load_host_chunk(l, include_bytes!("settle.lua"), "@settle.lua")?;
+                ffi::pcall(l, 0, 0)?;
+
                 Ok(())
             })?;
             debug_assert_eq!(ffi::lua_gettop(l), 0);

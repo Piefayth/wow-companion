@@ -102,9 +102,9 @@ end
 local function dueTimer(dt)
     local limit=GetTime()+(dt or 0)+1e-9
     for _,t in ipairs(timers) do
-        if not t.cancelled and t.n==1 and t.due<=limit then return true end
+        if not t.cancelled and t.n==1 and t.due<=limit then return "due timer" end
     end
-    return false
+    return nil
 end
 local function tick(dt)
     elapsed=elapsed+dt

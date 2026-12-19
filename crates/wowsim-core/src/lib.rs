@@ -29,4 +29,6 @@ pub mod tree;
 #[cfg(feature = "lua")]
 pub mod vm;
 #[cfg(feature = "lua")]
+pub const SETTLE_LUA: &str = include_str!("settle.lua");
+#[cfg(feature = "lua")]
 pub mod offline;

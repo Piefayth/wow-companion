@@ -119,74 +119,15 @@ local watch=function()
     end
 local jobs=function() local out = {} for slot, j in pairs(HarvestChecklist.BookStore.jobs) do out[#out+1] = slot .. (j.run and "*" or "") end
         table.sort(out) return table.concat(out, " ") end
-local function pending()
-    local bg = WC and WC.Kept and WC.Kept("Background")
-    if bg then
-        if #bg.jobs > 0 then return "bg.jobs (" .. tostring(bg.names[bg.jobs[1]]) .. ")" end
-        if #bg.urgent > 0 then return "bg.urgent (" .. tostring(bg.names[bg.urgent[1]]) .. ")" end
-        if #bg.first > 0 then return "bg.first (" .. tostring(bg.names[bg.first[1]]) .. ")" end
-        if bg.deferred and bg.deferred.head then return "bg.deferred (" .. tostring(bg.deferred.head.key) .. ")" end
-        if bg.repeatInput then return "bg.repeatInput" end
-        for tier = 0, 3 do
-            local n = bg.ready and bg.ready[tier] and bg.ready[tier].head
-            while n do
-                -- In offline stand_in without map DB2 tables, BookTab re-queues the 1-frame viewport task every tick while awaiting map metadata.
-                if not (tier == 0 and n.key == "viewport" and not next(UIMAPS)) then
-                    return "bg.ready[" .. tier .. "] (" .. tostring(n.key) .. ")"
-                end
-                n = n.next
-            end
-        end
-    end
-    local C = HarvestChecklist
-    if C then
-        local r = C.LoadLog and C.LoadLog.read
-        if r and not (r.ended or r.error) then return "journal read active" end
-        if r and r.kept and not (r.kept.ended or r.kept.error) then return "journal kept read active" end
-        if C.BookStore and next(C.BookStore.jobs) ~= nil then
-            return "BookStore job " .. tostring((next(C.BookStore.jobs)))
-        end
-    end
-    for _, t in ipairs(TIMERS) do
-        if not t.cancelled and not t.every then
-            local info = type(t.fn) == "function" and debug.getinfo(t.fn, "S")
-            local site = info and (info.source .. ":" .. info.linedefined)
-            if t.at <= GAMETIME + 1/60 + 1e-9 or not (site and FIRED_TIMERS and FIRED_TIMERS[site]) then
-                return "pending timer " .. (site or HandlerLabel(t, t.fn))
-            end
-        end
-    end
-    return nil
-end
-local function snapshot()
-    local marks, active = 0, 0
-    local st = WC and WC.Kept and WC.Kept("Startup")
-    if st and st.marks then for _ in pairs(st.marks) do marks = marks + 1 end end
-    for _, f in ipairs(UPDATERS) do
-        if f.scripts.OnUpdate and f:IsVisible() then active = active + 1 end
-    end
-    local probs = WC and WC.Problems and #WC.Problems() or 0
-    local solves = HarvestChecklist and HarvestChecklist.BookStore and HarvestChecklist.BookStore.solves or 0
-    local built = HarvestChecklist and HarvestChecklist.BookIndex and HarvestChecklist.BookIndex.built and 1 or 0
-    local claims = HarvestChecklist and HarvestChecklist.BookStore and HarvestChecklist.BookStore.claimsDone and 1 or 0
-    local cat = WC and WC.AuctionBuying and WC.AuctionBuying.cat
-    local catVer = cat and ((cat.version or 0) .. "/" .. (cat.ordered or 0)) or ""
-    return table.concat({ ERRCOUNT, probs, marks, #FRAMES, #HOOKS, active, solves, built, claims, catVer, options.thing and watch() or "" }, ":")
-end
-local last, prevState, lastWhy, settled, errBase
-local limit = settle or frames
+local last, errBase
 local minFrame = (not window and options.open) and 2 or 1
-for i=1,limit do
+local function stepFrame(i, dt)
     if not window and options.open and i==2 then
         RUN("the Companion window opened on the Compendium","open",function()
             WC.Tap.Fire()
             WC.Companion.ShowTab("Compendium")
             if WowCompanionLog then WowCompanionLog:Show() end
             local C,W=HarvestChecklist,WowCompanionCompendium
-            if W.BookUI and W.BookUI.shift then
-                W.BookUI.shift:SetSize(720,460)
-                W.BookUI.lay()
-            end
             if options.open=="nearby" then W.BookNav:Push(C.BookPlaces.list("nearby",nil,"Nearby")) end
             if options.search then C.BookIndex.search(options.search) end
             if options.thing then
@@ -199,7 +140,7 @@ for i=1,limit do
     end
     if i == minFrame then errBase = ERRCOUNT end
     FRAMENO=i
-    local ms,ticks=Tick(1/60)
+    local ms,ticks=Tick(dt)
     if options.thing and i>=2 then
         local now=watch().." jobs "..jobs()
         if now~=last then metrics["map frame "..i]=now last=now end
@@ -214,23 +155,38 @@ for i=1,limit do
         gc.runs,gc.total,gc.peak=gc.runs+1,gc.total+elapsed,math.max(gc.peak,elapsed)
         live=collectgarbage("count")
     end
-    if settle and i>=minFrame then
-        local why = pending()
-        if why then
-            prevState, lastWhy = nil, why
-        else
-            local now = snapshot()
-            if now == prevState then settled = i break end
-            lastWhy = prevState and ("state changed " .. prevState .. " -> " .. now) or ("quiet " .. now)
-            prevState = now
+end
+local function pendingTimer()
+    for _, t in ipairs(TIMERS) do
+        if not t.cancelled and not t.every then
+            return "pending timer " .. HandlerLabel(t, t.fn)
         end
     end
+end
+local function extraState()
+    local active = 0
+    for _, f in ipairs(UPDATERS) do
+        if f.scripts.OnUpdate and f:IsVisible() then active = active + 1 end
+    end
+    return table.concat({ #FRAMES, #HOOKS, active, options.thing and watch() or "" }, ":")
+end
+local settled
+if settle then
+    settled = RunUntilSettled({
+        dt = 1 / 60,
+        limit = settle,
+        minFrame = minFrame,
+        step = stepFrame,
+        pendingTimer = pendingTimer,
+        extraState = extraState,
+    })
+else
+    for i = 1, frames do stepFrame(i, 1 / 60) end
 end
 COUNTING=false
 SAMPLING=false
 collectgarbage("restart")
 if settle then
-    assert(settled, "did not settle within "..limit.." frames: "..tostring(lastWhy)..(LASTERR and (" (last error: "..LASTERR..")") or ""))
     metrics.settled_frame = settled
     assert(ERRCOUNT == errBase, "runtime error during frames: " .. tostring(LASTERR))
     local probs = WC and WC.Problems and WC.Problems()
