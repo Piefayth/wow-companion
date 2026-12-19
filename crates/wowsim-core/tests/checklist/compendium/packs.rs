@@ -235,6 +235,14 @@ local services = List.of({ place = P.list("services", nil, "Services") })
 local honorRow
 for _, r in ipairs(services.items) do if r.key == "pick:honor" then honorRow = r end end
 assert(honorRow and honorRow.name == "Honor vendors" and honorRow.dest.place.arg == "honor")
+assert(honorRow.icon == C.BookFormat.NO_ICON, "expected NO_ICON fallback when currency icon is absent")
+local oldCurrency = C_CurrencyInfo.GetCurrencyInfo
+C_CurrencyInfo.GetCurrencyInfo = function(id)
+    if id == Constants.CurrencyConsts.HONOR_CURRENCY_ID then return { name = "Honor", iconFileID = 1455894 } end
+    return oldCurrency(id)
+end
+assert(FX.pickIcon(FX.pick("honor")) == 1455894, "expected live Honor currency icon")
+C_CurrencyInfo.GetCurrencyInfo = oldCurrency
 
 -- Real EGLink pack: Honor vendors (currency 1792) are listed; other currency/coin vendors are not.
 local list = List.of({ place = P.list("pick", "honor", "Honor vendors") })

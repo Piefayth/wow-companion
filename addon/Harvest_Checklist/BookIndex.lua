@@ -813,7 +813,7 @@ end
 function FX.searching() return next(FX.searches)~=nil end
 function FX.asked(s) return FX.searches[s or FX]~=nil end
 
-local HONOR_CURRENCY = 1792 -- Honor (Constants.CurrencyConsts.HONOR_CURRENCY_ID)
+local HONOR_CURRENCY = Constants and Constants.CurrencyConsts and Constants.CurrencyConsts.HONOR_CURRENCY_ID
 
 -- The quick picks: a need, and what answers it: a service, a vendor ware class or currency cost, or
 -- a fact of a kind of thing (Book's B.FACTS: a vendor that repairs; a trainer of a kind the game
@@ -837,7 +837,7 @@ FX.PICKS = {
 	{ key = "reagent", icon = [[Interface\Icons\INV_Misc_Dust_02]], name = "Reagent vendor", short = "Reagents", atlas = "crosshair_buy_32", of = "vendor", sells = "reagent" },
 	{ key = "general", icon = [[Interface\Icons\INV_Misc_Bag_07]], name = "General goods", short = "General goods", atlas = "crosshair_buy_32", of = "vendor", sells = "general" },
 	{ key = "food", icon = [[Interface\Icons\INV_Drink_07]], name = "Food and drink", short = "Food & Drink", atlas = "crosshair_buy_32", of = "vendor", sells = "food" },
-	{ key = "honor", icon = R and R.CurrencyIcon and R.CurrencyIcon(HONOR_CURRENCY) or [[Interface\Icons\INV_BannerPVP_01]], name = "Honor vendors", short = "Honor", atlas = "crosshair_buy_32", of = "vendor", sells = "honor" },
+	{ key = "honor", currency = HONOR_CURRENCY, name = "Honor vendors", short = "Honor", atlas = "crosshair_buy_32", of = "vendor", sells = "honor" },
 }
 FX.DEFAULT_PICKS = { "vendor", "repair", "mailbox", "bank", "flight", "inn", "auction", "class", "profession", "stable" }
 local SURFACE_OF = { vendor = "merchant", trainer = "trainer" }
@@ -847,6 +847,9 @@ for _, p in ipairs(FX.PICKS) do
 	picks[p.key] = p
 end
 function FX.pick(k) return picks[k] end
+function FX.pickIcon(p)
+	return p.icon or (p.currency and R.CurrencyIcon(p.currency)) or Fmt.NO_ICON
+end
 function FX.HomePicks()
 	local saved = HarvestChecklistDB and HarvestChecklistDB.homePicks
 	local keys = (type(saved) == "table" and #saved == #FX.DEFAULT_PICKS) and saved or FX.DEFAULT_PICKS
@@ -880,18 +883,15 @@ local function itemMatchesSells(id, kind)
 	return false
 end
 local function rowCostsCurrency(r, currencyID)
-	if type(r) ~= "table" then return false end
-	local c = r.currencies
-	if type(c) == "table" then
-		if (c[currencyID] or 0) > 0 then return true end
-	elseif type(c) == "string" and c ~= "" then
-		for id, n in c:gmatch("(%d+)%*(%d+)") do
-			if tonumber(id) == currencyID and tonumber(n) > 0 then return true end
+	if type(r) ~= "table" or not currencyID then return false end
+	if r.currencies and r.currencies ~= "" then
+		for _, c in ipairs(Fmt.costsOf(r.currencies)) do
+			if c[1] == currencyID and (c[2] or 0) > 0 then return true end
 		end
 	end
 	if r.costs then
-		for _, cost in ipairs(r.costs) do
-			if cost.currency == currencyID and (cost.n or 0) > 0 then return true end
+		for _, c in ipairs(r.costs) do
+			if c.currency == currencyID and (c.n or 0) > 0 then return true end
 		end
 	end
 	return false
