@@ -590,7 +590,7 @@ function liveHtml(c) {
   }
   return c.waiting ? `<div class="live wait"><span>${esc(c.waiting)}</span></div>` : '';
 }
-const spentTotal = c => STEP_KINDS.reduce((sum, k) => sum + (c.spent?.[k] || 0), 0);
+const spentTotal = c => STEP_KINDS.reduce((sum, k) => sum + (c.spent[k] || 0), 0);
 function stepsHtml(c) {
   const s = c.state;
   const at = STEP_AT[s.running ? s.running.kind : s.stage];
