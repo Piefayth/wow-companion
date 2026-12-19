@@ -852,6 +852,22 @@ mod tests {
         Simulator::new(Tree::new(0, 0, Fonts::default()), Assets::default(), &[]).unwrap()
     }
 
+    #[test]
+    fn atlas_tiling_tracks_the_selected_member() {
+        let mut art = Assets::default();
+        art.load_atlases(br#"{"banner":{"file":1,"width":16,"height":8,
+            "leftTexCoord":0,"rightTexCoord":1,"topTexCoord":0,"bottomTexCoord":1,
+            "tilesHorizontally":true,"tilesVertically":false}}"#).unwrap();
+        let mut sim = Simulator::new(Tree::new(0, 0, Fonts::default()), art, &[]).unwrap();
+        sim.exec("T = UIParent:CreateTexture() T:SetAtlas('banner', false)").unwrap();
+        let id = sim.global_node("T").unwrap();
+        assert_eq!(sim.tree()[id].paint.tile, [true, false]);
+        sim.exec("T:SetTexture('strip', 'CLAMP', 'REPEAT')").unwrap();
+        assert_eq!(sim.tree()[id].paint.tile, [false, true]);
+        sim.exec("T:SetAtlas(nil)").unwrap();
+        assert_eq!(sim.tree()[id].paint.tile, [false; 2]);
+    }
+
     // What a workload allocates after a collection, with collection stopped, in a
     // VM that first made calls `deep` deep, a concatenation `long` characters
     // long, `strings` strings and `objects` tables, all dropped.

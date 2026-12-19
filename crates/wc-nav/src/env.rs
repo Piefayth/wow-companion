@@ -16,30 +16,12 @@ pub fn nav_home_dir() -> PathBuf {
     home_dir().join("nav")
 }
 
-/// Read `addons = "..."` from `%LOCALAPPDATA%\wow-companion\settings.toml`.
-pub fn addons_dir() -> Option<PathBuf> {
-    let settings = home_dir().join("settings.toml");
-    let text = std::fs::read_to_string(settings).ok()?;
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("addons") {
-            let rest = rest.trim_start();
-            if let Some(rest) = rest.strip_prefix('=') {
-                let rest = rest.trim();
-                if let Some(inner) = rest.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
-                    let unescaped = inner.replace("\\\\", "\\").replace("\\\"", "\"");
-                    return Some(PathBuf::from(unescaped));
-                }
-            }
-        }
-    }
-    None
+fn addons_dir() -> Option<PathBuf> {
+    wow_companion_settings::Settings::read().ok()?.get("addons").map(PathBuf::from)
 }
 
-/// The `_forever_` game client folder (two parents above `Interface/AddOns`).
 pub fn client_dir() -> Option<PathBuf> {
-    let addons = addons_dir()?;
-    addons.parent()?.parent().map(Path::to_path_buf)
+    wow_companion_settings::client_dir(&addons_dir()?).map(Path::to_path_buf)
 }
 
 pub fn need_client_dir() -> Result<PathBuf> {
@@ -51,17 +33,10 @@ pub fn need_client_dir() -> Result<PathBuf> {
     })
 }
 
-/// The parent folder holding `.build.info` and `Data/` (parent of `_forever_`).
-pub fn game_root_dir() -> Result<PathBuf> {
-    let client = need_client_dir()?;
-    client
-        .parent()
-        .map(Path::to_path_buf)
-        .context("client folder has no parent directory")
-}
-
 pub fn installed_build() -> Result<wc_casc::Build> {
-    wc_casc::Build::read(&game_root_dir()?)
+    let addons = addons_dir().context("choose the game folder in setup")?;
+    let root = wow_companion_settings::game_root(&addons).context("invalid AddOns directory")?;
+    wc_casc::Build::read(root)
 }
 
 pub fn storage() -> Result<wc_casc::Storage> {

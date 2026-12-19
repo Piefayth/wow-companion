@@ -81,32 +81,57 @@ pub fn flavor(line: &str) -> Option<String> {
     Some(value.trim().into())
 }
 
-pub(super) fn extract(dir: &Path) -> Result<()> {
-    let ui = source()?;
+pub(super) const ENGINE: &str =
+    include_str!("../../../../tools/wowsim/forever_1601_engine_data.json");
+
+pub(super) struct Sources {
+    docs: Vec<PathBuf>,
+    toc: PathBuf,
+    fonts: Vec<PathBuf>,
+}
+
+impl Sources {
+    pub(super) fn load() -> Result<Self> {
+        let ui = source()?;
+        let docs = ui.join("Blizzard_APIDocumentationGenerated");
+        crate::record::dir(&docs);
+        let docs = crate::installation::files(&docs)?
+            .into_iter()
+            .filter(|p| p.extension().is_some_and(|ext| ext == "lua"))
+            .collect();
+        let folder = ui.join("Blizzard_Fonts_Shared");
+        let toc = folder.join("Blizzard_Fonts_Shared.toc");
+        let fonts = crate::boot::parse(&fs::read_to_string(&toc)?)
+            .files
+            .iter()
+            .filter_map(|s| flavor(s))
+            .map(|file| folder.join(file))
+            .collect();
+        Ok(Self { docs, toc, fonts })
+    }
+
+    pub(super) fn files(&self) -> impl Iterator<Item = &PathBuf> {
+        self.docs.iter().chain([&self.toc]).chain(&self.fonts)
+    }
+}
+
+pub(super) fn extract(ui: &Sources, dir: &Path) -> Result<()> {
     let mut sim = crate::offline::simulator()?;
-    let engine: V = serde_json::from_str(include_str!(
-        "../../../../tools/wowsim/forever_1601_engine_data.json"
-    ))?;
+    let engine: V = serde_json::from_str(ENGINE)?;
     sim.call_host_chunk_json(include_str!("documentation.lua"), "@documentation", &engine)?;
-    for path in crate::installation::files(&ui.join("Blizzard_APIDocumentationGenerated"))? {
-        if path.extension().is_some_and(|ext| ext == "lua") {
-            let text = fs::read_to_string(&path)?;
-            sim.exec_host(
-                text.trim_start_matches('\u{feff}'),
-                &format!("@{}", path.display()),
-            )?;
-        }
+    for path in &ui.docs {
+        let text = fs::read_to_string(path)?;
+        sim.exec_host(
+            text.trim_start_matches('\u{feff}'),
+            &format!("@{}", path.display()),
+        )?;
     }
     let enums = sim.eval_json("return Documentation()", "@enums", &V::Null)?;
     fs::write(dir.join("enums.json"), serde_json::to_vec(&enums)?)?;
-    let folder = ui.join("Blizzard_Fonts_Shared");
-    let toc = crate::boot::parse(&fs::read_to_string(
-        folder.join("Blizzard_Fonts_Shared.toc"),
-    )?);
     let mut objects = vec![];
     let mut scripts = String::new();
-    for file in toc.files.iter().filter_map(|s| flavor(s)) {
-        let doc = xml(&folder.join(file))?;
+    for file in &ui.fonts {
+        let doc = xml(file)?;
         for node in doc["children"].as_array().unwrap() {
             if node["tag"] == "Script" {
                 scripts.push_str(node["text"].as_str().ok_or("missing font script")?);

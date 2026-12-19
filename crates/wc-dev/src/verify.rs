@@ -24,7 +24,7 @@ use std::{
     path::{Path, PathBuf},
     process::{self, Command},
     sync::{
-        Condvar, LazyLock, Mutex,
+        Condvar, LazyLock, Mutex, OnceLock,
         atomic::{AtomicUsize, Ordering},
     },
     time::{Instant, SystemTime},
@@ -379,11 +379,17 @@ fn pass_cache_path(dir: &Path, digest: &[u8; 32]) -> PathBuf {
 /// re-read the same file from disk.
 #[derive(Default)]
 struct FileHasher {
+    ui_pack: OnceLock<Option<PathBuf>>,
     files: Mutex<HashMap<PathBuf, Option<[u8; 32]>>>,
     dirs: Mutex<HashMap<(PathBuf, String), Vec<PathBuf>>>,
 }
 
 impl FileHasher {
+    fn ui_files(&self, env: &Environment) -> Option<Vec<PathBuf>> {
+        let dir = self.ui_pack.get_or_init(|| ui_pack(env)).as_ref()?;
+        self.list(dir, "").ok()
+    }
+
     fn list(&self, dir: impl AsRef<Path>, ext: &str) -> Result<Vec<PathBuf>> {
         let key = (dir.as_ref().to_path_buf(), ext.to_owned());
         if let Some(cached) = self.dirs.lock().unwrap().get(&key) {
@@ -691,26 +697,22 @@ fn hash_checklist_externals(h: &mut blake3::Hasher, hasher: &FileHasher) -> Opti
     Some(())
 }
 
-fn hash_ui_cache(h: &mut blake3::Hasher, env: &Environment, hasher: &FileHasher) -> Option<()> {
-    let settings = wow_companion_settings::Settings::read().ok()?;
-    let root = Path::new(settings.get("addons")?).ancestors().nth(3)?;
-    h.update(&hasher.hash_opt(&root.join(".build.info"))??);
-    let dir = env
-        .get("WC_UI_CACHE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"S:\wc-cache\wowsim"));
-    if !dir.is_dir() {
+// Pass lookup precedes build preparation. Without a current extractor there is
+// no proof of the active pack, so let the suite run without a cached verdict.
+fn ui_pack(env: &Environment) -> Option<PathBuf> {
+    let exe = Path::new(suites::WOWSIM_EXE);
+    if !binary_fresh(exe, Path::new("crates/wowsim-core/Cargo.toml")) {
         return None;
     }
-    let mut files = hasher.list(&dir, "").ok()?;
-    files.sort();
-    h.update(b"ui-cache\0");
-    for (p, digest) in hasher.hash_many(&files)? {
-        h.update(source::slash(&p).as_bytes());
-        h.update(&[0]);
-        h.update(&digest);
+    let scratch = Scratch::new(Path::new(LOCAL_CACHE)).ok()?;
+    let output = scratch.0.join("pack");
+    let mut cmd = Command::new(exe);
+    cmd.arg("extract").env_clear().envs(env).stdout(fs::File::create(&output).ok()?);
+    if contain::run_on_ticket(&mut cmd).ok()?.exit_code != Some(0) {
+        return None;
     }
-    Some(())
+    let path = PathBuf::from(fs::read_to_string(output).ok()?.trim());
+    path.is_dir().then_some(path)
 }
 
 /// Compute an exact content-addressed digest for `name`, or `None` if `name`'s runtime inputs
@@ -854,7 +856,7 @@ fn cargo_suite_digest(name: &str, env: &Environment, hasher: &FileHasher) -> Opt
             hash_optional_file(&mut extra, "arrow-incidents", &inc, hasher)?;
         }
         AGENT | AGENT_PERM => {
-            hash_ui_cache(&mut extra, env, hasher)?;
+            files.extend(hasher.ui_files(env)?);
             collect_dir_files(Path::new("addon"), &["lua", "toc"], hasher, &mut files)?;
             collect_dir_files(Path::new("agent"), &[], hasher, &mut files)?;
             collect_dir_files(Path::new("tools"), &[], hasher, &mut files)?;
@@ -892,13 +894,13 @@ fn cargo_suite_digest(name: &str, env: &Environment, hasher: &FileHasher) -> Opt
             hash_checklist_externals(&mut extra, hasher)?;
         }
         SIM_UI | WORKBENCH | GUIDES | STREAM | WOWSIM_UI | LATENCY => {
+            files.extend(hasher.ui_files(env)?);
             collect_dir_files(Path::new("addon"), &[], hasher, &mut files)?;
             collect_dir_files(Path::new("tools/wowsim"), &[], hasher, &mut files)?;
             collect_dir_files(Path::new("docs/trials"), &[], hasher, &mut files)?;
             for f in ["docs/api-1.60.1-signatures.txt", "docs/ui-taste.json"] {
                 files.push(PathBuf::from(f));
             }
-            hash_ui_cache(&mut extra, env, hasher)?;
         }
         _ => {}
     }
@@ -956,6 +958,10 @@ fn prepare_fresh(name: &str) -> bool {
         ),
         _ => return false,
     };
+    binary_fresh(exe, manifest)
+}
+
+fn binary_fresh(exe: &Path, manifest: &Path) -> bool {
     let Ok(roots) = rust::crate_roots(manifest) else {
         return false;
     };

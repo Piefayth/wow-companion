@@ -1,5 +1,5 @@
 //! Extract the Forever UI tables and fonts from the same installed build.
-use super::fixtures;
+use super::{fixtures, ui};
 use crate::{assets::Atlas, installation};
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
@@ -245,14 +245,91 @@ fn atlases(storage: &Storage) -> Result<BTreeMap<String, Atlas>> {
     Ok(names)
 }
 
-fn extract(build: Build, cache: &Path, dir: &Path) -> super::Result<()> {
-    super::ui::extract(dir)?;
-    let version = &build.version;
+struct Inputs {
+    build: Build,
+    ui: ui::Sources,
+    data: PathBuf,
+    census: PathBuf,
+    key: String,
+}
+
+fn fingerprint(parts: &[&[u8]], files: impl IntoIterator<Item = PathBuf>) -> super::Result<String> {
+    let mut hash = blake3::Hasher::new();
+    for part in parts {
+        hash.update(blake3::hash(part).as_bytes());
+    }
+    for path in files {
+        crate::record::file(&path);
+        hash.update(blake3::hash(path.file_name().unwrap().as_encoded_bytes()).as_bytes());
+        hash.update(
+            blake3::hash(&fs::read(&path).with_context(|| path.display().to_string())?).as_bytes(),
+        );
+    }
+    Ok(hash.finalize().to_hex().to_string())
+}
+
+#[test]
+fn identity_includes_code_and_input_contents() -> super::Result<()> {
+    let path = std::env::temp_dir().join(format!("wowsim-input-{}", std::process::id()));
+    let key = |code: &[u8]| fingerprint(&[b"same build", code], [path.clone()]);
+    fs::write(&path, "first")?;
+    let original = key(b"extract")?;
+    assert_eq!(original, key(b"extract")?);
+    assert_ne!(original, key(b"changed")?);
+    fs::write(&path, "other")?;
+    assert_ne!(original, key(b"extract")?);
+    fs::remove_file(&path)?;
+    assert!(key(b"extract").is_err());
+    Ok(())
+}
+
+impl Inputs {
+    fn load() -> super::Result<Self> {
+        let addons = installation::addons()?;
+        let root = wow_companion_settings::game_root(&addons).context("invalid AddOns path")?;
+        crate::record::file(&root.join(".build.info"));
+        let build = Build::read(root)?;
+        let ui = ui::Sources::load()?;
+        let data = installation::gamedata(&build.version)?;
+        let tables = fixtures::tables(&data, &build.version)?;
+        let census = fixtures::census()?;
+        let key = fingerprint(
+            &[
+                build.key.as_bytes(),
+                build.version.as_bytes(),
+                include_bytes!("extract.rs"),
+                include_bytes!("fixtures.rs"),
+                include_bytes!("ui.rs"),
+                include_bytes!("documentation.lua"),
+                include_bytes!("fonts.lua"),
+                include_bytes!("../assets.rs"),
+                include_bytes!("../boot.rs"),
+                include_bytes!("../installation.rs"),
+                include_bytes!("../tree.rs"),
+                include_bytes!("../vm.rs"),
+                include_bytes!("../../../wc-casc/src/lib.rs"),
+                include_bytes!("../../Cargo.lock"),
+                ui::ENGINE.as_bytes(),
+            ],
+            ui.files().cloned().chain(tables).chain([census.clone()]),
+        )?;
+        Ok(Self {
+            build,
+            ui,
+            data,
+            census,
+            key,
+        })
+    }
+}
+
+fn extract(inputs: Inputs, cache: &Path, dir: &Path) -> super::Result<()> {
+    ui::extract(&inputs.ui, dir)?;
     let mut ids = BTreeSet::from_iter(fixtures::TEXTURES.iter().copied());
-    let data = installation::gamedata(version)?;
-    let art = fixtures::maps(&data, version, &mut ids)?;
-    let items = fixtures::items(version, &mut ids)?;
-    let storage = build.open(cache)?;
+    let maps = installation::load_maps(&inputs.data)?;
+    let art = fixtures::maps(&inputs.data, &mut ids)?;
+    let items = fixtures::items(&inputs.census, &inputs.build.version, &mut ids)?;
+    let storage = inputs.build.open(cache)?;
     let fonts = dir.join("fonts");
     fs::create_dir(&fonts)?;
     for (id, name) in FONTS {
@@ -278,23 +355,18 @@ fn extract(build: Build, cache: &Path, dir: &Path) -> super::Result<()> {
         .filter(|(_, file)| ids.contains(file))
         .map(|(path, id)| (path.trim_end_matches(".blp"), id))
         .collect();
-    let native =
-        json!({"items":items,"art":art,"aliases":aliases,"manifest_entries":manifest.len()});
+    let native = json!({"maps":maps,"items":items,"art":art,"aliases":aliases,"manifest_entries":manifest.len()});
     fs::write(dir.join("native.json"), serde_json::to_vec(&native)?)?;
     images(&storage, dir, ids, &atlas)?;
     Ok(())
 }
 
-pub(super) fn active() -> super::Result<(PathBuf, String)> {
-    let addons = installation::addons()?;
-    let root = addons.ancestors().nth(3).context("invalid AddOns path")?;
-    crate::record::file(&root.join(".build.info"));
-    let build = Build::read(root)?;
-    let version = build.version.clone();
+fn publish() -> super::Result<PathBuf> {
+    let inputs = Inputs::load()?;
     let cache = std::env::var_os("WC_UI_CACHE")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(r"S:\wc-cache\wowsim"));
-    let key = build.key.clone();
+    let key = inputs.key.clone();
     let dir = cache.join(&key);
     if !dir.is_dir() {
         fs::create_dir_all(&cache)?;
@@ -309,19 +381,27 @@ pub(super) fn active() -> super::Result<(PathBuf, String)> {
                 fs::remove_dir_all(&tmp)?;
             }
             fs::create_dir(&tmp)?;
-            let result = extract(build, &cache, &tmp).and_then(|()| {
-                if Build::read(root)?.key != key {
-                    return Err("client updated during WoWSim extraction".into());
+            let result = extract(inputs, &cache, &tmp).and_then(|()| {
+                if Inputs::load()?.key != key {
+                    return Err("inputs changed during WoWSim extraction".into());
                 }
                 Ok(fs::rename(&tmp, &dir)?)
             });
-            if result.is_err() {
-                fs::remove_dir_all(&tmp)?;
+            if let Err(error) = result {
+                let _ = fs::remove_dir_all(&tmp);
+                return Err(error);
             }
-            result?;
         }
     }
-    Ok((dir, version))
+    Ok(dir)
+}
+
+// Every VM in a single simulator run uses one census and one asset generation.
+pub fn cache_dir() -> super::Result<&'static Path> {
+    use std::sync::LazyLock;
+    static ACTIVE: LazyLock<Result<PathBuf, String>> =
+        LazyLock::new(|| publish().map_err(|e| e.to_string()));
+    ACTIVE.as_deref().map_err(|message| message.clone().into())
 }
 
 fn png(path: &Path, w: u32, h: u32, pixels: &[u8]) -> Result<()> {

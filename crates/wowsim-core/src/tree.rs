@@ -270,6 +270,7 @@ impl Widget {
     }
 }
 #[derive(Clone)]
+#[cfg_attr(feature = "lua", derive(serde::Serialize, serde::Deserialize))]
 pub struct Map {
     pub name: String,
     pub kind: u32,

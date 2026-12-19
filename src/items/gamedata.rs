@@ -42,12 +42,8 @@ pub(crate) fn addons_dir() -> Option<PathBuf> {
     Settings::load().get("addons").map(PathBuf::from)
 }
 
-/// The Forever client folder (`...\_forever_`), two parents above `Interface\AddOns`.
 pub(crate) fn client_dir() -> Option<PathBuf> {
-    let addons = addons_dir()?;
-    let interface = addons.parent()?;
-    let client = interface.parent()?;
-    Some(client.to_path_buf())
+    settings::client_dir(&addons_dir()?).map(Path::to_path_buf)
 }
 
 /// `.build.info` beside the `_forever_` client folder.

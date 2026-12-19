@@ -19,6 +19,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 wc-casc = { path = "../wc-casc" }
+wow-companion-settings = { path = "../settings" }
 
 [build-dependencies]
 cc = "1"

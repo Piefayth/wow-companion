@@ -462,8 +462,9 @@ pub fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
     cargo
 }
 
+pub const WOWSIM_EXE: &str = "crates/wowsim-core/target/release/wowsim.exe";
 pub const PREBUILT: [(&str, &str); 2] = [
-    ("WC_WOWSIM_EXE", "crates/wowsim-core/target/release/wowsim.exe"),
+    ("WC_WOWSIM_EXE", WOWSIM_EXE),
     ("WOW_COMPANION_EXE", "target/debug/wow-companion.exe"),
 ];
 

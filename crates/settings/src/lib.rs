@@ -36,6 +36,16 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The product directory containing Wow.exe, Interface and WTF.
+pub fn client_dir(addons: &Path) -> Option<&Path> {
+    addons.parent()?.parent()
+}
+
+/// The installation containing .build.info and Data for all products.
+pub fn game_root(addons: &Path) -> Option<&Path> {
+    client_dir(addons)?.parent()
+}
+
 /// The companion's own folder, `%LOCALAPPDATA%\wow-companion`: settings, conversations,
 /// logs, backups. None without LOCALAPPDATA; it may not exist yet (`made_dir`).
 pub fn dir() -> Option<PathBuf> {

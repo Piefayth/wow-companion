@@ -14,9 +14,7 @@ pub fn addons() -> Result<PathBuf> {
 }
 
 pub fn accounts() -> Result<PathBuf> {
-    Ok(addons()?
-        .ancestors()
-        .nth(2)
+    Ok(wow_companion_settings::client_dir(&addons()?)
         .ok_or("invalid AddOns directory")?
         .join("WTF/Account"))
 }

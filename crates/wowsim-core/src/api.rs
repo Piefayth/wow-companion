@@ -1022,16 +1022,16 @@ unsafe extern "C-unwind" fn texture_raw(l: *mut lua_State) -> c_int {
             let v = ffi::opt_string(l, 2)?;
             let atlas = ffi::arg_bool(l, 3);
             let use_size = atlas && ffi::arg_bool(l, 4);
-            let tile = if atlas {
-                [false; 2]
+            let (size, tile) = if atlas {
+                let info = v.as_deref().and_then(|k| (*(&raw const (*host_ptr(l)).assets)).atlas(k));
+                (
+                    info.map(|a| [a.width, a.height]),
+                    info.map_or([false; 2], |a| [a.tiles_horizontally, a.tiles_vertically]),
+                )
             } else {
-                [ffi::opt_string(l, 4)?, ffi::opt_string(l, 5)?].map(|s| s.as_deref() == Some("REPEAT"))
+                let wrap = [ffi::opt_string(l, 4)?, ffi::opt_string(l, 5)?];
+                (None, wrap.map(|s| s.as_deref() == Some("REPEAT")))
             };
-            let size = v
-                .as_ref()
-                .filter(|_| atlas)
-                .and_then(|k| (*(&raw const (*host_ptr(l)).assets)).atlas(k))
-                .map(|a| [a.width, a.height]);
             with_tree_mut(l, |t| {
                 if let Some(size) = size.filter(|_| use_size) {
                     t.set(i, |s| &mut s.size, size);

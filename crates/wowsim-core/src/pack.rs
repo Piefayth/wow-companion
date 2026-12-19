@@ -31,9 +31,7 @@ fn add_art(art: &mut Assets, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn cache_dir() -> Result<PathBuf> {
-    Ok(extract::active()?.0)
-}
+pub use extract::cache_dir;
 
 fn font(cache: &Path, name: &str) -> Result<ab_glyph::FontArc> {
     let path = cache.join("fonts").join(name);
@@ -42,7 +40,7 @@ fn font(cache: &Path, name: &str) -> Result<ab_glyph::FontArc> {
 }
 
 pub fn ui_font() -> Result<ab_glyph::FontArc> {
-    font(&cache_dir()?, FONTS[0].1)
+    font(cache_dir()?, FONTS[0].1)
 }
 
 fn assets(root: &Path, extra: &[PathBuf], cache: &Path) -> Result<(Fonts, Assets)> {
@@ -103,15 +101,15 @@ pub struct Pack {
 impl Pack {
     pub fn load(root: &Path, extra: &[PathBuf]) -> Result<Self> {
         let addons = Rc::new(crate::boot::catalog(root, extra)?);
-        let (cache, version) = extract::active()?;
-        let (fonts, mut art) = assets(root, extra, &cache)?;
+        let cache = cache_dir()?;
+        let (fonts, mut art) = assets(root, extra, cache)?;
         let native_json = cache.join("native.json");
         crate::record::file(&native_json);
-        let data: Value = serde_json::from_slice(&fs::read(native_json)?)?;
+        let mut data: Value = serde_json::from_slice(&fs::read(native_json)?)?;
         for (name, id) in data["aliases"].as_object().ok_or("invalid asset pack")? {
             art.alias(name, &id.to_string());
         }
-        let maps = crate::installation::load_maps(&crate::installation::gamedata(&version)?)?;
+        let maps = serde_json::from_value(data["maps"].take())?;
         let path = cache.join("fonts.lua");
         crate::record::file(&path);
         Ok(Self {

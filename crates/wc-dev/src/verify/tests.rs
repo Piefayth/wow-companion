@@ -464,6 +464,22 @@ fn verify_cargo_runs_on_tickets_with_the_cache_resolved_once_against_its_env() -
 }
 
 #[test]
+fn ui_files_only_include_the_selected_pack() -> Result<()> {
+    let tmp = Scratch::new(&env::temp_dir())?;
+    let pack = tmp.0.join("current");
+    fs::create_dir_all(pack.join("fonts"))?;
+    fs::create_dir(tmp.0.join("other"))?;
+    fs::create_dir(tmp.0.join("current.part"))?;
+    for path in ["current/fonts/font.ttf", "other/native.json", "current.lock", "current.part/native.json", "casc-all-roots-build.bin"] {
+        fs::write(tmp.0.join(path), path)?;
+    }
+    let hasher = FileHasher::default();
+    hasher.ui_pack.set(Some(pack.clone())).unwrap();
+    assert_eq!(hasher.ui_files(&Environment::new()).unwrap(), [pack.join("fonts/font.ttf")]);
+    Ok(())
+}
+
+#[test]
 fn content_addressed_cache_and_file_hasher() -> Result<()> {
     let tmp = Scratch::new(&env::temp_dir())?;
     let a = tmp.0.join("a.txt");

@@ -72,9 +72,11 @@ fn items_path(args: &[&str]) -> Result<PathBuf> {
     Ok(String::from_utf8(output.stdout)?.trim().into())
 }
 
-pub(super) fn items(version: &str, ids: &mut BTreeSet<u32>) -> Result<Vec<Value>> {
-    let path = items_path(&["snapshot"])?;
-    crate::record::file(&path);
+pub(super) fn census() -> Result<PathBuf> {
+    items_path(&["snapshot"])
+}
+
+pub(super) fn items(path: &Path, version: &str, ids: &mut BTreeSet<u32>) -> Result<Vec<Value>> {
     let snapshot: Value = serde_json::from_slice(&fs::read(path)?)?;
     if snapshot["build"] != version {
         return Err(format!(
@@ -148,7 +150,8 @@ struct Tile {
     FileDataID: u32,
 }
 
-pub(super) fn maps(dir: &Path, version: &str, ids: &mut BTreeSet<u32>) -> Result<Value> {
+pub(super) fn tables(dir: &Path, version: &str) -> Result<Vec<PathBuf>> {
+    let mut paths = vec![];
     for name in [
         "UiMap",
         "UiMapAssignment",
@@ -157,10 +160,16 @@ pub(super) fn maps(dir: &Path, version: &str, ids: &mut BTreeSet<u32>) -> Result
         "UiMapArtTile",
         "UiMapXMapArt",
     ] {
-        if !dir.join(format!("{name}.csv")).is_file() {
+        let path = dir.join(format!("{name}.csv"));
+        if !path.is_file() {
             items_path(&["table-path", name, "--build", version])?;
         }
+        paths.push(path);
     }
+    Ok(paths)
+}
+
+pub(super) fn maps(dir: &Path, ids: &mut BTreeSet<u32>) -> Result<Value> {
     let assignments = art(dir)?;
     let mut styles = BTreeMap::new();
     for r in table::<Art>(dir, "UiMapArt")? {
