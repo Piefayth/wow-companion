@@ -13,7 +13,7 @@
     --line: #262e3b; --line-soft: #1f2631;
     --text: #e6ecf5; --muted: #95a1b5; --faint: #627085;
     --green: #3ddc97; --amber: #f5b942; --red: #f26464; --blue: #5aa9ff; --teal: #4fd1b5;
-    --green-t: #8af0c4; --amber-t: #ffd782; --red-t: #ff9a9a; --blue-t: #9accff;
+    --green-t: #8af0c4; --amber-t: #ffd782; --red-t: #ff9a9a; --blue-t: #9accff; --purple-t: #c4b5fd;
     --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
     --tap: 32px;
   }
@@ -187,6 +187,7 @@
   .meta .state { margin-left: auto; flex: none; font-weight: 600; }
   .pri { flex: none; font-size: 11px; font-weight: 700; letter-spacing: .02em; }
   .p0 { color: var(--red-t); } .p1 { color: var(--amber-t); } .p2 { color: var(--blue-t); }
+  .p3 { color: var(--purple-t); } .p4 { color: var(--muted); }
   .s-ask { color: var(--red-t); } .s-wait { color: var(--amber-t); } .s-run { color: var(--blue-t); }
   .s-merge { color: var(--teal); } .s-ok { color: var(--green-t); } .s-quiet { color: var(--faint); }
   .empty { color: var(--faint); font-size: 13px; padding: 24px 4px; text-align: center; }
@@ -370,8 +371,10 @@
   .fields .full p { margin: 0; flex: 1; font-size: 12px; color: var(--faint); }
   .fields .full button { flex: none; }
   .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 2px; gap: 2px; background: var(--sunk); border: 1px solid var(--line); border-radius: 8px; }
-  .seg button { border: 0; background: none; min-height: calc(var(--tap) - 6px); padding: 0 8px; border-radius: 6px; color: var(--muted); font-size: 12px; }
+  .seg button { border: 0; background: none; min-height: calc(var(--tap) - 6px); padding: 0 6px; border-radius: 6px; font-size: 12px; white-space: nowrap; }
+  .seg button:not(.on) { color: var(--muted); }
   .seg button.on { background: var(--raised); box-shadow: 0 0 0 1px var(--line); cursor: default; opacity: 1; }
+  @media (max-width: 520px) { .seg { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   .sep { grid-column: 1 / -1; height: 1px; background: var(--line-soft); margin: 4px 0; }
   .contract { display: grid; gap: 12px; }
   .contract > div { padding-left: 12px; border-left: 2px solid var(--line); }
@@ -527,7 +530,9 @@ const plural = (n, one, many) => `<b>${n}</b> ${n === 1 ? one : many || one + 's
 function priClass(p) {
   if (p === 'P0' || p === 'P0-PRE') return 'p0';
   if (p === 'P1') return 'p1';
-  return 'p2';
+  if (p === 'P2') return 'p2';
+  if (p === 'P3') return 'p3';
+  return 'p4';
 }
 const priHtml = p => `<span class="pri ${priClass(p)}">${esc(p)}</span>`;
 function toast(msg) {
