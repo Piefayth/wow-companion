@@ -39,13 +39,75 @@ function CheckJournal(n, restored, kills)
     assert(cut == n and cp.format == 22 and cp.cut == n and cp.root == m.roots[n])
     assert(not next(chunks) and next(m.roots) == n and not next(m.roots, n))
     assert((HarvestChecklist.ReadRestored() or 0) == restored)
-    assert(HarvestChecklist.Journal("book").npcs[9].kills == kills)
+    local C, total = HarvestChecklist, 0
+    for _, row in C.Checkpoint.Each(C.Journal("book").npcs) do total = total + (row.kills or 0) end
+    assert(total == kills, total.." kills, expected "..kills)
 end
 
-function JournalProgress()
-    local r = assert(HarvestChecklist.LoadLog.read)
-    assert(not (r.error or r.missing or r.kept and r.kept.error))
-    if not r.ended then return r.work end
+-- Supply the shipped place index for the recorded population. Request each
+-- map overlay so the logout file includes every species' matched passes.
+function Survey()
+    local C = HarvestChecklist
+    local facts, jobs = C.Facts(), C.BookStore.jobs
+    local pack = {schema=4, step=4, maps={}, entries={}}
+    local entry = ENTRY("",0,0)
+    for map, n in C.Checkpoint.Each(facts.passCount) do
+        local m = C.Map(map)
+        pack.maps[map] = {nx=math.ceil(m.w/4), ny=math.ceil(m.h/4), exposure="", protocol="none"}
+        for i=1,n do
+            for _, row in ipairs(C.Places.Pass(facts,map,i)) do
+                pack.entries[row.npc..":"..map] = entry
+            end
+        end
+    end
+    CompendiumPlaces = {shipped=pack}
+    -- These jobs run to completion without a frame deadline.
+    debug.counter(false)
+    for key in pairs(pack.entries) do
+        local id, map = key:match("^(%d+):(%d+)$")
+        map = tonumber(map)
+        C.BookLayers.resolveFused({npc=tonumber(id),maps={[map]=1}}, map, "map")
+        for _, slot in ipairs({"fused:"..key, "passes:"..key}) do
+            while jobs[slot] do WC.Step(jobs[slot], math.huge) end
+        end
+        assert(not C.LoadLog.jobError, C.LoadLog.jobError)
+    end
+    debug.counter()
+end
+
+function GridCells(chunks)
+    local K = HarvestChecklist.Checkpoint
+    local maps, species, visits, cells = 0, 0, 0, {}
+    for key, row in pairs(HarvestChecklistDB.later.places) do
+        if row.exposure then
+            local grid = K.Decode("exposure", key, row.exposure).value
+            assert(next(grid.E) and grid.open and not grid.Y)
+            maps, visits = maps+1, visits+grid.cursor
+            local n = 0
+            for _, line in pairs(grid.E) do for _ in pairs(line) do n=n+1 end end
+            cells[key] = n
+        end
+        if row.passes then
+            local delta = K.Decode("passes", key, row.passes).value
+            assert(next(delta.Y) and not delta.E and not delta.open, key)
+            species = species+1
+        end
+    end
+    assert(maps == 36 and species == 1399 and visits == chunks, ("%d maps, %d species, %d visits"):format(maps,species,visits))
+    return cells
+end
+
+function WaitJournal()
+    local tick = debug.getregistry().dispatch.tick
+    local last
+    while true do
+        local r = assert(HarvestChecklist.LoadLog.read)
+        assert(not (r.error or r.missing or r.kept and r.kept.error))
+        if r.ended then return end
+        assert(last ~= r.work, "journal stalled")
+        last = r.work
+        for _ = 1, 60 do tick(1/60) end
+    end
 end
 
 function Page()

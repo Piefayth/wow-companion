@@ -5,6 +5,7 @@ fn world(chunks: Value) -> Game {
     g.fixture("boot");
     g.fixture("spatial");
     g.fixture("literal");
+    g.set("LUA_FILE_BYTES", &json!(crate::limits::LUA_FILE_BYTES));
     g.fixture("cache");
     g.exec("HarvestDB.install='A'");
     g

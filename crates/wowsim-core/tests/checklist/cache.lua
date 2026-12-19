@@ -126,7 +126,7 @@ function budget()
         end
     end
     count(HarvestChecklistDB)
-    assert(constants<131072 and bytes<32000000)
+    assert(constants<131072 and bytes<LUA_FILE_BYTES)
     return constants,bytes
 end
 

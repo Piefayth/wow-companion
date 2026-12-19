@@ -1,4 +1,5 @@
 use super::*;
+use crate::limits::LUA_FILE_BYTES;
 use sha2::{Digest, Sha256};
 
 #[test]
@@ -31,7 +32,7 @@ fn precompute() {
             );
             for file in toc.lines().filter(|s| s.ends_with(".lua")) {
                 let data = fs::read(folder.join(file)).unwrap();
-                assert!(!data.contains(&b'\r') && data.len() < 32_000_000, "{file}");
+                assert!(!data.contains(&b'\r') && data.len() < LUA_FILE_BYTES, "{file}");
             }
             g.toc(&dir);
         }
@@ -46,7 +47,7 @@ fn precompute() {
                 format!("{:x}", Sha256::digest(body))
             )
         );
-        assert!(body.len() < 32_000_000);
+        assert!(body.len() < LUA_FILE_BYTES);
         assert_eq!(addon(&format!("{dir}/{}", indices[0])), body);
         assert!(g.eval(include_str!("constants.lua")).as_u64().unwrap() < 131072);
     }
