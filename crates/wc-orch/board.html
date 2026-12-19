@@ -197,6 +197,9 @@
   .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 12px; }
   .step { min-width: 0; overflow: hidden; white-space: nowrap; font-size: 11px; font-weight: 600; color: var(--faint); }
   .step::before { content: ""; display: block; height: 4px; border-radius: 2px; background: var(--line); margin-bottom: 4px; }
+  .step-lbl { display: flex; align-items: baseline; gap: 4px; min-width: 0; }
+  .step-lbl span { overflow: hidden; text-overflow: ellipsis; }
+  .step-lbl b { flex: none; font-weight: 600; color: #d9b36a; font-variant-numeric: tabular-nums; }
   .step i { display: block; font-style: normal; font-family: var(--mono); font-weight: 400; color: var(--faint); }
   .step.done { color: var(--muted); }
   .step.done::before { background: #2f4c73; }
@@ -207,7 +210,8 @@
   .step.merge.now { color: var(--teal); }
   .step.merge.now::before { background: var(--teal); }
   .step.merge.now.counted::before { background: linear-gradient(90deg, var(--teal) var(--fill), #1f5446 var(--fill)); }
-  .step.skip { color: #3d4757; text-decoration: line-through; }
+  .step.skip { color: #3d4757; }
+  .step.skip .step-lbl span { text-decoration: line-through; }
   .step.skip::before { background: none; border-top: 1px dashed var(--line); height: 0; margin-bottom: 7px; margin-top: 2px; }
   /* Waiting for its next job (tickets, the merge, a slot): not working, not stuck. */
   .step.wait { color: var(--amber-t); }
@@ -227,8 +231,6 @@
   .foot { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line-soft); font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 16px; }
   .foot b { color: var(--text); font-weight: 600; }
   .foot .on { color: var(--blue-t); }
-  .foot .churn { color: #d9b36a; }
-  .foot .churn b { color: var(--amber-t); }
 
   /* Prose the people and workers wrote (specs, notes, answers, reports), typeset as markdown. */
   .md { font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
@@ -507,6 +509,7 @@ const STAGE_LABEL = {
 // The four jobs a card goes through; a stage, or the kind of its running job, names its step.
 const STEPS = ['Work', 'Check', 'Review', 'Merge'];
 const STEP_KINDS = ['work', 'check', 'review', 'merge'];
+const STEP_TALLY = ['work', 'checks', 'reviews', 'merges'];
 const STEP_AT = { work: 0, check: 1, review: 2, ready: 3, merge: 3 };
 const DOING = { work: 'Working', check: 'Checking', review: 'Reviewing', merge: 'Merging' };
 const WORK_DOING = {
@@ -652,19 +655,10 @@ function stepsHtml(c) {
     const secs = c.spent[kind] + (s.running && s.running.kind === kind && c.live ? now() - c.live.started_at : 0);
     const time = secs ? `<i>${fmtDur(secs)}</i>` : '';
     const label = i === 0 && at === 0 ? (WORK_STEP[s.work_reason] || name) : name;
-    return `<span class="step ${cls}${i === 3 ? ' merge' : ''}${counted ? ' counted' : ''}"${counted ? fill : ''}>${label}${time}</span>`;
+    const runs = s.tally[STEP_TALLY[i]];
+    const count = runs > 1 ? `<b>×${runs}</b>` : '';
+    return `<span class="step ${cls}${i === 3 ? ' merge' : ''}${counted ? ' counted' : ''}"${counted ? fill : ''}><span class="step-lbl"><span>${label}</span>${count}</span>${time}</span>`;
   }).join('')}</div>`;
-}
-// What the card went around for (machine.rs Tally). Repeats are what cost time, so its face names only those.
-function churn(t) {
-  const f = [];
-  if (t.work > 1) f.push(plural(t.work, 'work run'));
-  if (t.failed_checks) f.push(plural(t.failed_checks, 'failed check'));
-  if (t.reviews > 1) f.push(plural(t.reviews, 'review'));
-  if (t.merges > 1) f.push(plural(t.merges, 'merge try', 'merge tries'));
-  if (t.lost) f.push(plural(t.lost, 'lost job'));
-  if (t.grants) f.push(plural(t.grants, 'grant'));
-  return f.length ? `<span class="churn">${f.join(' · ')}</span>` : '';
 }
 // The agents and their models are the catalog's (Status.agents, from agent-catalog).
 const agentOf = cli => STATE.agents.find(a => a.cli === cli);
@@ -1286,10 +1280,9 @@ function renderCard(c, graph) {
     return `<article class="card alert" ${open}>${head}${youHtml(c)}${grantHtml(c)}</article>`;
   }
   if (c.column === 'in_flight') {
-    const foot = [whoHtml(c), `<span>${plural(s.remaining, 'try', 'tries')} left</span>`];
+    const foot = [whoHtml(c)];
     const unblocks = openUnblocks(t, graph).length;
     if (unblocks) foot.push(`<span>${plural(unblocks, 'card waits', 'cards wait')} on it</span>`);
-    foot.push(churn(s.tally));
     return `<article class="card" ${open}>
       ${head}
       ${stepsHtml(c)}
@@ -1436,7 +1429,7 @@ async function openCard(id, keepDraft) {
   if (s.feedback.length) {
     html += `<section class="sec"><h3>For the worker's next turn</h3>${s.feedback.map(f => `<div class="callout warn">${md(f)}</div>`).join('')}</section>`;
   }
-  html += `<section class="sec"><h3>History <small>${churn(s.tally).replace(/<[^>]+>/g, '')}</small></h3>${historyHtml(data.journal, data.feed, s.running && s.running.job)}</section>`;
+  html += `<section class="sec"><h3>History</h3>${historyHtml(data.journal, data.feed, s.running && s.running.job)}</section>`;
 
   // What the card is for: the player's words, what it must do, what it left behind.
   let brief = '';

@@ -173,16 +173,14 @@ impl WorkReason {
     }
 }
 
-/// Counts of everything the card has done, for the board.
+/// Job run counts per step (for the board's step bar) plus lost jobs.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Tally {
     pub work: u32,
     pub checks: u32,
-    pub failed_checks: u32,
     pub reviews: u32,
     pub merges: u32,
     pub lost: u32,
-    pub grants: u32,
 }
 
 /// One agent role's session memory on a card (shared by worker and reviewer): which session lives
@@ -354,7 +352,6 @@ impl TaskState {
                 if !self.can_grant() {
                     return;
                 }
-                self.tally.grants += 1;
                 self.remaining = rules.tries.max(1) - 1;
                 self.batch_limit = rules.max_batch.max(1);
                 let answered = answer.as_deref().map(str::trim).filter(|a| !a.is_empty());
@@ -480,13 +477,11 @@ impl TaskState {
                 }
             }
             Outcome::Failed { report, log } => {
-                self.tally.failed_checks += 1;
                 self.work_reason = WorkReason::FixChecks;
                 self.feedback.push(format!("The checks failed (full output: {log}):\n{report}"));
                 self.spend(Stage::Work, format!("Checks failed and no tries are left:\n{report}"));
             }
             Outcome::BaseBroken { base, report, log } => {
-                self.tally.failed_checks += 1;
                 self.slot = None;
                 self.stage = Stage::BaseBroken { base: base.clone(), report: format!("{report}\n(full output: {log})") };
             }
