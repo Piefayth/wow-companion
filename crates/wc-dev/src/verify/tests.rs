@@ -8,7 +8,7 @@ use crate::{
     source,
     suites::{
         self, ADDONS, ADDONS_ARROW, ADDONS_LOAD, AGENT, AGENT_PERM, BINARY, CHECKLIST, CLI, CLIENT,
-        COMPENDIUM_INT, DATA_TESTS, DEV, GUIDES, LATENCY, LINT, MARKET, MARKET_TOOLS, MCP_INT,
+        COMPENDIUM_INT, DEV, GUIDES, LATENCY, LINT, MARKET, MARKET_TOOLS, MCP_INT,
         NAV_ALL, NAV_TRAVEL, NAV_WALK, NAVIGATION, ORCH, REPOSITORY, SETUP, SHIPPING, STREAM,
         TESTS, THIRDPARTY, TICKETS, WORKBENCH, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_BUILD,
         WORKSPACE_HARVEST, WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET, WOWSIM_ADDON_SUITES,
@@ -251,7 +251,8 @@ fn addon_runtime_inputs() {
     }
     // Leaf addon edits run only the exact workspace suites that read them (never full WORKSPACE).
     let nav_arrow = affected_cargo_suites(&set("addon/WowCompanion_Nav/Arrow.lua"));
-    assert!(nav_arrow.contains(&DATA_TESTS) && !nav_arrow.contains(&WORKSPACE));
+    assert!(!nav_arrow.contains(&WORKSPACE));
+    assert!(!nav_arrow.iter().any(|s| s.starts_with("cargo test --bin wow-companion")));
     assert!(!nav_arrow.contains(&WOWSIM_UNIT));
     for s in WOWSIM_ADDON_SUITES {
         assert!(nav_arrow.contains(&s), "Arrow.lua missing {s}");
