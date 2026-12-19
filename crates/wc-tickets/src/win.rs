@@ -314,11 +314,13 @@ struct ExtendedLimitInformation {
 }
 
 const CREATE_SUSPENDED: u32 = 0x0000_0004;
-const DETACHED_PROCESS: u32 = 0x0000_0008;
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 const CREATE_UNICODE_ENVIRONMENT: u32 = 0x0000_0400;
 const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
-const DETACHED_BASE: u32 = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT;
+// A hidden console, not none: console programs a detached process starts share it instead of each
+// opening a visible window of its own (a console-less parent gives every console child a new one).
+const DETACHED_BASE: u32 = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT;
 const ERROR_ACCESS_DENIED: i32 = 5;
 const JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION: u32 = 1;
 const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: u32 = 9;
