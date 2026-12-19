@@ -139,31 +139,32 @@ pub(crate) fn setup_coverage(sim: &mut Simulator) -> Result<()> {
     } else {
         None
     };
-    let hook = env::var("WC_COVERAGE_HOOK").map_err(|e| Error(e.to_string()))?;
+    let size: usize = env::var("WC_COVERAGE_SIZE")
+        .map_err(|e| Error(e.to_string()))?
+        .parse()
+        .map_err(|e: std::num::ParseIntError| Error(e.to_string()))?;
+    let mut seen = vec![0u8; size + 1].into_boxed_slice();
+    let seen_ptr = seen.as_mut_ptr();
+    let hits_path = Path::new(&dir).join(format!("{}.hits", std::process::id()));
     let base = Path::new(
         &env::var_os("WC_COVERAGE_ROOT").ok_or_else(|| Error("missing coverage root".into()))?,
     )
     .join("chunks");
+    let l = sim.raw_state();
     unsafe {
         let host = sim.host_ptr();
         *(&raw mut (*host).coverage_file) = out;
         *(&raw mut (*host).coverage_chunks) = Some(base);
+        *(&raw mut (*host).coverage_hits) = Some((hits_path, seen));
+        ffi::wowsim_coverage_set(l, seen_ptr, size as u32);
     }
     let cover = fs::read(coverage_source()?.join("tools/cover.lua"))?;
-    let l = sim.raw_state();
     unsafe {
         let top = ffi::lua_gettop(l);
-        ffi::lua_pushcfunction(l, ffi::luaopen_package);
-        ffi::lua_pushstring(l, c"package".as_ptr());
-        if let Err(e) = ffi::pcall(l, 1, 0) {
-            ffi::lua_settop(l, top);
-            return Err(e);
-        }
         if let Err(e) = ffi::load_chunk(l, &cover, "@cover.lua") {
             ffi::lua_settop(l, top);
             return Err(e);
         }
-        ffi::push_str(l, &hook);
         ffi::lua_pushnil(l);
         if use_probes {
             ffi::lua_pushcfunction(l, emit_coverage);
@@ -171,7 +172,7 @@ pub(crate) fn setup_coverage(sim: &mut Simulator) -> Result<()> {
             ffi::lua_pushnil(l);
         }
         ffi::lua_pushcfunction(l, record_nondet);
-        let res = ffi::pcall(l, 4, 0);
+        let res = ffi::pcall(l, 3, 0);
         ffi::lua_settop(l, top);
         res
     }

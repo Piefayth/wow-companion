@@ -1,21 +1,7 @@
 -- Only wc-dev coverage run loads this observer. No normal test or addon installs it.
-local library, chunk, emit, nondet = ...
+-- Line hits are recorded directly inside wowsim-lua's interpreter loop (G(L)->cov_seen).
+local chunk, emit, nondet = ...
 assert(_VERSION == "Lua 5.1")
-local install = assert(package.loadlib(library, "install"))
-install()
-local sethook = debug.sethook
-function debug.sethook(thread, ...)
-    sethook(thread, ...)
-    install(thread)
-end
-if debug.counter then
-    local counter = debug.counter
-    function debug.counter(...)
-        local a, b = counter(...)
-        install()
-        return a, b
-    end
-end
 if nondet and os and os.clock then
     local clock = os.clock
     function os.clock()

@@ -26,7 +26,7 @@ local function place(level)
 	return at and ((at.short_src or "?"):match("[^/\\]+$") .. ":" .. tostring(at.currentline))
 end
 local function poll()
-	if COUNTING then
+	if SAMPLING then
 		local key = place(3)
 		if key then
 			PROFILE[key] = (PROFILE[key] or 0) + 1
