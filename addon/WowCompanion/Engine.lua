@@ -279,7 +279,7 @@ do
 	end
 	function WC.SmartNavButton()
 		local nav = WC.SmartNav()
-		local b = nav and nav.currentButton
+		local b = nav and nav:GetCurrentButton()
 		return b and not b:IsForbidden() and b or nil
 	end
 	function WC.SmartNavPointer()
