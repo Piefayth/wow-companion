@@ -1,5 +1,5 @@
 //! A test stand-in, run as real processes by tests/broker.rs. Each writes its own log file.
-//! - `WC_PROBE_SUITE_DIR` set: behaves as a `libtest` binary (`--list --format=terse`, `--ignored`,
+//! - `WC_PROBE_SUITE_DIR` set: behaves as a `libtest` binary (`--list --format terse`, `--ignored`,
 //!   `--exact <name>`), gating each test on `<dir>/gate-<name>` and optionally running
 //!   `wc_tickets::par_map_init` when `WC_PROBE_PAR=<count>:<cap>` is set.
 //! - `hold <min> <max> <priority> <gate> <log>`: take a lease, keep it until the file `gate` exists.

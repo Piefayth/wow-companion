@@ -38,7 +38,8 @@ use std::{
 pub const PIPE_ENV: &str = "WC_TICKETS_PIPE";
 /// The priority a process's leases ask with (0 first; the orchestrator sets it from the card).
 pub const PRIORITY_ENV: &str = "WC_TICKETS_PRIORITY";
-/// Most tickets one test binary takes (default: all free).
+/// Most tickets one test binary's running tests hold at once, and most a parallel block in a test
+/// or program under the target runner holds (default: all free).
 pub const TESTS_MAX_ENV: &str = "WC_TICKETS_TESTS_MAX";
 /// Most extra tickets a parallel block inside a running test may lease from the broker (`0` when
 /// capped by an ancestor's inherited allotment).
@@ -556,7 +557,8 @@ fn exit_when_idle(name: String) {
 }
 
 /// The `wc-tickets` command: `serve` runs the broker; as cargo's RUSTC_WRAPPER it is
-/// `wc-tickets <rustc> <args>`; as cargo's target runner, `wc-tickets tests <binary> <args>`.
+/// `wc-tickets <rustc> <args>`; as cargo's target runner, `wc-tickets tests <binary> <args>` for
+/// test binaries and `wc-tickets run <program> <args>` for any other program.
 pub fn cli() -> ! {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let name = pipe_name();
@@ -577,9 +579,12 @@ pub fn cli() -> ! {
         Some("tests") if args.len() > 1 => {
             runner::run_tests(&name, max(TESTS_MAX_ENV, u32::MAX), args[1].clone(), &args[2..], start)
         }
+        Some("run") if args.len() > 1 => {
+            runner::run_program(&name, max(TESTS_MAX_ENV, u32::MAX), args[1].clone(), &args[2..], start)
+        }
         Some(_) => run_compiler(&name, max(RUSTC_MAX_ENV, 4), args[0].clone(), &args[1..], start),
         None => {
-            eprintln!("usage: wc-tickets serve | wc-tickets status | wc-tickets tests <binary> <args...> | wc-tickets <compiler> <args...>");
+            eprintln!("usage: wc-tickets serve | wc-tickets status | wc-tickets tests <binary> <args...> | wc-tickets run <program> <args...> | wc-tickets <compiler> <args...>");
             std::process::exit(2);
         }
     };

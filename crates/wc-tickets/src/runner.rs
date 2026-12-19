@@ -1,338 +1,135 @@
-//! Dynamic test-binary runner: holds one CPU ticket per running test thread, releases each ticket
-//! the moment its test finishes, and takes more back whenever tickets free up and tests remain.
+//! Cargo's target runner. `wc-dev cargo` names the mode from Cargo's subcommand: `wc-tickets tests`
+//! for `cargo test`/`bench` (always a `libtest` binary), `wc-tickets run` for any other program.
 //!
-//! Stable Rust's `libtest` fixes its concurrency once at startup (`RUST_TEST_THREADS`) and cannot
-//! grow from 1 to N threads when tickets free up or release tickets during single-threaded tails.
-//! `wc-tickets tests` therefore discovers runnable tests under its first ticket and runs each test
-//! in its own `--exact --test-threads=1` worker holding one ticket, while passing non-`libtest`
-//! binaries and structured-output/single-thread invocations directly to `<binary> <args>`.
+//! `libtest` fixes its thread count at launch, so it can neither grow when tickets free up nor give
+//! tickets back during a single-threaded tail. The runner therefore owns scheduling: under its first
+//! ticket it asks the binary which tests the arguments select (`--list`), then runs each in its own
+//! `--exact` process on one ticket, taking a ticket per test as the broker grants it and returning
+//! it the moment that test ends. Held tickets always equal running tests.
 use crate::{
     EXTRA_MAX_ENV, INHERITED_ENV, Lease, OVERTIME_EXIT, Want, acquire_or_start_cancelable,
     hold_limit, overtime, priority, unique_name, win,
 };
 use std::{
-    collections::HashSet,
     ffi::OsString,
     io::{self, Read, Write},
     os::windows::{io::AsRawHandle, process::CommandExt},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::{
-        Arc, Condvar, Mutex,
+        Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
     },
+    thread::JoinHandle,
     time::Instant,
 };
 
 const CREATE_SUSPENDED: u32 = 4;
 
-enum TicketSource<F> {
-    Inherited(Arc<win::Owned>),
+/// Where this runner's tickets come from: an ancestor's exported allotment, else the broker.
+enum Source<F> {
+    Inherited(win::Owned),
     Broker { name: String, max: u32, start: F },
 }
 
-enum Ticket {
-    Inherited(Arc<win::Owned>),
+/// One ticket, given back when dropped, and when it was granted: its hold limit counts from then.
+struct Ticket<'a> {
+    held: Held<'a>,
+    granted: Instant,
+}
+
+enum Held<'a> {
+    Inherited(&'a win::Owned),
     Broker(#[allow(dead_code)] Lease),
 }
 
-impl Drop for Ticket {
+impl Drop for Ticket<'_> {
     fn drop(&mut self) {
-        if let Self::Inherited(sem) = self {
+        if let Held::Inherited(sem) = self.held {
             win::give(sem, 1);
         }
     }
 }
 
-impl<F: Fn() -> io::Result<()>> TicketSource<F> {
+impl<F: Fn() -> io::Result<()>> Source<F> {
     fn open(name: &str, max: u32, start: F) -> io::Result<Self> {
-        match std::env::var(INHERITED_ENV).ok().filter(|n| !n.is_empty()) {
-            Some(parent) => Ok(Self::Inherited(Arc::new(win::open_semaphore(&parent)?))),
-            None => Ok(Self::Broker { name: name.to_owned(), max: max.max(1), start }),
-        }
+        Ok(match std::env::var(INHERITED_ENV).ok().filter(|n| !n.is_empty()) {
+            Some(parent) => Self::Inherited(win::open_semaphore(&parent)?),
+            None => Self::Broker { name: name.to_owned(), max: max.max(1), start },
+        })
     }
 
+    /// Most extra tickets a parallel block inside one test may lease (`parallel`): none when the
+    /// allotment is an ancestor's, as those tokens are counted by the processes that took them.
     fn extra_max(&self) -> u32 {
         match self {
             Self::Inherited(_) => 0,
-            Self::Broker { max, .. } => max.saturating_sub(1),
+            Self::Broker { max, .. } => max - 1,
         }
     }
 
-    fn acquire(&self, cancel: &win::Owned) -> io::Result<Option<Ticket>> {
-        match self {
-            Self::Inherited(sem) => {
-                if win::take_or_cancel(sem, cancel) {
-                    Ok(Some(Ticket::Inherited(sem.clone())))
-                } else {
-                    Ok(None)
-                }
-            }
+    /// Wait for one ticket; `None` once `cancel` is signalled.
+    fn take(&self, cancel: &win::Owned) -> io::Result<Option<Ticket<'_>>> {
+        let held = match self {
+            Self::Inherited(sem) => win::take_or_cancel(sem, cancel).then_some(Held::Inherited(sem)),
             Self::Broker { name, start, .. } => {
                 let want = Want { min: 1, max: 1, priority: priority() };
-                Ok(acquire_or_start_cancelable(name, want, cancel, start)?.map(Ticket::Broker))
+                acquire_or_start_cancelable(name, want, cancel, start)?.map(Held::Broker)
             }
-        }
+        };
+        Ok(held.map(|held| Ticket { held, granted: Instant::now() }))
     }
 }
 
-struct ParsedArgs {
-    passthrough_one: bool,
-    quiet: bool,
-    nocapture: bool,
-    show_output: bool,
-    fail_fast: bool,
-    ignored: bool,
-    include_ignored: bool,
-    has_filters: bool,
-    user_threads: Option<u32>,
-    list_args: Vec<OsString>,
-    worker_args: Vec<OsString>,
-}
-
-fn parse_libtest_args(args: &[OsString]) -> ParsedArgs {
-    let mut p = ParsedArgs {
-        passthrough_one: false,
-        quiet: false,
-        nocapture: false,
-        show_output: false,
-        fail_fast: false,
-        ignored: false,
-        include_ignored: false,
-        has_filters: false,
-        user_threads: None,
-        list_args: Vec::new(),
-        worker_args: Vec::new(),
-    };
-    let mut after_sep = false;
-    let mut i = 0;
-    while i < args.len() {
-        let arg = &args[i];
-        let s = arg.to_string_lossy();
-        if after_sep {
-            p.has_filters = true;
-            p.list_args.push(arg.clone());
-            i += 1;
-            continue;
-        }
-        match s.as_ref() {
-            "--" => {
-                after_sep = true;
-                p.list_args.push(arg.clone());
-            }
-            // Structured/meta/shuffle modes delegate directly to libtest on one ticket so no flag
-            // or output format is ever dropped or altered.
-            "--list" | "-h" | "--help" | "--bench" | "--shuffle" | "--shuffle-seed"
-            | "--logfile" | "-Z" => {
-                p.passthrough_one = true;
-            }
-            "-q" | "--quiet" => p.quiet = true,
-            "--nocapture" | "--no-capture" => {
-                p.nocapture = true;
-                p.worker_args.push(arg.clone());
-            }
-            "--show-output" => {
-                p.show_output = true;
-                p.worker_args.push(arg.clone());
-            }
-            "--fail-fast" => p.fail_fast = true,
-            "--ignored" => {
-                p.ignored = true;
-                p.has_filters = true;
-                p.list_args.push(arg.clone());
-                p.worker_args.push(arg.clone());
-            }
-            "--include-ignored" => {
-                p.include_ignored = true;
-                p.list_args.push(arg.clone());
-                p.worker_args.push(arg.clone());
-            }
-            "--exclude-should-panic" => {
-                p.has_filters = true;
-                p.list_args.push(arg.clone());
-                p.worker_args.push(arg.clone());
-            }
-            "--exact" => {
-                p.has_filters = true;
-                p.list_args.push(arg.clone());
-            }
-            "--test" => {
-                p.has_filters = true;
-                p.list_args.push(arg.clone());
-                p.worker_args.push(arg.clone());
-            }
-            "--report-time" | "--ensure-time" | "--force-run-in-process" => {
-                p.worker_args.push(arg.clone());
-            }
-            "--test-threads" => {
-                if let Some(val) = args.get(i + 1)
-                    && let Ok(n) = val.to_string_lossy().parse::<u32>()
-                {
-                    p.user_threads = Some(n.max(1));
-                    i += 1;
-                } else {
-                    p.passthrough_one = true;
-                }
-            }
-            "--format" => {
-                if let Some(val) = args.get(i + 1) {
-                    match val.to_string_lossy().as_ref() {
-                        "terse" => p.quiet = true,
-                        "pretty" => {}
-                        _ => p.passthrough_one = true,
-                    }
-                    i += 1;
-                } else {
-                    p.passthrough_one = true;
-                }
-            }
-            "--color" => {
-                p.worker_args.push(arg.clone());
-                if let Some(val) = args.get(i + 1) {
-                    p.worker_args.push(val.clone());
-                    i += 1;
-                }
-            }
-            "--skip" => {
-                p.has_filters = true;
-                p.list_args.push(arg.clone());
-                if let Some(val) = args.get(i + 1) {
-                    p.list_args.push(val.clone());
-                    i += 1;
-                }
-            }
-            _ if s.starts_with("--test-threads=") => {
-                if let Ok(n) = s["--test-threads=".len()..].parse::<u32>() {
-                    p.user_threads = Some(n.max(1));
-                } else {
-                    p.passthrough_one = true;
-                }
-            }
-            _ if s.starts_with("--format=") => match &s["--format=".len()..] {
-                "terse" => p.quiet = true,
-                "pretty" => {}
-                _ => p.passthrough_one = true,
-            },
-            _ if s.starts_with("--color=") => p.worker_args.push(arg.clone()),
-            _ if s.starts_with("--skip=") => {
-                p.has_filters = true;
-                p.list_args.push(arg.clone());
-            }
-            _ if s.starts_with("--shuffle-seed=") || s.starts_with("--logfile=") || s.starts_with('-') => {
-                // Unknown or non-libtest option: let the program handle it untouched.
-                p.passthrough_one = true;
-            }
-            _ => {
-                p.has_filters = true;
-                p.list_args.push(arg.clone());
-            }
-        }
-        i += 1;
-    }
-    if p.user_threads == Some(1) {
-        p.passthrough_one = true;
-    }
-    p
-}
-
-/// Parse `libtest --list --format=terse` stdout. Both `: test` and `: benchmark` entries are
-/// runnable (normal `cargo test` runs each `#[bench]` once as a test; `--test` omits them in
-/// `--list` itself). Returns `None` if any non-empty line is neither, so non-`libtest` binaries
-/// pass straight through untouched.
-fn parse_list(stdout: &[u8]) -> Option<Vec<String>> {
-    let mut items = Vec::new();
-    for raw in String::from_utf8_lossy(stdout).lines() {
-        let line = raw.trim_end_matches('\r');
-        if line.is_empty() {
-            continue;
-        }
-        if let Some(name) = line.strip_suffix(": test").or_else(|| line.strip_suffix(": benchmark")) {
-            items.push(name.to_owned());
-        } else {
-            return None;
-        }
-    }
-    Some(items)
-}
-
-enum ProbeResult {
-    Listed(Vec<String>),
-    NotLibtest,
-    Overtime,
-}
-
-/// Run `<program> <args> --list --format=terse` under the already-held ticket, contained in a
-/// job object with `hold_limit` so even a non-`libtest` command that ignores `--list` is bounded.
-fn probe_list(program: &OsString, list_args: &[OsString], extra_flag: Option<&str>) -> io::Result<ProbeResult> {
-    let mut cmd = Command::new(program);
-    cmd.args(list_args);
-    if let Some(flag) = extra_flag {
-        cmd.arg(flag);
-    }
-    cmd.args(["--list", "--format=terse"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let job = win::job_kill_on_close()?;
-    let mut child = cmd.creation_flags(CREATE_SUSPENDED).spawn()?;
-    if let Err(e) = win::assign_and_resume(&job, child.as_raw_handle()) {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(e);
-    }
-    let out_reader = child.stdout.take().map(|mut r| {
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            let _ = r.read_to_end(&mut buf);
-            buf
-        })
-    });
-    let err_reader = child.stderr.take().map(|mut r| {
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            let _ = r.read_to_end(&mut buf);
-            buf
-        })
-    });
-    let limit = hold_limit().as_millis().min(u128::from(u32::MAX - 1)) as u32;
-    if !win::wait(child.as_raw_handle(), limit) {
-        eprintln!("{}", overtime(program.as_os_str()));
-        win::terminate(&job, OVERTIME_EXIT as u32);
-        child.wait()?;
-        return Ok(ProbeResult::Overtime);
-    }
-    let status = child.wait()?;
-    let stdout = out_reader.and_then(|h| h.join().ok()).unwrap_or_default();
-    let _ = err_reader.and_then(|h| h.join().ok());
-    if !status.success() {
-        return Ok(ProbeResult::NotLibtest);
-    }
-    Ok(match parse_list(&stdout) {
-        Some(listed) => ProbeResult::Listed(listed),
-        None => ProbeResult::NotLibtest,
-    })
-}
-
-/// Run a single-ticket child directly with inherited stdio and overtime enforcement.
-fn exec_on_ticket(program: &OsString, args: &[OsString], extra_max: u32) -> io::Result<i32> {
+/// A child on one ticket: its own semaphore for nested work, one test thread, one Rayon thread
+/// (Rayon cannot resize its pool, so it is sized to the one ticket held), and no jobserver.
+fn on_one_ticket(program: &OsString, extra_max: u32) -> io::Result<(Command, win::Owned)> {
     let own = unique_name();
-    let _own_sem = win::semaphore(&own, 1)?;
+    let sem = win::semaphore(&own, 1)?;
     let mut cmd = Command::new(program);
-    cmd.args(args)
-        .env(INHERITED_ENV, &own)
+    cmd.env(INHERITED_ENV, &own)
         .env(EXTRA_MAX_ENV, extra_max.to_string())
         .env("RUST_TEST_THREADS", "1")
         .env("RAYON_NUM_THREADS", "1")
         .env_remove("CARGO_MAKEFLAGS")
         .env_remove("MAKEFLAGS")
         .env_remove("MFLAGS");
-    let job = win::job_kill_on_close()?;
+    Ok((cmd, sem))
+}
+
+/// Start `cmd` inside `job`, so nothing it starts outlives the runner.
+fn spawn_in(job: &win::Owned, cmd: &mut Command) -> io::Result<Child> {
     let mut child = cmd.creation_flags(CREATE_SUSPENDED).spawn()?;
-    if let Err(e) = win::assign_and_resume(&job, child.as_raw_handle()) {
+    if let Err(e) = win::assign_and_resume(job, child.as_raw_handle()) {
         let _ = child.kill();
         let _ = child.wait();
         return Err(e);
     }
-    let limit = hold_limit().as_millis().min(u128::from(u32::MAX - 1)) as u32;
-    if win::wait(child.as_raw_handle(), limit) {
+    Ok(child)
+}
+
+fn read_all(r: Option<impl Read + Send + 'static>) -> Option<JoinHandle<Vec<u8>>> {
+    r.map(|mut r| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = r.read_to_end(&mut buf);
+            buf
+        })
+    })
+}
+
+/// Wait for `child` until its ticket's hold limit; false if it ran past it.
+fn within_hold_limit(child: &Child, granted: Instant) -> bool {
+    let left = hold_limit().saturating_sub(granted.elapsed());
+    win::wait(child.as_raw_handle(), left.as_millis().min(u128::from(u32::MAX - 1)) as u32)
+}
+
+/// Run `program args` with inherited output on the ticket already held, stopped past the hold limit.
+fn exec(program: &OsString, args: &[OsString], extra_max: u32, granted: Instant) -> io::Result<i32> {
+    let (mut cmd, _sem) = on_one_ticket(program, extra_max)?;
+    cmd.args(args);
+    let job = win::job_kill_on_close()?;
+    let mut child = spawn_in(&job, &mut cmd)?;
+    if within_hold_limit(&child, granted) {
         return Ok(child.wait()?.code().unwrap_or(1));
     }
     eprintln!("{}", overtime(program.as_os_str()));
@@ -341,371 +138,378 @@ fn exec_on_ticket(program: &OsString, args: &[OsString], extra_max: u32) -> io::
     Ok(OVERTIME_EXIT)
 }
 
-/// Run `<program> <args>`, holding one ticket per running test thread and taking more back
-/// whenever tickets free up while tests are still queued.
-pub fn run_tests(name: &str, max: u32, program: OsString, args: &[OsString], start: impl Fn() -> io::Result<()>) -> io::Result<i32> {
-    let parsed = parse_libtest_args(args);
-    let max_cap = parsed.user_threads.map_or(max.max(1), |u| max.max(1).min(u));
-    let source = TicketSource::open(name, max_cap, start)?;
-    let cancel = win::event()?;
-    // Acquire the first ticket before running any probe or test, and reuse it for test #1.
-    let Some(first_ticket) = source.acquire(&cancel)? else {
-        return Ok(1);
-    };
-
-    if parsed.passthrough_one {
-        let extra = if parsed.user_threads == Some(1) { 0 } else { source.extra_max() };
-        let code = exec_on_ticket(&program, args, extra);
-        drop(first_ticket);
-        return code;
-    }
-
-    let matched = match probe_list(&program, &parsed.list_args, None)? {
-        ProbeResult::Listed(l) => l,
-        ProbeResult::NotLibtest => {
-            let code = exec_on_ticket(&program, args, source.extra_max());
-            drop(first_ticket);
-            return code;
-        }
-        ProbeResult::Overtime => {
-            drop(first_ticket);
-            return Ok(OVERTIME_EXIT);
-        }
-    };
-
-    let (runnable, ignored_count) = if !parsed.ignored && !parsed.include_ignored && !matched.is_empty() {
-        match probe_list(&program, &parsed.list_args, Some("--ignored"))? {
-            ProbeResult::Listed(ign) => {
-                let ignored: HashSet<String> = ign.into_iter().collect();
-                let count = ignored.len();
-                let run: Vec<String> = matched.into_iter().filter(|t| !ignored.contains(t)).collect();
-                (run, count)
-            }
-            ProbeResult::Overtime => {
-                drop(first_ticket);
-                return Ok(OVERTIME_EXIT);
-            }
-            ProbeResult::NotLibtest => (matched, 0),
-        }
-    } else {
-        (matched, 0)
-    };
-
-    if runnable.len() <= 1 {
-        let code = exec_on_ticket(&program, args, source.extra_max());
-        drop(first_ticket);
-        return code;
-    }
-
-    let filtered_out = if parsed.has_filters {
-        match probe_list(&program, &[], None)? {
-            ProbeResult::Listed(all) => all.len().saturating_sub(runnable.len() + ignored_count),
-            ProbeResult::Overtime => {
-                drop(first_ticket);
-                return Ok(OVERTIME_EXIT);
-            }
-            ProbeResult::NotLibtest => 0,
-        }
-    } else {
-        0
-    };
-
-    run_dynamic(source, first_ticket, max_cap, program, &parsed, runnable, ignored_count, filtered_out)
+/// `wc-tickets run <program> <args>`: any program Cargo runs other than a test binary, on one ticket.
+pub fn run_program(name: &str, max: u32, program: OsString, args: &[OsString], start: impl Fn() -> io::Result<()>) -> io::Result<i32> {
+    let source = Source::open(name, max, start)?;
+    let never = win::event()?;
+    let Some(ticket) = source.take(&never)? else { unreachable!("nothing cancels it") };
+    exec(&program, args, source.extra_max(), ticket.granted)
 }
 
-struct WorkerOutcome {
-    name: String,
-    ok: bool,
-    stdout: Vec<u8>,
-    stderr: Vec<u8>,
+/// What the runner does with each stable `libtest` option. Anything else is refused: the runner
+/// cannot honour an option it does not schedule by.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Role {
+    /// Chooses which tests run: given to `--list`.
+    Select,
+    /// Chooses which tests run and how a selected one runs: given to `--list` and every test.
+    SelectAndRun,
+    /// How one test runs: given to every test.
+    Run,
+    Quiet,
+    Format,
+    Threads,
+    /// Output captured by the runner is shown for passing tests too.
+    ShowOutput,
+    /// Tests print straight to the console.
+    NoCapture,
+    /// Not a test run (`--list`, help): the binary answers it itself.
+    Direct,
 }
 
-fn spawn_and_wait_worker(
-    program: &OsString,
-    test_name: &str,
-    worker_args: &[OsString],
+/// `libtest`'s stable options: name, whether it takes a value, role.
+const OPTIONS: &[(&str, bool, Role)] = &[
+    ("--skip", true, Role::Select),
+    ("--exact", false, Role::Select),
+    ("--exclude-should-panic", false, Role::Select),
+    ("--test", false, Role::Select),
+    ("--ignored", false, Role::SelectAndRun),
+    ("--include-ignored", false, Role::SelectAndRun),
+    ("--bench", false, Role::SelectAndRun),
+    ("--color", true, Role::Run),
+    ("--show-output", false, Role::ShowOutput),
+    ("--nocapture", false, Role::NoCapture),
+    ("--no-capture", false, Role::NoCapture),
+    ("-q", false, Role::Quiet),
+    ("--quiet", false, Role::Quiet),
+    ("--format", true, Role::Format),
+    ("--test-threads", true, Role::Threads),
+    ("--list", false, Role::Direct),
+    ("-h", false, Role::Direct),
+    ("--help", false, Role::Direct),
+];
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Plan {
+    /// Arguments to `--list`: filters and selecting options.
+    select: Vec<OsString>,
+    /// Arguments to every test's own run.
+    run: Vec<OsString>,
+    /// Ignored tests are themselves selected (`--ignored`, `--include-ignored`).
+    runs_ignored: bool,
+    quiet: bool,
+    show_output: bool,
     nocapture: bool,
-    extra_max: u32,
-    job: &win::Owned,
-    overtime_flag: &AtomicBool,
-    cancel: &win::Owned,
-    active: &(Mutex<usize>, Condvar),
-) -> io::Result<WorkerOutcome> {
-    let own = unique_name();
-    let _own_sem = win::semaphore(&own, 1)?;
+    threads: Option<u32>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Parsed {
+    Direct,
+    Tests(Plan),
+}
+
+fn parse(args: &[OsString]) -> Result<Parsed, String> {
+    let mut plan = Plan::default();
+    let mut direct = false;
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let text = arg.to_string_lossy();
+        if text == "--" {
+            plan.select.push(arg.clone());
+            plan.select.extend(it.by_ref().cloned());
+            break;
+        }
+        if !text.starts_with('-') {
+            plan.select.push(arg.clone());
+            continue;
+        }
+        let (flag, inline) = match text.split_once('=') {
+            Some((f, v)) => (f, Some(v)),
+            None => (text.as_ref(), None),
+        };
+        let &(_, takes, role) = OPTIONS
+            .iter()
+            .find(|(name, ..)| *name == flag)
+            .ok_or_else(|| format!("{text} is not a libtest option `wc-tickets tests` can schedule by"))?;
+        let value = match (takes, inline) {
+            (true, Some(v)) => Some(OsString::from(v)),
+            (true, None) => Some(it.next().cloned().ok_or_else(|| format!("{flag} needs a value"))?),
+            (false, None) => None,
+            (false, Some(_)) => return Err(format!("{flag} takes no value")),
+        };
+        let keep = |to: &mut Vec<OsString>| {
+            to.push(OsString::from(flag));
+            to.extend(value.clone());
+        };
+        match role {
+            Role::Select => keep(&mut plan.select),
+            Role::SelectAndRun => {
+                keep(&mut plan.select);
+                keep(&mut plan.run);
+                plan.runs_ignored |= flag != "--bench";
+            }
+            Role::Run => keep(&mut plan.run),
+            Role::ShowOutput => plan.show_output = true,
+            Role::NoCapture => {
+                plan.nocapture = true;
+                keep(&mut plan.run);
+            }
+            Role::Quiet => plan.quiet = true,
+            Role::Format => match value.as_ref().and_then(|v| v.to_str()) {
+                Some("terse") => plan.quiet = true,
+                Some("pretty") => plan.quiet = false,
+                _ => return Err(format!("--format {value:?}: `wc-tickets tests` prints only pretty or terse")),
+            },
+            Role::Threads => {
+                let n = value.as_ref().and_then(|v| v.to_str()).and_then(|v| v.parse::<u32>().ok()).filter(|&n| n > 0);
+                plan.threads = Some(n.ok_or_else(|| format!("--test-threads {value:?} is not a positive number"))?);
+            }
+            Role::Direct => direct = true,
+        }
+    }
+    Ok(if direct { Parsed::Direct } else { Parsed::Tests(plan) })
+}
+
+/// The tests `libtest --list --format terse` printed (`: benchmark` entries run once as tests).
+fn parse_list(stdout: &[u8]) -> Result<Vec<String>, String> {
+    String::from_utf8_lossy(stdout)
+        .lines()
+        .map(|l| l.trim_end_matches('\r'))
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            l.strip_suffix(": test")
+                .or_else(|| l.strip_suffix(": benchmark"))
+                .map(str::to_owned)
+                .ok_or_else(|| format!("unexpected --list line {l:?}"))
+        })
+        .collect()
+}
+
+/// The tests `program` lists for `select` (and `--ignored` when `ignored`), asked under the
+/// ticket already held. `Err(code)` when the listing itself failed or ran past the hold limit.
+fn list(program: &OsString, select: &[OsString], ignored: bool, granted: Instant) -> io::Result<Result<Vec<String>, i32>> {
     let mut cmd = Command::new(program);
-    cmd.arg("--exact")
-        .arg(test_name)
-        .arg("--test-threads=1")
-        .args(worker_args)
-        .env(INHERITED_ENV, &own)
-        .env(EXTRA_MAX_ENV, extra_max.to_string())
-        .env("RUST_TEST_THREADS", "1")
-        .env("RAYON_NUM_THREADS", "1")
-        .env_remove("CARGO_MAKEFLAGS")
-        .env_remove("MAKEFLAGS")
-        .env_remove("MFLAGS");
-    if !nocapture {
-        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.args(["--list", "--format", "terse"]);
+    if ignored {
+        cmd.arg("--ignored");
     }
-    let mut child = cmd.creation_flags(CREATE_SUSPENDED).spawn()?;
-    if let Err(e) = win::assign_and_resume(job, child.as_raw_handle()) {
-        let _ = child.kill();
-        let _ = child.wait();
-        if overtime_flag.load(Ordering::SeqCst) {
-            return Ok(WorkerOutcome { name: test_name.to_owned(), ok: false, stdout: Vec::new(), stderr: Vec::new() });
-        }
-        return Err(e);
-    }
-
-    let out_reader = child.stdout.take().map(|mut r| {
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            let _ = r.read_to_end(&mut buf);
-            buf
-        })
-    });
-    let err_reader = child.stderr.take().map(|mut r| {
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            let _ = r.read_to_end(&mut buf);
-            buf
-        })
-    });
-
-    let limit = hold_limit().as_millis().min(u128::from(u32::MAX - 1)) as u32;
-    if !win::wait(child.as_raw_handle(), limit) {
-        if !overtime_flag.swap(true, Ordering::SeqCst) {
-            eprintln!("{}", overtime(program.as_os_str()));
-        }
-        win::set(cancel);
-        win::terminate(job, OVERTIME_EXIT as u32);
-        let (lock, cvar) = active;
-        let _g = lock.lock().unwrap_or_else(|e| e.into_inner());
-        cvar.notify_all();
+    cmd.args(select).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let job = win::job_kill_on_close()?;
+    let mut child = spawn_in(&job, &mut cmd)?;
+    let (out, err) = (read_all(child.stdout.take()), read_all(child.stderr.take()));
+    if !within_hold_limit(&child, granted) {
+        eprintln!("{}", overtime(program.as_os_str()));
+        win::terminate(&job, OVERTIME_EXIT as u32);
+        child.wait()?;
+        return Ok(Err(OVERTIME_EXIT));
     }
     let status = child.wait()?;
-    let stdout = out_reader.and_then(|h| h.join().ok()).unwrap_or_default();
-    let stderr = err_reader.and_then(|h| h.join().ok()).unwrap_or_default();
-    Ok(WorkerOutcome { name: test_name.to_owned(), ok: status.success(), stdout, stderr })
+    let joined = |h: Option<JoinHandle<Vec<u8>>>| h.and_then(|h| h.join().ok()).unwrap_or_default();
+    let (out, err) = (joined(out), joined(err));
+    if !status.success() {
+        io::stdout().write_all(&out)?;
+        io::stderr().write_all(&err)?;
+        return Ok(Err(status.code().unwrap_or(1)));
+    }
+    parse_list(&out).map(Ok).map_err(io::Error::other)
 }
 
-fn extract_failure_detail(name: &str, stdout: &[u8], stderr: &[u8]) -> String {
-    let text = String::from_utf8_lossy(stdout);
-    let header = format!("---- {name} stdout ----");
-    let mut detail = String::new();
-    if let Some(start) = text.find(&header) {
-        let rest = &text[start..];
-        let end = rest.find("\n\nfailures:\n").unwrap_or(rest.len());
-        detail.push_str(rest[..end].trim_end());
-    } else if !text.trim().is_empty() {
-        detail.push_str(text.trim_end());
+/// `wc-tickets tests <binary> <args>`.
+pub fn run_tests(name: &str, max: u32, program: OsString, args: &[OsString], start: impl Fn() -> io::Result<()>) -> io::Result<i32> {
+    let parsed = parse(args).map_err(io::Error::other)?;
+    let cap = match &parsed {
+        Parsed::Tests(Plan { threads: Some(n), .. }) => max.min(*n),
+        _ => max,
     }
-    let err = String::from_utf8_lossy(stderr);
-    if !err.trim().is_empty() {
-        if !detail.is_empty() {
-            detail.push('\n');
+    .max(1);
+    let source = Source::open(name, cap, start)?;
+    let cancel = win::event()?;
+    let Some(first) = source.take(&cancel)? else { unreachable!("nothing cancels the first ticket") };
+    let plan = match parsed {
+        Parsed::Direct => return exec(&program, args, source.extra_max(), first.granted),
+        Parsed::Tests(plan) => plan,
+    };
+    let selected = match list(&program, &plan.select, false, first.granted)? {
+        Ok(tests) => tests,
+        Err(code) => return Ok(code),
+    };
+    let ignored = if plan.runs_ignored || selected.is_empty() {
+        Vec::new()
+    } else {
+        match list(&program, &plan.select, true, first.granted)? {
+            Ok(tests) => tests,
+            Err(code) => return Ok(code),
         }
-        detail.push_str(err.trim_end());
-    }
-    detail
+    };
+    let tests = selected.into_iter().filter(|t| !ignored.contains(t)).collect();
+    Suite::new(&program, &plan, source.extra_max())?.run(&source, first, &cancel, cap as usize, tests, ignored)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn run_dynamic<F: Fn() -> io::Result<()>>(
-    source: TicketSource<F>,
-    first_ticket: Ticket,
-    max: u32,
-    program: OsString,
-    parsed: &ParsedArgs,
-    runnable: Vec<String>,
-    ignored_count: usize,
-    filtered_out: usize,
-) -> io::Result<i32> {
-    let started = Instant::now();
-    let total = runnable.len();
-    let max_workers = (max.max(1) as usize).min(total);
-    let extra_max = source.extra_max();
-    let job = Arc::new(win::job_kill_on_close()?);
-    let cancel = Arc::new(win::event()?);
-    let overtime_flag = Arc::new(AtomicBool::new(false));
-    let stop_dispatch = Arc::new(AtomicBool::new(false));
-    let active = Arc::new((Mutex::new(0usize), Condvar::new()));
-    let io_lock = Arc::new(Mutex::new(()));
-    let passed = Arc::new(Mutex::new(0usize));
-    let failures: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
-    let spawn_err: Arc<Mutex<Option<io::Error>>> = Arc::new(Mutex::new(None));
+/// One run of a test binary's selected tests, each in its own process on its own ticket.
+struct Suite<'a> {
+    program: &'a OsString,
+    plan: &'a Plan,
+    extra_max: u32,
+    job: win::Owned,
+    overtime: AtomicBool,
+    running: (Mutex<usize>, Condvar),
+    report: Mutex<Report>,
+}
 
-    {
-        let _g = io_lock.lock().unwrap();
-        println!("\nrunning {total} test{}", if total == 1 { "" } else { "s" });
+#[derive(Default)]
+struct Report {
+    passed: usize,
+    /// Each failed test with everything it printed.
+    failed: Vec<(String, Vec<u8>)>,
+    error: Option<io::Error>,
+}
+
+impl<'a> Suite<'a> {
+    fn new(program: &'a OsString, plan: &'a Plan, extra_max: u32) -> io::Result<Self> {
+        Ok(Self {
+            program,
+            plan,
+            extra_max,
+            job: win::job_kill_on_close()?,
+            overtime: AtomicBool::new(false),
+            running: (Mutex::new(0), Condvar::new()),
+            report: Mutex::new(Report::default()),
+        })
+    }
+
+    fn say(&self, name: &str, verdict: &str, mark: &str) {
+        if self.plan.quiet {
+            print!("{mark}");
+        } else {
+            println!("test {name} ... {verdict}");
+        }
         let _ = io::stdout().flush();
     }
 
-    let program = Arc::new(program);
-    let worker_args = Arc::new(parsed.worker_args.clone());
-    let quiet = parsed.quiet;
-    let nocapture = parsed.nocapture;
-    let show_output = parsed.show_output;
-    let fail_fast = parsed.fail_fast;
-
-    let mut first = Some(first_ticket);
-    let mut handles = Vec::with_capacity(total);
-    for test_name in runnable {
-        {
-            let (lock, cvar) = &*active;
-            let mut count = lock.lock().unwrap_or_else(|e| e.into_inner());
-            while *count >= max_workers && !overtime_flag.load(Ordering::SeqCst) && !stop_dispatch.load(Ordering::SeqCst) {
-                count = cvar.wait(count).unwrap_or_else(|e| e.into_inner());
+    fn run<F: Fn() -> io::Result<()>>(
+        &self,
+        source: &Source<F>,
+        first: Ticket<'_>,
+        cancel: &win::Owned,
+        cap: usize,
+        tests: Vec<String>,
+        ignored: Vec<String>,
+    ) -> io::Result<i32> {
+        let started = Instant::now();
+        println!("\nrunning {} tests", tests.len() + ignored.len());
+        for name in &ignored {
+            self.say(name, "ignored", "i");
+        }
+        let mut first = Some(first);
+        std::thread::scope(|scope| -> io::Result<()> {
+            for name in &tests {
+                {
+                    let (lock, cvar) = &self.running;
+                    let mut running = lock.lock().unwrap();
+                    while *running >= cap && !self.overtime.load(Ordering::SeqCst) {
+                        running = cvar.wait(running).unwrap();
+                    }
+                    if self.overtime.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    *running += 1;
+                }
+                let ticket = match first.take() {
+                    Some(t) => Some(t),
+                    None => source.take(cancel)?,
+                };
+                let Some(ticket) = ticket else { break };
+                scope.spawn(move || {
+                    let outcome = self.one(name, ticket.granted, cancel);
+                    drop(ticket);
+                    self.record(name, outcome);
+                    let (lock, cvar) = &self.running;
+                    *lock.lock().unwrap() -= 1;
+                    cvar.notify_one();
+                });
+            }
+            Ok(())
+        })?;
+        if self.overtime.load(Ordering::SeqCst) {
+            return Ok(OVERTIME_EXIT);
+        }
+        let report = std::mem::take(&mut *self.report.lock().unwrap());
+        if let Some(e) = report.error {
+            return Err(e);
+        }
+        let mut failed = report.failed;
+        failed.sort_by(|a, b| a.0.cmp(&b.0));
+        if self.plan.quiet {
+            println!();
+        }
+        let mut out = io::stdout().lock();
+        if !failed.is_empty() {
+            writeln!(out, "\nfailures:\n")?;
+            for (_, printed) in &failed {
+                out.write_all(printed)?;
+                writeln!(out)?;
+            }
+            writeln!(out, "failures:")?;
+            for (name, _) in &failed {
+                writeln!(out, "    {name}")?;
             }
         }
-        if overtime_flag.load(Ordering::SeqCst) || stop_dispatch.load(Ordering::SeqCst) {
-            break;
-        }
-        let ticket = match first.take() {
-            Some(t) => t,
-            None => match source.acquire(&cancel)? {
-                Some(t) => t,
-                None => break,
-            },
-        };
-        if overtime_flag.load(Ordering::SeqCst) || stop_dispatch.load(Ordering::SeqCst) {
-            drop(ticket);
-            break;
-        }
-        {
-            let (lock, _) = &*active;
-            *lock.lock().unwrap_or_else(|e| e.into_inner()) += 1;
-        }
+        writeln!(
+            out,
+            "\ntest result: {}. {} passed; {} failed; {} ignored; finished in {:.2}s\n",
+            if failed.is_empty() { "ok" } else { "FAILED" },
+            report.passed,
+            failed.len(),
+            ignored.len(),
+            started.elapsed().as_secs_f64()
+        )?;
+        Ok(if failed.is_empty() { 0 } else { 101 })
+    }
 
-        let program = program.clone();
-        let worker_args = worker_args.clone();
-        let job = job.clone();
-        let overtime_flag = overtime_flag.clone();
-        let stop_dispatch = stop_dispatch.clone();
-        let cancel = cancel.clone();
-        let active = active.clone();
-        let io_lock = io_lock.clone();
-        let passed = passed.clone();
-        let failures = failures.clone();
-        let spawn_err = spawn_err.clone();
-        let label = test_name.clone();
+    /// Run test `name` alone: whether it passed, and everything it printed.
+    fn one(&self, name: &str, granted: Instant, cancel: &win::Owned) -> io::Result<(bool, Vec<u8>)> {
+        let (mut cmd, _sem) = on_one_ticket(self.program, self.extra_max)?;
+        cmd.args(&self.plan.run).args(["--test-threads=1", "--exact", name]);
+        if !self.plan.nocapture {
+            cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        }
+        let mut child = spawn_in(&self.job, &mut cmd)?;
+        let (out, err) = (read_all(child.stdout.take()), read_all(child.stderr.take()));
+        if !within_hold_limit(&child, granted) && !self.overtime.swap(true, Ordering::SeqCst) {
+            eprintln!("{}", overtime(self.program.as_os_str()));
+            win::set(cancel);
+            win::terminate(&self.job, OVERTIME_EXIT as u32);
+            self.running.1.notify_all();
+        }
+        let ok = child.wait()?.success();
+        let mut printed = out.and_then(|h| h.join().ok()).unwrap_or_default();
+        printed.extend(err.and_then(|h| h.join().ok()).unwrap_or_default());
+        Ok((ok, printed))
+    }
 
-        handles.push((
-            label,
-            std::thread::spawn(move || {
-                struct ActiveGuard(Arc<(Mutex<usize>, Condvar)>);
-                impl Drop for ActiveGuard {
-                    fn drop(&mut self) {
-                        let (lock, cvar) = &*self.0;
-                        let mut count = lock.lock().unwrap_or_else(|e| e.into_inner());
-                        *count = count.saturating_sub(1);
-                        cvar.notify_one();
-                    }
+    fn record(&self, name: &str, outcome: io::Result<(bool, Vec<u8>)>) {
+        if self.overtime.load(Ordering::SeqCst) {
+            return;
+        }
+        let mut report = self.report.lock().unwrap();
+        match outcome {
+            Ok((true, printed)) => {
+                report.passed += 1;
+                self.say(name, "ok", ".");
+                if self.plan.show_output {
+                    let _ = io::stdout().write_all(&printed);
                 }
-                let _active_guard = ActiveGuard(active.clone());
-                let outcome = spawn_and_wait_worker(
-                    &program,
-                    &test_name,
-                    &worker_args,
-                    nocapture,
-                    extra_max,
-                    &job,
-                    &overtime_flag,
-                    &cancel,
-                    &active,
-                );
-                // Return the ticket to the broker before `_active_guard` wakes the scheduler.
-                drop(ticket);
-                match outcome {
-                    Ok(out) => {
-                        if overtime_flag.load(Ordering::SeqCst) {
-                            return;
-                        }
-                        let _g = io_lock.lock().unwrap_or_else(|e| e.into_inner());
-                        if out.ok {
-                            *passed.lock().unwrap_or_else(|e| e.into_inner()) += 1;
-                            if quiet {
-                                print!(".");
-                                let _ = io::stdout().flush();
-                            } else {
-                                println!("test {} ... ok", out.name);
-                            }
-                            if show_output && !nocapture {
-                                let detail = extract_failure_detail(&out.name, &out.stdout, &out.stderr);
-                                if !detail.is_empty() {
-                                    println!("{detail}");
-                                }
-                            }
-                        } else {
-                            if fail_fast {
-                                stop_dispatch.store(true, Ordering::SeqCst);
-                                win::set(&cancel);
-                            }
-                            if quiet {
-                                print!("F");
-                                let _ = io::stdout().flush();
-                            } else {
-                                println!("test {} ... FAILED", out.name);
-                            }
-                            let detail = extract_failure_detail(&out.name, &out.stdout, &out.stderr);
-                            failures.lock().unwrap_or_else(|e| e.into_inner()).push((out.name, detail));
-                        }
-                    }
-                    Err(e) => {
-                        let mut slot = spawn_err.lock().unwrap_or_else(|e| e.into_inner());
-                        if slot.is_none() {
-                            *slot = Some(e);
-                        }
-                    }
-                }
-            }),
-        ));
-    }
-    drop(first);
-
-    let mut worker_panics = Vec::new();
-    for (name, h) in handles {
-        if h.join().is_err() {
-            worker_panics.push(name);
-        }
-    }
-
-    if overtime_flag.load(Ordering::SeqCst) {
-        return Ok(OVERTIME_EXIT);
-    }
-    if let Some(e) = spawn_err.lock().unwrap_or_else(|e| e.into_inner()).take() {
-        return Err(e);
-    }
-
-    let passed = *passed.lock().unwrap_or_else(|e| e.into_inner());
-    let mut failures = failures.lock().unwrap_or_else(|e| e.into_inner());
-    for name in worker_panics {
-        failures.push((name, "wc-tickets: worker thread panicked".to_owned()));
-    }
-    failures.sort_by(|a, b| a.0.cmp(&b.0));
-    let failed = failures.len();
-    if quiet {
-        println!();
-    }
-    if failed > 0 {
-        println!("\nfailures:\n");
-        for (_, detail) in failures.iter() {
-            if !detail.is_empty() {
-                println!("{detail}\n");
+            }
+            Ok((false, printed)) => {
+                self.say(name, "FAILED", "F");
+                report.failed.push((name.to_owned(), printed));
+            }
+            Err(e) => {
+                report.error.get_or_insert(e);
             }
         }
-        println!("failures:");
-        for (name, _) in failures.iter() {
-            println!("    {name}");
-        }
     }
-    let verdict = if failed == 0 { "ok" } else { "FAILED" };
-    println!(
-        "\ntest result: {verdict}. {passed} passed; {failed} failed; {ignored_count} ignored; 0 measured; {filtered_out} filtered out; finished in {:.2}s\n",
-        started.elapsed().as_secs_f64()
-    );
-    Ok(if failed == 0 { 0 } else { 101 })
 }
 
 #[cfg(test)]
@@ -717,30 +521,36 @@ mod tests {
     }
 
     #[test]
-    fn parses_libtest_flags_and_passes_structured_or_unknown_flags_through() {
-        let p = parse_libtest_args(&os(&["--quiet", "foo::", "--skip", "bar", "--nocapture", "--test-threads", "4", "--color=always"]));
-        assert!(!p.passthrough_one && p.quiet && p.nocapture && p.has_filters);
-        assert_eq!(p.user_threads, Some(4));
-        assert_eq!(p.list_args, os(&["foo::", "--skip", "bar"]));
-        assert_eq!(p.worker_args, os(&["--nocapture", "--color=always"]));
+    fn splits_libtest_options_by_role_and_refuses_the_rest() {
+        let Ok(Parsed::Tests(p)) = parse(&os(&[
+            "--quiet", "foo::", "--skip", "bar", "--nocapture", "--test-threads", "4", "--color=always", "--ignored", "--", "-odd",
+        ])) else {
+            panic!()
+        };
+        assert!(p.quiet && p.nocapture && p.runs_ignored && !p.show_output);
+        assert_eq!(p.threads, Some(4));
+        assert_eq!(p.select, os(&["foo::", "--skip", "bar", "--ignored", "--", "-odd"]));
+        assert_eq!(p.run, os(&["--nocapture", "--color", "always", "--ignored"]));
 
-        for direct in [
-            &["--test-threads=1", "foo"][..],
-            &["--list", "--format=terse"][..],
+        assert_eq!(parse(&os(&["foo", "--list"])), Ok(Parsed::Direct));
+        assert_eq!(parse(&os(&["--help"])), Ok(Parsed::Direct));
+        for refused in [
             &["--format", "json"][..],
-            &["--format=junit"][..],
-            &["-Z", "unstable-options", "--format=json"][..],
+            &["-Z", "unstable-options"][..],
             &["--shuffle"][..],
-            &["--unknown-flag"][..],
+            &["--logfile", "x"][..],
+            &["--test-threads=0"][..],
+            &["--skip"][..],
+            &["--exact=yes"][..],
         ] {
-            assert!(parse_libtest_args(&os(direct)).passthrough_one, "{direct:?}");
+            assert!(parse(&os(refused)).is_err(), "{refused:?}");
         }
     }
 
     #[test]
-    fn parses_terse_list_strictly_including_benchmarks_as_runnable_tests() {
+    fn reads_the_terse_list_strictly_with_benchmarks_as_tests() {
         let out = b"a::one: test\r\nb::two: test\r\nc::bench: benchmark\r\n";
         assert_eq!(parse_list(out).unwrap(), vec!["a::one", "b::two", "c::bench"]);
-        assert!(parse_list(b"DESKTOP-1Q3UFLH\r\n").is_none());
+        assert!(parse_list(b"some-host\r\n").is_err());
     }
 }
