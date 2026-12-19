@@ -307,3 +307,149 @@ return {rec and rec.kind, rec and rec.spell, n, fields and table.concat(fields, 
     let line = g.eval("return GROUPED");
     assert_eq!(parse(line.as_str().unwrap())["group"], 3);
 }
+
+#[test]
+fn interaction_height_retry() {
+    let mut lua = collector();
+    lua.run(
+        r#"
+local H = Harvest
+local height = H.State("Height")
+local pathState = H.State("Path")
+local pathFrame = H.Frame("Path")
+local function tick(dt)
+    NOW = NOW + dt
+    pathFrame:GetScript("OnUpdate")(pathFrame, dt)
+end
+
+NORTH, WEST, FALLING, BLOCK, HEIGHT_CALLS = 1742.5, -4318.9, false, nil, 0
+UnitPosition = function() return NORTH, WEST, 0, 1 end
+IsFalling = function() return FALLING end
+UNITS.npc = { guid = "Creature-0-1-1-1-3323-0001", controlled = false }
+
+function H.Height(done, rec, stationary)
+    HEIGHT_CALLS = HEIGHT_CALLS + 1
+    if BLOCK then return false, BLOCK end
+    local job = { stationary = stationary }
+    assert(H.Write(rec, job))
+    height.job = job
+    function FIX(z, ze)
+        height.job = nil
+        done(z, ze, nil, job)
+    end
+    return true
+end
+
+-- Seed an 'at' sample so pathState.sample is non-zero before interaction retries,
+-- then mark a tracker active so look() stationary lift checks don't hijack mock FIX().
+STEP()
+FIX(33.4, 0.05)
+local baseSample = pathState.sample
+assert(baseSample == 1)
+C_SuperTrack.GetHighestPrioritySuperTrackingType = function() return 1 end
+
+-- 1) Tooltip block writes immediate z=nil interaction, then retries once tooltip clears.
+BLOCK = "tooltip"
+FIRE("MERCHANT_SHOW")
+assert(pathState.retry ~= nil)
+local afterShow = #LINES
+tick(0.15)
+tick(0.15)
+assert(#LINES == afterShow, "still-blocked ticks must not duplicate interaction lines")
+BLOCK = nil
+tick(0.15)
+assert(H.HeightBusy() and pathState.retry == nil)
+FIX(33.4, 0.04)
+assert(#LINES == afterShow + 1)
+local callsAfterRetry = HEIGHT_CALLS
+tick(0.15)
+assert(HEIGHT_CALLS == callsAfterRetry, "completed retry must not re-fire")
+
+-- 2) Moving before tooltip clears cancels retry.
+BLOCK = "tooltip"
+FIRE("MERCHANT_SHOW")
+assert(pathState.retry ~= nil)
+NORTH = NORTH + 0.5
+BLOCK = nil
+local callsBeforeMove = HEIGHT_CALLS
+tick(0.15)
+assert(pathState.retry == nil and not H.HeightBusy() and HEIGHT_CALLS == callsBeforeMove)
+
+-- 3) Falling before tooltip clears cancels retry permanently.
+BLOCK = "tooltip"
+FIRE("MERCHANT_SHOW")
+assert(pathState.retry ~= nil)
+FALLING = true
+BLOCK = nil
+local callsBeforeFall = HEIGHT_CALLS
+tick(0.15)
+assert(pathState.retry == nil and not H.HeightBusy() and HEIGHT_CALLS == callsBeforeFall)
+FALLING = false
+tick(0.15)
+assert(HEIGHT_CALLS == callsBeforeFall)
+
+-- 4) Retry that aborts mid-read (z=nil) drops cleanly without duplicating or touching sample.
+BLOCK = "tooltip"
+FIRE("MERCHANT_SHOW")
+local beforeAbort = #LINES
+BLOCK = nil
+tick(0.15)
+assert(H.HeightBusy())
+FIX(nil, nil)
+assert(#LINES == beforeAbort, "aborted retry must not write a duplicate z=nil line")
+assert(pathState.sample == baseSample, "aborted interaction retry must not decrement path sample")
+
+-- 5) Non-retryable block (unplaced) does not schedule a retry.
+BLOCK = "unplaced"
+FIRE("MERCHANT_SHOW")
+assert(pathState.retry == nil)
+
+FIRE("PLAYER_LOGOUT")
+"#,
+    );
+    let chunks: Vec<String> = serde_json::from_value(lua.eval("return HarvestDB.chunks")).unwrap();
+    let decoded = records(&chunks);
+    let interactions: Vec<_> = decoded
+        .iter()
+        .filter(|r| r["kind"] == "interaction")
+        .collect();
+    assert_eq!(
+        interactions
+            .iter()
+            .map(|r| json!([r["what"], r["id"], r["z"], r["ze"]]))
+            .collect::<Vec<_>>(),
+        [
+            json!(["merchant", 3323, null, null]),
+            json!(["merchant", 3323, 33.4, 0.04]),
+            json!(["merchant", 3323, null, null]),
+            json!(["merchant", 3323, null, null]),
+            json!(["merchant", 3323, null, null]),
+            json!(["merchant", 3323, null, null]),
+        ]
+    );
+    assert_eq!(interactions[1]["north"], interactions[0]["north"]);
+    assert_eq!(interactions[1]["west"], interactions[0]["west"]);
+    assert_eq!(interactions[1]["inst"], 1);
+    assert_eq!(interactions[1]["repair"], true);
+
+    let counts = decoded
+        .iter()
+        .find(|r| r["kind"] == "count")
+        .expect("count line");
+    assert_eq!(counts["interaction.tooltip"], 4);
+    assert_eq!(counts["interaction.retry"], 2);
+    assert_eq!(counts["interaction.unplaced"], 1);
+
+    lua.run(&format!(
+        "local verify=function(...) {} end verify(HarvestDB,{{}},HarvestDB.seq)",
+        include_str!("../../src/bin/archive/verify.lua")
+    ));
+    assert_eq!(
+        chunks
+            .iter()
+            .flat_map(|c| c.lines())
+            .filter(|s| !s.contains(" count "))
+            .collect::<Vec<_>>(),
+        lines(&mut lua)
+    );
+}

@@ -827,13 +827,13 @@ FX.PICKS = {
 	{ key = "inn", icon = [[Interface\Icons\INV_Misc_Rune_01]], name = "Innkeeper", atlas = "Innkeeper", services = { binder = true } },
 	{ key = "auction", icon = [[Interface\Icons\INV_Misc_Coin_02]], name = "Auctioneer", short = "Auction", atlas = "Auctioneer", services = { auctioneer = true } },
 	{ key = "stable", icon = [[Interface\Icons\Ability_Hunter_BeastCall]], name = "Stable master", atlas = "StableMaster", services = { stableMaster = true } },
-	{ key = "class", icon = [[Interface\Icons\INV_Misc_Book_09]], name = "Class and weapon trainers", short = "Class trainers", atlas = "crosshair_trainer_32", of = "trainer", fact = "trainerType", want = TRAINER.general },
-	{ key = "profession", icon = [[Interface\Icons\Trade_Engineering]], name = "Profession trainers", atlas = "Profession", of = "trainer", fact = "trainerType", want = TRAINER.profession },
-	{ key = "pet", icon = [[Interface\Icons\Ability_Hunter_BeastTaming]], name = "Pet trainers", atlas = "crosshair_trainer_32", of = "trainer", fact = "trainerType", want = TRAINER.pet },
-	{ key = "riding", icon = [[Interface\Icons\Ability_Mount_RidingHorse]], name = "Riding trainers", short = "Riding", atlas = "crosshair_trainer_32", riding = true },
-	{ key = "reagent", icon = [[Interface\Icons\INV_Misc_Dust_02]], name = "Reagent vendor", short = "Reagents", atlas = "crosshair_buy_32", of = "vendor", sells = "reagent" },
-	{ key = "general", icon = [[Interface\Icons\INV_Misc_Bag_07]], name = "General goods", short = "General goods", atlas = "crosshair_buy_32", of = "vendor", sells = "general" },
-	{ key = "food", icon = [[Interface\Icons\INV_Drink_07]], name = "Food and drink", short = "Food & Drink", atlas = "crosshair_buy_32", of = "vendor", sells = "food" },
+	{ key = "class", icon = [[Interface\Icons\INV_Misc_Book_09]], name = "Class and weapon trainers", short = "Class trainers", atlas = "crosshair_trainer_32", of = "trainer", fact = "trainerType", want = TRAINER.general, surface = "trainer" },
+	{ key = "profession", icon = [[Interface\Icons\Trade_Engineering]], name = "Profession trainers", atlas = "Profession", of = "trainer", fact = "trainerType", want = TRAINER.profession, surface = "trainer" },
+	{ key = "pet", icon = [[Interface\Icons\Ability_Hunter_BeastTaming]], name = "Pet trainers", atlas = "crosshair_trainer_32", of = "trainer", fact = "trainerType", want = TRAINER.pet, surface = "trainer" },
+	{ key = "riding", icon = [[Interface\Icons\Ability_Mount_RidingHorse]], name = "Riding trainers", short = "Riding", atlas = "crosshair_trainer_32", riding = true, surface = "trainer" },
+	{ key = "reagent", icon = [[Interface\Icons\INV_Misc_Dust_02]], name = "Reagent vendor", short = "Reagents", atlas = "crosshair_buy_32", of = "vendor", sells = "reagent", surface = "merchant" },
+	{ key = "general", icon = [[Interface\Icons\INV_Misc_Bag_07]], name = "General goods", short = "General goods", atlas = "crosshair_buy_32", of = "vendor", sells = "general", surface = "merchant" },
+	{ key = "food", icon = [[Interface\Icons\INV_Drink_07]], name = "Food and drink", short = "Food & Drink", atlas = "crosshair_buy_32", of = "vendor", sells = "food", surface = "merchant" },
 }
 FX.DEFAULT_PICKS = { "vendor", "repair", "mailbox", "bank", "flight", "inn", "auction", "class", "profession", "stable" }
 local picks = {}

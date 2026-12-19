@@ -157,7 +157,7 @@ function H.Fixed(z, ze, _, job)
 	if not job or journal.fix ~= job then return end
 	journal.fix = nil
 	local rec, state = job.rec, H.State("Path")
-	local keep = not job.stationary or z and ze and (not state.z or math.abs(z-state.z) > ze + state.ze)
+	local keep = not job.stationary or z and ze and (rec.kind ~= "at" or not state.z or math.abs(z-state.z) > ze + state.ze)
 	if keep then
 		if rec.kind == "at" then state.z, state.ze = z, ze end
 		rec.z, rec.ze = z and math.floor(z * 10 + 0.5) / 10, ze and math.floor(ze * 100 + 0.5) / 100
@@ -166,7 +166,7 @@ function H.Fixed(z, ze, _, job)
 		table.insert(queue, 1, { rec, true, line })
 	else
 		table.remove(journal.lines, job.index)
-		state.sample = state.sample - 1
+		if rec.kind == "at" then state.sample = state.sample - 1 end
 	end
 	for i = job.index, #journal.lines do
 		journal.digest = M.Digest(journal.lines[i], M.Digest("\n", journal.digest))
