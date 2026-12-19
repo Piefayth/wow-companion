@@ -704,10 +704,9 @@ fn ui_pack(env: &Environment) -> Option<PathBuf> {
     if !binary_fresh(exe, Path::new("crates/wowsim-core/Cargo.toml")) {
         return None;
     }
-    let scratch = Scratch::new(Path::new(LOCAL_CACHE)).ok()?;
-    let output = scratch.0.join("pack");
+    let output = Path::new(env.get(contain::UI_RUN)?).join("pack");
     let mut cmd = Command::new(exe);
-    cmd.arg("extract").env_clear().envs(env).stdout(fs::File::create(&output).ok()?);
+    cmd.arg("extract").env_clear().envs(env).stdout(std::process::Stdio::null());
     if contain::run_on_ticket(&mut cmd).ok()?.exit_code != Some(0) {
         return None;
     }
@@ -927,7 +926,7 @@ fn cargo_suite_digest(name: &str, env: &Environment, hasher: &FileHasher) -> Opt
             // Ignore ticket scheduling metadata and test-cache-unrelated path envs.
             if matches!(
                 k.as_str(),
-                "WC_TICKETS_PRIORITY" | "WC_TICKETS_PIPE" | "WC_TICKETS_JOBSERVER"
+                "WC_TICKETS_PRIORITY" | "WC_TICKETS_PIPE" | "WC_TICKETS_JOBSERVER" | contain::UI_RUN
             ) {
                 continue;
             }
@@ -1114,6 +1113,8 @@ pub fn run(opts: Options) -> Result<bool> {
         .filter(|(k, _)| !k.starts_with('='))
         .map(|(k, v)| (k.to_uppercase(), v))
         .collect();
+    let run = contain::UiRun::new()?;
+    env.insert(contain::UI_RUN.into(), run.path().to_str().context("non-UTF8 run directory")?.into());
     env.remove("WOW_COMPANION_SOURCE_EXE");
     env.remove("WOW_COMPANION_WATCH_SOURCE");
     which::which("cargo").context("Cargo is required")?;

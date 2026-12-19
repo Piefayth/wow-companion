@@ -30,6 +30,9 @@ def executable():
 
 @cache
 def client_data():
+    run = os.environ.get("WC_WOWSIM_RUN")
+    if run and (pack := Path(run) / "pack").is_file():
+        return Path(pack.read_text(encoding="utf-8"))
     return Path(subprocess.check_output([executable(), "extract"], encoding="utf-8").strip())
 
 

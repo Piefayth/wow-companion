@@ -48,7 +48,8 @@ Build with `./crates/wc-dev/bootstrap.ps1`. The runner in `crates/wc-dev/target/
 
 - **Verification & lint:** `wc-dev verify`, `wc-dev cargo`, `wc-dev queue`, `tools/guard.py`, `crates/wc-dev/tests/repository.rs`
 - Cargo runs the Lua scenarios in `crates/wowsim-core/tests/`, including the Agent, checklist and market suites. Channel tests live in `src/stream/channel/`. Navigation uses `crates/wc-nav/src/harness.rs`.
-- WoWSim builds its asset pack on first use under `target/wowsim` or the directory set by `WC_UI_CACHE`. `wowsim extract` prints the directory keyed by the active Forever build, extractor, UI sources, census and map tables. Verification hashes only that pack. Rust reads the installed client through `wc-casc`, loads Blizzard's UI source and asks the companion for the matching item census and map tables.
+- The first WoWSim consumer in a `wc-dev` run resolves the pack under `target/wowsim` or `WC_UI_CACHE`. The runner shares the directory with test binaries, Python and verification through `WC_WOWSIM_RUN`. `wowsim extract` prints that directory. Verification hashes only that pack.
+- The client assets depend on the active Forever build, Rust extractor, fixture lists, companion census and map tables. The simulator generates enums and font definitions under a separate key. A new pack hard-links unchanged files and retires superseded packs once no run or simulator holds them.
 - The companion runs player research tools natively. Developer previews use `tools/preview.py`.
 - **Offline data & nav builders (dev-only):** `crates/wc-nav` (geometry, in-process Recast bake, join, bound, pack, travel, fieldlap, passages), `tools/data/{baseline_pack,compendium_index,eglink,eglink_pack,fetch}.py`, `tools/{pack_publish,places_pack,spells_pack}.py`
 

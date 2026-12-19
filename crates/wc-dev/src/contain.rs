@@ -71,6 +71,40 @@ fn gib(value: &str) -> Result<usize, String> {
     Ok(bytes as usize)
 }
 
+// The first WoWSim consumer publishes the pack path for the whole process tree.
+pub const UI_RUN: &str = "WC_WOWSIM_RUN";
+
+pub struct UiRun {
+    _lease: std::fs::File,
+    dir: tempfile::TempDir,
+}
+
+impl UiRun {
+    pub fn new() -> Result<Self> {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE;
+
+        let dir = tempfile::Builder::new().prefix("wowsim-").tempdir()?;
+        // Windows releases the lease even if a ticket timeout kills the runner.
+        let lease = std::fs::File::options().write(true).create_new(true)
+            .custom_flags(FILE_FLAG_DELETE_ON_CLOSE).open(dir.path().join("live"))?;
+        Ok(Self { _lease: lease, dir })
+    }
+
+    pub fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
+    pub fn attach(cmd: &mut Command) -> Result<Option<Self>> {
+        if std::env::var_os(UI_RUN).is_some() {
+            return Ok(None);
+        }
+        let run = Self::new()?;
+        cmd.env(UI_RUN, run.path());
+        Ok(Some(run))
+    }
+}
+
 impl Run {
     pub fn validate(&self) -> Result<()> {
         ensure!(
@@ -96,6 +130,7 @@ impl Run {
     pub fn execute(self) -> Result<Stats> {
         self.validate()?;
         let mut command = self.build_command();
+        let _run = UiRun::attach(&mut command)?;
         let held = on_ticket(&mut command)?;
         measure(&mut command, self.mem_gb, self.total_gb, held.as_ref().map(|_| wc_tickets::hold_limit()))
     }

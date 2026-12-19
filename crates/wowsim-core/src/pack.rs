@@ -1,3 +1,4 @@
+mod cache;
 mod extract;
 mod fixtures;
 pub mod ui;
@@ -31,7 +32,7 @@ fn add_art(art: &mut Assets, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-pub use extract::cache_dir;
+pub use cache::cache_dir;
 
 fn font(cache: &Path, name: &str) -> Result<ab_glyph::FontArc> {
     let path = cache.join("fonts").join(name);

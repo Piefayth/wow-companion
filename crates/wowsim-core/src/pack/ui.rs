@@ -115,7 +115,10 @@ impl Sources {
     }
 }
 
+pub(super) const OUTPUTS: [&str; 3] = ["enums.json", "font_objects.json", "fonts.lua"];
+
 pub(super) fn extract(ui: &Sources, dir: &Path) -> Result<()> {
+    let [enums_path, objects_path, scripts_path] = OUTPUTS.map(|name| dir.join(name));
     let mut sim = crate::offline::simulator()?;
     let engine: V = serde_json::from_str(ENGINE)?;
     sim.call_host_chunk_json(include_str!("documentation.lua"), "@documentation", &engine)?;
@@ -127,7 +130,7 @@ pub(super) fn extract(ui: &Sources, dir: &Path) -> Result<()> {
         )?;
     }
     let enums = sim.eval_json("return Documentation()", "@enums", &V::Null)?;
-    fs::write(dir.join("enums.json"), serde_json::to_vec(&enums)?)?;
+    fs::write(enums_path, serde_json::to_vec(&enums)?)?;
     let mut objects = vec![];
     let mut scripts = String::new();
     for file in &ui.fonts {
@@ -142,7 +145,7 @@ pub(super) fn extract(ui: &Sources, dir: &Path) -> Result<()> {
         }
     }
     let fonts = sim.eval_json(include_str!("fonts.lua"), "@fonts", &V::Array(objects))?;
-    fs::write(dir.join("font_objects.json"), serde_json::to_vec(&fonts)?)?;
-    fs::write(dir.join("fonts.lua"), scripts)?;
+    fs::write(objects_path, serde_json::to_vec(&fonts)?)?;
+    fs::write(scripts_path, scripts)?;
     Ok(())
 }

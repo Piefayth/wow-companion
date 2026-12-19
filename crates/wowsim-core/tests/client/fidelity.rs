@@ -30,11 +30,17 @@ fn atlas_size_without_a_packed_image() {
         local name = "House-Drawing-Stone-BG"
         local info = assert(C_Texture.GetAtlasInfo(name))
         local full = assert(C_Texture.GetAtlasInfo(name .. "_2x"))
-        assert(info.width == full.width / 2 and info.height == full.height / 2)
+        assert(info.width == 600 and info.height == 400)
+        assert(full.width == 1200 and full.height == 800)
+        assert(C_Texture.GetAtlasInfo("unit_barmask_2x"))
+        assert(C_Texture.GetAtlasInfo("unit_barmask") == nil)
+        assert(C_Texture.GetAtlasInfo("questnormal").width == 64)
         assert(C_Texture.GetAtlasInfo("Missing-WoWSim-Atlas") == nil)
         local t = UIParent:CreateTexture()
         t:SetSize(13, 17)
         C_Texture.GetAtlasInfo = function() error("SetAtlas requested a table") end
+        assert(t:SetAtlas("unit_barmask", true) == nil)
+        assert(t:GetWidth() == 13 and t:GetHeight() == 17)
         t:SetAtlas(nil, true)
         assert(t:GetWidth() == 13 and t:GetHeight() == 17)
         t:SetAtlas(name, false)

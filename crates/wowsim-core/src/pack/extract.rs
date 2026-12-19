@@ -1,12 +1,12 @@
 //! Extract the Forever UI tables and fonts from the same installed build.
-use super::{fixtures, ui};
+use super::fixtures;
 use crate::{assets::Atlas, installation};
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    path::{Path, PathBuf},
+    path::Path,
 };
 use wc_casc::{Build, Storage};
 
@@ -71,16 +71,6 @@ fn atlases(storage: &Storage) -> Result<BTreeMap<String, Atlas>> {
         if name.is_empty() {
             return Ok(());
         }
-        let dimension = |base, over, start, end| {
-            [
-                r.short(over),
-                r.short(base),
-                r.short(end).saturating_sub(r.short(start)),
-            ]
-            .into_iter()
-            .find(|&n| n != 0)
-            .unwrap_or(0) as f32
-        };
         let uv = |field, size| {
             if size == 0 {
                 0.
@@ -92,8 +82,8 @@ fn atlases(storage: &Storage) -> Result<BTreeMap<String, Atlas>> {
             name,
             Atlas {
                 file,
-                width: dimension(10, 24, 14, 16),
-                height: dimension(12, 26, 18, 20),
+                width: r.short(10).into(),
+                height: r.short(12).into(),
                 left_tex_coord: uv(14, w),
                 right_tex_coord: uv(16, w),
                 top_tex_coord: uv(18, h),
@@ -104,110 +94,15 @@ fn atlases(storage: &Storage) -> Result<BTreeMap<String, Atlas>> {
         );
         Ok(())
     })?;
-    // Exact names win, then the logical size of the high-resolution member.
-    for (suffix, scale) in [("_2x", 0.5), ("_1x", 1.)] {
-        let aliases: Vec<_> = names
-            .iter()
-            .filter_map(|(name, a)| {
-                Some((
-                    name.strip_suffix(suffix)?.to_owned(),
-                    Atlas {
-                        width: a.width * scale,
-                        height: a.height * scale,
-                        ..*a
-                    },
-                ))
-            })
-            .collect();
-        for (name, atlas) in aliases {
-            names.entry(name).or_insert(atlas);
-        }
-    }
     Ok(names)
 }
 
-struct Inputs {
-    build: Build,
-    ui: ui::Sources,
-    data: PathBuf,
-    census: PathBuf,
-    key: String,
-}
-
-fn fingerprint(parts: &[&[u8]], files: impl IntoIterator<Item = PathBuf>) -> super::Result<String> {
-    let mut hash = blake3::Hasher::new();
-    for part in parts {
-        hash.update(blake3::hash(part).as_bytes());
-    }
-    for path in files {
-        crate::record::file(&path);
-        hash.update(blake3::hash(path.file_name().unwrap().as_encoded_bytes()).as_bytes());
-        hash.update(
-            blake3::hash(&fs::read(&path).with_context(|| path.display().to_string())?).as_bytes(),
-        );
-    }
-    Ok(hash.finalize().to_hex().to_string())
-}
-
-#[test]
-fn identity_includes_code_and_input_contents() -> super::Result<()> {
-    let path = std::env::temp_dir().join(format!("wowsim-input-{}", std::process::id()));
-    let key = |code: &[u8]| fingerprint(&[b"same build", code], [path.clone()]);
-    fs::write(&path, "first")?;
-    let original = key(b"extract")?;
-    assert_eq!(original, key(b"extract")?);
-    assert_ne!(original, key(b"changed")?);
-    fs::write(&path, "other")?;
-    assert_ne!(original, key(b"extract")?);
-    fs::remove_file(&path)?;
-    assert!(key(b"extract").is_err());
-    Ok(())
-}
-
-impl Inputs {
-    fn load() -> super::Result<Self> {
-        let build = installation::build()?;
-        let ui = ui::Sources::load()?;
-        let data = installation::gamedata(&build.version)?;
-        let tables = fixtures::tables(&data, &build.version)?;
-        let census = fixtures::census()?;
-        let key = fingerprint(
-            &[
-                build.key.as_bytes(),
-                build.version.as_bytes(),
-                include_bytes!("extract.rs"),
-                include_bytes!("fixtures.rs"),
-                include_bytes!("ui.rs"),
-                include_bytes!("documentation.lua"),
-                include_bytes!("fonts.lua"),
-                include_bytes!("../assets.rs"),
-                include_bytes!("../boot.rs"),
-                include_bytes!("../installation.rs"),
-                include_bytes!("../tree.rs"),
-                include_bytes!("../vm.rs"),
-                &wc_casc::decoder_id(),
-                include_bytes!("../../Cargo.lock"),
-                ui::ENGINE.as_bytes(),
-            ],
-            ui.files().cloned().chain(tables).chain([census.clone()]),
-        )?;
-        Ok(Self {
-            build,
-            ui,
-            data,
-            census,
-            key,
-        })
-    }
-}
-
-fn extract(inputs: Inputs, dir: &Path) -> super::Result<()> {
-    ui::extract(&inputs.ui, dir)?;
+pub(super) fn assets(build: &Build, data: &Path, census: &Path, dir: &Path) -> super::Result<()> {
     let mut ids = BTreeSet::from_iter(fixtures::TEXTURES.iter().copied());
-    let maps = installation::load_maps(&inputs.data)?;
-    let art = fixtures::maps(&inputs.data, &mut ids)?;
-    let items = fixtures::items(&inputs.census, &inputs.build.version, &mut ids)?;
-    let storage = inputs.build.open()?;
+    let maps = installation::load_maps(data)?;
+    let art = fixtures::maps(data, &mut ids)?;
+    let items = fixtures::items(census, &build.version, &mut ids)?;
+    let storage = build.open()?;
     let fonts = dir.join("fonts");
     fs::create_dir(&fonts)?;
     for (id, name) in FONTS {
@@ -237,56 +132,6 @@ fn extract(inputs: Inputs, dir: &Path) -> super::Result<()> {
     fs::write(dir.join("native.json"), serde_json::to_vec(&native)?)?;
     images(&storage, dir, ids, &atlas)?;
     Ok(())
-}
-
-fn publish() -> super::Result<PathBuf> {
-    let inputs = Inputs::load()?;
-    let cache = std::env::var_os("WC_UI_CACHE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .ancestors()
-                .nth(2)
-                .unwrap()
-                .join("target/wowsim")
-        });
-    let cache = std::path::absolute(cache)?;
-    let key = inputs.key.clone();
-    let dir = cache.join(&key);
-    if !dir.is_dir() {
-        fs::create_dir_all(&cache)?;
-        let lock = fs::File::options()
-            .write(true)
-            .create(true)
-            .open(cache.join(format!("{key}.lock")))?;
-        lock.lock()?;
-        if !dir.is_dir() {
-            let tmp = cache.join(format!("{key}.part"));
-            if tmp.exists() {
-                fs::remove_dir_all(&tmp)?;
-            }
-            fs::create_dir(&tmp)?;
-            let result = extract(inputs, &tmp).and_then(|()| {
-                if Inputs::load()?.key != key {
-                    return Err("inputs changed during WoWSim extraction".into());
-                }
-                Ok(fs::rename(&tmp, &dir)?)
-            });
-            if let Err(error) = result {
-                let _ = fs::remove_dir_all(&tmp);
-                return Err(error);
-            }
-        }
-    }
-    Ok(dir)
-}
-
-// Every VM in a single simulator run uses one census and one asset generation.
-pub fn cache_dir() -> super::Result<&'static Path> {
-    use std::sync::LazyLock;
-    static ACTIVE: LazyLock<Result<PathBuf, String>> =
-        LazyLock::new(|| publish().map_err(|e| e.to_string()));
-    ACTIVE.as_deref().map_err(|message| message.clone().into())
 }
 
 fn png(path: &Path, w: u32, h: u32, pixels: &[u8]) -> Result<()> {
