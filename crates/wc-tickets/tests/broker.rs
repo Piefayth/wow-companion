@@ -525,3 +525,57 @@ fn rustc_metadata_probes_bypass_the_wrapper_and_broker() {
     }
     assert!(wc_tickets::status(&pipe).is_err(), "probes must not even start a broker");
 }
+
+/// `start_detached` refuses to run a child when any containing job forbids breakaway (including
+/// through a nested breakaway-allowing job), while `start_detached_or_in_job` falls back into the
+/// caller's job; missing executables still surface as IO errors rather than `CannotBreakAway`.
+#[test]
+fn start_detached_enforces_breakaway_while_fallback_runs_in_job() {
+    let dir = std::env::temp_dir().join(format!("wc-tickets-detach-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let p = probe();
+    let wait_file = |path: &std::path::Path| {
+        let deadline = Instant::now() + PATIENCE;
+        while !path.exists() {
+            assert!(Instant::now() < deadline, "timed out waiting for {}", path.display());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let run = |mode: &str, prog: &std::path::Path, args: &[&str], jobs: &[&wc_tickets::Job]| {
+        let mut cmd = fresh(&p);
+        cmd.arg(mode).arg(prog).args(args);
+        let out = wc_tickets::Job::run_in_jobs(&mut cmd, jobs).unwrap();
+        assert!(out.status.success(), "{mode} stderr: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    // Direct non-breakaway job: strict refuses and runs nothing; missing exe reports IO error;
+    // fallback succeeds inside the job.
+    let locked = wc_tickets::Job::new(false, true).unwrap();
+    let m1 = dir.join("m1");
+    assert_eq!(run("detach-strict", &p, &["touch", m1.to_str().unwrap()], &[&locked]), "cannot-break-away");
+    assert!(!m1.exists(), "strict detach must never run the child when breakaway is forbidden");
+    let missing = std::path::Path::new(r"C:\no-such-program-wc-tickets-test.exe");
+    let missing_out = run("detach-strict", missing, &[], &[&locked]);
+    assert!(missing_out.starts_with("io:"), "missing exe must report io error, got {missing_out}");
+    let m2 = dir.join("m2");
+    assert_eq!(run("detach-fallback", &p, &["touch", m2.to_str().unwrap()], &[&locked]), "ok");
+    wait_file(&m2);
+    drop(locked);
+
+    // Nested breakaway-ok job inside an outer non-breakaway job (e.g. wc-dev inside an agent job):
+    // strict still refuses and runs nothing; fallback succeeds inside the outer job.
+    let outer = wc_tickets::Job::new(false, true).unwrap();
+    let inner = wc_tickets::Job::new(true, false).unwrap();
+    let m3 = dir.join("m3");
+    assert_eq!(run("detach-strict", &p, &["touch", m3.to_str().unwrap()], &[&outer, &inner]), "cannot-break-away");
+    assert!(!m3.exists(), "nested strict detach must terminate suspended child before it runs");
+    let m4 = dir.join("m4");
+    assert_eq!(run("detach-fallback", &p, &["touch", m4.to_str().unwrap()], &[&outer, &inner]), "ok");
+    wait_file(&m4);
+    drop(inner);
+    drop(outer);
+
+    let _ = fs::remove_dir_all(&dir);
+}

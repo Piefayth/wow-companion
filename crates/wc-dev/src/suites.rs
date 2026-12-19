@@ -50,6 +50,11 @@ pub const NAV_ALL: [&str; 5] = [NAV_WALK, NAV_WALKMAPS, NAV_APPROACH, NAV_REST, 
 pub const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet";
 pub const TICKETS: &str = release_test!("wc-tickets");
 pub const ORCH: &str = release_test!("wc-orch");
+/// Built in `prepare` and run directly under `wc-dev`'s breakaway-allowing job (`run_on_ticket`),
+/// because `cargo.exe` wraps `cargo test` children in a no-breakaway job (`0x2000`).
+pub const ORCH_STACK_BUILD: &str =
+    "cargo build --release --locked --manifest-path crates/wc-orch/Cargo.toml --bin wc-orch --example stack_test";
+pub const ORCH_STACK: &str = "wc-orch stack-test";
 
 pub const WOWSIM_PREFIX: &str = release_test!("wowsim-core");
 pub const WOWSIM_UNIT: &str = release_test!("wowsim-core", "--lib --test engine --test lua");
@@ -127,7 +132,7 @@ pub fn by_area(areas: &Set) -> Vec<&'static str> {
     if all {
         cargo.push(SETUP);
         cargo.extend(WOWSIM_ALL);
-        cargo.extend([TICKETS, ORCH]);
+        cargo.extend([TICKETS, ORCH, ORCH_STACK]);
     } else {
         cargo.push(ADDONS);
         if ["agent", "motion", "nav", "mcp"]
@@ -333,6 +338,7 @@ pub fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
     }
     if within(&orch) {
         push_unique(&mut cargo, ORCH);
+        push_unique(&mut cargo, ORCH_STACK);
     }
     if within(&nav)
         || any(|p| {

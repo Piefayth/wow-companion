@@ -448,7 +448,8 @@ fn ensure_cache_server(cmd: &mut Command) {
             envs.push(("TMP".into(), tmp.into_os_string()));
         }
         let env_refs: Vec<(&str, &std::ffi::OsStr)> = envs.iter().map(|(k, v)| (k.as_str(), v.as_os_str())).collect();
-        if wc_tickets::start_detached(sccache_path, &["--start-server"], &env_refs).is_err() {
+        // sccache is restarted on demand by the next build, so staying in a non-breakaway caller job is fine.
+        if wc_tickets::start_detached_or_in_job(sccache_path, &["--start-server"], &env_refs).is_err() {
             continue;
         }
         let deadline = Instant::now() + Duration::from_secs(15);
@@ -482,7 +483,8 @@ fn on_ticket(cmd: &mut Command) -> Result<Option<(wc_tickets::Lease, wc_tickets:
             envs.push(("TMP", tmp));
         }
         let refs: Vec<(&str, &std::ffi::OsStr)> = envs.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
-        wc_tickets::start_detached(&tickets, &["serve"], &refs)
+        // The ticket broker is restarted on demand by the next build, so staying in a non-breakaway caller job is fine.
+        wc_tickets::start_detached_or_in_job(&tickets, &["serve"], &refs)
     })?;
     let exported = lease.export()?;
     cmd.env(wc_tickets::INHERITED_ENV, &exported.name).env_remove("CARGO_MAKEFLAGS");

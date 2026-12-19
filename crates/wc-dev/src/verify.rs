@@ -9,8 +9,8 @@ use crate::{
     suites::{
         self, ADDONS, ADDONS_ARROW, ADDONS_LOAD, AGENT, AGENT_PERM, BINARY, CHECKLIST, CLI, CLIENT,
         COMPENDIUM_INT, DEV, DEV_PREFIX, GUIDES, LATENCY, LINT, MARKET, MARKET_TOOLS, MCP_INT,
-        NAV_PREFIX, NAV_REST, NAV_TRAVEL, REPOSITORY, SHIPPING, SIM_UI, STREAM, TESTS,
-        THIRDPARTY, WORKBENCH, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_BUILD, WORKSPACE_HARVEST,
+        NAV_PREFIX, NAV_REST, NAV_TRAVEL, ORCH, ORCH_STACK, ORCH_STACK_BUILD, REPOSITORY, SHIPPING,
+        SIM_UI, STREAM, TESTS, THIRDPARTY, WORKBENCH, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_BUILD, WORKSPACE_HARVEST,
         WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET, WOWSIM_PREFIX, WOWSIM_UI, WOWSIM_UNIT,
         affected_cargo_suites, by_area,
     },
@@ -101,6 +101,7 @@ enum PrepKind {
     Companion,
     Wowsim,
     Nav,
+    OrchStack,
 }
 
 fn scoped_no_run(prefix: &str, checks: &[&'static str], extra_bin: Option<&str>) -> String {
@@ -166,6 +167,9 @@ fn prerequisites(name: &str, prepare: &[(PrepKind, String)]) -> Vec<PrepKind> {
     }
     if is_nav(name) && has(PrepKind::Nav) {
         deps.push(PrepKind::Nav);
+    }
+    if matches!(name, ORCH | ORCH_STACK) && has(PrepKind::OrchStack) {
+        deps.push(PrepKind::OrchStack);
     }
     deps
 }
@@ -252,6 +256,9 @@ impl Plan {
             checks.iter().copied().filter(|s| is_nav(s)).collect();
         if nav_checks.len() >= 2 {
             prepare.push((PrepKind::Nav, scoped_no_run(NAV_PREFIX, &nav_checks, None)));
+        }
+        if checks.contains(&ORCH_STACK) {
+            prepare.push((PrepKind::OrchStack, ORCH_STACK_BUILD.to_owned()));
         }
         Self { prepare, checks }
     }
@@ -456,6 +463,9 @@ impl FileHasher {
 }
 
 fn manifest_of(name: &str) -> PathBuf {
+    if name == ORCH_STACK {
+        return PathBuf::from("crates/wc-orch/Cargo.toml");
+    }
     let tokens: Vec<&str> = name.split_whitespace().collect();
     tokens
         .windows(2)
@@ -665,7 +675,7 @@ fn ui_pack(env: &Environment) -> Option<PathBuf> {
 /// Compute an exact content-addressed digest for `name`, or `None` if `name`'s runtime inputs
 /// extend outside what this digest captures.
 fn cargo_suite_digest(name: &str, env: &Environment, hasher: &FileHasher) -> Option<[u8; 32]> {
-    if !name.starts_with("cargo test ")
+    if (!name.starts_with("cargo test ") && name != ORCH_STACK)
         || matches!(name, REPOSITORY | THIRDPARTY | CLIENT | NAV_TRAVEL)
     {
         return None;
@@ -883,18 +893,25 @@ fn cargo_suite_digest(name: &str, env: &Environment, hasher: &FileHasher) -> Opt
 }
 
 fn prepare_fresh(name: &str) -> bool {
-    let (exe, manifest) = match name {
-        DEV => (
+    match name {
+        DEV => binary_fresh(
             Path::new("crates/wc-dev/target/release/wc-dev.exe"),
             Path::new("crates/wc-dev/Cargo.toml"),
         ),
-        BINARY => (
+        BINARY => binary_fresh(
             Path::new("target/debug/wow-companion.exe"),
             Path::new("Cargo.toml"),
         ),
-        _ => return false,
-    };
-    binary_fresh(exe, manifest)
+        ORCH_STACK_BUILD => {
+            let manifest = Path::new("crates/wc-orch/Cargo.toml");
+            binary_fresh(Path::new("crates/wc-orch/target/release/wc-orch.exe"), manifest)
+                && binary_fresh(
+                    Path::new("crates/wc-orch/target/release/examples/stack_test.exe"),
+                    manifest,
+                )
+        }
+        _ => false,
+    }
 }
 
 fn binary_fresh(exe: &Path, manifest: &Path) -> bool {
@@ -928,6 +945,11 @@ fn command(name: &str, env: &Environment) -> Result<Command> {
                 .collect::<Vec<_>>(),
             env,
         );
+    }
+    if name == ORCH_STACK {
+        let mut cmd = Command::new("crates/wc-orch/target/release/examples/stack_test.exe");
+        cmd.env_clear().envs(env);
+        return Ok(cmd);
     }
     ensure!(name == LINT, "unknown check {name}");
     // The wc-dev `DEV` just built from this checkout, not the installed one running this check.
