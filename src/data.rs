@@ -77,15 +77,20 @@ pub fn dir() -> io::Result<PathBuf> {
 }
 
 /// Atomically migrate legacy `<program>/player` into `<data_home>/player` once when safe,
-/// returning `Some((dest, files))` when a migration occurred. Callers should go through
-/// `install::ensure_player_data` so `Modules.lua` is rebuilt immediately after migration.
-pub(crate) fn migrate_legacy() -> io::Result<Option<(PathBuf, usize)>> {
+/// running `publish` against the staged folder before removing `<program>/player`.
+/// If `publish` fails, rolls back `<data_home>/player` so `<program>/player` remains intact
+/// and the next run retries cleanly.
+pub(crate) fn migrate_legacy(publish: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<Option<(PathBuf, usize)>> {
     use wow_companion_settings::platform;
     let (data_home, source) = wow_companion_settings::resolve_dir_with_source()?;
     let program_home = wow_companion_settings::find_home().as_ref().ok().map(PathBuf::as_path);
-    migrate_legacy_in(&data_home, source, program_home, |legacy, dest| {
-        take_process_locks(platform::WATCHER_LOCK, platform::COMPANION_LOCK, legacy, dest)
-    })
+    migrate_legacy_in(
+        &data_home,
+        source,
+        program_home,
+        |legacy, dest| take_process_locks(platform::WATCHER_LOCK, platform::COMPANION_LOCK, legacy, dest),
+        publish,
+    )
 }
 
 /// A legacy `player/` folder still sitting inside the program/checkout folder, if present.
@@ -166,12 +171,14 @@ fn stage_legacy_player(legacy: &Path, dest: &Path) -> io::Result<usize> {
     Ok(files)
 }
 
-/// Migrate `<program_home>/player` into `<data_home>/player` once under `acquire_locks`.
+/// Migrate `<program_home>/player` into `<data_home>/player` once under `acquire_locks`,
+/// removing the legacy folder only after `publish(&dest)` succeeds.
 fn migrate_legacy_in<L>(
     data_home: &Path,
     source: wow_companion_settings::DataHomeSource,
     program_home: Option<&Path>,
     acquire_locks: impl FnOnce(&Path, &Path) -> io::Result<L>,
+    publish: impl FnOnce(&Path) -> io::Result<()>,
 ) -> io::Result<Option<(PathBuf, usize)>> {
     let PlayerState::Unmigrated { legacy, dest } = inspect_player_dir(data_home, source, program_home)? else {
         return Ok(None);
@@ -182,6 +189,10 @@ fn migrate_legacy_in<L>(
         return Ok(None);
     };
     let files = stage_legacy_player(&legacy, &dest)?;
+    if let Err(err) = publish(&dest) {
+        let _ = remove_tree(&dest);
+        return Err(err);
+    }
     remove_tree(&legacy)?;
     Ok(Some((dest, files)))
 }
@@ -753,18 +764,26 @@ mod tests {
         let mode = std::env::var("WC_TEST_MODE").unwrap();
         match mode.as_str() {
             "expect-blocked" => {
-                let err = migrate_legacy_in(&data_home, DataHomeSource::Default, Some(&program), |l, d| {
-                    take_process_locks(&watcher_lock, &companion_lock, l, d)
-                })
+                let err = migrate_legacy_in(
+                    &data_home,
+                    DataHomeSource::Default,
+                    Some(&program),
+                    |l, d| take_process_locks(&watcher_lock, &companion_lock, l, d),
+                    |_| Ok(()),
+                )
                 .unwrap_err();
                 assert!(err.to_string().contains("watcher"), "{err}");
                 assert!(program.join("player").is_dir());
                 assert!(!data_home.join("player").exists());
             }
             "expect-ready" => {
-                let migrated = migrate_legacy_in(&data_home, DataHomeSource::Default, Some(&program), |l, d| {
-                    take_process_locks(&watcher_lock, &companion_lock, l, d)
-                })
+                let migrated = migrate_legacy_in(
+                    &data_home,
+                    DataHomeSource::Default,
+                    Some(&program),
+                    |l, d| take_process_locks(&watcher_lock, &companion_lock, l, d),
+                    |_| Ok(()),
+                )
                 .unwrap();
                 assert_eq!(migrated, None);
                 assert!(matches!(
@@ -826,12 +845,36 @@ mod tests {
         // Child process sees parent's OS mutex and refuses while legacy player/ is unmigrated.
         run_child("expect-blocked");
 
-        // Parent (holding WATCHER_LOCK on this thread) migrates re-entrantly.
-        let (dest, files) = migrate_legacy_in(&data1, DataHomeSource::Default, Some(&prog1), |l, d| {
-            take_process_locks(&w1, &c1, l, d)
-        })
+        // If publish (Modules.lua rebuild) fails, dest is rolled back and legacy stays intact so
+        // the next attempt retries cleanly.
+        let err = migrate_legacy_in(
+            &data1,
+            DataHomeSource::Default,
+            Some(&prog1),
+            |l, d| take_process_locks(&w1, &c1, l, d),
+            |_| Err(io::Error::other("simulated ledger read failure")),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("simulated ledger read failure"), "{err}");
+        assert!(prog1.join("player").is_dir(), "legacy must stay intact when publish fails");
+        assert!(!data1.join("player").exists(), "staged dest must be rolled back when publish fails");
+
+        // Parent (holding WATCHER_LOCK on this thread) retries and migrates re-entrantly.
+        let mut published_dir = None;
+        let (dest, files) = migrate_legacy_in(
+            &data1,
+            DataHomeSource::Default,
+            Some(&prog1),
+            |l, d| take_process_locks(&w1, &c1, l, d),
+            |staged| {
+                assert!(prog1.join("player").is_dir(), "legacy must remain until publish succeeds");
+                published_dir = Some(staged.to_path_buf());
+                Ok(())
+            },
+        )
         .unwrap()
         .expect("expected migration");
+        assert_eq!(published_dir.as_deref(), Some(dest.as_path()));
         assert_eq!(dest, data1.join("player"));
         assert!(files >= 2);
         assert!(!prog1.join("player").exists());
@@ -866,9 +909,13 @@ mod tests {
         });
         old_rx.recv().unwrap();
 
-        let err = migrate_legacy_in(&data2, DataHomeSource::Default, Some(&prog2), |l, d| {
-            take_process_locks(&w2, &c2, l, d)
-        })
+        let err = migrate_legacy_in(
+            &data2,
+            DataHomeSource::Default,
+            Some(&prog2),
+            |l, d| take_process_locks(&w2, &c2, l, d),
+            |_| Ok(()),
+        )
         .unwrap_err();
         assert!(err.to_string().contains("companion"), "{err}");
         assert!(prog2.join("player").is_dir());
@@ -877,9 +924,13 @@ mod tests {
         old_companion.join().unwrap();
 
         let _new_companion_lock = platform::take_lock(&c2, Duration::ZERO, || Ok(())).unwrap();
-        let (_, handoff_migrated) = migrate_legacy_in(&data2, DataHomeSource::Default, Some(&prog2), |l, d| {
-            take_process_locks(&w2, &c2, l, d)
-        })
+        let (_, handoff_migrated) = migrate_legacy_in(
+            &data2,
+            DataHomeSource::Default,
+            Some(&prog2),
+            |l, d| take_process_locks(&w2, &c2, l, d),
+            |_| Ok(()),
+        )
         .unwrap()
         .expect("expected migration after handoff");
         assert!(handoff_migrated >= 2);
@@ -891,9 +942,13 @@ mod tests {
         fs::create_dir_all(prog2.join("player")).unwrap();
         fs::write(prog2.join("player").join("extra.txt"), "conflict").unwrap();
         assert!(
-            migrate_legacy_in(&data2, DataHomeSource::Default, Some(&prog2), |l, d| {
-                take_process_locks(&w2, &c2, l, d)
-            })
+            migrate_legacy_in(
+                &data2,
+                DataHomeSource::Default,
+                Some(&prog2),
+                |l, d| take_process_locks(&w2, &c2, l, d),
+                |_| Ok(()),
+            )
             .is_err()
         );
         assert!(prog2.join("player").join("extra.txt").is_file());
@@ -903,9 +958,13 @@ mod tests {
         assert!(move_home_in(&data2, &data2, &prog2, Some(&new_dest)).is_err());
         assert!(!new_dest.exists(), "split-brain refusal must not leave a partial copy in dest");
 
-        let env_res = migrate_legacy_in(&data2, DataHomeSource::Env, Some(&prog2), |_, _| -> io::Result<()> {
-            panic!("env override must not lock or migrate legacy player/")
-        })
+        let env_res = migrate_legacy_in(
+            &data2,
+            DataHomeSource::Env,
+            Some(&prog2),
+            |_, _| -> io::Result<()> { panic!("env override must not lock or migrate legacy player/") },
+            |_| panic!("env override must not publish"),
+        )
         .unwrap();
         assert_eq!(env_res, None);
 

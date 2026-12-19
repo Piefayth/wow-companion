@@ -53,7 +53,13 @@ pub fn apply(addons: &Path, edits: &std::collections::BTreeMap<String, Option<St
 /// Rebuild Modules.lua from `player/modules/`, in the companion's folder and, given the AddOns
 /// folder, in the installed addon.
 pub fn regenerate(addons: Option<&Path>, rev: u64) -> io::Result<()> {
-    let lua = render(&read_all(&dir()?)?, rev);
+    regenerate_from(&dir()?, addons, rev)
+}
+
+/// Rebuild Modules.lua from an explicit modules directory, in the companion's folder and,
+/// given the AddOns folder, in the installed addon.
+pub(crate) fn regenerate_from(modules_dir: &Path, addons: Option<&Path>, rev: u64) -> io::Result<()> {
+    let lua = render(&read_all(modules_dir)?, rev);
     wow_companion_settings::replace_file(&generated_in_repo(), lua.as_bytes())?;
     if let Some(addons) = addons {
         let installed = addons.join(crate::context::AGENT);
