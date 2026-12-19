@@ -477,27 +477,30 @@ fn a_holder_past_its_hold_limit_is_stopped() {
     let b = broker("overtime", 1);
     let hog = b.hold("hog", 1, 1, 2);
     b.until("hog holds the only ticket", |s| s.held == 1);
-    // Each holds for at most a second; `pings` pings take a second less than their count.
-    let run = |pings: u32| {
+    let run = |hold: &str, program: &[&str]| {
         fresh(TICKETS)
-            .args(["tests", "cmd", "/C", &format!("ping -n {pings} 127.0.0.1 >NUL")])
+            .arg("tests")
+            .args(program)
             .env(wc_tickets::PIPE_ENV, &b.pipe)
-            .env(wc_tickets::HOLD_ENV, "1")
+            .env(wc_tickets::HOLD_ENV, hold)
             .stderr(std::process::Stdio::piped())
             .spawn()
             .unwrap()
     };
-    // Queued behind the hog for longer than its limit, then given its ticket: it finishes.
-    let waiter = run(1);
+    // Queued behind the hog for longer than its limit, then given its ticket: it finishes. The
+    // waiter is one process that exits at once, so a loaded machine starting it slowly stays
+    // well inside its limit; had the wait counted, it would be stopped at its grant.
+    let waiter = run("3", &["hostname"]);
     b.until("the waiter queues", |s| s.waiting == 1);
-    std::thread::sleep(Duration::from_secs(2));
+    std::thread::sleep(Duration::from_secs(4));
     b.release("hog");
     let out = waiter.wait_with_output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
     finish(vec![hog]);
 
     let started = Instant::now();
-    let out = run(6).wait_with_output().unwrap();
+    // Five seconds of pings against a one-second limit.
+    let out = run("1", &["cmd", "/C", "ping -n 6 127.0.0.1 >NUL"]).wait_with_output().unwrap();
     assert_eq!(out.status.code(), Some(wc_tickets::OVERTIME_EXIT));
     assert!(String::from_utf8_lossy(&out.stderr).contains(wc_tickets::OVERTIME));
     // ping, a grandchild holding stderr open, would keep the output open had it survived.

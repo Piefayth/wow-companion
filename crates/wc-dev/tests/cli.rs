@@ -22,8 +22,10 @@ fn edits_and_dependency_ratchet() {
         fs::create_dir_all(root.join(dir)).unwrap();
     }
     let run = |args: &[&str], success| {
+        // Its own data home: luacheck also reads the player's modules, never this machine's.
         let out = Command::new(env!("CARGO_BIN_EXE_wc-dev"))
             .current_dir(&root)
+            .env("WOW_COMPANION_DATA", root.join("data"))
             .args(args)
             .output()
             .unwrap();
