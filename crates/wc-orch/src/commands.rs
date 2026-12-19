@@ -288,7 +288,7 @@ pub fn status(store: &Store, hold: Option<String>, feed: usize) -> Result<Status
                 spent: Spent::of(&journal),
                 waiting: plan.waiting.remove(&task.id),
                 live: state.running.as_ref().and_then(|r| store.slot_live(&r.slot).filter(|l| l.job == r.job)),
-                feed: store.feed_tail(&task.id, feed),
+                feed: store.feed_status(&task.id, feed, state.running.as_ref().map(|r| r.job.as_str())),
                 task,
                 state,
             }

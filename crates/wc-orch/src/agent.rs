@@ -39,9 +39,45 @@ pub struct Report {
     pub tokens: u64,
 }
 
+/// One typed progress line parsed from an agent CLI's JSON stream.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Line {
+    /// Words the agent said (full message; the UI decides display length).
+    Said(String),
+    /// A command or non-edit tool the agent ran (shell wrappers stripped).
+    Ran(String),
+    /// A file edit the agent made.
+    Edited(String),
+}
+
+impl Line {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Said(_) => "said",
+            Self::Ran(_) => "ran",
+            Self::Edited(_) => "edited",
+        }
+    }
+
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Said(s) | Self::Ran(s) | Self::Edited(s) => s,
+        }
+    }
+
+    /// Single-line summary for `SlotLive.last_line` (card's live strip and in-game panel).
+    pub fn live(&self) -> String {
+        match self {
+            Self::Said(s) => clip(first_line(s), 120),
+            Self::Ran(s) => format!("$ {}", clip(first_line(s), 110)),
+            Self::Edited(s) => clip(first_line(s), 120),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Progress {
-    pub line: Option<String>,
+    pub line: Option<Line>,
     pub turns: u32,
     pub tokens: u64,
     pub model: Option<String>,
@@ -219,7 +255,7 @@ enum Stream {
 }
 
 impl Stream {
-    fn parse(&mut self, line: &str) -> Option<String> {
+    fn parse(&mut self, line: &str) -> Option<Line> {
         let v: serde_json::Value = serde_json::from_str(line).ok()?;
         match self {
             Self::Codex(c) => c.parse(v["type"].as_str()?, &v),
@@ -242,7 +278,7 @@ impl Stream {
         }
     }
 
-    fn progress(&self, line: Option<String>) -> Progress {
+    fn progress(&self, line: Option<Line>) -> Progress {
         let (turns, tokens) = self.usage();
         let model = match self {
             Self::Codex(c) => c.model.clone(),
@@ -290,7 +326,7 @@ struct Agy {
 }
 
 impl Agy {
-    fn parse(&mut self, v: &serde_json::Value) -> Option<String> {
+    fn parse(&mut self, v: &serde_json::Value) -> Option<Line> {
         match v["event"].as_str()? {
             "init" => {
                 self.conversation = v["conversation_id"].as_str().map(String::from);
@@ -307,14 +343,49 @@ impl Agy {
                             self.turns += 1;
                             self.tokens += u["total_tokens"].as_u64().unwrap_or(0) + u["cache_read_tokens"].as_u64().unwrap_or(0);
                         }
+                        if root
+                            && let Some(text) = s["text_delta"].as_str()
+                            && !text.trim().is_empty()
+                        {
+                            self.last_text = text.to_string();
+                            return Some(Line::Said(text.trim().to_string()));
+                        }
                         None
                     }
                     ("tool", "ACTIVE") if root => {
+                        let name = s["tool_name"].as_str().unwrap_or("tool");
                         let p = &s["tool_info"]["parameters"];
-                        Some(match p["CommandLine"].as_str().or(p["toolSummary"].as_str()) {
-                            Some(what) if s["tool_name"] == "run_command" => format!("$ {}", clip(what, 110)),
-                            Some(what) => clip(what, 120),
-                            None => format!("tool: {}", s["tool_name"].as_str().unwrap_or("tool")),
+                        Some(match name {
+                            "edit_file"
+                            | "write_file"
+                            | "replace_file_content"
+                            | "multi_replace_file_content"
+                            | "write_to_file"
+                            | "sed_file"
+                            | "notebook_edit" => {
+                                let what = p["toolSummary"]
+                                    .as_str()
+                                    .or(p["Path"].as_str())
+                                    .or(p["TargetFile"].as_str())
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                    .unwrap_or(name);
+                                Line::Edited(what.to_string())
+                            }
+                            "run_command" => {
+                                let what = p["CommandLine"]
+                                    .as_str()
+                                    .map(strip_shell)
+                                    .or(p["toolSummary"].as_str())
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                    .unwrap_or(name);
+                                Line::Ran(what.to_string())
+                            }
+                            _ => {
+                                let what = p["toolSummary"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(name);
+                                Line::Ran(what.to_string())
+                            }
                         })
                     }
                     _ => None,
@@ -325,12 +396,15 @@ impl Agy {
                 if r["conversation_id"].as_str() != self.conversation.as_deref() {
                     return None;
                 }
-                self.last_text = r["response"].as_str().unwrap_or_default().to_string();
+                let response = r["response"].as_str().unwrap_or_default();
+                let already_said = !self.last_text.trim().is_empty() && self.last_text.trim() == response.trim();
+                self.last_text = response.to_string();
                 if r["status"] != "SUCCESS" {
                     let why = r["error"].as_str().filter(|e| !e.is_empty()).unwrap_or("no error given");
                     self.failure = Some(format!("agy ended with {}: {why}", r["status"].as_str().unwrap_or("no status")));
                 }
-                Some(clip(first_line(&self.last_text), 120)).filter(|l| !l.is_empty())
+                let trimmed = response.trim();
+                (!already_said && !trimmed.is_empty()).then(|| Line::Said(trimmed.to_string()))
             }
             _ => None,
         }
@@ -356,7 +430,7 @@ fn claude_tokens(u: &serde_json::Value) -> u64 {
 }
 
 impl Claude {
-    fn parse(&mut self, ty: &str, v: &serde_json::Value) -> Option<String> {
+    fn parse(&mut self, ty: &str, v: &serde_json::Value) -> Option<Line> {
         if let Some(s) = v["session_id"].as_str() {
             self.session = Some(s.to_string());
         }
@@ -373,13 +447,41 @@ impl Claude {
                 let mut line = None;
                 for block in m["content"].as_array().into_iter().flatten() {
                     match block["type"].as_str() {
-                        Some("tool_use") => line = Some(format!("tool: {}", block["name"].as_str().unwrap_or("tool"))),
+                        Some("tool_use") => {
+                            let name = block["name"].as_str().unwrap_or("tool");
+                            let input = &block["input"];
+                            let parsed = match name {
+                                "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => {
+                                    let target = input["file_path"]
+                                        .as_str()
+                                        .or_else(|| input["notebook_path"].as_str())
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty())
+                                        .unwrap_or(name);
+                                    Line::Edited(target.to_string())
+                                }
+                                "Bash" => {
+                                    let cmd = input["command"]
+                                        .as_str()
+                                        .map(strip_shell)
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty())
+                                        .unwrap_or("Bash");
+                                    Line::Ran(cmd.to_string())
+                                }
+                                _ => Line::Ran(name.to_string()),
+                            };
+                            line.get_or_insert(parsed);
+                        }
                         Some("text") => {
                             let t = block["text"].as_str().unwrap_or_default();
                             if top {
                                 self.last_text = t.to_string();
                             }
-                            line.get_or_insert_with(|| clip(first_line(t), 120));
+                            let trimmed = t.trim();
+                            if !trimmed.is_empty() {
+                                line = Some(Line::Said(trimmed.to_string()));
+                            }
                         }
                         _ => {}
                     }
@@ -423,7 +525,7 @@ struct Codex {
 }
 
 impl Codex {
-    fn parse(&mut self, ty: &str, v: &serde_json::Value) -> Option<String> {
+    fn parse(&mut self, ty: &str, v: &serde_json::Value) -> Option<Line> {
         let item = &v["item"];
         match (ty, item["type"].as_str().unwrap_or_default()) {
             ("thread.started", _) => {
@@ -432,15 +534,29 @@ impl Codex {
                 None
             }
             ("item.started", "command_execution") => {
-                Some(format!("$ {}", clip(strip_shell(item["command"].as_str().unwrap_or_default()), 110)))
+                let cmd = strip_shell(item["command"].as_str().unwrap_or_default()).trim();
+                (!cmd.is_empty()).then(|| Line::Ran(cmd.to_string()))
             }
             ("item.completed", "file_change") => {
-                Some(format!("Edited {} file(s)", item["changes"].as_array().map_or(1, Vec::len)))
+                let paths: Vec<&str> = item["changes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|c| c["path"].as_str())
+                    .filter(|p| !p.is_empty())
+                    .collect();
+                let label = if paths.is_empty() {
+                    format!("Edited {} file(s)", item["changes"].as_array().map_or(1, Vec::len))
+                } else {
+                    paths.join(", ")
+                };
+                Some(Line::Edited(label))
             }
             ("item.completed", "agent_message") => {
                 let text = item["text"].as_str().unwrap_or_default();
                 self.last_text = text.to_string();
-                Some(clip(first_line(text), 120))
+                let trimmed = text.trim();
+                (!trimmed.is_empty()).then(|| Line::Said(trimmed.to_string()))
             }
             ("turn.completed", _) => {
                 self.poll();
@@ -516,13 +632,54 @@ fn find_rollout(thread: &str) -> Option<PathBuf> {
     })
 }
 
+/// Strip a shell launcher (`powershell.exe -Command`, `pwsh -Command`, `cmd /C`, `bash -lc`, …)
+/// so `Line::Ran` holds the inner command rather than the wrapper.
 fn strip_shell(cmd: &str) -> &str {
-    for prefix in ["\"C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -Command ", "pwsh -Command ", "bash -lc "] {
-        if let Some(rest) = cmd.strip_prefix(prefix) {
-            return rest.trim_matches(['"', '\'']);
+    let mut rest = cmd.trim();
+    let Some(program) = next_token(&mut rest) else {
+        return cmd;
+    };
+    let name = program.rsplit(['\\', '/']).next().unwrap_or(program).to_ascii_lowercase();
+    if !matches!(name.trim_end_matches(".exe"), "powershell" | "pwsh" | "cmd" | "bash" | "sh" | "zsh") {
+        return cmd;
+    }
+    while let Some(flag) = next_token(&mut rest) {
+        match flag.to_ascii_lowercase().as_str() {
+            "-noprofile" | "-noninteractive" | "-nologo" | "/d" | "/s" | "/q" => continue,
+            "-executionpolicy" | "-ep" => {
+                if next_token(&mut rest).is_none() {
+                    return cmd;
+                }
+            }
+            "-command" | "-c" | "-lc" | "/c" => {
+                let inner = rest.trim();
+                if inner.len() >= 2 {
+                    let b = inner.as_bytes();
+                    if (b[0] == b'"' || b[0] == b'\'') && b[0] == b[inner.len() - 1] {
+                        return &inner[1..inner.len() - 1];
+                    }
+                }
+                return inner;
+            }
+            _ => break,
         }
     }
     cmd
+}
+
+fn next_token<'a>(s: &mut &'a str) -> Option<&'a str> {
+    let input = s.trim_start();
+    let first = input.chars().next()?;
+    if first == '"' || first == '\'' {
+        let rest = &input[1..];
+        let end = rest.find(first)?;
+        *s = &rest[end + 1..];
+        Some(&rest[..end])
+    } else {
+        let end = input.find(char::is_whitespace).unwrap_or(input.len());
+        *s = &input[end..];
+        Some(&input[..end])
+    }
 }
 
 pub fn first_line(s: &str) -> &str {
@@ -543,67 +700,130 @@ mod tests {
     use super::*;
 
     #[test]
-    fn claude_stream_gives_session_lines_and_final_usage() {
+    fn claude_stream_gives_typed_lines_session_and_final_usage() {
         let mut s = Stream::Claude(Claude::default());
+        let long = "Checking the CASC index reader in crates/wowsim-core/src/casc.rs so we can map every file key cleanly.\nNext I will run the parser unit tests and inspect any remaining mismatches.";
+        assert!(long.len() > 120);
+        let text_event = serde_json::json!({
+            "type": "assistant",
+            "session_id": "S1",
+            "parent_tool_use_id": null,
+            "message": {
+                "id": "m1",
+                "model": "claude-x",
+                "usage": {"input_tokens": 10, "output_tokens": 5},
+                "content": [{"type": "text", "text": long}]
+            }
+        })
+        .to_string();
         let lines = [
             r#"{"type":"system","subtype":"init","session_id":"S1","model":"claude-x"}"#,
-            r#"{"type":"assistant","session_id":"S1","parent_tool_use_id":null,"message":{"id":"m1","model":"claude-x","usage":{"input_tokens":10,"output_tokens":5},"content":[{"type":"text","text":"Reading files\nmore"}]}}"#,
-            r#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m2","usage":{"input_tokens":20,"output_tokens":5},"content":[{"type":"tool_use","name":"Bash"}]}}"#,
-            r#"{"type":"result","session_id":"S1","num_turns":2,"usage":{"input_tokens":40,"output_tokens":20},"result":"Done."}"#,
+            &text_event,
+            r#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m2","usage":{"input_tokens":20,"output_tokens":5},"content":[{"type":"tool_use","name":"Bash","input":{"command":"\"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -Command 'wc-dev cargo test'"}}]}}"#,
+            r#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m3","usage":{"input_tokens":25,"output_tokens":5},"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"crates/wc-orch/src/agent.rs"}}]}}"#,
+            r#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m4","usage":{"input_tokens":30,"output_tokens":5},"content":[{"type":"tool_use","name":"Bash"}]}}"#,
+            r#"{"type":"result","session_id":"S1","num_turns":4,"usage":{"input_tokens":100,"output_tokens":20},"result":"Done."}"#,
         ];
-        let got: Vec<Option<String>> = lines.iter().map(|l| s.parse(l)).collect();
-        assert_eq!(got[1].as_deref(), Some("Reading files"));
-        assert_eq!(got[2].as_deref(), Some("tool: Bash"));
+        let got: Vec<Option<Line>> = lines.iter().map(|l| s.parse(l)).collect();
+        assert_eq!(got[0], None);
+        assert_eq!(got[1], Some(Line::Said(long.into())), "Said keeps the full multi-line message unclipped");
+        assert_eq!(got[2], Some(Line::Ran("wc-dev cargo test".into())));
+        assert_eq!(got[3], Some(Line::Edited("crates/wc-orch/src/agent.rs".into())));
+        assert_eq!(got[4], Some(Line::Ran("Bash".into())));
+        assert_eq!(got[5], None);
         assert_eq!(s.session().as_deref(), Some("S1"));
-        assert_eq!(s.usage(), (2, 60));
+        assert_eq!(s.usage(), (4, 120));
         assert_eq!(s.last_text(), "Done.");
     }
 
     #[test]
-    fn codex_stream_gives_thread_commands_and_messages() {
+    fn codex_stream_gives_typed_commands_edits_and_messages() {
         let mut s = Stream::Codex(Codex::default());
         assert_eq!(s.parse(r#"{"type":"thread.started","thread_id":"T-none-such"}"#), None);
         assert_eq!(
-            s.parse(r#"{"type":"item.started","item":{"type":"command_execution","command":"bash -lc 'git status'"}}"#).as_deref(),
-            Some("$ git status")
+            s.parse(r#"{"type":"item.started","item":{"type":"command_execution","command":"bash -lc 'git status'"}}"#),
+            Some(Line::Ran("git status".into()))
         );
         assert_eq!(
-            s.parse(r#"{"type":"item.completed","item":{"type":"agent_message","text":"All done\nbye"}}"#).as_deref(),
-            Some("All done")
+            s.parse(r#"{"type":"item.started","item":{"type":"command_execution","command":"\"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -Command \"wc-dev lint\""}}"#),
+            Some(Line::Ran("wc-dev lint".into()))
         );
+        assert_eq!(
+            s.parse(r#"{"type":"item.completed","item":{"type":"file_change","changes":[{"path":"src/a.rs"},{"path":"src/b.rs"}]}}"#),
+            Some(Line::Edited("src/a.rs, src/b.rs".into()))
+        );
+        assert_eq!(
+            s.parse(r#"{"type":"item.completed","item":{"type":"file_change","changes":[{},{"kind":"update"}]}}"#),
+            Some(Line::Edited("Edited 2 file(s)".into()))
+        );
+        let msg = "All done\nFull explanation that runs well past one hundred and twenty characters so we prove the parser never clips Said lines prematurely.";
+        let ev = serde_json::json!({"type": "item.completed", "item": {"type": "agent_message", "text": msg}}).to_string();
+        assert_eq!(s.parse(&ev), Some(Line::Said(msg.into())));
         s.parse(r#"{"type":"turn.completed","usage":{"input_tokens":100,"output_tokens":7}}"#);
         assert_eq!(s.session().as_deref(), Some("T-none-such"));
         assert_eq!(s.usage(), (1, 107));
-        assert_eq!(s.last_text(), "All done\nbye");
+        assert_eq!(s.last_text(), msg);
     }
 
     /// Shapes recorded from agy 1.5.x (src/agent/engine/agy/*.jsonl).
     #[test]
-    fn agy_stream_gives_conversation_root_lines_all_usage_and_failures() {
+    fn agy_stream_gives_typed_lines_root_filter_all_usage_and_failures() {
         let mut s = Stream::Agy(Agy::default());
         let lines = [
             r#"{"event":"init","conversation_id":"T","init":{"model":"gemini-4-neon-high"}}"#,
-            r#"{"event":"step_update","step_update":{"conversation_id":"T","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"wc-dev lint"}}}}"#,
+            r#"{"event":"step_update","step_update":{"conversation_id":"T","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"powershell.exe -NoProfile -Command \"wc-dev lint\""}}}}"#,
             r#"{"event":"step_update","step_update":{"conversation_id":"SUB","step_index":1,"state":"ACTIVE","step_type":"tool","tool_name":"grep_search","tool_info":{"parameters":{"toolSummary":"private"}}}}"#,
             r#"{"event":"step_update","step_update":{"conversation_id":"T","step_index":3,"state":"ACTIVE","step_type":"tool","tool_name":"edit_file","tool_info":{"parameters":{"toolSummary":"Editing worker.rs"}}}}"#,
-            r#"{"event":"step_update","step_update":{"conversation_id":"T","step_index":1,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":4991,"output_tokens":115,"cache_read_tokens":0,"total_tokens":5106}}}"#,
-            r#"{"event":"step_update","step_update":{"conversation_id":"SUB","step_index":2,"state":"DONE","step_type":"agent_response","usage":{"total_tokens":2252,"cache_read_tokens":2934}}}"#,
+            r#"{"event":"step_update","step_update":{"conversation_id":"T","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"Checking worker.rs before running lint.","usage":{"input_tokens":4991,"output_tokens":115,"cache_read_tokens":0,"total_tokens":5106}}}"#,
+            r#"{"event":"step_update","step_update":{"conversation_id":"SUB","step_index":2,"state":"DONE","step_type":"agent_response","text_delta":"subagent private","usage":{"total_tokens":2252,"cache_read_tokens":2934}}}"#,
             r#"{"event":"result","result":{"conversation_id":"T","status":"SUCCESS","response":"Done: lint passes\nmore"}}"#,
         ];
-        let got: Vec<Option<String>> = lines.iter().map(|l| s.parse(l)).collect();
-        assert_eq!(got[1].as_deref(), Some("$ wc-dev lint"));
+        let got: Vec<Option<Line>> = lines.iter().map(|l| s.parse(l)).collect();
+        assert_eq!(got[1], Some(Line::Ran("wc-dev lint".into())));
         assert_eq!(got[2], None, "a subagent's steps are not shown");
-        assert_eq!(got[3].as_deref(), Some("Editing worker.rs"));
-        assert_eq!(got[6].as_deref(), Some("Done: lint passes"));
+        assert_eq!(got[3], Some(Line::Edited("Editing worker.rs".into())));
+        assert_eq!(got[4], Some(Line::Said("Checking worker.rs before running lint.".into())));
+        assert_eq!(got[5], None, "subagent text is not shown, though its usage counts");
+        assert_eq!(got[6], Some(Line::Said("Done: lint passes\nmore".into())));
         assert_eq!(s.session().as_deref(), Some("T"));
         assert_eq!(s.usage(), (2, 5106 + 2252 + 2934));
         assert_eq!(s.progress(None).model.as_deref(), Some("gemini-4-neon-high"));
         assert_eq!(s.failure(), None);
 
+        // When final agent_response already emitted the same text, result does not duplicate it.
+        let mut dup = Stream::Agy(Agy::default());
+        dup.parse(r#"{"event":"init","conversation_id":"T"}"#);
+        assert_eq!(
+            dup.parse(r#"{"event":"step_update","step_update":{"conversation_id":"T","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"Final answer\n"}}"#),
+            Some(Line::Said("Final answer".into()))
+        );
+        assert_eq!(
+            dup.parse(r#"{"event":"result","result":{"conversation_id":"T","status":"SUCCESS","response":"Final answer\n"}}"#),
+            None
+        );
+
         let mut s = Stream::Agy(Agy::default());
         s.parse(r#"{"event":"init","conversation_id":"T"}"#);
         s.parse(r#"{"event":"result","result":{"conversation_id":"T","status":"RESOURCE_EXHAUSTED","error":"Individual quota reached"}}"#);
         assert_eq!(s.failure().as_deref(), Some("agy ended with RESOURCE_EXHAUSTED: Individual quota reached"));
+    }
+
+    #[test]
+    fn strip_shell_unwraps_windows_and_unix_shells() {
+        assert_eq!(
+            strip_shell(r#""C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -Command "git status --short""#),
+            "git status --short"
+        );
+        assert_eq!(
+            strip_shell(r#""C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -Command 'cargo test'"#),
+            "cargo test"
+        );
+        assert_eq!(strip_shell(r#"powershell.exe -Command git diff"#), "git diff");
+        assert_eq!(strip_shell(r#""C:\Program Files\PowerShell\7\pwsh.exe" -Command "wc-dev lint""#), "wc-dev lint");
+        assert_eq!(strip_shell("cmd /C dir"), "dir");
+        assert_eq!(strip_shell("bash -lc 'rg foo'"), "rg foo");
+        assert_eq!(strip_shell("wc-dev lint"), "wc-dev lint");
+        assert_eq!(strip_shell("powershell.exe -File build.ps1"), "powershell.exe -File build.ps1");
     }
 
     /// Spends a little of the real CLI's quota: `cargo test -- --ignored real_agy`.
