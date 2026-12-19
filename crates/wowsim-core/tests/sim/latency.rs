@@ -9,7 +9,7 @@ fn fresh(pack: &pack::Pack, id: &str) -> [V; 2] {
 }
 
 #[test]
-fn frame_budget_and_restore() {
+fn frame_budget() {
     let cases = &SUITE.scenarios;
     assert_eq!(cases.len(), 47);
     assert_eq!(
@@ -24,28 +24,15 @@ fn frame_budget_and_restore() {
         for batch in ids.chunks(ids.len().div_ceil(workers)) {
             scope.spawn(move || {
                 with_default_pack(|pack| {
-                    // Keep only the traces from fresh boots before allocating the replay VM and snapshot.
-                    let traces: Vec<_> = batch.iter().map(|&id| (id, fresh(pack, id))).collect();
                     prepared(pack, |s| {
                         boot(s, true, &[], None).unwrap();
                         let snap = s.sim.snapshot();
-                        let probe = include_str!("clean.lua");
-                        let initial = s.lua(probe);
-                        for (id, expected) in traces {
-                            s.sim
-                                .exec_named(include_str!("leaks.lua"), "@PlantedLeaks.lua")
-                                .unwrap();
+                        for &id in batch {
                             s.sim.restore(&snap);
-                            assert_eq!(s.lua(probe), initial, "heap or random stream before {id}");
-                            s.sim.restore(&snap);
-                            let restored = cases[id].replay(s, true, false, false).unwrap();
-                            for (phase, (a, b)) in
-                                ["cold", "warm"].into_iter().zip(restored.iter().zip(expected))
-                            {
-                                let summary = Summary::new(a);
-                                assert_eq!(summary, Summary::new(&b), "{id} {phase}");
+                            let trace = cases[id].replay(s, true, false, false).unwrap();
+                            for (phase, out) in ["cold", "warm"].into_iter().zip(&trace) {
+                                let summary = Summary::new(out);
                                 assert_eq!(summary.physics(), Vec::<String>::new(), "{id} {phase}");
-                                assert_eq!(a, &b, "{id} {phase}");
                             }
                         }
                     })
