@@ -56,7 +56,10 @@ function CreateFrame()
 	return f
 end
 -- the controller's pointer (SmartNavigation's)
-SmartNavigation = { Pointer = { name = "Pointer" } }
+SmartNavigation = {
+	IsForbidden = function() return false end,
+	Pointer = { name = "Pointer", IsForbidden = function() return false end },
+}
 THEIRS = { name = "AuctionHouseFrame", shown = false }
 function THEIRS:IsShown() return self.shown end
 function THEIRS:GetWidth() return 800 end
@@ -83,6 +86,10 @@ WC = {
 	OutOfCycle = function(f) log("OutOfCycle " .. f.name) end,
 	ReturnFocus = function(f) log(f == WINDOW and "focus ours" or "focus ?") end,
 	Mouse = function() return MOUSE == true end,
+	SmartNavPointer = function()
+		local p = SmartNavigation and not SmartNavigation:IsForbidden() and SmartNavigation.Pointer
+		return p and not p:IsForbidden() and p or nil
+	end,
 	AfterCombat = function(fn) if FIGHT then owed[#owed + 1] = fn else fn() end end,
 	Use = function() return { kind = function(link) return "kind:" .. link end } end,
 }

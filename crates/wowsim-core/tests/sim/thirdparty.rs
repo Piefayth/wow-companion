@@ -281,4 +281,5 @@ end)
 assert(built)
 assert(SimpleControllerKeyboard~=nil and SimpleControllerRing~=nil and SimpleControllerBagsFrame~=nil)
 Clean()"#).unwrap();
+    sim.exec(include_str!("forbidden_trade.lua")).unwrap();
 }

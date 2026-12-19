@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import re
 import os
 import re
 import shutil
@@ -21,13 +20,9 @@ import guard
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / "target" / "work-budget"
 SHARED = "probe-windows-findings"
-# 6ad33332 recorded P.Rate() in tools/input_latency_baseline.json. The measured rate
-# was 127,809 VM instructions/ms.
-# Choose the nearest power of two so WC.Perf.Call subtracts equal spans exactly
-# at every clock offset. Both native WoWSim and Lupa use this frozen calibration.
+# Round the measured 127,809 instructions/ms to a power of two so WC.Perf.Call
+# subtracts equal spans exactly at every clock offset, as in native WoWSim.
 INSTR_PER_MS = 1 << 17
-# One 60 Hz frame budget in VM instructions (16.67 ms * INSTR_PER_MS).
-FRAME_BUDGET_INSTR = (1000 * INSTR_PER_MS) // 60
 
 
 @cache
@@ -168,21 +163,11 @@ def _default_base() -> str:
     return git("merge-base", "HEAD", "refs/heads/" + SHARED)
 
 
-def base_option(parser):
-    parser.add_argument("--base", metavar="COMMIT",
-                        help=f"compare to this commit instead of the merge base with {SHARED}")
-
-
-def approval_parser(**kwargs):
-    """CLI parser for suites supporting optional on-demand --base COMMIT profiling."""
-    parser = argparse.ArgumentParser(allow_abbrev=False, **kwargs)
-    base_option(parser)
-    return parser
-
-
 def suite_args():
     """Leave suite options and unittest selectors to the test runner."""
-    args, rest = approval_parser(add_help=False).parse_known_args()
+    parser = argparse.ArgumentParser(allow_abbrev=False, add_help=False)
+    parser.add_argument("--base", metavar="COMMIT", help="compare measurements to this commit")
+    args, rest = parser.parse_known_args()
     return args, [sys.argv[0], *rest]
 
 

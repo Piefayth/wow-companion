@@ -28,8 +28,20 @@ static int addon(CallInfo *ci) {
     return isLua(ci) && !ci_func(ci)->l.p->is_host;
 }
 
-/* Only stack profiles sample, every counts.profile addon instructions (debug.counter's third
- * argument, 100 by default). Every instruction counts for the gate. */
+extern "C" void wowsim_slices(lua_State *L, Slice *slices, int count) {
+    G(L)->slices = slices;
+    G(L)->nslices = count;
+}
+
+extern "C" double wowsim_frame(lua_State *L) {
+    global_State *g = G(L);
+    double work = g->counts.ours;
+    g->counts.ours = 0;
+    g->counts.active = 1;
+    return work;
+}
+
+/* Stack profiles sample every counts.profile addon instructions. */
 #define SAMPLE 100
 
 void wowsim_profile_tick(lua_State *L) {

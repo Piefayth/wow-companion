@@ -920,6 +920,16 @@ local function conOrder(a, b)
 	if a.y ~= b.y then return a.y < b.y end
 	return (a.e or 0) < (b.e or 0)
 end
+-- Only the tightest bound determines rounding, place order and the region's
+-- starting square. Break ties consistently across live and journal reads.
+local function tightestFirst(cons, pace)
+	local best = 1
+	for i = 2, #cons do
+		if conOrder(cons[i], cons[best]) then best = i end
+		if pace and i % 256 == 0 then pace() end
+	end
+	cons[1], cons[best] = cons[best], cons[1]
+end
 local singles = setmetatable({}, { __mode = "k" }) -- a sighting's bound -> its list of one, kept as regions' key
 -- known: the region an earlier solve found for these bounds' first known.n, kept by the caller
 -- ({ n, x, y, r, shape, uncertain } or { n, none = true, uncertain }): bounds only grow, so the same
@@ -933,20 +943,7 @@ local function solved(bounds, m, yards, pace, moving, known)
 		if pace and i % 256 == 0 then pace() end -- a life of thousands of bounds (a guard's)
 		cons[i] = yards(b)
 	end
-	-- in one order whatever order the records came in (live ones fold before the journal's older
-	-- ones: the same bounds, the same place): the tightest first. A region already known needs only
-	-- its tightest bound first (the spot test's rounding, the places' order); a sort of a guard's
-	-- thousands of bounds was one unpausable call
-	if known and known.n == #bounds then
-		local best = 1
-		for i = 2, #cons do
-			if conOrder(cons[i], cons[best]) then best = i end
-			if pace and i % 256 == 0 then pace() end
-		end
-		cons[1], cons[best] = cons[best], cons[1]
-	else
-		table.sort(cons, conOrder)
-	end
+	tightestFirst(cons, pace)
 	tight = cons[1]
 	if tight and tight.hi < math.huge and not moving then
 		if #cons == 1 then
@@ -1018,23 +1015,25 @@ local function before(a, b)
 end
 local function apart(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) end
 local BUCKET = 20 -- yards: the side of the squares T.Places finds a place's neighbours in
--- the most lives of a list seen over times that overlap: a sweep of their first and last
+-- Sweep numeric endpoints without a Lua comparator. Lives seen in the same
+-- second overlap, so count starts before ends on ties.
 local function atOnce(lives)
-	local ends = {}
+	local firsts, lasts = {}, {}
 	for _, l in ipairs(lives) do
 		if l.first then
-			ends[#ends + 1] = { t = l.first, d = 1 }
-			ends[#ends + 1] = { t = l.last, d = -1 }
+			firsts[#firsts + 1], lasts[#lasts + 1] = l.first, l.last
 		end
 	end
-	table.sort(ends, function(a, b)
-		if a.t ~= b.t then return a.t < b.t end
-		return a.d > b.d -- one life's start before another's end at the same second: both seen then
-	end)
-	local n, most = 0, 1
-	for _, e in ipairs(ends) do
-		n = n + e.d
-		if n > most then most = n end
+	table.sort(firsts)
+	table.sort(lasts)
+	local i, j, n, most = 1, 1, 0, 1
+	while i <= #firsts do
+		if firsts[i] <= lasts[j] then
+			n, i = n + 1, i + 1
+			if n > most then most = n end
+		else
+			n, j = n - 1, j + 1
+		end
 	end
 	return most
 end
@@ -1278,7 +1277,7 @@ function T.LiveEvidence(f,map,m,id,through,pace,prior)
 			for i,visit in ipairs(visits) do
 				if visit.finite then
 					if i>=first and not state.moving then
-						table.sort(visit.cons,conOrder)
+						tightestFirst(visit.cons,pace)
 						visit.p = Grid.Region(visit.cons,pace)
 						if visit.p then visit.spot = visit.p.r <= T.SPOT+visit.cons[1].e end
 					end
@@ -1335,10 +1334,8 @@ end
 -- (24 fresh worlds) and the real journal: the orphan's Sure + Weakly 99.9% of its true seconds at
 -- 5.5 times its true ground (the union it replaces: 100% at 10.9 times; on the journal 618 squares
 -- for its 3,850), Bounty Hunter Kolark's held-out shadow walk 96.6% where it had been looked at.
--- { sure, weak } (Grid shapes; weak holds sure), nil with neither. pace as T.Places', and given: its
--- ground is asked of the walking maps, which answer "ask again" while a tile is read (or held by a
--- fight), and only a pace that yields lets the read go on (asked in a loop of one frame, the frame
--- never ended).
+-- The weak shape includes the sure shape. Return nil without either. The required pace
+-- lets walking maps yield while waiting for a tile or the end of combat.
 T.WALK = 2.5
 T.SURE, T.WEAK = 1 / 3, 1 / 10
 T.EMPTY = 10 -- the looks a square needs to say "never" (BookTab's UI.OCC_EMPTY), its rate's prior
@@ -1348,18 +1345,12 @@ local function scratch()
 	rates = {}, seen = {}, part = {} }
 end
 local function empty(t) for k in pairs(t) do t[k] = nil end end
--- What T.Tiers keeps of the creature it last made (one memo per fold), so the
--- next solve of the same creature (its records grew: a new sighting, a kill while farming) works out only
--- what changed: { id, map, runs = { [life] = { [stretch] = run } }, floor = { [square] = ground } }. A run
--- is one stretch of one life's sightings worked out: { n (its sightings), v (its life's speed), cells (the
--- squares of each sighting and corridor in turn, its sightings' first), ends (where each ends in cells),
--- sure (whether each may be Sure), sights (how many are sightings) }, which only its own sightings and speed decide; the ranking against the occupancy (which
--- grows with every look) is made again each time. One creature's alone (every creature's kept was what a
--- session's browsing piled up, T.Occupancy's lesson).
-local function memoOf(f, map, id)
+-- Keep one creature's runs and floor queries in memory. Seed the runs once from
+-- the journal, keyed by life and stretch so reloading a life page preserves hits.
+local function memoOf(f, map, id, readRuns)
 	local memo = derived(f).tiers
 	if not (memo and memo.id == id and memo.map == map) then
-		memo = { id = id, map = map, runs = setmetatable({}, { __mode = "k" }), floor = {} }
+		memo = { id = id, map = map, runs = readRuns and readRuns() or {}, floor = {} }
 		derived(f).tiers = memo
 	end
 	return memo
@@ -1376,7 +1367,9 @@ function T.TiersParts(f, map, movers)
 	for _, l in ipairs(movers or NONE) do total = total + 2 * #l.events end
 	return total
 end
-function T.Tiers(f, map, m, id, movers, pace, told)
+-- Return a replacement snapshot only when a run through the closed journal cut changed.
+-- Runs contain sighting and corridor squares. Occupancy ranks them anew on every solve.
+function T.Tiers(f, map, m, id, movers, pace, told, cut, readRuns)
 	assert(pace, "T.Tiers asks the walking maps: it needs a pace")
 	if not (movers and #movers > 0) then return nil end
 	local G = HarvestChecklist.Grid
@@ -1385,7 +1378,7 @@ function T.Tiers(f, map, m, id, movers, pace, told)
 	local plate = G.SETTING + T.PLATE
 	local circle = math.floor(math.pi * (plate / S) ^ 2)
 	local nx, ny = math.ceil(m.w / S), math.ceil(m.h / S)
-	local memo = memoOf(f, map, id)
+	local memo = memoOf(f, map, id, readRuns)
 	local done, total = 0, T.TiersParts(f, map, movers)
 	local function tell(n)
 		done = done + n
@@ -1560,49 +1553,45 @@ function T.Tiers(f, map, m, id, movers, pace, told)
 			end
 		end
 	end
-	-- each life's stretches, in the order first seen (a life's stretches follow one another), worked out
-	-- or taken from the memo while their sightings and its speed are as they were
-	local runs = {}
+	-- Sightings append in journal order. Only a stretch's count and the fastest
+	-- speed across its whole life can change the geometry of an undisturbed run.
+	local runs, byKey, closed, changed = {}, {}, {}, false
 	for _, l in ipairs(movers) do
-		local list = l.events
-		local v = 0
-		for i, e in ipairs(list) do
+		local order, stretches, v = {}, {}, 0
+		for i, e in ipairs(l.events) do
 			if i%64==0 then pace() end
 			if (e.speed or 0) > v then v = e.speed end
+			local sk = e.sk or ""
+			local list = stretches[sk]
+			if not list then
+				list = {}
+				stretches[sk], order[#order + 1] = list, sk
+			end
+			list[#list + 1] = e
 		end
 		if v <= 0 then v = T.WALK end
-		local order, count = {}, {}
-		for i, e in ipairs(list) do
-			if i%64==0 then pace() end
-			local sk = e.sk or ""
-			if not count[sk] then order[#order + 1] = sk end
-			count[sk] = (count[sk] or 0) + 1
-		end
-		local kept = memo.runs[l] or {}
-		memo.runs[l] = kept
+		local prefix = T.LifeKey(l) .. ":"
 		for _, sk in ipairs(order) do
-			if not (l.disturbed and l.disturbed[sk]) then
-				local run = kept[sk]
-				if run and run.n == count[sk] and run.v == v then
+			local key, list = prefix .. sk, stretches[sk]
+			if l.disturbed and l.disturbed[sk] then
+				tell(2 * #list)
+			else
+				local run, seq = memo.runs[key], list[#list].seq
+				local keep = seq and cut and seq <= cut
+				if run and run.n == #list and run.v == v then
 					tell(run.n)
 				else
-					run = { n = count[sk], v = v, cells = {}, ends = {}, sure = {}, sights = 0 }
-					local n = 0
-					for i, e in ipairs(list) do
-						if i%64==0 then pace() end
-						if (e.sk or "") == sk then
-							local d = e.rd and eps or 0
-							n = n + 1
-							ax[n], ay[n], lo[n], hi[n], tt[n], ms[n] = e.x * mw, e.y * mh, math.max(0, e.lo - d), e.hi + d, e.t or 0, e.ms or false
-						end
+					run = { n = #list, v = v, cells = {}, ends = {}, sure = {}, sights = 0 }
+					for n, e in ipairs(list) do
+						if n%64==0 then pace() end
+						local d = e.rd and eps or 0
+						ax[n], ay[n], lo[n], hi[n], tt[n], ms[n] = e.x * mw, e.y * mh, math.max(0, e.lo - d), e.hi + d, e.t or 0, e.ms or false
 					end
-					section(n, v, run)
-					kept[sk] = run
+					section(#list, v, run)
+					if keep then changed = true end
 				end
-				runs[#runs + 1] = run
-			else
-				kept[sk] = nil
-				tell(2 * count[sk])
+				if keep then closed[key] = run end
+				byKey[key], runs[#runs + 1] = run, run
 			end
 		end
 	end
@@ -1731,7 +1720,8 @@ function T.Tiers(f, map, m, id, movers, pace, told)
 		end
 		w = G.Union(shapes,pace)
 	end
-	if w then return { sure = s, weak = w } end
+	memo.runs = byKey
+	if w then return { sure = s, weak = w, runs = changed and closed or nil } end
 end
 
 
@@ -1920,7 +1910,7 @@ function T.Crown(...)
 	job.Step(function() return true end)
 	return job.ways, job.best, job.under, job.unlooked, job.known
 end
--- The look counts kept across sessions (set by the Compendium): read(map, m) -> { final, cells }, the
+-- The look counts kept across sessions (set by the Compendium): read(map, m, pace) -> { final, cells }, the
 -- counts of the map's points 1..final; keep(map, m, final, cells). Only a journal's points are kept: the
 -- prefix through the point before its last, which no later record withdraws (a burst withdraws only
 -- the newest point of its own session).
@@ -1936,7 +1926,7 @@ local function looksAt(f,map,m,N,rev,pace,counted)
 	local L = maps[map]
 	if L and L.rev==rev then return L.cells end
 	if L == nil and keptLooks then
-		local k = keptLooks(map, m)
+		local k = keptLooks(map, m, pace)
 		if k and k.final <= N - 1 then L = { n = k.final, final = k.final, prefix = k.cells } end
 	end
 	local function extend(shared,first,last)

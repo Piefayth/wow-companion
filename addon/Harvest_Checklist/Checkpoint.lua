@@ -40,7 +40,7 @@ local function validCheckpoint(cand, before, install, m, verified, pause)
 		and cand.install==install and (not verified or cand.generation==m.generation)
 		and type(cand.cut)=="number" and cand.cut>0 and cand.cut<=before
 		and cand.root and m.roots[cand.cut]==cand.root and type(cand.blocks)=="table" then
-		local ok, head = pcall(K.Decode,"head",cand.cut,cand.head)
+		local ok, head = K.TryDecode("head",cand.cut,cand.head,pause)
 		if ok and type(head)=="table" and head.root==cand.root and head.install==install and type(head.bytes)=="number"
 			and head.generation==cand.generation and type(head.fields)=="table" and type(head.scalars)=="table"
 			and type(head.fields.ground)=="table" and type(head.fields.ground.grids)=="number"
@@ -118,6 +118,18 @@ function K.Decode(name,key,blob,pause,intact)
 	local value,bytes = R.Unpack(data)
 	assert(value~=nil,"missing "..name.." block")
 	return value,bytes,seq,line
+end
+
+-- Hashing can yield in a scheduled read. Lua 5.1 cannot yield through pcall.
+function K.TryDecode(name,key,blob,pause,intact)
+	if not pause then return pcall(K.Decode,name,key,blob,nil,intact) end
+	local co = coroutine.create(K.Decode)
+	local ok,value,bytes,seq,line = coroutine.resume(co,name,key,blob,pause,intact)
+	while ok and coroutine.status(co)~="dead" do
+		coroutine.yield()
+		ok,value,bytes,seq,line = coroutine.resume(co)
+	end
+	return ok,value,bytes,seq,line
 end
 
 local function copy(v)
@@ -215,21 +227,9 @@ local function retainShard(d,b,bucket,bytes,per)
 	trim(c)
 end
 -- A damaged or misplaced block rejects the whole transaction.
--- When pause is supplied (the yielding checkpoint writer), decode inside a coroutine
--- so Digest can yield across frames without crossing a Lua 5.1 pcall C-call boundary.
 local function decodeBlock(d,key,pause,limit)
 	local tx,blob,known = d.tx,d.blocks[key],verified(d)
-	local ok,value,bytes,seq,line
-	if pause then
-		local co = coroutine.create(K.Decode)
-		ok,value,bytes,seq,line = coroutine.resume(co,d.name,key,blob,pause,known[key]==blob)
-		while ok and coroutine.status(co)~="dead" do
-			coroutine.yield()
-			ok,value,bytes,seq,line = coroutine.resume(co)
-		end
-	else
-		ok,value,bytes,seq,line = pcall(K.Decode,d.name,key,blob,nil,known[key]==blob)
-	end
+	local ok,value,bytes,seq,line = K.TryDecode(d.name,key,blob,pause,known[key]==blob)
 	if not ok or d.shards and type(value)~="table" or not seq or seq>(limit or tx.cut) or not line or line<1 then
 		tx.rejected = true
 		tx.reject(d.name)

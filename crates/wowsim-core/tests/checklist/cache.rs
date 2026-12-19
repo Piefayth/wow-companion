@@ -34,11 +34,20 @@ fn traversal() {
 fn warm() {
     let mut cold = world(planted());
     cold.exec("commit() cold() budget()");
-    let mut g = world(planted());
-    g.exec(&save(&mut cold));
-    g.exec("useClock() OLD=HarvestDB.seq trap() restore() warm()");
-    g.set("expected", &cold.eval("return SAVE_LITERAL(destinations())"));
-    g.exec("same(assert(loadstring('return '..expected))(),destinations(),'sorted destinations')");
+    let saved = save(&mut cold);
+    let expected = cold.eval("return SAVE_LITERAL(destinations())");
+    let reload = |saved: &str| {
+        let mut g = world(planted());
+        g.exec(saved);
+        g.exec("useClock() OLD=HarvestDB.seq trap() restore() warm()");
+        g.set("expected", &expected);
+        g.exec("same(assert(loadstring('return '..expected))(),destinations(),'sorted destinations')");
+        g
+    };
+    let mut warm = reload(&saved);
+    // Keep the saved stretches, then rebuild the walking shapes in a fresh VM.
+    warm.exec("HarvestChecklistDB.later.places['7:7'].tiers=nil");
+    reload(&save(&mut warm));
 }
 fn extended() -> Value {
     let mut chunks = planted();

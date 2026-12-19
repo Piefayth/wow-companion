@@ -115,12 +115,32 @@ fn main() {
     edit(
         "lobject.h",
         "  lu_byte maxstacksize;\n} Proto;",
-        "  lu_byte maxstacksize;\n  lu_byte is_host;\n} Proto;",
+        "  lu_byte maxstacksize;\n  lu_byte is_host;\n  unsigned short slice;\n} Proto;",
     );
     edit(
         "lfunc.cpp",
         "  f->maxstacksize = 0;",
-        "  f->maxstacksize = 0;\n  f->is_host = 0;",
+        "  f->maxstacksize = 0;\n  f->is_host = 0; f->slice = 0;",
+    );
+    // Bind declarations at compile time. A call via pcall has no Lua caller name.
+    edit(
+        "lparser.cpp",
+        "  getlocvar(fs, fs->nactvar - 1).startpc = fs->pc;",
+        r#"  LocVar *local = &getlocvar(fs, fs->nactvar - 1);
+  local->startpc = fs->pc;
+  global_State *g = G(ls->L);
+  for (int i = 0; i < g->nslices; ++i) {
+    if (!strcmp(g->slices[i].source, getstr(ls->source)) &&
+        !strcmp(g->slices[i].name, getstr(local->varname))) {
+      fs->f->p[fs->np - 1]->slice = i + 1;
+      g->slices[i].definitions++;
+    }
+  }"#,
+    );
+    edit(
+        "lstate.h",
+        "typedef struct global_State {",
+        "struct Slice { const char *source, *name; double work; int definitions; };\ntypedef struct global_State {\n  Slice *slices; int nslices;",
     );
     edit(
         "lstate.h",
@@ -146,13 +166,27 @@ fn main() {
         "lstate.cpp",
         "L->tt = LUA_TTHREAD;",
         "L->tt = LUA_TTHREAD; L->hash = g->serial = 0;\n\
+         g->slices = NULL; g->nslices = 0;\n\
          g->counts.active = g->counts.profile = g->counts.clock_on = 0;\n\
          g->counts.clock = g->counts.ours = g->counts.api = g->counts.blocks = 0;",
+    );
+    // Reentry covers calls, returns, tail calls and coroutine resumes. Charge the
+    // innermost named scope once, without a profiler callback on each instruction.
+    edit(
+        "lvm.cpp",
+        "  /* main loop of interpreter */",
+        r#"  lua_Number *work = &G(L)->counts.ours;
+  if (G(L)->nslices && !cl->p->is_host) {
+    for (CallInfo *ci = L->ci; ci > L->base_ci; --ci) {
+      int slot = isLua(ci) ? ci_func(ci)->l.p->slice : 0;
+      if (slot) { work = &G(L)->slices[slot - 1].work; break; }
+    }
+  }"#,
     );
     edit(
         "lvm.cpp",
         "const Instruction i = *pc++;",
-        "const Instruction i = *pc++;\n    if (G(L)->counts.clock_on && L->allowhook) G(L)->counts.clock++;\n    if (G(L)->counts.active && L->allowhook && !cl->p->is_host) {\n      G(L)->counts.ours++;\n      if (G(L)->counts.profile) {\n        L->savedpc = pc;\n        wowsim_profile_tick(L);\n        base = L->base;\n      }\n    }",
+        "const Instruction i = *pc++;\n    if (G(L)->counts.clock_on && L->allowhook) G(L)->counts.clock++;\n    if (G(L)->counts.active && L->allowhook && !cl->p->is_host) {\n      (*work)++;\n      if (G(L)->counts.profile) {\n        L->savedpc = pc;\n        wowsim_profile_tick(L);\n        base = L->base;\n      }\n    }",
     );
     edit(
         "ldo.cpp",

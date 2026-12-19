@@ -3,6 +3,7 @@ local function one() return 1 end
 local frame = {GetFrameLevel=one, GetWidth=one, GetHeight=one, GetEffectiveScale=one, GetFrameStrata=function() return "HIGH" end,
     SetScript=function(f, k, fn) f[k]=fn end, GetParent=function(f) return f.parent end,
     IsShown=function(f) return not f.hidden end, IsVisible=function(f) return not f.hidden end,
+    IsForbidden=function() return false end,
     Show=function(f) f.hidden=false end, Hide=function(f) f.hidden=true end,
     SetText=function(f, s) f.text=s end, SetTexture=function(f, i) f.texture=i end}
 local frames={}
@@ -53,7 +54,7 @@ UIParent=CreateFrame()
 GameTooltip=CreateFrame()
 local m={isUIFocused=true,IsFrameSuspended=function() return suspended end}
 GamepadMode={FrameControlsManager=m}
-SmartNavigation={GetCurrentButton=function() return focus end,Pointer=CreateFrame()}
+SmartNavigation={GetCurrentButton=function() return focus end,Pointer=CreateFrame(),IsForbidden=function() return false end}
 RegionUtil={IsDescendantOf=function(f, ancestor)
     while f.parent do if f.parent==ancestor then return true end; f=f.parent end
     return false
@@ -68,6 +69,9 @@ end
 GamepadMainActionBarFrame={PageUnit={actionBars=bars}}
 SC={AfterCombat=function(fn) fn() end,CHORD_KEYS={"PADLTRIGGER"},KEYS={},
     Order=noop,Pressed=noop,Say=function(msg) refusal=msg end,
+    SmartNav=function() return SmartNavigation and not SmartNavigation:IsForbidden() and SmartNavigation or nil end,
+    SmartNavButton=function() local nav=SC.SmartNav(); local b=nav and nav:GetCurrentButton(); return b and not b:IsForbidden() and b or nil end,
+    SmartNavPointer=function() local nav=SC.SmartNav(); local p=nav and nav.Pointer; return p and not p:IsForbidden() and p or nil end,
     ActionBar=function()
         local f=CreateFrame()
         f.Right={}; f.actionButtons={}; f.EditModeFocusBackground={EditFocusAllStart=CreateFrame()}
