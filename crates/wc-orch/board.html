@@ -414,11 +414,18 @@
   .sub-note { font-size: 12px; font-weight: 400; color: var(--faint); margin-left: 8px; }
 
   #toast {
-    position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%);
-    background: #3f1d22; border: 1px solid var(--red); color: #ffd4d4; border-radius: 8px;
-    padding: 12px 16px; font-size: 13px; max-width: 92vw; z-index: 20; display: none;
+    position: fixed; left: 0; right: 0; bottom: calc(12px + env(safe-area-inset-bottom));
+    margin: 0 auto; width: fit-content; max-width: min(420px, calc(100vw - 32px));
+    background: #12231c; border: 1px solid #234c3b; color: #c9f5e2;
+    border-radius: 8px; padding: 4px 12px; font-size: 12px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, .4); cursor: pointer; z-index: 20; display: none;
   }
   #toast.show { display: block; }
+  #toast.err {
+    background: #3f1d22; border-color: var(--red); color: #ffd4d4;
+    padding: 8px 12px; white-space: normal; overflow-wrap: anywhere;
+  }
 </style>
 </head>
 <body data-tab="in_flight">
@@ -497,7 +504,7 @@
   </div>
   <img id="lbImg" class="lb-img" alt="" />
 </dialog>
-<div id="toast" role="alert"></div>
+<div id="toast" role="status" onclick="hideToast()"></div>
 
 <script>
 // A card's `column` is the server's (commands::column); the board never re-derives it.
@@ -563,12 +570,18 @@ function priClass(p) {
   return 'p4';
 }
 const priHtml = p => `<span class="pri ${priClass(p)}">${esc(p)}</span>`;
-function toast(msg) {
-  const el = document.getElementById('toast');
-  el.textContent = msg;
-  el.classList.add('show');
+function hideToast() {
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => el.classList.remove('show'), 4000);
+  document.getElementById('toast').classList.remove('show');
+}
+function toast(msg, tone = 'ok') {
+  const el = document.getElementById('toast');
+  const err = tone === 'err';
+  el.textContent = msg;
+  el.setAttribute('role', err ? 'alert' : 'status');
+  el.className = err ? 'show err' : 'show';
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(hideToast, err ? 4000 : 2200);
 }
 // [label, value html, monospace?] on the settings grid.
 function fieldsHtml(rows) {
@@ -1413,7 +1426,7 @@ async function openCard(id, keepDraft) {
   const draft = keepDraft && openCardId === id ? modal.querySelector('.grant textarea')?.value ?? null : null;
   const res = await fetch('/api/card/' + encodeURIComponent(id));
   if (res.status === 401) { location.reload(); return; }
-  if (!res.ok) { toast(`Could not load ${id} (${res.status})`); return; }
+  if (!res.ok) { toast(`Could not load ${id} (${res.status})`, 'err'); return; }
   const data = await res.json();
   const t = data.task, s = data.state;
   // The board's view of the card (column, waiting, live, spent) comes from the state stream.
@@ -1532,12 +1545,12 @@ async function postAction(url, body, btn) {
       body: body ? JSON.stringify(body) : '{}'
     });
     if (res.status === 401) { location.reload(); return false; }
-    if (!res.ok) { toast(`${url} failed: ${res.status} ${(await res.text()).slice(0, 160)}`); return false; }
+    if (!res.ok) { toast(`${url} failed: ${res.status} ${(await res.text()).slice(0, 160)}`, 'err'); return false; }
     if (btn && btn.closest('dialog')) btn.closest('dialog').close();
     await refresh();
     return true;
   } catch (e) {
-    toast(`${url} failed: ${e.message}`);
+    toast(`${url} failed: ${e.message}`, 'err');
     return false;
   } finally {
     if (btn) btn.disabled = false;
@@ -1659,7 +1672,7 @@ async function submitAdd(btn, parked = false) {
         staged.push(att.name);
       }
     } catch (e) {
-      toast(e.message);
+      toast(e.message, 'err');
       if (btn) btn.disabled = false;
       return;
     }
@@ -1704,7 +1717,7 @@ async function uploadCardFiles(files) {
       if (!att) return;
       uploaded++;
     } catch (e) {
-      toast(e.message);
+      toast(e.message, 'err');
     }
   }
   if (uploaded) {
@@ -1718,11 +1731,11 @@ async function detachCardImage(id, name, btn) {
   try {
     const res = await fetch(`/api/detach/${encodeURIComponent(id)}/${encodeURIComponent(name)}`, { method: 'POST' });
     if (res.status === 401) { location.reload(); return; }
-    if (!res.ok) { toast(await errText(res)); return; }
+    if (!res.ok) { toast(await errText(res), 'err'); return; }
     await refresh();
     if (openCardId === id) await openCard(id, true);
   } catch (e) {
-    toast(`Remove failed: ${e.message}`);
+    toast(`Remove failed: ${e.message}`, 'err');
   } finally {
     if (btn) btn.disabled = false;
   }
