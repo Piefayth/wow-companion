@@ -185,10 +185,7 @@ impl Default for Policy {
                 (Deliverable::Outputs, vec![]),
                 (Deliverable::Action, vec![]),
             ]),
-            after_merge: vec![
-                ps1("crates/wc-dev/bootstrap.ps1"),
-                vec!["wc-dev".into(), "coverage".into(), "record".into()],
-            ],
+            after_merge: vec![ps1("crates/wc-dev/bootstrap.ps1")],
             new_cards: Roles::default(),
         }
     }
