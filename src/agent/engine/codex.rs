@@ -876,7 +876,7 @@ require('readline').createInterface({input:process.stdin}).on('line', line => {
         ledger::open(&session, true, &[], &Default::default(), outlet).unwrap();
         for (round, request) in [(1, "first request"), (2, "second request")] {
             if round == 2 {
-                let notes = crate::data::notes_file("r1");
+                let notes = crate::data::notes_file("r1").unwrap();
                 fs::create_dir_all(notes.parent().unwrap()).unwrap();
                 fs::write(notes, vec![b'x'; crate::hook::NOTES_CAP as usize + 1]).unwrap();
             }

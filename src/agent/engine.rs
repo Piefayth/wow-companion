@@ -997,7 +997,7 @@ if (resume < 0) {
         use std::fs;
         use wow_companion_settings::{Settings, home, made_dir};
         assert!(std::env::var_os(OWN).is_some());
-        let player = crate::data::dir();
+        let player = crate::data::dir().unwrap();
         fs::create_dir_all(&player).unwrap();
         for file in ["profile.md", "findings.md", "notes-main.md"] {
             fs::write(player.join(file), "Fixture\n").unwrap();
@@ -1045,7 +1045,7 @@ if (resume < 0) {
                         .unwrap()
                         .replace("\r\n", "\n")
                         .replace(
-                            &crate::data::notes_file("").display().to_string(),
+                            &crate::data::notes_file("").unwrap().display().to_string(),
                             "player/notes-main.md",
                         )
                         .replace(

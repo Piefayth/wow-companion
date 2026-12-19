@@ -139,7 +139,7 @@ console.log(JSON.stringify({type: 'result', session_id: args[args.indexOf('--eff
         fs::write(&settings, configured).unwrap();
         let mut session = Session::resumed_slot("l1");
         session.model = "session-default".into();
-        let notes = crate::data::notes_file("l1");
+        let notes = crate::data::notes_file("l1").unwrap();
         fs::create_dir_all(notes.parent().unwrap()).unwrap();
         fs::write(&notes, "remember this").unwrap();
         let run = session.start(41, 1, "hello", None).unwrap();

@@ -5,33 +5,22 @@
 use std::{fs, io, path::{Path, PathBuf}};
 use crate::{bells::{self, bell_name, SETS, SLOTS}, channel::{slot_name, slot_toc, SLOT_XML}, context::{ADDON, AGENT, LINK, BUILD_FILE, installed_build}, inbox, modules};
 
-/// Rebuild `Modules.lua` (in the repo and in the installed addon if present) after migrating
-/// or adopting player data so player modules take effect at the next `/reload`.
-pub(crate) fn refresh_modules() -> io::Result<()> {
-    let settings = wow_companion_settings::Settings::read().unwrap_or_default();
+/// Rebuild `Modules.lua` from `player/modules/` at the current ledger revision.
+pub(crate) fn rebuild_modules(addons: Option<&Path>) -> io::Result<()> {
+    modules::regenerate(addons, crate::ledger::on_disk()?.module_rev())
+}
+
+/// Rebuild `Modules.lua` in the repo and, if configured and installed, in the game's AddOns.
+pub(crate) fn rebuild_installed_modules() -> io::Result<()> {
+    let settings = wow_companion_settings::Settings::read()?;
     if settings.get("agent") == Some(wow_companion_settings::AGENT_OFF) {
         return Ok(());
     }
-    let addons = settings
+    let installed = settings
         .get("addons")
         .map(PathBuf::from)
         .filter(|path| path.join(AGENT).is_dir());
-    let rev = crate::ledger::on_disk().map(|book| book.module_rev()).unwrap_or(0);
-    modules::regenerate(addons.as_deref(), rev)
-}
-
-/// Ensure `<data_home>/player` is ready, migrating legacy `<program>/player` once when safe
-/// and optionally refreshing `Modules.lua` after a migration.
-pub(crate) fn prepare_player_data(held: crate::data::LockMode, refresh: bool) -> io::Result<()> {
-    if let crate::data::LegacyMigration::Migrated { from, to, files } = crate::data::ensure_ready(held)? {
-        println!("migrated {files} legacy player file(s) from {} to {}", from.display(), to.display());
-        if refresh {
-            if let Err(err) = refresh_modules() {
-                crate::logfile::failed(&format!("regenerating Modules.lua after migration: {err}"));
-            }
-        }
-    }
-    Ok(())
+    rebuild_modules(installed.as_deref())
 }
 
 pub(crate) fn install(addons: &Path) -> io::Result<()> {
@@ -44,10 +33,13 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
     plan.extend((1..=SLOTS).map(slot_name));
     let mut files = snapshot(&suite, &all)?;
     verify_release(&suite, &files)?;
-    prepare_player_data(crate::data::LockMode::None, false)?;
+    let (dir, migrated) = crate::data::open()?;
+    if migrated > 0 {
+        println!("migrated {migrated} legacy player file(s) into {}", dir.display());
+    }
     let ownership = wow_companion_settings::changes::Install::open(addons, &plan)?;
     if agents {
-        modules::regenerate(None, crate::ledger::on_disk()?.module_rev())?;
+        rebuild_modules(None)?;
         files.insert(format!("{AGENT}/Modules.lua"), fs::read(suite.join(AGENT).join("Modules.lua"))?);
     }
     let build = build_id(&suite, &files, &names);

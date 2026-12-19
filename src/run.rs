@@ -57,7 +57,6 @@ pub(crate) fn run(args: &[String]) -> io::Result<()> {
     // what it prints also goes to companion.log; a panic goes to crash.log
     logfile::tee();
     crash::install();
-    crate::install::prepare_player_data(crate::data::LockMode::None, true)?;
     // the game's UI session, watched once for everything that follows it
     session::watch(addons, channel::changed)?;
     // the names each clip's prompt carries, from the save as it lands
@@ -103,6 +102,14 @@ pub(crate) fn run(args: &[String]) -> io::Result<()> {
     let mut early = None;
     let take_over = |_: voice::MicOpened| {
         owner = Some(crate::restart::acquire(addons, agents)?);
+        let (dir, migrated) = crate::data::open()?;
+        if migrated > 0 {
+            println!("migrated {migrated} legacy player file(s) into {}", dir.display());
+            if agents {
+                let installed = addons.join(crate::context::AGENT).is_dir().then_some(addons);
+                crate::install::rebuild_modules(installed)?;
+            }
+        }
         let lifetime = match lifecycle::Lifetime::acquire() {
             Ok(life) => life,
             Err(reason) => {

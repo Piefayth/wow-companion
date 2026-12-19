@@ -10,12 +10,22 @@ use std::{fs, path::{Path, PathBuf}, thread, time::{Duration, Instant}};
 
 pub(crate) const PARENT: &str = "WOW_COMPANION_PARENT";
 
-fn folder() -> PathBuf {
-    crate::data::dir().join("extensions")
-}
-
-fn found() -> Vec<PathBuf> {
-    let Ok(entries) = fs::read_dir(folder()) else { return Vec::new() };
+fn found(last_err: &mut String) -> Vec<PathBuf> {
+    let folder = match crate::data::dir() {
+        Ok(dir) => {
+            last_err.clear();
+            dir.join("extensions")
+        }
+        Err(err) => {
+            let msg = err.to_string();
+            if *last_err != msg {
+                crate::logfile::failed(&format!("extensions: {msg}"));
+                *last_err = msg;
+            }
+            return Vec::new();
+        }
+    };
+    let Ok(entries) = fs::read_dir(folder) else { return Vec::new() };
     let mut out: Vec<PathBuf> = entries
         .flatten()
         .map(|entry| entry.path())
@@ -42,8 +52,9 @@ fn spawn(dir: &Path) -> Option<std::process::Child> {
 pub(crate) fn start() {
     thread::spawn(|| {
         let mut running: Vec<(PathBuf, Option<std::process::Child>, Option<Instant>)> = Vec::new();
+        let mut last_err = String::new();
         loop {
-            for dir in found() {
+            for dir in found(&mut last_err) {
                 if !running.iter().any(|(known, _, _)| *known == dir) {
                     running.push((dir, None, None));
                 }

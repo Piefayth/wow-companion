@@ -178,7 +178,7 @@ pub(crate) fn brief(slot: &str) -> Option<String> {
 
 impl Journal {
     fn locked(slot: &str, base: &std::path::Path) -> io::Result<(Self, fs::File)> {
-        let path = crate::data::journal(slot);
+        let path = crate::data::journal(slot)?;
         fs::create_dir_all(base)?;
         let lock = wow_companion_settings::lock_file(&base.join(path.file_name().unwrap()).with_extension("lock"))?;
         let journal = match fs::read(path) {
@@ -608,7 +608,7 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
         }
     };
     if write {
-        wow_companion_settings::replace_file(crate::data::journal(of), serde_json::to_vec_pretty(&j)?)?
+        wow_companion_settings::replace_file(crate::data::journal(of)?, serde_json::to_vec_pretty(&j)?)?
     }
     Ok(())
 }
