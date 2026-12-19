@@ -293,7 +293,7 @@ fn stop_parks_and_a_paused_directory_launches_nothing() {
     w.store.set_paused(true).unwrap();
     runner::tick(&w.store, &mut l, None).unwrap();
     assert!(l.jobs.is_empty());
-    let s = commands::status(&w.store, None, 5).unwrap();
+    let s = commands::status(&w.store, None).unwrap();
     assert_eq!(s.cards[0].waiting.as_deref(), Some("paused"));
     commands::stop(&w.store, "p").unwrap();
     w.store.set_paused(false).unwrap();

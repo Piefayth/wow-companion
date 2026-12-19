@@ -422,7 +422,7 @@ impl Stream {
                 let name = step["tool_name"].as_str().or_else(|| info["name"].as_str()).unwrap_or("");
                 let (tool, label) = match name {
                     "read_file" => (Tool::Read, format!("Reading {}", d::file(field("Path")))),
-                    "edit_file" | "write_file" => (Tool::Edit, d::edits(params["Path"].as_str().into_iter())),
+                    n if agent_catalog::is_edit_tool("agy", n) => (Tool::Edit, d::edits(params["Path"].as_str().into_iter())),
                     "grep_search" => (Tool::Search, d::search(field("Query"), field("SearchPath"), false)),
                     "find_by_name" => (Tool::Search, d::search(field("Pattern"), field("SearchDirectory"), true)),
                     "search_web" => (Tool::Web, d::web(field("query"))),

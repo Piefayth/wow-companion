@@ -970,17 +970,16 @@ function renderCard(c, graph) {
     return `<article class="card alert" ${open}>${head}${youHtml(c)}${grantHtml(c)}</article>`;
   }
   if (c.column === 'in_flight') {
-    const job = s.running && s.running.job;
     const foot = [whoHtml(c), `<span>${plural(s.remaining, 'try', 'tries')} left</span>`];
     const unblocks = openUnblocks(t, graph).length;
     if (unblocks) foot.push(`<span>${plural(unblocks, 'card waits', 'cards wait')} on it</span>`);
     foot.push(churn(s.tally));
-    const word = job && (c.feed || []).slice().reverse().find(l => l.kind === 'said' && l.job === job);
+    const word = s.running && c.said;
     return `<article class="card" ${open}>
       ${head}
       ${stepsHtml(c)}
       ${liveHtml(c)}
-      ${word ? `<div class="said">${mdInline(word.msg)}</div>` : ''}
+      ${word ? `<div class="said">${mdInline(word)}</div>` : ''}
       <div class="foot">${foot.join('')}</div>
     </article>`;
   }
@@ -1076,7 +1075,7 @@ async function openCard(id) {
   const data = await res.json();
   const t = data.task, s = data.state;
   // The board's view of the card (column, waiting, live, spent) comes from the state stream.
-  const c = STATE.cards.find(x => x.task.id === t.id) || { task: t, state: s, column: null, feed: [], spent: {} };
+  const c = STATE.cards.find(x => x.task.id === t.id) || { task: t, state: s, column: null, spent: {} };
   const graph = buildGraph(STATE.cards);
   const eid = esc(t.id);
 

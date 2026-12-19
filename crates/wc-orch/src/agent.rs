@@ -343,30 +343,16 @@ impl Agy {
                             self.turns += 1;
                             self.tokens += u["total_tokens"].as_u64().unwrap_or(0) + u["cache_read_tokens"].as_u64().unwrap_or(0);
                         }
-                        if root
-                            && let Some(text) = s["text_delta"].as_str()
-                            && !text.trim().is_empty()
-                        {
-                            self.last_text = text.to_string();
-                            return Some(Line::Said(text.trim().to_string()));
-                        }
                         None
                     }
                     ("tool", "ACTIVE") if root => {
                         let name = s["tool_name"].as_str().unwrap_or("tool");
                         let p = &s["tool_info"]["parameters"];
                         Some(match name {
-                            "edit_file"
-                            | "write_file"
-                            | "replace_file_content"
-                            | "multi_replace_file_content"
-                            | "write_to_file"
-                            | "sed_file"
-                            | "notebook_edit" => {
+                            n if agent_catalog::is_edit_tool("agy", n) => {
                                 let what = p["toolSummary"]
                                     .as_str()
                                     .or(p["Path"].as_str())
-                                    .or(p["TargetFile"].as_str())
                                     .map(str::trim)
                                     .filter(|s| !s.is_empty())
                                     .unwrap_or(name);
@@ -396,15 +382,13 @@ impl Agy {
                 if r["conversation_id"].as_str() != self.conversation.as_deref() {
                     return None;
                 }
-                let response = r["response"].as_str().unwrap_or_default();
-                let already_said = !self.last_text.trim().is_empty() && self.last_text.trim() == response.trim();
-                self.last_text = response.to_string();
+                self.last_text = r["response"].as_str().unwrap_or_default().to_string();
                 if r["status"] != "SUCCESS" {
                     let why = r["error"].as_str().filter(|e| !e.is_empty()).unwrap_or("no error given");
                     self.failure = Some(format!("agy ended with {}: {why}", r["status"].as_str().unwrap_or("no status")));
                 }
-                let trimmed = response.trim();
-                (!already_said && !trimmed.is_empty()).then(|| Line::Said(trimmed.to_string()))
+                let trimmed = self.last_text.trim();
+                (!trimmed.is_empty()).then(|| Line::Said(trimmed.to_string()))
             }
             _ => None,
         }
@@ -451,22 +435,21 @@ impl Claude {
                             let name = block["name"].as_str().unwrap_or("tool");
                             let input = &block["input"];
                             let parsed = match name {
-                                "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => {
+                                n if agent_catalog::is_edit_tool("claude", n) => {
                                     let target = input["file_path"]
                                         .as_str()
-                                        .or_else(|| input["notebook_path"].as_str())
                                         .map(str::trim)
                                         .filter(|s| !s.is_empty())
                                         .unwrap_or(name);
                                     Line::Edited(target.to_string())
                                 }
-                                "Bash" => {
+                                "Bash" | "PowerShell" => {
                                     let cmd = input["command"]
                                         .as_str()
                                         .map(strip_shell)
                                         .map(str::trim)
                                         .filter(|s| !s.is_empty())
-                                        .unwrap_or("Bash");
+                                        .unwrap_or(name);
                                     Line::Ran(cmd.to_string())
                                 }
                                 _ => Line::Ran(name.to_string()),
@@ -774,7 +757,7 @@ mod tests {
             r#"{"event":"step_update","step_update":{"conversation_id":"T","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"powershell.exe -NoProfile -Command \"wc-dev lint\""}}}}"#,
             r#"{"event":"step_update","step_update":{"conversation_id":"SUB","step_index":1,"state":"ACTIVE","step_type":"tool","tool_name":"grep_search","tool_info":{"parameters":{"toolSummary":"private"}}}}"#,
             r#"{"event":"step_update","step_update":{"conversation_id":"T","step_index":3,"state":"ACTIVE","step_type":"tool","tool_name":"edit_file","tool_info":{"parameters":{"toolSummary":"Editing worker.rs"}}}}"#,
-            r#"{"event":"step_update","step_update":{"conversation_id":"T","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"Checking worker.rs before running lint.","usage":{"input_tokens":4991,"output_tokens":115,"cache_read_tokens":0,"total_tokens":5106}}}"#,
+            r#"{"event":"step_update","step_update":{"conversation_id":"T","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"Done: lint passes\nmore","usage":{"input_tokens":4991,"output_tokens":115,"cache_read_tokens":0,"total_tokens":5106}}}"#,
             r#"{"event":"step_update","step_update":{"conversation_id":"SUB","step_index":2,"state":"DONE","step_type":"agent_response","text_delta":"subagent private","usage":{"total_tokens":2252,"cache_read_tokens":2934}}}"#,
             r#"{"event":"result","result":{"conversation_id":"T","status":"SUCCESS","response":"Done: lint passes\nmore"}}"#,
         ];
@@ -782,25 +765,13 @@ mod tests {
         assert_eq!(got[1], Some(Line::Ran("wc-dev lint".into())));
         assert_eq!(got[2], None, "a subagent's steps are not shown");
         assert_eq!(got[3], Some(Line::Edited("Editing worker.rs".into())));
-        assert_eq!(got[4], Some(Line::Said("Checking worker.rs before running lint.".into())));
+        assert_eq!(got[4], None, "result owns agy's Said so agent_response never duplicates it");
         assert_eq!(got[5], None, "subagent text is not shown, though its usage counts");
         assert_eq!(got[6], Some(Line::Said("Done: lint passes\nmore".into())));
         assert_eq!(s.session().as_deref(), Some("T"));
         assert_eq!(s.usage(), (2, 5106 + 2252 + 2934));
         assert_eq!(s.progress(None).model.as_deref(), Some("gemini-4-neon-high"));
         assert_eq!(s.failure(), None);
-
-        // When final agent_response already emitted the same text, result does not duplicate it.
-        let mut dup = Stream::Agy(Agy::default());
-        dup.parse(r#"{"event":"init","conversation_id":"T"}"#);
-        assert_eq!(
-            dup.parse(r#"{"event":"step_update","step_update":{"conversation_id":"T","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"Final answer\n"}}"#),
-            Some(Line::Said("Final answer".into()))
-        );
-        assert_eq!(
-            dup.parse(r#"{"event":"result","result":{"conversation_id":"T","status":"SUCCESS","response":"Final answer\n"}}"#),
-            None
-        );
 
         let mut s = Stream::Agy(Agy::default());
         s.parse(r#"{"event":"init","conversation_id":"T"}"#);

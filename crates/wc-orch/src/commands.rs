@@ -211,7 +211,8 @@ pub struct CardStatus {
     pub waiting: Option<String>,
     pub spent: Spent,
     pub live: Option<SlotLive>,
-    pub feed: Vec<FeedLine>,
+    /// The running job's own latest `said` message, if any.
+    pub said: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -271,7 +272,7 @@ pub fn column(state: &TaskState) -> Column {
     }
 }
 
-pub fn status(store: &Store, hold: Option<String>, feed: usize) -> Result<Status> {
+pub fn status(store: &Store, hold: Option<String>) -> Result<Status> {
     let view = View::read(store)?;
     let paused = store.paused();
     let mut plan = view.plan(paused, hold.as_deref());
@@ -288,7 +289,7 @@ pub fn status(store: &Store, hold: Option<String>, feed: usize) -> Result<Status
                 spent: Spent::of(&journal),
                 waiting: plan.waiting.remove(&task.id),
                 live: state.running.as_ref().and_then(|r| store.slot_live(&r.slot).filter(|l| l.job == r.job)),
-                feed: store.feed_status(&task.id, feed, state.running.as_ref().map(|r| r.job.as_str())),
+                said: state.running.as_ref().and_then(|r| store.latest_said(&task.id, &r.job)),
                 task,
                 state,
             }

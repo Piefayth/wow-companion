@@ -160,23 +160,19 @@ impl Store {
     }
 
     pub fn feed_tail(&self, id: &str, n: usize) -> Vec<FeedLine> {
-        self.feed_status(id, n, None)
-    }
-
-    /// The card's last `n` feed lines, prepending `job`'s latest `said` line if it fell before
-    /// the tail so a running job's narration stays visible on status rows after many commands.
-    pub fn feed_status(&self, id: &str, n: usize, job: Option<&str>) -> Vec<FeedLine> {
         let text = fs::read_to_string(self.root.join("feeds").join(format!("{id}.jsonl"))).unwrap_or_default();
         let lines: Vec<FeedLine> = text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
-        let start = lines.len().saturating_sub(n);
-        let tail = &lines[start..];
-        let extra = job.and_then(|j| {
-            let in_tail = tail.iter().any(|l| l.kind == "said" && l.job.as_deref() == Some(j));
-            (!in_tail)
-                .then(|| lines[..start].iter().rev().find(|l| l.kind == "said" && l.job.as_deref() == Some(j)).cloned())
-                .flatten()
-        });
-        extra.into_iter().chain(tail.iter().cloned()).collect()
+        lines[lines.len().saturating_sub(n)..].to_vec()
+    }
+
+    /// The latest `said` message written by `job` in `id`'s feed.
+    pub fn latest_said(&self, id: &str, job: &str) -> Option<String> {
+        let text = fs::read_to_string(self.root.join("feeds").join(format!("{id}.jsonl"))).ok()?;
+        text.lines()
+            .rev()
+            .filter_map(|l| serde_json::from_str::<FeedLine>(l).ok())
+            .find(|l| l.kind == "said" && l.job.as_deref() == Some(job))
+            .map(|l| l.msg)
     }
 
     pub fn job_path(&self, job: &str) -> PathBuf {
@@ -339,29 +335,18 @@ mod tests {
     }
 
     #[test]
-    fn feed_status_keeps_running_jobs_latest_said_beyond_tail() -> Result<()> {
-        let store = Store::open(temp("feed-status"))?;
+    fn latest_said_matches_only_the_requested_job_even_behind_many_commands() -> Result<()> {
+        let store = Store::open(temp("latest-said"))?;
+        store.feed("c", Some("j1"), "info", "old reviewer verdict");
         store.feed("c", Some("j1"), "said", "old job spoke");
         store.feed("c", Some("j2"), "said", "first narration");
         store.feed("c", Some("j2"), "said", "latest narration");
-        for i in 0..10 {
+        for i in 0..20 {
             store.feed("c", Some("j2"), "ran", format!("cmd {i}"));
         }
-        let got = store.feed_status("c", 3, Some("j2"));
-        assert_eq!(got.len(), 4);
-        assert_eq!((got[0].kind.as_str(), got[0].msg.as_str()), ("said", "latest narration"));
-        assert_eq!(got[1].msg, "cmd 7");
-
-        // Another running job without its own `said` does not pull in j2's or j1's.
-        let other = store.feed_status("c", 3, Some("j3"));
-        assert_eq!(other.len(), 3);
-        assert!(other.iter().all(|l| l.kind == "ran"));
-
-        // When the running job's latest `said` is already in the tail, it is not duplicated.
-        store.feed("c", Some("j2"), "said", "fresh narration");
-        let fresh = store.feed_status("c", 3, Some("j2"));
-        assert_eq!(fresh.len(), 3);
-        assert_eq!(fresh.iter().filter(|l| l.kind == "said").count(), 1);
+        assert_eq!(store.latest_said("c", "j2").as_deref(), Some("latest narration"));
+        assert_eq!(store.latest_said("c", "j3"), None, "another job's said never leaks");
+        assert_eq!(store.latest_said("missing", "j2"), None);
         Ok(())
     }
 }

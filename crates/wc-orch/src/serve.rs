@@ -67,7 +67,7 @@ impl Board {
             None => {
                 let store = self.store()?;
                 let hold = crate::os::resource_hold(std::path::Path::new(&store.queue()?.policy.pool));
-                Ok(serde_json::to_vec(&commands::status(&store, hold, 8)?)?)
+                Ok(serde_json::to_vec(&commands::status(&store, hold)?)?)
             }
         }
     }
@@ -460,6 +460,27 @@ mod tests {
         assert!(get(port, "GET /api/state HTTP/1.1\r\n\r\n").contains("\"f1\""));
         assert!(get(port, "GET /api/card/f1 HTTP/1.1\r\n\r\n").contains("\"ready\""));
         assert!(post(port, "/api/pause", "", "").starts_with("HTTP/1.1 409"));
+    }
+
+    #[test]
+    fn running_work_fixture_serves_typed_feed_and_running_job_said() {
+        let root = std::env::temp_dir().join(format!("wc-orch-serve-running-fixture-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/running-work.json");
+        let port = spawn(Board { root: root.join("orch"), repo: root.clone(), token: None, fixture: Some(fixture) }).unwrap();
+        let state = get(port, "GET /api/state HTTP/1.1\r\n\r\n");
+        let state: serde_json::Value = serde_json::from_str(state.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(state["cards"][0]["task"]["id"], "wowsim-rust-casc");
+        assert!(state["cards"][0]["said"].as_str().is_some_and(|s| s.contains("regression test")));
+        assert_eq!(state["cards"][1]["task"]["id"], "fresh-round-no-said");
+        assert!(state["cards"][1]["said"].is_null());
+
+        let card = get(port, "GET /api/card/wowsim-rust-casc HTTP/1.1\r\n\r\n");
+        let card: serde_json::Value = serde_json::from_str(card.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        let kinds: Vec<&str> = card["feed"].as_array().unwrap().iter().filter_map(|l| l["kind"].as_str()).collect();
+        assert!(kinds.contains(&"said") && kinds.contains(&"ran") && kinds.contains(&"edited"), "{kinds:?}");
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
