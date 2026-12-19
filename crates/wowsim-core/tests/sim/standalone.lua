@@ -110,7 +110,8 @@ function WaitJournal()
     local last
     while true do
         local r = assert(HarvestChecklist.LoadLog.read)
-        assert(not (r.error or r.missing or r.kept and r.kept.error))
+        assert(not (r.error or r.missing or r.kept and r.kept.error),
+            r.error or HarvestChecklist.LoadLog.checkpointError or r.kept and r.kept.error or r.missing)
         if r.ended then return end
         assert(last ~= r.work, "journal stalled")
         last = r.work
