@@ -218,8 +218,6 @@ def bytecode(source, name):
     return _compiler.globals().string.dump(_compiler.compile(_raw(source), name=name))
 
 
-# Lua 5.1 lundump.h defines LUAC_HEADERSIZE as 12 bytes.
-BYTECODE_HEADER = bytecode(b"", "@header")[:12]
 _FILES = {}
 
 

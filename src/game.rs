@@ -64,15 +64,7 @@ pub(crate) fn supported(addons: &Path) -> std::io::Result<bool> {
 /// Only a single active Forever product identifies the client build.
 pub(crate) fn version(addons: &Path) -> std::io::Result<Option<String>> {
     let Some(root) = wow_companion_settings::game_root(addons) else { return Ok(None) };
-    let text = fs::read_to_string(root.join(".build.info"))?;
-    let mut lines = text.trim_start_matches('\u{feff}').lines();
-    let fields: Vec<_> = lines.next().unwrap_or_default().split('|').map(|s| s.split('!').next().unwrap()).collect();
-    let mut active = lines.filter_map(|line| {
-        let row = fields.iter().copied().zip(line.split('|'));
-        let get = |key| row.clone().find(|(name, _)| *name == key).map(|(_, value)| value);
-        (get("Product") == Some("wowf") && get("Active") == Some("1")).then(|| get("Version"))
-    });
-    Ok(active.next().flatten().filter(|v| !v.is_empty() && active.next().is_none()).map(str::to_owned))
+    wc_casc::Build::version(root)
 }
 
 /// When the running game started, or None when it does not run.

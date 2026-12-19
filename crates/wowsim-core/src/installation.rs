@@ -70,18 +70,11 @@ pub(crate) fn checkout() -> Result<PathBuf> {
         .to_owned())
 }
 
-pub fn build() -> Result<String> {
-    let info = std::process::Command::new(companion()?)
-        .args(["items", "build"])
-        .output()?;
-    if !info.status.success() {
-        return Err(String::from_utf8_lossy(&info.stderr).into_owned().into());
-    }
-    Ok(String::from_utf8(info.stdout)?
-        .split_whitespace()
-        .next()
-        .ok_or("missing build")?
-        .to_owned())
+pub fn build() -> Result<wc_casc::Build> {
+    let addons = addons()?;
+    let root = wow_companion_settings::game_root(&addons).ok_or("invalid AddOns path")?;
+    crate::record::file(&root.join(".build.info"));
+    Ok(wc_casc::Build::read(root)?)
 }
 
 use crate::tree::Map;

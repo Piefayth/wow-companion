@@ -1,4 +1,6 @@
 //! Real stdio clients.
+#[path = "support/casc.rs"]
+mod storage_fixture;
 use serde_json::{Value, json};
 use std::{fs, io::{BufRead, BufReader, Write}, process::{Command, Stdio}};
 
@@ -572,10 +574,7 @@ fn corrupt_hotfix_and_malformed_casc_reject_cli_and_mcp() {
     let client = root.join("client/_forever_");
     let addons = client.join("Interface/AddOns");
     let adb = client.join("Cache/ADB/enUS");
-    let casc_data = root.join("client/Data");
-    let casc_dfolder = casc_data.join("data");
-    let casc_cfg = casc_data.join("config/aa/bb");
-    for d in [&tables, &dbd, &addons, &adb, &casc_dfolder, &casc_cfg] {
+    for d in [&tables, &dbd, &addons, &adb] {
         fs::create_dir_all(d).unwrap();
     }
     fs::write(
@@ -639,134 +638,8 @@ fn corrupt_hotfix_and_malformed_casc_reject_cli_and_mcp() {
     };
     reject("DBCache");
 
-    // B. Remove corrupt DBCache.bin and install all 14 malformed CASC tables (204-byte WDC5 headers,
-    // each declaring rec_cnt = 1 with sec_cnt = 0) in a real synthetic CASC archive.
     fs::remove_file(adb.join("DBCache.bin")).unwrap();
-    fs::write(
-        root.join("client/.build.info"),
-        "Active!DEC:1|Product!STRING:0|Version!STRING:0|Build Key!HEX:16\n1|wowf|1.2.3.456|aabbccdd\n",
-    ).unwrap();
-    let all14: &[(u32, u32)] = &[
-        (1284818, 0xB191_1544),
-        (1283021, 0xB94A_5807),
-        (1283022, 0x029D_50FE),
-        (1277741, 0xFFBB_8DC2),
-        (1277743, 0xE0A6_BB08),
-        (1277739, 0xF297_2767),
-        (1277738, 0xD8C5_FD43),
-        (1277742, 0x80A1_A0FA),
-        (6156256, 0x30E3_2F7A),
-        (6156258, 0xC2C8_66AF),
-        (6156257, 0x72FD_7ADB),
-        (1310245, 0x5D8C_EFA6),
-        (1343609, 0x8E74_1A98),
-        (1314689, 0x8645_BB79),
-    ];
-    let wrap_blte_n = |payload: &[u8]| -> Vec<u8> {
-        let mut out = Vec::with_capacity(30 + 9 + payload.len());
-        out.extend_from_slice(&[0u8; 30]);
-        out.extend_from_slice(b"BLTE");
-        out.extend_from_slice(&0u32.to_be_bytes());
-        out.push(b'N');
-        out.extend_from_slice(payload);
-        out
-    };
-    let mut sorted_tables: Vec<(u32, u32)> = all14.to_vec();
-    sorted_tables.sort_by_key(|&(fdid, _)| fdid);
-    let root_ckey = [0x01u8; 16];
-    let root_ekey = [0x81u8; 16];
-    let enc_ekey = [0x80u8; 16];
-    let mut table_entries: Vec<(u32, [u8; 16], [u8; 16], Vec<u8>)> = Vec::new();
-    for (idx, &(fdid, thash)) in sorted_tables.iter().enumerate() {
-        let mut ck = [0x10u8; 16];
-        ck[15] = idx as u8;
-        let mut ek = [0x90u8; 16];
-        ek[8] = idx as u8;
-        let mut wdc = vec![0u8; 204];
-        wdc[0..4].copy_from_slice(b"WDC5");
-        wdc[136..140].copy_from_slice(&1u32.to_le_bytes()); // rec_cnt = 1, sec_cnt = 0
-        wdc[152..156].copy_from_slice(&thash.to_le_bytes());
-        table_entries.push((fdid, ck, ek, wdc));
-    }
-    let mut root_buf = Vec::new();
-    root_buf.extend_from_slice(b"TSFM");
-    root_buf.extend_from_slice(&100u32.to_le_bytes());
-    root_buf.extend_from_slice(&0u32.to_le_bytes());
-    root_buf.extend_from_slice(&(table_entries.len() as u32).to_le_bytes());
-    root_buf.extend_from_slice(&0x1000_0000u32.to_le_bytes());
-    root_buf.extend_from_slice(&0x2u32.to_le_bytes());
-    let mut prev = -1i64;
-    for &(fdid, _, _, _) in &table_entries {
-        let delta = (i64::from(fdid) - prev - 1) as i32;
-        root_buf.extend_from_slice(&delta.to_le_bytes());
-        prev = i64::from(fdid);
-    }
-    for &(_, ck, _, _) in &table_entries {
-        root_buf.extend_from_slice(&ck);
-    }
-    let mut enc_buf = Vec::new();
-    enc_buf.extend_from_slice(b"EN");
-    enc_buf.push(1);
-    enc_buf.push(16);
-    enc_buf.push(16);
-    enc_buf.extend_from_slice(&1u16.to_be_bytes());
-    enc_buf.extend_from_slice(&1u16.to_be_bytes());
-    enc_buf.extend_from_slice(&1u32.to_be_bytes());
-    enc_buf.extend_from_slice(&0u32.to_be_bytes());
-    enc_buf.push(0);
-    enc_buf.extend_from_slice(&0u32.to_be_bytes());
-    enc_buf.extend_from_slice(&root_ckey);
-    enc_buf.extend_from_slice(&[0u8; 16]);
-    let mut page = vec![0u8; 1024];
-    let mut po = 0usize;
-    page[po] = 1;
-    page[po + 6..po + 22].copy_from_slice(&root_ckey);
-    page[po + 22..po + 38].copy_from_slice(&root_ekey);
-    po += 38;
-    for &(_, ck, ek, _) in &table_entries {
-        page[po] = 1;
-        page[po + 6..po + 22].copy_from_slice(&ck);
-        page[po + 22..po + 38].copy_from_slice(&ek);
-        po += 38;
-    }
-    enc_buf.extend_from_slice(&page);
-
-    let mut arc = Vec::new();
-    let mut idx_entries: Vec<([u8; 9], u64, u32)> = Vec::new();
-    let mut push_blob = |ek: &[u8; 16], payload: &[u8]| {
-        let off = arc.len() as u64;
-        let entry = wrap_blte_n(payload);
-        let sz = entry.len() as u32;
-        arc.extend_from_slice(&entry);
-        idx_entries.push((ek[0..9].try_into().unwrap(), off, sz));
-    };
-    push_blob(&enc_ekey, &enc_buf);
-    push_blob(&root_ekey, &root_buf);
-    for (_, _, ek, wdc) in &table_entries {
-        push_blob(ek, wdc);
-    }
-    fs::write(casc_dfolder.join("data.000"), &arc).unwrap();
-    let mut idx = vec![0u8; 24];
-    let head = 8u32;
-    idx[0..4].copy_from_slice(&head.to_le_bytes());
-    idx[15] = 30;
-    let start_off = (8 + head as usize + 15) / 16 * 16;
-    idx.resize(start_off + 8 + idx_entries.len() * 18, 0);
-    idx[start_off..start_off + 4].copy_from_slice(&((idx_entries.len() * 18) as u32).to_le_bytes());
-    for (i, (k9, off, sz)) in idx_entries.iter().enumerate() {
-        let p = start_off + 8 + i * 18;
-        idx[p..p + 9].copy_from_slice(k9);
-        idx[p + 9] = ((off >> 32) & 0xFF) as u8;
-        idx[p + 10..p + 14].copy_from_slice(&(*off as u32).to_be_bytes());
-        idx[p + 14..p + 18].copy_from_slice(&sz.to_le_bytes());
-    }
-    fs::write(casc_dfolder.join("0000000001.idx"), &idx).unwrap();
-    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
-    fs::write(
-        casc_cfg.join("aabbccdd"),
-        format!("encoding = {} {}\nroot = {}\n", hex(&[0u8; 16]), hex(&enc_ekey), hex(&root_ckey)),
-    ).unwrap();
-
+    storage_fixture::write_storage(&root.join("client"), &storage_fixture::malformed_tables(1));
     let snap_casc = Command::new(env!("CARGO_BIN_EXE_wow-companion"))
         .args(["items", "snapshot"])
         .env("LOCALAPPDATA", &root)
@@ -775,7 +648,7 @@ fn corrupt_hotfix_and_malformed_casc_reject_cli_and_mcp() {
     assert!(!snap_casc.status.success(), "14 malformed CASC tables must fail CLI items snapshot: {snap_casc:?}");
     assert!(!items_dir.exists() || fs::read_dir(&items_dir).unwrap().flatten().count() == 0);
 
-    reject("CASC");
+    reject("failed WDC5 decode");
     fs::remove_dir_all(root).unwrap();
 }
 

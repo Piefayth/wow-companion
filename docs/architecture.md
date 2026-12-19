@@ -48,9 +48,9 @@ Build with `./crates/wc-dev/bootstrap.ps1`. The runner in `crates/wc-dev/target/
 
 - **Verification & lint:** `wc-dev verify`, `wc-dev cargo`, `wc-dev queue`, `tools/guard.py`, `crates/wc-dev/tests/repository.rs`
 - Cargo runs the Lua scenarios in `crates/wowsim-core/tests/`, including the Agent, checklist and market suites. Channel tests live in `src/stream/channel/`. Navigation uses `crates/wc-nav/src/harness.rs`.
-- WoWSim builds its asset pack on first use. `wowsim extract` prints the directory keyed by the active Forever build, extractor, UI sources, census and map tables. Verification hashes only that pack. Rust reads the installed client through `wc-casc`, loads Blizzard's UI source and asks the companion for the matching item census and map tables.
+- WoWSim builds its asset pack on first use under `target/wowsim` or the directory set by `WC_UI_CACHE`. `wowsim extract` prints the directory keyed by the active Forever build, extractor, UI sources, census and map tables. Verification hashes only that pack. Rust reads the installed client through `wc-casc`, loads Blizzard's UI source and asks the companion for the matching item census and map tables.
 - The companion runs player research tools natively. Developer previews use `tools/preview.py`.
-- **Offline data & nav builders (dev-only):** `crates/wc-casc`, `crates/wc-nav` (geometry, in-process Recast bake, join, bound, pack, travel, fieldlap, passages), `tools/data/{baseline_pack,compendium_index,eglink,eglink_pack,fetch}.py`, `tools/{pack_publish,places_pack,spells_pack}.py`
+- **Offline data & nav builders (dev-only):** `crates/wc-nav` (geometry, in-process Recast bake, join, bound, pack, travel, fieldlap, passages), `tools/data/{baseline_pack,compendium_index,eglink,eglink_pack,fetch}.py`, `tools/{pack_publish,places_pack,spells_pack}.py`
 
 ## Parts
 Each addon, crate, `src/*.rs` module and agent CLI has a line here. Its entry file's header holds the rest.
@@ -67,7 +67,7 @@ The PC side:
 - `crates/settings`: this PC's `settings.toml`, Blizzard's API client, and the OS behind `platform.rs` (`crates/settings/src/lib.rs`)
 - `crates/setup`: the setup window: hardware, speech models, Python packages, auction data, start with Windows (`crates/setup/src/main.rs`)
 - `crates/wc-dev` contains builds and tests, checks Lua, dependency boundaries and change impact in a standalone binary (`crates/wc-dev/src/main.rs`)
-- `crates/wc-casc` reads the installed Forever build's CASC storage for WoWSim and the walking-map pipeline (`crates/wc-casc/src/lib.rs`)
+- `crates/wc-casc` selects the active Forever build for setup, the companion, WoWSim and navigation. It owns CASC archive and WDC5 table decoding (`crates/wc-casc/src/lib.rs`)
 - `crates/wc-nav`: standalone walking-map pipeline (geometry, vendored Recast in-process bake, mesh join, ALT bound, addon pack, travel facts, fieldlap, passages, and Lua 5.1 nav test suites) (`crates/wc-nav/src/main.rs`)
 - `crates/wc-orch`: the orchestrator: cards in `S:\wc-orch\queue.toml` become merged branches through agent runs, checks, reviews and batched merges, each card's progress a fold over its own journal (`crates/wc-orch/src/lib.rs`)
 - `crates/wc-tickets`: the machine's CPU tickets: a broker every compile, test binary and check asks before it computes, budgeted for whether WoW is running (`crates/wc-tickets/src/lib.rs`)

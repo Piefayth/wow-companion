@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/pad", "crates/voice", "crates/settings", "crates/agent-catalog"]
+members = ["crates/wc-casc", "crates/pad", "crates/voice", "crates/settings", "crates/agent-catalog"]
 # crates/setup, crates/wc-dev and crates/wowsim-core are workspaces of their own (each
 # manifest's `[workspace]`), so GUI, developer tooling and simulator dependencies stay
 # out of daemon builds wherever the checkout sits.
@@ -16,6 +16,7 @@ rust-version = "1.85"
 publish = false
 
 [dependencies]
+wc-casc = { path = "crates/wc-casc" }
 wow-companion-pad = { path = "crates/pad" }
 wow-companion-settings = { path = "crates/settings" }
 agent-catalog = { path = "crates/agent-catalog" }

@@ -1,5 +1,3 @@
-[workspace]
-
 [package]
 name = "wc-casc"
 version = "0.1.0"

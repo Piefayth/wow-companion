@@ -12,10 +12,6 @@ pub fn home_dir() -> PathBuf {
     local_app_data().join("wow-companion")
 }
 
-pub fn nav_home_dir() -> PathBuf {
-    home_dir().join("nav")
-}
-
 fn addons_dir() -> Option<PathBuf> {
     wow_companion_settings::Settings::read().ok()?.get("addons").map(PathBuf::from)
 }
@@ -40,7 +36,7 @@ pub fn installed_build() -> Result<wc_casc::Build> {
 }
 
 pub fn storage() -> Result<wc_casc::Storage> {
-    installed_build()?.open(&nav_home_dir())
+    installed_build()?.open()
 }
 
 /// Find the checkout root holding `addon/` and `crates/`.

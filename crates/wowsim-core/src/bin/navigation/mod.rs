@@ -58,7 +58,7 @@ fn observations(mut visit: impl FnMut(&V) -> Result<()>) -> Result<()> {
 }
 
 fn capture(path: &Path) -> Result<()> {
-    let maps = installation::regions(&installation::gamedata(&installation::build()?)?)?;
+    let maps = installation::regions(&installation::gamedata(&installation::build()?.version)?)?;
     let mut walks = vec![];
     let mut points: Vec<V> = vec![];
     let (mut side, mut speed) = (V::Null, V::Null);

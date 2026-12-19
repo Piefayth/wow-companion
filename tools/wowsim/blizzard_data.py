@@ -7,7 +7,7 @@ import subprocess
 import sys
 from functools import cache
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 _TOOLS_DIR = Path(__file__).resolve().parents[1]
 if str(_TOOLS_DIR) not in sys.path:
@@ -16,7 +16,6 @@ if str(_TOOLS_DIR) not in sys.path:
 import guard  # noqa: E402
 import luagame  # noqa: E402
 
-UI_CACHE = _TOOLS_DIR.parent / "target" / "wowsim"
 CRATE = _TOOLS_DIR.parent / "crates" / "wowsim-core"
 
 
@@ -55,18 +54,6 @@ _ENGINE_DATA_JSON = Path(__file__).resolve().parent / "forever_1601_engine_data.
 
 def _load_engine_data() -> Dict[str, Any]:
     return json.loads(_ENGINE_DATA_JSON.read_bytes())
-
-
-def get_cache_dir(cache_dir: Optional[str | Path] = None) -> Path:
-    p = Path(cache_dir) if cache_dir is not None else UI_CACHE
-    p.mkdir(parents=True, exist_ok=True)
-    return p
-
-
-def _atomic_write_bytes(path: Path, data: bytes) -> None:
-    tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
-    tmp.write_bytes(data)
-    os.replace(tmp, path)
 
 
 def _lua_quote(s: str) -> str:
