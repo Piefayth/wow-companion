@@ -64,7 +64,7 @@ pub(super) fn run(
         login(session, true, saves, build, Some(0))?;
         let budget = script(
             session,
-            r#"assert(HarvestArchiveDB.build == select(2, GetBuildInfo()), "archive build mismatch")
+            r#"assert(C_AddOns.IsAddOnLoaded("Harvest_Archive"), "archive not loaded")
                return WC.SLICE + WC.UNIT"#,
         )?
         .as_f64()

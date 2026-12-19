@@ -20,13 +20,9 @@ import guard
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / "target" / "work-budget"
 SHARED = "probe-windows-findings"
-# 6ad33332 recorded P.Rate() in tools/input_latency_baseline.json. The measured rate
-# was 127,809 VM instructions/ms.
-# Choose the nearest power of two so WC.Perf.Call subtracts equal spans exactly
-# at every clock offset. Both native WoWSim and Lupa use this frozen calibration.
+# Round the measured 127,809 instructions/ms to a power of two so WC.Perf.Call
+# subtracts equal spans exactly at every clock offset, as in native WoWSim.
 INSTR_PER_MS = 1 << 17
-# One 60 Hz frame budget in VM instructions (16.67 ms * INSTR_PER_MS).
-FRAME_BUDGET_INSTR = (1000 * INSTR_PER_MS) // 60
 
 
 @cache
