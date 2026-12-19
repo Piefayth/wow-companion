@@ -577,7 +577,7 @@ mod tests {
             .unwrap();
         // c1: prior review verdict + running work job with `said` behind >8 commands and edits.
         store.record("c1", Event::Launched { job: "rev-1".into(), kind: JobKind::Review, slot: "slot-1".into() }).unwrap();
-        store.record("c1", Event::Finished { job: "rev-1".into(), outcome: Outcome::MustFix { summary: "fix it".into(), items: vec!["x".into()], backlog: vec![] } }).unwrap();
+        store.record("c1", Event::Finished { job: "rev-1".into(), outcome: Outcome::MustFix { session: None, summary: "fix it".into(), items: vec!["x".into()], backlog: vec![], attachments: vec![] } }).unwrap();
         store.feed("c1", Some("rev-1"), "info", "Reviewer verdict: must_fix");
         store.record("c1", Event::Launched { job: "work-2".into(), kind: JobKind::Work, slot: "slot-1".into() }).unwrap();
         store.feed("c1", Some("work-2"), "said", "First thought");
@@ -588,7 +588,7 @@ mod tests {
         }
         // c2: prior review verdict + running work job that has not spoken yet.
         store.record("c2", Event::Launched { job: "rev-old".into(), kind: JobKind::Review, slot: "slot-2".into() }).unwrap();
-        store.record("c2", Event::Finished { job: "rev-old".into(), outcome: Outcome::MustFix { summary: "old".into(), items: vec!["y".into()], backlog: vec![] } }).unwrap();
+        store.record("c2", Event::Finished { job: "rev-old".into(), outcome: Outcome::MustFix { session: None, summary: "old".into(), items: vec!["y".into()], backlog: vec![], attachments: vec![] } }).unwrap();
         store.feed("c2", Some("rev-old"), "info", "Old reviewer verdict");
         store.feed("c2", Some("rev-old"), "said", "Old reviewer narration");
         store.record("c2", Event::Launched { job: "work-fresh".into(), kind: JobKind::Work, slot: "slot-2".into() }).unwrap();

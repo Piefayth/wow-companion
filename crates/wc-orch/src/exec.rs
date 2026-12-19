@@ -126,6 +126,10 @@ fn tools(job: &JobSpec, dir: &Path) -> Option<PathBuf> {
     Some(dir.join(&job.policy.tool_dir)).filter(|p| !job.policy.tool_dir.is_empty() && p.is_dir())
 }
 
+fn attachment_names(card: &JobCard) -> Vec<String> {
+    card.attachments.iter().filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).collect()
+}
+
 fn work(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) -> Result<Outcome> {
     let card = &job.cards[0];
     let dir = worktree(job, Some(&card.branch))?;
@@ -137,11 +141,7 @@ fn work(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) 
     git::commit_all(&dir, &format!("WIP: {} (committed by the orchestrator after the agent's turn)", card.id))?;
     let head = git::rev(&dir, "HEAD")?;
     let session = report.session.map(|id| Session { worker: card.worker.clone(), id });
-    let attachments: Vec<String> = card
-        .attachments
-        .iter()
-        .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-        .collect();
+    let attachments = attachment_names(card);
     Ok(match report.failure {
         None => Outcome::Worked { session, head, summary: clip(report.last_message.trim(), 2000), attachments },
         Some(reason) => Outcome::AgentFailed { session, reason },
@@ -151,10 +151,12 @@ fn work(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) 
 fn review(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) -> Result<Outcome> {
     let card = &job.cards[0];
     let dir = worktree(job, Some(&card.branch))?;
-    let report = run_agent(store, job, agents, &dir, &card.prompt, None, live)?;
+    let report = run_agent(store, job, agents, &dir, &card.prompt, card.resume.as_deref(), live)?;
+    let session = report.session.map(|id| Session { worker: card.worker.clone(), id });
+    let attachments = attachment_names(card);
     Ok(match report.failure {
-        None => prompts::verdict(&report.last_message),
-        Some(reason) => Outcome::AgentFailed { session: None, reason },
+        None => prompts::verdict(&report.last_message, session, attachments),
+        Some(reason) => Outcome::AgentFailed { session, reason },
     })
 }
 
