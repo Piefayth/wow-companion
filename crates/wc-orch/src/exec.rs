@@ -86,16 +86,17 @@ pub fn run(store: &Store, job: &JobSpec, agents: &dyn Agents) -> Result<()> {
     if owns(store, job)? {
         let _ = git::git_ok(&Path::new(&job.policy.pool).join(&job.slot), &["checkout", "-q", "--detach"]);
     }
-    // Leave `SlotLive` on error so `runner::tick` reads its spent tokens when recording `Lost`.
+    // Clear `SlotLive` only after `Finished` is recorded, so an error or crash before then still
+    // leaves `SlotLive.tokens` for `runner::tick` to record on `Lost`.
     let outcome = outcome.inspect_err(|e| {
         for c in &job.cards {
             store.feed(&c.id, Some(&job.id), "error", format!("{:?} job failed: {e:#}", job.kind));
         }
     })?;
-    store.clear_slot_live(&job.slot, &job.id);
     if let Some((outcome, tokens)) = outcome {
         finish(store, job, outcome, tokens)?;
     }
+    store.clear_slot_live(&job.slot, &job.id);
     Ok(())
 }
 
