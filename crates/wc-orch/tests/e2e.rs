@@ -510,6 +510,103 @@ fn a_card_stopped_during_its_merge_never_lands() {
     assert_eq!(git(&w.repo, &["rev-parse", "main"]).unwrap(), base, "a stopped card landed");
 }
 
+/// Write a check command that commits `file` on `main` in `w.repo` the first time it runs,
+/// simulating an outside landing while a merge batch is being checked.
+fn write_move_base_check(w: &World, file: &str, body: &str) -> Vec<String> {
+    let script = w.root.join("move-base.cmd");
+    let content = format!(
+        "@echo off\r\n\
+         if exist \"%~dp0moved.flag\" exit /b 0\r\n\
+         echo 1>\"%~dp0moved.flag\"\r\n\
+         echo {body}>\"%~dp0repo\\{file}\"\r\n\
+         git -C \"%~dp0repo\" add \"{file}\" || exit /b 1\r\n\
+         git -C \"%~dp0repo\" commit -q -m \"outside landing\" || exit /b 1\r\n"
+    );
+    fs::write(&script, content).unwrap();
+    vec!["cmd".into(), "/C".into(), script.to_string_lossy().into_owned()]
+}
+
+/// Base moving while a merge batch is being checked releases the batch with no try spent and
+/// retries the full batch on the new base.
+#[test]
+fn a_moved_base_during_merge_checks_retries_the_merge_without_spending_a_try() {
+    use wc_orch::machine::{Event, Outcome};
+    let w = world("moved-base-merge", vec![card("a", "P1"), card("b", "P1")], |_| {});
+    ready(&w, &["a", "b"]);
+    let check_cmd = write_move_base_check(&w, "outside.txt", "outside");
+    w.store
+        .edit_queue(|q| {
+            q.policy.checks = vec![check_cmd];
+            Ok(())
+        })
+        .unwrap();
+    let before: Vec<u32> = View::read(&w.store).unwrap().states.iter().map(|s| s.remaining).collect();
+    let agents = Scripted {
+        calls: Mutex::new(Vec::new()),
+        act: |id: &str, _: &Request, _| panic!("moved base should never send {id} back to an agent"),
+    };
+    let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
+    let v = settle(&w, &mut l);
+
+    let batch = vec!["a".to_string(), "b".to_string()];
+    assert_eq!(l.jobs, vec![(JobKind::Merge, batch.clone()), (JobKind::Merge, batch)]);
+    for (i, id) in ["a", "b"].iter().enumerate() {
+        assert!(matches!(stage(&v, id), Stage::Done { landed: Some(_), .. }), "{id}: {:?}", stage(&v, id));
+        assert_eq!(v.states[i].remaining, before[i], "{id} spent a try on moved base");
+        assert_eq!(v.states[i].tally.lost, 0);
+        assert_eq!(v.states[i].tally.merges, 2);
+        let journal = w.store.journal(id).unwrap();
+        assert!(journal.iter().any(|e| matches!(e.event, Event::Released { .. })), "{id} missing Released");
+        assert!(
+            !journal.iter().any(|e| matches!(e.event, Event::Finished { outcome: Outcome::MergeFailed { .. }, .. })),
+            "{id} should not record MergeFailed when base moved"
+        );
+    }
+    let files = git(&w.repo, &["ls-files"]).unwrap();
+    assert!(files.contains("outside.txt") && files.contains("a.txt") && files.contains("b.txt"), "{files}");
+    assert_eq!(git(&w.repo, &["status", "--porcelain"]).unwrap(), "");
+    let _ = fs::remove_dir_all(&w.root);
+}
+
+/// If the outside landing that moved base actually conflicts with the card, the first merge
+/// releases without spending a try, and only the real conflict on the new base sends the card
+/// back to the worker.
+#[test]
+fn a_moved_base_that_conflicts_on_retry_sends_the_card_back_to_work() {
+    use wc_orch::machine::{Event, Outcome};
+    let w = world("moved-base-conflict", vec![card("a", "P1")], |_| {});
+    ready(&w, &["a"]);
+    let check_cmd = write_move_base_check(&w, "a.txt", "outside conflict");
+    w.store
+        .edit_queue(|q| {
+            q.policy.checks = vec![check_cmd];
+            Ok(())
+        })
+        .unwrap();
+    let before = View::read(&w.store).unwrap().states[0].remaining;
+    let agents = Scripted {
+        calls: Mutex::new(Vec::new()),
+        act: |id: &str, req: &Request, n: usize| {
+            resolve_or(id, req, n, || panic!("expected merge-conflict feedback, got: {}", req.prompt));
+            worked(id)
+        },
+    };
+    let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
+    let v = settle(&w, &mut l);
+
+    assert!(matches!(stage(&v, "a"), Stage::Done { landed: Some(_), .. }), "{:?}", stage(&v, "a"));
+    let kinds: Vec<JobKind> = l.jobs.iter().map(|(k, _)| *k).collect();
+    assert_eq!(kinds, vec![JobKind::Merge, JobKind::Merge, JobKind::Work, JobKind::Check, JobKind::Merge]);
+    assert_eq!(v.states[0].remaining, before - 1, "only the real conflict on retry spends a try");
+    let journal = w.store.journal("a").unwrap();
+    assert_eq!(journal.iter().filter(|e| matches!(e.event, Event::Released { .. })).count(), 1);
+    assert_eq!(
+        journal.iter().filter(|e| matches!(e.event, Event::Finished { outcome: Outcome::MergeFailed { .. }, .. })).count(),
+        1
+    );
+    let _ = fs::remove_dir_all(&w.root);
+}
+
 /// A player's answer binds the reviewer too, not only the worker it was given to; the review runs
 /// on the card's reviewer agent and model.
 #[test]
