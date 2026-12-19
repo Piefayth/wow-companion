@@ -83,7 +83,7 @@ pub fn run(store: &Store) -> Result<Report> {
                 report.landed.push((id.clone(), commit));
             }
             other => {
-                record(Event::Stopped)?;
+                record(Event::Stopped { tokens: 0 })?;
                 let answer = s(t, "decision_answer").map(|a| format!("; its last answer was: {a}")).unwrap_or_default();
                 store.feed(&id, None, "info", format!("Imported from the old orchestrator ({other}): parked{answer}"));
                 report.parked.push((id.clone(), other.to_string()));

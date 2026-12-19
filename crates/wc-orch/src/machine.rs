@@ -111,11 +111,15 @@ pub enum Event {
     /// A human opens the card again with a fresh budget, optionally telling the worker something.
     Granted { answer: Option<String> },
     /// A human stops the card; the running job is killed and its result ignored.
-    Stopped,
+    Stopped {
+        #[serde(default, skip_serializing_if = "is_zero")]
+        tokens: u64,
+    },
     /// A human archives the card; hidden off the board and auto-deleted after `archive_days`.
     Archived,
     Launched { job: JobId, kind: JobKind, slot: String },
-    /// Ignored unless `job` names the running job, so a late or duplicate result changes nothing.
+    /// State transitions apply only when `job` names the running job, so a late or duplicate
+    /// result never moves the card; `Spent` still counts its `tokens`.
     Finished {
         job: JobId,
         outcome: Outcome,
@@ -123,7 +127,11 @@ pub enum Event {
         tokens: u64,
     },
     /// The running job's process is gone without a result.
-    Lost { job: JobId },
+    Lost {
+        job: JobId,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        tokens: u64,
+    },
     /// The player stopped another card of this card's merge batch, which killed the job: the card
     /// waits for its next merge with nothing spent.
     Released { job: JobId },
@@ -182,7 +190,7 @@ impl WorkReason {
     }
 }
 
-/// Job run counts per step (for the board's step bar), lost jobs, and total agent tokens.
+/// Job run counts per step (for the board's step bar) plus lost jobs.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Tally {
     pub work: u32,
@@ -190,7 +198,6 @@ pub struct Tally {
     pub reviews: u32,
     pub merges: u32,
     pub lost: u32,
-    pub tokens: u64,
 }
 
 /// One agent role's session memory on a card (shared by worker and reviewer): which session lives
@@ -374,7 +381,7 @@ impl TaskState {
                 let recheck = matches!(self.stage, Stage::BaseBroken { .. }) && answered.is_none();
                 self.stage = if recheck { Stage::Check } else { Stage::Work };
             }
-            Event::Stopped => {
+            Event::Stopped { .. } => {
                 if self.is_landed() {
                     return;
                 }
@@ -408,7 +415,7 @@ impl TaskState {
                     JobKind::Merge => self.tally.merges += 1,
                 }
             }
-            Event::Lost { job } => {
+            Event::Lost { job, .. } => {
                 let Some(kind) = self.take_running(job) else {
                     return;
                 };
@@ -423,7 +430,7 @@ impl TaskState {
             Event::Released { job } => {
                 self.take_running(job);
             }
-            Event::Finished { job, outcome, tokens } => {
+            Event::Finished { job, outcome, .. } => {
                 let Some(kind) = self.take_running(job) else {
                     return;
                 };
@@ -433,7 +440,6 @@ impl TaskState {
                     self.spend(stage, format!("The {kind:?} job reported an outcome for another kind of job."));
                     return;
                 }
-                self.tally.tokens = self.tally.tokens.saturating_add(*tokens);
                 self.finish(rules, job, outcome);
             }
         }
@@ -682,7 +688,7 @@ mod tests {
         match &s.running {
             None => vec![Event::Launched { job: "j".into(), kind: s.next_job().unwrap(), slot: "slot-1".into() }],
             Some(r) => {
-                let mut v = vec![Event::Lost { job: "j".into() }];
+                let mut v = vec![Event::Lost { job: "j".into(), tokens: 0 }];
                 for kind in [JobKind::Work, JobKind::Check, JobKind::Review, JobKind::Merge] {
                     for outcome in outcomes(kind) {
                         let _ = r;
@@ -723,7 +729,7 @@ mod tests {
         for s in all_states() {
             for e in [
                 Event::Finished { job: "other".into(), outcome: Outcome::Landed { commit: "c".into() }, tokens: 0 },
-                Event::Lost { job: "other".into() },
+                Event::Lost { job: "other".into(), tokens: 0 },
             ] {
                 let mut t = s.clone();
                 t.apply(RULES, &e);
@@ -765,7 +771,7 @@ mod tests {
                 .into_iter()
                 .map(|outcome| Event::Finished { job: "j".into(), outcome, tokens: 0 })
                 .collect();
-            ends.push(Event::Lost { job: "j".into() });
+            ends.push(Event::Lost { job: "j".into(), tokens: 0 });
             let mut worst = 0;
             for e in ends {
                 let mut t = launched.clone();
@@ -827,7 +833,7 @@ mod tests {
         assert!(s.feedback[0].contains("boom"));
         s.apply(r, &Event::Launched { job: "3".into(), kind: JobKind::Work, slot: "slot-1".into() });
         assert!(s.feedback.is_empty());
-        s.apply(r, &Event::Lost { job: "3".into() });
+        s.apply(r, &Event::Lost { job: "3".into(), tokens: 0 });
         assert!(matches!(s.stage, Stage::Decide { .. }));
         assert!(!s.holds_slot());
 
@@ -898,7 +904,7 @@ mod tests {
     fn stop_parks_from_anywhere_but_landed_and_ignores_the_late_result() {
         let mut s = TaskState::new(RULES);
         s.apply(RULES, &Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() });
-        s.apply(RULES, &Event::Stopped);
+        s.apply(RULES, &Event::Stopped { tokens: 0 });
         assert_eq!(s.stage, Stage::Parked);
         let parked = s.clone();
         s.apply(RULES, &Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![], outputs: vec![] }, tokens: 0 });
@@ -968,7 +974,7 @@ mod tests {
 
         // Lost work -> Retry
         s.apply(r, &Event::Launched { job: "w1".into(), kind: JobKind::Work, slot: "slot-1".into() });
-        s.apply(r, &Event::Lost { job: "w1".into() });
+        s.apply(r, &Event::Lost { job: "w1".into(), tokens: 0 });
         assert_eq!(s.work_reason, WorkReason::Retry);
 
         // Failed check -> FixChecks
@@ -988,10 +994,10 @@ mod tests {
         assert_eq!(s.work_reason, WorkReason::FixReview);
 
         // Plain grant after stop preserves prior reason; answered grant sets Answer.
-        s.apply(r, &Event::Stopped);
+        s.apply(r, &Event::Stopped { tokens: 0 });
         s.apply(r, &Event::Granted { answer: None });
         assert_eq!(s.work_reason, WorkReason::FixReview);
-        s.apply(r, &Event::Stopped);
+        s.apply(r, &Event::Stopped { tokens: 0 });
         s.apply(r, &Event::Granted { answer: Some("do x".into()) });
         assert_eq!(s.work_reason, WorkReason::Answer);
 
@@ -1003,31 +1009,25 @@ mod tests {
     }
 
     #[test]
-    fn tally_tokens_sums_finished_agent_runs_and_skips_zero_in_json() {
-        let old: Event = serde_json::from_str(r#"{"event":"finished","job":"1","outcome":{"outcome":"landed","commit":"abc"}}"#).unwrap();
-        assert_eq!(old, Event::Finished { job: "1".into(), outcome: Outcome::Landed { commit: "abc".into() }, tokens: 0 });
-        assert!(!serde_json::to_string(&old).unwrap().contains("tokens"));
+    fn event_tokens_round_trip_and_older_entries_default_to_zero() {
+        let old_fin: Event = serde_json::from_str(r#"{"event":"finished","job":"1","outcome":{"outcome":"landed","commit":"abc"}}"#).unwrap();
+        assert_eq!(old_fin, Event::Finished { job: "1".into(), outcome: Outcome::Landed { commit: "abc".into() }, tokens: 0 });
+        assert!(!serde_json::to_string(&old_fin).unwrap().contains("tokens"));
 
-        let with_tok = Event::Finished { job: "1".into(), outcome: Outcome::AgentFailed { session: None, reason: "quota".into() }, tokens: 12_500 };
-        assert!(serde_json::to_string(&with_tok).unwrap().contains(r#""tokens":12500"#));
+        let old_lost: Event = serde_json::from_str(r#"{"event":"lost","job":"1"}"#).unwrap();
+        assert_eq!(old_lost, Event::Lost { job: "1".into(), tokens: 0 });
+        assert!(!serde_json::to_string(&old_lost).unwrap().contains("tokens"));
 
-        let r = Rules { tries: 4, max_batch: 1, review: true, deliver: Deliver::Base };
-        let ev = [
-            Event::Launched { job: "w1".into(), kind: JobKind::Work, slot: "slot-1".into() },
-            Event::Finished { job: "w1".into(), outcome: Outcome::AgentFailed { session: None, reason: "quota".into() }, tokens: 12_500 },
-            // Stale duplicate for w1 must not double-count.
-            Event::Finished { job: "w1".into(), outcome: Outcome::AgentFailed { session: None, reason: "quota".into() }, tokens: 12_500 },
-            Event::Launched { job: "w2".into(), kind: JobKind::Work, slot: "slot-1".into() },
-            Event::Finished { job: "w2".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![], outputs: vec![] }, tokens: 800_000 },
-            Event::Launched { job: "c1".into(), kind: JobKind::Check, slot: "slot-1".into() },
-            Event::Finished { job: "c1".into(), outcome: Outcome::Passed { base: "b".into(), head: "h".into() }, tokens: 0 },
-            Event::Launched { job: "r1".into(), kind: JobKind::Review, slot: "slot-1".into() },
-            Event::Finished { job: "r1".into(), outcome: Outcome::Approved { session: None, summary: String::new(), backlog: vec![], attachments: vec![] }, tokens: 55_000 },
-            Event::Launched { job: "m1".into(), kind: JobKind::Merge, slot: "merge".into() },
-            Event::Finished { job: "m1".into(), outcome: Outcome::Landed { commit: "abc".into() }, tokens: 0 },
-        ];
-        let s = TaskState::fold(r, &ev);
-        assert_eq!(s.tally.tokens, 867_500);
+        let old_stop: Event = serde_json::from_str(r#"{"event":"stopped"}"#).unwrap();
+        assert_eq!(old_stop, Event::Stopped { tokens: 0 });
+        assert!(!serde_json::to_string(&old_stop).unwrap().contains("tokens"));
+
+        let fin = Event::Finished { job: "1".into(), outcome: Outcome::AgentFailed { session: None, reason: "quota".into() }, tokens: 12_500 };
+        assert!(serde_json::to_string(&fin).unwrap().contains(r#""tokens":12500"#));
+        let lost = Event::Lost { job: "2".into(), tokens: 34_000 };
+        assert!(serde_json::to_string(&lost).unwrap().contains(r#""tokens":34000"#));
+        let stop = Event::Stopped { tokens: 56_000 };
+        assert!(serde_json::to_string(&stop).unwrap().contains(r#""tokens":56000"#));
     }
 
     #[test]

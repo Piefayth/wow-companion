@@ -1269,7 +1269,7 @@ function patchColumn(host, items) {
 
 function landedFacts(c) {
   const total = spentTotal(c);
-  const tokens = c.state.tally.tokens || 0;
+  const tokens = c.spent.tokens || 0;
   const facts = [];
   if (total) facts.push(`<span><b>${fmtDur(total)}</b></span>`);
   if (tokens) facts.push(`<span><b>${fmtTokens(tokens)}</b> tokens</span>`);
