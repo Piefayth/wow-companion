@@ -26,4 +26,4 @@ Data_turnIn_6ed9e08c4c0f5aa8.lua
 Data_creaturePay_46615ef1d8a84ef2.lua
 Data_factionRep_ebcc9b393194f3f3.lua
 Data_also_49ca287904e06a7a.lua
-Data_Index_2a629511d4fad100.lua
+Data_Index_0314d95cfbe6713e.lua

@@ -662,7 +662,7 @@ function UI.more(it, current)
 		if map and C.Map(map) then add("Map", function() UI.openSubjectMap(map) end) end
 		if it and it.tile and it.slot then
 			local slot, curKey = it.slot, it.service
-			for _, p in ipairs(FX.PICKS) do
+			for _, p in ipairs(FX.HOME_PICKS) do
 				if p.key ~= curKey then
 					local name = p.short or p.name
 					local label = ("|T%s:16:16:0:0|t %s"):format(FX.pickIcon(p), name)
