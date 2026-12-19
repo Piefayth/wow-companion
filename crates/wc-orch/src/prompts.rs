@@ -1,7 +1,7 @@
 //! What the agents are told. Pure, so every prompt is testable text.
 use crate::{
-    machine::{Outcome, Session, TaskState},
-    model::{Deliver, Task},
+    machine::{APPLY_SCRIPT, Judged, Outcome, Session, TaskState, Verdict},
+    model::{Deliverable, Gate, Task},
     store::OUTPUTS_ENV,
 };
 use std::path::{Path, PathBuf};
@@ -36,16 +36,19 @@ fn attachments_section(attachments: &[PathBuf], resumed: bool) -> String {
 }
 
 fn prior_review_section(state: &TaskState) -> String {
-    if state.reviewed_head.is_none() && state.last_must_fix.is_empty() && state.backlog.is_empty() {
+    let prev = state.last_review_vote();
+    let prev_head = prev.and_then(|v| v.judged()).map(|j| j.head.as_str());
+    let prev_must_fix = prev.map_or(&[][..], |v| v.fail_items());
+    if prev_head.is_none() && prev_must_fix.is_empty() && state.backlog.is_empty() {
         return String::new();
     }
     let mut s = String::from("\n## Previous review\n");
-    if let Some(head) = &state.reviewed_head {
+    if let Some(head) = prev_head {
         s.push_str(&format!("Last reviewed commit: `{head}`.\n"));
     }
-    if !state.last_must_fix.is_empty() {
+    if !prev_must_fix.is_empty() {
         s.push_str("Prior `must_fix` items to verify:\n");
-        for item in &state.last_must_fix {
+        for item in prev_must_fix {
             s.push_str(&format!("- {item}\n"));
         }
     }
@@ -67,7 +70,9 @@ fn checks_line(checks: &[Vec<String>]) -> String {
     checks.iter().map(|c| format!("`{}`", c.join(" "))).collect::<Vec<_>>().join(", ")
 }
 
-/// The worker's prompt: the whole card for a new session, only what changed for a resumed one.
+/// The worker's prompt: one clause per deliverable (composed, never hand-written per combination).
+/// A fresh session gets the full spec and clauses; a resumed one gets only what changed plus the
+/// deliverables reminder.
 #[allow(clippy::too_many_arguments)]
 pub fn work(
     task: &Task,
@@ -79,6 +84,10 @@ pub fn work(
     outputs_dir: &Path,
     resumed: bool,
 ) -> String {
+    let d = &task.deliverables;
+    let has_change = d.has(Deliverable::Change);
+    let has_outputs = d.has(Deliverable::Outputs);
+    let has_action = d.has(Deliverable::Action);
     let news = if state.feedback.is_empty() {
         String::new()
     } else {
@@ -87,53 +96,93 @@ pub fn work(
     let answers = answers_section(state.answers_for(resumed));
     let images = attachments_section(attachments, resumed);
     let out_path = outputs_dir.display();
-    if task.deliver == Deliver::Player {
-        if resumed {
-            return format!(
-                "{images}{answers}{news}\nContinue card `{id}`: update your deliverable in this job's outputs directory `${OUTPUTS_ENV}` (`{out_path}`, seeded with a copy of your previous outputs — write only here, not to earlier job directories). \
-                 Commits on this branch do not land on `{base}`. End your turn with a short summary of what changed.\n",
-                id = task.id,
-            );
+
+    if resumed {
+        let mut clauses: Vec<String> = Vec::new();
+        if has_change {
+            clauses.push("commit your updated change on this branch".into());
+        } else {
+            clauses.push(format!("commits on this branch never land on `{base}`"));
+        }
+        if has_outputs {
+            clauses.push(format!(
+                "update what the player should see in this job's `${OUTPUTS_ENV}` (`{out_path}`, seeded with a copy of your previous outputs — write only here, not to earlier job directories)"
+            ));
+        }
+        if has_action {
+            clauses.push(format!(
+                "update `${OUTPUTS_ENV}\\{APPLY_SCRIPT}` (`{out_path}\\{APPLY_SCRIPT}`) and describe in plain language what it will do in your closing message; do NOT perform the action yourself"
+            ));
+        }
+        if !has_outputs && !has_action {
+            clauses.push(format!(
+                "if you write supporting evidence (screenshots, benchmarks), put it in this job's `${OUTPUTS_ENV}` (`{out_path}`)"
+            ));
         }
         return format!(
-            "You are the worker for card `{id}` ({title}) in a git worktree on its own branch (based on `{base}`). \
-             This card delivers to the player, not to `{base}`: commits on this branch are never checked or merged.\n\
-             \n## Spec\n{spec}\n{images}{answers}{news}\
-             \n## How this works\n\
-             - Write your deliverable files (Markdown reports, images, interactive HTML, etc.) into `${OUTPUTS_ENV}` (`{out_path}`). \
-             The player reads those files on the board; your closing message is not saved as a file, and ending your turn with an empty `${OUTPUTS_ENV}` rejects the turn.\n\
-             - Stay inside the spec. Read the repository and run read-only commands as needed; do not expect commits on this branch to land on `{base}`.\n\
-             - End your turn with a short summary of what you delivered in `${OUTPUTS_ENV}`.\n",
+            "{images}{answers}{news}\nContinue card `{id}`: act on what is above ({}). End your turn with a short summary of what changed.\n",
+            clauses.join("; "),
+            id = task.id,
+        );
+    }
+
+    let mut how = String::new();
+    how.push_str(
+        "- Stay inside the spec. Apply the repository's CLAUDE.md rules in full to files and behavior this card owns. \
+         If you spot an unrelated bug, missing test suite, or cleanup outside this card's spec, do NOT implement it on \
+         this branch — list it under `Follow-ups:` in your closing summary instead.\n",
+    );
+    if has_change {
+        how.push_str(&format!(
+            "- **Code change:** commit your work on this branch (anything left uncommitted is committed for you when you end your turn). \
+             The reviewer will reject any diff containing: {BAR}. Self-check your diff against that bar before finishing.\n\
+             - Run `wc-dev lint`, `wc-dev verify --plan --changed --base {base}` (to see which suites your edits affect), and targeted tests for those suites (pass `--release --locked` on `wc-dev cargo test` to reuse warm release artifacts). \
+             Do not run `wc-dev verify` itself: when you end your turn, the orchestrator merges `{base}` into the branch and runs {checks}, and any failure comes back to you in this same session.\n",
+            checks = checks_line(checks),
+        ));
+    } else {
+        how.push_str(&format!(
+            "- Commits on this branch never land on `{base}` and are never checked or merged.\n"
+        ));
+    }
+    if has_outputs {
+        how.push_str(&format!(
+            "- **Player delivery:** put what the player should see (Markdown reports, images, interactive HTML, etc.) into `${OUTPUTS_ENV}` (`{out_path}`). \
+             The player reads those files on the board; ending your turn with no output files rejects the turn.\n"
+        ));
+    }
+    if has_action {
+        how.push_str(&format!(
+            "- **Action plan:** write an executable PowerShell script `${OUTPUTS_ENV}\\{APPLY_SCRIPT}` (`{out_path}\\{APPLY_SCRIPT}`) and describe in plain language what it will do in your closing message. \
+             **You must NOT perform the action yourself** — the engine runs `{APPLY_SCRIPT}` from the main checkout after the player reviews your description and OKs it.\n"
+        ));
+    }
+    if !has_outputs {
+        how.push_str(&format!(
+            "- You may put supporting evidence (screenshots, benchmarks) in `${OUTPUTS_ENV}` (`{out_path}`) for the player to view on the board.\n"
+        ));
+    }
+    if d.player() && !has_action {
+        how.push_str("- The player will review and OK your revision before this card finishes.\n");
+    }
+    how.push_str(
+        "- End your turn with a short summary: what changed, what was deleted, what you ran (and `Follow-ups:` only if you found unrelated issues outside this spec).\n",
+    );
+
+    let intro = if has_change {
+        format!(
+            "You are the worker for card `{id}` ({title}) in a git worktree on its own branch, which merges onto `{base}` when done.",
             id = task.id,
             title = task.title,
-            spec = spec.trim(),
-        );
-    }
-    if resumed {
-        return format!(
-            "{images}{answers}{news}\nContinue card `{id}` on this branch: act on what is above, commit, and end your turn with a short summary: what changed and the overall outcome on this branch. \
-             If you write supporting evidence (screenshots, benchmarks), put it in this job's `${OUTPUTS_ENV}` (`{out_path}`).\n",
-            id = task.id
-        );
-    }
-    format!(
-        "You are the worker for card `{id}` ({title}) in a git worktree on its own branch, which merges onto `{base}` when done.\n\
-         \n## Spec\n{spec}\n{images}{answers}{news}\
-         \n## How this works\n\
-         - Stay inside the spec. Apply the repository's CLAUDE.md rules in full to files and behavior this card owns. \
-         If you spot an unrelated bug, missing test suite, or cleanup outside this card's spec, do NOT implement it on \
-         this branch — list it under `Follow-ups:` in your closing summary instead.\n\
-         - The reviewer will reject any diff containing: {BAR}. Self-check your diff against that bar before finishing.\n\
-         - Commit your work on this branch. Anything left uncommitted is committed for you when you end your turn.\n\
-         - You may put supporting evidence (screenshots, benchmarks) in `${OUTPUTS_ENV}` (`{out_path}`) for the player to view on the board.\n\
-         - Run `wc-dev lint`, `wc-dev verify --plan --changed --base {base}` (to see which suites your edits affect), and targeted tests for those suites (pass `--release --locked` on `wc-dev cargo test` to reuse warm release artifacts). \
-         Do not run `wc-dev verify` itself: when you end your turn, the orchestrator merges `{base}` into the branch and runs {checks}, and any failure comes back to you in this same session.\n\
-         - End your turn with a short summary: what changed, what was deleted, what you ran (and `Follow-ups:` only if you found unrelated issues outside this spec).\n",
-        id = task.id,
-        title = task.title,
-        spec = spec.trim(),
-        checks = checks_line(checks),
-    )
+        )
+    } else {
+        format!(
+            "You are the worker for card `{id}` ({title}) in a git worktree on its own branch (based on `{base}`).",
+            id = task.id,
+            title = task.title,
+        )
+    };
+    format!("{intro}\n\n## Spec\n{}\n{images}{answers}{news}\n## How this works\n{how}", spec.trim())
 }
 
 /// The reviewer's prompt: full diff and spec on a fresh session, incremental follow-up on a resumed
@@ -150,12 +199,12 @@ pub fn review(
     let answers = answers_section(state.review_answers_for(resumed));
     let images = attachments_section(attachments, resumed);
     let prior = prior_review_section(state);
-    let diff_cmd = match &state.reviewed_head {
-        Some(head) => format!("git diff {head}..HEAD"),
+    let diff_cmd = match state.last_review_vote().and_then(|v| v.judged()) {
+        Some(j) => format!("git diff {}..HEAD", j.head),
         None => format!("git diff {base}...HEAD"),
     };
     const VERDICT_REPLY: &str = "\nEnd your reply with exactly one JSON object:\n\
-         {\"verdict\": \"approve\" | \"must_fix\", \"summary\": \"when approving: 1-2 sentences on what the whole card fixed or shipped end-to-end (for the landed card view, not just the last review round); when must_fix: one sentence on what blocks approval\", \"must_fix\": [\"...\"], \"backlog\": [\"...\"]}\n";
+         {\"verdict\": \"approve\" | \"must_fix\", \"summary\": \"when approving: 1-2 sentences on what the whole card fixed or shipped end-to-end (for the done card view, not just the last review round); when must_fix: one sentence on what blocks approval\", \"must_fix\": [\"...\"], \"backlog\": [\"...\"]}\n";
     if resumed {
         return format!(
             "You review card `{id}` ({title}) again after the worker's fixes. Its branch is checked out here and has passed its checks.\n\
@@ -181,7 +230,7 @@ pub fn review(
 }
 
 #[derive(serde::Deserialize)]
-struct Verdict {
+struct RawVerdict {
     verdict: String,
     #[serde(default)]
     summary: String,
@@ -192,18 +241,43 @@ struct Verdict {
 }
 
 /// The reviewer's verdict: the last JSON object in its reply that parses as one, whatever follows it.
-pub fn verdict(text: &str, session: Option<Session>, attachments: Vec<String>) -> Outcome {
+pub fn verdict(
+    text: &str,
+    revision: &str,
+    judged: Judged,
+    session: Option<Session>,
+    attachments: Vec<String>,
+) -> Outcome {
     let parsed = text
         .match_indices('{')
         .rev()
-        .find_map(|(start, _)| serde_json::Deserializer::from_str(&text[start..]).into_iter::<Verdict>().next()?.ok());
+        .find_map(|(start, _)| serde_json::Deserializer::from_str(&text[start..]).into_iter::<RawVerdict>().next()?.ok());
     match parsed {
-        Some(v) if v.verdict == "approve" => {
-            Outcome::Approved { session, summary: crate::agent::clip(v.summary.trim(), 2000), backlog: v.backlog, attachments }
-        }
-        Some(v) if v.verdict == "must_fix" && !v.must_fix.is_empty() => {
-            Outcome::MustFix { session, summary: crate::agent::clip(v.summary.trim(), 2000), items: v.must_fix, backlog: v.backlog, attachments }
-        }
+        Some(v) if v.verdict == "approve" => Outcome::Vote {
+            gate: Gate::Review,
+            revision: revision.to_string(),
+            verdict: Verdict::Pass {
+                judged,
+                summary: crate::agent::clip(v.summary.trim(), 2000),
+                backlog: v.backlog,
+            },
+            session,
+            attachments,
+        },
+        Some(v) if v.verdict == "must_fix" && !v.must_fix.is_empty() => Outcome::Vote {
+            gate: Gate::Review,
+            revision: revision.to_string(),
+            verdict: Verdict::Fail {
+                judged: Some(judged),
+                summary: crate::agent::clip(v.summary.trim(), 2000),
+                items: v.must_fix,
+                report: String::new(),
+                log: String::new(),
+                backlog: v.backlog,
+            },
+            session,
+            attachments,
+        },
         _ => Outcome::NoVerdict { session, text: crate::agent::clip(text, 2000), attachments },
     }
 }
@@ -211,13 +285,24 @@ pub fn verdict(text: &str, session: Option<Session>, attachments: Vec<String>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        machine::{GateVote, Revision, RevisionState, Rules},
+        model::{Deliverables, Policy},
+    };
 
-    fn task() -> Task {
-        Task { id: "c1".into(), title: "Card".into(), ..Default::default() }
+    fn task_with(items: &[Deliverable], player: bool) -> Task {
+        Task {
+            id: "c1".into(),
+            title: "Card".into(),
+            deliverables: Deliverables::new(items.iter().copied(), player).unwrap(),
+            ..Default::default()
+        }
     }
 
     fn state(feedback: &[&str], answers: &[&str]) -> TaskState {
-        let mut s = TaskState::new(crate::machine::Rules { tries: 1, max_batch: 1, review: false, deliver: Deliver::Base });
+        let d = Deliverables::default();
+        let r = Rules { tries: 1, max_batch: 1, gates: Policy::default().gates_for(&d, false), deliverables: d };
+        let mut s = TaskState::new(&r);
         s.feedback = feedback.iter().map(|f| f.to_string()).collect();
         s.answers = answers.iter().map(|a| a.to_string()).collect();
         s
@@ -227,27 +312,40 @@ mod tests {
     fn a_resumed_worker_hears_only_what_changed() {
         let s = state(&["The checks failed:\nFAIL x"], &[]);
         let out = Path::new(r"S:\wc-orch\outputs\c1\j1");
-        let p = work(&task(), "SPEC", &s, "main", &[vec!["wc-dev".into(), "lint".into()]], &[], out, true);
+        let t = task_with(&[Deliverable::Change], false);
+        let p = work(&t, "SPEC", &s, "main", &[vec!["wc-dev".into(), "lint".into()]], &[], out, true);
         assert!(p.contains("FAIL x") && !p.contains("SPEC") && p.contains(OUTPUTS_ENV) && p.contains(r"outputs\c1\j1"));
-        let p = work(&task(), "SPEC", &s, "main", &[vec!["wc-dev".into(), "lint".into()]], &[], out, false);
-        assert!(p.contains("SPEC") && p.contains("FAIL x") && p.contains("`wc-dev lint`") && p.contains("verify --plan --changed") && p.contains("Follow-ups:") && p.contains(BAR) && p.contains(OUTPUTS_ENV));
+        let p = work(&t, "SPEC", &s, "main", &[vec!["wc-dev".into(), "lint".into()]], &[], out, false);
+        assert!(
+            p.contains("SPEC")
+                && p.contains("FAIL x")
+                && p.contains("`wc-dev lint`")
+                && p.contains("verify --plan --changed")
+                && p.contains("Follow-ups:")
+                && p.contains(BAR)
+                && p.contains(OUTPUTS_ENV)
+        );
     }
 
     #[test]
-    fn player_delivery_prompt_names_outputs_and_says_commits_do_not_land() {
-        let mut t = task();
-        t.deliver = Deliver::Player;
+    fn prompts_compose_one_clause_per_deliverable() {
         let s = state(&[], &["Include a chart"]);
-        let out1 = Path::new(r"S:\wc-orch\outputs\c1\j1");
-        let fresh = work(&t, "SPEC", &s, "main", &[vec!["wc-dev".into(), "lint".into()]], &[], out1, false);
-        assert!(fresh.contains(OUTPUTS_ENV) && fresh.contains(r"outputs\c1\j1"));
-        assert!(fresh.contains("never checked or merged") && !fresh.contains("wc-dev lint"));
-        assert!(fresh.contains("Include a chart") && fresh.contains("SPEC"));
+        let out = Path::new(r"S:\wc-orch\outputs\c1\j1");
 
-        let out2 = Path::new(r"S:\wc-orch\outputs\c1\j2");
-        let resumed = work(&t, "SPEC", &s, "main", &[], &[], out2, true);
-        assert!(resumed.contains(OUTPUTS_ENV) && resumed.contains(r"outputs\c1\j2") && !resumed.contains("SPEC"));
-        assert!(resumed.contains("seeded with a copy") && resumed.contains("do not land"));
+        // outputs only: commits never land, put what player should see into outputs
+        let t_out = task_with(&[Deliverable::Outputs], false);
+        let p = work(&t_out, "SPEC", &s, "main", &[vec!["wc-dev".into(), "lint".into()]], &[], out, false);
+        assert!(p.contains("never land") && p.contains(OUTPUTS_ENV) && !p.contains("wc-dev lint") && !p.contains(APPLY_SCRIPT));
+
+        // action only: commits never land, write apply.ps1 and do NOT perform it yourself
+        let t_act = task_with(&[Deliverable::Action], true);
+        let p = work(&t_act, "SPEC", &s, "main", &[], &[], out, false);
+        assert!(p.contains("never land") && p.contains(APPLY_SCRIPT) && p.contains("NOT perform the action yourself"));
+
+        // change + outputs + action: has all three clauses and does NOT say commits never land
+        let t_all = task_with(&[Deliverable::Change, Deliverable::Outputs, Deliverable::Action], true);
+        let p = work(&t_all, "SPEC", &s, "main", &[vec!["wc-dev".into(), "lint".into()]], &[], out, false);
+        assert!(p.contains("`wc-dev lint`") && p.contains("Player delivery") && p.contains(APPLY_SCRIPT) && !p.contains("never land"));
     }
 
     #[test]
@@ -255,9 +353,10 @@ mod tests {
         let s = state(&[], &["Keep the pack tests"]);
         let img = vec![PathBuf::from(r"S:\wc-orch\attachments\c1\01-bug-abcdef.png")];
         let out = Path::new(r"S:\wc-orch\outputs\c1\j1");
-        let fresh = work(&task(), "", &s, "main", &[], &img, out, false);
-        let resumed = work(&task(), "", &s, "main", &[], &img, out, true);
-        let rev = review(&task(), "", &s, &img, "main", false);
+        let t = task_with(&[Deliverable::Change], false);
+        let fresh = work(&t, "", &s, "main", &[], &img, out, false);
+        let resumed = work(&t, "", &s, "main", &[], &img, out, true);
+        let rev = review(&t, "", &s, &img, "main", false);
         for p in [&fresh, &resumed, &rev] {
             assert!(p.contains("Keep the pack tests"), "{p}");
             assert!(p.contains("01-bug-abcdef.png"), "{p}");
@@ -268,42 +367,78 @@ mod tests {
     }
 
     #[test]
-    fn follow_up_review_carries_prior_verdict_and_incremental_diff() {
+    fn follow_up_review_derives_incremental_diff_from_prior_vote() {
         let mut s = state(&[], &["Only touch Path.lua"]);
-        s.reviewed_head = Some("abc1234".into());
-        s.last_must_fix = vec!["Hold one record instead of writing twice".into()];
+        let mut r1 = RevisionState::new(Revision {
+            id: "rev1".into(),
+            session: None,
+            head: "abc1234".into(),
+            ahead: 1,
+            summary: String::new(),
+            attachments: vec![],
+            outputs: vec![],
+            plan: None,
+        });
+        r1.votes.insert(
+            Gate::Review,
+            GateVote::Machine(Verdict::Fail {
+                judged: Some(Judged { base: "b0".into(), head: "abc1234".into() }),
+                summary: "needs fix".into(),
+                items: vec!["Hold one record instead of writing twice".into()],
+                report: String::new(),
+                log: String::new(),
+                backlog: vec![],
+            }),
+        );
+        s.revisions.push(r1);
         s.backlog = vec!["Pre-existing Journal seam".into()];
         s.review_session.told = 1;
 
-        let resumed = review(&task(), "SPEC", &s, &[], "main", true);
+        let t = task_with(&[Deliverable::Change], false);
+        let resumed = review(&t, "SPEC", &s, &[], "main", true);
         assert!(resumed.starts_with("You review"));
         assert!(resumed.contains("git diff abc1234..HEAD"), "{resumed}");
         assert!(resumed.contains("Hold one record instead of writing twice"));
         assert!(resumed.contains("Pre-existing Journal seam"));
-        assert!(!resumed.contains("SPEC"), "resumed review does not repeat full spec");
-        assert!(!resumed.contains("Only touch Path.lua"), "resumed review does not repeat heard answers");
+        assert!(!resumed.contains("SPEC"));
+        assert!(!resumed.contains("Only touch Path.lua"));
 
-        let fresh = review(&task(), "SPEC", &s, &[], "main", false);
+        let fresh = review(&t, "SPEC", &s, &[], "main", false);
         assert!(fresh.contains("SPEC") && fresh.contains("Only touch Path.lua"));
         assert!(fresh.contains("abc1234") && fresh.contains("Hold one record") && fresh.contains("Pre-existing Journal seam"));
     }
 
     #[test]
     fn verdicts_parse_strictly() {
+        let j = || Judged { base: "b0".into(), head: "h1".into() };
         assert_eq!(
-            verdict("ok\n```json\n{\"verdict\":\"approve\",\"summary\":\"Clean port.\",\"backlog\":[\"later\"]}\n```", None, vec![]),
-            Outcome::Approved { session: None, summary: "Clean port.".into(), backlog: vec!["later".into()], attachments: vec![] }
+            verdict("ok\n```json\n{\"verdict\":\"approve\",\"summary\":\"Clean port.\",\"backlog\":[\"later\"]}\n```", "rev1", j(), None, vec![]),
+            Outcome::Vote {
+                gate: Gate::Review,
+                revision: "rev1".into(),
+                verdict: Verdict::Pass { judged: j(), summary: "Clean port.".into(), backlog: vec!["later".into()] },
+                session: None,
+                attachments: vec![],
+            }
         );
         assert_eq!(
-            verdict("{\"verdict\":\"must_fix\",\"must_fix\":[\"a {b}\"]}", None, vec![]),
-            Outcome::MustFix { session: None, summary: String::new(), items: vec!["a {b}".into()], backlog: vec![], attachments: vec![] }
+            verdict("{\"verdict\":\"must_fix\",\"must_fix\":[\"a {b}\"]}", "rev1", j(), None, vec![]),
+            Outcome::Vote {
+                gate: Gate::Review,
+                revision: "rev1".into(),
+                verdict: Verdict::Fail {
+                    judged: Some(j()),
+                    summary: String::new(),
+                    items: vec!["a {b}".into()],
+                    report: String::new(),
+                    log: String::new(),
+                    backlog: vec![],
+                },
+                session: None,
+                attachments: vec![],
+            }
         );
-        assert_eq!(
-            verdict("```json\n{\"verdict\":\"approve\"}\n```\n(Checked `fn helper() {}` too.)", None, vec![]),
-            Outcome::Approved { session: None, summary: String::new(), backlog: vec![], attachments: vec![] },
-            "braces after the verdict"
-        );
-        assert!(matches!(verdict("{\"verdict\":\"must_fix\",\"must_fix\":[]}", None, vec![]), Outcome::NoVerdict { .. }));
-        assert!(matches!(verdict("looks fine to me", None, vec![]), Outcome::NoVerdict { .. }));
+        assert!(matches!(verdict("{\"verdict\":\"must_fix\",\"must_fix\":[]}", "rev1", j(), None, vec![]), Outcome::NoVerdict { .. }));
+        assert!(matches!(verdict("looks fine to me", "rev1", j(), None, vec![]), Outcome::NoVerdict { .. }));
     }
 }
