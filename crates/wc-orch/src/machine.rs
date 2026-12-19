@@ -393,8 +393,8 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "is_zero")]
         tokens: u64,
     },
-    /// The player stopped another card of this card's merge batch, which killed the job: the card
-    /// waits for its next merge with nothing spent.
+    /// The merge batch was released without spending a try (another card in the batch was stopped,
+    /// or base moved while the batch was being checked); the card waits for its next merge.
     Released { job: JobId },
 }
 
