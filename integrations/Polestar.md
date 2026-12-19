@@ -38,5 +38,12 @@ Player fork (`guide-native-focus`, rebased on upstream `v0.5.0.3`): in
 `Polestar/UI/GamepadGuide.lua`, with Forever's gamepad interface enabled, the focus
 binding registers `PolestarGuideFrame` into the game's native focus cycle (`ShowUIPanel`,
 `GamepadMode.FrameControlsManager`, leaving on combat activation and refocusing after).
-The superseded `nav-ground` branch (`Path.Ground` / `Polestar_Nav/Routing/Ground.lua`)
-was removed once `WowCompanion_Walk<map>` replaced it.
+Superseded fork branches removed locally and from origin:
+- `nav-ground` (`Path.Ground` / `Polestar_Nav/Routing/Ground.lua`): replaced by
+  `WowCompanion_Walk<map>`.
+- `class-trainer-anywhere` and `train-before-hearth` (uninstalled `0.4.0` branches):
+  superseded by upstream's `v0.5.0.3` class-training and travel-planner work (`#1915`
+  Hearthstone cooldown wait, `#2477` outgrown trainers, `#3451` cached
+  `Own.trainerOnRouteKept`, `#3661` planned `pickFor` travel costs, `#5429` later-leg
+  teleport estimates, and `#6592` / `9df7e7cd0fc` `Own.trainerAtHand` preferring a nearby
+  trainer).
