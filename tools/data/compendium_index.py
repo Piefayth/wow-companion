@@ -79,6 +79,7 @@ def project(name, pack):
     lua.execute("""
         WC={Style={QUEST={}},Kept=function() return {} end,Perf={Wrap=function(_,fn) return fn end}}
         Enum={UIMapType={Cosmic=0,World=1,Continent=2}}
+        Constants={CurrencyConsts={HONOR_CURRENCY_ID=1792}}
         HarvestChecklist={Places={},NpcTitle=function(_,c) return c and c.title end,Sources={EGLink=function() return CompendiumEGLink end,
             Baseline=function() return CompendiumBaseline end,DropTables=function() return CompendiumDropTables end,Professions=function() return {} end}}
     """)

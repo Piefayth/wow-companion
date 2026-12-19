@@ -337,7 +337,7 @@ fn personal() {
     }
     let id = format!("{:x}", hash.finalize());
     let dir = characterization_cache_dir();
-    let path = dir.join(format!("saves-golden-v1-{}.json", &id[..24]));
+    let path = dir.join(format!("saves-golden-v2-{}.json", &id[..24]));
     fs::create_dir_all(&dir).unwrap();
     let cp = checkpoint(&home, &harvest, &dir);
     let mut g = Game::setup(Input::Packs, false);
