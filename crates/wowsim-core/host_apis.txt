@@ -661,6 +661,7 @@ Settings.RegisterCanvasLayoutCategory
 Settings.RegisterVerticalLayoutCategory
 ShowUIPanel
 SmartNavigation.AttemptClose
+SmartNavigation.GetCurrentButton
 SmartNavigation.IsForbidden
 SmartNavigation.SetTargetButtonForFrame
 SmartNavigation.UpdateParent

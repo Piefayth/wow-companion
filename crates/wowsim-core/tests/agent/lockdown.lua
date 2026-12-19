@@ -312,6 +312,8 @@ GamepadMode = {
 SMART_NAV_INPUT_DIRECTION = { Up = 1, Down = 2, Left = 3, Right = 4 }
 SmartNavigation = {
 	currentButton = nil,
+	IsForbidden = function() return false end,
+	GetCurrentButton = function(self) return self.currentButton end,
 	Pointer = CreateFrame("Frame", nil, UIParent),
 	UpdateParent = function() end,
 	SetTargetButtonForFrame = function(_, _, btn)

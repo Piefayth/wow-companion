@@ -55,6 +55,7 @@ for _, which in ipairs({
 
 -- a frame's path: its name, or its nearest named ancestor's and the keys down to it
 function KB.PathOf(frame)
+	if frame:IsForbidden() then return "forbidden" end
 	local name = frame:GetName()
 	if name then return name end
 	local parent = frame:GetParent()
@@ -64,8 +65,9 @@ end
 
 -- the popup a box is in, which one (read only)
 local function popupOf(box)
+	if box:IsForbidden() then return nil end
 	local frame = box:GetParent()
-	while frame do
+	while frame and not frame:IsForbidden() do
 		local name = frame:GetName()
 		if name and name:find("^StaticPopup%d+$") then return frame.which end
 		frame = frame:GetParent()
