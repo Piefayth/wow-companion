@@ -815,12 +815,13 @@ function FX.asked(s) return FX.searches[s or FX]~=nil end
 
 local HONOR_CURRENCY = Constants.CurrencyConsts.HONOR_CURRENCY_ID
 
--- The quick picks: a need, and what answers it: a service, a vendor ware class or currency cost, or
--- a fact of a kind of thing (Book's B.FACTS: a vendor that repairs; a trainer of a kind the game
--- gave, C_Trainer.GetTrainerType, 0 general (class trainers, weapon masters), 2 a profession's, 3 a
--- pet trainer's; riding unmeasured). A need on a fact older records lack is never a dead end: a
--- thing of that kind whose fact is not known is "unchecked", listed under its own heading with what
--- would check it.
+-- The browsable services: each a service, a vendor ware class or currency cost, or a fact of a
+-- kind of thing (Book's B.FACTS: a vendor that repairs; a trainer of a kind the game gave,
+-- C_Trainer.GetTrainerType, 0 general (class trainers, weapon masters), 2 a profession's, 3 a pet
+-- trainer's; riding unmeasured). A need on a fact older records lack is never a dead end: a thing
+-- of that kind whose fact is not known is "unchecked", listed under its own heading with what
+-- would check it. Entries marked browseOnly stay in Browse -> Services and out of Home's
+-- configurable Nearest grid (FX.HOME_PICKS).
 FX.PICKS = {
 	{ key = "vendor", icon = [[Interface\Icons\INV_Misc_Coin_01]], name = "Vendor", atlas = "crosshair_buy_32", of = "vendor" },
 	{ key = "repair", icon = [[Interface\Icons\Trade_BlackSmithing]], name = "Repair", atlas = "crosshair_repairnpc_32", of = "vendor", fact = "repair", want = true, surface = "repair" },
@@ -838,13 +839,19 @@ FX.PICKS = {
 	{ key = "general", icon = [[Interface\Icons\INV_Misc_Bag_07]], name = "General goods", short = "General goods", atlas = "crosshair_buy_32", of = "vendor", sells = "general" },
 	{ key = "food", icon = [[Interface\Icons\INV_Drink_07]], name = "Food and drink", short = "Food & Drink", atlas = "crosshair_buy_32", of = "vendor", sells = "food" },
 	{ key = "honor", currency = HONOR_CURRENCY, name = "Honor vendors", short = "Honor", atlas = "crosshair_buy_32", of = "vendor", sells = "honor" },
+	{ key = "battlemaster", icon = [[Interface\Icons\Ability_DualWield]], name = "Battlemaster", atlas = "Battlemaster", services = { battleMaster = true }, browseOnly = true },
 }
 FX.DEFAULT_PICKS = { "vendor", "repair", "mailbox", "bank", "flight", "inn", "auction", "class", "profession", "stable" }
+FX.HOME_PICKS = {}
 local SURFACE_OF = { vendor = "merchant", trainer = "trainer" }
-local picks = {}
+local picks, homePicks = {}, {}
 for _, p in ipairs(FX.PICKS) do
 	if not p.surface and p.of then p.surface = SURFACE_OF[p.of] end
 	picks[p.key] = p
+	if not p.browseOnly then
+		FX.HOME_PICKS[#FX.HOME_PICKS + 1] = p
+		homePicks[p.key] = p
+	end
 end
 function FX.pick(k) return picks[k] end
 function FX.pickIcon(p)
@@ -855,12 +862,12 @@ function FX.HomePicks()
 	local keys = (type(saved) == "table" and #saved == #FX.DEFAULT_PICKS) and saved or FX.DEFAULT_PICKS
 	local out = {}
 	for i, k in ipairs(keys) do
-		out[i] = FX.pick(k) or FX.pick(FX.DEFAULT_PICKS[i])
+		out[i] = homePicks[k] or homePicks[FX.DEFAULT_PICKS[i]]
 	end
 	return out
 end
 function FX.SetHomePick(slot, key)
-	if not FX.pick(key) or slot < 1 or slot > #FX.DEFAULT_PICKS then return end
+	if not homePicks[key] or slot < 1 or slot > #FX.DEFAULT_PICKS then return end
 	HarvestChecklistDB = HarvestChecklistDB or {}
 	local cur = HarvestChecklistDB.homePicks
 	if type(cur) ~= "table" or #cur ~= #FX.DEFAULT_PICKS then
@@ -940,7 +947,7 @@ function FX.answers(e, p)
 	return v == p.want and "yes" or "no"
 end
 -- QuestieDB Forever npcFlags. Missing bits give no evidence against a service.
-local FLAGS = {vendor=4, flight=8, trainer=16, inn=128, bank=256, auction=4096, stable=8192, repair=16384}
+local FLAGS = {vendor=4, flight=8, trainer=16, inn=128, bank=256, battlemaster=2048, auction=4096, stable=8192, repair=16384}
 function FX.serviceMask(wanted)
 	local mask = 0
 	for _, p in ipairs(wanted) do

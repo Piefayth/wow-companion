@@ -1351,7 +1351,10 @@ do
 	-- the needs (Home's tiles): each a List of exactly what answers it; circle back to it
 	WowCompanionCompendium.BookMode(findMode)
 	frames(1)
-	for _, p in ipairs(FX.PICKS) do
+	local firstBefore = FX.HomePicks()[1].key
+	FX.SetHomePick(1, "battlemaster")
+	if FX.HomePicks()[1].key ~= firstBefore then problem("find: browse-only battlemaster entered Home nearest grid") end
+	for _, p in ipairs(FX.HOME_PICKS) do
 		FX.SetHomePick(1,p.key)
 		WowCompanionCompendium.BookMode(findMode)
 		frames(1)
