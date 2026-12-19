@@ -32,7 +32,11 @@ function WC.Travel.Locate(c, x, y, z, was)
     return here
 end
 -- (the ground always read: nothing to load under the player or along a way)
-function WC.Travel.Footing() return function() return true end end
+function WC.Travel.Footing(hold, _, pos) return function()
+    local _, _, _, c = pos()
+    if c then hold[c * 4096] = true end
+    return true
+end end
 function WC.Travel.Steer(walk, at, x, y, from)
     STEERS = STEERS + 1
     local fn = rawget(_G, "STEER_FN")

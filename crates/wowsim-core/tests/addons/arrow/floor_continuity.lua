@@ -51,19 +51,19 @@ local function runCrossing(label, sx, sy, sz, ex, ey, destX, destY, destZ, wantA
         assert(a.why ~= "floors", label .. ": unexpected floors why on frame " .. f)
         if a.why == "unread" then
             sawUnread = true
-            if a.priorAt and a.priorAt.a == 1832 then sawPrior = true end
+            if a.at and a.at.a == 1832 then sawPrior = true end
         end
         stepJobs(4)
         if a.at and a.at.a == wantA and not a.footing then
             assert(a.at.p == wantP, label .. ": expected poly " .. wantP .. ", got " .. tostring(a.at.p))
-            assert(not a.priorAt and not a.why, label .. ": stale priorAt/why after crossing")
-            assert(a.heldC == 1 and a.heldA == wantA, label .. ": footing did not track new ADT")
+            assert(not a.why, label .. ": stale why after crossing")
+            assert(a.held and a.held[1 * 4096 + wantA], label .. ": footing did not hold new ADT")
             resolved = true
             break
         end
     end
     if expectUnread then
-        assert(sawUnread and sawPrior, label .. ": expected unread crossing with preserved priorAt")
+        assert(sawUnread and sawPrior, label .. ": expected unread crossing with preserved a.at")
     else
         assert(not sawUnread, label .. ": mesh-ready ADT should not drop to unread")
     end
