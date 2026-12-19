@@ -187,6 +187,7 @@ pub fn payload(st: &Status) -> Value {
             .map(|c| {
                 let commit = match &c.state.stage {
                     Stage::Landed { commit } => commit.as_str(),
+                    Stage::Delivered => "delivered",
                     _ => "",
                 };
                 format!("- {} ({commit}): {}", c.task.id, clip(&c.task.title, 55))
@@ -227,7 +228,7 @@ mod tests {
     };
 
     fn card(id: &str, stage: Stage, slot: Option<&str>, since: u64) -> CardStatus {
-        let mut state = TaskState::new(Rules { tries: 3, max_batch: 4, review: false });
+        let mut state = TaskState::new(Rules { tries: 3, max_batch: 4, review: false, deliver: crate::model::Deliver::Base });
         state.stage = stage;
         state.slot = slot.map(String::from);
         CardStatus {

@@ -1,9 +1,10 @@
 //! What the agents are told. Pure, so every prompt is testable text.
 use crate::{
     machine::{Outcome, Session, TaskState},
-    model::Task,
+    model::{Deliver, Task},
+    store::OUTPUTS_ENV,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Single source of truth for the diff quality bar shared by both worker and reviewer prompts.
 const BAR: &str = "bugs, out-of-scope additions (features, refactors, or test suites outside the \
@@ -67,6 +68,7 @@ fn checks_line(checks: &[Vec<String>]) -> String {
 }
 
 /// The worker's prompt: the whole card for a new session, only what changed for a resumed one.
+#[allow(clippy::too_many_arguments)]
 pub fn work(
     task: &Task,
     spec: &str,
@@ -74,6 +76,7 @@ pub fn work(
     base: &str,
     checks: &[Vec<String>],
     attachments: &[PathBuf],
+    outputs_dir: &Path,
     resumed: bool,
 ) -> String {
     let news = if state.feedback.is_empty() {
@@ -83,9 +86,33 @@ pub fn work(
     };
     let answers = answers_section(state.answers_for(resumed));
     let images = attachments_section(attachments, resumed);
+    let out_path = outputs_dir.display();
+    if task.deliver == Deliver::Player {
+        if resumed {
+            return format!(
+                "{images}{answers}{news}\nContinue card `{id}`: update your deliverable in this job's outputs directory `${OUTPUTS_ENV}` (`{out_path}`, seeded with a copy of your previous outputs — write only here, not to earlier job directories). \
+                 Commits on this branch do not land on `{base}`. End your turn with a short summary of what changed.\n",
+                id = task.id,
+            );
+        }
+        return format!(
+            "You are the worker for card `{id}` ({title}) in a git worktree on its own branch (based on `{base}`). \
+             This card delivers to the player, not to `{base}`: commits on this branch are never checked or merged.\n\
+             \n## Spec\n{spec}\n{images}{answers}{news}\
+             \n## How this works\n\
+             - Write your deliverable files (Markdown reports, images, interactive HTML, etc.) into `${OUTPUTS_ENV}` (`{out_path}`). \
+             The player reads those files on the board; your closing message is not saved as a file, and ending your turn with an empty `${OUTPUTS_ENV}` rejects the turn.\n\
+             - Stay inside the spec. Read the repository and run read-only commands as needed; do not expect commits on this branch to land on `{base}`.\n\
+             - End your turn with a short summary of what you delivered in `${OUTPUTS_ENV}`.\n",
+            id = task.id,
+            title = task.title,
+            spec = spec.trim(),
+        );
+    }
     if resumed {
         return format!(
-            "{images}{answers}{news}\nContinue card `{id}` on this branch: act on what is above, commit, and end your turn with a short summary: what changed and the overall outcome on this branch.\n",
+            "{images}{answers}{news}\nContinue card `{id}` on this branch: act on what is above, commit, and end your turn with a short summary: what changed and the overall outcome on this branch. \
+             If you write supporting evidence (screenshots, benchmarks), put it in this job's `${OUTPUTS_ENV}` (`{out_path}`).\n",
             id = task.id
         );
     }
@@ -98,6 +125,7 @@ pub fn work(
          this branch — list it under `Follow-ups:` in your closing summary instead.\n\
          - The reviewer will reject any diff containing: {BAR}. Self-check your diff against that bar before finishing.\n\
          - Commit your work on this branch. Anything left uncommitted is committed for you when you end your turn.\n\
+         - You may put supporting evidence (screenshots, benchmarks) in `${OUTPUTS_ENV}` (`{out_path}`) for the player to view on the board.\n\
          - Run `wc-dev lint`, `wc-dev verify --plan --changed --base {base}` (to see which suites your edits affect), and targeted tests for those suites. \
          Do not run `wc-dev verify` itself: when you end your turn, the orchestrator merges `{base}` into the branch and runs {checks}, and any failure comes back to you in this same session.\n\
          - End your turn with a short summary: what changed, what was deleted, what you ran (and `Follow-ups:` only if you found unrelated issues outside this spec).\n",
@@ -189,7 +217,7 @@ mod tests {
     }
 
     fn state(feedback: &[&str], answers: &[&str]) -> TaskState {
-        let mut s = TaskState::new(crate::machine::Rules { tries: 1, max_batch: 1, review: false });
+        let mut s = TaskState::new(crate::machine::Rules { tries: 1, max_batch: 1, review: false, deliver: Deliver::Base });
         s.feedback = feedback.iter().map(|f| f.to_string()).collect();
         s.answers = answers.iter().map(|a| a.to_string()).collect();
         s
@@ -198,18 +226,37 @@ mod tests {
     #[test]
     fn a_resumed_worker_hears_only_what_changed() {
         let s = state(&["The checks failed:\nFAIL x"], &[]);
-        let p = work(&task(), "SPEC", &s, "main", &[vec!["wc-dev".into(), "lint".into()]], &[], true);
-        assert!(p.contains("FAIL x") && !p.contains("SPEC"));
-        let p = work(&task(), "SPEC", &s, "main", &[vec!["wc-dev".into(), "lint".into()]], &[], false);
-        assert!(p.contains("SPEC") && p.contains("FAIL x") && p.contains("`wc-dev lint`") && p.contains("verify --plan --changed") && p.contains("Follow-ups:") && p.contains(BAR));
+        let out = Path::new(r"S:\wc-orch\outputs\c1\j1");
+        let p = work(&task(), "SPEC", &s, "main", &[vec!["wc-dev".into(), "lint".into()]], &[], out, true);
+        assert!(p.contains("FAIL x") && !p.contains("SPEC") && p.contains(OUTPUTS_ENV) && p.contains(r"outputs\c1\j1"));
+        let p = work(&task(), "SPEC", &s, "main", &[vec!["wc-dev".into(), "lint".into()]], &[], out, false);
+        assert!(p.contains("SPEC") && p.contains("FAIL x") && p.contains("`wc-dev lint`") && p.contains("verify --plan --changed") && p.contains("Follow-ups:") && p.contains(BAR) && p.contains(OUTPUTS_ENV));
+    }
+
+    #[test]
+    fn player_delivery_prompt_names_outputs_and_says_commits_do_not_land() {
+        let mut t = task();
+        t.deliver = Deliver::Player;
+        let s = state(&[], &["Include a chart"]);
+        let out1 = Path::new(r"S:\wc-orch\outputs\c1\j1");
+        let fresh = work(&t, "SPEC", &s, "main", &[vec!["wc-dev".into(), "lint".into()]], &[], out1, false);
+        assert!(fresh.contains(OUTPUTS_ENV) && fresh.contains(r"outputs\c1\j1"));
+        assert!(fresh.contains("never checked or merged") && !fresh.contains("wc-dev lint"));
+        assert!(fresh.contains("Include a chart") && fresh.contains("SPEC"));
+
+        let out2 = Path::new(r"S:\wc-orch\outputs\c1\j2");
+        let resumed = work(&t, "SPEC", &s, "main", &[], &[], out2, true);
+        assert!(resumed.contains(OUTPUTS_ENV) && resumed.contains(r"outputs\c1\j2") && !resumed.contains("SPEC"));
+        assert!(resumed.contains("seeded with a copy") && resumed.contains("do not land"));
     }
 
     #[test]
     fn answers_and_attachments_reach_both_prompts() {
         let s = state(&[], &["Keep the pack tests"]);
         let img = vec![PathBuf::from(r"S:\wc-orch\attachments\c1\01-bug-abcdef.png")];
-        let fresh = work(&task(), "", &s, "main", &[], &img, false);
-        let resumed = work(&task(), "", &s, "main", &[], &img, true);
+        let out = Path::new(r"S:\wc-orch\outputs\c1\j1");
+        let fresh = work(&task(), "", &s, "main", &[], &img, out, false);
+        let resumed = work(&task(), "", &s, "main", &[], &img, out, true);
         let rev = review(&task(), "", &s, &img, "main", false);
         for p in [&fresh, &resumed, &rev] {
             assert!(p.contains("Keep the pack tests"), "{p}");

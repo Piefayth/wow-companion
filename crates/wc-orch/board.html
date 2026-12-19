@@ -238,9 +238,29 @@
   .md ul, .md ol { margin: 0 0 8px; padding-left: 20px; }
   .md li { margin: 4px 0; }
   .md li::marker { color: var(--faint); }
+  .md h4 { margin: 20px 0 8px; font-size: 17px; font-weight: 700; color: var(--text); }
+  .md h5 { margin: 18px 0 6px; font-size: 15px; font-weight: 700; color: var(--text); }
   .md h6 { margin: 16px 0 4px; font-size: 13px; font-weight: 700; color: var(--muted); }
+  .md pre { background: var(--bg); border: 1px solid var(--line-soft); border-radius: 8px; padding: 10px 12px; overflow: auto; font-family: var(--mono); font-size: 12px; line-height: 1.45; margin: 0 0 10px; }
+  .md pre code { background: none; padding: 0; font-size: inherit; }
+  .md hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
   .md code, .said code { font-family: var(--mono); font-size: .86em; background: var(--sunk); border-radius: 4px; padding: 1px 4px; }
   .md b { color: #fff; }
+  .out-rev { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .out-rev button { min-height: 28px; padding: 0 10px; font-size: 12px; font-weight: 500; color: var(--muted); }
+  .out-rev button.on { background: #1e3a5f; border-color: #2f5b8f; color: var(--text); cursor: default; }
+  .out-list { display: flex; flex-direction: column; gap: 12px; }
+  .out-file { border: 1px solid var(--line); border-radius: 10px; background: var(--sunk); overflow: hidden; }
+  .out-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line-soft); font-size: 12px; color: var(--muted); }
+  .out-head .mono { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  .out-head a { color: var(--blue-t); text-decoration: none; font-weight: 600; flex: none; }
+  @media (hover: hover) { .out-head a:hover { text-decoration: underline; } }
+  .out-md-body { padding: 16px; color: #d8e1ee; }
+  .out-img-wrap { padding: 12px; display: flex; justify-content: center; background: var(--bg); }
+  .out-img { display: block; max-width: 100%; height: auto; border-radius: 6px; cursor: pointer; }
+  .out-frame { display: block; width: 100%; height: 520px; border: 0; background: #fff; }
+  .ev-outputs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+  .ev-outputs button { min-height: 24px; padding: 0 8px; font-size: 11px; font-weight: 600; color: var(--blue-t); }
   .callout { border-radius: 10px; padding: 12px 16px; border: 1px solid; margin-top: 12px; }
   .callout .md { font-size: 13px; }
   .callout.ask { background: #24151a; border-color: #52262e; color: #ffd4d4; }
@@ -437,6 +457,10 @@
 
 <div id="addBar" class="add-bar">
   <select id="addPriority" aria-label="Priority"></select>
+  <select id="addDeliver" aria-label="Deliver to">
+    <option value="base" selected>Code → base</option>
+    <option value="player">Deliver → player</option>
+  </select>
   <input id="addTitle" placeholder="Card title" enterkeyhint="next" />
   <textarea id="addNotes" rows="2" placeholder="Notes (optional)"></textarea>
   <div id="addDepsBar" class="att-bar" hidden>
@@ -485,7 +509,7 @@
 const COLUMNS = ['you', 'in_flight', 'queued', 'landed'];
 const STAGE_LABEL = {
   work: 'Work', check: 'Check', review: 'Review', ready: 'Ready to merge', landed: 'Landed',
-  decide: 'Needs you', base_broken: 'Base broken', parked: 'Parked', archived: 'Archived',
+  delivered: 'Delivered', decide: 'Needs you', base_broken: 'Base broken', parked: 'Parked', archived: 'Archived',
 };
 // The four jobs a card goes through; a stage, or the kind of its running job, names its step.
 const STEPS = ['Work', 'Check', 'Review', 'Merge'];
@@ -505,6 +529,7 @@ let STATE = null;
 let pickedTab = null;
 let openCardId = null;
 let openCardCanAttach = false;
+let openCardOutputs = null;
 let stagedAdd = [];
 let stagedBlockers = [];
 
@@ -560,25 +585,43 @@ function fieldsHtml(rows) {
   return rows.length ? `<dl class="fields">${rows.map(([k, v, mono]) => `<dt>${k}</dt><dd${mono ? ' class="mono"' : ''}>${v}</dd>`).join('')}</dl>` : '';
 }
 
-// Markdown as the specs, notes and workers write it: headings, flat lists, paragraphs,
-// `code` and **bold**. Everything is escaped before any markup is added.
+// Markdown as the specs, notes, workers, and .md outputs write it: headings, fenced code blocks,
+// flat lists, horizontal rules, paragraphs, `code` and **bold**. Everything is escaped before any
+// markup is added. When `full` is false, H1 is skipped because the sheet title already names the card.
 function mdInline(s) {
   return esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
 }
-function md(text) {
+function md(text, full = false) {
   const out = [];
   let para = [];
   let list = null;
+  let fence = null;
   const endPara = () => { if (para.length) out.push(`<p>${mdInline(para.join(' '))}</p>`); para = []; };
   const endList = () => { if (list) out.push(`</${list}>`); list = null; };
   for (const raw of String(text || '').split(/\r?\n/)) {
+    if (fence !== null) {
+      if (raw.trim().startsWith('```')) {
+        out.push(`<pre><code>${esc(fence.join('\n'))}</code></pre>`);
+        fence = null;
+      } else {
+        fence.push(raw);
+      }
+      continue;
+    }
     const line = raw.trim();
     let m;
+    if (line.startsWith('```')) { endPara(); endList(); fence = []; continue; }
     if (!line) { endPara(); endList(); continue; }
+    if (/^(?:---+|\*\*\*+)$/.test(line)) { endPara(); endList(); out.push('<hr>'); continue; }
     if ((m = line.match(/^(#{1,6})\s+(.*)$/))) {
       endPara(); endList();
-      // The sheet's own title already names the card.
-      if (m[1].length > 1) out.push(`<h6>${mdInline(m[2])}</h6>`);
+      const level = m[1].length;
+      if (full) {
+        const tag = level === 1 ? 'h4' : level === 2 ? 'h5' : 'h6';
+        out.push(`<${tag}>${mdInline(m[2])}</${tag}>`);
+      } else if (level > 1) {
+        out.push(`<h6>${mdInline(m[2])}</h6>`);
+      }
       continue;
     }
     if ((m = line.match(/^(?:[-*]|(\d+)[.)])\s+(.*)$/))) {
@@ -591,6 +634,7 @@ function md(text) {
     endList();
     para.push(line);
   }
+  if (fence !== null) out.push(`<pre><code>${esc(fence.join('\n'))}</code></pre>`);
   endPara(); endList();
   return `<div class="md">${out.join('')}</div>`;
 }
@@ -606,12 +650,15 @@ function liveHtml(c) {
 const spentTotal = c => STEP_KINDS.reduce((sum, k) => sum + (c.spent[k] || 0), 0);
 function stepsHtml(c) {
   const s = c.state;
+  const player = c.task.deliver === 'player';
+  const names = player ? ['Work'] : STEPS;
   const at = STEP_AT[s.running ? s.running.kind : s.stage];
   const fill = c.live && c.live.total ? ` style="--fill:${(100 * (c.live.done || 0) / c.live.total).toFixed(1)}%"` : '';
-  return `<div class="steps">${STEPS.map((name, i) => {
+  const grid = player ? ' style="grid-template-columns:1fr"' : '';
+  return `<div class="steps"${grid}>${names.map((name, i) => {
     let cls = i < at ? 'done' : i === at ? (s.running ? 'now' : 'wait') : '';
-    // A card with no reviewer goes from its checks straight to the merge.
-    if (i === 2 && !c.task.reviewer) cls = 'skip';
+    // A code card with no reviewer goes from its checks straight to the merge.
+    if (!player && i === 2 && !c.task.reviewer) cls = 'skip';
     const counted = i === at && fill;
     // Time its ended jobs took (`spent`), plus the job running now.
     const kind = STEP_KINDS[i];
@@ -664,6 +711,7 @@ function roleName(c, role) {
 function whoHtml(c) {
   const kind = c.state.running && c.state.running.kind;
   const work = kind === 'work' ? `<b class="on">${roleName(c, 'work')}</b>` : roleName(c, 'work');
+  if (c.task.deliver === 'player') return `<span>${work} · delivers to player</span>`;
   const review = !c.task.reviewer ? 'no review'
     : `reviewed by ${kind === 'review' ? `<b class="on">${roleName(c, 'review')}</b>` : roleName(c, 'review')}`;
   return `<span>${work}, ${review}</span>`;
@@ -760,6 +808,9 @@ function runHtml(r) {
   if (r.ended === 'lost') body.push('<div class="ln bad">The job died without a result.</div>');
   if (r.ended === 'released') body.push('<div class="ev-text">Its merge batch was stopped; nothing spent.</div>');
   if (o.summary) body.push(md(o.summary));
+  if (o.outputs && o.outputs.length) {
+    body.push(`<div class="ev-outputs"><span>Outputs: ${o.outputs.map(f => `<code>${esc(f)}</code>`).join(', ')}</span><button type="button" data-job="${esc(r.job)}" onclick="jumpToOutputJob(this.dataset.job)">View</button></div>`);
+  }
   if (o.items && o.items.length) body.push(md(o.items.map(i => `- ${i}`).join('\n')));
   if (o.reason) body.push(`<div class="ln bad">${mdInline(o.reason)}</div>`);
   if (o.text) body.push(`<div class="say" onclick="this.classList.toggle('open')">${md(o.text)}</div>`);
@@ -821,7 +872,83 @@ function roundsHtml(journal, running) {
   return `<ol class="rounds">${rounds.map((rs, i) => `<li><span class="rn">#${i + 1}</span>${rs.map(chip).join('')}</li>`).join('')}</ol>`;
 }
 
-// Landed cards show Outcome (approval summary + changed files); active cards show Where it stands.
+function outputUrl(cardId, jobId, relPath) {
+  const parts = String(relPath).split('/').map(encodeURIComponent).join('/');
+  return `/api/output/${encodeURIComponent(cardId)}/${encodeURIComponent(jobId)}/${parts}`;
+}
+function outputKind(name) {
+  const ext = String(name).split('.').pop().toLowerCase();
+  if (ext === 'md' || ext === 'markdown') return 'md';
+  if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'].includes(ext)) return 'img';
+  if (ext === 'html' || ext === 'htm') return 'html';
+  return 'other';
+}
+const OUTPUT_ORDER = { md: 0, img: 1, html: 2, other: 3 };
+function renderOutputFiles(cardId, rev) {
+  const files = (rev.files || []).slice().sort((a, b) =>
+    (OUTPUT_ORDER[outputKind(a)] - OUTPUT_ORDER[outputKind(b)]) || a.localeCompare(b));
+  return files.map(name => {
+    const url = esc(outputUrl(cardId, rev.job, name));
+    const kind = outputKind(name);
+    const head = `<div class="out-head"><span class="mono">${esc(name)}</span><a href="${url}" target="_blank" rel="noopener">${kind === 'html' ? 'Open in tab' : 'Open'}</a></div>`;
+    if (kind === 'md') {
+      return `<div class="out-file">${head}<div class="out-md-body" data-md-url="${url}">Loading…</div></div>`;
+    }
+    if (kind === 'img') {
+      return `<div class="out-file">${head}<div class="out-img-wrap"><img class="out-img" src="${url}" alt="${esc(name)}" loading="lazy" data-name="${esc(name)}" onclick="openLightbox(this.src, this.dataset.name, 0)" /></div></div>`;
+    }
+    if (kind === 'html') {
+      return `<div class="out-file">${head}<iframe class="out-frame" sandbox="allow-scripts" src="${url}" title="${esc(name)}"></iframe></div>`;
+    }
+    return `<div class="out-file">${head}</div>`;
+  }).join('');
+}
+async function loadOutputMarkdown(root) {
+  for (const el of (root || document).querySelectorAll('[data-md-url]')) {
+    const url = el.dataset.mdUrl;
+    try {
+      const res = await fetch(url);
+      if (res.status === 401) { location.reload(); return; }
+      if (!el.isConnected) return;
+      if (!res.ok) { el.innerHTML = `<div class="ln bad">Could not load ${esc(url)} (${res.status})</div>`; continue; }
+      el.innerHTML = md(await res.text(), true);
+    } catch (e) {
+      if (el.isConnected) el.innerHTML = `<div class="ln bad">${esc(e.message)}</div>`;
+    }
+  }
+}
+function outputsBlockHtml(cardId, outputJobs) {
+  if (!outputJobs.length) return '';
+  openCardOutputs = { cardId, jobs: outputJobs };
+  const latestIdx = outputJobs.length - 1;
+  const switcher = outputJobs.length > 1
+    ? `<div class="out-rev" id="outRevBar">${outputJobs.map((r, i) => {
+        const label = i === latestIdx ? `Rev #${i + 1} (latest) · ${fmtTs(r.ts)}` : `Rev #${i + 1} · ${fmtTs(r.ts)}`;
+        return `<button type="button" class="${i === latestIdx ? 'on' : ''}" data-idx="${i}" onclick="selectOutputRev(${i})" title="Job ${esc(r.job)}">${esc(label)}</button>`;
+      }).reverse().join('')}</div>`
+    : '';
+  return `<div id="outputsSection">${switcher}<div id="outputsHost" class="out-list">${renderOutputFiles(cardId, outputJobs[latestIdx])}</div></div>`;
+}
+function selectOutputRev(idx) {
+  if (!openCardOutputs || !openCardOutputs.jobs[idx]) return;
+  const host = document.getElementById('outputsHost');
+  if (!host) return;
+  for (const b of document.querySelectorAll('#outRevBar button')) {
+    b.classList.toggle('on', Number(b.dataset.idx) === idx);
+  }
+  host.innerHTML = renderOutputFiles(openCardOutputs.cardId, openCardOutputs.jobs[idx]);
+  loadOutputMarkdown(host);
+}
+function jumpToOutputJob(jobId) {
+  if (!openCardOutputs) return;
+  const idx = openCardOutputs.jobs.findIndex(r => r.job === jobId);
+  if (idx < 0) return;
+  selectOutputRev(idx);
+  const sec = document.getElementById('outputsSection');
+  if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// Delivered and landed cards show Outcome (outputs, summary, changed files); active cards show Where it stands.
 function standingsHtml(data, c) {
   const journal = data.journal || [];
   const branch = data.branch || { commits: [], diffstat: '' };
@@ -831,13 +958,24 @@ function standingsHtml(data, c) {
   let lastWork = null, lastWorkIdx = -1;
   let lastCheck = null, lastCheckIdx = -1;
   let lastReview = null, lastReviewIdx = -1;
+  const outputJobs = [];
   journal.forEach((e, idx) => {
     if (e.event !== 'finished' || !e.outcome) return;
     const o = e.outcome;
-    if (o.outcome === 'worked') { lastWork = o; lastWorkIdx = idx; }
+    if (o.outcome === 'worked') {
+      lastWork = o; lastWorkIdx = idx;
+      if (o.outputs && o.outputs.length) outputJobs.push({ job: e.job, ts: e.ts, files: o.outputs });
+    }
     else if (o.outcome === 'passed' || o.outcome === 'failed' || o.outcome === 'base_broken') { lastCheck = o; lastCheckIdx = idx; }
     else if (o.outcome === 'approved' || o.outcome === 'must_fix' || o.outcome === 'no_verdict') { lastReview = o; lastReviewIdx = idx; }
   });
+
+  if (s.stage === 'delivered') {
+    let out = '';
+    if (lastWork && lastWork.summary) out += `<div class="summary-box">${md(lastWork.summary)}</div>`;
+    out += outputsBlockHtml(t.id, outputJobs);
+    return out ? `<section class="sec"><h3>Outcome</h3><div class="stand">${out}</div></section>` : '';
+  }
 
   if (s.stage === 'landed') {
     const summary = (lastReview && lastReview.outcome === 'approved' && lastReview.summary)
@@ -845,6 +983,7 @@ function standingsHtml(data, c) {
       : (lastWork && lastWork.summary ? lastWork.summary : '');
     let out = '';
     if (summary) out += `<div class="summary-box">${md(summary)}</div>`;
+    if (outputJobs.length) out += outputsBlockHtml(t.id, outputJobs);
     if (branch.diffstat || branch.commits.length) {
       const statLine = (branch.diffstat || '').trim().split('\n').pop() || plural(branch.commits.length, 'commit');
       const list = branch.commits.length
@@ -854,6 +993,15 @@ function standingsHtml(data, c) {
       out += `<details class="fold" open><summary><em><b>Changed files</b></em><span>${esc(statLine.trim())}</span></summary>${stat}${list}</details>`;
     }
     return out ? `<section class="sec"><h3>Outcome</h3><div class="stand">${out}</div></section>` : '';
+  }
+
+  if (t.deliver === 'player') {
+    let extra = '';
+    if (lastWork && lastWork.summary) {
+      extra += `<div class="summary-box"><span class="callout-k">Latest worker summary</span>${md(lastWork.summary)}</div>`;
+    }
+    if (outputJobs.length) extra += outputsBlockHtml(t.id, outputJobs);
+    return extra ? `<section class="sec"><h3>Outcome</h3><div class="stand">${extra}</div></section>` : '';
   }
 
   const rows = [];
@@ -912,6 +1060,7 @@ function standingsHtml(data, c) {
   if (lastWork && lastWork.summary) {
     extra += `<div class="summary-box"><span class="callout-k">Latest worker summary · <code>${esc(curHead)}</code></span>${md(lastWork.summary)}</div>`;
   }
+  if (outputJobs.length) extra += outputsBlockHtml(t.id, outputJobs);
   if (branch.commits.length) {
     const list = `<ul class="commits">${branch.commits.map(([h, sub]) => `<li><code>${esc(h)}</code><span>${esc(sub)}</span></li>`).join('')}</ul>`;
     const stat = branch.diffstat ? `<pre>${esc(branch.diffstat)}</pre>` : '';
@@ -943,7 +1092,7 @@ function buildGraph(cards) {
   for (const c of cards) for (const dep of (c.task.depends_on || [])) if (dependents[dep]) dependents[dep].push(c.task.id);
   return { byId, dependents };
 }
-const isLanded = (graph, id) => graph.byId[id]?.column === 'landed';
+const isLanded = (graph, id) => graph.byId[id]?.state?.stage === 'landed';
 function openUnblocks(t, graph) {
   return (graph.dependents[t.id] || []).filter(u => {
     const col = graph.byId[u]?.column;
@@ -1023,6 +1172,7 @@ const GRANT = {
   base_broken: ['Once base is fixed: tell the worker something, or leave empty to just check again', 'Re-check'],
   parked: ['Tell the worker something (optional)', 'Reopen'],
   archived: ['Tell the worker something (optional)', 'Restore'],
+  delivered: ['What should the worker revise?', 'Revise'],
 };
 function grantHtml(c) {
   const [hint, label] = GRANT[c.state.stage];
@@ -1126,6 +1276,7 @@ function stateOf(c) {
   if (c.column === 'landed') {
     const total = spentTotal(c);
     const dur = total ? `<span class="dur">${fmtDur(total)}</span> · ` : '';
+    if (s.stage === 'delivered') return [`${dur}Delivered`, 's-ok'];
     return [`${dur}<code>${esc(String(s.commit).slice(0, 9))}</code>`, 's-quiet'];
   }
   if (c.column === 'queued') return c.waiting ? ['', ''] : ['Launching', 's-ok'];
@@ -1180,6 +1331,7 @@ function showSheet(title, html, keepScroll) {
 document.getElementById('sheet').addEventListener('close', () => {
   openCardId = null;
   openCardCanAttach = false;
+  openCardOutputs = null;
 });
 function openLightbox(src, name, bytes) {
   const size = bytes ? ` · ${fmtBytes(bytes)}` : '';
@@ -1256,6 +1408,9 @@ function nowHtml(c) {
   }
   if (c.column === 'landed') {
     const total = spentTotal(c);
+    if (s.stage === 'delivered') {
+      return `<div class="status"><div class="status-head">Delivered<span>${fmtTs(c.since)}${total ? ` · ${fmtDur(total)}` : ''}</span></div>${grantHtml(c)}</div>`;
+    }
     return `<div class="status"><div class="status-head">Landed<span>at <code>${esc(s.commit)}</code> · ${fmtTs(c.since)}${total ? ` · ${fmtDur(total)}` : ''}</span></div></div>`;
   }
   if (c.column === 'queued') {
@@ -1287,6 +1442,7 @@ async function openCard(id, keepDraft) {
   const eid = esc(t.id);
 
   let html = `<div class="meta sh-meta">${priHtml(t.priority)}<span class="id">${eid}</span></div>`;
+  openCardOutputs = null;
   html += nowHtml(c);
   html += attachmentsHtml(t.id, data.attachments || [], Boolean(data.can_attach), s.stage === 'landed');
   html += standingsHtml(data, c);
@@ -1325,6 +1481,7 @@ async function openCard(id, keepDraft) {
     settings += fieldsHtml([['Worker', roleName(c, 'work')], ['Reviewer', t.reviewer ? roleName(c, 'review') : 'None']]);
   }
   const facts = [];
+  if (t.deliver === 'player') facts.push(['Deliver', 'Player (outputs)']);
   if (s.running) facts.push(['Job', `${esc(s.running.kind)} <code>${esc(s.running.job)}</code>`]);
   if (s.running || s.slot) facts.push(['Slot', esc(s.running ? s.running.slot : s.slot), true]);
   if (t.lane) facts.push(['Lane', esc(t.lane), true]);
@@ -1337,17 +1494,18 @@ async function openCard(id, keepDraft) {
     html += `<div class="stop-zone"><p>Kills its ${esc(s.running.kind)} job and everything it started, and parks the card.</p><button class="danger" onclick="stopCard('${eid}', this)">Stop…</button></div>`;
   } else if (s.stage === 'archived') {
     const br = esc(t.branch || `orch/${t.id}`);
-    html += `<div class="stop-zone"><p>Permanently deletes the card, its logs, and branch <code>${br}</code>.</p><button class="danger" onclick="deleteCard('${eid}', '${br}', this)">Delete now…</button></div>`;
+    html += `<div class="stop-zone"><p>Permanently deletes the card, its logs, outputs, and branch <code>${br}</code>.</p><button class="danger" onclick="deleteCard('${eid}', '${br}', this)">Delete now…</button></div>`;
   } else if (s.stage !== 'landed') {
     const br = esc(t.branch || `orch/${t.id}`);
     const days = STATE.archive_days;
-    const archNote = days ? `Archive hides it off the board (auto-deletes in ${days}d); Delete removes it and branch <code>${br}</code> now.` : `Archive hides it off the board; Delete removes it and branch <code>${br}</code> now.`;
-    const parkBtn = s.stage !== 'parked' ? `<button onclick="postAction('/api/stop/${eid}', null, this)">Park</button>` : '';
+    const archNote = days ? `Archive hides it off the board (auto-deletes in ${days}d); Delete removes it, its outputs, and branch <code>${br}</code> now.` : `Archive hides it off the board; Delete removes it, its outputs, and branch <code>${br}</code> now.`;
+    const parkBtn = s.stage !== 'parked' && s.stage !== 'delivered' ? `<button onclick="postAction('/api/stop/${eid}', null, this)">Park</button>` : '';
     html += `<div class="stop-zone"><p>${archNote}</p>${parkBtn}<button onclick="postAction('/api/archive/${eid}', null, this)">Archive</button><button class="danger" onclick="deleteCard('${eid}', '${br}', this)">Delete…</button></div>`;
   }
   openCardId = t.id;
   openCardCanAttach = Boolean(data.can_attach);
   showSheet(t.title, html, Boolean(keepDraft));
+  loadOutputMarkdown(document.getElementById('sheetBody'));
   if (draft !== null) {
     const ta = document.getElementById('sheetBody').querySelector('.grant textarea');
     if (ta) ta.value = draft;
@@ -1435,6 +1593,7 @@ function toggleAdd() {
     renderStagedBlockers(true);
     document.getElementById('addTitle').focus();
   } else {
+    document.getElementById('addDeliver').value = 'base';
     clearStagedAdd();
     clearStagedBlockers();
   }
@@ -1506,6 +1665,7 @@ async function uploadImage(url, file) {
 }
 async function submitAdd(btn, parked = false) {
   const priority = document.getElementById('addPriority').value;
+  const deliver = document.getElementById('addDeliver').value;
   const title = document.getElementById('addTitle').value.trim();
   const notes = document.getElementById('addNotes').value.trim();
   if (!title) { document.getElementById('addTitle').focus(); return; }
@@ -1525,6 +1685,7 @@ async function submitAdd(btn, parked = false) {
     }
   }
   const body = { title, priority, notes };
+  if (deliver === 'player') body.deliver = 'player';
   if (staged.length) body.staged = staged;
   if (stagedBlockers.length) body.depends_on = stagedBlockers;
   if (parked) body.parked = true;
@@ -1532,6 +1693,7 @@ async function submitAdd(btn, parked = false) {
   if (!ok) return;
   document.getElementById('addTitle').value = '';
   document.getElementById('addNotes').value = '';
+  document.getElementById('addDeliver').value = 'base';
   clearStagedAdd();
   clearStagedBlockers();
   document.getElementById('addBar').classList.remove('open');
