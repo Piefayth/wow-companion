@@ -256,7 +256,7 @@ fn save_path(addons: &Path, addon: &str) -> io::Result<Option<PathBuf>> {
 pub(crate) fn profile() -> PathBuf {
     let dir = crate::data::dir();
     let path = dir.join("profile.md");
-    if !path.exists() {
+    if !path.exists() && crate::data::check_ready().is_ok() {
         let template = wow_companion_settings::home().join("packaging").join("profile.template.md");
         if template.is_file() {
             let _ = fs::create_dir_all(&dir);

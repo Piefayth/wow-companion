@@ -81,7 +81,7 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
             false,
             "legacy player/",
             &format!(
-                "{} is still inside the program folder; stop WoW and the companion, then run `wow-companion data-home <folder>` to move it",
+                "{} is still inside the program folder; stop the companion (`wow-companion stop`), then run `wow-companion install` or `wow-companion data-home --default` to migrate it",
                 legacy.display()
             ),
         );

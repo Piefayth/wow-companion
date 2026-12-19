@@ -5,6 +5,35 @@
 use std::{fs, io, path::{Path, PathBuf}};
 use crate::{bells::{self, bell_name, SETS, SLOTS}, channel::{slot_name, slot_toc, SLOT_XML}, context::{ADDON, AGENT, LINK, BUILD_FILE, installed_build}, inbox, modules};
 
+/// Rebuild `Modules.lua` (in the repo and in the installed addon if present) after migrating
+/// or adopting player data so player modules take effect at the next `/reload`.
+pub(crate) fn refresh_modules() -> io::Result<()> {
+    let settings = wow_companion_settings::Settings::read().unwrap_or_default();
+    if settings.get("agent") == Some(wow_companion_settings::AGENT_OFF) {
+        return Ok(());
+    }
+    let addons = settings
+        .get("addons")
+        .map(PathBuf::from)
+        .filter(|path| path.join(AGENT).is_dir());
+    let rev = crate::ledger::on_disk().map(|book| book.module_rev()).unwrap_or(0);
+    modules::regenerate(addons.as_deref(), rev)
+}
+
+/// Ensure `<data_home>/player` is ready, migrating legacy `<program>/player` once when safe
+/// and optionally refreshing `Modules.lua` after a migration.
+pub(crate) fn prepare_player_data(held: crate::data::LockMode, refresh: bool) -> io::Result<()> {
+    if let crate::data::LegacyMigration::Migrated { from, to, files } = crate::data::ensure_ready(held)? {
+        println!("migrated {files} legacy player file(s) from {} to {}", from.display(), to.display());
+        if refresh {
+            if let Err(err) = refresh_modules() {
+                crate::logfile::failed(&format!("regenerating Modules.lua after migration: {err}"));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn install(addons: &Path) -> io::Result<()> {
     let suite = wow_companion_settings::home().join("addon");
     let settings = wow_companion_settings::Settings::read()?;
@@ -15,6 +44,7 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
     plan.extend((1..=SLOTS).map(slot_name));
     let mut files = snapshot(&suite, &all)?;
     verify_release(&suite, &files)?;
+    prepare_player_data(crate::data::LockMode::None, false)?;
     let ownership = wow_companion_settings::changes::Install::open(addons, &plan)?;
     if agents {
         modules::regenerate(None, crate::ledger::on_disk()?.module_rev())?;

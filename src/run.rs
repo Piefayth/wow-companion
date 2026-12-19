@@ -57,6 +57,7 @@ pub(crate) fn run(args: &[String]) -> io::Result<()> {
     // what it prints also goes to companion.log; a panic goes to crash.log
     logfile::tee();
     crash::install();
+    crate::install::prepare_player_data(crate::data::LockMode::None, true)?;
     // the game's UI session, watched once for everything that follows it
     session::watch(addons, channel::changed)?;
     // the names each clip's prompt carries, from the save as it lands

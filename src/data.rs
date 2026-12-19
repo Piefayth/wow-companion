@@ -24,17 +24,37 @@ use std::{
 };
 
 const TICK: Duration = Duration::from_secs(300);
+const PLAYER_MIGRATING: &str = ".player-migrating";
+
+/// Process locks already held by the caller of `ensure_ready`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LockMode {
+    None,
+    HoldsWatcher,
+}
+
+/// Result of ensuring `<data_home>/player` is ready for use.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum LegacyMigration {
+    /// Active data home is ready (no unmigrated legacy folder, or env-overridden).
+    Ready,
+    /// Atomically moved legacy `<program>/player` into `<data_home>/player`.
+    Migrated { from: PathBuf, to: PathBuf, files: usize },
+}
+
+/// `player/` inside a given root (the active data home or legacy program folder).
+pub(crate) fn player_dir_in(root: &Path) -> PathBuf {
+    root.join("player")
+}
 
 /// `player/` inside the companion's update-safe data home (outside the program folder).
 pub fn dir() -> PathBuf {
-    wow_companion_settings::resolve_dir()
-        .expect("companion data home unavailable")
-        .join("player")
+    player_dir_in(&wow_companion_settings::resolve_dir().expect("companion data home unavailable"))
 }
 
 /// A legacy `player/` folder still sitting inside the program/checkout folder, if present.
 pub(crate) fn legacy_dir() -> Option<PathBuf> {
-    let legacy = wow_companion_settings::find_home().as_ref().ok()?.join("player");
+    let legacy = player_dir_in(wow_companion_settings::find_home().as_ref().ok()?);
     legacy.is_dir().then_some(legacy)
 }
 
@@ -48,15 +68,123 @@ pub(crate) fn journal(slot: &str) -> PathBuf {
 /// wrote, on a thread of its own.
 pub(crate) fn after_run(job: u64, slot: &str, thinking: bool) {
     let what = format!("{} request {job}{}", wow_companion_voice::Slot::named(&slot), if thinking { " (thinking time)" } else { "" });
-    thread::spawn(move || noted(commit(&dir(), &what)));
+    thread::spawn(move || noted(check_ready().and_then(|()| commit(&dir(), &what))));
 }
 
 /// The watcher's commits, for what tools run by hand wrote: one now, then every `TICK`.
 pub(crate) fn start() {
     thread::spawn(|| loop {
-        noted(commit(&dir(), "watcher"));
+        noted(check_ready().and_then(|()| commit(&dir(), "watcher")));
         thread::sleep(TICK);
     });
+}
+
+fn split_brain_error(dest: &Path, legacy: &Path) -> io::Error {
+    io::Error::other(format!(
+        "both {} and legacy {} exist; merge or remove the legacy folder first",
+        dest.display(),
+        legacy.display()
+    ))
+}
+
+/// Refuse to read or initialize `<data_home>/player` as empty while an unmigrated legacy
+/// `<program>/player` still exists (unless `WOW_COMPANION_DATA` overrides the data home).
+pub(crate) fn check_ready() -> io::Result<()> {
+    let (data_home, source) = wow_companion_settings::resolve_dir_with_source()?;
+    if source == wow_companion_settings::DataHomeSource::Env {
+        return Ok(());
+    }
+    let Ok(program_home) = wow_companion_settings::find_home() else {
+        return Ok(());
+    };
+    check_ready_in(&data_home, program_home)
+}
+
+pub(crate) fn check_ready_in(data_home: &Path, program_home: &Path) -> io::Result<()> {
+    let legacy = player_dir_in(program_home);
+    let dest = player_dir_in(data_home);
+    if !legacy.is_dir() || wow_companion_settings::same_path(&legacy, &dest) {
+        return Ok(());
+    }
+    if dest.exists() {
+        return Err(split_brain_error(&dest, &legacy));
+    }
+    Err(io::Error::other(format!(
+        "legacy player data still lives at {} while {} does not exist yet; \
+         stop the companion (`wow-companion stop`) and run `wow-companion install` or `wow-companion data-home --default` to migrate it",
+        legacy.display(),
+        dest.display()
+    )))
+}
+
+/// Ensure `<data_home>/player` is ready before commands read or write player data.
+/// If a legacy `<program>/player` still exists (and `WOW_COMPANION_DATA` is not overriding
+/// the data home), atomically migrates it once when the watcher and companion locks are free
+/// (other than the lock the caller already holds); otherwise refuses so nothing silently
+/// overwrites `Modules.lua` with an empty table or creates a split-brain folder.
+pub(crate) fn ensure_ready(held: LockMode) -> io::Result<LegacyMigration> {
+    use wow_companion_settings::{DataHomeSource, platform};
+    let (data_home, source) = wow_companion_settings::resolve_dir_with_source()?;
+    if source == DataHomeSource::Env {
+        return Ok(LegacyMigration::Ready);
+    }
+    let Some(legacy) = legacy_dir() else {
+        return Ok(LegacyMigration::Ready);
+    };
+    let dest = player_dir_in(&data_home);
+    if wow_companion_settings::same_path(&legacy, &dest) {
+        return Ok(LegacyMigration::Ready);
+    }
+    if dest.exists() {
+        return Err(split_brain_error(&dest, &legacy));
+    }
+    let lock = |name| platform::take_lock(name, Duration::ZERO, || Ok(()));
+    let _watcher = if held != LockMode::HoldsWatcher {
+        Some(lock(platform::WATCHER_LOCK).map_err(|_| io::Error::other(format!(
+            "legacy player data at {} has not been migrated to {} yet while the watcher is running; \
+             run `wow-companion stop` and rerun so player data and modules migrate safely",
+            legacy.display(),
+            dest.display()
+        )))?)
+    } else {
+        None
+    };
+    let _companion = lock(platform::COMPANION_LOCK).map_err(|_| io::Error::other(format!(
+        "legacy player data at {} has not been migrated to {} yet while the companion is running; \
+         run `wow-companion stop` and rerun so player data and modules migrate safely",
+        legacy.display(),
+        dest.display()
+    )))?;
+    migrate_legacy_in(&data_home, &wow_companion_settings::home())
+}
+
+/// Atomically move `<program_home>/player` into `<data_home>/player` via verified copy,
+/// same-parent staging rename, and legacy removal.
+pub(crate) fn migrate_legacy_in(data_home: &Path, program_home: &Path) -> io::Result<LegacyMigration> {
+    let legacy = player_dir_in(program_home);
+    let dest = player_dir_in(data_home);
+    if !legacy.is_dir() || wow_companion_settings::same_path(&legacy, &dest) {
+        return Ok(LegacyMigration::Ready);
+    }
+    if dest.exists() {
+        return Err(split_brain_error(&dest, &legacy));
+    }
+    fs::create_dir_all(data_home)?;
+    let staging = data_home.join(PLAYER_MIGRATING);
+    remove_tree(&staging)?;
+    let files = match copy_tree_verified(&legacy, &staging, false) {
+        Ok(files) => files,
+        Err(err) => {
+            let _ = remove_tree(&staging);
+            return Err(err);
+        }
+    };
+    if let Err(err) = fs::rename(&staging, &dest) {
+        let _ = remove_tree(&staging);
+        return Err(err);
+    }
+    remove_tree(&legacy)?;
+    Ok(LegacyMigration::Migrated { from: legacy, to: dest, files })
 }
 
 /// A commit's failure, in failures.log once until it changes (git missing would
@@ -154,9 +282,11 @@ pub(crate) struct MoveReport {
 }
 
 /// `wow-companion data-home [<dir> | --default]`: show or relocate the unified data home.
-pub(crate) fn command(args: &[String]) -> Option<io::Result<()>> {
+/// Returns `Ok(true)` when legacy player data was migrated or an existing data home was adopted
+/// and generated addon modules should be refreshed.
+pub(crate) fn command(args: &[String]) -> Option<io::Result<bool>> {
     match args {
-        [] => Some(show_home()),
+        [] => Some(show_home().map(|()| false)),
         [flag] if flag == "--default" => Some(move_home(None)),
         [path] if !path.starts_with('-') => Some(move_home(Some(Path::new(path)))),
         _ => None,
@@ -172,36 +302,37 @@ fn show_home() -> io::Result<()> {
         DataHomeSource::Default => "default (%LOCALAPPDATA%\\wow-companion)",
     };
     println!("data home: {} ({how})", home.display());
-    println!("player data: {}", home.join("player").display());
+    println!("player data: {}", player_dir_in(&home).display());
     if let Some(legacy) = legacy_dir() {
         println!(
-            "legacy folder still in program folder: {} (run `wow-companion data-home {}` with WoW and companion stopped to move it)",
-            legacy.display(),
-            home.display()
+            "legacy folder still in program folder: {} (stop the companion with `wow-companion stop`, then run `wow-companion install` or `wow-companion data-home --default` to migrate it)",
+            legacy.display()
         );
     }
     Ok(())
 }
 
-fn move_home(target: Option<&Path>) -> io::Result<()> {
+fn move_home(target: Option<&Path>) -> io::Result<bool> {
     use wow_companion_settings::{DATA_DIR, platform::{self, Process}};
     if std::env::var_os(DATA_DIR).is_some_and(|v| !v.is_empty()) {
         return Err(io::Error::other(format!(
             "{DATA_DIR} is set in the environment and overrides data-home.txt; unset it before moving"
         )));
     }
+    let default = wow_companion_settings::default_dir().ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?;
+    let (current, _) = wow_companion_settings::resolve_dir_from(&default)?;
+    let same_dest = wow_companion_settings::same_path(target.unwrap_or(&default), &current);
     let lock = |name| platform::take_lock(name, Duration::ZERO, || Ok(()));
     let _watcher = lock(platform::WATCHER_LOCK).map_err(|_| io::Error::other("Stop the watcher first (`wow-companion stop`)."))?;
     let _companion = lock(platform::COMPANION_LOCK).map_err(|_| io::Error::other("Stop the companion first (`wow-companion stop`)."))?;
-    if !Process::matching("Wow.exe")?.is_empty() {
+    // Relocating the whole data home moves settings, stream, inbox and bin; only that needs WoW closed.
+    if !same_dest && !Process::matching("Wow.exe")?.is_empty() {
         return Err(io::Error::other("Close WoW before moving the data home."));
     }
-    let default = wow_companion_settings::default_dir().ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?;
-    let (current, _) = wow_companion_settings::resolve_dir_from(&default)?;
     let program = wow_companion_settings::home();
     let report = move_home_in(&default, &current, &program, target)?;
     println!("data home: {}", report.dest.display());
-    println!("player data: {}", report.dest.join("player").display());
+    println!("player data: {}", player_dir_in(&report.dest).display());
     if report.adopted {
         println!("adopted existing data home");
     } else if report.copied_data_files > 0 {
@@ -213,13 +344,14 @@ fn move_home(target: Option<&Path>) -> io::Result<()> {
     if report.updated_model_paths {
         println!("updated model paths in settings.toml");
     }
-    Ok(())
+    Ok(report.migrated_legacy_player_files > 0 || report.adopted)
 }
 
 fn is_transient_top_entry(name: &std::ffi::OsStr) -> bool {
     let s = name.to_string_lossy();
     s.eq_ignore_ascii_case(wow_companion_settings::DATA_HOME_POINTER)
         || s.eq_ignore_ascii_case("bin")
+        || s.eq_ignore_ascii_case(PLAYER_MIGRATING)
         || s.to_ascii_lowercase().ends_with(".lock")
 }
 
@@ -377,26 +509,15 @@ fn move_home_in(default_home: &Path, current_home: &Path, program_home: &Path, t
         ));
     }
 
-    let legacy_player = program_home.join("player");
+    let legacy_player = player_dir_in(program_home);
     let has_legacy_player = legacy_player.is_dir();
 
     if same_dest {
-        let mut migrated_legacy_player_files = 0;
-        let dest_player = dest.join("player");
-        if has_legacy_player {
-            if dest_player.exists() {
-                return Err(io::Error::other(format!(
-                    "both {} and legacy {} exist; merge or remove the legacy folder first",
-                    dest_player.display(),
-                    legacy_player.display()
-                )));
-            }
-            migrated_legacy_player_files = copy_tree_verified(&legacy_player, &dest_player, false)?;
-            wow_companion_settings::write_pointer(default_home, target)?;
-            remove_tree(&legacy_player)?;
-        } else {
-            wow_companion_settings::write_pointer(default_home, target)?;
-        }
+        let migrated_legacy_player_files = match migrate_legacy_in(dest, program_home)? {
+            LegacyMigration::Ready => 0,
+            LegacyMigration::Migrated { files, .. } => files,
+        };
+        wow_companion_settings::write_pointer(default_home, target)?;
         return Ok(MoveReport {
             dest: dest.to_path_buf(),
             adopted: false,
@@ -412,7 +533,7 @@ fn move_home_in(default_home: &Path, current_home: &Path, program_home: &Path, t
     } else {
         has_any_entries(dest)?
     };
-    let dest_looks_like_home = dest.join("settings.toml").is_file() || dest.join("player").is_dir();
+    let dest_looks_like_home = dest.join("settings.toml").is_file() || player_dir_in(dest).is_dir();
 
     let (adopted, copied_data_files) = if dest_has_entries {
         if !current_has_data && dest_looks_like_home {
@@ -430,7 +551,7 @@ fn move_home_in(default_home: &Path, current_home: &Path, program_home: &Path, t
         (false, 0)
     };
 
-    let dest_player = dest.join("player");
+    let dest_player = player_dir_in(dest);
     let migrated_legacy_player_files = if has_legacy_player && !dest_player.exists() {
         copy_tree_verified(&legacy_player, &dest_player, false)?
     } else {
@@ -583,6 +704,48 @@ mod tests {
         assert_eq!(fs::read_to_string(default.join("player").join("profile.md")).unwrap(), "my profile");
         let restored = wow_companion_settings::Settings::read_in(&default, "settings.toml").unwrap();
         assert_eq!(restored.get("model"), Some(old_model.to_string_lossy().as_ref()));
+
+        let _ = remove_tree(&root);
+    }
+
+    #[test]
+    fn legacy_player_guard_refuses_unmigrated_and_atomic_migration_preserves_modules_and_git() {
+        let root = std::env::temp_dir().join(format!("wc-legacy-migrate-{}", std::process::id()));
+        let _ = remove_tree(&root);
+        let data_home = root.join("data-home");
+        let program = root.join("program");
+        fs::create_dir_all(&data_home).unwrap();
+        fs::create_dir_all(program.join("player").join("modules")).unwrap();
+        fs::write(program.join("player").join("modules").join("MenuWheel.lua"), "local M = WC.Module('MenuWheel')\n").unwrap();
+        fs::write(program.join("player").join("profile.md"), "player profile\n").unwrap();
+        assert!(commit(&program.join("player"), "initial").unwrap());
+
+        // Before migration: check_ready_in refuses so nothing silently treats player/ as empty.
+        assert!(check_ready_in(&data_home, &program).is_err());
+
+        // Atomic migration moves all files (including git objects) and removes legacy player/.
+        let moved = migrate_legacy_in(&data_home, &program).unwrap();
+        assert!(matches!(moved, LegacyMigration::Migrated { files, .. } if files >= 2));
+        assert!(!program.join("player").exists());
+        assert!(!data_home.join(PLAYER_MIGRATING).exists());
+        assert!(data_home.join("player").join(".git").is_dir());
+        assert_eq!(
+            fs::read_to_string(data_home.join("player").join("modules").join("MenuWheel.lua")).unwrap(),
+            "local M = WC.Module('MenuWheel')\n"
+        );
+
+        // After migration: ready and idempotent.
+        assert!(check_ready_in(&data_home, &program).is_ok());
+        assert_eq!(migrate_legacy_in(&data_home, &program).unwrap(), LegacyMigration::Ready);
+
+        // Split-brain (both legacy and active exist): both check_ready_in and migrate_legacy_in refuse
+        // without modifying either folder.
+        fs::create_dir_all(program.join("player")).unwrap();
+        fs::write(program.join("player").join("extra.txt"), "conflict").unwrap();
+        assert!(check_ready_in(&data_home, &program).is_err());
+        assert!(migrate_legacy_in(&data_home, &program).is_err());
+        assert!(program.join("player").join("extra.txt").is_file());
+        assert!(data_home.join("player").join("modules").join("MenuWheel.lua").is_file());
 
         let _ = remove_tree(&root);
     }
