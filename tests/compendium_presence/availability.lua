@@ -5,17 +5,15 @@ local count=0
 DIRECT={}
 for id,expected in pairs(rows) do
     local facts,date,label,types=reader.Availability(tonumber(id))
-    local keys,observed,play={},false,false
+    local keys,observed={},false
     for key in pairs(expected) do
         assert(key~="observed:eglink-quest")
         keys[#keys+1]=key
-        if key:match("^observed:") then
-            observed=true
-            if key~="observed:ah" then play=true end
-        end
+        if key:match("^observed:eglink%-") then observed=true end
     end
     if observed then DIRECT[#DIRECT+1]=tonumber(id) end
-    assert(label==(play and "Recorded in play" or observed and "Seen at auction" or "Game data only"),id)
+    assert(label==(observed and "Recorded by EG Link players" or
+        expected["defined:eglink-quest"] and "EG Link quest data" or "Game data only"),id)
     table.sort(keys)
     local byKey={}
     for _,row in pairs(types) do assert(expected[row.key]==row.text) byKey[row.key]=row.text end
@@ -26,6 +24,6 @@ end
 local _,lines=reader.evidence:gsub("\n","")
 assert(count==lines-1)
 assert(select(3,reader.Availability(1000000))=="Unconfirmed")
-reader.evidence="\n1000000\tRecorded in play\tobserved:test=New observation\n"
+reader.evidence="\n1000000\tRecorded by EG Link players\tobserved:eglink-use=New observation\n"
 assert(reader.Availability(1000000)=="New observation")
 assert(select(3,reader.Availability(tonumber((next(rows)))))=="Unconfirmed")
