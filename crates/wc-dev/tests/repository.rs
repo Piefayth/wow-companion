@@ -293,15 +293,108 @@ fn missing(paths_to_check: impl IntoIterator<Item = String>) -> Set {
     }
     absent
 }
+fn has_rust_header(text: &str) -> bool {
+    let mut found = false;
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with("#![") {
+            continue;
+        }
+        if let Some(doc) = trimmed.strip_prefix("//!") {
+            if !doc.trim().is_empty() {
+                found = true;
+            }
+            continue;
+        }
+        break;
+    }
+    found
+}
+
+fn has_toc_notes(text: &str) -> bool {
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Some(comment) = trimmed.strip_prefix('#') else {
+            break;
+        };
+        if let Some((key, value)) = comment.strip_prefix('#').and_then(|rest| rest.split_once(':')) {
+            if key.trim() == "Notes" && !value.trim().is_empty() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn check_part(part: &str) -> Vec<String> {
+    if let Some(name) = part.strip_prefix("addon/") {
+        let toc = format!("{part}/{name}.toc");
+        let path = root().join(&toc);
+        return if !path.is_file() {
+            vec![format!("{part}: missing entry file {toc}")]
+        } else if !has_toc_notes(&read(&toc)) {
+            vec![format!("{toc}: missing ## Notes: header")]
+        } else {
+            Vec::new()
+        };
+    }
+    if part.starts_with("crates/") {
+        let entries: Vec<String> = ["src/lib.rs", "src/main.rs"]
+            .into_iter()
+            .map(|rel| format!("{part}/{rel}"))
+            .filter(|rel| root().join(rel).is_file())
+            .collect();
+        if entries.is_empty() {
+            return vec![format!("{part}: missing entry file (src/lib.rs or src/main.rs)")];
+        }
+        return entries
+            .into_iter()
+            .filter(|entry| !has_rust_header(&read(entry)))
+            .map(|entry| format!("{entry}: missing //! header"))
+            .collect();
+    }
+    if !has_rust_header(&read(part)) {
+        vec![format!("{part}: missing //! header")]
+    } else {
+        Vec::new()
+    }
+}
+
 #[test]
 fn parts() {
-    let doc = read("docs/architecture.md");
-    let parts = doc.split_once("\n## Parts\n").unwrap().1.split("\n## ").next().unwrap();
-    let headings = Regex::new(r"(?m)^- \x60([^\x60]+)\x60")
-        .unwrap()
-        .captures_iter(parts)
-        .map(|m| m[1].trim_end_matches('/').to_string())
-        .collect::<Set>();
+    for valid in [
+        "//! Summary.\nfn main() {}\n",
+        "\u{feff}//! Summary.\n",
+        "#![allow(dead_code)]\n//!\n//! Summary.\npub mod a;\n",
+    ] {
+        assert!(has_rust_header(valid), "expected rust header: {valid:?}");
+    }
+    for invalid in [
+        "",
+        "pub mod a;\n",
+        "// Regular comment.\nfn main() {}\n",
+        "//!\n//!\nfn main() {}\n",
+        "use std::io;\n//! Too late.\n",
+    ] {
+        assert!(!has_rust_header(invalid), "unexpected rust header: {invalid:?}");
+    }
+    for valid in [
+        "## Interface: 16001\n## Notes: Summary.\n\nMain.lua\n",
+        "\u{feff}## Notes: Summary.\n",
+    ] {
+        assert!(has_toc_notes(valid), "expected toc notes: {valid:?}");
+    }
+    for invalid in [
+        "",
+        "## Interface: 16001\nMain.lua\n",
+        "## Notes:   \nMain.lua\n",
+        "Main.lua\n## Notes: After files.\n",
+    ] {
+        assert!(!has_toc_notes(invalid), "unexpected toc notes: {invalid:?}");
+    }
     // Enumerate tracked and unignored files via git rather than raw filesystem globs so leftover
     // gitignored `target/` folders after a branch switch never masquerade as live crates.
     let mut found = Set::new();
@@ -321,16 +414,10 @@ fn parts() {
         }
     }
     assert!(!found.is_empty());
-    for path in found {
-        assert!(
-            headings.contains(&path)
-                || headings
-                    .iter()
-                    .filter_map(|h| h.strip_suffix('*'))
-                    .any(|prefix| path.starts_with(prefix)),
-            "missing {path}"
-        );
-    }
+    let found: Vec<String> = found.into_iter().collect();
+    let mut missing: Vec<String> = found.par_iter().flat_map(|part| check_part(part)).collect();
+    missing.sort();
+    assert!(missing.is_empty(), "parts missing entry-file header:\n{}", missing.join("\n"));
 }
 
 #[test]

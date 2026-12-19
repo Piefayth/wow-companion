@@ -8,7 +8,6 @@ pub const BINARY: &str = "cargo build --locked --bin wow-companion";
 pub const LINT: &str = "wc-dev lint";
 pub const WORKSPACE: &str = "cargo test --workspace --locked --quiet";
 pub const WORKSPACE_BUILD: &str = "cargo test --workspace --locked --quiet --no-run";
-pub const DATA_TESTS: &str = "cargo test --bin wow-companion --locked --quiet -- data::tests::";
 pub const WORKSPACE_LINK: &str =
     "cargo test --bin wow-companion --locked --quiet -- stream::channel:: wire:: strip:: settings_page::";
 pub const WORKSPACE_AGENT: &str =
@@ -168,8 +167,6 @@ fn push_unique(out: &mut Vec<&'static str>, suite: &'static str) {
 /// Select exact Cargo test targets for the workspace tests that read changed `addon/` files.
 fn addon_workspace_suites(changed: &Set, cargo: &mut Vec<&'static str>) {
     let any = |pred: fn(&str) -> bool| changed.iter().any(|p| pred(p.as_str()));
-    // Every tracked file is checked for private player data and private-server terms.
-    push_unique(cargo, DATA_TESTS);
     if any(|p| p == "addon/WowCompanion/Startup.lua" || p.starts_with("addon/WowCompanion_Link/")) {
         push_unique(cargo, WORKSPACE_LINK);
     }
@@ -218,15 +215,17 @@ fn addon_matches(addon_edits: &[&str], loaded: &Set) -> bool {
     })
 }
 
-/// Select exact `wowsim-core` test suites for edits inside `crates/wowsim-core/` or `addon/`.
+/// Select exact `wowsim-core` test suites for edits in crates it compiles or `addon/`.
 fn wowsim_suites(
     changed: &Set,
+    wowsim: &[String],
     cargo: &mut Vec<&'static str>,
     loaded: &impl Fn(&'static str) -> Option<Set>,
 ) {
     let any = |pred: fn(&str) -> bool| changed.iter().any(|p| pred(p.as_str()));
-    let core_rust = any(|p| {
-        p.starts_with("crates/wowsim-core/")
+    let core_rust = changed.iter().any(|p| {
+        let p = p.as_str();
+        wowsim.iter().any(|c| p.starts_with(c.as_str()))
             && !p.starts_with("crates/wowsim-core/tests/addons/")
             && !p.starts_with("crates/wowsim-core/tests/agent/")
             && !p.starts_with("crates/wowsim-core/tests/market/")
@@ -315,10 +314,14 @@ pub fn affected_cargo_suites_with(
     let any = |pred: fn(&str) -> bool| changed.iter().any(|p| pred(p.as_str()));
     // A change inside a crate that a package compiles (its manifests' path dependencies).
     let within = |crates: &[String]| changed.iter().any(|p| crates.iter().any(|c| p.starts_with(c.as_str())));
-    let (companion, setup, dev) = (
+    let (companion, setup, dev, orch, tickets, nav, wowsim) = (
         crate::rust::compiled_by("Cargo.toml"),
         crate::rust::compiled_by("crates/setup/Cargo.toml"),
         crate::rust::compiled_by("crates/wc-dev/Cargo.toml"),
+        crate::rust::compiled_by("crates/wc-orch/Cargo.toml"),
+        crate::rust::compiled_by("crates/wc-tickets/Cargo.toml"),
+        crate::rust::compiled_by("crates/wc-nav/Cargo.toml"),
+        crate::rust::compiled_by("crates/wowsim-core/Cargo.toml"),
     );
     // Any tracked file can contain a repository reference or be a plant target.
     let mut cargo = vec![REPOSITORY];
@@ -362,24 +365,23 @@ pub fn affected_cargo_suites_with(
     if within(&dev) {
         push_unique(&mut cargo, CLI);
     }
-    // The orchestrator and the dev tools both run on the tickets.
-    if any(|p| p.starts_with("crates/wc-tickets/")) {
+    if within(&tickets) {
         push_unique(&mut cargo, TICKETS);
     }
-    if any(|p| p.starts_with("crates/wc-orch/") || p.starts_with("crates/wc-tickets/")) {
+    if within(&orch) {
         push_unique(&mut cargo, ORCH);
     }
-    if any(|p| {
-        p.starts_with("crates/wc-nav/")
-            || p.starts_with("crates/wc-casc/")
-            || p.starts_with("addon/WowCompanion_Nav/")
-            || p.starts_with("addon/WowCompanion_Travel/")
-            || p.starts_with("addon/WowCompanion_Walk")
-            || matches!(
-                p,
-                "addon/WowCompanion/Background.lua" | "addon/WowCompanion/Startup.lua"
-            )
-    }) {
+    if within(&nav)
+        || any(|p| {
+            p.starts_with("addon/WowCompanion_Nav/")
+                || p.starts_with("addon/WowCompanion_Travel/")
+                || p.starts_with("addon/WowCompanion_Walk")
+                || matches!(
+                    p,
+                    "addon/WowCompanion/Background.lua" | "addon/WowCompanion/Startup.lua"
+                )
+        })
+    {
         for s in NAV_ALL {
             push_unique(&mut cargo, s);
         }
@@ -393,12 +395,8 @@ pub fn affected_cargo_suites_with(
     if within(&setup) {
         push_unique(&mut cargo, SETUP);
     }
-    if any(|p| p.starts_with("crates/wowsim-core/") || p.starts_with("addon/")) {
-        wowsim_suites(changed, &mut cargo, &loaded);
-    }
-    if any(|p| p.starts_with("crates/wc-casc/")) {
-        push_unique(&mut cargo, CLIENT);
-        push_unique(&mut cargo, AGENT);
+    if within(&wowsim) || any(|p| p.starts_with("addon/")) {
+        wowsim_suites(changed, &wowsim, &mut cargo, &loaded);
     }
     if any(|p| {
         p.starts_with("tools/channel_traces/")
@@ -439,13 +437,7 @@ pub fn affected_cargo_suites_with(
         push_unique(&mut cargo, CLIENT);
     }
     // Root companion binary edits only affect simulator tests that actually launch wow-companion.exe.
-    let companion_code = any(|p| {
-        p.starts_with("src/")
-            || p.starts_with("crates/settings/")
-            || p.starts_with("crates/pad/")
-            || p.starts_with("crates/voice/")
-            || p.starts_with("crates/agent-catalog/")
-    });
+    let companion_code = within(&companion) || any(|p| p.starts_with("src/"));
     if companion_code {
         if !cargo.contains(&CLIENT) {
             push_unique(&mut cargo, STREAM);
@@ -464,7 +456,6 @@ pub fn affected_cargo_suites_with(
                     p,
                     "src/settings_page.rs"
                         | "src/commands.rs"
-                        | "crates/settings/src/lib.rs"
                         | "tools/panel_contract.txt"
                         | "docs/proposals/agent-panel.md"
                         | "docs/ui-style.md"

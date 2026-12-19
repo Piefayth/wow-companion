@@ -171,7 +171,7 @@ struct Journal {
 }
 
 pub(crate) fn brief(slot: &str) -> Option<String> {
-    let base = crate::items::gamedata::home_dir().ok()?;
+    let base = wow_companion_settings::dir()?;
     let (j, _lock) = Journal::locked(slot, &base).ok()?;
     j.brief["text"].as_str().map(str::to_owned)
 }
@@ -568,7 +568,7 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
     if of.is_empty() || of.starts_with('-') || !of.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')) {
         return Err(Error::other("invalid journal name"));
     }
-    let base = crate::items::gamedata::home_dir()?;
+    let base = wow_companion_settings::resolve_dir()?;
     let (mut j, _lock) = Journal::locked(of, &base)?;
     let now = market::now_as_of();
     let write = match action {

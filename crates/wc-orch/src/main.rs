@@ -1,12 +1,13 @@
 //! `wc-orch`: drive the cards in an orchestration directory, and serve their board.
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use wc_orch::{
     agent::{clip, first_line},
-    commands, exec, import,
-    machine::Stage,
-    model::Deliver,
+    commands, exec,
+    machine::{EffectKind, Stage},
+    migrate,
+    model::{Deliverable, Gate},
     os, panel, runner, serve, shot,
     stack::{self, Options},
     store::Store,
@@ -57,8 +58,15 @@ enum Cmd {
         #[arg(default_value_t = 40)]
         n: usize,
     },
-    /// Reopen a card waiting on you (decide, parked, archived, or delivered for revision) with a fresh budget.
+    /// Reopen or revise a card (decide, base broken, parked, archived, waiting for OK with feedback, or done with feedback) with a fresh budget.
     Grant { id: String, answer: Vec<String> },
+    /// OK a card waiting at the player gate (names its current revision).
+    Approve {
+        id: String,
+        /// Revision id to approve (defaults to the card's current revision).
+        #[arg(long)]
+        revision: Option<String>,
+    },
     /// Attach one or more image files to a card for the agent to see.
     Attach {
         id: String,
@@ -67,11 +75,11 @@ enum Cmd {
     },
     /// Remove an attached image from a card.
     Detach { id: String, name: String },
-    /// Make a card wait for another card to land first.
+    /// Make a card wait for another card to finish first.
     Block {
         /// The card that will wait.
         id: String,
-        /// The card that must land first.
+        /// The card that must finish first.
         #[arg(long = "on")]
         on: String,
     },
@@ -97,15 +105,18 @@ enum Cmd {
         notes: Option<String>,
         #[arg(long)]
         attach: Vec<PathBuf>,
-        /// Card(s) that must land before this card can start.
+        /// Card(s) that must finish before this card can start.
         #[arg(long = "depends-on")]
         depends_on: Vec<String>,
         /// Add the card parked so it will not auto-launch until granted.
         #[arg(long)]
         parked: bool,
-        /// Where the card delivers: `base` (merged to base branch) or `player` (outputs dir).
-        #[arg(long, value_enum, default_value_t = Deliver::Base)]
-        deliver: Deliver,
+        /// What the card delivers (repeatable: change, outputs, action). Defaults to policy default.
+        #[arg(long = "deliverable", value_enum)]
+        deliverables: Vec<Deliverable>,
+        /// Wait for your OK before finishing or running effects (required for `action`).
+        #[arg(long)]
+        player: bool,
     },
     Priority { id: String, priority: String },
     /// Which agents and models work and review a card.
@@ -180,8 +191,8 @@ enum Cmd {
         #[arg(long, default_value_t = 15)]
         timeout_secs: u64,
     },
-    /// Move the old orchestrator's directory onto this one (once).
-    Import,
+    /// One-shot migration of journals and queue.toml onto revisions, votes and effects.
+    Migrate,
     #[command(hide = true)]
     Supervise {
         #[arg(long)]
@@ -225,8 +236,11 @@ fn main() -> Result<()> {
             println!("base {} | slots {} | paused {} | {cpu} | {}", s.base_branch, s.slots, s.paused, s.hold.as_deref().unwrap_or("resources ok"));
             for c in &s.cards {
                 let stage = match &c.state.stage {
-                    Stage::Landed { commit } => format!("landed {commit}"),
-                    Stage::Delivered => "delivered".into(),
+                    Stage::Done { landed: Some(commit), applied: Some(_) } => format!("done ({commit} + applied)"),
+                    Stage::Done { landed: Some(commit), applied: None } => format!("done ({commit})"),
+                    Stage::Done { landed: None, applied: Some(_) } => "done (applied)".into(),
+                    Stage::Done { landed: None, applied: None } => "done (delivered)".into(),
+                    Stage::Gate { gate: Gate::Player } => "NEEDS YOUR OK".into(),
                     Stage::Decide { reason } => format!("DECIDE: {}", clip(first_line(reason), 70)),
                     Stage::BaseBroken { base, report } => format!("BASE BROKEN at {base:.8}: {}", clip(first_line(report), 60)),
                     other => {
@@ -234,6 +248,14 @@ fn main() -> Result<()> {
                             Stage::Work if c.state.work_reason != wc_orch::machine::WorkReason::Implement => {
                                 format!("work ({})", c.state.work_reason.label())
                             }
+                            Stage::Work => "work".into(),
+                            Stage::Gate { gate: Gate::Checks } => "checks".into(),
+                            Stage::Gate { gate: Gate::Review } => "review".into(),
+                            Stage::Effect { effect: EffectKind::Merge } => "merge".into(),
+                            Stage::Effect { effect: EffectKind::AfterMerge } => "after-merge".into(),
+                            Stage::Effect { effect: EffectKind::Apply } => "apply".into(),
+                            Stage::Parked => "parked".into(),
+                            Stage::Archived => "archived".into(),
                             _ => format!("{other:?}").to_lowercase(),
                         };
                         match (&c.state.running, &c.waiting) {
@@ -252,6 +274,18 @@ fn main() -> Result<()> {
             }
         }
         Cmd::Grant { id, answer } => commands::grant(&store, &id, Some(answer.join(" ")).filter(|a| !a.trim().is_empty()))?,
+        Cmd::Approve { id, revision } => {
+            let rev = match revision {
+                Some(r) => r,
+                None => commands::card(&store, &id)?
+                    .state
+                    .current_revision()
+                    .map(|r| r.revision.id.clone())
+                    .with_context(|| format!("{id} has no revision to approve"))?,
+            };
+            commands::approve(&store, &id, &rev)?;
+            println!("approved {id} revision {rev}");
+        }
         Cmd::Attach { id, files } => {
             for att in commands::attach_files(&store, &id, &files)? {
                 println!("{}", att.name);
@@ -263,9 +297,11 @@ fn main() -> Result<()> {
         Cmd::Stop { id } => commands::stop(&store, &id)?,
         Cmd::Archive { id } => commands::archive(&store, &id)?,
         Cmd::Delete { id } => commands::delete(&store, &id)?,
-        Cmd::Enqueue { title, priority, notes, attach, depends_on, parked, deliver } => {
+        Cmd::Enqueue { title, priority, notes, attach, depends_on, parked, deliverables, player } => {
+            let items = (!deliverables.is_empty()).then_some(deliverables.as_slice());
+            let player_opt = player.then_some(true);
             let staged = commands::stage_files(&store, &attach)?;
-            let id = commands::enqueue(&store, &title, &priority, notes, &staged, &depends_on, parked, deliver)
+            let id = commands::enqueue(&store, &title, &priority, notes, &staged, &depends_on, parked, items, player_opt)
                 .inspect_err(|_| staged.iter().for_each(|n| store.discard_staged(n)))?;
             println!("{id}");
         }
@@ -297,11 +333,14 @@ fn main() -> Result<()> {
             let opts = shot::ShotOptions { out, width, height, hash, fixture, url, full_page, wait_ms, timeout_secs };
             shot::run(&store.root, std::path::Path::new(&policy()?.repo), opts)?;
         }
-        Cmd::Import => {
-            let r = import::run(&store)?;
-            println!("landed: {}", r.landed.iter().map(|(id, c)| format!("{id}@{c}")).collect::<Vec<_>>().join(", "));
-            println!("parked: {}", r.parked.iter().map(|(id, s)| format!("{id} (was {s})")).collect::<Vec<_>>().join(", "));
-            println!("queued: {}", r.queued.join(", "));
+        Cmd::Migrate => {
+            let r = migrate::run(&store)?;
+            println!(
+                "migrated {} journal(s) ({} events){}",
+                r.journals,
+                r.events,
+                if r.queue_updated { " and updated queue.toml" } else { "" }
+            );
         }
     }
     Ok(())

@@ -3,8 +3,8 @@
 use crate::{
     agent::{self, Agents, Request, clip, first_line},
     git,
-    machine::{Event, JobKind, Outcome, Session},
-    model::Policy,
+    machine::{APPLY_SCRIPT, ActionPlan, ApplyResult, Event, JobKind, Judged, Outcome, Session, Verdict},
+    model::{Gate, Policy},
     prompts,
     store::{SlotLive, Store, now},
 };
@@ -44,8 +44,16 @@ pub struct JobCard {
     /// Previous Work job whose outputs seed this Work job's `$WC_ORCH_OUTPUTS`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed_outputs_from: Option<String>,
-    /// Base and head of the card's last passing check.
-    pub passed: Option<(String, String)>,
+    /// Current revision id being checked, reviewed, merged, or applied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision_id: Option<String>,
+    /// `(base, head)` judged by the current revision's passing Checks vote (drives Review base and
+    /// the Merge fast path).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judged: Option<Judged>,
+    /// Script filename inside `outputs/<id>/<revision_id>/` for `JobKind::Apply`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apply_script: Option<String>,
 }
 
 /// Claim the job for this process: only while every card still has it running, and under the
@@ -80,10 +88,12 @@ pub fn run(store: &Store, job: &JobSpec, agents: &dyn Agents) -> Result<()> {
         JobKind::Check => check(store, job, &mut live).map(|o| Some((o, 0))),
         JobKind::Review => review(store, job, agents, &mut live).map(Some),
         JobKind::Merge => merge(store, job, &mut live).map(|o| o.map(|o| (o, 0))),
+        JobKind::AfterMerge => after_merge(store, job, &mut live).map(|o| Some((o, 0))),
+        JobKind::Apply => apply(store, job, &mut live).map(|o| Some((o, 0))),
     };
-    // Between jobs no worktree holds a branch, so a landed branch can always be deleted; a job
-    // stopped meanwhile leaves the slot to whoever has it now.
-    if owns(store, job)? {
+    // Between jobs no pool worktree holds a branch, so a landed branch can always be deleted;
+    // AfterMerge and Apply run in the main checkout rather than a pool worktree.
+    if !matches!(job.kind, JobKind::AfterMerge | JobKind::Apply) && owns(store, job)? {
         let _ = git::git_ok(&Path::new(&job.policy.pool).join(&job.slot), &["checkout", "-q", "--detach"]);
     }
     // Clear `SlotLive` only after `Finished` is recorded, so an error or crash before then still
@@ -146,14 +156,32 @@ fn work(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) 
     let report = run_agent(store, job, agents, &dir, &card.prompt, card.resume.as_deref(), Some(&outputs_dir), live)?;
     git::commit_all(&dir, &format!("WIP: {} (committed by the orchestrator after the agent's turn)", card.id))?;
     let head = git::rev(&dir, "HEAD")?;
+    let ahead: u32 = git::git(&dir, &["rev-list", "--count", &format!("{}..HEAD", job.policy.base_branch)])?
+        .parse()
+        .with_context(|| format!("parsing commit count beyond {} for {}", job.policy.base_branch, card.id))?;
     let session = report.session.map(|id| Session { worker: card.worker.clone(), id });
     let attachments = attachment_names(card);
     let outputs = store.list_outputs(&card.id, &job.id);
+    let summary = clip(report.last_message.trim(), 2000);
+    let plan = read_action_plan(&outputs_dir, &outputs, &summary);
     let outcome = match report.failure {
-        None => Outcome::Worked { session, head, summary: clip(report.last_message.trim(), 2000), attachments, outputs },
+        None => Outcome::Revision { session, head, ahead, summary, attachments, outputs, plan },
         Some(reason) => Outcome::AgentFailed { session, reason },
     };
     Ok((outcome, report.tokens))
+}
+
+/// Extract an `ActionPlan` when `apply.ps1` is present and non-empty in `$WC_ORCH_OUTPUTS` and the
+/// worker wrote a non-empty plain-language description in its closing message.
+fn read_action_plan(outputs_dir: &Path, outputs: &[String], summary: &str) -> Option<ActionPlan> {
+    if !outputs.iter().any(|f| f == APPLY_SCRIPT) {
+        return None;
+    }
+    let script_text = std::fs::read_to_string(outputs_dir.join(APPLY_SCRIPT)).ok()?;
+    if script_text.trim().is_empty() || summary.trim().is_empty() {
+        return None;
+    }
+    Some(ActionPlan { script: APPLY_SCRIPT.into(), description: summary.to_string() })
 }
 
 fn review(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) -> Result<(Outcome, u64)> {
@@ -162,8 +190,15 @@ fn review(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive
     let report = run_agent(store, job, agents, &dir, &card.prompt, card.resume.as_deref(), None, live)?;
     let session = report.session.map(|id| Session { worker: card.worker.clone(), id });
     let attachments = attachment_names(card);
+    let head = git::rev(&dir, "HEAD")?;
+    let base = card
+        .judged
+        .as_ref()
+        .map(|j| j.base.clone())
+        .unwrap_or_else(|| git::rev(&dir, &job.policy.base_branch).unwrap_or_default());
+    let revision = card.revision_id.as_deref().unwrap_or_default();
     let outcome = match report.failure {
-        None => prompts::verdict(&report.last_message, session, attachments),
+        None => prompts::verdict(&report.last_message, revision, Judged { base, head }, session, attachments),
         Some(reason) => Outcome::AgentFailed { session, reason },
     };
     Ok((outcome, report.tokens))
@@ -228,17 +263,39 @@ fn check(store: &Store, job: &JobSpec, live: &mut SlotLive) -> Result<Outcome> {
     let base = &job.policy.base_branch;
     let dir = worktree(job, Some(&card.branch))?;
     let log = store.log_path(&job.id).to_string_lossy().into_owned();
+    let revision = card.revision_id.clone().unwrap_or_default();
+    let fail = |report: String, log: String| Outcome::Vote {
+        gate: Gate::Checks,
+        revision: revision.clone(),
+        verdict: Verdict::Fail {
+            judged: None,
+            summary: String::new(),
+            items: Vec::new(),
+            report,
+            log,
+            backlog: Vec::new(),
+        },
+        session: None,
+        attachments: Vec::new(),
+    };
     if let Err(conflict) = git::sync(&dir, base)? {
-        return Ok(Outcome::Failed { report: conflict, log });
-    }
-    if git::git(&dir, &["rev-list", "--count", &format!("{base}..HEAD")])? == "0" {
-        return Ok(Outcome::Failed { report: format!("The branch has no commits beyond {base}."), log });
+        return Ok(fail(conflict, log));
     }
     let base_at = git::rev(&dir, base)?;
     let head = git::rev(&dir, "HEAD")?;
     let steps = steps(job, &head);
     let Some((failed, report)) = run_steps(store, job, &dir, &steps, live) else {
-        return Ok(Outcome::Passed { base: base_at, head });
+        return Ok(Outcome::Vote {
+            gate: Gate::Checks,
+            revision,
+            verdict: Verdict::Pass {
+                judged: Judged { base: base_at, head },
+                summary: String::new(),
+                backlog: Vec::new(),
+            },
+            session: None,
+            attachments: Vec::new(),
+        });
     };
     // The step that failed, on base alone (after the tool build it needs), still choosing its
     // work from this card's change. If base fails it, or cannot even build its tools, base is
@@ -253,7 +310,7 @@ fn check(store: &Store, job: &JobSpec, live: &mut SlotLive) -> Result<Outcome> {
     };
     Ok(match run_steps(store, job, &dir, &probe, live) {
         Some((_, on_base)) => Outcome::BaseBroken { base: base_at, report: on_base, log },
-        None => Outcome::Failed { report, log },
+        None => fail(report, log),
     })
 }
 
@@ -275,10 +332,12 @@ fn merge(store: &Store, job: &JobSpec, live: &mut SlotLive) -> Result<Option<Out
             return Ok(Some(Outcome::MergeFailed { size, report: format!("{} does not merge cleanly:\n{e}", c.branch), log }));
         }
     }
-    // A lone card whose passing check already had today's base checked this very tree.
+    // A lone card whose passing checks vote already judged today's base and this exact branch head.
     let checked = size == 1 && {
         let c = &job.cards[0];
-        c.passed.as_ref().is_some_and(|(b, h)| *b == from && git::rev(&dir, &c.branch).is_ok_and(|now| now == *h))
+        c.judged
+            .as_ref()
+            .is_some_and(|j| j.base == from && git::rev(&dir, &c.branch).is_ok_and(|now| now == j.head))
     };
     if !checked
         && let Some((_, failure)) = run_steps(store, job, &dir, &steps(job, &git::rev(&dir, "HEAD")?), live)
@@ -289,7 +348,6 @@ fn merge(store: &Store, job: &JobSpec, live: &mut SlotLive) -> Result<Option<Out
     let short = git::git(&repo, &["rev-parse", "--short", &to])?;
     // Under the lock, so base moves only while every card still has this job (a stopped card
     // never lands), and the landing is recorded the moment base moves.
-    // `Err` is the result to record instead, if any.
     let landed = store.locked(|| {
         if !owns(store, job)? {
             return Ok(Err(None));
@@ -297,8 +355,16 @@ fn merge(store: &Store, job: &JobSpec, live: &mut SlotLive) -> Result<Option<Out
         if let Err(e) = git::land(&repo, base, &from, &to) {
             return Ok(Err(Some(Outcome::MergeFailed { size, report: format!("Landing failed: {e:#}"), log: log.clone() })));
         }
+        let after_merge = !job.policy.after_merge.is_empty();
         for c in &job.cards {
-            store.record_holding_lock(&c.id, Event::Finished { job: job.id.clone(), outcome: Outcome::Landed { commit: short.clone() }, tokens: 0 })?;
+            store.record_holding_lock(
+                &c.id,
+                Event::Finished {
+                    job: job.id.clone(),
+                    outcome: Outcome::Merged { commit: short.clone(), after_merge },
+                    tokens: 0,
+                },
+            )?;
         }
         Ok(Ok(()))
     })?;
@@ -316,27 +382,76 @@ fn merge(store: &Store, job: &JobSpec, live: &mut SlotLive) -> Result<Option<Out
             store.feed(&c.id, Some(&job.id), "warn", format!("Landed but not pushed: {e:#}"));
         }
     }
-    store.clear_slot_live(&job.slot, &job.id);
-    after_land(store, job, &repo);
     Ok(None)
 }
 
-/// The policy's after-landing commands in the main checkout, logged, with its tools first on
-/// PATH. The next merge may start meanwhile, so landings take turns here: each runs after the
-/// one before has finished, on the newer base.
-fn after_land(store: &Store, job: &JobSpec, repo: &Path) {
-    if job.policy.after_land.is_empty() {
-        return;
+/// Effect #2: run the policy's after-merge commands in the main checkout, logged, with its tools
+/// first on PATH, returning a journaled `Outcome::AfterMerged`. Serialized by the scheduler.
+fn after_merge(store: &Store, job: &JobSpec, live: &mut SlotLive) -> Result<Outcome> {
+    let repo = repo(job);
+    let log = store.log_path(&job.id).to_string_lossy().into_owned();
+    let cmds = &job.policy.after_merge;
+    for c in &job.cards {
+        store.feed(&c.id, Some(&job.id), "phase", "running after-merge commands");
     }
-    let done = store
-        .after_land_turn()
-        .map_err(|e| format!("waiting for the landing before: {e:#}"))
-        .and_then(|_turn| job.policy.after_land.iter().try_for_each(|c| run_logged(store, job, repo, c, None)));
-    if let Err(e) = done {
-        for card in &job.cards {
-            store.feed(&card.id, Some(&job.id), "warn", format!("After landing: {e}"));
+    let mut outputs = Vec::new();
+    for cmd in cmds {
+        match run_logged(store, job, &repo, cmd, Some(live)) {
+            Ok(out) => {
+                if !out.trim().is_empty() {
+                    outputs.push(out.trim().to_string());
+                }
+            }
+            Err(err) => {
+                for c in &job.cards {
+                    store.feed(&c.id, Some(&job.id), "error", format!("After-merge failed: {}", first_line(&err)));
+                }
+                return Ok(Outcome::AfterMerged { ok: false, output: clip(err.trim(), 2000), log });
+            }
         }
     }
+    for c in &job.cards {
+        store.feed(&c.id, Some(&job.id), "done", "After-merge commands completed");
+    }
+    Ok(Outcome::AfterMerged { ok: true, output: clip(&outputs.join("\n"), 2000), log })
+}
+
+/// Effect #3: run the player-approved revision's `apply.ps1` from the main checkout at the landed
+/// commit (or base, if there was no change), logged, with the result journaled. Serialized by the
+/// scheduler so it always runs after Merge and AfterMerge.
+fn apply(store: &Store, job: &JobSpec, live: &mut SlotLive) -> Result<Outcome> {
+    let card = &job.cards[0];
+    let repo = repo(job);
+    let log = store.log_path(&job.id).to_string_lossy().into_owned();
+    let rev_id = card.revision_id.clone().context("apply job missing revision id")?;
+    let script_name = card.apply_script.as_deref().unwrap_or(APPLY_SCRIPT);
+    let at = git::git(&repo, &["rev-parse", "--short", "HEAD"]).unwrap_or_default();
+    let script_path = store.outputs_dir(&card.id, &rev_id).join(script_name);
+    if !script_path.is_file() {
+        let msg = format!("Approved script `{script_name}` not found at {}", script_path.display());
+        store.feed(&card.id, Some(&job.id), "error", &msg);
+        return Ok(Outcome::Applied(ApplyResult { revision: rev_id, at, ok: false, output: msg, log }));
+    }
+    store.feed(&card.id, Some(&job.id), "phase", format!("applying {script_name} at {at}"));
+    let cmd = vec![
+        "powershell".into(),
+        "-NoProfile".into(),
+        "-ExecutionPolicy".into(),
+        "Bypass".into(),
+        "-File".into(),
+        script_path.to_string_lossy().into_owned(),
+    ];
+    let res = match run_logged(store, job, &repo, &cmd, Some(live)) {
+        Ok(output) => {
+            store.feed(&card.id, Some(&job.id), "done", format!("Applied {script_name} at {at}"));
+            ApplyResult { revision: rev_id, at, ok: true, output: clip(output.trim(), 2000), log }
+        }
+        Err(output) => {
+            store.feed(&card.id, Some(&job.id), "error", format!("Applying {script_name} failed: {}", first_line(&output)));
+            ApplyResult { revision: rev_id, at, ok: false, output: clip(output.trim(), 2000), log }
+        }
+    };
+    Ok(Outcome::Applied(res))
 }
 
 pub fn detach(cmd: &mut Command) {
@@ -352,7 +467,7 @@ fn prepare(store: &Store, job: &JobSpec, dir: &Path, live: &mut SlotLive) -> std
     if job.policy.prepare.is_empty() {
         return Ok(());
     }
-    run_logged(store, job, dir, &job.policy.prepare, Some(live))
+    run_logged(store, job, dir, &job.policy.prepare, Some(live)).map(|_| ())
 }
 
 /// The tree's tool build (when the policy has one), then the checks judging `head`.
@@ -367,10 +482,16 @@ fn run_steps(store: &Store, job: &JobSpec, dir: &Path, steps: &[Vec<String>], li
     steps.iter().enumerate().find_map(|(i, c)| run_logged(store, job, dir, c, Some(&mut *live)).err().map(|e| (i, e)))
 }
 
-/// Run one command in `dir` with the worktree's tools first on PATH, appending its output to
-/// the job's log and, given the job's live line, showing its progress there. `Err` holds the
-/// command line and the end of its output.
-fn run_logged(store: &Store, job: &JobSpec, dir: &Path, command: &[String], mut live: Option<&mut SlotLive>) -> std::result::Result<(), String> {
+/// Run one command in `dir` with the checkout's tools first on PATH, appending its output to the
+/// job's log and, given the job's live line, showing its progress there. `Ok` holds the tail of
+/// stdout/stderr; `Err` holds the command line and the end of its output.
+fn run_logged(
+    store: &Store,
+    job: &JobSpec,
+    dir: &Path,
+    command: &[String],
+    mut live: Option<&mut SlotLive>,
+) -> std::result::Result<String, String> {
     let shown = command.join(" ");
     let result = (|| -> Result<(bool, Vec<String>)> {
         let mut log = File::options().create(true).append(true).open(store.log_path(&job.id))?;
@@ -393,7 +514,13 @@ fn run_logged(store: &Store, job: &JobSpec, dir: &Path, command: &[String], mut 
         detach(&mut cmd);
         let mut child = cmd.spawn().with_context(|| format!("starting {shown}"))?;
         let (tx, rx) = mpsc::channel::<String>();
-        for pipe in [child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>), child.stderr.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>)].into_iter().flatten() {
+        for pipe in [
+            child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+            child.stderr.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+        ]
+        .into_iter()
+        .flatten()
+        {
             let tx = tx.clone();
             std::thread::spawn(move || {
                 for line in BufReader::new(pipe).lines().map_while(std::result::Result::ok) {
@@ -428,7 +555,7 @@ fn run_logged(store: &Store, job: &JobSpec, dir: &Path, command: &[String], mut 
         Ok((child.wait()?.success(), tail))
     })();
     match result {
-        Ok((true, _)) => Ok(()),
+        Ok((true, tail)) => Ok(tail.join("\n")),
         Ok((false, tail)) => Err(format!("`{shown}` failed; its last lines:\n{}", tail.join("\n"))),
         Err(e) => Err(format!("`{shown}` could not run: {e:#}")),
     }

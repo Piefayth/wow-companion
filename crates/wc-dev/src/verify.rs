@@ -11,12 +11,12 @@ use crate::{
     graph::Set,
     rust, source,
     suites::{
-        self, ADDONS, AGENT, AGENT_PERM, BINARY, CHECKLIST, CLI, CLIENT, COMPENDIUM_INT,
-        DATA_TESTS, DEV, DEV_PREFIX, GUIDES, LATENCY, LINT, MARKET, MARKET_TOOLS, MCP_INT,
-        NAV_PREFIX, NAV_REST, NAV_TRAVEL, REPOSITORY, SHIPPING, SIM_UI, STREAM, TESTS, THIRDPARTY,
-        WORKBENCH, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_BUILD, WORKSPACE_HARVEST, WORKSPACE_ITEMS,
-        WORKSPACE_LINK, WORKSPACE_MARKET, WOWSIM_ADDON_SUITES, WOWSIM_PREFIX, WOWSIM_UI,
-        WOWSIM_UNIT, affected_cargo_suites, by_area,
+        self, ADDONS, AGENT, AGENT_PERM, BINARY, CHECKLIST, CLI, CLIENT, COMPENDIUM_INT, DEV,
+        DEV_PREFIX, GUIDES, LATENCY, LINT, MARKET, MARKET_TOOLS, MCP_INT, NAV_PREFIX, NAV_REST,
+        NAV_TRAVEL, REPOSITORY, SHIPPING, SIM_UI, STREAM, TESTS, THIRDPARTY, WORKBENCH, WORKSPACE,
+        WORKSPACE_AGENT, WORKSPACE_BUILD, WORKSPACE_HARVEST, WORKSPACE_ITEMS, WORKSPACE_LINK,
+        WORKSPACE_MARKET, WOWSIM_ADDON_SUITES, WOWSIM_PREFIX, WOWSIM_UI, WOWSIM_UNIT,
+        affected_cargo_suites, by_area,
     },
     ui,
 };
@@ -72,7 +72,6 @@ fn is_workspace_check(name: &str) -> bool {
     matches!(
         name,
         WORKSPACE
-            | DATA_TESTS
             | WORKSPACE_LINK
             | WORKSPACE_AGENT
             | WORKSPACE_MARKET
@@ -375,64 +374,6 @@ fn manifest_of(name: &str) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("Cargo.toml"))
 }
 
-/// Hash the external inputs read by `data::tests` (`WTF/Account` folder names and `character*.txt`).
-fn hash_data_test_externals(h: &mut blake3::Hasher, hasher: &FileHasher) -> Option<()> {
-    let settings = wow_companion_settings::Settings::load();
-    let addons = settings.get("addons").map(PathBuf::from);
-    h.update(b"data-externals\0");
-    if let Some(addons) = addons {
-        if let Some(accounts) = addons
-            .parent()
-            .and_then(Path::parent)
-            .map(|client| client.join("WTF").join("Account"))
-        {
-            if accounts.is_dir() {
-                let folders = |dir: &Path| -> Vec<PathBuf> {
-                    let mut found: Vec<PathBuf> = fs::read_dir(dir)
-                        .into_iter()
-                        .flatten()
-                        .flatten()
-                        .map(|e| e.path())
-                        .collect();
-                    found.retain(|p| p.is_dir() && !p.ends_with("SavedVariables"));
-                    found.sort();
-                    found
-                };
-                for account in folders(&accounts) {
-                    h.update(account.file_name()?.to_string_lossy().as_bytes());
-                    h.update(&[0]);
-                    for realm in folders(&account) {
-                        for character in folders(&realm) {
-                            h.update(character.file_name()?.to_string_lossy().as_bytes());
-                            h.update(&[0]);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    h.update(b"exports\0");
-    if let Ok(made) = wow_companion_settings::made_dir() {
-        let mut exports = Vec::new();
-        for entry in fs::read_dir(&made).into_iter().flatten().flatten() {
-            let path = entry.path();
-            let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if (fname == "character.txt"
-                || (fname.starts_with("character-") && fname.ends_with(".txt")))
-                && path.is_file()
-            {
-                exports.push(path);
-            }
-        }
-        exports.sort();
-        for (p, digest) in hasher.hash_many(&exports)? {
-            h.update(p.file_name()?.to_string_lossy().as_bytes());
-            h.update(&digest);
-        }
-    }
-    Some(())
-}
-
 fn player_root() -> Option<PathBuf> {
     wow_companion_settings::player_dir()
 }
@@ -653,8 +594,8 @@ fn cargo_suite_digest(name: &str, env: &Environment, hasher: &FileHasher) -> Opt
                     collect_dir_files(Path::new("addon/WowCompanion"), &[], hasher, &mut files)?;
                     collect_dir_files(Path::new("tools"), &[], hasher, &mut files)?;
                 }
-                DATA_TESTS | WORKSPACE => {
-                    // `data::tests` scans every tracked file in the repository.
+                WORKSPACE => {
+                    // Workspace tests read across addon/, agent/, tools/, and packaging/.
                     let tracked = source::git(&["ls-files", "-z"]).ok()?;
                     extra.update(b"tracked\0");
                     extra.update(tracked.as_bytes());
@@ -664,9 +605,7 @@ fn cargo_suite_digest(name: &str, env: &Environment, hasher: &FileHasher) -> Opt
                             files.push(p.to_path_buf());
                         }
                     }
-                    hash_data_test_externals(&mut extra, hasher)?;
-                    if n == WORKSPACE
-                        && let Ok(made) = wow_companion_settings::made_dir()
+                    if let Ok(made) = wow_companion_settings::made_dir()
                         && made.join("status").exists()
                     {
                         return None;

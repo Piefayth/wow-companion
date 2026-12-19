@@ -131,7 +131,7 @@ fn numbered(table: Option<&Lua>) -> io::Result<BTreeMap<usize, &Lua>> {
 
 /// Refuse simultaneous saves from different accounts.
 pub(crate) fn newest_save(addon: &str) -> io::Result<Option<PathBuf>> {
-    let Some(client) = crate::items::gamedata::client_dir() else {
+    let Some(client) = wow_companion_settings::configured_client_dir() else {
         return Ok(None);
     };
     newest_in(&client, addon)
@@ -280,7 +280,7 @@ fn load() -> io::Result<Journal> {
     let Some(path) = newest_save("Harvest")? else {
         return Ok(Journal::default());
     };
-    let archive = crate::items::gamedata::home_dir()?.join("harvest");
+    let archive = wow_companion_settings::resolve_dir()?.join("harvest");
     read_chunks(&crate::savedvars::read(&path)?, &archive)
 }
 

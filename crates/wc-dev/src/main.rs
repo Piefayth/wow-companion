@@ -24,6 +24,7 @@ mod memo;
 mod guard_hook;
 mod install;
 mod plant;
+mod privacy;
 mod python;
 mod rules;
 mod rust;
@@ -382,10 +383,15 @@ fn run() -> Result<bool> {
 
 fn check(cmd: Command) -> Result<bool> {
     let indexed = cmd.dependencies() || matches!(cmd, Command::Impact { .. });
+    let check_privacy = matches!(cmd, Command::Lint { .. });
     let mut changed = None;
     let mut rust = None;
     let mut tools = None;
+    let mut privacy_report = None;
     let (mut ok, graph) = rayon::scope(|pool| {
+        if check_privacy {
+            pool.spawn(|_| privacy_report = Some(privacy::scan()));
+        }
         if indexed {
             pool.spawn(|_| rust = Some(rust::scan()));
             pool.spawn(|_| tools = Some(python::scan()));
@@ -420,6 +426,9 @@ fn check(cmd: Command) -> Result<bool> {
             impact::analyze(&index, paths?)
                 .print(matches!(cmd, Command::Impact { json: true, .. }))?;
         }
+    }
+    if let Some(report) = privacy_report {
+        ok &= report?.print();
     }
     Ok(ok)
 }

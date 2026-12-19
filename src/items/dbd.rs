@@ -259,7 +259,7 @@ pub(crate) fn parse_layout(text: &str, build: &str) -> Option<Vec<LayoutField>> 
 /// Ensure a table's `.dbd` file is cached (fetching from GitHub WoWDBDefs at `DBD_COMMIT` if absent)
 /// and return its path.
 pub(crate) fn dbd_path(name: &str) -> io::Result<PathBuf> {
-    let path = gamedata::home_dir()?
+    let path = wow_companion_settings::resolve_dir()?
         .join("gamedata")
         .join("dbd")
         .join(DBD_COMMIT)
@@ -351,8 +351,7 @@ pub(crate) fn decode_record(fields: &[LayoutField], data: &[u8]) -> io::Result<H
 
 /// Find the client's `DBCache.bin`, `enUS` then `enGB` then any other locale folder.
 pub(crate) fn cache_path() -> Option<PathBuf> {
-    let client = gamedata::client_dir()?;
-    cache_path_in(&client)
+    cache_path_in(&wow_companion_settings::configured_client_dir()?)
 }
 
 pub(crate) fn cache_path_in(client: &Path) -> Option<PathBuf> {
