@@ -37,7 +37,10 @@ impl Fold<TextRange> for Scan {
             }
             Stmt::ImportFrom(i) => self.from.push((
                 i.level.map_or(0, |n| n.to_usize()),
-                i.module.as_ref().map(ToString::to_string).unwrap_or_default(),
+                i.module
+                    .as_ref()
+                    .map(ToString::to_string)
+                    .unwrap_or_default(),
                 i.names.iter().map(|a| a.name.to_string()).collect(),
             )),
             _ => {}
@@ -57,7 +60,6 @@ fn parse(src: &str, name: &str) -> Result<Scan> {
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Tools {
-    pub lua: Set,
     pub graph: Graph,
     pub violations: Set,
 }
@@ -77,15 +79,17 @@ pub fn scan() -> Result<Tools> {
             .par_iter()
             .map(|(name, src)| {
                 let parsed = parse(src, name)?;
-                let lua = parsed.imports.iter().any(|(s, _)| s == "lupa" || s.starts_with("lupa."))
-                    || parsed.from.iter().any(|(_, s, _)| s == "lupa" || s.starts_with("lupa."));
                 let resolve = |module: &str| {
                     let slash = module.replace('.', "/");
                     let local = Path::new(name).parent()?.join(&slash);
-                    [slash.clone(), format!("{slash}/__init__"), source::slash(&local)]
-                        .into_iter()
-                        .find(|p| paths.contains_key(p))
-                        .filter(|p| p != name)
+                    [
+                        slash.clone(),
+                        format!("{slash}/__init__"),
+                        source::slash(&local),
+                    ]
+                    .into_iter()
+                    .find(|p| paths.contains_key(p))
+                    .filter(|p| p != name)
                 };
                 let mut imported = Set::new();
                 let mut aliases = Graph::new();
@@ -98,9 +102,13 @@ pub fn scan() -> Result<Tools> {
                     let mut base = module;
                     if level > 0 {
                         let parts: Vec<_> = name.split('/').collect();
-                        base = format!("{}.{}", parts[..parts.len().saturating_sub(level)].join("."), base)
-                            .trim_end_matches('.')
-                            .into();
+                        base = format!(
+                            "{}.{}",
+                            parts[..parts.len().saturating_sub(level)].join("."),
+                            base
+                        )
+                        .trim_end_matches('.')
+                        .into();
                     }
                     imported.extend(resolve(&base));
                     for sub in names {
@@ -120,47 +128,41 @@ pub fn scan() -> Result<Tools> {
                             if m.0 != 0 && src[..m.0].chars().next_back().is_some_and(crate::word) {
                                 continue;
                             }
-                            let attr = src[m.0 + m.1.len()..].split(|c| !crate::word(c)).next().unwrap();
+                            let attr = src[m.0 + m.1.len()..]
+                                .split(|c| !crate::word(c))
+                                .next()
+                                .unwrap();
                             if !attr.is_empty() {
                                 attrs.insert(attr.to_owned());
                             }
                         }
                     }
                     if !attrs.is_empty()
-                        && attrs
-                            .iter()
-                            .all(|s| s.chars().any(char::is_uppercase) && !s.chars().any(char::is_lowercase))
+                        && attrs.iter().all(|s| {
+                            s.chars().any(char::is_uppercase) && !s.chars().any(char::is_lowercase)
+                        })
                     {
-                        violations.insert(format!("constants {name} -> {target} ({})", join(&attrs, ", ")));
+                        violations.insert(format!(
+                            "constants {name} -> {target} ({})",
+                            join(&attrs, ", ")
+                        ));
                     }
                 }
-                Ok((name.clone(), imported, violations, lua))
+                Ok((name.clone(), imported, violations))
             })
             .collect::<Result<_>>()?;
         let mut tools = Tools::default();
-        for (name, imports, violations, lua) in results {
-            if lua {
-                tools.lua.insert(name.clone());
-            }
+        for (name, imports, violations) in results {
             tools.graph.insert(name.clone(), imports);
             tools.violations.extend(violations);
         }
-        tools
-            .violations
-            .extend(cycles(&tools.graph).into_iter().map(|s| format!("cycle tools {s}")));
+        tools.violations.extend(
+            cycles(&tools.graph)
+                .into_iter()
+                .map(|s| format!("cycle tools {s}")),
+        );
         Ok(tools)
     })
-}
-
-#[cfg(test)]
-pub fn imports_suite(src: &str, name: &str) -> Result<bool> {
-    let scan = parse(src, name)?;
-    let suite = |name: &str| name.split('.').any(|part| part.starts_with("test_"));
-    Ok(scan.imports.iter().any(|(module, _)| suite(module))
-        || scan
-            .from
-            .iter()
-            .any(|(_, module, names)| suite(module) || names.iter().any(|name| suite(name))))
 }
 
 #[test]
@@ -169,4 +171,55 @@ fn parses_imports_and_relative_from_imports() {
     let s = parse(src, "test").unwrap();
     assert_eq!(s.imports, [("a.b".into(), "c".into())]);
     assert_eq!(s.from, [(2, "w".into(), vec!["a".into(), "b".into()])]);
+}
+#[test]
+fn shipped_imports_and_requirements() -> Result<()> {
+    use std::fs;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let shipped: Set = crate::suites::shipped_tools()
+        .filter_map(|file| file.strip_prefix("tools/")?.strip_suffix(".py"))
+        .map(str::to_owned)
+        .collect();
+    assert!(!shipped.is_empty());
+    // Explicit classification keeps this check independent of the installed interpreter.
+    let stdlib = "argparse collections contextlib csv ctypes datetime errno fcntl importlib json math msvcrt multiprocessing os pathlib re resource runpy subprocess sys tempfile threading time uuid _winapi";
+    let mut needed = Set::new();
+    for tool in &shipped {
+        let src = fs::read_to_string(root.join(format!("tools/{tool}.py")))?;
+        let scan = parse(&src, tool)?;
+        for module in
+            scan.imports
+                .into_iter()
+                .map(|(name, _)| name)
+                .chain(scan.from.into_iter().map(|(level, name, _)| {
+                    assert_eq!(level, 0);
+                    name
+                }))
+        {
+            let name = module.split('.').next().unwrap();
+            if shipped.contains(name) || stdlib.split_whitespace().any(|m| m == name) {
+                continue;
+            }
+            match name {
+                "PIL" => {
+                    needed.insert("pillow".to_owned());
+                }
+                _ => panic!("{tool} imports missing or unclassified module {module}"),
+            }
+        }
+    }
+    let requirements = fs::read_to_string(root.join("tools/requirements.txt"))?;
+    let listed: Set = requirements
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.starts_with('#'))
+        .map(|s| {
+            s.split(['<', '>', '=', '!', '~', ';', ' ', '['])
+                .next()
+                .unwrap()
+                .to_lowercase()
+        })
+        .collect();
+    assert_eq!(needed, listed);
+    Ok(())
 }

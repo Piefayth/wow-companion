@@ -1137,7 +1137,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			close(n)
 			for k = n + 1, #tops do tops[k] = nil end
 		else
-			WC.Background(layOn)
+			WC.Background(layOn, "List layout")
 		end
 	end
 	-- the rest laid on the frames after, in the frame's one budget for background work

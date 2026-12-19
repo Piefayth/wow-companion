@@ -171,7 +171,8 @@ local function wrap(mode)
     return mode
 end
 function M:SetTexture(v,x,y) self._atlas=nil return texture(self,v,false,wrap(x),wrap(y)) end
-function M:SetAtlas(v) self._atlas=v return texture(self,v,true) end
+function M:GetTextureFileID() return tonumber(self:GetTexture()) end
+function M:SetAtlas(v,useSize) self._atlas=v texture(self,v,true,useSize) end
 function M:GetAtlas() return self._atlas end
 function M:SetGradient(dir,a,b) self:GradientRaw(dir=="VERTICAL",{a:GetRGBA()},{b:GetRGBA()}) end
 for k,last in pairs({SetStartPoint=false,SetEndPoint=true}) do
@@ -209,7 +210,7 @@ function M:SetText(v)
     setText(self,v)
     local k=self:GetObjectType()
     if k=="EditBox" then trigger(self,"OnTextChanged",false)
-    elseif k=="Button" or k=="CheckButton" then
+    elseif self:IsObjectType("Button") then
         if not self._label then
             self._label=self:CreateFontString(nil,"OVERLAY",self._normalFont or "GameFontNormal")
             self._label:SetPoint("CENTER")
@@ -253,7 +254,7 @@ function M:SetNumber(v) self:SetText(v) end
 function M:GetNumber() return tonumber(self:GetText()) or 0 end
 function M:IsObjectType(k)
     local kind=self:GetObjectType()
-    return kind==k or k=="Button" and kind=="CheckButton" or
+    return kind==k or k=="Button" and (kind=="CheckButton" or kind=="ItemButton") or
         k=="Frame" and kind~="Texture" and kind~="Line" and kind~="FontString"
 end
 function M:GetDebugName() return self:GetName() or tostring(self) end
@@ -333,15 +334,21 @@ local function update(f,state,expr)
         setAttribute(f,"state-"..state,value)
     end
 end
+local function requireChange(f,op)
+    if f:CanChangeProtectedState() then return end
+    local message="ADDON_ACTION_BLOCKED: "..op.." on "..f:GetDebugName()
+    geterrorhandler()(message)
+    error(message)
+end
 function RegisterStateDriver(f,state,expr)
-    if not f:CanChangeProtectedState() then error("ADDON_ACTION_BLOCKED: RegisterStateDriver") end
+    requireChange(f,"RegisterStateDriver")
     protect(f)
     drivers[f]=drivers[f] or {}
     drivers[f][state]=expr
     update(f,state,expr)
 end
 function UnregisterStateDriver(f,state)
-    if not f:CanChangeProtectedState() then error("ADDON_ACTION_BLOCKED: UnregisterStateDriver") end
+    requireChange(f,"UnregisterStateDriver")
     if not state then drivers[f]=nil elseif drivers[f] then drivers[f][state]=nil end
 end
 local function combat()
@@ -353,7 +360,7 @@ attach,dispatch=secureHandlers(M)
 for _,k in ipairs({"SetShown","SetSize","SetWidth","SetHeight","SetScale","SetPoint","SetAllPoints","ClearAllPoints","SetParent","SetAttribute","SetEnabled"}) do
     local fn=assert(M[k])
     M[k]=function(f,...)
-        if not f:CanChangeProtectedState() then error("ADDON_ACTION_BLOCKED: "..k.." on "..f:GetDebugName()) end
+        requireChange(f,k)
         return fn(f,...)
     end
 end
@@ -476,6 +483,27 @@ function CreateFrame(kind,name,parent,template)
     allFrames[#allFrames+1]=f
     framePos[f]=#allFrames
     if template then attach(f,template) end
+    if kind=="Cooldown" then
+        function f:Clear() self:Hide() end
+        function f:SetSwipeColor(r,g,b,a) self._swipeColor={r,g,b,a or 1} end
+        function f:SetDrawEdge(on) self._drawEdge=on end
+    end
+    if template and template:find("%f[%w_]ActionButtonTemplate%f[^%w_]") then
+        f.NormalTexture,f.PushedTexture=f:GetNormalTexture(),f:GetPushedTexture()
+        f.icon,f.IconMask=f:CreateTexture(),f:CreateMaskTexture()
+        f.icon:AddMaskTexture(f.IconMask)
+        f.SlotArt,f.SlotBackground,f.CheckedTexture=f:CreateTexture(),f:CreateTexture(),f:CreateTexture()
+        f.Count,f.Name=f:CreateFontString(),f:CreateFontString()
+        for _,k in ipairs({"cooldown","chargeCooldown"}) do
+            f[k]=CreateFrame("Cooldown",nil,f)
+        end
+    end
+    if template=="GamepadActionBarEditModeFocusBackground" then
+        f.EditFocusAllStart=f:CreateAnimationGroup()
+        for _,k in ipairs({"EditBackgroundFocus","FocusParticles1","FocusParticles2","FocusParticles3"}) do
+            f[k]=f:CreateTexture()
+        end
+    end
     if template=="MinimalSliderWithSteppersTemplate" then slider(f) end
     if template=="Metal2DropdownWithSteppersAndLabelTemplate" then dropdown(f) end
     if template and template:find("GamepadBaseDialogTemplate",1,true) then
@@ -495,16 +523,35 @@ function CreateFrame(kind,name,parent,template)
     end
     return f
 end
-for _,k in ipairs({"ID","ClampedToScreen","Movable","Resizable","AutoFocus","MultiLine","MaxLetters","CursorPosition","HistoryLines","ButtonState","MouseMotionEnabled","MouseClickEnabled","IsHoldAction","SnapToPixelGrid","TexelSnappingBias","MotionScriptsWhileDisabled"}) do
+for _,k in ipairs({"ID","Checked","SwipeTexture","HideCountdownNumbers","ToFinalAlpha","Toplevel","PropagateKeyboardInput","InputKey","PromptText","MaxBytes","ClampedToScreen","Movable","Resizable","AutoFocus","MultiLine","MaxLetters","CursorPosition","HistoryLines","ButtonState","MouseMotionEnabled","MouseClickEnabled","IsHoldAction","SnapToPixelGrid","TexelSnappingBias","MotionScriptsWhileDisabled"}) do
     M["Set"..k]=function(f,v) f["_"..k]=v end
     M["Get"..k]=function(f) return f["_"..k] end
 end
 M.IsClampedToScreen=M.GetClampedToScreen
+function M:EnableGamePadButton(on) self._pad=on end
+function M:IsGamePadButtonEnabled() return self._pad==true end
+function M:BeginHold(duration) assert(self:GetIsHoldAction()) self._hold=GetTime()+duration end
+function M:EndHold() self._hold=nil end
+function M:SetPromptInputIconKey(i,key)
+    self._keys=self._keys or {}
+    self._keys[i]=key
+end
+function M:RefreshInputPromptSize()
+    self:SetText(self:GetPromptText())
+end
+function M:UpdateExtended()
+    self._extended=self:GetID()>C_Container.GetContainerNumSlots(self:GetParent():GetID())
+end
+function M:IsExtended() return self._extended end
+function M:UpdateNewItem(quality) self._newQuality=quality end
+function M:UpdateQuestItem(quest,id,active) self._questItem,self._questID,self._questActive=quest,id,active end
 for _,k in ipairs({"RegisterForClicks","RegisterForDrag","SetClampRectInsets","SetResizeBounds","EnableMouseWheel","SetAlphaGradient","HighlightText","SetDisabledFontObject","SetHighlightFontObject","SetTextInsets"}) do
     M[k]=function(f,...) f["_"..k]={...} end
 end
 function M:ClearAlphaGradient() self._SetAlphaGradient=nil end
-function M:SetOwner(f) self._owner=f end
+function M:SetOwner(f) self._owner,self.link,self.item=f,nil,nil end
+function M:SetItemByID(id) self.item=id end
+function M:SetHyperlink(link) self.link=link end
 function M:IsOwned(f) return self._owner==f end
 function M:ClearLines() self._lines={} end
 function M:AddLine(v) self._lines=self._lines or {} table.insert(self._lines,v) end
@@ -526,7 +573,7 @@ function M:CreateAnimationGroup()
     function group:CreateAnimation(kind)
         assert(kind=="Alpha",kind)
         local a={Duration=0,Order=1}
-        for _,key in ipairs({"FromAlpha","ToAlpha","Duration","Order"}) do
+        for _,key in ipairs({"FromAlpha","ToAlpha","Duration","Order","Target"}) do
             a["Set"..key]=function(anim,v) anim[key]=v end
         end
         table.insert(sequence,a)
@@ -540,9 +587,10 @@ function M:CreateAnimationGroup()
             elapsed=elapsed+dt
             local t=elapsed
             for _,a in ipairs(sequence) do
-                if t<a.Duration then target:SetAlpha(a.FromAlpha+(a.ToAlpha-a.FromAlpha)*t/a.Duration) return end
+                local dest=a.Target or target
+                if t<a.Duration then dest:SetAlpha(a.FromAlpha+(a.ToAlpha-a.FromAlpha)*t/a.Duration) return end
                 t=t-a.Duration
-                target:SetAlpha(a.ToAlpha)
+                dest:SetAlpha(a.ToAlpha)
             end
             g:Stop()
             trigger(g,"OnFinished")

@@ -28,7 +28,7 @@ fn only_complete_streams_are_exempt() {
 fn private_trading_terms_stay_out_of_shipped_text() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let manifest = "$ErrorActionPreference='Stop'; . ./packaging/shipped.ps1; \
-        Get-ShippedFiles $PWD | ForEach-Object { $_.From }";
+        (Get-ShippedFiles $PWD).From";
     let result = Command::new("powershell")
         .current_dir(&root)
         .args(["-NoProfile", "-Command", manifest])

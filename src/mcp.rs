@@ -9,7 +9,7 @@ pub(crate) mod dev;
 mod item_info;
 mod live;
 mod gear;
-mod python;
+mod research;
 mod screenshot;
 
 #[derive(Clone, Copy)]
@@ -67,7 +67,7 @@ fn definition(&(name, tool): &(&str, Tool)) -> Value {
         Tool::Game | Tool::Nav | Tool::Errand | Tool::Cvar | Tool::Pickup => live::definition(tool),
         Tool::Gear => gear::definition(),
         Tool::Screenshot => screenshot::definition(),
-        _ => python::definition(tool),
+        _ => research::definition(tool),
     };
     let title = match tool {
         Tool::Draft(draft::Panel) => "Draft panel", Tool::Draft(draft::Chat) => "Draft chat",
@@ -121,7 +121,7 @@ impl Tool {
             Tool::Item => item_info::prepare(args),
             Tool::Game | Tool::Nav | Tool::Errand | Tool::Cvar | Tool::Pickup => live::prepare(self, args),
             Tool::Gear => gear::prepare(args),
-            _ => python::prepare(self, args),
+            _ => research::prepare(self, args),
         }
     }
 }
@@ -204,6 +204,7 @@ fn edit(kind: draft::Kind, mut args: Map<String, Value>) -> io::Result<Call> {
 }
 
 pub(crate) const LIMIT: usize = 64 * 1024;
+const SCRIPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 fn run_tool(command: &std::process::Command, timeout: std::time::Duration) -> io::Result<String> {
     let (code, bytes) = wow_companion_settings::platform::capture(command, timeout, LIMIT as u64 + 1,

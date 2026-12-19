@@ -1,5 +1,16 @@
 //! Trusted local simulator. stdio accepts one JSON command per line. batch reads an array.
 mod archive;
+#[cfg(test)]
+mod background;
+mod image;
+mod latency;
+mod navigation;
+mod reload;
+mod storyboard;
+#[cfg(test)]
+#[path = "../../tests/sim/mod.rs"]
+mod tests;
+mod workbench;
 use serde_json::{Value as V, json};
 use std::{
     collections::BTreeMap,
@@ -10,13 +21,32 @@ use std::{
 };
 use wowsim_core::{
     assets::Assets,
-    inspect, pack,
+    inspect, installation, pack,
     render::Renderer,
     text::Fonts,
     tree::{Rect, Tree},
     vm::{Simulator, Snapshot},
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+struct Temp(PathBuf);
+impl Temp {
+    fn create(parent: &Path, name: &str) -> io::Result<Self> {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let path = parent.join(format!(
+            "wowsim {name} {} {}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        fs::create_dir(&path)?;
+        Ok(Self(path))
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
 
 struct SessionSnapshot {
     sim: Snapshot,
@@ -26,8 +56,7 @@ struct SessionSnapshot {
 
 struct Session<'a> {
     sim: &'a mut Simulator,
-    root: &'a Path,
-    extra: &'a [PathBuf],
+    pack: &'a pack::Pack,
     paint: Renderer<'a>,
     width: u32,
     height: u32,
@@ -79,6 +108,60 @@ impl Session<'_> {
         }
         Ok(())
     }
+    fn crop(&mut self, pad: Option<f32>) -> Result<Option<Rect>> {
+        self.sim.tree_mut().solve();
+        Ok(if let Some(p) = pad {
+            let id = self.sim.global_node("WowCompanionLog")?;
+            let t = self.sim.tree();
+            let r = t[id].solved().rect;
+            let rect = t[t.root()].solved().rect.intersect(Rect {
+                l: r.l - p,
+                b: r.b - p,
+                r: r.r + p,
+                t: r.t + p,
+            });
+            if rect.width() < 1. || rect.height() < 1. {
+                return Err("empty crop".into());
+            }
+            Some(rect)
+        } else {
+            None
+        })
+    }
+    fn render(
+        &mut self,
+        count: u64,
+        pad: Option<f32>,
+        path: Option<&Path>,
+    ) -> Result<(V, Option<image::Image>)> {
+        let crop_rect = self.crop(pad)?;
+        let t = self.sim.tree();
+        if count > 1 {
+            self.paint.render(t);
+        }
+        let start = Instant::now();
+        for _ in 0..count {
+            self.paint.render(t);
+        }
+        let ms = start.elapsed().as_secs_f64() * 1000. / count as f64;
+        let image = self.paint.frame(crop_rect);
+        if let Some(path) = path {
+            if let Some(dir) = path.parent() {
+                fs::create_dir_all(dir)?;
+            }
+            wowsim_core::render::png(&image, BufWriter::new(fs::File::create(path)?))?;
+        }
+        let mut result =
+            json!({"render_ms":ms,"missing":self.paint.missing,"frame_count":t.widgets().count()});
+        let cropped = pad.map(|_| image::Image::from_rgba(&image));
+        if let Some(img) = &cropped {
+            let (coverage, std) = img.coverage();
+            result["non_blank_coverage"] = json!(coverage);
+            result["pixel_std"] = json!(std);
+        }
+
+        Ok((result, cropped))
+    }
     fn run(&mut self, q: &V) -> Result<V> {
         let s = |k: &str| q[k].as_str().unwrap_or_default();
         let n = |k: &str| q[k].as_f64().unwrap_or_default();
@@ -94,10 +177,13 @@ impl Session<'_> {
                         .ok_or("missing client build")?;
                     self.sim.call_global_str2("SetBuildInfo", version, build)?;
                 }
-                let rich = flag("rich");
-                if rich {
+                let fixtures = if let Some(path) = q["fixtures"].as_str() {
+                    wowsim_core::record::file(Path::new(path));
                     self.sim.call_global_noargs("Populate")?;
-                }
+                    Some(fs::read_to_string(path)?)
+                } else {
+                    None
+                };
                 if let Some(files) = q["saves"].as_array() {
                     for file in files {
                         let path = Path::new(file.as_str().ok_or("save path")?);
@@ -109,13 +195,13 @@ impl Session<'_> {
                     self.sim.call_global_noargs("SavesLoaded")?;
                 }
                 let start = Instant::now();
-                let names = self.sim.boot_with(
-                    self.root,
-                    self.extra,
+                let names = self.pack.boot(
+                    self.sim,
                     q["frames"].as_u64().unwrap_or(3) as u32,
-                    rich.then_some(include_str!("../fixtures.lua")),
+                    fixtures.as_deref(),
                 )?;
-                if rich {
+                self.sim.call_global_noargs("VerifyArchive")?;
+                if fixtures.is_some() {
                     self.sim.call_global_noargs("StartSession")?;
                 }
                 return Ok(json!({"addons":names,"boot_ms":start.elapsed().as_secs_f64()*1000.}));
@@ -230,7 +316,14 @@ impl Session<'_> {
                     }
                 }
             }
-            "audit" | "inspect" | "layout" | "region" | "render" | "hit" => {
+            "render" => {
+                let count = q["repeat"].as_u64().unwrap_or(1).max(1);
+                let path = q["path"].as_str().filter(|s| !s.is_empty()).map(Path::new);
+                return Ok(self
+                    .render(count, flag("crop").then(|| n("pad") as f32), path)?
+                    .0);
+            }
+            "audit" | "inspect" | "layout" | "region" | "hit" => {
                 self.sim.tree_mut().solve();
                 match op {
                     "audit" => return Ok(inspect::audit(self.sim.tree())),
@@ -251,50 +344,8 @@ impl Session<'_> {
                         let id = self.sim.global_node(s("name"))?;
                         return Ok(inspect::region(self.sim.tree(), id));
                     }
-                    _ => {}
+                    _ => unreachable!(),
                 }
-                let count = q["repeat"].as_u64().unwrap_or(1).max(1);
-                let crop = flag("crop");
-                let crop_rect = if crop {
-                    let id = self.sim.global_node("WowCompanionLog")?;
-                    let t = self.sim.tree();
-                    let r = t[id].solved().rect;
-                    let p = n("pad") as f32;
-                    let rect = t[t.root()].solved().rect.intersect(Rect {
-                        l: r.l - p,
-                        b: r.b - p,
-                        r: r.r + p,
-                        t: r.t + p,
-                    });
-                    if rect.width() < 1. || rect.height() < 1. {
-                        return Err("empty crop".into());
-                    }
-                    Some(rect)
-                } else {
-                    None
-                };
-                let t = self.sim.tree();
-                if count > 1 {
-                    self.paint.render(t);
-                }
-                let start = Instant::now();
-                for _ in 0..count {
-                    self.paint.render(t);
-                }
-                let ms = start.elapsed().as_secs_f64() * 1000. / count as f64;
-                if !s("path").is_empty() {
-                    let path = Path::new(s("path"));
-                    if let Some(dir) = path.parent() {
-                        fs::create_dir_all(dir)?;
-                    }
-                    self.paint.png(
-                        BufWriter::new(fs::File::create(path)?),
-                        crop_rect,
-                    )?;
-                }
-                return Ok(
-                    json!({"render_ms":ms,"missing":self.paint.missing,"frame_count":t.widgets().count()}),
-                );
             }
             _ => return Err(format!("unknown operation {op}").into()),
         }
@@ -312,7 +363,12 @@ impl Session<'_> {
 fn host_apis() -> Result<()> {
     let empty = env::temp_dir().join(format!("wowsim-host-apis-{}", std::process::id()));
     fs::create_dir(&empty)?;
-    let mut sim = pack::assemble(Tree::new(0, 0, Fonts::default()), Assets::default(), &[], &json!({}))?;
+    let mut sim = pack::assemble(
+        Tree::new(0, 0, Fonts::default()),
+        Assets::default(),
+        &[],
+        &json!({}),
+    )?;
     let booted = sim.boot_with(&empty, &[], 0, None);
     fs::remove_dir(&empty)?;
     booted?;
@@ -334,7 +390,10 @@ return out"#,
         &V::Null,
     )?;
     let mut out = BufWriter::new(io::stdout().lock());
-    writeln!(out, "# Written by `wowsim host-apis`; tests/lua.rs holds it current.")?;
+    writeln!(
+        out,
+        "# Written by `wowsim host-apis`; tests/lua.rs holds it current."
+    )?;
     for name in names.as_array().ok_or("host-apis: not a list")? {
         writeln!(out, "{}", name.as_str().ok_or("host-apis: not a name")?)?;
     }
@@ -352,11 +411,52 @@ fn main() -> Result<()> {
     }
     let mut args = env::args().skip(1);
     let command = args.next().unwrap_or_else(|| "stdio".into());
+    if matches!(command.as_str(), "storyboard" | "filmstrip" | "diff") {
+        let root = env::var_os("WOWSIM_ADDONS").map(PathBuf::from);
+        let args: Vec<_> = args.collect();
+        let json = args.iter().any(|arg| arg == "--json");
+        let report = storyboard::command(&command, args, root.as_deref())?;
+        if json {
+            println!("{report}");
+        } else {
+            storyboard::print_summary(&report);
+        }
+        if report["ok"] == false {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+    if matches!(
+        command.as_str(),
+        "plan-replay"
+            | "arrow-follow"
+            | "nav-experience"
+            | "check-nav-experience"
+            | "audit-service-approach"
+            | "audit-npc-guides"
+    ) {
+        return navigation::run(command, args);
+    }
+    if command == "load-all" {
+        return reload::run(args);
+    }
+    if command == "input-latency" {
+        return latency::run(args);
+    }
+    if command == "workbench" {
+        return workbench::run(args);
+    }
+    if command == "extract" {
+        println!("{}", pack::cache_dir()?.display());
+        return Ok(());
+    }
     if command == "host-apis" {
         return host_apis();
     }
     // Addon loaders need the caller's checkout, which can differ from the build tree.
-    let root = PathBuf::from(env::var_os("WOWSIM_ADDONS").ok_or("set WOWSIM_ADDONS to the addon folder to load")?);
+    let root = PathBuf::from(
+        env::var_os("WOWSIM_ADDONS").ok_or("set WOWSIM_ADDONS to the addon folder to load")?,
+    );
     let extra: Vec<PathBuf> = env::var_os("WOWSIM_EXTRA_ADDONS")
         .map(|v| {
             env::split_paths(&v)
@@ -367,19 +467,30 @@ fn main() -> Result<()> {
     if command == "harvest-archive" {
         return archive::run(&root, args.collect());
     }
-    let mut sim = pack::load(&root, &extra)?;
+    let pack = pack::Pack::load(&root, &extra)?;
+    with_session(&pack, |session| commands(session, &command, args))
+}
+
+fn with_session<T>(pack: &pack::Pack, f: impl FnOnce(&mut Session) -> Result<T>) -> Result<T> {
+    let mut sim = pack.simulator()?;
     sim.exec_host(include_str!("../session.lua"), "@session.lua")?;
     let art = sim.assets_rc();
-    let mut session = Session {
+    f(&mut Session {
         sim: &mut sim,
-        root: &root,
-        extra: &extra,
+        pack,
         paint: Renderer::new(&art, 1280, 800),
         width: 1280,
         height: 800,
         snapshots: BTreeMap::new(),
-    };
-    match command.as_str() {
+    })
+}
+
+fn commands(
+    session: &mut Session,
+    command: &str,
+    mut args: impl Iterator<Item = String>,
+) -> Result<()> {
+    match command {
         "stdio" => {
             for line in io::stdin().lock().lines() {
                 let line = line?;
@@ -407,7 +518,7 @@ fn main() -> Result<()> {
                 .ok_or("expected SCREEN OUTPUT.png [SIZE] [MODE]")?;
             let path = args.next().ok_or("expected OUTPUT.png")?;
             for q in [
-                json!({"op":"boot","rich":true}),
+                json!({"op":"boot","fixtures":session.pack.fixtures()}),
                 json!({"op":"size","size":args.next().unwrap_or("medium".into())}),
                 json!({"op":"mode","mode":args.next().unwrap_or("controller".into())}),
                 json!({"op":"goto","screen":screen}),

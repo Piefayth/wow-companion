@@ -1,4 +1,4 @@
--- The checklist's ground, with no game calls (property-tested: python -I tools/guard.py tools/test_checklist.py).
+-- The checklist's ground, with no game calls.
 -- Each map is cut into square cells, counted row * cols + col from 0 at its top left. A
 -- point of the player's path sees each cell lying wholly within REACH of it; which creatures
 -- stand in a cell nothing has seen whole is an open question (player/research/data-harvest/plan.md 6.1).
@@ -15,7 +15,7 @@ HarvestChecklist.Grid = G
 -- What a walk can honestly say it saw: every creature within REACH yards of a point of the
 -- path got a nameplate there (under the settings G.Trusted asks). Measured, not set: the nearest
 -- a plate was ever seen to come in, 25.6 yd, over 346 plates coming against windows' spots on the
--- real journal (`harvest.py edges`, 2026-12-04; mean 39.6, sd 6.8). In the open plates came at
+-- real journal (`wow-companion harvest edges`, 2026-12-04; mean 39.6, sd 6.8). In the open plates came at
 -- 41.2 and went at 40.3; in Orgrimmar at 36.8 (sd 5.4) and 37.3 (sd 7.2)
 -- (player/research/plate-triangulation-results.md). The nearest is the bound: a plate first showing
 -- at 25.6 yd means a creature further than that may have had none, in a city and in the open alike,
@@ -65,7 +65,7 @@ end
 -- critters: classification "minus", which ShowEnemies alone leaves out), nameplateShowAll
 -- (plates out of a fight too: off, they show only in one), nameplateShowOffscreen (off, a plate
 -- shows only while its unit is on the screen: plates followed the camera, not the distance, 87% of
--- goings within an interaction distance, `harvest.py edges` 2026-12-03) and how far,
+-- goings within an interaction distance, `wow-companion harvest edges` 2026-12-03) and how far,
 -- nameplateMaxDistance (Blizzard's settings, Blizzard_SettingsDefinitions_Frame/Nameplates.lua);
 -- with the schema, 13 or later (the first that recorded a plate's going, which REACH was measured
 -- on). A cell is seen whole once a point saw it under every one of them, the measurements' own
@@ -969,7 +969,7 @@ end
 -- trapezoid whose two sides run on along the same lines past a cut stays one. Made once and kept;
 -- pace, when given, called after each line, every 256 of its points and each cut, and through its edge's
 -- making (G.Outline: its loops chained, each line made, each hole asked; a roaming creature's took 6 ms
--- at once, and a Silithus creature's 6.2 ms between paces, tools/load_all.py, 2026-12-09).
+-- at once, and a Silithus creature's 6.2 ms between paces, wowsim load-all, 2026-12-09).
 function G.Fill(s, pace)
 	if s.fill then return s.fill end
 	local edges, ys = {}, {}

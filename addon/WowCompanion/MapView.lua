@@ -331,7 +331,7 @@ function MV:Draw(spec, width, maxHeight)
 				mv.shapeSig = sig
 			end)
 			self.job = self.job or function(stop) return mv:StepLay(stop) end
-			WC.Background(self.job, nil, true, true)
+			WC.Background(self.job, "Map tiles", true, true)
 		end
 	end
 

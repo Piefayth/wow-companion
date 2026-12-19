@@ -10,7 +10,7 @@ WC.Conversations = {
 	MAX_NAME = 16, -- the companion keeps no more
 }
 
--- the name in a command to the PC and in the audit: "main" for ""
+-- Settings and audit names use "main" for the default conversation.
 function WC.Conversations.Wire(slot)
 	return (slot == nil or slot == "") and "main" or slot
 end
@@ -44,8 +44,8 @@ function C.Pin(key) return C.pins[key] end
 if WC.Link and WC.Link.OnStatus then WC.Link.OnStatus(C.Apply) end
 
 function C.Edit(action, slot, arg)
-	local text = "set tab_" .. action .. " " .. C.Wire(slot)
-	WowCompanion_Strip.Command(text .. (arg and " " .. arg or ""), function(read, receipt)
+	local value = C.Wire(slot) .. (arg and " " .. arg or "")
+	WC.Strip.Post({ kind = "set", field = "tab_" .. action, value = value }, function(read, receipt)
 		if not read then WC.Say(receipt and receipt.refused or WC.Link.Unheard() or "The companion did not read the conversation change.") end
 	end)
 end
@@ -124,14 +124,14 @@ end
 function WC.Conversations.SetAgent(slot, cli, model, effort)
 	local value = cli .. " " .. (model == "" and "-" or model)
 	if effort then value = value .. " " .. (effort == "" and "-" or effort) end
-	WowCompanion_Strip.Command("set agent_cli_" .. WC.Conversations.Wire(slot) .. " " .. value, function(read, receipt)
+	WC.Strip.Post({ kind = "set", field = "agent_cli_" .. C.Wire(slot), value = value }, function(read, receipt)
 		if not read then WC.Say(receipt and receipt.refused or WC.Link.Unheard() or "The companion did not read the model change.") end
 	end)
 end
 
 -- An empty name restores the default.
 function WC.Conversations.Rename(slot, name)
-	WowCompanion_Strip.Command(("set name_%s %s"):format(WC.Conversations.Wire(slot), strtrim(tostring(name or ""))),
+	WC.Strip.Post({ kind = "set", field = "name_" .. C.Wire(slot), value = strtrim(tostring(name or "")) },
 		function(read, receipt)
 			if read then return end
 			WC.Say(("%s: not renamed, %s"):format(WC.Conversations.Label(slot),

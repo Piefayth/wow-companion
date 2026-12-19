@@ -156,10 +156,12 @@ unsafe extern "C-unwind" fn new_widget(l: *mut lua_State) -> c_int {
                 Frame,
                 Button,
                 CheckButton,
+                ItemButton,
                 EditBox,
                 ScrollFrame,
                 Slider,
                 StatusBar,
+                Cooldown,
                 GameTooltip,
                 Texture,
                 FontString,
@@ -265,14 +267,14 @@ unsafe extern "C-unwind" fn get_ignore_parent_alpha(l: *mut lua_State) -> c_int 
     }
 }
 
-macro_rules! prop_f32 {
+macro_rules! prop_number {
     ($set:ident, $get:ident, $($field:tt)+) => {
         unsafe extern "C-unwind" fn $set(l: *mut lua_State) -> c_int {
             unsafe {
                 ffi::callback(l, |l| {
                     let i = arg_node(l, 1)?;
-                    let v = ffi::arg_f32(l, 2)?;
-                    with_tree_mut(l, |t| t.set(i, |s| &mut s.$($field)+, v));
+                    let v = ffi::arg_f64(l, 2)?;
+                    with_tree_mut(l, |t| t.set(i, |s| &mut s.$($field)+, v as _));
                     Ok(0)
                 })
             }
@@ -315,15 +317,16 @@ macro_rules! prop_bool {
     };
 }
 
-prop_f32!(set_scale, get_scale, scale);
+prop_bool!(set_ignore_parent_scale, is_ignoring_parent_scale, ignore_parent_scale);
+prop_number!(set_scale, get_scale, scale);
 prop_bool!(set_clips_children, get_clips_children, clip);
-prop_f32!(set_vertical_scroll, get_vertical_scroll, scroll[1]);
-prop_f32!(set_horizontal_scroll, get_horizontal_scroll, scroll[0]);
-prop_f32!(set_value, get_value, range[2]);
+prop_number!(set_vertical_scroll, get_vertical_scroll, scroll[1]);
+prop_number!(set_horizontal_scroll, get_horizontal_scroll, scroll[0]);
+prop_number!(set_value, get_value, range[2]);
 prop_bool!(set_word_wrap, get_word_wrap, text.wrap);
 prop_bool!(set_non_space_wrap, get_non_space_wrap, text.split);
-prop_f32!(set_spacing, get_spacing, text.spacing);
-prop_f32!(set_text_scale, get_text_scale, text.scale);
+prop_number!(set_spacing, get_spacing, text.spacing);
+prop_number!(set_text_scale, get_text_scale, text.scale);
 
 unsafe extern "C-unwind" fn set_max_lines(l: *mut lua_State) -> c_int {
     unsafe {
@@ -529,8 +532,8 @@ unsafe extern "C-unwind" fn get_point(l: *mut lua_State) -> c_int {
                 ffi::push_str(l, a.point.name());
                 push_opt_node(l, a.target);
                 ffi::push_str(l, a.relative.name());
-                ffi::lua_pushnumber(l, a.offset[0] as f64);
-                ffi::lua_pushnumber(l, a.offset[1] as f64);
+                ffi::lua_pushnumber(l, a.offset[0]);
+                ffi::lua_pushnumber(l, a.offset[1]);
                 Ok(5)
             } else {
                 ffi::lua_pushnil(l);
@@ -551,8 +554,8 @@ unsafe extern "C-unwind" fn point_raw(l: *mut lua_State) -> c_int {
             let p = ffi::arg_string(l, 2)?;
             let target = opt_node(l, 3)?;
             let r = ffi::arg_string(l, 4)?;
-            let x = ffi::arg_f32(l, 5)?;
-            let y = ffi::arg_f32(l, 6)?;
+            let x = ffi::arg_f64(l, 5)?;
+            let y = ffi::arg_f64(l, 6)?;
             let a = Anchor::new(point(&p)?, target, point(&r)?, x, y);
             with_tree_mut(l, |t| t.edit(i, |s| s.point(a)));
             Ok(0)
@@ -586,11 +589,9 @@ unsafe extern "C-unwind" fn get_rect(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             let s = with_tree_mut(l, |t| t.geometry(i));
-            let r = s.rect;
-            ffi::lua_pushnumber(l, (r.l / s.scale) as f64);
-            ffi::lua_pushnumber(l, (r.b / s.scale) as f64);
-            ffi::lua_pushnumber(l, (r.width() / s.scale) as f64);
-            ffi::lua_pushnumber(l, (r.height() / s.scale) as f64);
+            for value in [s.rect.l / s.scale, s.rect.b / s.scale, s.ui_size[0], s.ui_size[1]] {
+                ffi::lua_pushnumber(l, value.into());
+            }
             Ok(4)
         })
     }
@@ -1020,19 +1021,26 @@ unsafe extern "C-unwind" fn texture_raw(l: *mut lua_State) -> c_int {
             let i = arg_node(l, 1)?;
             let v = ffi::opt_string(l, 2)?;
             let atlas = ffi::arg_bool(l, 3);
-            let x = ffi::opt_string(l, 4)?;
-            let y = ffi::opt_string(l, 5)?;
-            let size = v
-                .as_ref()
-                .filter(|_| atlas)
-                .and_then(|k| (*(&raw const (*host_ptr(l)).assets)).get(k))
-                .map_or([0.; 2], |p| [p.width() as f32, p.height() as f32]);
+            let use_size = atlas && ffi::arg_bool(l, 4);
+            let (size, tile) = if atlas {
+                let info = v.as_deref().and_then(|k| (*(&raw const (*host_ptr(l)).assets)).atlas(k));
+                (
+                    info.map(|a| [a.width, a.height]),
+                    info.map_or([false; 2], |a| [a.tiles_horizontally, a.tiles_vertically]),
+                )
+            } else {
+                let wrap = [ffi::opt_string(l, 4)?, ffi::opt_string(l, 5)?];
+                (None, wrap.map(|s| s.as_deref() == Some("REPEAT")))
+            };
             with_tree_mut(l, |t| {
-                t.set(i, |s| &mut s.atlas_size, size);
+                if let Some(size) = size.filter(|_| use_size) {
+                    t.set(i, |s| &mut s.size, size);
+                }
+                t.set(i, |s| &mut s.atlas_size, size.unwrap_or_default());
                 let p = t.paint(i);
                 p.texture = v;
                 p.solid = None;
-                p.tile = [x, y].map(|s| s.as_deref() == Some("REPEAT"));
+                p.tile = tile;
             });
             ffi::lua_pushboolean(l, 1);
             Ok(1)
@@ -1248,8 +1256,8 @@ unsafe extern "C-unwind" fn line_raw(l: *mut lua_State) -> c_int {
             let end = ffi::arg_bool(l, 2);
             let p = ffi::arg_string(l, 3)?;
             let target = opt_node(l, 4)?;
-            let x = ffi::arg_f32(l, 5)?;
-            let y = ffi::arg_f32(l, 6)?;
+            let x = ffi::arg_f64(l, 5)?;
+            let y = ffi::arg_f64(l, 6)?;
             let a = Anchor::new(Point::Center, target, point(&p)?, x, y);
             with_tree_mut(l, |t| t.paint(i).ends[end as usize] = Some(a));
             Ok(0)
@@ -1433,6 +1441,8 @@ pub(crate) unsafe fn install(l: *mut lua_State) {
             (c"GetIgnoreParentAlpha", get_ignore_parent_alpha),
             (c"SetScale", set_scale),
             (c"GetScale", get_scale),
+            (c"SetIgnoreParentScale", set_ignore_parent_scale),
+            (c"IsIgnoringParentScale", is_ignoring_parent_scale),
             (c"SetClipsChildren", set_clips_children),
             (c"GetClipsChildren", get_clips_children),
             (c"SetVerticalScroll", set_vertical_scroll),

@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "wow_companion_dev": {
-      "command": "python",
-      "args": ["-I", "tools/guard.py", "tools/mcp_dev.py"]
+      "command": "wc-dev",
+      "args": ["mcp-dev"]
     }
   }
 }

@@ -100,6 +100,16 @@ function Navigate(screen,arg)
     else error("Unknown screen "..screen) end
     ShowUIPanel(window())
 end
+function VerifyArchive()
+    if not C_AddOns.DoesAddOnExist("Harvest_Archive") then return end
+    local db = HarvestArchiveDB
+    assert(C_AddOns.IsAddOnLoaded("Harvest_Archive") and type(db) == "table",
+        "Harvest_Archive did not load HarvestArchiveDB")
+    local expected = HarvestChecklist and HarvestChecklist.Checkpoint and HarvestChecklist.Checkpoint.FORMAT
+    if expected and db.format ~= expected then
+        error(("Harvest_Archive format %s does not match expected %s"):format(tostring(db.format), expected))
+    end
+end
 local start
 -- The Problems list is kept through reloads (Board.lua), so a save brings the past's: they are not this session's.
 function SavesLoaded()
@@ -124,7 +134,8 @@ function Live()
     local c=tool and tool:Top()
     local counter=WC.Kept("RowOwners").Counter
     local edit=GetCurrentKeyBoardFocus()
-    return {tab=w:GetAttribute("tab"),comp_top=top and top.place.id or "",counter_top=c and (c.title or c.name or c.key) or "",
+    local m=w.usageMeters
+    return {meters=m and {w.modelBadge:IsVisible(),m.context,m.five,m.week},tab=w:GetAttribute("tab"),comp_top=top and top.place.id or "",counter_top=c and (c.title or c.name or c.key) or "",
         counter_id=c and c.id,counter_rows=counter and counter.items and #counter.items or 0,
         panel_open=not not WC.Panel.IsOpen(),panel_focused=not not WC.Panel.Focused(),
         menu_open=not not (WC.Drawer.Open() or _UI_ACTIVE_MENU),tooltip_shown=GameTooltip:IsShown(),

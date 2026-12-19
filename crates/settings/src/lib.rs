@@ -36,6 +36,16 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The product directory containing Wow.exe, Interface and WTF.
+pub fn client_dir(addons: &Path) -> Option<&Path> {
+    addons.parent()?.parent()
+}
+
+/// The installation containing .build.info and Data for all products.
+pub fn game_root(addons: &Path) -> Option<&Path> {
+    client_dir(addons)?.parent()
+}
+
 /// The companion's own folder, `%LOCALAPPDATA%\wow-companion`: settings, conversations,
 /// logs, backups. None without LOCALAPPDATA; it may not exist yet (`made_dir`).
 pub fn dir() -> Option<PathBuf> {
@@ -348,8 +358,8 @@ mod tests {
 
     #[test]
     fn tool_marks_the_command_with_its_script_name() {
-        let command = tool("auctions.py", &["tick"]);
-        assert!(command.get_envs().any(|(key, value)| key == "WOW_COMPANION_TOOL" && value == Some("auctions.py".as_ref())));
+        let command = tool("recipes.py", &["item", "50"]);
+        assert!(command.get_envs().any(|(key, value)| key == "WOW_COMPANION_TOOL" && value == Some("recipes.py".as_ref())));
     }
 
     /// The companion's files are found from where its exe sits, a release's folder or

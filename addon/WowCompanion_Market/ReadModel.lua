@@ -269,6 +269,7 @@ function R.New(g)
 
 	-- A batch contains only replies to its own requests, never saved observations.
 	function m.Read(ids, onDone)
+		if agents() then return onDone("LOOK refused: " .. AGENT, true) end
 		local lines, left = {}, #ids
 		if left == 0 then return onDone("") end
 		for i, id in ipairs(ids) do

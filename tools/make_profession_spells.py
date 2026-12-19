@@ -12,7 +12,7 @@ line as the skill it needs (a rogue's Blind needs Poisons, its spell is Subtlety
 profession, so neither is here). A spell on several profession lines tells no lesson's profession, so
 it is left out of that map, and said.
 
-The recipes are every craft tools/recipes.py's crafts() knows (an item's use, the Salt Shaker's, among
+The recipes are every craft in the native recipe catalogue (an item's use, the Salt Shaker's, among
 them), with what makes and uses each item and each line's recipes (a recipe on two lines on both).
 
 For the profession page's catalog (player/research/profession-catalog-design-2026-12-08.md): each
@@ -21,19 +21,35 @@ orders them; Season of Discovery's copies one group of their own, last), each pr
 (SkillLine's), and the skill a recipe needs from an EG Link lesson, the pattern's RequiredSkillRank
 or 1 for a recipe learned with the profession itself.
 """
+from collections import defaultdict
 from pathlib import Path
+import subprocess
 import json
 import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import compendium
-import recipes  # noqa: E402
 import game
-from collections import defaultdict
+from lupa import lua51
 
 OUT = os.path.join(HERE, "..", "addon", "Compendium_Professions", "Data.lua")
+
+
+def trainer_lessons():
+    """Only the trainer chunks named by the shipped EG Link generation."""
+    lua = lua51.LuaRuntime()
+    addon = Path(HERE).parent / "addon"
+    pack = addon / "Compendium_EGLink"
+    for name in (pack / "Compendium_EGLink.toc").read_text(encoding="utf-8").splitlines():
+        if name.endswith(".lua") and name.startswith(("Data_Init_", "Data_trainer_")):
+            lua.execute((pack / name).read_bytes())
+    lua.execute("HarvestChecklist = {Sources={EGLink=function() return CompendiumEGLink end, DropTables=function() end, Baseline=function() end}}")
+    lua.execute((addon / "Harvest_Checklist/Claims.lua").read_bytes())
+    claims = lua.globals().HarvestChecklist.Claims
+    for npc in claims.Ids("trainer").values():
+        for row in claims.Trainer(npc).rows.values():
+            yield npc, row
 
 
 def profession_lines():
@@ -95,7 +111,7 @@ def recipe_groups(retained):
 
 def recipe_skills(retained, lessons, crafts):
     """{ spell: skill } the recipes kept need: a trainer lesson's rank (the lowest any record says),
-    else the rank the pattern teaching it needs (recipes.crafts()' learn), else 1 for one learned with
+    else the rank the pattern teaching it needs (the catalogue's learn), else 1 for one learned with
     the profession itself (AcquireMethod 1: Light Armor Kit), else absent"""
     out = {}
     for spell in retained:
@@ -129,7 +145,7 @@ def main():
         rows.append("\t[%d] = %d," % (s, spells[s]))
     rows.append("}")
     trainers, lessons = defaultdict(set), defaultdict(set)
-    for npc, row in compendium.lessons():
+    for npc, row in trainer_lessons():
         if row.skill and row.rank is not None:
             lessons[row.spell].add(row.rank)
         trainers[row.spell].add(npc)
@@ -138,7 +154,7 @@ def main():
     assert notices["product"] == "wowf"
     official = {r["spell"]: r for r in notices["recipes"]}
     teachers = {}
-    crafts = recipes.crafts()
+    crafts = json.loads(subprocess.check_output([game.companion(), "recipes", "catalogue"]))
     order, indexes = recipe_tables(crafts, lines)
     retained = {int(key) for key in crafts}
     for key, c in order:

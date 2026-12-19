@@ -12,6 +12,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod inbox;
+
 fn compile(path: &Path, bytes: &[u8]) -> Option<String> {
     thread_local! { static VM: mlua::Lua = mlua::Lua::new(); }
     let err = VM.with(|vm| {
@@ -187,6 +189,7 @@ impl Lua {
         let mut targets = self.targets.clone();
         if matches!(cmd, Command::Lint { .. }) {
             targets.retain(|p| self.every.contains(p));
+            inbox::check(code)?;
         }
         let globals_known = std::mem::take(&mut names.globals);
 

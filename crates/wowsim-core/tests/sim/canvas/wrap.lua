@@ -1,0 +1,8 @@
+fs=label("YOURS",10,10,16)
+fs:SetWidth(24)
+fs:SetWordWrap(true)
+fs:SetNonSpaceWrap(false)
+assert(fs:GetNumLines()==1)
+fs:SetNonSpaceWrap(true)
+assert(fs:GetNumLines()>=2)
+fs:Hide()

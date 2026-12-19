@@ -1,0 +1,6 @@
+WC.Tap.Fire()
+WC.Companion.ShowTab("Chat")
+assert(original == win.pages.Chat.title and original.text == "Installed" and original:IsVisible())
+Addon.state.UI.icon:Show()
+kept.row:Show()
+assert(not Addon.state.UI.icon:IsVisible() and not kept.row.text:IsVisible())

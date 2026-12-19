@@ -16,7 +16,7 @@ from wowsim import LUA51_CONST_LIMIT, WoWSim, discover_companion_addons  # noqa:
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TOOLS_DIR = REPO_ROOT / "tools"
-DEFAULT_OUT_DIR = Path(r"S:\wc-think\wowsim-goal")
+DEFAULT_OUT_DIR = REPO_ROOT / "target" / "wowsim"
 BASELINE_HARNESS_LINES = 4355
 
 
@@ -175,7 +175,7 @@ def write_markdown(out_dir: Path, snap: Dict[str, Any]) -> Path:
             snap["e2e_scenarios_passed"] == snap["e2e_scenarios_total"] and snap["e2e_scenarios_total"] >= 6,
         )
     row(
-        "Net lines in `tools/harness_*.py` (baseline 4,355)",
+        "Python harness lines (baseline 4,355)",
         "< 4,355 (strict net reduction)",
         f"{snap['harness_lines']:,} lines across {snap['harness_files']} files ({snap['harness_lines_delta']:+d})",
         snap["harness_lines"] < BASELINE_HARNESS_LINES,

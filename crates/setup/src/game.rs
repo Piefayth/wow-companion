@@ -9,8 +9,6 @@
 
 use std::path::{Path, PathBuf};
 
-/// Forever's product code.
-const FOREVER: &str = "wowf";
 /// The game's executable in its client folder.
 pub const EXE: &str = "Wow.exe";
 
@@ -48,7 +46,7 @@ fn installs(db: &[u8]) -> Vec<PathBuf> {
                 _ => {}
             }
         }
-        if let (Some(FOREVER), Some(root), Some(folder)) = (code, root, folder) {
+        if let (Some(wc_casc::PRODUCT), Some(root), Some(folder)) = (code, root, folder) {
             let client = PathBuf::from(root.replace('/', "\\")).join(folder);
             if !found.contains(&client) {
                 found.push(client);
@@ -68,17 +66,7 @@ pub fn client(game: &Path) -> Option<PathBuf> {
 }
 
 fn active_build(client: &Path) -> Option<String> {
-    let manifest = std::fs::read_to_string(client.parent()?.join(".build.info")).ok()?;
-    let mut lines = manifest.trim_start_matches('\u{feff}').lines();
-    let fields: Vec<_> = lines.next()?.split('|').map(|s| s.split('!').next().unwrap()).collect();
-    let column = |key| fields.iter().position(|&field| field == key);
-    let (product, active, version) = (column("Product")?, column("Active")?, column("Version")?);
-    let mut builds = lines.filter_map(|line| {
-        let get = |index| line.split('|').nth(index);
-        (get(product) == Some(FOREVER) && get(active) == Some("1")).then(|| get(version))?
-    });
-    let build = builds.next()?.to_owned();
-    (!build.is_empty() && builds.next().is_none()).then_some(build)
+    wc_casc::Build::version(client.parent()?).ok()?
 }
 
 pub fn readiness(client: &Path) -> std::io::Result<String> {

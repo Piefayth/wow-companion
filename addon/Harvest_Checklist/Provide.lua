@@ -506,7 +506,7 @@ local function questSummary(id)
 	local starts, ends = {spots={}, instances={}}, {spots={}, instances={}}
 	local ref = Zone.reference(id)
 	local who, offers = C.Sources.CharacterID(), {}
-	local q = C.Claims.Quest(id)
+	local q, ti = C.Claims.Quest(id), C.Claims.TurnIn(id)
 	for _,e in ipairs(FX.forQuest(id) or {}) do
 		local state = e.offers[id] and e.offers[id][who]
 		if state then offers[#offers+1] = {kind=e.npc and "npc" or "object",id=e.npc or e.object,state=state,at=e.offerAt[id][who]} end
@@ -518,6 +518,8 @@ local function questSummary(id)
 		instructions = instructions, description = description,
 		name = R.QuestTitle(id) or (P.thingName("quest:" .. id)) or ("Quest " .. id),
 		givers = givers, turnins = turnins, starts=starts, ends=ends, offers = offers,
+		reputation = q and q.reputation,
+		payouts = ti and { obs = ti.obs, source = C.Claims.Source(ti.build, "turn_ins") },
 		prev = q and q.prev, next = q and q.next, source = q and C.Claims.Source(q.build, "quests.enUS"),
 		alsoDone = C.Claims.AlsoDone(id), inLog = R.OnQuest(id), completed = R.QuestDone(id), currentOffer = R.CurrentOffer(id),
 	}
@@ -629,8 +631,8 @@ local function factionSummary(factionId)
 	if not (st or fr) then return nil end
 	local quests, creatures = {}, {}
 	for _, qid in ipairs(fr and fr.quests or {}) do
-		local ti = C.Claims.TurnIn and C.Claims.TurnIn(qid)
-		quests[#quests + 1] = { quest = qid, obs = ti and ti.obs or {}, rewards = ti and ti.rewards or {} }
+		local q, ti = C.Claims.Quest(qid), C.Claims.TurnIn(qid)
+		quests[#quests + 1] = { quest = qid, obs = ti and ti.obs or {}, rewards = q and q.reputation or {} }
 	end
 	for _, nid in ipairs(fr and fr.creatures or {}) do
 		local cp = C.Claims.CreaturePay and C.Claims.CreaturePay(nid)

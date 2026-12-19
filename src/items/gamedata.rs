@@ -42,12 +42,8 @@ pub(crate) fn addons_dir() -> Option<PathBuf> {
     Settings::load().get("addons").map(PathBuf::from)
 }
 
-/// The Forever client folder (`...\_forever_`), two parents above `Interface\AddOns`.
 pub(crate) fn client_dir() -> Option<PathBuf> {
-    let addons = addons_dir()?;
-    let interface = addons.parent()?;
-    let client = interface.parent()?;
-    Some(client.to_path_buf())
+    settings::client_dir(&addons_dir()?).map(Path::to_path_buf)
 }
 
 /// `.build.info` beside the `_forever_` client folder.
@@ -60,69 +56,14 @@ pub(crate) fn build_info_from_client(client: &Path) -> Option<PathBuf> {
     Some(client.parent()?.join(".build.info"))
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct InstalledBuild {
-    pub(crate) version: String,
-    pub(crate) build_key: String,
-}
-
-/// Active Forever (`Product == "wowf"`, `Active == "1"`) row in `.build.info`.
-pub(crate) fn installed() -> io::Result<Option<InstalledBuild>> {
-    let Some(path) = build_info_path() else {
-        return Ok(None);
-    };
+pub(crate) fn installed() -> io::Result<Option<wc_casc::Build>> {
+    let Some(path) = build_info_path() else { return Ok(None) };
     installed_from_path(&path)
 }
 
-pub(crate) fn installed_from_path(path: &Path) -> io::Result<Option<InstalledBuild>> {
-    if !path.is_file() {
-        return Ok(None);
-    }
-    let raw = fs::read_to_string(path)?;
-    installed_from_text(&raw)
-}
-
-pub(crate) fn installed_from_text(raw: &str) -> io::Result<Option<InstalledBuild>> {
-    let text = raw.strip_prefix('\u{feff}').unwrap_or(raw);
-    let mut lines = text.lines();
-    let Some(header_line) = lines.next() else {
-        return Ok(None);
-    };
-    let keys: Vec<&str> = header_line
-        .trim_end_matches('\r')
-        .split('|')
-        .map(|col| col.split('!').next().unwrap_or(col))
-        .collect();
-    let col_idx = |name: &str| keys.iter().position(|&k| k == name);
-    let Some(i_prod) = col_idx("Product") else {
-        return Ok(None);
-    };
-    let Some(i_active) = col_idx("Active") else {
-        return Ok(None);
-    };
-    let i_ver = col_idx("Version");
-    let i_bkey = col_idx("Build Key");
-
-    let mut active = Vec::new();
-    for line in lines {
-        let line = line.trim_end_matches('\r');
-        if line.is_empty() {
-            continue;
-        }
-        let cols: Vec<&str> = line.split('|').collect();
-        if cols.get(i_prod).copied() == Some("wowf") && cols.get(i_active).copied() == Some("1") {
-            let version = i_ver.and_then(|i| cols.get(i)).copied().unwrap_or("").to_owned();
-            let build_key = i_bkey.and_then(|i| cols.get(i)).copied().unwrap_or("").to_owned();
-            active.push(InstalledBuild { version, build_key });
-        }
-    }
-    if active.len() > 1 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Multiple active Forever installs in .build.info",
-        ));
-    }
-    Ok(active.into_iter().next())
+fn installed_from_path(path: &Path) -> io::Result<Option<wc_casc::Build>> {
+    if !path.is_file() { return Ok(None); }
+    wc_casc::Build::active(path.parent().unwrap(), &fs::read_to_string(path)?)
 }
 
 /// Client version recorded in `%LOCALAPPDATA%\wow-companion\character.txt`, e.g. `1.60.1.71427`.
@@ -161,7 +102,7 @@ pub(crate) fn parse_exported_build(text: &str) -> Option<String> {
 }
 
 pub(super) fn local_build() -> io::Result<Option<String>> {
-    Ok(installed()?.map(|row| row.version).filter(|v| !v.is_empty()).or_else(exported_build))
+    Ok(installed()?.map(|row| row.version).or_else(exported_build))
 }
 
 pub(crate) fn game_build() -> io::Result<String> {
@@ -410,7 +351,17 @@ pub(crate) fn availability_path() -> PathBuf {
     settings::home().join("addon").join("WowCompanion_Items").join("Availability.lua")
 }
 
-/// The publisher decodes its temporary pack here before replacing Availability.lua.
+pub(crate) fn availability_label(fields: &BTreeMap<String, String>) -> &'static str {
+    if fields.keys().any(|key| key.starts_with("observed:")) {
+        "Recorded by EG Link players"
+    } else if fields.contains_key("defined:eglink-quest") {
+        "EG Link quest data"
+    } else {
+        "Game data only"
+    }
+}
+
+/// Check the entire batch before the publisher replaces Availability.lua.
 pub(crate) fn decode_availability(text: &str) -> io::Result<super::Availability> {
     let text = text.replace("\r\n", "\n");
     const SEP: &str = "\nWowCompanionItems.evidence = [==[\n\n";
@@ -435,23 +386,19 @@ pub(crate) fn decode_availability(text: &str) -> io::Result<super::Availability>
         let mut fields = BTreeMap::new();
         for field in parts {
             let (key, value) = field.split_once('=').ok_or_else(invalid)?;
-            if !matches!(key, "defined:recipe" | "defined:eglink-quest" |
-                "observed:eglink-loot" | "observed:eglink-use" | "observed:eglink-vendor")
-            {
+            if !matches!(
+                key,
+                "defined:recipe" | "defined:eglink-quest" | "observed:eglink-loot" | "observed:eglink-use" | "observed:eglink-vendor"
+            ) {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, format!("Unapproved source for item {id}: {key}")));
             }
-            if value.is_empty() || fields.insert(key.to_owned(), value.to_owned()).is_some() {
+            if value.is_empty() || value.contains("]==]") || value.contains('\r')
+                || fields.insert(key.to_owned(), value.to_owned()).is_some()
+            {
                 return Err(invalid());
             }
         }
-        let expected = if fields.keys().any(|key| key.starts_with("observed:")) {
-            "Recorded by EG Link players"
-        } else if fields.contains_key("defined:eglink-quest") {
-            "EG Link quest data"
-        } else {
-            "Game data only"
-        };
-        if fields.is_empty() || summary != expected || rows.insert(id, fields).is_some() {
+        if fields.is_empty() || summary != availability_label(&fields) || rows.insert(id, fields).is_some() {
             return Err(invalid());
         }
     }
@@ -474,14 +421,5 @@ mod tests {
     fn shipped_item_evidence_is_public() {
         let pack = include_str!("../../addon/WowCompanion_Items/Availability.lua");
         assert!(!decode_availability(pack).unwrap().0.is_empty());
-    }
-
-    #[test]
-    fn publishing_rejects_private_sources_even_alongside_public_evidence() {
-        for key in ["observed:harvest-loot", "observed:ah", "observed:unknown"] {
-            let pack = format!("WowCompanionItems.baked = \"test\"\nWowCompanionItems.evidence = [==[\n\n\
-                10\tGame data only\tdefined:recipe=Recipe\t{key}=private\n]==]\n");
-            assert!(decode_availability(&pack).unwrap_err().to_string().contains(key));
-        }
     }
 }

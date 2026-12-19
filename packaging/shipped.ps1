@@ -1,5 +1,5 @@
 # What a release ships from the repository: the one rule package.ps1 copies by and
-# index.ps1 lists (docs/shipping.md). Each item: From (a tracked path) and To (its
+# index.ps1 lists (SHIPPING.md in each release). Each item: From (a tracked path) and To (its
 # path in the release). Beside these the release holds the build's exes and DLLs and
 # the player template and empty models/ (package.ps1).
 #
@@ -27,40 +27,13 @@ $Docs = @(
 # packages the setup window installs for them (tools/requirements.txt); the art
 # makers, the tests, the replays and evals, and the trials are the developers'
 $Tools = @(
-    "tools/agent_usage.py",
-    "tools/auction_catalogue.py",
-    "tools/auctions.py",
-    "tools/audit.py",
-    "tools/chatshot.py",
-    "tools/combatlog.py",
-    "tools/compendium.py",
-    "tools/crafts.py",
-    "tools/data/eglink.py",
-    "tools/data/eglink_pack.py",
-    "tools/data/fetch.py",
-    "tools/feedback.py",
     "tools/dev_load_refused.txt",
-    "tools/farm.py",
     "tools/game.py",
     "tools/guard.py",
-    "tools/harvest.py",
-    "tools/harvest_upload.py",
-    "tools/inputs.py",
-    "tools/item_availability.py",
-    "tools/journal.py",
-    "tools/companion_boot.txt",
     "tools/luarules_control.lua",
-    "tools/market.py",
-    "tools/perf.py",
-    "tools/plan.py",
     "tools/preview.py",
-    "tools/recipes.py",
     "tools/requirements.txt",
-    "tools/saves.py",
-    "tools/scan_math.py",
-    "tools/scans.py",
-    "tools/shot.ps1",
-    "tools/taint_audit.py"
+    "tools/shot.ps1"
 )
 
 # package.ps1 stages the bootstrapped wc-dev.exe alongside the application.
@@ -98,37 +71,51 @@ function Get-ShippedFiles([string] $Root) {
         $text = Get-Content -Raw -LiteralPath (Join-Path $Root $notice)
         if (!$text -or $text -notmatch 'Apache License|MIT License') { throw "Missing license in $notice" }
     }
-    $addons = @(Get-CompanionAddons (Join-Path $Root "addon"))
-    $tracked = @(git -C $Root ls-files)
+    $ignoreCase = [System.StringComparison]::OrdinalIgnoreCase
+    $addonSet = [System.Collections.Generic.HashSet[string]]::new([string[]]@(Get-CompanionAddons (Join-Path $Root "addon")), [System.StringComparer]::OrdinalIgnoreCase)
+    $tracked = [string[]]@(git -C $Root ls-files)
     if ($LASTEXITCODE -ne 0) { throw "git ls-files failed: run this in a checkout of the repo" }
+    $trackedSet = [System.Collections.Generic.HashSet[string]]::new($tracked, [System.StringComparer]::OrdinalIgnoreCase)
     foreach ($listed in $Docs + $Tools + $RootFiles + @($ProfileTemplate)) {
-        if ($listed -notin $tracked) { throw "$listed is listed to ship but git does not track it" }
+        if (-not $trackedSet.Contains($listed)) { throw "$listed is listed to ship but git does not track it" }
     }
-    $files = foreach ($file in $tracked) {
-        if ($file -match '^addon/WowCompanion_Link/Stream/') { continue }
-        $include = ($file -match '^addon/([^/]+)/' -and $Matches[1] -in $addons) -or
-                   ($file -match '^(agent|integrations|src|crates)/') -or
-                   ($file -in $Docs) -or
-                   ($file -in $Tools) -or
-                   ($file -in $RootFiles)
+    $explicitSet = [System.Collections.Generic.HashSet[string]]::new([string[]]($Docs + $Tools + $RootFiles), [System.StringComparer]::OrdinalIgnoreCase)
+    $files = [System.Collections.Generic.List[object]]::new($tracked.Count)
+    $destinations = [System.Collections.Generic.List[string]]::new($tracked.Count)
+    foreach ($file in $tracked) {
+        if ($file.StartsWith("addon/WowCompanion_Link/Stream/", $ignoreCase)) { continue }
+        $include = $false
+        if ($file.StartsWith("addon/", $ignoreCase)) {
+            $slash = $file.IndexOf('/', 6)
+            if ($slash -gt 6) { $include = $addonSet.Contains($file.Substring(6, $slash - 6)) }
+        } elseif ($file.StartsWith("agent/", $ignoreCase) -or
+                  $file.StartsWith("integrations/", $ignoreCase) -or
+                  $file.StartsWith("src/", $ignoreCase) -or
+                  $file.StartsWith("crates/", $ignoreCase) -or
+                  $explicitSet.Contains($file)) {
+            $include = $true
+        }
         if (-not $include) { continue }
-        [pscustomobject]@{ From = $file; To = $file }
+        $files.Add([pscustomobject]@{ From = $file; To = $file })
+        $destinations.Add($file)
     }
     # Unzipping an update must preserve the player's profile.
-    $files += [pscustomobject]@{ From = $ProfileTemplate; To = "player/profile.template.md" }
+    $files.Add([pscustomobject]@{ From = $ProfileTemplate; To = "player/profile.template.md" })
+    $destinations.Add("player/profile.template.md")
 
     $readme = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $Root "README.md")
-    Assert-ReadmeLinks $readme $files.To
+    Assert-ReadmeLinks $readme $destinations
     $files
 }
 
 # Check inline links and reference definitions against destinations in the extracted zip.
 function Assert-ReadmeLinks([string] $Readme, [string[]] $Destinations) {
+    $destSet = [System.Collections.Generic.HashSet[string]]::new($Destinations, [System.StringComparer]::Ordinal)
     $links = '(?m)(?:\]\(|^[ \t]*\[[^\]\r\n]+\]:)\s*(?:<(?<url>[^>\r\n]+)>|(?<url>[^\s)]+))'
     foreach ($link in [regex]::Matches($Readme, $links)) {
         $url = $link.Groups['url'].Value
         if ($url -match '^(https?://|#)') { continue }
         $path = [uri]::UnescapeDataString(($url -split '[?#]', 2)[0]) -replace '^\./', ''
-        if ($path -cnotin $Destinations) { throw "README.md links to missing release file $path" }
+        if (-not $destSet.Contains($path)) { throw "README.md links to missing release file $path" }
     }
 }

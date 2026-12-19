@@ -50,6 +50,7 @@ struct Recipe {
     name: String,
     line: Option<Id>,
     patterns: Vec<Id>,
+    teachers: Vec<Id>,
 }
 
 /// The Professions pack's recipes and what makes each item.
@@ -101,6 +102,9 @@ struct Book {
     rows: HashMap<&'static str, HashMap<Id, Record>>,
     instances: HashMap<Id, String>,
     quests_asking: HashMap<Id, Vec<(Id, u32)>>,
+    turn_ins: HashMap<Id, String>,
+    vendors: HashMap<Id, String>,
+    builds: Builds,
     keys: Vec<String>,
     crafts: Pack,
     /// EG Link's trainers by the spell they teach: (trainer, skill rank needed, 0 none).
@@ -149,7 +153,41 @@ fn book() -> io::Result<&'static Book> {
     BOOK.get_or_init(Book::load).as_ref().map_err(io::Error::other)
 }
 
-// The packers quote backslashes, quotes, tabs and decimal byte escapes.
+#[derive(Default)]
+pub(crate) struct Builds(Vec<String>);
+
+impl Builds {
+    pub(crate) fn parse(init: &str) -> io::Result<Self> {
+        let (list, _) = init
+            .split_once("builds={")
+            .and_then(|(_, s)| s.split_once('}'))
+            .ok_or_else(|| io::Error::other("missing EG Link builds"))?;
+        Ok(Self(serde_json::from_str(&format!("[{list}]"))?))
+    }
+
+    pub(crate) fn get(&self, index: &str) -> io::Result<&str> {
+        index
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .and_then(|i| self.0.get(i))
+            .map(String::as_str)
+            .ok_or_else(|| io::Error::other("invalid EG Link build index"))
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(String::as_str)
+    }
+}
+
+pub(crate) fn pack_row(line: &str) -> io::Result<(&str, String)> {
+    let (index, raw) = line
+        .strip_suffix('"')
+        .and_then(|l| l.split_once("]=\""))
+        .ok_or_else(|| io::Error::other("invalid pack row"))?;
+    Ok((index, unquote(raw)?))
+}
+
 fn unquote(s: &str) -> io::Result<String> {
     let mut out = Vec::with_capacity(s.len());
     let mut bytes = s.bytes();
@@ -203,6 +241,81 @@ fn number(out: &mut Fields, key: &str, s: &str) {
     }
 }
 
+pub(crate) fn vendor_costs(s: &str) -> impl Iterator<Item = (&'static str, Id, u32)> + '_ {
+    s.split('+').filter_map(|cost| {
+        let (id, n) = cost.split_once('x')?;
+        let (kind, id) = id.split_at_checked(1)?;
+        let kind = match kind { "i" => "item", "c" => "currency", _ => return None };
+        Some((kind, id.parse().ok()?, n.parse().ok()?))
+    })
+}
+
+fn columns<const N: usize>(entry: &str) -> io::Result<[&str; N]> {
+    entry.split(',').collect::<Vec<_>>().try_into().map_err(|_| io::Error::other("invalid EG Link columns"))
+}
+
+fn wares(row: &str) -> io::Result<Value> {
+    field(row, 0).split(';').filter(|s| !s.is_empty()).map(|entry| {
+        let [thing, stack, _, _, prices, extra, key, _, _] = columns(entry)?;
+        let (kind, id) = match thing.split_at_checked(1) {
+            Some(("i", id)) => ("item", id),
+            Some(("c", id)) => ("currency", id),
+            Some(("s", id)) => ("spell", id),
+            _ => return Err(io::Error::other("invalid EG Link ware")),
+        };
+        let mut ware = Fields::new();
+        number(&mut ware, kind, id);
+        number(&mut ware, "stack", stack);
+        ware.insert("key".into(), key.into());
+        let mut cost = Fields::new();
+        for (i, copper) in prices.split('/').enumerate() {
+            number(&mut cost, &(i + 4).to_string(), copper);
+        }
+        if !cost.is_empty() {
+            ware.insert("copperByStanding".into(), cost.into());
+        }
+        let costs: Vec<_> = vendor_costs(extra).map(|(kind, id, n)| json!({kind:id,"n":n})).collect();
+        if !costs.is_empty() {
+            ware.insert("costs".into(), costs.into());
+        }
+        Ok(Value::Object(ware))
+    }).collect()
+}
+
+fn payouts(row: &str) -> io::Result<Value> {
+    let mut rep = HashMap::<_, Vec<Value>>::new();
+    for change in field(row, 1).split(';').filter(|s| !s.is_empty()) {
+        let [idx, faction, change, to, bonus] = columns(change)?;
+        let mut r = Fields::new();
+        for (key, value) in [("faction", faction), ("change", change), ("to", to), ("bonus", bonus)] {
+            number(&mut r, key, value);
+        }
+        rep.entry(idx).or_default().push(r.into());
+    }
+    field(row, 0).split(';').map(|obs| {
+        let p = columns::<12>(obs)?;
+        let mut o = Fields::new();
+        for (key, i) in [("level", 4), ("xp", 5), ("money", 6), ("diplomat", 9), ("sources", 11)] {
+            number(&mut o, key, p[i]);
+        }
+        for (key, i) in [("legacy", 1), ("maxLevel", 7), ("xpDisabled", 8)] {
+            o.insert(key.into(), (p[i] == "1").into());
+        }
+        for (key, i) in [("side", 2), ("race", 3)] {
+            if !p[i].is_empty() {
+                o.insert(key.into(), p[i].into());
+            }
+        }
+        if let Some(source) = match p[10] { "e" => Some("event"), "c" => Some("comparison"), _ => None } {
+            o.insert("repFrom".into(), source.into());
+        }
+        if let Some(changes) = rep.remove(p[0]) {
+            o.insert("rep".into(), changes.into());
+        }
+        Ok(Value::Object(o))
+    }).collect()
+}
+
 fn list(out: &mut Fields, key: &str, rows: impl IntoIterator<Item = Value>) {
     let mut rows = rows.into_iter();
     let values: Vec<_> = rows.by_ref().take(20).collect();
@@ -247,6 +360,7 @@ impl Crafts {
                     out.making.insert(id, numbers(value));
                 }
                 "ProfessionSpells" => out.recipes.entry(id).or_default().line = value.parse().ok(),
+                "RecipeTrainers" => out.recipes.entry(id).or_default().teachers = numbers(value),
                 "RecipePatterns" => out.recipes.entry(id).or_default().patterns = numbers(value),
                 _ => {}
             }
@@ -256,6 +370,11 @@ impl Crafts {
         }
         Ok(out)
     }
+}
+
+pub(crate) fn recipe_sources(spell: Id) -> io::Result<(&'static [Id], &'static [Id])> {
+    let pack = book()?.crafts.0.as_ref().map_err(|e| io::Error::other(e.clone()))?;
+    Ok(pack.recipes.get(&spell).map_or((&[], &[]), |r| (&r.patterns, &r.teachers)))
 }
 
 impl Book {
@@ -281,8 +400,12 @@ impl Book {
                 let baseline = pack == "Compendium_Baseline";
                 let kind = match key {
                     "Init" if baseline => "instance",
-                    "questObj" | "questText" => "quest",
-                    "mob1" => "npc",
+                    "Init" if pack == "Compendium_EGLink" => {
+                        book.builds = Builds::parse(&fs::read_to_string(dir.join(file))?)?;
+                        continue;
+                    }
+                    "questObj" | "questText" | "turnIn" => "quest",
+                    "mob1" | "vendor" => "npc",
                     "loot" => "loot",
                     "trainer" if !baseline => "trainer",
                     name => match KINDS.into_iter().find(|&k| k == name) {
@@ -300,10 +423,7 @@ impl Book {
                         .into();
                 }
                 for line in data.lines().filter_map(|line| line.strip_prefix("d[")) {
-                    let Some((index, raw)) = line.strip_suffix('"').and_then(|l| l.split_once("]=\"")) else {
-                        return Err(io::Error::other(format!("bad record in {file}")));
-                    };
-                    let row = unquote(raw)?;
+                    let (index, row) = pack_row(line)?;
                     if key == "trainer" {
                         // `spell,level,skill,rank,...;...` per trainer (Claims.lua's Trainer)
                         let npc: Id = index.parse().map_err(io::Error::other)?;
@@ -356,6 +476,14 @@ impl Book {
                         }
                         "questText" => book.record(kind, id).text = row,
                         "questObj" => book.record(kind, id).objectives = row,
+                        "turnIn" => {
+                            book.record(kind, id);
+                            book.turn_ins.insert(id, row);
+                        }
+                        "vendor" => {
+                            book.record(kind, id);
+                            book.vendors.insert(id, row);
+                        }
                         _ if baseline => book.record(kind, id).reference = row,
                         _ => {
                             if kind == "quest" {
@@ -769,7 +897,13 @@ impl Book {
         let mut result = self.named(kind, id);
         let (mut c, mut b) = (Fields::new(), Fields::new());
         match kind {
-            "quest" => self.quest(r, &mut c, &mut b),
+            "quest" => {
+                self.quest(r, &mut c, &mut b);
+                if let Some(row) = self.turn_ins.get(&id) {
+                    let build = self.builds.get(field(row, 2))?;
+                    c.insert("payouts".into(), json!({"obs": payouts(row)?, "build": build}));
+                }
+            }
             "item" => {
                 self.item(r, &mut c, &mut b);
                 let mut client = Fields::new();
@@ -795,6 +929,10 @@ impl Book {
             }
             _ => {
                 self.entity(r, kind == "npc", &mut c, &mut b);
+                if kind == "npc" && let Some(row) = self.vendors.get(&id) {
+                    c.insert("wares".into(), wares(row)?);
+                    c.insert("vendorBuild".into(), self.builds.get(field(row, 1))?.into());
+                }
                 result["location_kinds"] = json!({
                     CROWD: {"spawns":"spot", "near":"area", "deaths":"area", "kill_cells":"area"},
                     BASE: {"spawns":"reference", "instances":"instance"}
@@ -961,4 +1099,17 @@ pub(crate) fn eglink_item_quests(item_id: u32) -> io::Result<(Vec<(u32, String, 
         .map(|r| ids(field(&r.crowd, 2)).map(|q| (q, quest_title(q))).collect())
         .unwrap_or_default();
     Ok((asking, giving))
+}
+
+#[test]
+fn all_recorded_turn_ins_reach_lookup() {
+    let book = book().unwrap();
+    let mut observations = 0;
+    for (&id, row) in &book.turn_ins {
+        let quest = book.lookup("quest", id).unwrap();
+        let obs = quest[CROWD]["payouts"]["obs"].as_array().unwrap();
+        assert_eq!(obs.len(), field(row, 0).split(';').count(), "quest {id}");
+        observations += obs.len();
+    }
+    assert_eq!((book.turn_ins.len(), observations), (2392, 5605));
 }

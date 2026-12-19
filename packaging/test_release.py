@@ -20,10 +20,6 @@ def check(root):
     for name in ["WOW_COMPANION_SOURCE_EXE", "WOW_COMPANION_WATCH_SOURCE"]:
         env.pop(name, None)
 
-    check_tools = Path(__file__).with_name("check_tools.py").resolve()
-    subprocess.run([sys.executable, "-I", "tools/guard.py", check_tools], cwd=home, env=env,
-                   check=True, timeout=30)
-
     def run(*args):
         return subprocess.run([home / "wow-companion.exe", *args], cwd=home, env=env,
                               capture_output=True, timeout=30)

@@ -1149,6 +1149,7 @@ if (resume < 0) {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     }
 
+    #[cfg(windows)]
     #[test]
     #[ignore = "run by only_an_enabled_conversation_receives_the_live_edit_topic with isolated settings"]
     fn assemble_gated_requests() {
@@ -1166,11 +1167,9 @@ if (resume < 0) {
         };
         // Every topic and reference document supplied to agents in the release.
         let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        for line in include_str!("../../docs/shipping.md").lines() {
-            if let Some(path) = line.strip_prefix("- ") {
-                if ["agent/", "docs/", "integrations/"].iter().any(|dir| path.starts_with(dir)) && path != format!("agent/{DEV_LOAD_TOPIC}") {
-                    hidden(&fs::read_to_string(source.join(path)).unwrap());
-                }
+        for path in crate::install::shipped_files(source) {
+            if ["agent/", "docs/", "integrations/"].iter().any(|dir| path.starts_with(dir)) && path != format!("agent/{DEV_LOAD_TOPIC}") {
+                hidden(&fs::read_to_string(source.join(&path)).unwrap());
             }
         }
         let mut session = Session::resumed_slot("");

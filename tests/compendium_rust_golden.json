@@ -485,7 +485,274 @@
             }
           ],
           "title": "Undermine Trader",
-          "type": "Humanoid"
+          "type": "Humanoid",
+          "vendorBuild": "1.60.1.71346",
+          "wares": [
+            {
+              "costs": [
+                {
+                  "currency": 3469,
+                  "n": 5
+                }
+              ],
+              "item": 272151,
+              "key": "item:272151",
+              "stack": 1
+            },
+            {
+              "costs": [
+                {
+                  "currency": 3469,
+                  "n": 100
+                }
+              ],
+              "item": 272403,
+              "key": "item:272403",
+              "stack": 1
+            },
+            {
+              "costs": [
+                {
+                  "currency": 3469,
+                  "n": 75
+                }
+              ],
+              "item": 272406,
+              "key": "item:272406",
+              "stack": 1
+            },
+            {
+              "costs": [
+                {
+                  "currency": 3469,
+                  "n": 75
+                }
+              ],
+              "item": 272407,
+              "key": "item:272407",
+              "stack": 1
+            },
+            {
+              "costs": [
+                {
+                  "currency": 3469,
+                  "n": 75
+                }
+              ],
+              "item": 272408,
+              "key": "item:272408",
+              "stack": 1
+            },
+            {
+              "costs": [
+                {
+                  "currency": 3469,
+                  "n": 75
+                }
+              ],
+              "item": 272409,
+              "key": "item:272409",
+              "stack": 1
+            },
+            {
+              "costs": [
+                {
+                  "currency": 3469,
+                  "n": 75
+                }
+              ],
+              "item": 272411,
+              "key": "item:272411",
+              "stack": 1
+            },
+            {
+              "costs": [
+                {
+                  "currency": 3469,
+                  "n": 75
+                }
+              ],
+              "item": 272413,
+              "key": "item:272413",
+              "stack": 1
+            },
+            {
+              "costs": [
+                {
+                  "currency": 3469,
+                  "n": 75
+                }
+              ],
+              "item": 272414,
+              "key": "item:272414",
+              "stack": 1
+            },
+            {
+              "costs": [
+                {
+                  "currency": 3469,
+                  "n": 75
+                }
+              ],
+              "item": 272415,
+              "key": "item:272415",
+              "stack": 1
+            },
+            {
+              "costs": [
+                {
+                  "currency": 3469,
+                  "n": 50
+                }
+              ],
+              "item": 272427,
+              "key": "item:272427",
+              "stack": 1
+            },
+            {
+              "costs": [
+                {
+                  "currency": 3469,
+                  "n": 50
+                }
+              ],
+              "item": 272428,
+              "key": "item:272428",
+              "stack": 1
+            },
+            {
+              "costs": [
+                {
+                  "currency": 3469,
+                  "n": 50
+                }
+              ],
+              "item": 272429,
+              "key": "item:272429",
+              "stack": 1
+            },
+            {
+              "costs": [
+                {
+                  "currency": 3469,
+                  "n": 50
+                }
+              ],
+              "item": 272430,
+              "key": "item:272430",
+              "stack": 1
+            },
+            {
+              "costs": [
+                {
+                  "currency": 3469,
+                  "n": 50
+                }
+              ],
+              "item": 272431,
+              "key": "item:272431",
+              "stack": 1
+            },
+            {
+              "costs": [
+                {
+                  "currency": 3469,
+                  "n": 50
+                }
+              ],
+              "item": 272432,
+              "key": "item:272432",
+              "stack": 1
+            },
+            {
+              "costs": [
+                {
+                  "currency": 3469,
+                  "n": 50
+                }
+              ],
+              "item": 272433,
+              "key": "item:272433",
+              "stack": 1
+            },
+            {
+              "costs": [
+                {
+                  "currency": 3469,
+                  "n": 50
+                }
+              ],
+              "item": 272434,
+              "key": "item:272434",
+              "stack": 1
+            },
+            {
+              "costs": [
+                {
+                  "currency": 3469,
+                  "n": 50
+                }
+              ],
+              "item": 272435,
+              "key": "item:272435",
+              "stack": 1
+            },
+            {
+              "costs": [
+                {
+                  "currency": 3469,
+                  "n": 50
+                }
+              ],
+              "item": 272436,
+              "key": "item:272436",
+              "stack": 1
+            },
+            {
+              "costs": [
+                {
+                  "currency": 3469,
+                  "n": 125
+                }
+              ],
+              "item": 272437,
+              "key": "item:272437",
+              "stack": 1
+            },
+            {
+              "costs": [
+                {
+                  "currency": 3469,
+                  "n": 125
+                }
+              ],
+              "item": 272438,
+              "key": "item:272438",
+              "stack": 1
+            },
+            {
+              "costs": [
+                {
+                  "currency": 3469,
+                  "n": 125
+                }
+              ],
+              "item": 272439,
+              "key": "item:272439",
+              "stack": 1
+            },
+            {
+              "costs": [
+                {
+                  "currency": 3469,
+                  "n": 125
+                }
+              ],
+              "item": 272440,
+              "key": "item:272440",
+              "stack": 1
+            }
+          ]
         },
         "id": 227853,
         "kind": "npc",
@@ -1106,7 +1373,74 @@
             ]
           ],
           "title": "Weaponsmith",
-          "type": "Humanoid"
+          "type": "Humanoid",
+          "vendorBuild": "1.60.1.70938",
+          "wares": [
+            {
+              "copperByStanding": {
+                "5": 536
+              },
+              "item": 2488,
+              "key": "item:2488",
+              "stack": 1
+            },
+            {
+              "copperByStanding": {
+                "5": 342
+              },
+              "item": 2489,
+              "key": "item:2489",
+              "stack": 1
+            },
+            {
+              "copperByStanding": {
+                "5": 540
+              },
+              "item": 2490,
+              "key": "item:2490",
+              "stack": 1
+            },
+            {
+              "copperByStanding": {
+                "5": 484
+              },
+              "item": 2491,
+              "key": "item:2491",
+              "stack": 1
+            },
+            {
+              "copperByStanding": {
+                "5": 284
+              },
+              "item": 2492,
+              "key": "item:2492",
+              "stack": 1
+            },
+            {
+              "copperByStanding": {
+                "5": 701
+              },
+              "item": 2493,
+              "key": "item:2493",
+              "stack": 1
+            },
+            {
+              "copperByStanding": {
+                "5": 401
+              },
+              "item": 2494,
+              "key": "item:2494",
+              "stack": 1
+            },
+            {
+              "copperByStanding": {
+                "5": 504
+              },
+              "item": 2495,
+              "key": "item:2495",
+              "stack": 1
+            }
+          ]
         },
         "id": 54,
         "kind": "npc",
@@ -2184,6 +2518,68 @@
           "instructions": "Talk to Gryan Stoutmantle.  He usually can be found in the stone tower on Sentinel Hill, just off the road, in the middle of Westfall.",
           "level": 10,
           "minLevel": 9,
+          "payouts": {
+            "build": "1.60.1.71139",
+            "obs": [
+              {
+                "legacy": false,
+                "level": 10,
+                "maxLevel": false,
+                "money": 250,
+                "race": "Human",
+                "rep": [
+                  {
+                    "change": 75,
+                    "faction": 72,
+                    "to": 6855
+                  }
+                ],
+                "repFrom": "event",
+                "side": "A",
+                "sources": 1,
+                "xp": 625,
+                "xpDisabled": false
+              },
+              {
+                "legacy": false,
+                "level": 11,
+                "maxLevel": false,
+                "money": 250,
+                "race": "NightElf",
+                "rep": [
+                  {
+                    "change": 75,
+                    "faction": 72,
+                    "to": 3355
+                  }
+                ],
+                "repFrom": "event",
+                "side": "A",
+                "sources": 1,
+                "xp": 625,
+                "xpDisabled": false
+              },
+              {
+                "legacy": false,
+                "level": 14,
+                "maxLevel": false,
+                "money": 250,
+                "race": "Skyborne",
+                "rep": [
+                  {
+                    "change": 75,
+                    "faction": 72,
+                    "to": 3225
+                  }
+                ],
+                "repFrom": "event",
+                "side": "A",
+                "sources": 1,
+                "xp": 625,
+                "xpDisabled": false
+              }
+            ]
+          },
           "source": "EG Link / Forever Drop Tables"
         },
         "id": 109,
@@ -2248,6 +2644,87 @@
               "name_tier": "forever_client"
             }
           ],
+          "payouts": {
+            "build": "1.60.1.71346",
+            "obs": [
+              {
+                "legacy": false,
+                "level": 3,
+                "maxLevel": false,
+                "money": 0,
+                "race": "Scourge",
+                "rep": [
+                  {
+                    "change": 100,
+                    "faction": 68,
+                    "to": 4400
+                  }
+                ],
+                "repFrom": "event",
+                "side": "H",
+                "sources": 1,
+                "xp": 170,
+                "xpDisabled": false
+              },
+              {
+                "legacy": false,
+                "level": 3,
+                "maxLevel": false,
+                "money": 0,
+                "race": "Scourge",
+                "rep": [
+                  {
+                    "change": 100,
+                    "faction": 68,
+                    "to": 4300
+                  }
+                ],
+                "repFrom": "event",
+                "side": "H",
+                "sources": 2,
+                "xp": 170,
+                "xpDisabled": false
+              },
+              {
+                "legacy": false,
+                "level": 4,
+                "maxLevel": false,
+                "money": 0,
+                "race": "Scourge",
+                "rep": [
+                  {
+                    "change": 100,
+                    "faction": 68,
+                    "to": 4400
+                  }
+                ],
+                "repFrom": "event",
+                "side": "H",
+                "sources": 1,
+                "xp": 170,
+                "xpDisabled": false
+              },
+              {
+                "legacy": false,
+                "level": 4,
+                "maxLevel": false,
+                "money": 0,
+                "race": "Scourge",
+                "rep": [
+                  {
+                    "change": 100,
+                    "faction": 68,
+                    "to": 4450
+                  }
+                ],
+                "repFrom": "event",
+                "side": "H",
+                "sources": 1,
+                "xp": 170,
+                "xpDisabled": false
+              }
+            ]
+          },
           "source": "EG Link / Forever Drop Tables",
           "ticks": [
             [
@@ -2422,6 +2899,90 @@
             "kind": "quest",
             "name": "For The Horde!",
             "name_tier": "forever_crowd"
+          },
+          "payouts": {
+            "build": "1.60.1.71309",
+            "obs": [
+              {
+                "legacy": false,
+                "level": 60,
+                "maxLevel": true,
+                "money": 19800,
+                "race": "Skyborne",
+                "rep": [
+                  {
+                    "change": 25,
+                    "faction": 67,
+                    "to": 10878
+                  },
+                  {
+                    "change": 25,
+                    "faction": 68,
+                    "to": 13390
+                  },
+                  {
+                    "change": 100,
+                    "faction": 76,
+                    "to": 16828
+                  },
+                  {
+                    "change": 25,
+                    "faction": 81,
+                    "to": 15585
+                  },
+                  {
+                    "change": 25,
+                    "faction": 530,
+                    "to": 12097
+                  }
+                ],
+                "repFrom": "event",
+                "side": "H",
+                "sources": 1,
+                "xp": 0,
+                "xpDisabled": false
+              },
+              {
+                "diplomat": 5,
+                "legacy": true,
+                "level": 60,
+                "maxLevel": true,
+                "money": 19800,
+                "race": "Skyborne",
+                "rep": [
+                  {
+                    "change": 28,
+                    "faction": 67,
+                    "to": 11716
+                  },
+                  {
+                    "change": 28,
+                    "faction": 68,
+                    "to": 14023
+                  },
+                  {
+                    "change": 110,
+                    "faction": 76,
+                    "to": 18686
+                  },
+                  {
+                    "change": 27,
+                    "faction": 81,
+                    "to": 16594
+                  },
+                  {
+                    "change": 28,
+                    "faction": 530,
+                    "to": 13982
+                  }
+                ],
+                "repFrom": "event",
+                "side": "H",
+                "sources": 1,
+                "xp": 0,
+                "xpDisabled": false
+              }
+            ]
           },
           "pre": [
             {
