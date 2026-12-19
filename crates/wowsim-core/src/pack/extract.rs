@@ -53,6 +53,22 @@ fn manifest(storage: &Storage) -> Result<BTreeMap<String, u32>> {
     Ok(paths)
 }
 
+fn sheet_size(name: &str, width: u16, height: u16) -> Result<(f32, f32)> {
+    ensure!(
+        width > 0 && height > 0,
+        "invalid sheet size {width}x{height} for atlas {name}"
+    );
+    Ok((width.into(), height.into()))
+}
+
+#[test]
+fn zero_sheet_dimensions_identify_the_atlas() {
+    for (w, h) in [(0, 64), (64, 0), (0, 0)] {
+        let error = sheet_size("Broken-Atlas", w, h).unwrap_err();
+        assert!(error.to_string().contains("Broken-Atlas"));
+    }
+}
+
 fn atlases(storage: &Storage) -> Result<BTreeMap<String, Atlas>> {
     let mut sheets = BTreeMap::new();
     storage.table(897470, 0x894d3b63, 0x91378408, 20, |r| {
@@ -64,30 +80,24 @@ fn atlases(storage: &Storage) -> Result<BTreeMap<String, Atlas>> {
     })?;
     let mut names = BTreeMap::new();
     storage.table(897532, 0xb5307a56, 0x75e12f73, 32, |r| {
-        let name = r.string(0)?.to_ascii_lowercase();
+        let name = r.string(0)?;
         let Some(&(file, w, h)) = sheets.get(&u32::from(r.short(8))) else {
             return Ok(());
         };
         if name.is_empty() {
             return Ok(());
         }
-        let uv = |field, size| {
-            if size == 0 {
-                0.
-            } else {
-                r.short(field) as f32 / size as f32
-            }
-        };
+        let (w, h) = sheet_size(name, w, h)?;
         names.insert(
-            name,
+            name.to_ascii_lowercase(),
             Atlas {
                 file,
                 width: r.short(10).into(),
                 height: r.short(12).into(),
-                left_tex_coord: uv(14, w),
-                right_tex_coord: uv(16, w),
-                top_tex_coord: uv(18, h),
-                bottom_tex_coord: uv(20, h),
+                left_tex_coord: f32::from(r.short(14)) / w,
+                right_tex_coord: f32::from(r.short(16)) / w,
+                top_tex_coord: f32::from(r.short(18)) / h,
+                bottom_tex_coord: f32::from(r.short(20)) / h,
                 tiles_horizontally: r.bytes[28] & 1 != 0,
                 tiles_vertically: r.bytes[28] & 2 != 0,
             },

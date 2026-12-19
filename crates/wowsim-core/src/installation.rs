@@ -214,3 +214,25 @@ pub fn load_maps(dir: &Path) -> Result<BTreeMap<u32, Map>> {
     }
     Ok(maps)
 }
+
+#[test]
+fn map_bounds_and_unambiguous_world_points() -> Result<()> {
+    let dir = env::temp_dir().join(format!("wowsim-maps-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    fs::write(
+        dir.join("UiMap.csv"),
+        "\u{feff}ID,Name_lang,Type,ParentUiMapID\n1,\"One, Two\",3,0\n2,B,3,1\n",
+    )?;
+    fs::write(
+        dir.join("UiMapAssignment.csv"),
+        "UiMapID,MapID,OrderIndex,UiMin_0,UiMin_1,UiMax_0,UiMax_1,Region_0,Region_1,Region_3,Region_4\n1,0,1,0,0,1,1,2,3,4,5\n1,1,0,0,0,1,1,6,7,8,9\n2,1,0,0,0,1,1,1,2,3,4\n",
+    )?;
+    let maps = load_maps(&dir)?;
+    assert_eq!(maps[&1].name, "One, Two");
+    assert_eq!(maps[&1].bounds, Some((1, [9., 7., 6., 8.])));
+    let known = regions(&dir)?;
+    assert_eq!(known.len(), 1);
+    assert_eq!(known[&2].north, 3.);
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}
