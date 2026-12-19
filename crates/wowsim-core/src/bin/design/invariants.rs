@@ -57,7 +57,7 @@ pub struct Violation {
     pub evidence: V,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct CrawlReport {
     pub screen: String,
     pub pad_steps: usize,
@@ -67,7 +67,6 @@ pub struct CrawlReport {
     pub mouse_hovers: usize,
     pub mouse_legend_hidden: Option<bool>,
     pub violations: Vec<Violation>,
-    pub passed: bool,
 }
 
 impl CrawlReport {
@@ -81,12 +80,25 @@ impl CrawlReport {
             mouse_hovers: 0,
             mouse_legend_hidden: None,
             violations: Vec::new(),
-            passed: true,
         }
     }
 
-    fn finalize(&mut self) {
-        self.passed = !self.violations.iter().any(|v| v.severity == "error");
+    pub fn passed(&self) -> bool {
+        !self.violations.iter().any(|v| v.severity == "error")
+    }
+
+    pub fn to_json(&self) -> V {
+        json!({
+            "screen": self.screen,
+            "pad_steps": self.pad_steps,
+            "pad_unique_stops": self.pad_unique_stops,
+            "door_pushed": self.door_pushed,
+            "door_pop_restored_ident": self.door_pop_restored_ident,
+            "mouse_hovers": self.mouse_hovers,
+            "mouse_legend_hidden": self.mouse_legend_hidden,
+            "violations": self.violations,
+            "passed": self.passed(),
+        })
     }
 }
 
@@ -114,17 +126,18 @@ impl InvariantReport {
     }
 
     pub fn passed(&self) -> bool {
-        self.errors().is_empty() && self.crawls.iter().all(|c| c.passed)
+        self.errors().is_empty() && self.crawls.iter().all(CrawlReport::passed)
     }
 
     pub fn to_json(&self) -> V {
+        let crawls: Vec<V> = self.crawls.iter().map(CrawlReport::to_json).collect();
         json!({
             "passed": self.passed(),
             "error_count": self.errors().len(),
             "warning_count": self.warnings().len(),
             "screens_checked": self.screens_checked,
             "violations": self.violations,
-            "crawls": self.crawls,
+            "crawls": crawls,
             "metrics": self.metrics,
         })
     }
@@ -133,10 +146,6 @@ impl InvariantReport {
 pub struct ScreenCheck {
     pub violations: Vec<Violation>,
     pub metrics: V,
-    pub audit: V,
-    pub image: image::Image,
-    pub lua_errors: Vec<String>,
-    pub wc_problems: Vec<String>,
 }
 
 fn lua_array(v: &V) -> &[V] {
@@ -153,7 +162,7 @@ fn lua_strings(v: &V) -> Vec<String> {
         .collect()
 }
 
-pub fn diagnostics(s: &mut Session) -> Result<(Vec<String>, Vec<String>)> {
+fn diagnostics(s: &mut Session) -> Result<(Vec<String>, Vec<String>)> {
     let diag = s
         .sim
         .eval_json("return Diagnostics()", "@ui_design_diag.lua", &V::Null)?;
@@ -253,22 +262,19 @@ pub fn inspect_live_screen(s: &mut Session) -> Result<V> {
         .eval_json(include_str!("inspect.lua"), "@ui_design_inspect.lua", &V::Null)?)
 }
 
-fn round_to(v: f64, decimals: i32) -> f64 {
-    let scale = 10f64.powi(decimals);
-    (v * scale).round() / scale
-}
-
-pub fn check_screen_invariants(
+/// Evaluate all deterministic runtime + layout invariants from a storyboard capture's `meta`
+/// and the live session state.
+pub fn check_captured_invariants(
     s: &mut Session,
     screen: &str,
     state: &str,
     require_side_panel: Option<bool>,
-    png_path: Option<&Path>,
-) -> Result<ScreenCheck> {
+    meta: &V,
+) -> Result<(Vec<Violation>, V)> {
     let mut violations = Vec::new();
     let label = format!("{screen}@{state}");
 
-    let (errors, problems) = diagnostics(s)?;
+    let errors = lua_strings(&meta["lua_errors"]);
     if !errors.is_empty() {
         let sample: Vec<_> = errors.iter().take(5).cloned().collect();
         violations.push(Violation {
@@ -279,6 +285,7 @@ pub fn check_screen_invariants(
             evidence: json!({"errors": sample}),
         });
     }
+    let problems = lua_strings(&meta["wc_problems"]);
     if !problems.is_empty() {
         let sample: Vec<_> = problems.iter().take(5).cloned().collect();
         violations.push(Violation {
@@ -364,10 +371,9 @@ pub fn check_screen_invariants(
         });
     }
 
-    let audit = s.run(&json!({"op": "audit"}))?;
     let mut audit_issues: Vec<V> = Vec::new();
-    audit_issues.extend(lua_array(&audit["overlaps"]).iter().cloned());
-    audit_issues.extend(lua_array(&audit["overflows"]).iter().cloned());
+    audit_issues.extend(lua_array(&meta["overlaps"]).iter().cloned());
+    audit_issues.extend(lua_array(&meta["overflows"]).iter().cloned());
     if !audit_issues.is_empty() {
         let sample: Vec<_> = audit_issues.iter().take(5).cloned().collect();
         violations.push(Violation {
@@ -411,19 +417,17 @@ pub fn check_screen_invariants(
         });
     }
 
-    let (render, cropped) = s.render(1, Some(40.0), png_path)?;
-    let image = cropped.ok_or("missing rendered crop")?;
-    let non_bg = render["non_blank_coverage"].as_f64().unwrap_or(0.0);
-    let std_luma = render["pixel_std"].as_f64().unwrap_or(0.0);
-    if non_bg < 0.05 || std_luma < 3.0 {
+    let non_blank_coverage = meta["non_blank_coverage"].as_f64().unwrap_or(0.0);
+    let pixel_std = meta["pixel_std"].as_f64().unwrap_or(0.0);
+    if non_blank_coverage < 0.05 || pixel_std < 3.0 {
         violations.push(Violation {
             rule: "render.non_blank_window".into(),
             severity: "error".into(),
             screen: label.clone(),
             message: format!(
-                "Rendered window on '{label}' appears blank (non_bg={non_bg:.3}, std_luma={std_luma:.2})"
+                "Rendered window on '{label}' appears blank (non_blank_coverage={non_blank_coverage:.3}, pixel_std={pixel_std:.2})"
             ),
-            evidence: json!({"non_bg": non_bg, "std_luma": std_luma}),
+            evidence: json!({"non_blank_coverage": non_blank_coverage, "pixel_std": pixel_std}),
         });
     }
 
@@ -435,18 +439,26 @@ pub fn check_screen_invariants(
         "stop_count": info["stop_count"].as_u64().unwrap_or(0),
         "has_side_panel": has_side,
         "side_panel_texts": side_texts,
-        "non_bg": round_to(non_bg, 4),
-        "std_luma": round_to(std_luma, 2),
+        "non_blank_coverage": meta["non_blank_coverage"],
+        "pixel_std": meta["pixel_std"],
         "audit_issue_count": audit_issues.len(),
     });
 
+    Ok((violations, metrics))
+}
+
+pub fn check_screen_invariants(
+    s: &mut Session,
+    screen: &str,
+    state: &str,
+    require_side_panel: Option<bool>,
+) -> Result<ScreenCheck> {
+    let (meta, _) = storyboard::capture::snapshot_meta(s, None)?;
+    let (violations, metrics) =
+        check_captured_invariants(s, screen, state, require_side_panel, &meta)?;
     Ok(ScreenCheck {
         violations,
         metrics,
-        audit,
-        image,
-        lua_errors: errors,
-        wc_problems: problems,
     })
 }
 
@@ -460,12 +472,18 @@ fn value_as_ident(v: &V) -> Option<String> {
     }
 }
 
+/// Drive gamepad + mouse input on the open screen. Returns `Ok(None)` for screens without list
+/// cursor navigation (`agent:chat`).
 pub fn crawl_screen_input(
     s: &mut Session,
     screen: &str,
     max_pad_steps: usize,
     test_door_roundtrip: bool,
-) -> Result<CrawlReport> {
+) -> Result<Option<CrawlReport>> {
+    if screen == "agent:chat" {
+        return Ok(None);
+    }
+
     let mut report = CrawlReport::new(screen);
     let err_before = diagnostics(s)?.0.len();
 
@@ -624,14 +642,7 @@ pub fn crawl_screen_input(
         });
     }
 
-    report.finalize();
-    Ok(report)
-}
-
-pub fn goto_screen(s: &mut Session, screen: &str) -> Result<()> {
-    let arg = (screen == "compendium:item").then_some(13468u64);
-    s.run(&json!({"op": "goto", "screen": screen, "arg": arg}))?;
-    Ok(())
+    Ok(Some(report))
 }
 
 pub fn run_invariant_sweep(
@@ -670,14 +681,16 @@ pub fn run_invariant_sweep(
         boot_populated(s, window_size)?;
         for scr in &target_screens {
             clear_diagnostics(s)?;
-            goto_screen(s, scr)?;
+            storyboard::capture::goto_screen(s, scr)?;
             s.tick(0.05, 4)?;
             report.screens_checked.push(scr.clone());
-            let checked = check_screen_invariants(s, scr, "populated", None, None)?;
+            let checked = check_screen_invariants(s, scr, "populated", None)?;
             report.violations.extend(checked.violations);
             screen_metrics.insert(scr.clone(), checked.metrics);
-            if crawl_input && scr != "agent:chat" {
-                report.crawls.push(crawl_screen_input(s, scr, 8, true)?);
+            if crawl_input
+                && let Some(cr) = crawl_screen_input(s, scr, 8, true)?
+            {
+                report.crawls.push(cr);
             }
         }
         Ok(())

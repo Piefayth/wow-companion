@@ -54,7 +54,7 @@ run_workflow(
 )
 ```
 
-For single-agent CLIs (Claude Code / Codex), spawn 3 separate read-only reviewers (fresh context, seeing ONLY the Diff Sheet, After PNGs, `manifest.json`, and their role rubric from `wowsim design rubric --role <style_craft|info_value|nav_flow>`):
+For single-agent CLIs (Claude Code / Codex), spawn 3 separate read-only reviewers (fresh context, seeing ONLY the Diff Sheet, After PNGs, `storyboard.json`, and their role rubric from `wowsim design rubric --role <style_craft|info_value|nav_flow>`):
 1. **Style & Craft Critic** (`style_craft`)
 2. **Info Value & Space Critic** (`info_value`)
 3. **Navigation & Flow Critic** (`nav_flow`)

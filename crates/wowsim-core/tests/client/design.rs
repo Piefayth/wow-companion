@@ -218,29 +218,35 @@ fn live_invariants_and_review() {
         let check_clean = |s: &mut Session| {
             s.do_op(json!({"op":"goto","screen":"counter:front"}));
             s.tick(0.05, 4).unwrap();
-            let res = check_screen_invariants(s, "counter:front", "populated", None, None).unwrap();
+            let res = check_screen_invariants(s, "counter:front", "populated", None).unwrap();
             assert!(
                 !res.violations.iter().any(|v| v.severity == "error"),
                 "{:?}",
                 res.violations
             );
             assert_eq!(res.metrics["has_side_panel"], true);
-            assert_eq!(res.audit["overlap_count"], 0);
-            assert_eq!(res.audit["overflow_count"], 0);
+            assert_eq!(res.metrics["audit_issue_count"], 0);
         };
         s.do_op(json!({"op":"restore"}));
         s.lua("FIRE('AUCTION_HOUSE_SHOW'); AddBagItem(2318,10)");
         s.tick(0.05, 4).unwrap();
         check_clean(s);
-        let crawl = crawl_screen_input(s, "counter:front", 4, true).unwrap();
-        assert!(crawl.passed, "{:?}", crawl.violations);
+        let crawl = crawl_screen_input(s, "counter:front", 4, true)
+            .unwrap()
+            .unwrap();
+        assert!(crawl.passed(), "{:?}", crawl.violations);
         assert!(crawl.pad_unique_stops.len() >= 2);
         assert_eq!(crawl.mouse_legend_hidden, Some(true));
         assert!(crawl.mouse_hovers > 0);
+        assert!(
+            crawl_screen_input(s, "agent:chat", 4, true)
+                .unwrap()
+                .is_none()
+        );
 
         s.lua(r#"local items=WC.Kept("RowOwners").Counter.items
             items[#items+1]={kind="door",key="bad_dual",ident="bad_dual",name="Bad Dual Row",go={kind="sell"},press={words="Sell",hold=0.8,fn=function() end}}"#);
-        let broken = check_screen_invariants(s, "counter:front", "populated", None, None).unwrap();
+        let broken = check_screen_invariants(s, "counter:front", "populated", None).unwrap();
         assert!(
             broken
                 .violations
@@ -271,6 +277,9 @@ fn live_invariants_and_review() {
         "medium",
     )
     .unwrap();
+    let before_dir = Path::new(pkt["before_dir"].as_str().unwrap());
+    assert!(before_dir.join("storyboard.json").is_file());
+    assert!(!before_dir.join("manifest.json").exists());
     assert!(Path::new(pkt["brief_path"].as_str().unwrap()).is_file());
     assert!(
         Path::new(pkt["before_manifest"]["sheet_path"].as_str().unwrap()).is_file()
@@ -279,7 +288,7 @@ fn live_invariants_and_review() {
     let review = build_review_pack(
         &addon_root,
         repo_root,
-        Path::new(pkt["before_dir"].as_str().unwrap()),
+        before_dir,
         &screens,
         dir,
         "smoke-check",

@@ -2,7 +2,7 @@
 use super::*;
 use image::{Image, sheet};
 use invariants::{
-    check_screen_invariants, check_style_purity, clear_diagnostics, crawl_screen_input, goto_screen,
+    check_captured_invariants, check_style_purity, clear_diagnostics, crawl_screen_input,
 };
 use taste::TasteLedger;
 
@@ -16,31 +16,6 @@ Compose ONLY these parts — never ad-hoc SetColorTexture / custom fonts / forei
 - Grounds & Rules: `Style.Well`, `Style.Stone`, `Style.PageRock`, `Style.VineLine`, `Style.VineJoin`, `Style.Spine`, `Style.Hairline`, `Style.Hairframe`
 - Formatters & Constants: `Style.UNKNOWN` (\"?\"), `Style.Money`, `Style.Count`, `Style.Yards`, `Style.Ago`, `Style.Clock`, `Style.PANEL_PAD`, `Style.CLEAR`, `Style.HEAD_PAD`, `Style.HEAD_END`, `Style.SPLIT`
 ";
-
-fn slugify(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut prev_sep = true;
-    for ch in text.chars() {
-        let low = ch.to_ascii_lowercase();
-        if low.is_ascii_alphanumeric() {
-            out.push(low);
-            prev_sep = false;
-        } else if !prev_sep {
-            out.push('_');
-            prev_sep = true;
-        }
-    }
-    let trimmed = out.trim_matches('_');
-    if trimmed.is_empty() {
-        "frame".into()
-    } else {
-        trimmed.into()
-    }
-}
-
-pub fn capture_slug(screen: &str, state: &str) -> String {
-    format!("{}__{}", slugify(screen), slugify(state))
-}
 
 pub fn capture_screen_set(
     s: &mut Session,
@@ -62,18 +37,12 @@ pub fn capture_screen_set(
             clear_diagnostics(s)?;
             let mode = if st == "mouse" { "mouse" } else { "controller" };
             s.run(&json!({"op": "mode", "mode": mode}))?;
-            goto_screen(s, scr)?;
-            s.tick(0.05, 4)?;
 
-            let t0 = Instant::now();
-            let slug = capture_slug(scr, st);
-            let png_name = format!("{slug}.png");
-            let png_path = out_dir.join(&png_name);
-            let checked = check_screen_invariants(s, scr, st, None, Some(&png_path))?;
-            let wall_ms = (t0.elapsed().as_secs_f64() * 10000.0).round() / 10.0;
+            let (mut entry, image) = storyboard::capture::screen_frame(s, out_dir, (scr, st))?;
+            let (violations, metrics) = check_captured_invariants(s, scr, st, None, &entry)?;
 
-            let has_err = checked.violations.iter().any(|v| v.severity == "error");
-            let has_warn = checked.violations.iter().any(|v| v.severity == "warn");
+            let has_err = violations.iter().any(|v| v.severity == "error");
+            let has_warn = violations.iter().any(|v| v.severity == "warn");
             let status = if has_err {
                 "FAIL"
             } else if has_warn {
@@ -81,40 +50,30 @@ pub fn capture_screen_set(
             } else {
                 "PASS"
             };
+            entry["status"] = json!(status);
+            entry["title"] = json!(format!("{scr} ({st})"));
 
             let key = format!("{scr}@{st}");
             invariants_by_screen.insert(
                 key.clone(),
                 json!({
                     "passed": !has_err,
-                    "violations": checked.violations,
-                    "metrics": checked.metrics,
+                    "violations": violations,
+                    "metrics": metrics,
                 }),
             );
 
-            if crawl && st == "populated" && scr != "agent:chat" {
-                let cr = crawl_screen_input(s, scr, 8, true)?;
-                crawls_by_screen.insert(scr.clone(), serde_json::to_value(cr)?);
+            if crawl
+                && st == "populated"
+                && let Some(cr) = crawl_screen_input(s, scr, 8, true)?
+            {
+                crawls_by_screen.insert(scr.clone(), cr.to_json());
             }
 
-            png_map.insert(key, json!(png_path.to_string_lossy()));
+            let png_rel = entry["png_path"].as_str().unwrap_or_default();
+            png_map.insert(key, json!(out_dir.join(png_rel).to_string_lossy()));
 
-            let mut entry = checked.audit;
-            entry["screen"] = json!(scr);
-            entry["state"] = json!(st);
-            entry["slug"] = json!(slug);
-            entry["title"] = json!(format!("{scr} ({st})"));
-            entry["png_path"] = json!(png_name);
-            entry["width"] = json!(checked.image.w);
-            entry["height"] = json!(checked.image.h);
-            entry["wall_ms"] = json!(wall_ms);
-            entry["lua_errors"] = json!(checked.lua_errors);
-            entry["wc_problems"] = json!(checked.wc_problems);
-            entry["non_blank_coverage"] = checked.metrics["non_bg"].clone();
-            entry["pixel_std"] = checked.metrics["std_luma"].clone();
-            entry["status"] = json!(status);
-
-            sheet_images.push((format!("{scr}  {st}  {status}"), checked.image));
+            sheet_images.push((format!("{scr}  {st}  {status}"), image));
             entries.push(entry);
         }
     }
@@ -141,8 +100,7 @@ pub fn capture_screen_set(
     });
     let mut text = serde_json::to_string_pretty(&manifest)?;
     text.push('\n');
-    fs::write(out_dir.join("manifest.json"), &text)?;
-    fs::write(out_dir.join("storyboard.json"), &text)?;
+    fs::write(out_dir.join("storyboard.json"), text)?;
     Ok(manifest)
 }
 
@@ -202,7 +160,9 @@ pub fn build_design_packet(
     }
 
     brief_lines.push(String::new());
-    brief_lines.push("## Rendered Visual References (INSPECT THESE WITH `read_file` BEFORE CODING)".to_owned());
+    brief_lines.push(
+        "## Rendered Visual References (INSPECT THESE WITH `read_file` BEFORE CODING)".to_owned(),
+    );
     brief_lines.push(format!(
         "- Before contact sheet: `{}`",
         before_manifest["sheet_path"].as_str().unwrap_or_default()

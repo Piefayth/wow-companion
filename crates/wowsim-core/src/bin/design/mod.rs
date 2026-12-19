@@ -182,7 +182,7 @@ pub(super) fn run(args: impl Iterator<Item = String>) -> Result<()> {
                     );
                 }
                 for cr in &report.crawls {
-                    let cstatus = if cr.passed { "PASS" } else { "FAIL" };
+                    let cstatus = if cr.passed() { "PASS" } else { "FAIL" };
                     println!(
                         "  [CRAWL {cstatus}] {}: stops={} door_push={} pop_restored={:?} mouse_hovers={} legend_hidden={:?}",
                         cr.screen,
@@ -348,7 +348,6 @@ pub(super) fn run(args: impl Iterator<Item = String>) -> Result<()> {
                 compare.as_deref(),
             )?;
             report["out_dir"] = json!(out.to_string_lossy());
-            report["passed"] = report["ok"].clone();
             fs::write(
                 out.join("suite_report.json"),
                 format!("{}\n", serde_json::to_string_pretty(&report)?),
@@ -365,7 +364,7 @@ pub(super) fn run(args: impl Iterator<Item = String>) -> Result<()> {
                                 .collect();
                             json!({
                                 "name": s["name"],
-                                "passed": viols.is_empty(),
+                                "ok": viols.is_empty(),
                                 "violation_count": viols.len(),
                                 "sheet_path": s["filmstrip_png"],
                                 "rules": rules,
@@ -377,7 +376,7 @@ pub(super) fn run(args: impl Iterator<Item = String>) -> Result<()> {
             let mut summary = json!({
                 "suite": report["suite"],
                 "out_dir": report["out_dir"],
-                "passed": report["passed"],
+                "ok": report["ok"],
                 "total_violations": report["total_violations"],
                 "scenarios": scenarios,
             });

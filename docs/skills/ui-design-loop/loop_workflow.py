@@ -118,7 +118,7 @@ for round_idx in range(1, max_rounds + 1):
             f"You are an independent, ruthless **{role_title}** reviewing candidate UI `{design_id}` (Round {round_idx}).\n"
             f"You MUST visually inspect these files with `read_file`:\n"
             f"1. Before/After/Diff sheet: `{final_design['diff_sheet_path']}`\n"
-            f"2. After renders + crawl/invariant telemetry: `{out_dir}/after/manifest.json` and `{out_dir}/review.json`\n"
+            f"2. After renders + crawl/invariant telemetry: `{out_dir}/after/storyboard.json` and `{out_dir}/review.json`\n"
             f"3. Gold-standard sibling sheet (if present): `{out_dir}/gold_siblings/contact_sheet.png`\n\n"
             f"Judge ONLY from the rendered pixels, layout geometry, and interaction trace. Ignore designer claims.\n"
             f"Approve ONLY if there are ZERO blocking defects for your role.\n\n{rubric}"
