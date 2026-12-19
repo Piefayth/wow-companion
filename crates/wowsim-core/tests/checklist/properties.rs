@@ -19,7 +19,7 @@ fn sources() {
         if path.extension().is_none_or(|x| x != "lua") || path.ends_with("Sources.lua") {
             continue;
         }
-        let source = fs::read_to_string(&path).unwrap();
+        let source = wowsim_core::record::read_addon_string(&path).unwrap();
         let mut code = String::new();
         let mut body = &source[..];
         while let Some(c) = comment.captures(body) {

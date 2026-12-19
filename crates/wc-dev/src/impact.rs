@@ -3,7 +3,7 @@ use crate::{
     Index,
     addons::{Addon, Addons},
     graph::{Graph, Set, dependents, join},
-    rust, source, suites,
+    rust, source, suites, verify,
 };
 use anyhow::Result;
 use serde::Serialize;
@@ -110,7 +110,7 @@ impl Impact {
 pub fn analyze(index: &Index, files: Set) -> Impact {
     let rust_includes = rust::included_files(Path::new("src")).unwrap_or_default();
     let mut result = Impact {
-        tests: suites::affected_cargo_suites(&files),
+        tests: verify::affected_cargo_suites(&files),
         files,
         ..Default::default()
     };

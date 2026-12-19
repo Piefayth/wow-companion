@@ -36,8 +36,7 @@ pub use cache::cache_dir;
 
 fn font(cache: &Path, name: &str) -> Result<ab_glyph::FontArc> {
     let path = cache.join("fonts").join(name);
-    crate::record::file(&path);
-    Ok(ab_glyph::FontArc::try_from_vec(fs::read(path)?)?)
+    Ok(ab_glyph::FontArc::try_from_vec(crate::record::read_addon(&path)?)?)
 }
 
 pub fn ui_font() -> Result<ab_glyph::FontArc> {

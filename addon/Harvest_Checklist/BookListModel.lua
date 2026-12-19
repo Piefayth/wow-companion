@@ -774,7 +774,7 @@ local function serviceRow(p, r, state, settledAll, partial, slot)
 	local sub = r.best or r.near
 	local settled = settledAll and not r.finding
 	local rowPartial = sub and (partial or (r.finding and true)) or (partial == "failed" and "failed") or nil
-	local row = {key="pick:" .. p.key, service=p.key, pick=p, name=slot and p.short or p.name, icon=p.icon,
+	local row = {key="pick:" .. p.key, service=p.key, pick=p, name=slot and p.short or p.name, icon=FX.pickIcon(p),
 		dest=WC.Row.Place(P.list("pick", p.key, p.name)), slot=slot, tile=slot and true,
 		e=sub and sub.e, map=sub and sub.map, placed=sub and sub.placed,
 		partial=rowPartial, noMap=state == "nomap" or nil, noPos=state == "nopos" or nil,

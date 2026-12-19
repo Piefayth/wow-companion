@@ -73,7 +73,7 @@ fn published_values_and_walk_reload() -> Result<()> {
         "@published",
     )?;
     sim.exec_host(include_str!("load_all/publication.lua"), "@publication")?;
-    let link = fs::read_to_string(addon().join("WowCompanion_Link/Link.lua"))?;
+    let link = wowsim_core::record::read_addon_string(&addon().join("WowCompanion_Link/Link.lua"))?;
     let dev = link
         .split_once("-- dev_load >>>")
         .unwrap()
@@ -85,8 +85,8 @@ fn published_values_and_walk_reload() -> Result<()> {
         .unwrap()
         .0;
     let sources = json!({
-        "walk":fs::read_to_string(addon().join("WowCompanion_Travel/Walk.lua"))?,
-        "map":fs::read_to_string(addon().join("WowCompanion_Walk0/Map.lua"))?,
+        "walk":wowsim_core::record::read_addon_string(&addon().join("WowCompanion_Travel/Walk.lua"))?,
+        "map":wowsim_core::record::read_addon_string(&addon().join("WowCompanion_Walk0/Map.lua"))?,
         "dev":dev,"check":include_str!("load_all/devcheck.lua")
     });
     sim.call_host_chunk_json(include_str!("load_all/again.lua"), "@again", &sources)

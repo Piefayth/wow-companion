@@ -42,8 +42,11 @@ fn host_apis_are_current() {
 }
 
 fn simulator() -> Simulator {
-    let bytes = include_bytes!("../../../addon/WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf");
-    let font = ab_glyph::FontArc::try_from_slice(bytes).unwrap();
+    let bytes = wowsim_core::record::read_addon(
+        &wowsim_core::offline::addon().join("WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf"),
+    )
+    .unwrap();
+    let font = ab_glyph::FontArc::try_from_vec(bytes).unwrap();
     let mut tree = Tree::new(1280, 800, Fonts::new(font));
     tree.world.maps.insert(
         1454,
@@ -363,7 +366,10 @@ fn taint_audit_walks_every_table_it_queues() -> Result<()> {
  end
  "#,
     )?;
-    sim.exec(include_str!("../../../addon/WowCompanion_Agent/TaintAudit.lua"))?;
+    let audit = wowsim_core::record::read_addon_string(
+        &wowsim_core::offline::addon().join("WowCompanion_Agent/TaintAudit.lua"),
+    )?;
+    sim.exec(&audit)?;
     sim.exec("WowCompanion_TaintAudit.Start()")?;
     for _ in 0..10_000 {
         let done = sim.eval_json("return WowCompanion_TaintAudit.result.done", "@check", &Json::Null)?;
@@ -462,9 +468,12 @@ fn backdrop_metamethod_reentry_and_zero_text_scale() -> Result<()> {
 
 #[test]
 fn ambiguous_map_bounds_keep_the_parent() -> Result<()> {
-    let font = ab_glyph::FontArc::try_from_slice(include_bytes!(
-        "../../../addon/WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf"
-    ))
+    let font = ab_glyph::FontArc::try_from_vec(
+        wowsim_core::record::read_addon(
+            &wowsim_core::offline::addon().join("WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf"),
+        )
+        .unwrap(),
+    )
     .unwrap();
     let mut tree = Tree::new(100, 100, Fonts::new(font));
     for (id, parent, left, right) in [(1, 0, 100., 0.), (2, 1, 100., 30.), (3, 1, 60., 0.)] {
