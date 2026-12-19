@@ -97,6 +97,7 @@
             "id": "j-work-1",
             "head": "9a4c11e000",
             "ahead": 1,
+            "diff": { "files": 1, "added": 142, "removed": 0 },
             "summary": "Added initial CASC reader.",
             "votes": {
               "checks": { "vote": "machine", "verdict": "pass", "judged": { "base": "14d786d2c", "head": "9a4c11e000" } },
@@ -125,7 +126,12 @@
         "tokens": 48200,
         "done": null,
         "total": null,
-        "last_line": "$ wc-dev lint"
+        "last_line": "$ wc-dev lint",
+        "changes": {
+          "commits": 1,
+          "total": { "files": 2, "added": 168, "removed": 14 },
+          "uncommitted": { "files": 1, "added": 26, "removed": 14 }
+        }
       },
       "said": "Fixed the missing index entry fallback to return `Option` cleanly and added a regression test. Running the full `wc-orch` test suite and lint now.",
       "attachments": 0,

@@ -1,7 +1,9 @@
 //! Git as the jobs use it: reusable worktree slots, syncing a branch with base, and landing.
+use crate::{machine::DiffStat, store::WorktreeChanges};
 use anyhow::{Context, Result, bail};
 use std::{
-    fs,
+    fs::{self, File},
+    io::Read,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -30,6 +32,117 @@ pub fn git_ok(dir: &Path, args: &[&str]) -> bool {
 
 pub fn rev(dir: &Path, what: &str) -> Result<String> {
     git(dir, &["rev-parse", what])
+}
+
+/// Read-only git command that never touches `.git/index.lock`, safe while an agent runs in `dir`.
+fn git_ro(dir: &Path, args: &[&str]) -> Result<String> {
+    let mut full = Vec::with_capacity(args.len() + 1);
+    full.push("--no-optional-locks");
+    full.extend_from_slice(args);
+    git(dir, &full)
+}
+
+/// Committed file-change summary of `head` relative to its merge-base with `base` (`base...head`).
+pub fn diff_stat(dir: &Path, base: &str, head: &str) -> Result<DiffStat> {
+    Ok(parse_numstat(&git_ro(dir, &["diff", "--numstat", &format!("{base}...{head}")])?))
+}
+
+/// Live file-change summary for a worktree on a card's branch: commits ahead of `base`, total
+/// net diff from `merge-base(base, HEAD)` to the working tree (including untracked non-ignored
+/// files), and uncommitted diff relative to `HEAD`.
+pub fn worktree_changes(dir: &Path, base: &str) -> Result<WorktreeChanges> {
+    let head = git_ro(dir, &["rev-parse", "HEAD"])?;
+    let merge_base = git_ro(dir, &["merge-base", base, "HEAD"])?;
+    let commits = if head == merge_base {
+        0
+    } else {
+        git_ro(dir, &["rev-list", "--count", &format!("{base}..HEAD")])?.parse().unwrap_or(0)
+    };
+    let untracked = untracked_stat(dir);
+    let mut total = parse_numstat(&git_ro(dir, &["diff", "--numstat", &merge_base])?);
+    total.add(untracked);
+    let uncommitted = if head == merge_base {
+        total
+    } else {
+        let mut d = parse_numstat(&git_ro(dir, &["diff", "--numstat", "HEAD"])?);
+        d.add(untracked);
+        d
+    };
+    Ok(WorktreeChanges { commits, total, uncommitted })
+}
+
+fn parse_numstat(out: &str) -> DiffStat {
+    let mut stat = DiffStat::default();
+    for line in out.lines() {
+        let mut parts = line.splitn(3, '\t');
+        let (Some(a), Some(r), Some(_)) = (parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
+        stat.files = stat.files.saturating_add(1);
+        stat.added = stat.added.saturating_add(a.parse::<u64>().unwrap_or(0));
+        stat.removed = stat.removed.saturating_add(r.parse::<u64>().unwrap_or(0));
+    }
+    stat
+}
+
+/// Count untracked, non-ignored regular files and their added lines (matching git's binary check).
+fn untracked_stat(dir: &Path) -> DiffStat {
+    let Ok(out) = Command::new("git")
+        .args(["--no-optional-locks", "ls-files", "--others", "--exclude-standard", "-z"])
+        .current_dir(dir)
+        .output()
+    else {
+        return DiffStat::default();
+    };
+    if !out.status.success() || out.stdout.is_empty() {
+        return DiffStat::default();
+    }
+    let mut stat = DiffStat::default();
+    for raw in out.stdout.split(|&b| b == 0).filter(|s| !s.is_empty()) {
+        let Ok(rel) = std::str::from_utf8(raw) else {
+            stat.files = stat.files.saturating_add(1);
+            continue;
+        };
+        let path = dir.join(rel);
+        let Ok(meta) = fs::symlink_metadata(&path) else { continue };
+        if !meta.is_file() {
+            continue;
+        }
+        stat.files = stat.files.saturating_add(1);
+        if meta.len() <= 8 * 1024 * 1024 {
+            stat.added = stat.added.saturating_add(count_text_lines(&path));
+        }
+    }
+    stat
+}
+
+fn count_text_lines(path: &Path) -> u64 {
+    let Ok(mut f) = File::open(path) else { return 0 };
+    let mut buf = [0u8; 8192];
+    let mut first = true;
+    let mut lines = 0u64;
+    let mut total = 0usize;
+    let mut last = 0u8;
+    loop {
+        let Ok(n) = f.read(&mut buf) else { return 0 };
+        if n == 0 {
+            break;
+        }
+        let chunk = &buf[..n];
+        if first {
+            first = false;
+            if chunk[..n.min(8000)].contains(&0) {
+                return 0;
+            }
+        }
+        lines += chunk.iter().filter(|&&b| b == b'\n').count() as u64;
+        total += n;
+        last = chunk[n - 1];
+    }
+    if total > 0 && last != b'\n' {
+        lines += 1;
+    }
+    lines
 }
 
 /// A clean worktree at `pool/slot`, on `branch` (created from `base` when new), or detached at
@@ -183,6 +296,67 @@ mod tests {
         assert_eq!(land(&repo, "main", &to2, &to3).unwrap(), Land::Landed);
         assert_eq!(rev(&repo, "HEAD").unwrap(), to3);
         assert_eq!(fs::read_to_string(repo.join("card3.txt")).unwrap(), "card3\n");
+
+        let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn worktree_changes_counts_uncommitted_untracked_committed_and_ignores_base_moves() {
+        let repo = init_repo("changes");
+        fs::write(repo.join(".gitignore"), "ignored.log\ntarget/\n").unwrap();
+        git(&repo, &["add", ".gitignore"]).unwrap();
+        git(&repo, &["commit", "-q", "-m", "gitignore"]).unwrap();
+        git(&repo, &["checkout", "-q", "-b", "orch/c1"]).unwrap();
+
+        // Clean branch right after creation.
+        assert_eq!(worktree_changes(&repo, "main").unwrap(), WorktreeChanges::default());
+
+        // Ignored files never count.
+        fs::write(repo.join("ignored.log"), "noise\n").unwrap();
+        fs::create_dir_all(repo.join("target")).unwrap();
+        fs::write(repo.join("target/out.txt"), "build\n").unwrap();
+        assert_eq!(worktree_changes(&repo, "main").unwrap(), WorktreeChanges::default());
+
+        // Before any commit: modified tracked file + untracked text in subdir + untracked binary + empty file.
+        fs::write(repo.join("base.txt"), "changed\nline2\n").unwrap();
+        fs::create_dir_all(repo.join("sub")).unwrap();
+        fs::write(repo.join("sub/new.rs"), "fn a() {}\nfn b() {}").unwrap(); // 2 lines, no trailing newline
+        fs::write(repo.join("pic.bin"), b"\x89PNG\r\n\x1a\n\x00binary").unwrap();
+        fs::write(repo.join("empty.txt"), "").unwrap();
+        let pre = worktree_changes(&repo, "main").unwrap();
+        assert_eq!(pre.commits, 0);
+        assert_eq!(pre.total, DiffStat { files: 4, added: 4, removed: 1 });
+        assert_eq!(pre.uncommitted, pre.total);
+
+        // Stage the new file and verify no double-counting.
+        git(&repo, &["add", "sub/new.rs"]).unwrap();
+        let staged = worktree_changes(&repo, "main").unwrap();
+        assert_eq!(staged.total, DiffStat { files: 4, added: 4, removed: 1 });
+        assert_eq!(staged.uncommitted, staged.total);
+
+        // Commit everything, then advance `main` separately: this card's diff stays exact.
+        git(&repo, &["add", "-A"]).unwrap();
+        git(&repo, &["commit", "-q", "-m", "work 1"]).unwrap();
+        let after_commit = worktree_changes(&repo, "main").unwrap();
+        assert_eq!(after_commit.commits, 1);
+        assert_eq!(after_commit.total, DiffStat { files: 4, added: 4, removed: 1 });
+        assert_eq!(after_commit.uncommitted, DiffStat::default());
+        assert_eq!(diff_stat(&repo, "main", "HEAD").unwrap(), after_commit.total);
+
+        // Advance main with an unrelated commit; merge-base diff must ignore it.
+        git(&repo, &["checkout", "-q", "main"]).unwrap();
+        commit(&repo, "other.txt", "1\n2\n3\n4\n5\n");
+        git(&repo, &["checkout", "-q", "orch/c1"]).unwrap();
+        assert_eq!(worktree_changes(&repo, "main").unwrap(), after_commit);
+
+        // Round 2 uncommitted edit to an already-committed file plus a brand-new file:
+        // total reports net union (5 files, not 4+2=6) while uncommitted reports only round 2 (2 files).
+        fs::write(repo.join("base.txt"), "changed\nline2\nline3\n").unwrap();
+        fs::write(repo.join("extra.txt"), "x\ny\n").unwrap();
+        let mixed = worktree_changes(&repo, "main").unwrap();
+        assert_eq!(mixed.commits, 1);
+        assert_eq!(mixed.total, DiffStat { files: 5, added: 7, removed: 1 });
+        assert_eq!(mixed.uncommitted, DiffStat { files: 2, added: 3, removed: 0 });
 
         let _ = fs::remove_dir_all(&repo);
     }

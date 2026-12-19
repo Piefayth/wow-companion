@@ -179,6 +179,26 @@ impl GateVote {
     }
 }
 
+/// File-change summary against a base tree: changed file count and line insertions/deletions.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffStat {
+    pub files: u32,
+    pub added: u64,
+    pub removed: u64,
+}
+
+impl DiffStat {
+    pub fn is_empty(&self) -> bool {
+        self.files == 0 && self.added == 0 && self.removed == 0
+    }
+
+    pub fn add(&mut self, other: Self) {
+        self.files = self.files.saturating_add(other.files);
+        self.added = self.added.saturating_add(other.added);
+        self.removed = self.removed.saturating_add(other.removed);
+    }
+}
+
 /// An immutable snapshot produced by one completed Work job, identified by that job's id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Revision {
@@ -188,6 +208,9 @@ pub struct Revision {
     pub head: String,
     /// Commits ahead of base when the Work job ended (`git rev-list --count <base>..HEAD`).
     pub ahead: u32,
+    /// Committed file-change summary against base when the Work job ended.
+    #[serde(default, skip_serializing_if = "DiffStat::is_empty")]
+    pub diff: DiffStat,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub summary: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -290,6 +313,8 @@ pub enum Outcome {
         session: Option<Session>,
         head: String,
         ahead: u32,
+        #[serde(default, skip_serializing_if = "DiffStat::is_empty")]
+        diff: DiffStat,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         summary: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -840,7 +865,7 @@ impl TaskState {
 
     fn finish(&mut self, rules: &Rules, job: &str, outcome: &Outcome) {
         match outcome {
-            Outcome::Revision { session, head, ahead, summary, attachments, outputs, plan } => {
+            Outcome::Revision { session, head, ahead, diff, summary, attachments, outputs, plan } => {
                 // Only a turn that ended surely read its prompt; a lost or failed one hears the
                 // answers and sees the attachments again.
                 self.worker_session.record_turn(session, &self.slot, self.answers.len(), attachments);
@@ -850,6 +875,7 @@ impl TaskState {
                     session: session.clone(),
                     head: head.clone(),
                     ahead: *ahead,
+                    diff: *diff,
                     summary: summary.clone(),
                     attachments: attachments.clone(),
                     outputs: outputs.clone(),
@@ -1145,6 +1171,7 @@ mod tests {
             session: Some(Session { worker: "codex".into(), id: "sess".into() }),
             head: "h1".into(),
             ahead,
+            diff: DiffStat::default(),
             summary: "did work".into(),
             attachments: vec![],
             outputs,
@@ -1244,6 +1271,7 @@ mod tests {
             session: None,
             head: "h1".into(),
             ahead: 1,
+            diff: DiffStat::default(),
             summary: "ok".into(),
             attachments: vec![],
             outputs: vec!["report.md".into(), APPLY_SCRIPT.into()],
@@ -1678,7 +1706,7 @@ mod tests {
                 Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-2".into() },
                 Event::Finished {
                     job: "j1".into(),
-                    outcome: Outcome::Revision { session: w_sess, head: "h1".into(), ahead: 1, summary: "v1".into(), attachments: vec![], outputs: vec![], plan: None },
+                    outcome: Outcome::Revision { session: w_sess, head: "h1".into(), ahead: 1, diff: DiffStat::default(), summary: "v1".into(), attachments: vec![], outputs: vec![], plan: None },
                     tokens: 0,
                 },
                 Event::Launched { job: "j2".into(), kind: JobKind::Check, slot: "slot-2".into() },

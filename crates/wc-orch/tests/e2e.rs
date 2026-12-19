@@ -437,6 +437,7 @@ fn ready(w: &World, ids: &[&str]) {
                     session: None,
                     head: head.clone(),
                     ahead: 1,
+                    diff: Default::default(),
                     summary: String::new(),
                     attachments: vec![],
                     outputs: vec![],
@@ -1307,5 +1308,71 @@ fn player_ok_flag_gates_both_code_changes_and_outputs_before_finishing() {
     assert!(matches!(stage(&v2, "code-ok"), Stage::Done { landed: Some(_), applied: None }));
     assert_eq!(*stage(&v2, "rep-ok"), Stage::Done { landed: None, applied: None });
     assert!(w.repo.join("code.txt").exists());
+    let _ = fs::remove_dir_all(&w.root);
+}
+
+#[test]
+fn in_flight_work_reports_live_file_changes_before_and_after_commit() {
+    use wc_orch::{
+        agent::Line,
+        machine::DiffStat,
+        store::WorktreeChanges,
+    };
+    let w = world("live-file-changes", vec![card("c1", "P1")], |_| {});
+    let store_path = w.store.root.clone();
+    let seen = Mutex::new(Vec::<Option<WorktreeChanges>>::new());
+    struct LiveCheck<'a> {
+        store_path: PathBuf,
+        seen: &'a Mutex<Vec<Option<WorktreeChanges>>>,
+    }
+    impl Agents for LiveCheck<'_> {
+        fn run(&self, req: &Request, progress: &mut dyn FnMut(&Progress)) -> anyhow::Result<Report> {
+            let store = Store::open(self.store_path.clone())?;
+            let read_live = || commands::status(&store, None).unwrap().cards[0].live.as_ref().and_then(|l| l.changes);
+
+            // 1. Before any commit: modify tracked `shared.txt` and create untracked `fresh.txt`.
+            fs::write(req.dir.join("shared.txt"), "changed\nadded\n")?;
+            fs::write(req.dir.join("fresh.txt"), "one\ntwo\nthree\n")?;
+            progress(&Progress { line: Some(Line::Edited("fresh.txt".into())), turns: 1, tokens: 1000, model: None });
+            self.seen.lock().unwrap().push(read_live());
+
+            // 2. Commit those changes mid-turn, then make one more uncommitted edit to `shared.txt`.
+            git(req.dir, &["add", "-A"])?;
+            git(req.dir, &["commit", "-q", "-m", "mid-turn"])?;
+            fs::write(req.dir.join("shared.txt"), "changed\nadded\nmore\n")?;
+            progress(&Progress { line: Some(Line::Edited("shared.txt".into())), turns: 2, tokens: 2000, model: None });
+            self.seen.lock().unwrap().push(read_live());
+
+            Ok(Report { session: Some("sess-c1".into()), last_message: "done".into(), tokens: 2500, ..Default::default() })
+        }
+    }
+    let agents = LiveCheck { store_path, seen: &seen };
+    let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
+    let v = settle(&w, &mut l);
+    assert!(matches!(stage(&v, "c1"), Stage::Done { landed: Some(_), applied: None }));
+
+    let snapshots = seen.into_inner().unwrap();
+    assert_eq!(
+        snapshots[0],
+        Some(WorktreeChanges {
+            commits: 0,
+            total: DiffStat { files: 2, added: 5, removed: 1 },
+            uncommitted: DiffStat { files: 2, added: 5, removed: 1 },
+        }),
+        "live status exposes uncommitted file changes before any commit"
+    );
+    assert_eq!(
+        snapshots[1],
+        Some(WorktreeChanges {
+            commits: 1,
+            total: DiffStat { files: 2, added: 6, removed: 1 },
+            uncommitted: DiffStat { files: 1, added: 1, removed: 0 },
+        }),
+        "mid-turn commit + uncommitted edit reports net total and dirty delta without double-counting"
+    );
+
+    let rev = &v.states[0].current_revision().unwrap().revision;
+    assert_eq!(rev.ahead, 2, "mid-turn commit + orchestrator WIP commit");
+    assert_eq!(rev.diff, DiffStat { files: 2, added: 6, removed: 1 }, "final revision persists committed diffstat");
     let _ = fs::remove_dir_all(&w.root);
 }
