@@ -46,49 +46,43 @@
   /* iOS zooms into any focused field under 16px. */
   @media (pointer: coarse) { input, select, textarea { font-size: 16px; } }
 
-  /* ---- Header ---- */
+  /* ---- Header: one row, the phone's column tabs then settings and new. ---- */
   header {
     position: sticky; top: 0; z-index: 10; background: var(--surface); border-bottom: 1px solid var(--line);
-    padding: calc(8px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) 8px calc(16px + env(safe-area-inset-left));
+    padding: env(safe-area-inset-top) calc(8px + env(safe-area-inset-right)) 0 calc(8px + env(safe-area-inset-left));
   }
   body.paused header { border-bottom-color: #6b5220; }
-  .bar { display: flex; gap: 8px; align-items: center; }
-  .brand { display: flex; align-items: center; gap: 8px; min-width: 0; margin-right: auto; font-size: 13px; font-weight: 600; color: var(--green-t); }
-  .brand .name { color: var(--text); font-size: 15px; font-weight: 700; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); flex: none; }
-  body.paused .brand { color: var(--amber-t); }
-  body.paused .dot { background: var(--amber); }
-  body.offline .brand { color: var(--red-t); }
-  body.offline .dot { background: var(--red); }
-  @media (max-width: 420px) { .brand .name { display: none; } }
-  .slots { display: flex; align-items: center; border: 1px solid var(--line); border-radius: 8px; background: var(--sunk); }
+  .bar { display: flex; align-items: stretch; min-height: 48px; }
+  .acts { margin-left: auto; display: flex; align-items: center; gap: 6px; padding: 0 4px 0 8px; }
+  .gear { position: relative; color: var(--muted); }
+  body.paused .gear::after, body.offline .gear::after {
+    content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--amber);
+  }
+  body.offline .gear::after { background: var(--red); }
+  .slots { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 8px; background: var(--sunk); }
   .slots button { border: 0; background: none; min-width: var(--tap); padding: 0; font-size: 16px; font-weight: 400; color: var(--muted); }
   .slots span { font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
   .slots b { color: var(--text); font-weight: 600; }
   .banner {
-    margin-top: 8px; padding: 4px 4px 4px 12px; border-radius: 8px; font-size: 13px;
+    margin: 0 0 8px; padding: 4px 4px 4px 12px; border-radius: 8px; font-size: 13px;
     background: #2a2111; border: 1px solid #5c4720; color: #ffe0a3;
     display: flex; align-items: center; gap: 12px; min-height: calc(var(--tap) + 8px);
   }
   .banner[hidden] { display: none; }
   .banner span { flex: 1; }
 
-  /* Phone: one column at a time behind a segmented control. */
+  /* Phone: one column at a time behind underlined tabs. */
   .tabs { display: none; }
   @media (max-width: 680px) {
-    .tabs {
-      display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 8px; padding: 2px; gap: 2px;
-      background: var(--sunk); border: 1px solid var(--line); border-radius: 10px;
-    }
+    .tabs { display: flex; flex: 1 1 auto; min-width: 0; }
     .tab {
-      border: 0; border-radius: 8px; background: none; min-height: 40px; padding: 0 4px;
-      display: flex; align-items: baseline; justify-content: center; gap: 6px;
-      font-size: 12px; font-weight: 600; color: var(--muted); line-height: 40px;
+      flex: 1 1 0; min-width: 0; border: 0; border-radius: 0; background: none; min-height: 48px; padding: 0 2px;
+      display: flex; align-items: center; justify-content: center; gap: 5px;
+      font-size: 13px; font-weight: 600; color: var(--muted); box-shadow: inset 0 -2px 0 transparent;
     }
-    .tab b { font-size: 14px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
-    .tab[aria-selected=true] { background: var(--raised); box-shadow: 0 0 0 1px var(--line); color: var(--text); }
+    .tab b { font-weight: 600; font-variant-numeric: tabular-nums; }
+    .tab[aria-selected=true] { color: var(--text); box-shadow: inset 0 -2px 0 var(--blue); }
     .tab.you.alert b { color: var(--red-t); }
-    .tab.you.alert::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--red); align-self: center; }
   }
 
   /* ---- Add Card Bar ---- */
@@ -166,19 +160,44 @@
     body:not([data-tab=done]) .col.done { display: none; }
   }
 
+  /* A card is a stack of full-width sections, every line starting at one left edge:
+     head (state, title, id, track) / live command / problem / what the run produced / actions. */
   .card {
-    background: var(--raised); border: 1px solid var(--line); border-radius: 12px;
-    padding: 12px 16px 16px; cursor: pointer; min-width: 0; margin-bottom: 12px;
+    background: var(--surface); border: 1px solid var(--line-soft); border-radius: 12px;
+    cursor: pointer; min-width: 0; margin-bottom: 12px; overflow: hidden;
+    font-size: 13px; line-height: 20px;
   }
-  .card.alert { border-color: #6a3039; }
+  .card.alert { border-color: #5c2b33; }
   .card.ok-ask { border-color: #2c664e; }
-  .card.done { padding: 12px 16px; }
-  .card.done .title { font-size: 14px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .card.done .foot { margin-top: 8px; padding-top: 8px; align-items: baseline; font-variant-numeric: tabular-nums; }
-  .card.done .tail { margin-left: auto; }
-  .card.done code.tail { font-size: 11px; color: var(--faint); }
-  .card.done span.tail { font-weight: 600; }
-  @media (hover: hover) { .card:hover, .row:hover { background: #1f2631; } }
+  .c-head { padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; }
+  .c-top { display: flex; align-items: center; gap: 10px; }
+  .c-top .pri { font-size: 13px; }
+  .c-top .st { font-weight: 600; }
+  .c-top .t { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .c-head .title { font-size: 15px; line-height: 20px; }
+  .c-id { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cs { border-top: 1px solid var(--line-soft); padding: 10px 16px; min-width: 0; }
+  .cs code, .cs.mono { font-family: var(--mono); font-size: 12px; line-height: 18px; }
+  .cs.live { background: var(--sunk); display: flex; align-items: center; gap: 10px; color: #c9d4e4; }
+  .cs.live::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--blue); }
+  .cs.live code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cs.err { background: #2a1418; border-top-color: #5c2b33; color: #ffb3b3; }
+  .cs.warn { background: #2a2111; border-top-color: #5c4720; color: #ffe0a3; }
+  .cs.plan { background: var(--sunk); color: var(--text); }
+  .cs .md { font-size: 13px; line-height: 20px; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+  .c-out { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line-soft); }
+  .c-out li + li { border-top: 1px solid var(--line-soft); }
+  .c-out .o { display: flex; align-items: center; gap: 10px; width: 100%; height: 44px; padding: 0 16px; box-sizing: border-box;
+    background: none; border: 0; border-radius: 0; color: var(--text); font: inherit; font-weight: 400; text-align: left; }
+  .c-out .o b { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .c-out .o span { color: var(--muted); }
+  .c-out .o code { margin-left: auto; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .c-out .o svg { flex: none; }
+  .c-out button.o::after { content: ""; margin-left: auto; width: 6px; height: 6px; border: solid var(--blue-t); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
+  .cs.act { display: flex; flex-direction: row; align-items: center; gap: 8px; padding: 12px 16px; margin: 0; }
+  .cs.act textarea { flex: 1 1 auto; min-width: 0; height: 40px; min-height: 40px; resize: none; padding: 9px 12px; line-height: 20px; }
+  .cs.act button { flex: none; align-self: auto; min-width: 0; }
+  @media (hover: hover) { .card:hover, .row:hover { background: #1a2029; } }
   .row {
     background: var(--raised); border: 1px solid var(--line); border-top-color: var(--line-soft);
     padding: 12px 16px; cursor: pointer; min-width: 0;
@@ -201,38 +220,15 @@
   .s-merge { color: var(--teal); } .s-ok { color: var(--green-t); } .s-quiet { color: var(--faint); }
   .empty { color: var(--faint); font-size: 13px; padding: 24px 4px; text-align: center; }
 
-  /* Step bar derived from the card's actual gates and produced revision. */
-  .steps { display: grid; gap: 4px; margin-top: 12px; }
-  .step { min-width: 0; overflow: hidden; white-space: nowrap; font-size: 11px; font-weight: 600; color: var(--faint); }
-  .step::before { content: ""; display: block; height: 4px; border-radius: 2px; background: var(--line); margin-bottom: 4px; }
-  .step-lbl { display: flex; align-items: baseline; gap: 4px; min-width: 0; }
-  .step-lbl span { overflow: hidden; text-overflow: ellipsis; }
-  .step-lbl b { flex: none; font-weight: 600; color: #d9b36a; font-variant-numeric: tabular-nums; }
-  .step i { display: block; font-style: normal; font-family: var(--mono); font-weight: 400; color: var(--faint); }
-  .step.done { color: var(--muted); }
-  .step.done::before { background: #2f4c73; }
-  .step.now { color: var(--blue-t); }
-  .step.now::before { background: var(--blue); }
-  .step.now.counted::before { background: linear-gradient(90deg, var(--blue) var(--fill), #1e3a5f var(--fill)); }
-  .step.effect.now { color: var(--teal); }
-  .step.effect.now::before { background: var(--teal); }
-  .step.effect.now.counted::before { background: linear-gradient(90deg, var(--teal) var(--fill), #1f5446 var(--fill)); }
-  .step.wait { color: var(--amber-t); }
-  .step.wait::before { background: repeating-linear-gradient(90deg, var(--amber) 0 6px, transparent 6px 10px); }
-
-  .live {
-    display: flex; gap: 8px; align-items: baseline; margin-top: 12px; min-width: 0;
-    font-family: var(--mono); font-size: 12px; color: #c8d3e4;
-  }
-  .live::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--blue); transform: translateY(-1px); }
-  .live.wait { font-family: inherit; color: #ffe0a3; }
-  .live.wait::before { background: var(--amber); }
-  .live b { flex: none; font-weight: 700; color: var(--text); }
-  .live span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .said { margin-top: 8px; font-size: 13px; color: #c8d3e4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-  .foot { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line-soft); font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 16px; }
-  .foot b { color: var(--text); font-weight: 600; }
-  .foot .on { color: var(--blue-t); }
+  /* The track: the steps this card's revision needs (Produced::gates + effects), one column each. */
+  .track { display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); column-gap: 6px; margin-top: 8px; }
+  .tk { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; color: var(--muted); }
+  .tk::before { content: ""; display: block; height: 4px; border-radius: 2px; background: #2a3240; margin-bottom: 6px; }
+  .tk i { display: block; font-style: normal; font-weight: 400; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  .tk.done { color: var(--green-t); } .tk.done::before { background: var(--green); }
+  .tk.now { color: var(--blue-t); font-weight: 600; } .tk.now::before { background: var(--blue); }
+  .tk.fail { color: var(--red-t); font-weight: 600; } .tk.fail::before { background: var(--red); }
+  .status .cs { margin: 12px -16px 0; }
 
   .md { font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
   .md > :first-child { margin-top: 0; }
@@ -318,6 +314,7 @@
   .status .facts-line { margin-top: 12px; font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 16px; }
   .status .facts-line b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
   .sec { margin-top: 32px; }
+  #sheetBody > .sec:first-child { margin-top: 8px; }
   .sec > h3, .sec > summary {
     display: flex; align-items: baseline; gap: 8px; margin: 0 0 12px;
     font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--muted);
@@ -437,30 +434,22 @@
 <body data-tab="in_flight">
 <header>
   <div class="bar">
-    <div class="brand">
-      <span class="dot"></span>
-      <span class="name">WC Orch</span>
-      <span id="runState">Running</span>
+    <nav class="tabs" role="tablist">
+      <button class="tab you" role="tab" data-col="you" onclick="selectTab('you')">You<b id="tab-you">0</b></button>
+      <button class="tab in_flight" role="tab" data-col="in_flight" onclick="selectTab('in_flight')">Flight<b id="tab-in_flight">0</b></button>
+      <button class="tab queued" role="tab" data-col="queued" onclick="selectTab('queued')">Queued<b id="tab-queued">0</b></button>
+      <button class="tab done" role="tab" data-col="done" onclick="selectTab('done')">Done<b id="tab-done">0</b></button>
+    </nav>
+    <div class="acts">
+      <button class="icon gear" aria-label="Settings" onclick="openSettings()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg></button>
+      <button class="primary icon" aria-label="Add card" onclick="toggleAdd()">+</button>
     </div>
-    <div class="slots" title="Cards that may work at once">
-      <button aria-label="Fewer slots" onclick="setSlots(-1, this)">−</button>
-      <span><b id="slotsBusy">0</b> of <b id="slotsMax">0</b> slots</span>
-      <button aria-label="More slots" onclick="setSlots(1, this)">+</button>
-    </div>
-    <button onclick="openSummary()">Summary</button>
-    <button class="primary icon" aria-label="Add card" onclick="toggleAdd()">+</button>
   </div>
   <div id="pausedBanner" class="banner" hidden>
     <span id="pausedText"></span>
     <button class="ok" onclick="postAction('/api/resume', null, this)">Resume</button>
   </div>
   <div id="holdBanner" class="banner" hidden><span id="holdText"></span></div>
-  <nav class="tabs" role="tablist">
-    <button class="tab you" role="tab" data-col="you" onclick="selectTab('you')"><b id="tab-you">0</b>You</button>
-    <button class="tab in_flight" role="tab" data-col="in_flight" onclick="selectTab('in_flight')"><b id="tab-in_flight">0</b>Flight</button>
-    <button class="tab queued" role="tab" data-col="queued" onclick="selectTab('queued')"><b id="tab-queued">0</b>Queued</button>
-    <button class="tab done" role="tab" data-col="done" onclick="selectTab('done')"><b id="tab-done">0</b>Done</button>
-  </nav>
 </header>
 
 <div id="addBar" class="add-bar">
@@ -652,11 +641,8 @@ function md(text, full = false) {
 }
 
 function liveHtml(c) {
-  if (c.live) {
-    const count = c.live.total ? `<b>${c.live.done || 0}/${c.live.total}</b>` : '';
-    return `<div class="live">${count}<span>${esc(c.live.last_line || 'Starting…')}</span></div>`;
-  }
-  return c.waiting ? `<div class="live wait"><span>${esc(c.waiting)}</span></div>` : '';
+  if (c.live) return `<div class="cs live"><code>${esc(c.live.last_line || '…')}</code></div>`;
+  return c.waiting ? `<div class="cs warn">${esc(c.waiting)}</div>` : '';
 }
 
 // Build the card's step bar directly from server-resolved gates + produced flags.
@@ -664,10 +650,10 @@ function cardSteps(c) {
   const s = c.state;
   const p = c.produced || {};
   const gates = c.gates || [];
-  const steps = [{ id: 'work', label: WORK_STEP[s.work_reason] || 'Work', kind: 'work', tally: 'work', effect: false }];
+  const steps = [{ id: 'work', label: 'Work', kind: 'work', tally: 'work', effect: false }];
   if (gates.includes('checks')) steps.push({ id: 'checks', label: 'Checks', kind: 'check', tally: 'checks', effect: false });
   if (gates.includes('review')) steps.push({ id: 'review', label: 'Review', kind: 'review', tally: 'reviews', effect: false });
-  if (gates.includes('player')) steps.push({ id: 'player', label: 'Your OK', kind: null, tally: null, effect: false });
+  if (gates.includes('player')) steps.push({ id: 'player', label: 'Approval', kind: null, tally: null, effect: false });
   if (p.change) {
     steps.push({ id: 'merge', label: 'Merge', kind: 'merge', tally: 'merges', effect: true });
     const showAfter = (s.stage === 'effect' && s.effect === 'after_merge')
@@ -690,21 +676,30 @@ function stageSortKey(s) {
   if (s.stage === 'gate') return s.gate === 'player' ? 3 : s.gate === 'review' ? 2 : 1;
   return 0;
 }
-function stepsHtml(c) {
+// Each step's standing: the current revision's votes and effects decide done/fail; the active
+// step is now; steps before it are done.
+function stepStates(c) {
+  const s = c.state, r = currentRev(s), steps = cardSteps(c);
+  if (s.stage === 'done') return steps.map(st => ({ ...st, st: 'done' }));
+  const at = steps.findIndex(st => st.id === activeStepId(s));
+  const fx = (r && r.effects) || {};
+  return steps.map((st, i) => {
+    if (st.id === 'work') return { ...st, st: s.stage === 'work' ? 'now' : r ? 'done' : 'todo' };
+    if (i === at) return { ...st, st: 'now' };
+    const vote = r && r.votes && r.votes[st.id];
+    if (vote) return { ...st, st: vote.vote === 'player' || vote.verdict === 'pass' ? 'done' : 'fail' };
+    if ((st.id === 'merge' && fx.landed) || (st.id === 'apply' && fx.applied) || (at >= 0 && i < at)) return { ...st, st: 'done' };
+    return { ...st, st: 'todo' };
+  });
+}
+function trackHtml(c) {
+  const steps = stepStates(c);
   const s = c.state;
-  const steps = cardSteps(c);
-  const activeId = activeStepId(s);
-  const at = steps.findIndex(st => st.id === activeId);
-  const fill = c.live && c.live.total ? ` style="--fill:${(100 * (c.live.done || 0) / c.live.total).toFixed(1)}%"` : '';
-  const grid = ` style="grid-template-columns:repeat(${steps.length}, 1fr)"`;
-  return `<div class="steps"${grid}>${steps.map((st, i) => {
-    const cls = i < at ? 'done' : i === at ? (s.running ? 'now' : 'wait') : '';
-    const counted = i === at && fill;
+  return `<div class="track" style="--n:${Math.max(4, steps.length)}">${steps.map(st => {
     const secs = st.kind ? ((c.spent && c.spent[st.kind]) || 0) + (s.running && s.running.kind === st.kind && c.live ? now() - c.live.started_at : 0) : 0;
-    const time = secs ? `<i>${fmtDur(secs)}</i>` : '';
     const runs = st.tally && s.tally ? s.tally[st.tally] : 0;
-    const count = runs > 1 ? `<b>×${runs}</b>` : '';
-    return `<span class="step ${cls}${st.effect ? ' effect' : ''}${counted ? ' counted' : ''}"${counted ? fill : ''}><span class="step-lbl"><span>${esc(st.label)}</span>${count}</span>${time}</span>`;
+    const meta = secs || runs > 1 ? `<i>${secs ? fmtDur(secs) : ''}${runs > 1 ? ` ×${runs}` : ''}</i>` : '';
+    return `<span class="tk ${st.st}">${esc(st.label)}${meta}</span>`;
   }).join('')}</div>`;
 }
 
@@ -719,7 +714,6 @@ function modelOptions(cli, pick) {
   if (pick && !models.some(([id]) => id === pick)) models.push([pick, `${pick} (not in the catalog)`]);
   return models.map(([id, label]) => `<option value="${esc(id)}"${id === (pick || '') ? ' selected' : ''}>${esc(label)}</option>`).join('');
 }
-const AGENT_JOBS = ['work', 'review'];
 function roleAgent(c, role) {
   return role === 'work' ? c.task.worker || STATE.default_worker : c.task.reviewer;
 }
@@ -732,16 +726,6 @@ function roleModel(c, role) {
 function roleName(c, role) {
   const m = roleModel(c, role);
   return esc(agentLabel(roleAgent(c, role)) + (m ? ` ${m}` : ''));
-}
-function whoHtml(c) {
-  const kind = c.state.running && c.state.running.kind;
-  const work = kind === 'work' ? `<b class="on">${roleName(c, 'work')}</b>` : roleName(c, 'work');
-  const bits = [work];
-  if (c.task.reviewer) {
-    bits.push(`reviewed by ${kind === 'review' ? `<b class="on">${roleName(c, 'review')}</b>` : roleName(c, 'review')}`);
-  }
-  if (c.task.player) bits.push('waits for your OK');
-  return `<span>${bits.join(', ')}</span>`;
 }
 
 // ---- History timeline (displays the chronological event log; never drives current state) ----
@@ -1191,25 +1175,12 @@ function blockingHtml(c, data, graph) {
 function youHtml(c, onCardFace) {
   const s = c.state;
   if (isPlayerGate(s)) {
-    const copy = playerAskCopy(c.produced);
     const cur = currentRev(s);
-    let preview = '';
-    if (onCardFace && cur) {
-      if (cur.plan && cur.plan.description) {
-        preview = `<div class="callout plan"><span class="callout-k">${esc(copy.title)}</span>${md(cur.plan.description)}</div>`;
-      } else if (cur.summary) {
-        const filesNote = cur.outputs && cur.outputs.length ? ` · ${cur.outputs.length} ${cur.outputs.length === 1 ? 'file' : 'files'}` : '';
-        preview = `<div class="callout plan"><span class="callout-k">${esc(copy.title)}${filesNote}</span>${md(cur.summary)}</div>`;
-      } else {
-        preview = `<div class="callout plan"><span class="callout-k">${esc(copy.title)}</span></div>`;
-      }
-    }
-    return preview;
+    const text = cur && ((cur.plan && cur.plan.description) || cur.summary);
+    return onCardFace && text ? `<div class="cs plan">${md(text)}</div>` : '';
   }
-  if (s.stage === 'decide') return `<div class="callout ask">${md(s.reason)}</div>`;
-  if (s.stage === 'base_broken') {
-    return `<div class="callout warn"><span class="callout-k">Base <code>${esc(s.base)}</code> is broken; this card is not at fault</span>${md(s.report)}</div>`;
-  }
+  if (s.stage === 'decide') return `<div class="cs err">${md(s.reason)}</div>`;
+  if (s.stage === 'base_broken') return `<div class="cs warn"><code>${esc(String(s.base).slice(0, 8))}</code>${md(s.report)}</div>`;
   return '';
 }
 function playerGateControlsHtml(c) {
@@ -1257,7 +1228,6 @@ function applyTab() {
 const slotsBusy = st => st.cards.filter(c => c.state.slot).length;
 function render(st) {
   STATE = st;
-  const graph = buildGraph(st.cards);
   const cols = { you: [], in_flight: [], queued: [], done: [] };
   for (const c of st.cards) if (cols[c.column]) cols[c.column].push(c);
   cols.you.sort((a, b) => needsYou(b) - needsYou(a) || b.since - a.since);
@@ -1267,14 +1237,11 @@ function render(st) {
 
   document.body.classList.toggle('paused', st.paused);
   document.body.classList.remove('offline');
-  document.getElementById('runState').textContent = st.paused ? 'Paused' : 'Running';
   document.getElementById('pausedBanner').hidden = !st.paused;
-  const flying = cols.in_flight.length;
-  document.getElementById('pausedText').textContent = `Nothing new launches.${flying ? ` ${flying} in flight keep running.` : ''}`;
+  document.getElementById('pausedText').textContent = 'Paused';
   document.getElementById('holdBanner').hidden = !st.hold;
-  document.getElementById('holdText').textContent = st.hold ? `Holding: ${st.hold}. Nothing new launches until it clears.` : '';
-  document.getElementById('slotsBusy').textContent = slotsBusy(st);
-  document.getElementById('slotsMax').textContent = st.slots;
+  document.getElementById('holdText').textContent = st.hold ? `Hold: ${st.hold}` : '';
+  if (settingsOpen) openSettings(true);
   if (st.attachment_mimes) {
     const accept = st.attachment_mimes.join(',');
     for (const id of ['addFiles', 'cardFiles']) document.getElementById(id).accept = accept;
@@ -1283,7 +1250,7 @@ function render(st) {
   for (const key of COLUMNS) {
     document.getElementById('cnt-' + key).textContent = cols[key].length;
     document.getElementById('tab-' + key).textContent = cols[key].length;
-    const items = cols[key].map(c => ({ id: c.task.id, html: renderCard(c, graph) }));
+    const items = cols[key].map(c => ({ id: c.task.id, html: renderCard(c) }));
     if (!items.length) items.push({ id: '', html: `<div class="empty">${key === 'you' ? 'Nothing needs you' : 'None'}</div>` });
     patchColumn(document.getElementById('col-' + key), items);
   }
@@ -1330,14 +1297,6 @@ function doneFacts(c) {
   if (tokens) facts.push(`<span><b>${fmtTokens(tokens)}</b> tokens</span>`);
   return facts;
 }
-function doneTailHtml(s) {
-  const bits = [];
-  if (s.landed) bits.push(`<code>${esc(String(s.landed).slice(0, 9))}</code>`);
-  if (s.applied) bits.push('Ran');
-  if (!bits.length) return '<span class="tail s-ok">Delivered</span>';
-  if (s.landed && !s.applied) return `<code class="tail">${esc(String(s.landed).slice(0, 9))}</code>`;
-  return `<span class="tail s-ok">${bits.join(' · ')}</span>`;
-}
 function stateOf(c) {
   const s = c.state, kind = s.running && s.running.kind;
   if (c.column === 'you') {
@@ -1359,34 +1318,69 @@ function metaHtml(c) {
   const att = c.attachments ? `<span class="att-cnt">${c.attachments === 1 ? '1 image' : `${c.attachments} images`}</span>` : '';
   return `<div class="meta">${priHtml(c.task.priority)}<span class="id">${esc(c.task.id)}</span>${att}${word ? `<span class="state ${tone}">${word}</span>` : ''}</div>`;
 }
-function renderCard(c, graph) {
+const OUT_ICON = {
+  commits: 'M6 1.5v3M6 7.5v3M6 4.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3',
+  files: 'M3 1.5h4l2 2v7H3zM7 1.5v2h2',
+  action: 'M3.5 2l6 4l-6 4z',
+};
+const outIcon = (kind, tint) => `<svg width="16" height="16" viewBox="0 0 12 12" fill="none" stroke="${tint}" stroke-width="1.2" aria-hidden="true"><path d="${OUT_ICON[kind]}"></path></svg>`;
+// What the current revision produced, one row per kind.
+function outputsHtml(c) {
+  const s = c.state, r = currentRev(s);
+  if (!r) return '';
+  const tint = s.stage === 'done' ? 'var(--green-t)' : 'var(--blue-t)', rows = [];
+  if (r.ahead) {
+    const ref = s.landed && s.landed !== 'unknown' ? `<code>${esc(String(s.landed).slice(0, 9))}</code>` : '';
+    rows.push(`<div class="o">${outIcon('commits', tint)}<b>${r.ahead}</b><span>${r.ahead === 1 ? 'commit' : 'commits'}</span>${ref}</div>`);
+  }
+  if (r.outputs && r.outputs.length) {
+    const n = r.outputs.length;
+    rows.push(`<button class="o" onclick="openCard('${esc(c.task.id)}')">${outIcon('files', tint)}<b>${n}</b><span>${n === 1 ? 'file' : 'files'}</span></button>`);
+  }
+  if (r.plan) rows.push(`<div class="o">${outIcon('action', 'var(--amber-t)')}<b>1</b><span>action</span><code>apply.ps1</code></div>`);
+  return rows.length ? `<ul class="c-out">${rows.map(x => `<li>${x}</li>`).join('')}</ul>` : '';
+}
+function faceStage(c) {
+  if (c.column === 'done') return ['Done', 's-ok'];
+  if (c.column === 'in_flight') {
+    if (c.waiting && !c.live) return ['Waiting', 's-wait'];
+    const cur = stepStates(c).find(st => st.st === 'now');
+    return [cur ? cur.label : 'Work', 's-run'];
+  }
+  return stateOf(c);
+}
+function faceActionsHtml(c) {
+  const s = c.state, id = esc(c.task.id);
+  if (isPlayerGate(s)) {
+    const cur = currentRev(s);
+    return `<div class="cs act grant"><textarea rows="1" placeholder="Changes" enterkeyhint="done" required></textarea><button onclick="grantCard('${id}', this)">Revise</button><button class="ok" onclick="approveCard('${id}', '${cur ? esc(cur.id) : ''}', this)">Approve</button></div>`;
+  }
+  const label = (GRANT[s.stage] || [])[1] || 'Continue';
+  return `<div class="cs act grant"><textarea rows="1" placeholder="Note" enterkeyhint="done"></textarea><button class="ok" onclick="grantCard('${id}', this)">${label}</button></div>`;
+}
+function renderCard(c) {
   const t = c.task, s = c.state;
   const open = `onclick="onCardClick(event, '${esc(t.id)}')"`;
-  const head = `<div class="title">${esc(t.title)}</div>${metaHtml(c)}`;
-
-  if (c.column === 'you' && needsYou(c)) {
-    const cls = isPlayerGate(s) ? 'card ok-ask' : 'card alert';
-    return `<article class="${cls}" ${open}>${head}${youHtml(c, true)}${grantHtml(c)}</article>`;
+  const asks = c.column === 'you' && needsYou(c);
+  if (!asks && c.column !== 'in_flight' && c.column !== 'done') {
+    const why = c.column === 'queued' && c.waiting ? `<div class="meta">${esc(c.waiting)}</div>` : '';
+    return `<article class="row" ${open}><div class="title">${esc(t.title)}</div>${metaHtml(c)}${why}</article>`;
   }
-  if (c.column === 'in_flight') {
-    const foot = [whoHtml(c)];
-    const unblocks = openUnblocks(t, graph).length;
-    if (unblocks) foot.push(`<span>${plural(unblocks, 'card waits', 'cards wait')} on it</span>`);
-    return `<article class="card" ${open}>
-      ${head}
-      ${stepsHtml(c)}
-      ${liveHtml(c)}
-      ${c.said ? `<div class="said">${mdInline(c.said)}</div>` : ''}
-      <div class="foot">${foot.join('')}</div>
-    </article>`;
-  }
-  if (c.column === 'done') {
-    const foot = doneFacts(c);
-    foot.push(doneTailHtml(s));
-    return `<article class="card done" ${open}>${head}<div class="foot">${foot.join('')}</div></article>`;
-  }
-  const why = c.column === 'queued' && c.waiting ? `<div class="meta">${esc(c.waiting)}</div>` : '';
-  return `<article class="row" ${open}>${head}${why}</article>`;
+  const [word, tone] = faceStage(c);
+  const secs = c.live ? now() - c.live.started_at : c.column === 'done' ? spentTotal(c) : c.since ? now() - c.since : 0;
+  const cls = asks ? (isPlayerGate(s) ? 'card ok-ask' : 'card alert') : 'card';
+  return `<article class="${cls}" ${open}>
+    <div class="c-head">
+      <div class="c-top">${priHtml(t.priority)}<span class="st ${tone}">${esc(word)}</span><span class="t">${secs ? fmtDur(secs) : ''}</span></div>
+      <div class="title">${esc(t.title)}</div>
+      <div class="c-id">${esc(t.id)}</div>
+      ${trackHtml(c)}
+    </div>
+    ${c.column === 'in_flight' ? liveHtml(c) : ''}
+    ${asks ? youHtml(c, true) : ''}
+    ${outputsHtml(c)}
+    ${asks ? faceActionsHtml(c) : ''}
+  </article>`;
 }
 
 function onCardClick(ev, id) {
@@ -1403,6 +1397,7 @@ function showSheet(title, html, keepScroll) {
   modal.scrollTop = prevTop;
 }
 document.getElementById('sheet').addEventListener('close', () => {
+  settingsOpen = false;
   openCardId = null;
   openCardCanAttach = false;
   openCardOutputs = null;
@@ -1434,39 +1429,32 @@ function archiveExpiry(c, days) {
   return left <= 0 ? 'Expires on next tick' : `Deletes in ${fmtDur(left)}`;
 }
 
-function openSummary() {
+let settingsOpen = false;
+function openSettings(keepScroll) {
   const st = STATE;
-  const flying = st.cards.filter(c => c.column === 'in_flight');
-  const running = st.cards.filter(c => c.state.running);
   const archived = st.cards.filter(c => c.column === 'archived').sort((a, b) => b.since - a.since);
   const tk = st.tickets;
-  let html = `<div class="status"><div class="status-head">${st.paused ? 'Paused' : 'Running'}${st.paused
-      ? `<button class="ok" onclick="postAction('/api/resume', null, this)">Resume</button>`
-      : `<button onclick="postAction('/api/pause', null, this)">Pause launching</button>`}</div>
-    <div class="facts-line"><span>${st.paused ? 'Nothing new launches; cards in flight keep running.' : 'New jobs launch as slots and tickets free up.'}</span></div></div>`;
   const rows = [
-    ['Slots', `<b>${slotsBusy(st)}</b> of ${st.slots} busy`],
-    ['Jobs', `${running.length} running, ${flying.length - flying.filter(c => c.state.running).length} waiting`],
-    ['CPU', tk ? `${tk.held} of ${tk.budget} tickets held, ${tk.waiting} waiting${tk.admit ? '' : '; memory is short, nothing new starts'}` : 'Idle: no broker running'],
+    ['Launching', st.paused
+      ? `<button class="ok" onclick="postAction('/api/resume', null, this)">Resume</button>`
+      : `<button onclick="postAction('/api/pause', null, this)">Pause</button>`],
+    ['Slots', `<div class="slots"><button aria-label="Fewer slots" onclick="setSlots(-1, this)">−</button><span><b>${slotsBusy(st)}</b> / <b>${st.slots}</b></span><button aria-label="More slots" onclick="setSlots(1, this)">+</button></div>`],
+    ['CPU', tk ? `<b>${tk.held}</b> / ${tk.budget}${tk.admit ? '' : ' · low memory'}` : '–'],
     ['Base', esc(st.base_branch), true],
   ];
   if (st.hold) rows.push(['Hold', esc(st.hold)]);
-  html += `<section class="sec"><h3>Capacity</h3>${fieldsHtml(rows)}</section>`;
-  html += `<section class="sec"><h3>Running now <small>${running.length}</small></h3>${running.length ? `<div class="jobs">${running.map(c => {
-    const kind = c.state.running.kind;
-    return `<div class="row" onclick="openCard('${esc(c.task.id)}')"><div class="title">${esc(c.task.title)}</div>
-      <div class="meta">${priHtml(c.task.priority)}<span class="id">${esc(c.task.id)}</span><span class="state ${kind === 'merge' || kind === 'after_merge' || kind === 'apply' ? 's-merge' : 's-run'}">${DOING[kind]}${AGENT_JOBS.includes(kind) ? ` · ${roleName(c, kind)}` : ''}</span></div></div>`;
-  }).join('')}</div>` : '<div class="empty">Nothing</div>'}</section>`;
+  let html = `<section class="sec"><h3>Run</h3>${fieldsHtml(rows)}</section>`;
   if (archived.length) {
     html += `<section class="sec"><h3>Archived <small>${archived.length}</small></h3><div class="jobs">${archived.map(c =>
       `<div class="row" onclick="openCard('${esc(c.task.id)}')"><div class="title">${esc(c.task.title)}</div>
         <div class="meta">${priHtml(c.task.priority)}<span class="id">${esc(c.task.id)}</span><span class="state s-quiet">${esc(archiveExpiry(c, st.archive_days))}</span></div></div>`
     ).join('')}</div></section>`;
   }
-  html += `<section class="sec"><h3>New cards</h3>${rolesForm(st.new_cards, '/api/defaults', 'Who works and reviews each card you add from now on.')}</section>`;
+  html += `<section class="sec"><h3>New cards</h3>${rolesForm(st.new_cards, '/api/defaults')}</section>`;
   openCardId = null;
   openCardCanAttach = false;
-  showSheet('Summary', html);
+  settingsOpen = true;
+  showSheet('Settings', html, keepScroll);
 }
 
 function nowHtml(c) {
@@ -1505,7 +1493,7 @@ function nowHtml(c) {
     if (l.tokens) facts.push(`<span><b>${fmtTokens(l.tokens)}</b> tokens</span>`);
   } else facts.push(`<span>for <b>${fmtDur(now() - c.since)}</b></span>`);
   facts.push(`<span>${plural(s.remaining, 'try', 'tries')} left</span>`);
-  return `<div class="status"><div class="status-head">${word}</div>${stepsHtml(c)}${liveHtml(c)}<div class="facts-line">${facts.join('')}</div></div>`;
+  return `<div class="status"><div class="status-head">${word}</div>${trackHtml(c)}${liveHtml(c)}<div class="facts-line">${facts.join('')}</div></div>`;
 }
 
 async function openCard(id, keepDraft) {
@@ -1559,7 +1547,7 @@ async function openCard(id, keepDraft) {
     settings += `<div class="fields"><label>Priority</label><div class="seg">${STATE.priorities.map(p => p === t.priority
       ? `<button class="on ${priClass(p)}" disabled>${p}</button>`
       : `<button onclick="postAction('/api/priority/${eid}', { priority: '${p}' }, this)">${p}</button>`).join('')}</div></div>`;
-    settings += `<div class="sub">Agents</div>${rolesForm(t, `/api/assign/${encodeURIComponent(t.id)}`, "Takes effect from the card's next job. A new worker starts a fresh session.")}`;
+    settings += `<div class="sub">Agents</div>${rolesForm(t, `/api/assign/${encodeURIComponent(t.id)}`)}`;
   } else {
     settings += fieldsHtml([['Worker', roleName(c, 'work')], ['Reviewer', t.reviewer ? roleName(c, 'review') : 'None']]);
   }
@@ -1605,6 +1593,7 @@ async function openCard(id, keepDraft) {
     const parkBtn = s.stage !== 'parked' ? `<button onclick="postAction('/api/stop/${eid}', null, this)">Park</button>` : '';
     html += `<div class="stop-zone"><p>${archNote}</p>${parkBtn}<button onclick="postAction('/api/archive/${eid}', null, this)">Archive</button><button class="danger" onclick="deleteCard('${eid}', '${br}', this)">Delete…</button></div>`;
   }
+  settingsOpen = false;
   openCardId = t.id;
   openCardCanAttach = Boolean(data.can_attach);
   showSheet(t.title, html, Boolean(keepDraft));
@@ -1615,7 +1604,7 @@ async function openCard(id, keepDraft) {
   }
 }
 
-function rolesForm(r, url, note) {
+function rolesForm(r, url) {
   const agents = (pick, none) => [`<option value=""${pick ? '' : ' selected'}>${esc(none)}</option>`]
     .concat(STATE.agents.map(a => `<option value="${esc(a.cli)}"${a.cli === pick ? ' selected' : ''}>${esc(a.label)}</option>`)).join('');
   return `<form class="fields" onsubmit="saveRoles(event, '${esc(url)}')">
@@ -1624,7 +1613,7 @@ function rolesForm(r, url, note) {
     <div class="sep"></div>
     <label>Reviewer</label><select name="reviewer" onchange="pickAgent(this, 'review_model')">${agents(r.reviewer, 'No review')}</select>
     <label>Model</label><select name="review_model"${r.reviewer ? '' : ' disabled'}>${modelOptions(r.reviewer, r.review_model)}</select>
-    <div class="full"><p>${note}</p><button class="primary">Save</button></div>
+    <div class="full"><button class="primary">Save</button></div>
   </form>`;
 }
 function pickAgent(sel, field) {
@@ -1894,7 +1883,6 @@ function connectSSE() {
   };
   es.onerror = () => {
     document.body.classList.add('offline');
-    document.getElementById('runState').textContent = 'Offline';
     es.close();
     setTimeout(connectSSE, 2000);
   };
@@ -1903,7 +1891,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) refr
 const LINK = new URLSearchParams(location.hash.slice(1));
 if (LINK.get('tab')) pickedTab = LINK.get('tab');
 refresh().then(() => {
-  if (LINK.has('summary')) openSummary();
+  if (LINK.has('settings')) openSettings();
   else if (LINK.get('open')) openCard(LINK.get('open'));
 });
 connectSSE();
