@@ -5,7 +5,7 @@ use crate::{
     machine::{Event, JobKind, Stage, TaskState},
     model::{DEFAULT_WORKER, PRIORITIES, Roles, Task},
     runner::View,
-    store::{Attachment, Entry, FeedLine, MAX_ATTACHMENT_BYTES, SlotLive, Store, sniff_image},
+    store::{ATTACHMENT_MIMES, Attachment, Entry, FeedLine, MAX_ATTACHMENT_BYTES, SlotLive, Store},
 };
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
@@ -90,17 +90,37 @@ pub fn enqueue(
     notes: Option<String>,
     attachments: &[(String, Vec<u8>)],
 ) -> Result<String> {
+    let refs: Vec<(&str, &[u8])> = attachments.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
+    enqueue_with(store, title, priority, notes, |id| {
+        store.add_attachments_holding_lock(id, &refs)?;
+        Ok(())
+    })
+}
+
+/// Create a new card and atomically adopt images previously uploaded via `stage_attachment`.
+pub fn enqueue_staged(
+    store: &Store,
+    title: &str,
+    priority: &str,
+    notes: Option<String>,
+    staged: &[String],
+) -> Result<String> {
+    enqueue_with(store, title, priority, notes, |id| {
+        store.commit_staged_holding_lock(id, staged)?;
+        Ok(())
+    })
+}
+
+fn enqueue_with(
+    store: &Store,
+    title: &str,
+    priority: &str,
+    notes: Option<String>,
+    attach: impl FnOnce(&str) -> Result<()>,
+) -> Result<String> {
     check_priority(priority)?;
-    for (_, bytes) in attachments {
-        if bytes.is_empty() {
-            bail!("attachment is empty");
-        }
-        if bytes.len() > MAX_ATTACHMENT_BYTES {
-            bail!("attachment exceeds {} MiB limit", MAX_ATTACHMENT_BYTES / (1024 * 1024));
-        }
-        sniff_image(bytes)?;
-    }
     let mut id = String::new();
+    let mut attach = Some(attach);
     store.edit_queue(|q| {
         let stem: String = title
             .to_lowercase()
@@ -113,16 +133,34 @@ pub fn enqueue(
             .collect::<Vec<_>>()
             .join("-");
         id = (1..).map(|n| if n == 1 { stem.clone() } else { format!("{stem}-{n}") }).find(|c| q.tasks.iter().all(|t| &t.id != c)).unwrap_or_default();
-        // Write attachments while holding `.lock` before `queue.toml` is updated, so the runner
-        // can never launch the new card before its images are on disk.
-        for (name, bytes) in attachments {
-            store.add_attachment_holding_lock(&id, name, bytes)?;
+        // Write/move attachments while holding `.lock` before `queue.toml` is updated, so the
+        // runner can never launch the new card before its images are on disk.
+        if let Some(f) = attach.take() {
+            f(&id)?;
         }
         let roles = q.policy.new_cards.clone();
         q.tasks.push(Task { id: id.clone(), title: title.into(), priority: priority.into(), notes, roles, ..Default::default() });
         Ok(())
     })?;
     Ok(id)
+}
+
+/// Whether attachments may be added or removed on a card right now: only while idle and guaranteed
+/// to reach its worker on its next run (queued, decide, parked, or archived).
+pub fn can_attach(state: &TaskState) -> Result<()> {
+    if state.running.is_some() {
+        bail!("card is running; stop it first to change attachments");
+    }
+    match state.stage {
+        Stage::Work | Stage::Decide { .. } | Stage::Parked | Stage::Archived => Ok(()),
+        Stage::Check | Stage::Review | Stage::Ready => {
+            bail!("card has already finished work; stop it first to change attachments")
+        }
+        Stage::BaseBroken { .. } => {
+            bail!("card is waiting for base to be fixed (re-check skips the worker); stop it first to change attachments")
+        }
+        Stage::Landed { .. } => bail!("card has already landed"),
+    }
 }
 
 /// Read an image file from disk for `attach` / `enqueue`, enforcing the size cap before reading.
@@ -136,28 +174,41 @@ pub fn read_image_file(path: &Path) -> Result<(String, Vec<u8>)> {
     Ok((name, bytes))
 }
 
-/// Attach an image to an existing non-landed card.
+/// Validate and stage one image upload before a new card is enqueued.
+pub fn stage_attachment(store: &Store, filename: &str, bytes: &[u8]) -> Result<Attachment> {
+    store.stage_attachment(filename, bytes)
+}
+
+/// Attach an image to an existing card whose next run will hand it to the worker.
 pub fn attach(store: &Store, id: &str, filename: &str, bytes: &[u8]) -> Result<Attachment> {
-    let (_, state) = card_of(store, id)?;
-    if state.is_landed() {
-        bail!("{id} has already landed");
+    store.locked(|| {
+        let (_, state) = card_of(store, id)?;
+        can_attach(&state)?;
+        Ok(store.add_attachments_holding_lock(id, &[(filename, bytes)])?.pop().unwrap())
+    })
+}
+
+/// Atomically validate and attach one or more image files from disk to an existing card.
+pub fn attach_files(store: &Store, id: &str, paths: &[std::path::PathBuf]) -> Result<Vec<Attachment>> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
     }
-    store.add_attachment(id, filename, bytes)
+    let loaded: Vec<(String, Vec<u8>)> = paths.iter().map(|p| read_image_file(p)).collect::<Result<_>>()?;
+    let refs: Vec<(&str, &[u8])> = loaded.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
+    store.locked(|| {
+        let (_, state) = card_of(store, id)?;
+        can_attach(&state)?;
+        store.add_attachments_holding_lock(id, &refs)
+    })
 }
 
-/// Attach an image file from disk to an existing non-landed card.
-pub fn attach_file(store: &Store, id: &str, path: &Path) -> Result<Attachment> {
-    let (name, bytes) = read_image_file(path)?;
-    attach(store, id, &name, &bytes)
-}
-
-/// Remove an attachment from an existing non-landed card.
+/// Remove an attachment from an existing card whose next run will hand it to the worker.
 pub fn detach(store: &Store, id: &str, name: &str) -> Result<()> {
-    let (_, state) = card_of(store, id)?;
-    if state.is_landed() {
-        bail!("{id} has already landed");
-    }
-    store.remove_attachment(id, name)
+    store.locked(|| {
+        let (_, state) = card_of(store, id)?;
+        can_attach(&state)?;
+        store.remove_attachment_holding_lock(id, name)
+    })
 }
 
 pub fn set_priority(store: &Store, id: &str, priority: &str) -> Result<()> {
@@ -225,6 +276,8 @@ pub struct Status {
     pub default_worker: &'static str,
     /// A card's priorities, most urgent first.
     pub priorities: [&'static str; 4],
+    /// Accepted attachment MIME types (`store::ATTACHMENT_MIMES`).
+    pub attachment_mimes: [&'static str; 4],
     /// Who works and reviews the cards the player adds.
     pub new_cards: Roles,
     pub hold: Option<String>,
@@ -357,7 +410,7 @@ pub fn status(store: &Store, hold: Option<String>) -> Result<Status> {
     let tickets = wc_tickets::status(&wc_tickets::pipe_name())
         .ok()
         .map(|t| Tickets { held: t.held, budget: t.budget, waiting: t.waiting, admit: t.admit });
-    Ok(Status { agents: agents(), default_worker: DEFAULT_WORKER, priorities: PRIORITIES, new_cards: view.queue.policy.new_cards, slots: view.queue.policy.max_wip, archive_days: view.queue.policy.archive_days, base_branch: view.queue.policy.base_branch, paused, hold, tickets, cards })
+    Ok(Status { agents: agents(), default_worker: DEFAULT_WORKER, priorities: PRIORITIES, attachment_mimes: ATTACHMENT_MIMES, new_cards: view.queue.policy.new_cards, slots: view.queue.policy.max_wip, archive_days: view.queue.policy.archive_days, base_branch: view.queue.policy.base_branch, paused, hold, tickets, cards })
 }
 
 /// Read-only view of the card's branch against base right now (empty before the first commit or
@@ -395,6 +448,8 @@ pub struct CardDetail {
     pub journal: Vec<crate::store::Entry>,
     pub feed: Vec<FeedLine>,
     pub attachments: Vec<Attachment>,
+    /// Whether attachments may be added or removed right now (`can_attach`).
+    pub can_attach: bool,
 }
 
 pub fn card(store: &Store, id: &str) -> Result<CardDetail> {
@@ -409,6 +464,7 @@ pub fn card(store: &Store, id: &str) -> Result<CardDetail> {
         journal: store.journal(id)?,
         feed: store.feed_tail(id, 200),
         attachments: store.attachments(id),
+        can_attach: can_attach(&state).is_ok(),
         task,
         state,
         branch,
@@ -531,5 +587,31 @@ mod tests {
         assert!(!git::git_ok(&repo, &["rev-parse", "--verify", "--quiet", "refs/heads/orch/blast"]));
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn can_attach_allows_only_idle_stages_whose_next_run_reaches_the_worker() {
+        use crate::machine::{Rules, Running};
+        let mut s = TaskState::new(Rules { tries: 3, max_batch: 4, review: true });
+        for ok in [Stage::Work, Stage::Decide { reason: "x".into() }, Stage::Parked, Stage::Archived] {
+            s.stage = ok;
+            s.running = None;
+            assert!(can_attach(&s).is_ok(), "{:?}", s.stage);
+        }
+        // Running work refuses.
+        s.stage = Stage::Work;
+        s.running = Some(Running { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() });
+        assert!(can_attach(&s).is_err());
+        s.running = None;
+        for blocked in [
+            Stage::Check,
+            Stage::Review,
+            Stage::Ready,
+            Stage::BaseBroken { base: "b".into(), report: "r".into() },
+            Stage::Landed { commit: "c".into() },
+        ] {
+            s.stage = blocked;
+            assert!(can_attach(&s).is_err(), "{:?}", s.stage);
+        }
     }
 }

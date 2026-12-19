@@ -102,7 +102,7 @@
   .add-bar input { flex: 1 1 200px; }
   .add-bar .actions { display: flex; gap: 8px; margin-left: auto; }
   .att-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; }
-  .att-hint { font-size: 12px; color: var(--faint); }
+  .att-hint, .att-note { font-size: 12px; color: var(--faint); }
   @media (pointer: coarse) { .att-hint { display: none; } }
   .thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
   .thumb {
@@ -410,7 +410,7 @@
   <input id="addTitle" placeholder="Card title" enterkeyhint="next" />
   <textarea id="addNotes" rows="2" placeholder="Notes (optional)"></textarea>
   <div class="att-bar">
-    <input id="addFiles" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden onchange="stageAddFiles(this.files); this.value=''" />
+    <input id="addFiles" type="file" multiple hidden onchange="stageAddFiles(this.files); this.value=''" />
     <button type="button" onclick="document.getElementById('addFiles').click()">+ Image</button>
     <span class="att-hint">or paste / drop screenshots</span>
     <div id="addThumbs" class="thumbs"></div>
@@ -435,7 +435,7 @@
   </div>
   <div id="sheetBody"></div>
 </dialog>
-<input id="cardFiles" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden onchange="uploadCardFiles(this.files); this.value=''" />
+<input id="cardFiles" type="file" multiple hidden onchange="uploadCardFiles(this.files); this.value=''" />
 <dialog id="lightbox" class="lightbox" onclick="if (event.target === this) this.close()">
   <div class="sh-head">
     <strong id="lbTitle">Image</strong>
@@ -461,9 +461,8 @@ let STATE = null;
 // Set once the player picks a tab; until then the phone opens on whatever needs them.
 let pickedTab = null;
 let openCardId = null;
-let openCardLanded = false;
+let openCardCanAttach = false;
 let stagedAdd = [];
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
 const now = () => Math.floor(Date.now() / 1000);
 function esc(s) {
@@ -955,6 +954,10 @@ function render(st) {
   document.getElementById('holdText').textContent = st.hold ? `Holding: ${st.hold}. Nothing new launches until it clears.` : '';
   document.getElementById('slotsBusy').textContent = slotsBusy(st);
   document.getElementById('slotsMax').textContent = st.slots;
+  if (st.attachment_mimes) {
+    const accept = st.attachment_mimes.join(',');
+    for (const id of ['addFiles', 'cardFiles']) document.getElementById(id).accept = accept;
+  }
 
   for (const key of COLUMNS) {
     document.getElementById('cnt-' + key).textContent = cols[key].length;
@@ -1054,7 +1057,7 @@ function showSheet(title, html, keepScroll) {
 }
 document.getElementById('sheet').addEventListener('close', () => {
   openCardId = null;
-  openCardLanded = false;
+  openCardCanAttach = false;
 });
 function openLightbox(src, name, bytes) {
   const size = bytes ? ` · ${fmtBytes(bytes)}` : '';
@@ -1064,15 +1067,17 @@ function openLightbox(src, name, bytes) {
   img.alt = name;
   document.getElementById('lightbox').showModal();
 }
-function attachmentsHtml(id, list, landed) {
-  if (landed && !list.length) return '';
+function attachmentsHtml(id, list, canAttach, landed) {
+  if (!canAttach && !list.length) return '';
   const thumbs = list.length ? `<div class="thumbs">${list.map(a => {
     const src = `/api/attachment/${encodeURIComponent(id)}/${encodeURIComponent(a.name)}`;
-    const rm = landed ? '' : `<button type="button" class="rm" aria-label="Remove ${esc(a.name)}" data-id="${esc(id)}" data-name="${esc(a.name)}" onclick="detachCardImage(this.dataset.id, this.dataset.name, this)">✕</button>`;
+    const rm = canAttach ? `<button type="button" class="rm" aria-label="Remove ${esc(a.name)}" data-id="${esc(id)}" data-name="${esc(a.name)}" onclick="detachCardImage(this.dataset.id, this.dataset.name, this)">✕</button>` : '';
     return `<div class="thumb"><img src="${src}" alt="${esc(a.name)}" loading="lazy" data-name="${esc(a.name)}" data-bytes="${Number(a.bytes) || 0}" onclick="openLightbox(this.src, this.dataset.name, Number(this.dataset.bytes))" />${rm}</div>`;
   }).join('')}</div>` : '';
-  const add = landed ? '' : `<span class="att-hint">paste or drop</span><button type="button" onclick="document.getElementById('cardFiles').click()">+ Add image</button>`;
-  return `<section class="sec" id="cardImages"><div class="sec-head"><h3>Images${list.length ? `<small>${list.length}</small>` : ''}</h3>${add}</div>${thumbs}</section>`;
+  const right = canAttach
+    ? `<span class="att-hint">paste or drop</span><button type="button" onclick="document.getElementById('cardFiles').click()">+ Add image</button>`
+    : (landed ? '' : '<span class="att-note">stop card to edit</span>');
+  return `<section class="sec" id="cardImages"><div class="sec-head"><h3>Images${list.length ? `<small>${list.length}</small>` : ''}</h3>${right}</div>${thumbs}</section>`;
 }
 
 function archiveExpiry(c, days) {
@@ -1113,7 +1118,7 @@ function openSummary() {
   }
   html += `<section class="sec"><h3>New cards</h3>${rolesForm(st.new_cards, '/api/defaults', 'Who works and reviews each card you add from now on.')}</section>`;
   openCardId = null;
-  openCardLanded = false;
+  openCardCanAttach = false;
   showSheet('Summary', html);
 }
 
@@ -1160,7 +1165,7 @@ async function openCard(id, keepDraft) {
 
   let html = `<div class="meta sh-meta">${priHtml(t.priority)}<span class="id">${eid}</span></div>`;
   html += nowHtml(c);
-  html += attachmentsHtml(t.id, data.attachments || [], s.stage === 'landed');
+  html += attachmentsHtml(t.id, data.attachments || [], Boolean(data.can_attach), s.stage === 'landed');
   html += standingsHtml(data, c);
   if (s.feedback.length) {
     html += `<section class="sec"><h3>For the worker's next turn</h3>${s.feedback.map(f => `<div class="callout warn">${md(f)}</div>`).join('')}</section>`;
@@ -1218,7 +1223,7 @@ async function openCard(id, keepDraft) {
     html += `<div class="stop-zone"><p>${archNote}</p>${parkBtn}<button onclick="postAction('/api/archive/${eid}', null, this)">Archive</button><button class="danger" onclick="deleteCard('${eid}', '${br}', this)">Delete…</button></div>`;
   }
   openCardId = t.id;
-  openCardLanded = s.stage === 'landed';
+  openCardCanAttach = Boolean(data.can_attach);
   showSheet(t.title, html, Boolean(keepDraft));
   if (draft !== null) {
     const ta = document.getElementById('sheetBody').querySelector('.grant textarea');
@@ -1294,6 +1299,10 @@ async function setSlots(delta, btn) {
   if (slots < 1) return;
   await postAction('/api/slots', { slots }, btn);
 }
+async function errText(res) {
+  const txt = await res.text();
+  try { return JSON.parse(txt).error || txt; } catch { return txt; }
+}
 function toggleAdd() {
   const bar = document.getElementById('addBar');
   const pick = document.getElementById('addPriority');
@@ -1302,13 +1311,8 @@ function toggleAdd() {
   if (bar.classList.contains('open')) document.getElementById('addTitle').focus();
   else clearStagedAdd();
 }
-function isImageFile(f) {
-  return f && (f.type ? f.type.startsWith('image/') : /\.(png|jpe?g|webp|gif)$/i.test(f.name || ''));
-}
 function stageAddFiles(files) {
   for (const file of files || []) {
-    if (!isImageFile(file)) { toast(`Skipped ${file.name || 'file'}: only PNG, JPEG, WebP, or GIF images`); continue; }
-    if (file.size > MAX_IMAGE_BYTES) { toast(`${file.name || 'Image'} exceeds 10 MB limit`); continue; }
     stagedAdd.push({ file, url: URL.createObjectURL(file) });
   }
   renderStagedAdd();
@@ -1327,33 +1331,39 @@ function renderStagedAdd() {
   const host = document.getElementById('addThumbs');
   if (!host) return;
   host.innerHTML = stagedAdd.map((it, i) => {
-    const name = it.file.name || 'image.png';
+    const name = it.file.name || 'image';
     return `<div class="thumb"><img src="${it.url}" alt="${esc(name)}" data-name="${esc(name)}" data-bytes="${it.file.size}" onclick="openLightbox(this.src, this.dataset.name, Number(this.dataset.bytes))" /><button type="button" class="rm" aria-label="Remove" onclick="removeStagedAdd(${i})">✕</button></div>`;
   }).join('');
 }
-function fileToPayload(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve({ name: file.name || 'image.png', data: String(reader.result || '') });
-    reader.onerror = () => reject(new Error(`Could not read ${file.name || 'image'}`));
-    reader.readAsDataURL(file);
-  });
+// One raw-binary upload path for both staged new-card uploads (/api/attach) and existing cards (/api/attach/<id>).
+async function uploadImage(url, file) {
+  const name = file.name || 'image';
+  const res = await fetch(`${url}?name=${encodeURIComponent(name)}`, { method: 'POST', body: file });
+  if (res.status === 401) { location.reload(); return null; }
+  if (!res.ok) throw new Error(`${name}: ${await errText(res)}`);
+  return (await res.json()).attachment;
 }
 async function submitAdd(btn) {
   const priority = document.getElementById('addPriority').value;
   const title = document.getElementById('addTitle').value.trim();
   const notes = document.getElementById('addNotes').value.trim();
   if (!title) { document.getElementById('addTitle').focus(); return; }
-  let attachments;
+  const staged = [];
   if (stagedAdd.length) {
+    if (btn) btn.disabled = true;
     try {
-      attachments = await Promise.all(stagedAdd.map(it => fileToPayload(it.file)));
+      for (const it of stagedAdd) {
+        const att = await uploadImage('/api/attach', it.file);
+        if (!att) return;
+        staged.push(att.name);
+      }
     } catch (e) {
       toast(e.message);
+      if (btn) btn.disabled = false;
       return;
     }
   }
-  const ok = await postAction('/api/enqueue', attachments ? { title, priority, notes, attachments } : { title, priority, notes }, btn);
+  const ok = await postAction('/api/enqueue', staged.length ? { title, priority, notes, staged } : { title, priority, notes }, btn);
   if (!ok) return;
   document.getElementById('addTitle').value = '';
   document.getElementById('addNotes').value = '';
@@ -1362,19 +1372,15 @@ async function submitAdd(btn) {
 }
 async function uploadCardFiles(files) {
   const id = openCardId;
-  if (!id || openCardLanded) return;
+  if (!id || !openCardCanAttach) return;
   let uploaded = 0;
   for (const file of files || []) {
-    if (!isImageFile(file)) { toast(`Skipped ${file.name || 'file'}: only PNG, JPEG, WebP, or GIF images`); continue; }
-    if (file.size > MAX_IMAGE_BYTES) { toast(`${file.name || 'Image'} exceeds 10 MB limit`); continue; }
-    const name = file.name || 'image.png';
     try {
-      const res = await fetch(`/api/attach/${encodeURIComponent(id)}?name=${encodeURIComponent(name)}`, { method: 'POST', body: file });
-      if (res.status === 401) { location.reload(); return; }
-      if (!res.ok) { toast(`Upload failed: ${(await res.text()).slice(0, 160)}`); continue; }
+      const att = await uploadImage(`/api/attach/${encodeURIComponent(id)}`, file);
+      if (!att) return;
       uploaded++;
     } catch (e) {
-      toast(`Upload failed: ${e.message}`);
+      toast(e.message);
     }
   }
   if (uploaded) {
@@ -1388,7 +1394,7 @@ async function detachCardImage(id, name, btn) {
   try {
     const res = await fetch(`/api/detach/${encodeURIComponent(id)}/${encodeURIComponent(name)}`, { method: 'POST' });
     if (res.status === 401) { location.reload(); return; }
-    if (!res.ok) { toast(`Remove failed: ${(await res.text()).slice(0, 160)}`); return; }
+    if (!res.ok) { toast(await errText(res)); return; }
     await refresh();
     if (openCardId === id) await openCard(id, true);
   } catch (e) {
@@ -1414,11 +1420,11 @@ function bindDropZone(el, canDrop, onFiles) {
   });
 }
 bindDropZone(document.getElementById('addBar'), () => document.getElementById('addBar').classList.contains('open'), stageAddFiles);
-bindDropZone(document.getElementById('sheet'), () => Boolean(openCardId && !openCardLanded), uploadCardFiles);
+bindDropZone(document.getElementById('sheet'), () => Boolean(openCardId && openCardCanAttach), uploadCardFiles);
 document.addEventListener('paste', ev => {
-  const files = [...(ev.clipboardData?.items || [])].filter(it => it.kind === 'file' && it.type.startsWith('image/')).map(it => it.getAsFile()).filter(Boolean);
+  const files = [...(ev.clipboardData?.items || [])].filter(it => it.kind === 'file').map(it => it.getAsFile()).filter(Boolean);
   if (!files.length) return;
-  if (document.getElementById('sheet').open && openCardId && !openCardLanded) {
+  if (document.getElementById('sheet').open && openCardId && openCardCanAttach) {
     ev.preventDefault();
     uploadCardFiles(files);
   } else if (document.getElementById('addBar').classList.contains('open')) {

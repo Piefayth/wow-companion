@@ -16,11 +16,14 @@ use std::{
     fs::{self, File, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 /// Maximum size of one uploaded image attachment (10 MiB).
 pub const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
+/// Supported image MIME types, single source of truth shared with the board UI.
+pub const ATTACHMENT_MIMES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attachment {
@@ -282,37 +285,102 @@ impl Store {
 
     /// Save one image under `attachments/<id>/`, sniffing format from magic bytes.
     pub fn add_attachment(&self, id: &str, filename: &str, bytes: &[u8]) -> Result<Attachment> {
-        self.locked(|| self.add_attachment_holding_lock(id, filename, bytes))
+        self.locked(|| Ok(self.add_attachments_holding_lock(id, &[(filename, bytes)])?.pop().unwrap()))
     }
 
+    /// Validate an entire batch of images before writing any file under `attachments/<id>/`.
     /// Caller holds `.lock`.
-    pub fn add_attachment_holding_lock(&self, id: &str, filename: &str, bytes: &[u8]) -> Result<Attachment> {
+    pub fn add_attachments_holding_lock(&self, id: &str, images: &[(&str, &[u8])]) -> Result<Vec<Attachment>> {
+        if images.is_empty() {
+            return Ok(Vec::new());
+        }
         if !safe_segment(id) {
             bail!("invalid card id {id:?}");
         }
-        if bytes.is_empty() {
-            bail!("attachment is empty");
+        let checked: Vec<(&str, &str, &[u8], &str)> = images
+            .iter()
+            .map(|(filename, bytes)| {
+                let (ext, mime) = validate_attachment(bytes)?;
+                Ok((*filename, ext, *bytes, mime))
+            })
+            .collect::<Result<_>>()?;
+        let dir = self.attachments_dir(id);
+        let existed = dir.exists();
+        fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+        let mut next = next_attachment_seq(&dir);
+        let mut created_paths: Vec<PathBuf> = Vec::with_capacity(checked.len());
+        let mut out = Vec::with_capacity(checked.len());
+        for (filename, ext, bytes, mime) in checked {
+            let name = format!("{next:02}-{}-{}.{ext}", clean_stem(filename), short_hash(bytes));
+            next += 1;
+            let path = dir.join(&name);
+            if let Err(e) = write_atomic(&path, bytes) {
+                for p in &created_paths {
+                    let _ = fs::remove_file(p);
+                }
+                if !existed {
+                    let _ = fs::remove_dir(&dir);
+                }
+                return Err(e);
+            }
+            created_paths.push(path);
+            out.push(Attachment { name, mime: mime.into(), bytes: bytes.len() as u64 });
         }
-        if bytes.len() > MAX_ATTACHMENT_BYTES {
-            bail!("attachment exceeds {} MiB limit", MAX_ATTACHMENT_BYTES / (1024 * 1024));
+        Ok(out)
+    }
+
+    /// Validate and stage one uploaded image under `tmp/` before a new card exists.
+    /// Unused staged files are cleaned automatically by `runner::sweep_tmp`.
+    pub fn stage_attachment(&self, filename: &str, bytes: &[u8]) -> Result<Attachment> {
+        let (ext, mime) = validate_attachment(bytes)?;
+        let tmp = self.root.join("tmp");
+        fs::create_dir_all(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let name = format!("staged-{}-{seq}-{}-{}.{ext}", std::process::id(), clean_stem(filename), short_hash(bytes));
+        write_atomic(&tmp.join(&name), bytes)?;
+        Ok(Attachment { name, mime: mime.into(), bytes: bytes.len() as u64 })
+    }
+
+    /// Atomically move previously staged uploads from `tmp/` into `attachments/<id>/`.
+    /// Validates every staged name exists before moving any file. Caller holds `.lock`.
+    pub fn commit_staged_holding_lock(&self, id: &str, staged_names: &[String]) -> Result<Vec<Attachment>> {
+        if staged_names.is_empty() {
+            return Ok(Vec::new());
         }
-        let (ext, mime) = sniff_image(bytes)?;
+        if !safe_segment(id) {
+            bail!("invalid card id {id:?}");
+        }
+        let tmp = self.root.join("tmp");
+        let mut sources: Vec<(PathBuf, &str, &str, u64)> = Vec::with_capacity(staged_names.len());
+        for staged in staged_names {
+            if !safe_segment(staged) {
+                bail!("invalid staged attachment {staged:?}");
+            }
+            let Some(tail) = strip_staged_prefix(staged) else {
+                bail!("invalid staged attachment {staged:?}");
+            };
+            let Some(mime) = mime_for_name(staged) else {
+                bail!("unsupported staged attachment {staged:?}");
+            };
+            let src = tmp.join(staged);
+            let meta = fs::metadata(&src).with_context(|| format!("missing staged attachment {staged}"))?;
+            if !meta.is_file() {
+                bail!("missing staged attachment {staged}");
+            }
+            sources.push((src, tail, mime, meta.len()));
+        }
         let dir = self.attachments_dir(id);
         fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
-        let next = fs::read_dir(&dir)
-            .ok()
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|e| e.file_name().to_str()?.split('-').next()?.parse::<u32>().ok())
-            .max()
-            .unwrap_or(0)
-            + 1;
-        let stem = clean_stem(filename);
-        let hash = short_hash(bytes);
-        let name = format!("{next:02}-{stem}-{hash}.{ext}");
-        write_atomic(&dir.join(&name), bytes)?;
-        Ok(Attachment { name, mime: mime.into(), bytes: bytes.len() as u64 })
+        let mut next = next_attachment_seq(&dir);
+        let mut out = Vec::with_capacity(sources.len());
+        for (src, tail, mime, bytes) in sources {
+            let name = format!("{next:02}-{tail}");
+            next += 1;
+            fs::rename(&src, dir.join(&name)).with_context(|| format!("moving staged attachment to {id}/{name}"))?;
+            out.push(Attachment { name, mime: mime.into(), bytes });
+        }
+        Ok(out)
     }
 
     /// Read an attached image's bytes and MIME type; rejects any path traversal or non-image name.
@@ -324,15 +392,18 @@ impl Store {
 
     /// Remove an attached image from `attachments/<id>/`.
     pub fn remove_attachment(&self, id: &str, name: &str) -> Result<()> {
+        self.locked(|| self.remove_attachment_holding_lock(id, name))
+    }
+
+    /// Caller holds `.lock`.
+    pub fn remove_attachment_holding_lock(&self, id: &str, name: &str) -> Result<()> {
         let (path, _) = self.checked_attachment_path(id, name)?;
-        self.locked(|| {
-            fs::remove_file(&path).with_context(|| format!("removing attachment {id}/{name}"))?;
-            let dir = self.attachments_dir(id);
-            if fs::read_dir(&dir).ok().is_some_and(|mut it| it.next().is_none()) {
-                let _ = fs::remove_dir(dir);
-            }
-            Ok(())
-        })
+        fs::remove_file(&path).with_context(|| format!("removing attachment {id}/{name}"))?;
+        let dir = self.attachments_dir(id);
+        if fs::read_dir(&dir).ok().is_some_and(|mut it| it.next().is_none()) {
+            let _ = fs::remove_dir(dir);
+        }
+        Ok(())
     }
 
     fn checked_attachment_path(&self, id: &str, name: &str) -> Result<(PathBuf, &'static str)> {
@@ -407,8 +478,38 @@ fn mime_for_name(name: &str) -> Option<&'static str> {
     }
 }
 
+fn next_attachment_seq(dir: &Path) -> u32 {
+    fs::read_dir(dir)
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.split('-').next()?.parse::<u32>().ok())
+        .max()
+        .unwrap_or(0)
+        + 1
+}
+
+/// Strip `staged-<pid>-<seq>-` to recover `<stem>-<hash>.<ext>`.
+fn strip_staged_prefix(name: &str) -> Option<&str> {
+    let rest = name.strip_prefix("staged-")?;
+    let (_, rest) = rest.split_once('-')?;
+    let (_, tail) = rest.split_once('-')?;
+    (!tail.is_empty()).then_some(tail)
+}
+
+fn validate_attachment(bytes: &[u8]) -> Result<(&'static str, &'static str)> {
+    if bytes.is_empty() {
+        bail!("attachment is empty");
+    }
+    if bytes.len() > MAX_ATTACHMENT_BYTES {
+        bail!("attachment exceeds {} MiB limit", MAX_ATTACHMENT_BYTES / (1024 * 1024));
+    }
+    sniff_image(bytes)
+}
+
 /// Sniff image format from magic bytes so non-image payloads can never be stored or served.
-pub fn sniff_image(bytes: &[u8]) -> Result<(&'static str, &'static str)> {
+fn sniff_image(bytes: &[u8]) -> Result<(&'static str, &'static str)> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Ok(("png", "image/png"))
     } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
@@ -442,47 +543,6 @@ fn clean_stem(filename: &str) -> String {
 fn short_hash(bytes: &[u8]) -> String {
     let digest = Sha1::digest(bytes);
     format!("{:02x}{:02x}{:02x}", digest[0], digest[1], digest[2])
-}
-
-pub(crate) fn b64_encode(input: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    for chunk in input.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
-        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(T[((n >> 18) & 63) as usize] as char);
-        out.push(T[((n >> 12) & 63) as usize] as char);
-        out.push(if chunk.len() > 1 { T[((n >> 6) & 63) as usize] as char } else { '=' });
-        out.push(if chunk.len() > 2 { T[(n & 63) as usize] as char } else { '=' });
-    }
-    out
-}
-
-pub(crate) fn b64_decode(input: &str) -> Result<Vec<u8>> {
-    let mut out = Vec::with_capacity(input.len() * 3 / 4);
-    let mut buf: u32 = 0;
-    let mut bits: u8 = 0;
-    for b in input.bytes() {
-        let v = match b {
-            b'A'..=b'Z' => b - b'A',
-            b'a'..=b'z' => b - b'a' + 26,
-            b'0'..=b'9' => b - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            b'=' | b'\r' | b'\n' | b' ' | b'\t' => continue,
-            _ => bail!("invalid base64 byte {b}"),
-        };
-        buf = (buf << 6) | (v as u32);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((buf >> bits) as u8);
-            buf &= (1u32 << bits) - 1;
-        }
-    }
-    Ok(out)
 }
 
 #[cfg(test)]
@@ -586,14 +646,19 @@ mod tests {
         assert!(!store.attachments_dir("c1").exists());
         let a_new = store.add_attachment("c1", "My Screenshot (1).PNG", b"\x89PNG\r\n\x1a\ndifferent")?;
         assert_ne!(a_new.name, a1.name, "different content produces a distinct filename");
-        Ok(())
-    }
 
-    #[test]
-    fn base64_roundtrip_matches_rfc_vectors() {
-        assert_eq!(b64_encode(b"hello world"), "aGVsbG8gd29ybGQ=");
-        assert_eq!(b64_decode("aGVsbG8gd29ybGQ=").unwrap(), b"hello world");
-        assert_eq!(b64_encode(b"a"), "YQ==");
-        assert_eq!(b64_decode("YQ==").unwrap(), b"a");
+        // Batch validation rejects the whole batch before writing any file.
+        assert!(store.locked(|| store.add_attachments_holding_lock("c2", &[("ok.png", png), ("bad.bmp", b"BM\x00\x00")])).is_err());
+        assert!(!store.attachments_dir("c2").exists(), "failed batch leaves no partial files");
+
+        // Staging and committing moves staged files atomically into attachments/<id>/.
+        let staged = store.stage_attachment("shot.png", png)?;
+        assert!(staged.name.starts_with("staged-") && store.root.join("tmp").join(&staged.name).is_file());
+        let committed = store.locked(|| store.commit_staged_holding_lock("c3", std::slice::from_ref(&staged.name)))?;
+        assert_eq!(committed.len(), 1);
+        assert!(committed[0].name.starts_with("01-shot-") && committed[0].name.ends_with(".png"));
+        assert!(!store.root.join("tmp").join(&staged.name).exists());
+        assert!(store.locked(|| store.commit_staged_holding_lock("c3", &["../evil.png".into()])).is_err());
+        Ok(())
     }
 }

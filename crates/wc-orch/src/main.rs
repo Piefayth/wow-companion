@@ -225,14 +225,11 @@ fn main() -> Result<()> {
             }
         }
         Cmd::Grant { id, attach, answer } => {
-            for path in &attach {
-                commands::attach_file(&store, &id, path)?;
-            }
+            commands::attach_files(&store, &id, &attach)?;
             commands::grant(&store, &id, Some(answer.join(" ")).filter(|a| !a.trim().is_empty()))?;
         }
         Cmd::Attach { id, files } => {
-            for path in &files {
-                let att = commands::attach_file(&store, &id, path)?;
+            for att in commands::attach_files(&store, &id, &files)? {
                 println!("{}", att.name);
             }
         }
