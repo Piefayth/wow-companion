@@ -1,18 +1,20 @@
 use super::{
-    Environment, FileHasher, Plan, PrepKind, Scratch, State, cargo_suite_digest, command, plan,
-    prerequisites,
+    ADDON_DEPS_ENV, ADDON_DEPS_ROOT_ENV, AddonDeps, Environment, FileHasher, Plan, PrepKind,
+    Scratch, State, addon_deps_files, addon_deps_path, affected_cargo_suites, attach_addon_deps,
+    cargo_suite_digest, collect_crate_dir, command, hash_suite_inputs, load_addon_deps, plan,
+    prerequisites, read_addon_deps_log, save_addon_deps,
 };
 use crate::{
-    addon_deps, contain,
+    contain,
     graph::Set,
     source,
     suites::{
         self, ADDONS, AGENT, AGENT_PERM, BINARY, CHECKLIST, CLI, CLIENT, COMPENDIUM_INT, DEV,
         GUIDES, LATENCY, LINT, MARKET, MARKET_TOOLS, MCP_INT, NAV_ALL, NAV_TRAVEL, NAV_WALK,
         NAVIGATION, ORCH, REPOSITORY, SETUP, SHIPPING, STREAM, TESTS, THIRDPARTY, TICKETS,
-        WORKBENCH, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_BUILD,
-        WORKSPACE_HARVEST, WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET, WOWSIM_ADDON_SUITES,
-        WOWSIM_ALL, WOWSIM_UI, WOWSIM_UNIT, affected_cargo_suites, affected_cargo_suites_with,
+        WORKBENCH, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_BUILD, WORKSPACE_HARVEST, WORKSPACE_ITEMS,
+        WORKSPACE_LINK, WORKSPACE_MARKET, WOWSIM_ADDON_SUITES, WOWSIM_ALL, WOWSIM_UI, WOWSIM_UNIT,
+        affected_cargo_suites as affected_cargo_suites_with,
     },
 };
 use anyhow::Result;
@@ -397,7 +399,7 @@ fn addon_runtime_inputs() {
     let hasher = FileHasher::default();
     for uncached in [REPOSITORY, THIRDPARTY, CLIENT, NAV_TRAVEL] {
         assert!(
-            cargo_suite_digest(uncached, &empty_env, &hasher).is_none(),
+            cargo_suite_digest(uncached, Some(&empty_env), &hasher).is_none(),
             "{uncached} must not be cached"
         );
     }
@@ -625,7 +627,7 @@ fn crate_sources_include_native_and_build_inputs() -> Result<()> {
     let hasher = FileHasher::default();
     let collect = |dir: &std::path::Path, is_root: bool| -> Vec<String> {
         let mut files = Vec::new();
-        addon_deps::collect_crate_dir(dir, is_root, &hasher, &mut files).unwrap();
+        collect_crate_dir(dir, is_root, &hasher, &mut files).unwrap();
         files.iter().map(|p| source::slash(p)).collect()
     };
 
@@ -658,7 +660,7 @@ fn crate_sources_include_native_and_build_inputs() -> Result<()> {
     let digest_of = || -> [u8; 32] {
         let h = FileHasher::default();
         let mut files = Vec::new();
-        addon_deps::collect_crate_dir(&tmp.0, false, &h, &mut files).unwrap();
+        collect_crate_dir(&tmp.0, false, &h, &mut files).unwrap();
         files.sort();
         let mut hasher = blake3::Hasher::new();
         for (p, d) in h.hash_many(&files).unwrap() {
@@ -685,10 +687,10 @@ fn crate_sources_include_native_and_build_inputs() -> Result<()> {
 }
 
 #[test]
-fn addon_deps_key_excludes_addon_lua_bodies_and_roundtrips() -> Result<()> {
+fn addon_deps_key_excludes_addon_bodies_and_rejects_empty_or_relative_recordings() -> Result<()> {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let hasher = addon_deps::FileHasher::default();
-    let inputs = addon_deps::wowsim_input_files_in(&repo, &hasher).unwrap();
+    let hasher = FileHasher::default();
+    let inputs = addon_deps_files(&repo, AGENT, &hasher).unwrap();
     let paths: Vec<String> = inputs.iter().map(|p| source::slash(p)).collect();
     assert!(
         paths
@@ -696,32 +698,63 @@ fn addon_deps_key_excludes_addon_lua_bodies_and_roundtrips() -> Result<()> {
             .any(|p| p.ends_with("addon/SimpleController_Spin/SimpleController_Spin.toc")),
         "deps key must include addon .toc files"
     );
-    let lua_bodies: Vec<&String> = paths
+    let addon_bodies: Vec<&String> = paths
         .iter()
-        .filter(|p| p.contains("addon/") && p.ends_with(".lua"))
+        .filter(|p| p.contains("addon/") && !p.ends_with(".toc"))
         .collect();
     assert!(
-        lua_bodies.is_empty(),
-        "deps key must never depend on addon .lua bodies: {lua_bodies:?}"
+        addon_bodies.is_empty(),
+        "deps key must never depend on addon bodies (lua/tga/ttf): {addon_bodies:?}"
     );
 
+    // Keys come from the single suite-digest hasher and are distinct per suite (including THIRDPARTY).
+    let zero_extra = [0u8; 32];
+    let key_agent = hash_suite_inputs(AGENT, inputs.clone(), &zero_extra, None, &hasher).unwrap();
+    let key_market = hash_suite_inputs(MARKET, inputs.clone(), &zero_extra, None, &hasher).unwrap();
+    let key_thirdparty = hash_suite_inputs(THIRDPARTY, inputs, &zero_extra, None, &hasher).unwrap();
+    assert_ne!(key_agent, key_market);
+    assert_ne!(key_agent, key_thirdparty);
+
+    // attach_addon_deps must always pass absolute paths even when Scratch lives under a relative dir.
+    let rel_scratch = Scratch::new(std::path::Path::new("target/verify-test-rel"))?;
+    let mut cmd = std::process::Command::new("cargo");
+    let attached = attach_addon_deps(&mut cmd, &rel_scratch)?;
+    assert!(attached.is_absolute(), "attached log path must be absolute: {attached:?}");
+    let env_map: std::collections::HashMap<String, String> = cmd
+        .get_envs()
+        .filter_map(|(k, v)| Some((k.to_string_lossy().into_owned(), v?.to_string_lossy().into_owned())))
+        .collect();
+    assert!(std::path::Path::new(&env_map[ADDON_DEPS_ENV]).is_absolute());
+    assert!(std::path::Path::new(&env_map[ADDON_DEPS_ROOT_ENV]).is_absolute());
+    drop(rel_scratch);
+    let _ = fs::remove_dir("target/verify-test-rel");
+
+    // Missing or empty logs must fail loudly, and an empty manifest on disk must never be loaded.
     let tmp = Scratch::new(&env::temp_dir())?;
-    let key_a = addon_deps::suite_key(&[1u8; 32], AGENT);
-    let key_b = addon_deps::suite_key(&[2u8; 32], AGENT);
-    let key_other = addon_deps::suite_key(&[1u8; 32], MARKET);
-    assert_ne!(key_a, key_b);
-    assert_ne!(key_a, key_other);
+    assert!(read_addon_deps_log(&tmp.0.join("missing.txt")).is_err());
+    let empty_log = tmp.0.join("empty.txt");
+    fs::write(&empty_log, "\n  \n")?;
+    assert!(read_addon_deps_log(&empty_log).is_err());
+    assert!(save_addon_deps(&tmp.0, key_agent, Set::new()).is_err());
+    fs::write(
+        addon_deps_path(&tmp.0, &key_market),
+        serde_json::to_vec(&AddonDeps {
+            key: key_market,
+            files: Set::new(),
+        })?,
+    )?;
+    assert_eq!(load_addon_deps(&tmp.0, &key_market), None);
+
+    // Valid non-empty log round-trips cleanly.
     let files = set("addon/SimpleController_Spin/Spin.lua addon/WowCompanion_Agent/Steps.lua");
     let log = tmp.0.join("recorded.txt");
     fs::write(
         &log,
         "addon/SimpleController_Spin/Spin.lua\n\naddon/WowCompanion_Agent/Steps.lua\naddon/SimpleController_Spin/Spin.lua\n",
     )?;
-    assert_eq!(addon_deps::read_log(&log), files);
-    assert_eq!(addon_deps::read_log(&tmp.0.join("missing.txt")), Set::new());
-    addon_deps::save(&tmp.0, key_a, files.clone())?;
-    assert_eq!(addon_deps::load(&tmp.0, &key_a), Some(files));
-    assert_eq!(addon_deps::load(&tmp.0, &key_b), None);
-    assert_eq!(addon_deps::load(&tmp.0, &key_other), None);
+    assert_eq!(read_addon_deps_log(&log)?, files);
+    save_addon_deps(&tmp.0, key_agent, files.clone())?;
+    assert_eq!(load_addon_deps(&tmp.0, &key_agent), Some(files));
+    assert_eq!(load_addon_deps(&tmp.0, &key_thirdparty), None);
     Ok(())
 }

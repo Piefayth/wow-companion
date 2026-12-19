@@ -98,7 +98,8 @@ impl Session<'_> {
         let mut loaded = BTreeSet::new();
         for name in &names {
             let toc = wowsim_core::boot::parse(
-                &fs::read_to_string(root().join(name).join(format!("{name}.toc"))).unwrap(),
+                &wowsim_core::record::read_addon_string(&root().join(name).join(format!("{name}.toc")))
+                    .unwrap(),
             );
             for f in toc.files {
                 assert!(loaded.insert((name, f)));

@@ -123,7 +123,7 @@ fn source_ownership() {
     files.par_iter().for_each(|path| {
         let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
         let project = path.strip_prefix(ROOT).unwrap();
-        let bytes = fs::read(path).unwrap();
+        let bytes = wowsim_core::record::read_addon(path).unwrap();
         if project.starts_with("addon") {
             if ext == "lua" {
                 assert!(

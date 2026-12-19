@@ -1,17 +1,16 @@
 use serde_json::{Value as V, json};
 use std::{
     collections::BTreeSet,
-    fs,
     path::{Path, PathBuf},
     sync::LazyLock,
 };
-use wowsim_core::{pack, vm::Simulator};
+use wowsim_core::{pack, record, vm::Simulator};
 
 fn root() -> PathBuf {
     wowsim_core::offline::addon().to_owned()
 }
 pub fn text(path: &Path) -> String {
-    let bytes = fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let bytes = record::read_addon(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     String::from_utf8_lossy(&bytes)
         .trim_start_matches('\u{feff}')
         .into()

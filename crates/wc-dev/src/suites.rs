@@ -1,5 +1,5 @@
 //! Cargo targets and the inputs that select them.
-use crate::{addon_deps, graph::Set, source};
+use crate::{graph::Set, source};
 use anyhow::Result;
 use std::path::Path;
 
@@ -286,25 +286,9 @@ fn wowsim_suites(
     }
 }
 
-/// Select Cargo tests by their source and runtime inputs.
-pub fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
-    let has_addon = changed.iter().any(|p| p.starts_with("addon/"));
-    let (cache, keys) = if has_addon {
-        let hasher = addon_deps::FileHasher::default();
-        (
-            addon_deps::cache_dir(),
-            addon_deps::keys(&WOWSIM_ADDON_SUITES, &hasher),
-        )
-    } else {
-        (std::path::PathBuf::new(), std::collections::HashMap::new())
-    };
-    affected_cargo_suites_with(changed, |suite| {
-        addon_deps::load(&cache, keys.get(suite)?)
-    })
-}
-
-/// Like `affected_cargo_suites`, with an explicit loaded-addon lookup per WoWSim target.
-pub fn affected_cargo_suites_with(
+/// Select Cargo tests by their source and runtime inputs, using `loaded` for each WoWSim addon
+/// target's recorded loaded-file list (`None` means missing or stale, so run that target).
+pub fn affected_cargo_suites(
     changed: &Set,
     loaded: impl Fn(&'static str) -> Option<Set>,
 ) -> Vec<&'static str> {

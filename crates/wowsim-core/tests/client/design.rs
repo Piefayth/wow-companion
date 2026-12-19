@@ -53,7 +53,7 @@ fn style_violations(paths: &[&Path]) -> Vec<(PathBuf, &'static str)> {
     ] {
         let re = Regex::new(pattern).unwrap();
         for path in paths {
-            for line in fs::read_to_string(path).unwrap().lines() {
+            for line in wowsim_core::record::read_addon_string(path).unwrap().lines() {
                 if re.is_match(line.split("--").next().unwrap()) {
                     violations.push((path.to_path_buf(), rule));
                 }

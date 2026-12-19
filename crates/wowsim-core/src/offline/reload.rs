@@ -158,7 +158,7 @@ fn collect_ui(entry: fs::DirEntry, globals: &mut Names, known: &mut Methods) -> 
             collect_ui(entry?, globals, known)?;
         }
     } else if path.extension().is_some_and(|s| s == "lua") {
-        let bytes = fs::read(path)?;
+        let bytes = crate::record::read_addon(&path)?;
         for line in String::from_utf8_lossy(&bytes).lines() {
             if let Some(rest) = line.trim_start().strip_prefix("function ") {
                 if let Some((name, _)) = rest.split_once('(') {

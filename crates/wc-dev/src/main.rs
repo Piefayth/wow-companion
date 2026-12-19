@@ -6,7 +6,6 @@ macro_rules! re {
         &*RE
     }};
 }
-mod addon_deps;
 mod addons;
 mod api;
 mod bindings;

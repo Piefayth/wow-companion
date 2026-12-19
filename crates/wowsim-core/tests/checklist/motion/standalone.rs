@@ -14,9 +14,11 @@ const BAGS: &str = "WowCompanion_Bags";
 const PANELS: &str = "WowCompanion_Panels";
 
 fn client() -> Game {
-    let bytes =
-        include_bytes!("../../../../../addon/WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf");
-    let font = ab_glyph::FontArc::try_from_slice(bytes).unwrap();
+    let bytes = wowsim_core::record::read_addon(
+        &Path::new(ROOT).join("addon/WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf"),
+    )
+    .unwrap();
+    let font = ab_glyph::FontArc::try_from_vec(bytes).unwrap();
     let mut tree = Tree::new(1280, 800, Fonts::new(font));
     tree.world.maps.insert(
         1451,

@@ -21,7 +21,7 @@ struct State {
 }
 
 struct AddonDeps {
-    root: PathBuf,
+    roots: Vec<PathBuf>,
     file: File,
     raw_seen: HashSet<PathBuf>,
     rel_seen: HashSet<String>,
@@ -116,25 +116,35 @@ fn addon_deps_state() -> Option<&'static Mutex<AddonDeps>> {
     ADDON_DEPS
         .get_or_init(|| {
             let out_path = PathBuf::from(env::var_os("WC_ADDON_DEPS")?);
-            let root_candidate = env::var_os("WC_ADDON_DEPS_ROOT")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| {
-                    env::current_dir()
-                        .map(|d| d.join("addon"))
-                        .ok()
-                        .filter(|p| p.is_dir())
-                        .unwrap_or_else(|| {
-                            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../addon"))
-                        })
-                });
-            let root = fs::canonicalize(&root_candidate).ok()?;
+            let mut roots = Vec::new();
+            if let Some(explicit) = env::var_os("WC_ADDON_DEPS_ROOT") {
+                let p = PathBuf::from(explicit);
+                let canon = fs::canonicalize(&p)
+                    .unwrap_or_else(|e| panic!("WC_ADDON_DEPS_ROOT {}: {e}", p.display()));
+                roots.push(canon);
+            } else if let Ok(cwd) = env::current_dir()
+                && let Ok(c) = fs::canonicalize(cwd.join("addon"))
+            {
+                roots.push(c);
+            }
+            if let Ok(c) = fs::canonicalize(PathBuf::from(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../addon"
+            ))) && !roots.contains(&c)
+            {
+                roots.push(c);
+            }
+            assert!(
+                !roots.is_empty(),
+                "WC_ADDON_DEPS set but no addon root directory exists"
+            );
             let file = File::options()
                 .create(true)
                 .append(true)
-                .open(out_path)
-                .ok()?;
+                .open(&out_path)
+                .unwrap_or_else(|e| panic!("open WC_ADDON_DEPS {}: {e}", out_path.display()));
             Some(Mutex::new(AddonDeps {
-                root,
+                roots,
                 file,
                 raw_seen: HashSet::new(),
                 rel_seen: HashSet::new(),
@@ -144,23 +154,23 @@ fn addon_deps_state() -> Option<&'static Mutex<AddonDeps>> {
 }
 
 fn record_addon_into(lock: &Mutex<AddonDeps>, path: &Path) {
-    let root = {
+    let roots = {
         let Ok(mut s) = lock.lock() else { return };
         if !s.raw_seen.insert(path.to_path_buf()) {
             return;
         }
-        s.root.clone()
+        s.roots.clone()
     };
     let Ok(canon) = fs::canonicalize(path) else {
         return;
     };
-    let Ok(rel) = canon.strip_prefix(&root) else {
+    let Some(rel) = roots.iter().find_map(|root| canon.strip_prefix(root).ok()) else {
         return;
     };
     let rel = format!("addon/{}", rel.to_string_lossy().replace('\\', "/"));
     let Ok(mut s) = lock.lock() else { return };
     if s.rel_seen.insert(rel.clone()) {
-        let _ = writeln!(s.file, "{rel}");
+        writeln!(s.file, "{rel}").unwrap_or_else(|e| panic!("write WC_ADDON_DEPS: {e}"));
     }
 }
 
@@ -198,7 +208,7 @@ mod tests {
         fs::write(&doc, "# notes\n").unwrap();
         let log = base.join("deps.txt");
         let state = Mutex::new(AddonDeps {
-            root: fs::canonicalize(base.join("addon")).unwrap(),
+            roots: vec![fs::canonicalize(base.join("addon")).unwrap()],
             file: File::options().create(true).append(true).open(&log).unwrap(),
             raw_seen: HashSet::new(),
             rel_seen: HashSet::new(),

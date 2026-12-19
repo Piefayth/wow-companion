@@ -72,7 +72,7 @@ fn titles_and_focus() {
         }
     }
     files.par_iter().for_each(|p| {
-        let text = fs::read_to_string(p).unwrap();
+        let text = wowsim_core::record::read_addon_string(p).unwrap();
         for name in registration.captures_iter(&text) {
             let title = Regex::new(&format!(
                 r#"(?:header:SetText\(|drawRuns\(|"PAD2", )\(?"{}(?:"|  )"#,
