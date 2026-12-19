@@ -659,37 +659,47 @@ function G.Heat(shapes, pace)
 	end
 	return { step = S, rows = rows, top = top }
 end
--- The squares any of the shapes holds, as one shape (nil with none): a roaming creature's hundreds
--- of patches drawn, measured and walked as the one place they make
+-- Merge each patch's ordered runs into the union one row at a time. Both merging
+-- and counting can pause within a long row.
 function G.Union(shapes, pace)
-	local spans, step, lo, hi = {}, nil, nil, nil
+	local rows, step, lo, hi = {}, nil, nil, nil
 	local ops = 0
 	for _, s in ipairs(shapes or {}) do
 		if s and s.rows then
 			step = step or s.step
 			for j, row in pairs(s.rows) do
-				local list = spans[j]
-				if not list then list = {}; spans[j] = list end
-				for k = 1, #row, 2 do
-					list[#list + 1] = { row[k], row[k + 1] }
+				local a, out, i, k = rows[j] or {}, {}, 1, 1
+				local na, nb = #a, #row
+				while i <= na or k <= nb do
+					local c0, c1
+					if k > nb or i <= na and a[i] <= row[k] then
+						c0, c1, i = a[i], a[i + 1], i + 2
+					else
+						c0, c1, k = row[k], row[k + 1], k + 2
+					end
+					local n = #out
+					if n > 0 and c0 <= out[n] + 1 then
+						if c1 > out[n] then out[n] = c1 end
+					else
+						out[n + 1], out[n + 2] = c0, c1
+					end
 					ops = ops + 1
 					if pace and ops % 256 == 0 then pace() end
 				end
+				if #out > 0 then rows[j] = out end
 			end
 		end
 	end
 	if not step then return nil end
-	local rows, count = {}, 0
-	for j, list in pairs(spans) do
-		local out = runs(list)
-		if #out > 0 then
-			rows[j] = out
-			for k = 1, #out, 2 do count = count + out[k + 1] - out[k] + 1 end
-			if not lo or j < lo then lo = j end
-			if not hi or j > hi then hi = j end
+	local count = 0
+	for j, out in pairs(rows) do
+		for k = 1, #out, 2 do
+			count = count + out[k + 1] - out[k] + 1
+			ops = ops + 1
+			if pace and ops % 256 == 0 then pace() end
 		end
-		ops = ops + 1
-		if pace and ops % 256 == 0 then pace() end
+		if not lo or j < lo then lo = j end
+		if not hi or j > hi then hi = j end
 	end
 	if count == 0 then return nil end
 	return { step = step, rows = rows, j0 = lo, j1 = hi, n = count }

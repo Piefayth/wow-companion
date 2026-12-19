@@ -102,7 +102,7 @@ function Layers.resolveFused(e, map, asker)
 	local j = Store.want(asker, slot, 0, function()
 		local fp = rec and rec.entry or C.Fused.Get(npc, map, pace)
 		local old = rec and rec.view
-		local prior = old or fp and Store.checkpoint.resume(key, fp, facts, map, samples)
+		local prior = old or fp and Store.checkpoint.resume(key, fp, facts, map, samples, pace)
 		local view = fp and C.Fused.MergeLive(fp, facts, map, C.Map(map), pace, prior)
 		local changed = not old or not view or view.paint ~= old.paint or view.outline ~= old.outline
 		if changed and view then

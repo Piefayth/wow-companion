@@ -1,3 +1,5 @@
+mod slice;
+
 use super::*;
 use std::sync::LazyLock;
 
@@ -47,15 +49,37 @@ struct Suite {
 static SUITE: LazyLock<Suite> =
     LazyLock::new(|| serde_json::from_str(include_str!("../../latency.json")).unwrap());
 
-fn boot(s: &mut Session, count: bool, saves: &[PathBuf], build: Option<&str>) -> Result<()> {
+fn login(
+    s: &mut Session,
+    count: bool,
+    saves: &[PathBuf],
+    build: Option<&str>,
+    frames: Option<u32>,
+) -> Result<()> {
     s.run(&json!({"op":"probe","per_ms":if count {json!(PER_MS)}else{json!(false)}}))?;
-    s.run(&json!({"op":"boot","fixtures":saves.is_empty().then(||s.pack.fixtures()),"saves":saves,"build":build}))?;
+    s.run(&json!({
+        "op":"boot", "frames":frames, "saves":saves, "build":build,
+        "fixtures":saves.is_empty().then(||s.pack.fixtures())
+    }))?;
+    Ok(())
+}
+
+fn boot(s: &mut Session, count: bool, saves: &[PathBuf], build: Option<&str>) -> Result<()> {
+    login(s, count, saves, build, None)?;
     s.sim.exec_named(&SUITE.helpers, "@input_latency_helpers")?;
     Ok(())
 }
 
 fn script(s: &mut Session, code: &str) -> Result<V> {
     Ok(s.sim.eval_json(code, "@session", &V::Null)?)
+}
+
+fn check_diagnostics(s: &mut Session) -> Result<()> {
+    script(
+        s,
+        "local d=Diagnostics(true) assert(not d.errors[1],d.errors[1]) assert(not d.problems[1],d.problems[1])",
+    )?;
+    Ok(())
 }
 
 fn input(s: &mut Session, op: &V) -> Result<()> {
@@ -116,10 +140,7 @@ impl Case {
             .unwrap();
         s.tick(1. / 60., n + REFERENCE as u64)?;
         let out = script(s, "return _INPUT_LATENCY.Disarm()")?;
-        script(
-            s,
-            "local d=Diagnostics(true) assert(not d.errors[1],d.errors[1]) assert(not d.problems[1],d.problems[1])",
-        )?;
+        check_diagnostics(s)?;
         Ok(out)
     }
     fn replay(
@@ -255,6 +276,10 @@ use std::process::Command;
 struct Options {
     #[arg(long)]
     saves: bool,
+    /// Check each startup frame against the scheduler budget before opening a screen.
+    #[arg(long, value_name = "FRAMES", requires = "saves",
+        conflicts_with_all = ["startup", "frames", "time", "profile", "alloc", "base", "ids"])]
+    slice: Option<std::num::NonZeroUsize>,
     #[arg(long,conflicts_with_all=["alloc","profile","base","startup"])]
     time: bool,
     #[arg(long, conflicts_with = "alloc")]
@@ -512,7 +537,7 @@ pub(super) fn run(args: impl Iterator<Item = String>) -> Result<()> {
     let mut opt = Options::parse_from(std::iter::once("input-latency".to_string()).chain(args));
     let root = PathBuf::from(env::var_os("WOWSIM_ADDONS").unwrap_or_else(|| "addon".into()))
         .canonicalize()?;
-    if opt.ids.is_empty() {
+    if opt.ids.is_empty() && opt.slice.is_none() {
         opt.ids = SUITE.scenarios.keys().cloned().collect()
     }
     for id in &opt.ids {
@@ -556,6 +581,10 @@ pub(super) fn run(args: impl Iterator<Item = String>) -> Result<()> {
                 save(s, &json!(["HarvestDB"]), &path)
             })?;
         }
+    }
+    if let Some(frames) = opt.slice {
+        let pack = pack::Pack::load(&root, &extra)?;
+        return slice::run(&pack, frames.get(), &saves, build.as_deref());
     }
     let before = if let Some(base) = &opt.base {
         let archive = tmp.0.join("base.tar");

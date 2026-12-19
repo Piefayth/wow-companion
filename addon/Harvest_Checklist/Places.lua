@@ -920,6 +920,16 @@ local function conOrder(a, b)
 	if a.y ~= b.y then return a.y < b.y end
 	return (a.e or 0) < (b.e or 0)
 end
+-- Only the tightest bound determines rounding, place order and the region's
+-- starting square. Break ties consistently across live and journal reads.
+local function tightestFirst(cons, pace)
+	local best = 1
+	for i = 2, #cons do
+		if conOrder(cons[i], cons[best]) then best = i end
+		if pace and i % 256 == 0 then pace() end
+	end
+	cons[1], cons[best] = cons[best], cons[1]
+end
 local singles = setmetatable({}, { __mode = "k" }) -- a sighting's bound -> its list of one, kept as regions' key
 -- known: the region an earlier solve found for these bounds' first known.n, kept by the caller
 -- ({ n, x, y, r, shape, uncertain } or { n, none = true, uncertain }): bounds only grow, so the same
@@ -933,20 +943,7 @@ local function solved(bounds, m, yards, pace, moving, known)
 		if pace and i % 256 == 0 then pace() end -- a life of thousands of bounds (a guard's)
 		cons[i] = yards(b)
 	end
-	-- in one order whatever order the records came in (live ones fold before the journal's older
-	-- ones: the same bounds, the same place): the tightest first. A region already known needs only
-	-- its tightest bound first (the spot test's rounding, the places' order); a sort of a guard's
-	-- thousands of bounds was one unpausable call
-	if known and known.n == #bounds then
-		local best = 1
-		for i = 2, #cons do
-			if conOrder(cons[i], cons[best]) then best = i end
-			if pace and i % 256 == 0 then pace() end
-		end
-		cons[1], cons[best] = cons[best], cons[1]
-	else
-		table.sort(cons, conOrder)
-	end
+	tightestFirst(cons, pace)
 	tight = cons[1]
 	if tight and tight.hi < math.huge and not moving then
 		if #cons == 1 then
@@ -1018,23 +1015,25 @@ local function before(a, b)
 end
 local function apart(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) end
 local BUCKET = 20 -- yards: the side of the squares T.Places finds a place's neighbours in
--- the most lives of a list seen over times that overlap: a sweep of their first and last
+-- Sweep numeric endpoints without a Lua comparator. Lives seen in the same
+-- second overlap, so count starts before ends on ties.
 local function atOnce(lives)
-	local ends = {}
+	local firsts, lasts = {}, {}
 	for _, l in ipairs(lives) do
 		if l.first then
-			ends[#ends + 1] = { t = l.first, d = 1 }
-			ends[#ends + 1] = { t = l.last, d = -1 }
+			firsts[#firsts + 1], lasts[#lasts + 1] = l.first, l.last
 		end
 	end
-	table.sort(ends, function(a, b)
-		if a.t ~= b.t then return a.t < b.t end
-		return a.d > b.d -- one life's start before another's end at the same second: both seen then
-	end)
-	local n, most = 0, 1
-	for _, e in ipairs(ends) do
-		n = n + e.d
-		if n > most then most = n end
+	table.sort(firsts)
+	table.sort(lasts)
+	local i, j, n, most = 1, 1, 0, 1
+	while i <= #firsts do
+		if firsts[i] <= lasts[j] then
+			n, i = n + 1, i + 1
+			if n > most then most = n end
+		else
+			n, j = n - 1, j + 1
+		end
 	end
 	return most
 end
@@ -1278,7 +1277,7 @@ function T.LiveEvidence(f,map,m,id,through,pace,prior)
 			for i,visit in ipairs(visits) do
 				if visit.finite then
 					if i>=first and not state.moving then
-						table.sort(visit.cons,conOrder)
+						tightestFirst(visit.cons,pace)
 						visit.p = Grid.Region(visit.cons,pace)
 						if visit.p then visit.spot = visit.p.r <= T.SPOT+visit.cons[1].e end
 					end
@@ -1920,7 +1919,7 @@ function T.Crown(...)
 	job.Step(function() return true end)
 	return job.ways, job.best, job.under, job.unlooked, job.known
 end
--- The look counts kept across sessions (set by the Compendium): read(map, m) -> { final, cells }, the
+-- The look counts kept across sessions (set by the Compendium): read(map, m, pace) -> { final, cells }, the
 -- counts of the map's points 1..final; keep(map, m, final, cells). Only a journal's points are kept: the
 -- prefix through the point before its last, which no later record withdraws (a burst withdraws only
 -- the newest point of its own session).
@@ -1936,7 +1935,7 @@ local function looksAt(f,map,m,N,rev,pace,counted)
 	local L = maps[map]
 	if L and L.rev==rev then return L.cells end
 	if L == nil and keptLooks then
-		local k = keptLooks(map, m)
+		local k = keptLooks(map, m, pace)
 		if k and k.final <= N - 1 then L = { n = k.final, final = k.final, prefix = k.cells } end
 	end
 	local function extend(shared,first,last)

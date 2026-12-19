@@ -6,10 +6,12 @@
 local B = WC.AuctionBuy or {}
 WC.AuctionBuy = B
 
--- The snapshot baker and the in-game catalogue use these same reductions and orders.
-function B.Stock(text)
-	local up, low = 0, nil
+-- A single item can have thousands of auctions. The catalogue yields within that item.
+function B.Stock(text, pace)
+	local up, low, n = 0, nil, 0
 	for count, buyout in (text or ""):gmatch("([^,;]+),([^,;]+),[^;]*") do
+		n = n + 1
+		if pace and n % 256 == 0 then pace() end
 		count, buyout = tonumber(count), tonumber(buyout)
 		if count and buyout and count > 0 and buyout >= 0 then
 			up = up + count

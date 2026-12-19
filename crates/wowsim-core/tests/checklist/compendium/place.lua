@@ -38,4 +38,24 @@ for _,role in ipairs({"starts","ends"}) do
     c.Game.OnQuest=function() return role=="ends" end
     assert(resolve("quest:99003").id==p.id and WC.Pages.Row("quest:99003").spot.id==p.id)
 end
+-- Single-spot named NPC whose centre refined without 3D surfaces must still resolve its
+-- updated centre and visits (never returning nil,nil,nil to poison the saved pin).
+local visitOnly = c.Book.blank(99004)
+visitOnly.maps[MAP] = 1
+s.book.npcs[99004] = visitOnly
+local cl = { name="VisitOnly", windows={merchant=true}, offers={}, takes={},
+    points={[MAP]={{x=300, y=600}}} }
+c.Claims.cache.npc[99004] = cl
+fx.project(s.applyClaim("npc", 99004, cl))
+local inst, top, left = c.Game.MapOrigin(MAP)
+c.Places.Add(f, {kind="interaction", src="npc", id=99004, what="merchant", map=MAP, art=2169,
+    x=300, y=600, inst=inst, north=top-600*c.Map(MAP).h/1000, west=left-300*c.Map(MAP).w/1000}, 50, 1)
+s.placeOf(s.entry("npc", 99004), MAP)
+s.solve()
+local shifted = {npc=99004, map=MAP, x=29, y=59}
+local surf, visits, centre = PROVIDED.nav.spotApproach(shifted, true)
+assert(surf == nil and visits and #visits == 1)
+assert(centre and math.abs(centre.x - 30) < 1e-5 and math.abs(centre.y - 60) < 1e-5)
+local uSurf, uVisits, uCentre = PROVIDED.nav.spotApproach(shifted, false)
+assert(uSurf == nil and uVisits == nil and uCentre == nil)
 WC.Use=use
