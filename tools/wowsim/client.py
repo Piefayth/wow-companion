@@ -277,19 +277,7 @@ class WoWSim:
             g.UIParent.SetScale(g.UIParent, self.ui_scale)
         if self.link is not None:
             self.link.bind(self)
-        # the one combat and taint model (crates/wowsim-core/src/security.lua), over this
-        # client's Blizzard stand-ins, its snapshot taken before the first addon
-        g.SIM_SECURITY.guard()
-        # this client's own machinery is no game's: its frame and capture lists, its widgets
-        # (whose state it keeps as Lua fields) and its SIM_ tables
-        g.SIM_SECURITY.arm(self.lua.eval("""function()
-            local engine = { [FRAMES] = true, [SHOWN] = true, [LEAKS] = true }
-            for i = 1, #FRAMES do engine[FRAMES[i]] = true end
-            for name, v in pairs(_G) do
-                if type(name) == "string" and name:find("^SIM_") and type(v) == "table" then engine[v] = true end
-            end
-            return engine
-        end""")())
+        g.SIM_ARM_SECURITY()
         return plan
 
     def _execute_lua_file(self, path: Path, addon_name: str, addon_ns: Any) -> None:

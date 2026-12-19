@@ -146,14 +146,16 @@ function SecureHandlerWrapScript(frame, handler, header, snippet)
 	frame.wrapped[handler] = { header = header, snippet = snippet }
 end
 function OnVisibility(f, showing)
+	if f == UIParent then
+		EventRegistry:TriggerEvent(showing and "UI.TopLevelParentShown" or "UI.TopLevelParentHidden")
+	end
 	if not showing and f.wrapped and f.wrapped.OnHide then runSnippet(f, f.wrapped.OnHide.snippet) end
 	local key = showing and "_onshow" or "_onhide"
 	if f.template and f.template:find("SecureHandlerShowHideTemplate") and f.attrs[key] then
 		runSnippet(f, f.attrs[key])
 	end
 end
-local function secureClick(s, btn, down)
-	if down == nil then down = true end
+local function secureClick(s, btn, down, ...)
 	if s.template and s.template:find("SecureHandlerClickTemplate") and s.attrs._onclick then
 		runSnippet(s, s.attrs._onclick, { button = btn or "LeftButton", down = down, PlayerInCombat = function() return LOCKDOWN end })
 		for _, h in ipairs(s.hooks.OnClick or {}) do h(s, btn or "LeftButton", down) end
@@ -165,22 +167,8 @@ local function secureClick(s, btn, down)
 			PlayerInCombat = function() return LOCKDOWN end,
 		})
 	end
-	if s.scripts.PreClick then s.scripts.PreClick(s, btn or "LeftButton", down) end
-	if s.attrs.type == "macro" then
-		local onDown = s.attrs.useOnKeyDown ~= false
-		local text = s.attrs.macrotext
-		if text and text ~= "" and down == onDown and SIM_PRESS(s) then
-			LAST_MACRO_RAN = text
-			local run = text:match("^/run (.+)$")
-			if run then assert(loadstring(run))() end
-		end
-	end
-	if s.scripts.OnClick then s.scripts.OnClick(s, btn or "LeftButton", down) end
-	for _, h in ipairs(s.hooks.OnClick or {}) do h(s, btn or "LeftButton", down) end
-	if s.scripts.PostClick then s.scripts.PostClick(s, btn or "LeftButton", down) end
+	return REGION_METHODS.Click(s, btn, down, ...)
 end
-UIParent:SetScript("OnShow", function() EventRegistry:TriggerEvent("UI.TopLevelParentShown") end)
-UIParent:SetScript("OnHide", function() EventRegistry:TriggerEvent("UI.TopLevelParentHidden") end)
 PlaySoundFile = function() return false end
 SetBinding, SetBindingClick, SaveBindings = function() end, function() end, function() end
 GetBindingName = function(a) return a end

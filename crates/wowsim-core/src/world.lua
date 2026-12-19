@@ -206,18 +206,9 @@ function ButtonFrameTemplate_HidePortrait(self)
 end
 function ChatEdit_GetActiveWindow() return nil end
 function SetItemRef() end
-function hooksecurefunc(t,name,fn)
-    if type(t)=="string" then t,name,fn=_G,t,name end
-    local orig=assert(t[name],name)
-    -- the engine writes the hook securely: the original runs first and stays Blizzard's (taint model)
-    SIM_HOOK(t,name,function(...)
-        local args,n={...},select("#",...)
-        local function finish(...)
-            fn(unpack(args,1,n))
-            return ...
-        end
-        return finish(orig(...))
-    end)
+function hooksecurefunc(t,k,fn)
+    if type(t)=="string" then t,k,fn=_G,t,k end
+    SIM_HOOK(t,k,assert(t[k],k),fn)
 end
 
 Enum={UITextureVertex={TopLeft=1,BottomLeft=2,TopRight=3,BottomRight=4},BagIndex={Backpack=0},ItemQuality={Poor=0,Common=1,Uncommon=2,Rare=3,Epic=4,Legendary=5}}

@@ -318,14 +318,14 @@ assert(secBtn:GetWidth()==40 and secBtn:GetHeight()==20 and secBtn:GetScale()==1
 assert(secBtn:GetParent()==UIParent and secBtn:GetAttribute("macrotext")=="/wave")"#);
         s.sim.combat(false).unwrap();
         s.lua("assert(drvFrame:IsShown()) secBtn:SetSize(60,30) secBtn:SetAttribute('macrotext','/cheer') assert(secBtn:GetWidth()==60)");
+        s.lua(r#"local n=#SIM_REFUSED
+ReloadUI()
+assert(#SIM_REFUSED==n+1 and SIM_REFUSED[n+1]=="ADDON_ACTION_BLOCKED: Reload()" and blocked[n+1]=="Reload()")"#);
     });
     core(|s| {
         s.lua(
             r#"AddBagItem(8170,5) OpenHouse() Listings({1,8170,5,100,200})
-OpenMerchant({{id=14047,count=1,cost=100}},0)
-assert(not SIM_REFUSED[1])
-ReloadUI()
-assert(SIM_REFUSED[1]=="ADDON_ACTION_BLOCKED: Reload()")"#,
+OpenMerchant({{id=14047,count=1,cost=100}},0)"#,
         );
         for code in [
             "PlaceAuctionBid('list',1,200)",
@@ -342,7 +342,8 @@ assert(SIM_REFUSED[1]=="ADDON_ACTION_BLOCKED: Reload()")"#,
             );
         }
         s.hardware("BuyMerchantItem(1,1)");
-        s.lua("assert(GetItemCount(14047)==1 and #SIM_REFUSED==1)");
+        s.lua("assert(GetItemCount(14047)==1)");
+        s.clean();
     })
 }
 #[test]

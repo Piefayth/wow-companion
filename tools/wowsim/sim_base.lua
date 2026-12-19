@@ -228,18 +228,11 @@ function BreakUpLargeNumbers(n)
 	local rev = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
 	return (rev:gsub("^,", ""))
 end
--- the engine sets the hook securely (security.lua's SIM_HOOK)
-function hooksecurefunc(a, b, c)
-	local tbl, name, fn = a, b, c
-	if type(a) ~= "table" then tbl, name, fn = _G, a, b end
-	local orig = tbl[name]
-	if type(orig) == "function" then
-		SIM_HOOK(tbl, name, function(...)
-			local r1, r2, r3, r4, r5, r6 = orig(...)
-			fn(...)
-			return r1, r2, r3, r4, r5, r6
-		end)
-	end
+function hooksecurefunc(t, k, fn)
+	if type(t) == "string" then t, k, fn = _G, t, k end
+	-- This client only supplies part of FrameXML.
+	local orig = t[k]
+	if type(orig) == "function" then SIM_HOOK(t, k, orig, fn) end
 end
 function securecall(fn, ...)
 	if type(fn) == "string" then fn = _G[fn] end
@@ -1893,10 +1886,7 @@ do
 				fg.GlowTexture = fg:CreateTexture(nil, "BACKGROUND")
 				fg:Hide()
 				f.FrameGlow = fg
-				-- the template's own handlers tell the controls manager in the caller's context
-				-- (S: BaseDialog.lua GamepadBaseDialogMixin), as the native client's do
-				f:HookScript("OnShow", function(self) GamepadMode.FrameControlsManager:FrameShown(self) end)
-				f:HookScript("OnHide", function(self) GamepadMode.FrameControlsManager:FrameHidden(self) end)
+				SIM_SECURITY.dialog(f)
 			elseif template:find("InputIconTextureFrameTemplate", 1, true) then
 				function f:SetInputKey(key) self.mappedButtonKey = key end
 				function f:SetIsHoldAction(on) self.isHoldAction = on end
@@ -2396,3 +2386,14 @@ if not C_FriendList.GetNumFriends then function C_FriendList.GetNumFriends() ret
 if not C_FriendList.GetNumOnlineFriends then function C_FriendList.GetNumOnlineFriends() return 0 end end
 if not C_FriendList.GetFriendInfoByIndex then function C_FriendList.GetFriendInfoByIndex() return nil end end
 if not C_FriendList.GetNumIgnores then function C_FriendList.GetNumIgnores() return 0 end end
+
+-- This client stores its engine state on Lua tables, including the widgets themselves.
+function SIM_ARM_SECURITY()
+	SIM_SECURITY.guard()
+	local engine = { [FRAMES] = true, [SHOWN] = true, [LEAKS] = true }
+	for i = 1, #FRAMES do engine[FRAMES[i]] = true end
+	for name, v in pairs(_G) do
+		if type(name) == "string" and name:find("^SIM_") and type(v) == "table" then engine[v] = true end
+	end
+	SIM_SECURITY.arm(engine)
+end

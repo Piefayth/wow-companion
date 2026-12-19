@@ -15,6 +15,9 @@ GamepadMode.FrameControlsManager:FrameShown(managed)
 driven = CreateFrame("Frame", "Driven", UIParent, "SecureHandlerStateTemplate")
 RegisterStateDriver(driven, "visibility", "[combat] show; hide")
 drivenDialog = CreateFrame("Frame", "DrivenDialog", UIParent, "GamepadBaseDialogTemplate, SecureHandlerStateTemplate")
+local addonSecure, hookSecure
+drivenDialog:SetScript("OnShow", function() addonSecure = issecure() end)
+drivenDialog:HookScript("OnShow", function() hookSecure = issecure() end)
 RegisterStateDriver(drivenDialog, "visibility", "[combat] show; hide")
 assert(guard:IsProtected() and holder:IsProtected() and target:IsProtected(), "protection spreads")
 assert(select(2, holder:IsProtected()) == false and select(2, guard:IsProtected()) == true)
@@ -41,6 +44,11 @@ function cases(fight)
 	-- a state driver shows a dialog-template window in a fight, as secure code: it is focused
 	assert(drivenDialog:IsShown() == fight, "the driver shows the dialog in a fight")
 	assert(not fight or GamepadMode.FrameControlsManager.focusedFrame == drivenDialog, "a secure show is focused")
+	assert(not fight or addonSecure == false and hookSecure == false, "a secure show must not grant privileges to addon scripts")
+	if fight then
+		check(blocked, "protected managed Hide", drivenDialog.Hide, drivenDialog)
+		assert(drivenDialog:IsShown())
+	end
 	check(blocked, "protected Hide", guard.Hide, guard)
 	assert(guard:IsShown() == fight, "a refused Hide changes nothing")
 	if not fight then guard:Show() end

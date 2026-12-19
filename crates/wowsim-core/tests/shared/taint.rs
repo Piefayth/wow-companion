@@ -4,8 +4,11 @@ use wowsim_core::{lua_ffi::Result, vm::Simulator};
 // TaintAudit walks tables. Native frames are userdata, so include their Lua fields too.
 pub fn writes(sim: &mut Simulator) -> Result<Vec<String>> {
     sim.exec("WowCompanion_TaintAudit.Start()")?;
-    for _ in 0..8 {
-        sim.tick(0.016)?;
+    for _ in 0..120 {
+        if sim.eval_json("return WowCompanion_TaintAudit.result.done", "@check", &Json::Null)? == true {
+            break;
+        }
+        sim.tick(1. / 60.)?;
     }
     let result = sim.eval_json("return WowCompanion_TaintAudit.result", "@check", &Json::Null)?;
     assert_eq!(result["done"], Json::Bool(true));

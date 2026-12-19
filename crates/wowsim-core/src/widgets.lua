@@ -3,7 +3,7 @@ local M, secureHandlers, security, explicitFrames, allWidgets = ...
 -- a Lua field on a frame is an addon's write (or Blizzard's), never the engine's.
 local state=setmetatable({},{__mode="k"})
 local function own(f) local s=state[f] if not s then s={} state[f]=s end return s end
-local attach,dispatch
+local attach,dispatch,model
 local new = NewWidget
 NewWidget = nil
 local scripts, hooks, listeners, order, serial = {}, {}, {}, {[UIParent]=0}, 0
@@ -343,16 +343,17 @@ end
 for _,role in ipairs({"Normal","Pushed","Highlight","Disabled"}) do
     local k="_texture"..role
     local function get(f)
-        if not f[k] then
+        local s=own(f)
+        if not s[k] then
             local texture=f:CreateTexture(nil,role=="Highlight" and "HIGHLIGHT" or "ARTWORK")
             texture:SetAllPoints()
             texture:SetShown(role=="Normal" or role=="Highlight")
-            f[k]=texture
+            s[k]=texture
         end
-        return f[k]
+        return s[k]
     end
     M["Get"..role.."Texture"]=get
-    M["Set"..role.."Texture"]=function(f,v) if type(v)=="userdata" then f[k]=v else get(f):SetTexture(v) end end
+    M["Set"..role.."Texture"]=function(f,v) if type(v)=="userdata" then own(f)[k]=v else get(f):SetTexture(v) end end
     M["Set"..role.."Atlas"]=function(f,v) get(f):SetAtlas(v) end
 end
 MinimalSliderWithSteppersMixin = {Event={OnValueChanged="OnValueChanged"}}
@@ -460,11 +461,7 @@ function CreateFrame(kind,name,parent,template)
         local container=f.NineSlice or f
         f.FrameGlow:SetPoint("TOPLEFT",container,"TOPLEFT")
         f.FrameGlow:SetPoint("BOTTOMRIGHT",container,"BOTTOMRIGHT")
-        -- the template's own handlers tell the controls manager, in the context of whoever showed
-        -- or hid the window (S: BaseDialog.lua GamepadBaseDialogMixin): a secure show keeps the
-        -- focus mid-fight (M 2026-11-26), our insecure code calling the manager in one is refused
-        f:HookScript("OnShow",function(self) GamepadMode.FrameControlsManager:FrameShown(self) end)
-        f:HookScript("OnHide",function(self) GamepadMode.FrameControlsManager:FrameHidden(self) end)
+        model.dialog(f)
     end
     return f
 end
@@ -620,6 +617,6 @@ local function keyboard(key,text)
     end
 end
 
-local model=security(M,explicitFrames,take("Protect"),allWidgets)
+model=security(M,explicitFrames,take("Protect"),allWidgets)
 return {tick=tick,resetTime=resetTime,event=event,trigger=trigger,click=click,mouse=mouse,keyboard=keyboard,
     guard=model.guard,secure=model.arm,combat=model.combat}

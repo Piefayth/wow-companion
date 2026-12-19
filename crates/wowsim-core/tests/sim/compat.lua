@@ -52,7 +52,7 @@ function Click(label)
             end
             if table.concat(words," "):lower():find(label:lower(),1,true) then
                 TRIGGER(f,"OnMouseDown","LeftButton")
-                if f.Click then f:Click("LeftButton",false) end
+                if f.Click then BUTTON_EVENT(f,"LeftButton",false,false) end
                 TRIGGER(f,"OnMouseUp","LeftButton")
                 return
             end
@@ -62,6 +62,7 @@ function Click(label)
 end
 local plan=install(specs,files,Event)
 for k,v in pairs(C_AddOns) do _G[k]=v end
+SIM_ARM_SECURITY()
 local step,err=plan(roots,true)
 assert(not err,err)
 while step() do end

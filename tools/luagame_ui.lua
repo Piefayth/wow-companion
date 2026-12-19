@@ -5,7 +5,7 @@ local rawget = rawget
 local focus, elapsed, timers = nil, 0, {}
 function TRIGGER(f, key, ...)
 	local fn = f.scripts[key]
-	if fn then fn(f, ...) end
+	if fn then SIM_INSECURE(fn, f, ...) end
 	for _, hook in ipairs(f.hooks[key] or {}) do hook(f, ...) end
 end
 -- Blizzard's SecureTemplates.lua (101-117, 450-464, 723-826): button suffix,
@@ -34,6 +34,7 @@ local function secureAttr(self, name, suffix)
 	return self:GetAttribute(name)
 end
 local function runMacroText(text, button)
+	if text and text ~= "" then LAST_MACRO_RAN = text end
 	for line in tostring(text or ""):gmatch("[^\r\n]+") do
 		line = line:match("^%s*(.-)%s*$")
 		if line ~= "" then

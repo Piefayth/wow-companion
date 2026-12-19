@@ -29,8 +29,9 @@ end
 -- game keeps a writer per value (taint model, mechanism 1). `watch` is the taint snapshot's (`arm`):
 -- the table's entries before the call, to tell after it which keys the call wrote.
 local watch
--- before `arm`, a hook is set as any write
-function SIM_HOOK(t, k, v) rawset(t, k, v) end
+local snaps = setmetatable({}, { __mode = "k" })
+-- Native frames store Lua fields in their userdata environment.
+local function fields(t) return type(t) == "userdata" and debug.getfenv(t) or t end
 local function finish(was, on, before, ok, ...)
 	secure = was
 	if before then before(on) end
@@ -44,9 +45,35 @@ function SIM_SECURE(fn, on, ...)
 end
 -- run an addon's handler from Blizzard's side, insecure as the game runs it (a frame's own script)
 function SIM_INSECURE(fn, ...)
-	local was = secure
+	if not secure then return fn(...) end
 	secure = false
-	return finish(was, nil, nil, pcall(fn, ...))
+	return finish(true, nil, nil, pcall(fn, ...))
+end
+
+-- The original and its entry stay secure. The addon's post-hook runs as addon code.
+function SIM_HOOK(t, k, orig, fn)
+	local function hooked(...)
+		local args, n = { ... }, select("#", ...)
+		local function after(...)
+			SIM_INSECURE(fn, unpack(args, 1, n))
+			return ...
+		end
+		return after(orig(...))
+	end
+	t = fields(t)
+	rawset(t, k, hooked)
+	local base = snaps[t]
+	if base then base[k] = hooked end
+end
+
+-- BaseDialog.lua's template handlers keep the caller's context. Addon hooks never inherit it.
+local hook = M.HookScript
+local function dialog(f)
+	hook(f, "OnShow", function(self) GamepadMode.FrameControlsManager:FrameShown(self) end)
+	hook(f, "OnHide", function(self) GamepadMode.FrameControlsManager:FrameHidden(self) end)
+end
+function M:HookScript(key, fn)
+	hook(self, key, function(...) return SIM_INSECURE(fn, ...) end)
 end
 
 SIM_REFUSED = {}
@@ -145,6 +172,17 @@ M.CanChangeAttribute = M.CanChangeProtectedState
 -- the windows the controller manages: marked focusable, or shown to the controls manager
 local managed = setmetatable({}, { __mode = "k" })
 
+-- M 2026-11-14: SmartNavigation hooks the hide of every window it has focused, a wrapped call:
+-- in a fight the window closed, "Interface action failed", and the pad stayed on it
+do
+	local setShown = M.SetShown
+	function M:SetShown(on, ...)
+		if not on and self:IsShown() and managed[self] and restricted() then
+			failed("SmartNavigation's hide of " .. tostring(self:GetName() or self:GetObjectType()))
+		end
+		return setShown(self, on, ...)
+	end
+end
 -- A protected frame's layout, visibility and attributes, from insecure code in a fight (M: taint
 -- model, "What fails": SetPoint/SetSize/Show on protected frames). Both clients route Show and
 -- Hide through SetShown and Enable and Disable through SetEnabled.
@@ -159,17 +197,6 @@ for _, k in ipairs({ "SetShown", "SetPoint", "SetAllPoints", "ClearAllPoints", "
 			end
 			return fn(f, ...)
 		end
-	end
-end
--- M 2026-11-14: SmartNavigation hooks the hide of every window it has focused, a wrapped call:
--- in a fight the window closed, "Interface action failed", and the pad stayed on it
-do
-	local setShown = M.SetShown
-	function M:SetShown(on, ...)
-		if not on and managed[self] and restricted() then
-			failed("SmartNavigation's hide of " .. tostring(self:GetName() or self:GetObjectType()))
-		end
-		return setShown(self, on, ...)
 	end
 end
 -- M 2026-12-01: CreateFrame given a parent runs SmartNavigation's hook, which re-reads the window
@@ -289,7 +316,9 @@ end
 local function guard()
 	-- refused to addon code at all: ReloadUI (M: `ADDON_ACTION_BLOCKED: WowCompanion called Reload()`,
 	-- history.md)
-	refuse(_G, "ReloadUI", insecure, function() return blocked("Reload()") end)
+	local function reload() return blocked("Reload()") end
+	refuse(_G, "ReloadUI", insecure, reload)
+	refuse(rawget(_G, "C_UI"), "Reload", insecure, reload)
 	-- refused to addon code in a fight (M: taint model, "What fails": UseAction, SetBindingClick,
 	-- SetPreferredGamepadInteractTarget; the binding stack row: an override binding set again only
 	-- works out of a fight; PickupAction and spellbook pickups, 2026-11-24)
@@ -329,7 +358,7 @@ end
 -- remembers who wrote it"); anything else an addon wrote. Tables the client lists as its own
 -- machinery (`engine`) are no game's and are left out.
 local function arm(engine)
-	local roots, snaps = {}, setmetatable({}, { __mode = "k" })
+	local roots = {}
 	-- A reload can seed SavedVariables before boot. Their TOCs identify the addon-owned roots.
 	local saved = {}
 	for i = 1, C_AddOns.GetNumAddOns() do
@@ -340,10 +369,6 @@ local function arm(engine)
 		end
 	end
 	snaps[_G] = roots
-	-- a frame's Lua fields: the frame itself where frames are tables, its environment table where
-	-- they are userdata (native); Blizzard's frames are those made before the first addon
-	local fields = setmetatable({}, { __mode = "k" })
-	local function of(t) return type(t) == "userdata" and fields[t] or t end
 	local function snapshot(t)
 		if type(t) ~= "table" or snaps[t] or t == SIM_REFUSED or engine and engine[t] then return end
 		local s = {}
@@ -359,18 +384,15 @@ local function arm(engine)
 			snapshot(v)
 		end
 	end
-	local blizzard = {}
-	for _, f in ipairs(allFrames and allFrames() or {}) do
-		fields[f] = debug.getfenv(f)
-		snapshot(fields[f])
-		blizzard[#blizzard + 1] = f
-	end
+	local blizzard = allFrames and allFrames() or {}
+	for _, f in ipairs(blizzard) do snapshot(fields(f)) end
 	-- the audit walks tables only, and these frames are userdata: the Lua fields written on
 	-- Blizzard's frames since, as the audit prints a line (M: game-code-rules.md's first rule)
 	function SIM_FRAME_WRITES()
 		local out = {}
 		for _, f in ipairs(blizzard) do
-			local t, base = fields[f], snaps[fields[f]]
+			local t = fields(f)
+			local base = snaps[t]
 			for k, v in next, t do
 				if base[k] ~= v then
 					out[#out + 1] = "Addon\t" .. tostring(f:GetName() or f:GetObjectType()) .. "." .. tostring(k)
@@ -380,16 +402,9 @@ local function arm(engine)
 		table.sort(out)
 		return out
 	end
-	-- the engine's hooksecurefunc sets the hook securely: the entry stays Blizzard's (M: taint model,
-	-- "hooksecurefunc ... the original runs first and stays secure")
-	function SIM_HOOK(t, k, v)
-		rawset(t, k, v)
-		local base = snaps[t]
-		if base then base[k] = v end
-	end
 	-- the table's entries now; the returned function marks the keys changed since as Blizzard's
 	function watch(t)
-		t = of(t)
+		t = fields(t)
 		local base = snaps[t]
 		if not base then return end
 		local before = {}
@@ -405,7 +420,7 @@ local function arm(engine)
 	end
 	function issecurevariable(t, k)
 		if k == nil then t, k = _G, t end
-		t = of(t)
+		t = fields(t)
 		local base = snaps[t]
 		if not base then return true end
 		local v = base[k]
@@ -413,4 +428,4 @@ local function arm(engine)
 		return false, "Addon"
 	end
 end
-return { guard = guard, arm = arm, combat = combat, driven = function(f) return drivers[f] ~= nil end }
+return { guard = guard, arm = arm, combat = combat, dialog = dialog, driven = function(f) return drivers[f] ~= nil end }

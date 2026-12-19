@@ -102,7 +102,7 @@ local function dispatch(f, script, fn, ...)
         local body = m.GetAttribute(f,key)
         if body then run(f,f,args,body,...) end
     end
-    if fn then fn(f,...) end
+    if fn then SIM_INSECURE(fn,f,...) end
     if stack then
         for i=1,#stack do
             local w = stack[i]
