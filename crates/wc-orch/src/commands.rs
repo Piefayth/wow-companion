@@ -374,7 +374,7 @@ pub struct Status {
     /// The agent working a card that names none.
     pub default_worker: &'static str,
     /// A card's priorities, most urgent first.
-    pub priorities: [&'static str; 4],
+    pub priorities: &'static [&'static str],
     /// Accepted attachment MIME types (`store::attachment_mimes`).
     pub attachment_mimes: Vec<&'static str>,
     /// Who works and reviews the cards the player adds.

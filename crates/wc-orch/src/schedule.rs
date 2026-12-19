@@ -186,18 +186,20 @@ mod tests {
 
     #[test]
     fn higher_priority_cards_claim_slots_first_and_lower_fill_the_rest() {
-        let tasks = [task("p2", "P2"), task("p1", "P1"), task("a", "P0"), task("pre", "P0-PRE")];
-        let states = [TaskState::new(R), TaskState::new(R), TaskState::new(R), TaskState::new(R)];
-        let plan = run(&tasks, &states, &policy(3));
+        let tasks = [task("p4", "P4"), task("p2", "P2"), task("p3", "P3"), task("p1", "P1"), task("a", "P0"), task("pre", "P0-PRE")];
+        let states = vec![TaskState::new(R); tasks.len()];
+        let plan = run(&tasks, &states, &policy(5));
         assert_eq!(
             launched(&plan),
             vec![
                 (JobKind::Work, "pre".into(), "slot-1".into()),
                 (JobKind::Work, "a".into(), "slot-2".into()),
                 (JobKind::Work, "p1".into(), "slot-3".into()),
+                (JobKind::Work, "p2".into(), "slot-4".into()),
+                (JobKind::Work, "p3".into(), "slot-5".into()),
             ]
         );
-        assert_eq!(plan.waiting["p2"], "all slots busy");
+        assert_eq!(plan.waiting["p4"], "all slots busy");
     }
 
     #[test]

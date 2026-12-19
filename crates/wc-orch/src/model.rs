@@ -155,13 +155,7 @@ fn default_priority() -> String {
 
 impl Task {
     pub fn rank(&self) -> u8 {
-        match self.priority.as_str() {
-            "P0-PRE" => 0,
-            "P0" => 1,
-            "P1" => 2,
-            "P2" => 3,
-            _ => 4,
-        }
+        PRIORITIES.iter().position(|&p| p == self.priority).unwrap_or(PRIORITIES.len()) as u8
     }
 
     pub fn branch_name(&self) -> String {
@@ -173,7 +167,7 @@ impl Task {
     }
 }
 
-pub const PRIORITIES: [&str; 4] = ["P0-PRE", "P0", "P1", "P2"];
+pub const PRIORITIES: &[&str] = &["P0-PRE", "P0", "P1", "P2", "P3", "P4"];
 
 /// The agent working a card that names none.
 pub const DEFAULT_WORKER: &str = "codex";
@@ -181,4 +175,19 @@ pub const DEFAULT_WORKER: &str = "codex";
 /// The agents a card's roles may name: the engines of `agent_catalog`.
 pub fn agents() -> Vec<&'static str> {
     agent_catalog::catalogs().map(|c| c.cli).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn task_rank_follows_priorities_order_and_sorts_unknown_last() {
+        for (i, &p) in PRIORITIES.iter().enumerate() {
+            let t = Task { priority: p.into(), ..Default::default() };
+            assert_eq!(t.rank(), i as u8, "{p}");
+        }
+        let unknown = Task { priority: "P9".into(), ..Default::default() };
+        assert_eq!(unknown.rank(), PRIORITIES.len() as u8);
+    }
 }
