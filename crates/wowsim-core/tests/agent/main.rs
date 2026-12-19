@@ -75,6 +75,33 @@ fn ui_isolation() {
     g.run("TICK(0) assert(calls==2)");
 }
 #[test]
+fn snapshot_preserves_nonfinite_numbers() {
+    let edits = Game::ui().eval(concat!(
+        "local flush = (function(...)\n",
+        include_str!("../../../../tools/wowsim/snapshot.lua"),
+        r#"
+        end)()
+        local color = {GetRGBA = function() return 0/0, math.huge, -math.huge, 1 end}
+        local texture = UIParent:CreateTexture()
+        texture:SetGradient("VERTICAL", color, color)
+        texture:SetVertexColor(color:GetRGBA())
+        return flush()
+        "#
+    ));
+    let mut replay = Game::ui();
+    replay.run("function CreateColor(...) return {...} end");
+    replay.run(edits.as_str().unwrap());
+    replay.run(r#"
+        local function check(nan, pos, neg, alpha)
+            assert(type(nan) == "number" and nan ~= nan and pos == math.huge and neg == -math.huge and alpha == 1)
+        end
+        local texture = nodes[#nodes]
+        check(texture:GetVertexColor())
+        check(unpack(texture.gradient[2]))
+        check(unpack(texture.gradient[3]))
+    "#)
+}
+#[test]
 fn instruction_clock() {
     let sample = || {
         let mut g = Game::new();

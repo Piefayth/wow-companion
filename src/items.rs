@@ -1225,7 +1225,7 @@ pub(crate) fn build_census(
 }
 
 #[cfg(windows)]
-fn format_local_minute(secs: i64) -> String {
+pub(crate) fn format_local_minute(secs: i64) -> String {
     #[repr(C)]
     struct Tm {
         tm_sec: i32,
@@ -1267,7 +1267,7 @@ fn format_local_minute(secs: i64) -> String {
 }
 
 #[cfg(not(windows))]
-fn format_local_minute(secs: i64) -> String {
+pub(crate) fn format_local_minute(secs: i64) -> String {
     // Fallback UTC formatting on non-Windows.
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);
@@ -2122,8 +2122,7 @@ fn lookup_text_with(
     lines.join("\n")
 }
 
-/// Availability.lua's evidence by item (`observed:ah`, `defined:quest`...) and the batch it was
-/// baked in, read again when the file changes.
+/// Public item evidence from EG Link and client recipes, with its batch stamp.
 pub(crate) type Availability = (HashMap<u32, BTreeMap<String, String>>, String);
 
 pub(crate) fn availability() -> io::Result<Arc<Availability>> {
@@ -2969,10 +2968,10 @@ Display_lang
         fs::write(tmp.join("character.txt"), "client 1.60.1 build 99999").unwrap();
         assert!(gamedata::bake_build(&tmp, Some(&client)).is_err());
 
-        let avail = "WowCompanionItems.baked = \"1.60.1.71309 / 2026-12-07 21:15\"\nWowCompanionItems.evidence = [==[\n\n10\tSeen at auction\tobserved:ah=listing\n]==]\n";
+        let avail = "WowCompanionItems.baked = \"1.60.1.71309 / 2026-12-07 21:15\"\nWowCompanionItems.evidence = [==[\n\n10\tRecorded by EG Link players\tobserved:eglink-loot=Loot\n]==]\n";
         let (rows, stamp) = gamedata::decode_availability(avail).unwrap();
         assert_eq!(stamp, "1.60.1.71309 / 2026-12-07 21:15");
-        assert_eq!(rows[&10]["observed:ah"], "listing");
+        assert_eq!(rows[&10]["observed:eglink-loot"], "Loot");
         let _ = fs::remove_dir_all(&tmp);
     }
 

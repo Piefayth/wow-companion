@@ -25,8 +25,6 @@ from wowsim.compendium import (
 )
 from wowsim.world import AuctionListing
 
-PROOF_DIR = REPO_ROOT / "target" / "wowsim-proof"
-
 
 def _finalize_scenario(
     name: str,
@@ -728,12 +726,11 @@ def run_scenario(name: str, screenshot: Optional[Path] = None) -> Dict[str, Any]
     return SCENARIOS[name](screenshot)
 
 
-def run_all_scenarios(save_proof_shots: bool = False) -> Dict[str, Any]:
+def run_all_scenarios() -> Dict[str, Any]:
     results: List[Dict[str, Any]] = []
     passed = 0
     for name in SCENARIOS:
-        shot = (PROOF_DIR / f"m4_{name}.png") if (save_proof_shots and name == "compendium_interactive") else None
-        res = run_scenario(name, screenshot=shot)
+        res = run_scenario(name)
         results.append(res)
         if res["ok"]:
             passed += 1

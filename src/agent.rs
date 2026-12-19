@@ -375,7 +375,7 @@ pub(crate) mod execution {
     //! One conversation owner drains its ledger queue, following an existing
     //! round first. Handover waits for owners to leave at durable boundaries.
 
-    use std::{fs, io, path::Path, sync::{RwLock, atomic::{AtomicBool, Ordering}}};
+    use std::{io, path::Path, sync::{RwLock, atomic::{AtomicBool, Ordering}}};
     use crate::{agent, context::agent_context, crash, jobs, ledger::{self, Work}, runs::{self, Phase, Run}};
 
     const CONTINUES: u32 = 3;
@@ -516,12 +516,9 @@ pub(crate) mod execution {
         }
     }
 
-    /// The turn after a thinking time: its request with the brief the thinking left in
-    /// the conversation's journal (src/journal.rs's `brief`), so the turn starts from it.
-    /// Keep it in the prompt even when a long journal is truncated.
+    /// Keep the thinking brief in the prompt even when a long journal is truncated.
     fn with_brief(slot: &str, said: &str) -> String {
-        let brief = fs::read_to_string(crate::data::journal(slot)).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
-        match brief.as_ref().and_then(|j| j.get("brief")).and_then(|b| b.get("text")).and_then(|t| t.as_str()) {
+        match crate::journal::brief(slot) {
             Some(text) => format!("{said}\n\nThe brief your thinking time left:\n{text}"),
             None => said.into(),
         }

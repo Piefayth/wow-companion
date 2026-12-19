@@ -261,14 +261,7 @@ fn resolve() -> Result<(PathBuf, File)> {
     if let Some(active) = selected(run.as_deref())? {
         return Ok(active);
     }
-    let cache = std::env::var_os("WC_UI_CACHE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            crate::offline::addon()
-                .parent()
-                .unwrap()
-                .join("target/wowsim")
-        });
+    let cache = crate::offline::addon().parent().unwrap().join("target/wowsim");
     publish(&std::path::absolute(cache)?, run.as_deref())
 }
 

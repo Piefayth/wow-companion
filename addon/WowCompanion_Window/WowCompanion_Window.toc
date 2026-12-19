@@ -2,7 +2,7 @@
 ## Title: WoW Companion: Window
 ## Notes: The Companion window shell: bronze frame, tabs, Settings and Status, controller keys, focus art, and the slide-out drawer.
 ## Dependencies: WowCompanion, WowCompanion_Settings
-## OptionalDeps: WowCompanion_Pins, SimpleController_Wheels
+## OptionalDeps: WowCompanion_Link, WowCompanion_Pins, SimpleController_Wheels
 ## SavedVariables: WowCompanionWindowDB
 ## Group: WowCompanion
 

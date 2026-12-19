@@ -67,6 +67,12 @@ fn owner() {
     );
 }
 #[test]
+fn transcript_in_combat() {
+    let mut g = window(false);
+    load(&mut g, false);
+    g.case("transcript_combat");
+}
+#[test]
 fn lockdown_and_replays() {
     let mut g = window(false);
     load(&mut g, false);

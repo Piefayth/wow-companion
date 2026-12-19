@@ -38,20 +38,53 @@ fn trainer_lessons() -> TestResult {
     let claims: Table = lua.globals().get::<Table>("HarvestChecklist")?.get("Claims")?;
     let ids: Function = claims.get("Ids")?;
     let trainer: Function = claims.get("Trainer")?;
+    let recipes: Table = pack.get("Recipes")?;
+    let mut trainers = HashMap::<u32, BTreeSet<u32>>::new();
+    let mut ranks = HashMap::<u32, u32>::new();
     let mut agree = 0;
     for npc in ids.call::<Vec<u32>>("trainer")? {
         for lesson in trainer.call::<Table>(npc)?.get::<Vec<Table>>("rows")? {
             let spell = lesson.get::<u32>("spell")?;
-            if let Some(&line) = spells.get(&spell)
-                && let Some(skill) = lesson.get::<Option<u32>>("skill")?.filter(|&s| s != 0)
-            {
+            let skill = lesson.get::<Option<u32>>("skill")?.filter(|&s| s != 0);
+            if recipes.contains_key(spell)? {
+                trainers.entry(spell).or_default().insert(npc);
+                if skill.is_some() && let Some(rank) = lesson.get::<Option<u32>>("rank")?.filter(|&r| r > 0) {
+                    ranks.entry(spell).and_modify(|r| *r = (*r).min(rank)).or_insert(rank);
+                }
+            }
+            if let (Some(&line), Some(skill)) = (spells.get(&spell), skill) {
                 assert_eq!(skill, line, "trainer {npc} teaches spell {spell}");
                 agree += 1;
             }
         }
     }
     assert!(agree > 0, "no profession lessons in EG Link");
+    let packed: HashMap<u32, Vec<u32>> = pack.get("RecipeTrainers")?;
+    assert_eq!(packed.len(), trainers.len());
+    for (spell, npcs) in trainers {
+        assert_eq!(packed[&spell], Vec::from_iter(npcs), "EG Link trainers for recipe {spell}");
+    }
+    let skills: Table = pack.get("RecipeSkill")?;
+    for (spell, rank) in ranks {
+        assert_eq!(skills.get::<u32>(spell)?, rank, "EG Link rank for recipe {spell}");
+    }
     println!("{agree} trainer lessons agree with ProfessionSpells");
+    Ok(())
+}
+
+#[test]
+fn shipped_recipes_exclude_personal_observations() -> TestResult {
+    let lua = Lua::new();
+    let recipes: Table = professions(&lua)?.get("Recipes")?;
+    assert!(!recipes.is_empty());
+    for entry in recipes.pairs::<u32, Table>() {
+        let (spell, recipe) = entry?;
+        // Only the client name, products and reagents belong in a recipe.
+        for key in recipe.pairs::<mlua::Value, mlua::Value>() {
+            let (key, _) = key?;
+            assert!(matches!(key, mlua::Value::Integer(1..=3)), "recipe {spell} has extra field {key:?}");
+        }
+    }
     Ok(())
 }
 

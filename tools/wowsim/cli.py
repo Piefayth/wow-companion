@@ -64,7 +64,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.scenario:
         if args.scenario == "all":
-            res = run_all_scenarios(save_proof_shots=False)
+            res = run_all_scenarios()
             out["scenarios"] = res
             ok = ok and bool(res["all_ok"])
         else:
@@ -117,7 +117,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     # Default action when no mode flags are passed: run all scenarios
     if not (args.scenario or args.reload or args.taint):
-        res = run_all_scenarios(save_proof_shots=False)
+        res = run_all_scenarios()
         out["scenarios"] = res
         ok = ok and bool(res["all_ok"])
 

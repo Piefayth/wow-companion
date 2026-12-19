@@ -9,7 +9,7 @@ use crate::{
     suites::{
         self, ADDONS, ADDONS_ARROW, ADDONS_LOAD, AGENT, AGENT_PERM, BINARY, CHECKLIST, CLI, CLIENT,
         COMPENDIUM_INT, DATA_TESTS, DEV, DEV_PREFIX, GUIDES, LATENCY, LINT, MARKET, MARKET_TOOLS, MCP_INT,
-        NAV_PREFIX, NAV_REST, NAV_TRAVEL, NAV_WALK, REPOSITORY, SHIPPING, SIM_UI, STREAM, TESTS,
+        NAV_PREFIX, NAV_REST, NAV_TRAVEL, REPOSITORY, SHIPPING, SIM_UI, STREAM, TESTS,
         THIRDPARTY, WORKBENCH, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_BUILD, WORKSPACE_HARVEST,
         WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET, WOWSIM_PREFIX, WOWSIM_UI, WOWSIM_UNIT,
         affected_cargo_suites, by_area,
@@ -768,14 +768,6 @@ fn cargo_suite_digest(name: &str, env: &Environment, hasher: &FileHasher) -> Opt
         }
         n if is_nav(n) => {
             collect_dir_files(Path::new("addon"), &["lua", "toc"], hasher, &mut files)?;
-            if n == NAV_WALK {
-                hash_optional_file(
-                    &mut extra,
-                    "nav-walks-json",
-                    Path::new(r"S:\wc-cache\nav-walks.json"),
-                    hasher,
-                )?;
-            }
             if n == NAV_REST {
                 let fl = player_root()?.join("addons/WowCompanion_Preferences/FieldLap.lua");
                 hash_optional_file(&mut extra, "fieldlap", &fl, hasher)?;

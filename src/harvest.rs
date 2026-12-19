@@ -537,44 +537,6 @@ pub(crate) fn snapshot(args: &[String]) -> io::Result<()> {
     out.flush()
 }
 
-pub(crate) fn item_observations(mut add: impl FnMut(u32, i64, &str, &str)) -> io::Result<usize> {
-    let chunks = journal()?;
-    let refs = chunks.iter().map(String::as_str).collect::<Vec<_>>();
-    for r in records(&refs) {
-        let mut item = |raw: &str, key: &str, why: &str| {
-            if let Ok(id) = raw.parse() {
-                add(id, r.at.unwrap_or_default(), key, why);
-            }
-        };
-        match r.kind {
-            "container" | "loot" => {
-                if r.kind == "container" {
-                    item(r.get("id"), "opened", "Container opened");
-                }
-                for (id, _) in r.get("items").split(',').filter_map(|s| s.split_once(':')) {
-                    item(id, "loot", "Recorded in loot");
-                }
-            }
-            "variant" => item(r.get("item"), r.kind, "Loot variant seen"),
-            "made" => item(r.get("item"), r.kind, "Crafted"),
-            "vendor" => {
-                for row in r.rows() {
-                    item(row.get("item"), r.kind, &format!("Listed by vendor {}", r.get("npc")));
-                }
-            }
-            "handin" => {
-                for key in ["rewards", "choices"] {
-                    for (id, _) in r.get(key).split(',').filter_map(|s| s.split_once(':')) {
-                        item(id, "quest", &format!("Reward offered by quest {}", r.get("quest")));
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(chunks.len())
-}
-
 pub(crate) fn parse_vendors_and_trainers(chunks: &[&str]) -> HarvestLists {
     let mut lists = HarvestLists::default();
     let mut vendors = HashMap::new();

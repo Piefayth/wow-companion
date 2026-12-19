@@ -272,7 +272,11 @@ fn check_lua(cmd: &Command, indexed: bool) -> Result<(bool, Option<CheckedAddons
             extra = addons
                 .parts
                 .par_iter()
-                .flat_map_iter(|(name, a)| a.handwritten(name).map(|(_, p)| p))
+                .flat_map_iter(|(name, a)| {
+                    a.paths(name)
+                        .filter(move |(rel, _)| check || !addons::generated(name, rel))
+                        .map(|(_, p)| p)
+                })
                 .map(|p| Ok((p.clone(), source::read(p)?)))
                 .collect::<Result<_>>()?;
         }
@@ -283,12 +287,12 @@ fn check_lua(cmd: &Command, indexed: bool) -> Result<(bool, Option<CheckedAddons
                 if need_parsed {
                     lua::analyze(&code)
                 } else {
-                    Ok(lua::Analyses::new())
+                    Ok(bindings::Analyses::new())
                 }
             },
             || {
                 if indexed {
-                    addons::scan(&mut addons, raw, &code, check)
+                    addons::scan(&mut addons, &code)
                 } else {
                     Ok(())
                 }
@@ -306,7 +310,7 @@ fn check_lua(cmd: &Command, indexed: bool) -> Result<(bool, Option<CheckedAddons
         },
         || {
             rayon::join(
-                || check.then(|| addons.violations()),
+                || check.then(|| addons.violations(&parsed)),
                 || {
                     rayon::join(
                         || {
