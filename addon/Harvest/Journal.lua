@@ -182,7 +182,7 @@ local function close()
 	if journal.closing or not journal.lines then return end
 	-- A settings change or recording stop seals this sample under its original header.
 	journal.closing = true
-	runHooks("close")
+	if journal.fix then runHooks("close") end
 	local rec = H.TakeCounts()
 	rec.kind = "count"
 	append(M.Line(rec, elapsed()))

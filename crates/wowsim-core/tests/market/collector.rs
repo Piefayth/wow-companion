@@ -309,140 +309,144 @@ return {rec and rec.kind, rec and rec.spell, n, fields and table.concat(fields, 
 }
 
 #[test]
-fn interaction_height_retry() {
+fn interaction_height_wait() {
     let mut lua = collector();
     let height = read("addon/Harvest/Height.lua");
     lua.run(include_str!("rerun_height.lua"));
     lua.run(&height);
     lua.run(
         r#"
-local H = Harvest
-local pathState = H.State("Path")
-local pathFrame = H.Frame("Path")
-local function pathTick(dt)
-    NOW = NOW + dt
-    pathFrame:GetScript("OnUpdate")(pathFrame, dt)
-end
-
-NORTH, WEST, FALLING, TOOLTIP = 0, 0, false, false
+NORTH, WEST, FALLING, TOOLTIP, DNL = 0, 0, false, false, false
 UnitPosition = function() return NORTH, WEST, 0, 1 end
 IsFalling = function() return FALLING end
 GameTooltip = { IsShown = function() return TOOLTIP end }
+DungeonNavLocator = { IsRunning = function() return DNL end }
 UNITS.npc = { guid = "Creature-0-1-1-1-3323-0001", controlled = false }
--- Keep look() stationary lift checks quiet unless explicitly testing look().
-local origTop = C_SuperTrack.GetHighestPrioritySuperTrackingType
-local trackOverride
-C_SuperTrack.GetHighestPrioritySuperTrackingType = function()
-    if PIN then return 5 end
-    return trackOverride
-end
-local function countInteractions()
-    local n = 0
-    for _, l in ipairs(LINES) do if l:find(" interaction ", 1, true) then n = n + 1 end end
-    return n
+
+local function frameStep()
+    NOW = NOW + 0.01
+    local f = Harvest.Frame("Height")
+    if f:IsShown() then f:GetScript("OnUpdate")() end
 end
 
--- Seed an 'at' sample so pathState.sample is non-zero before interaction retries.
+-- Seed an 'at' sample so sample numbering is verified across subsequent interaction waits.
 STEP()
 TICK()
-local baseSample = pathState.sample
-assert(baseSample == 1 and not H.HeightBusy())
-trackOverride = 1 -- Quest supertrack (KEPT by Height.lua) suppresses stationary look() checks
 
--- 1) Real Height.lua blocks on GameTooltip:IsShown(); holds one record and writes it once with z=20 when clear.
+-- Non-waiting callers (Arrow) still get an immediate "tooltip" rejection while tooltip is shown.
 TOOLTIP = true
+local ok, why = Harvest.Height(function() end)
+assert(not ok and why == "tooltip")
+
+-- 1) Tooltip open at MERCHANT_SHOW: Height reserves the interaction line at dt=0 before vendor/layer,
+-- waits while tooltip is shown, then measures z=20 once clear and delivers in exact journal order.
 FIRE("MERCHANT_SHOW")
-assert(pathState.retry ~= nil and countInteractions() == 0, "held retry must not write prematurely")
-pathTick(0.15)
-pathTick(0.15)
-assert(pathState.retry ~= nil and countInteractions() == 0, "still-blocked ticks must keep holding")
-TOOLTIP = false
-pathTick(0.15)
-assert(H.HeightBusy() and pathState.retry == nil and PIN ~= nil)
+NOW = NOW + 3
+FIRE("SHARD_TRANSFER")
 TICK()
-assert(not H.HeightBusy() and not PIN and countInteractions() == 1)
+assert(not PIN, "must not touch super-tracking while tooltip is shown")
+TOOLTIP = false
+TICK()
+assert(not PIN)
+FIRE("MERCHANT_CLOSED")
 
--- 2) Moving before tooltip clears abandons retry and writes the held record once with z=nil.
+-- 2) Moving before tooltip clears resolves the reserved interaction line with z=nil without touching pins.
 TOOLTIP = true
 FIRE("MERCHANT_SHOW")
-assert(pathState.retry ~= nil and countInteractions() == 1)
-NORTH = NORTH + 0.5
+NORTH = 0.5
+frameStep()
+assert(not PIN)
 TOOLTIP = false
-pathTick(0.15)
-assert(pathState.retry == nil and not H.HeightBusy() and countInteractions() == 2)
+TICK()
+FIRE("MERCHANT_CLOSED")
 NORTH = 0
 
--- 3) Falling before tooltip clears abandons retry and writes the held record once with z=nil.
+-- 3) Falling before tooltip clears resolves the reserved interaction line with z=nil.
 TOOLTIP = true
 FIRE("MERCHANT_SHOW")
-assert(pathState.retry ~= nil and countInteractions() == 2)
 FALLING = true
-TOOLTIP = false
-pathTick(0.15)
-assert(pathState.retry == nil and not H.HeightBusy() and countInteractions() == 3)
+frameStep()
 FALLING = false
-pathTick(0.15)
-assert(not H.HeightBusy() and countInteractions() == 3)
+TOOLTIP = false
+TICK()
+FIRE("MERCHANT_CLOSED")
 
--- 4) Moving mid-read during real Height.lua anchor sweep writes the single record once with z=nil without touching sample.
+-- 4) Moving mid-anchor-sweep after tooltip clears resolves once with z=nil without perturbing 'at' samples.
 TOOLTIP = true
 FIRE("MERCHANT_SHOW")
-assert(pathState.retry ~= nil and countInteractions() == 3)
 TOOLTIP = false
-pathTick(0.15)
-assert(H.HeightBusy() and pathState.retry == nil)
+frameStep() -- starts tracking anchor 1
+assert(PIN ~= nil)
 NORTH = 5
 TICK()
-assert(not H.HeightBusy() and countInteractions() == 4)
-assert(pathState.sample == baseSample, "aborted interaction retry must not decrement path sample")
+assert(not PIN)
+FIRE("MERCHANT_CLOSED")
 NORTH = 0
+STEP()
+TICK()
 
--- 5) Non-retryable real Height.lua block (combat -> 'fight') writes once immediately without holding.
+-- 5) DungeonNav locator running at MERCHANT_SHOW waits and resolves with z=20 once idle.
+DNL = true
+FIRE("MERCHANT_SHOW")
+TICK()
+assert(not PIN)
+DNL = false
+TICK()
+FIRE("MERCHANT_CLOSED")
+
+-- 6) Pending pin restore at MERCHANT_SHOW waits until ClearSuperTrackedMapPin succeeds, then resolves z=20.
+STEP()
+FAILED = true
+Harvest.CancelHeight()
+FIRE("MERCHANT_SHOW")
+TICK()
+FAILED = false
+TICK()
+assert(not PIN)
+FIRE("MERCHANT_CLOSED")
+
+-- 7) Combat at MERCHANT_SHOW is not waited out; writes immediately with z=nil.
 COMBAT = true
 FIRE("MERCHANT_SHOW")
-assert(pathState.retry == nil and countInteractions() == 5)
 COMBAT = false
+FIRE("MERCHANT_CLOSED")
 
--- 6) Update-loop error isolation: successful retry must NOT clear look()'s state.failed.
-pathTick(0.5) -- align wait=0 so the next 0.15s tick runs only retryInteraction, not look()
-pathState.failed = true
+-- 8) Chunk close (PLAYER_LOGOUT) while waiting on tooltip resolves the reserved line before count.
 TOOLTIP = true
 FIRE("MERCHANT_SHOW")
-TOOLTIP = false
-pathTick(0.15)
-TICK()
-assert(pathState.failed == true, "successful retry must not clear look()'s state.failed")
-assert(countInteractions() == 6)
-pathState.failed = nil
-
--- 7) Quietly failing retry flushes held record and must NOT skip look() on the same frame.
-pathState.retryFailed = true
-TOOLTIP = true
-FIRE("MERCHANT_SHOW")
-local failOnce, origWorld = true, H.World
-H.World = function()
-    if failOnce then failOnce = false error("boom") end
-    return origWorld()
-end
-PX = PX + 0.05 -- triggers look() movement once wait >= 0.5
-pathTick(0.5)
-H.World = origWorld
-TICK()
-assert(pathState.retry == nil and countInteractions() == 7, "failed retry must flush held record")
-assert(pathState.sample == baseSample + 1, "quietly failed retry must not skip look() that frame")
-pathState.retryFailed = nil
-
--- 8) Chunk close (PLAYER_LOGOUT) while a retry is held flushes the single record into the closing chunk.
-TOOLTIP = true
-FIRE("MERCHANT_SHOW")
-assert(pathState.retry ~= nil and countInteractions() == 7)
 FIRE("PLAYER_LOGOUT")
-assert(pathState.retry == nil and countInteractions() == 8)
-C_SuperTrack.GetHighestPrioritySuperTrackingType = origTop
+assert(not PIN)
 "#,
     );
     let chunks: Vec<String> = serde_json::from_value(lua.eval("return HarvestDB.chunks")).unwrap();
+    let raw_lines: Vec<&str> = chunks.iter().flat_map(|c| c.lines()).collect();
     let decoded = records(&chunks);
+
+    // Visit 1: interaction is reserved BEFORE vendor and layer, with original dt (0, not 3).
+    let first_ix = decoded
+        .iter()
+        .position(|r| r["kind"] == "interaction")
+        .expect("first interaction");
+    assert_eq!(decoded[first_ix + 1]["kind"], "vendor");
+    assert_eq!(decoded[first_ix + 2]["kind"], "layer");
+    let ix_dt: u64 = raw_lines[first_ix]
+        .split_once(' ')
+        .unwrap()
+        .0
+        .parse()
+        .unwrap();
+    let layer_dt: u64 = raw_lines[first_ix + 2]
+        .split_once(' ')
+        .unwrap()
+        .0
+        .parse()
+        .unwrap();
+    assert!(
+        layer_dt >= ix_dt + 3,
+        "interaction dt ({ix_dt}) must reflect interaction time, not flush time ({layer_dt})"
+    );
+
+    // 8 visits -> exactly 8 interaction lines (no duplicates).
     let interactions: Vec<_> = decoded
         .iter()
         .filter(|r| r["kind"] == "interaction")
@@ -457,7 +461,7 @@ C_SuperTrack.GetHighestPrioritySuperTrackingType = origTop
             json!(["merchant", 3323, null]),
             json!(["merchant", 3323, null]),
             json!(["merchant", 3323, null]),
-            json!(["merchant", 3323, null]),
+            json!(["merchant", 3323, 20]),
             json!(["merchant", 3323, 20]),
             json!(["merchant", 3323, null]),
             json!(["merchant", 3323, null]),
@@ -467,12 +471,21 @@ C_SuperTrack.GetHighestPrioritySuperTrackingType = origTop
     assert_eq!(interactions[0]["repair"], true);
     assert!(interactions[0]["ze"].as_f64().is_some_and(|ze| ze >= 0.0));
 
+    // 'at' sample sequence remains contiguous (1, 2, 3).
+    let at_samples: Vec<_> = decoded
+        .iter()
+        .filter(|r| r["kind"] == "at")
+        .map(|r| r["sample"].as_u64().unwrap())
+        .collect();
+    assert_eq!(at_samples, [1, 2, 3]);
+
     let counts = decoded
         .iter()
         .find(|r| r["kind"] == "count")
         .expect("count line");
-    assert_eq!(counts["interaction.tooltip"], 7);
-    assert_eq!(counts["interaction.retry"], 3);
+    assert_eq!(counts["interaction.tooltip"], 5);
+    assert_eq!(counts["interaction.dungeonnav"], 1);
+    assert_eq!(counts["interaction.restore"], 1);
     assert_eq!(counts["interaction.fight"], 1);
 
     lua.run(&format!(
@@ -480,9 +493,8 @@ C_SuperTrack.GetHighestPrioritySuperTrackingType = origTop
         include_str!("../../src/bin/archive/verify.lua")
     ));
     assert_eq!(
-        chunks
-            .iter()
-            .flat_map(|c| c.lines())
+        raw_lines
+            .into_iter()
             .filter(|s| !s.contains(" count "))
             .collect::<Vec<_>>(),
         lines(&mut lua)
