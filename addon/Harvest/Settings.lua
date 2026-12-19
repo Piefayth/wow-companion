@@ -3,7 +3,7 @@
 -- journal. The size is the amount retained locally at login.
 -- Write the combat log (on once installed, as Record; the player, 2026-12-02): on, each
 -- login and reload turns the game's combat log file on, as /combatlog does, for a reader on the PC
--- (tools/combatlog.py). If Options > Network > Advanced Combat Logging is off at login while
+-- (wow-companion combatlog). If Options > Network > Advanced Combat Logging is off at login while
 -- ticked, the row says so without changing the CVar. Unticked, logging is left as it is: the
 -- player's own /combatlog is never turned off.
 -- Harvest mode and its hidden plates (off until the player ticks them): Mode.lua.

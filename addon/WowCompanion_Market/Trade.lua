@@ -321,12 +321,11 @@ reads = WC.ReadModel.New({
 	plainName = function(id) return (C_Item.GetItemInfo(id)) end,
 	loaded = loaded,
 	fail = function(err) geterrorhandler()(err) end,
-	-- the bids list is the character's own at a house: kept by both
 	bids = function(h)
-		local db = WowCompanionMarketDB
+		local db, who = WowCompanionMarketDB, me()
 		db.bidLists = db.bidLists or {}
-		db.bidLists[me()] = db.bidLists[me()] or {}
-		local mine = db.bidLists[me()]
+		db.bidLists[who] = db.bidLists[who] or {}
+		local mine = db.bidLists[who]
 		mine[h] = mine[h] or {}
 		return mine[h]
 	end,
@@ -429,39 +428,34 @@ local function onBidNotice(kind, auction)
 	WC.Send("AH_BIDS")
 end
 
--- An agent's ask (src/strip.rs's `strip --look`): { kind = "look", items = { itemID ... }, key }. The
--- query goes out from this file, never agent code; the answer is a strip opening with the ask's key:
--- each item's live listings and client tooltip. Links are available even away from the house.
-if WC.Link then
-	WC.Link.Handle("look", function(inbox)
-		local function answer(text)
-			WowCompanion_Strip.Send(("WCREQ %s\n%s"):format(tostring(inbox.key), text), 8)
+-- Market owns auction queries. Tooltips are also available away from the house.
+local function look(inbox, answer)
+	local ids = inbox.look
+	if InCombatLockdown() then return answer(false, "Blocked in combat", 8) end
+	local function complete(text)
+		if InCombatLockdown() then return answer(false, "Blocked in combat", 8) end
+		local out = { text }
+		for _, id in ipairs(ids) do
+			local _, link = C_Item.GetItemInfo(id)
+			local tip = WC.Style.ItemTip(link or ("item:" .. id))
+			out[#out + 1] = (link or ("item:" .. id .. " (unavailable)")) .. " " .. (tip.kind or "")
+			for _, line in ipairs(tip) do out[#out + 1] = line.left .. (line.right and (" " .. line.right) or "") end
 		end
-		if InCombatLockdown() then return answer("Blocked in combat") end
-		local ids = {}
-		for _, v in ipairs(inbox.items or {}) do ids[#ids + 1] = tonumber(v) end
-		local function complete(text)
-			if InCombatLockdown() then return answer("Blocked in combat") end
-			local out = { text }
-			for _, id in ipairs(ids) do
-				local _, link = C_Item.GetItemInfo(id)
-				local tip = WC.Style.ItemTip(link or ("item:" .. id))
-				out[#out + 1] = (link or ("item:" .. id .. " (unavailable)")) .. " " .. (tip.kind or "")
-				for _, line in ipairs(tip) do out[#out + 1] = line.left .. (line.right and (" " .. line.right) or "") end
-			end
-			answer(table.concat(out, "\n"))
+		answer(true, table.concat(out, "\n"), 8)
+	end
+	reads.Read(ids, function(text, refused)
+		if refused then return answer(false, text, 8) end
+		local pending = #ids
+		local function ready()
+			pending = pending - 1
+			if pending == 0 then complete(text) end
 		end
-		reads.Read(ids, function(text)
-			local pending = #ids
-			local function ready()
-				pending = pending - 1
-				if pending == 0 then complete(text) end
-			end
-			for _, id in ipairs(ids) do loaded(id, ready) end
-		end)
-		return ("look: %d item(s)%s"):format(#ids, openHouse() and "" or ", the house closed")
+		for _, id in ipairs(ids) do loaded(id, ready) end
 	end)
+	return ("look: %d item(s)%s"):format(#ids, openHouse() and "" or ", the house closed")
 end
+
+if WC.Link then WC.Link.Question("look", look) end
 
 -- Posting ------------------------------------------------------------------
 

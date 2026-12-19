@@ -105,9 +105,10 @@ local function lookOf(e)
 	if not (open() and e.bag and e.slot) then return nil, e.id end
 	return T().LookKey(e.id, ItemLocation:CreateFromBagAndSlot(e.bag, e.slot))
 end
-local function wantSell(e, again)
-	local key, as = lookOf(e)
-	return X.Inspect("sell:" .. e.key, e.id, key, as, again)
+local stockAnswered -- Sell's reads resume when one is answered (below)
+local function retrySell(row)
+	local key, as = lookOf(row.e)
+	X.Inspect(row.ident, row.e.id, key, as, true, stockAnswered)
 end
 -- Sell shows normal post progress on the row. A post still awaiting a reply
 -- at close and its unknown outcome on reopening are announced independently.
@@ -130,7 +131,7 @@ local function postState(row, chosen)
 	if p then return ("Post %d anyway for %s"):format(e.q, sum), "House warns" end
 	return ("Post %d for %s"):format(e.q, sum)
 end
-local RETRY_LOOK = { words = "Retry listings", fn = function(row) wantSell(row.e, true) end }
+local RETRY_LOOK = { words = "Retry listings", fn = retrySell }
 local function postTerms(e, each)
 	return table.concat({ house() or "", e.key, e.link or "", e.identity or "", e.bag or "", e.slot or "", e.q, each, e.length, WC.AuctionBid(e.key) or 0, e.deposit or "?" }, "\0")
 end
@@ -286,21 +287,31 @@ local AWAY = "At the auction house"
 local selling = K.selling or { id = "selling", title = "Sell", empty = "Nothing to sell",
 	icon = function() return SELLING_ICON end, closed = function() return not open() end,
 	hidden = X.StopInspecting }
--- The header totals the stock already read for this draw.
-local sellPlan = {}
-local function checkNextSell()
-	if not (open() and not T().Looking()) then return end
-	local tool = X.Tool()
-	if not (tool and tool:Top() == selling and tool.page.scroll:IsVisible()) then return end
+-- Stock reads run off input: Sell's draw, with no read out, schedules one in the background,
+-- and each answer asks the next. The selection's own read goes first; its answer resumes them.
+-- Neither the runner nor an answer is agent code: the read model's refusal is the only check.
+local sellPlan, stockPending = {}, false
+local checkStock
+function stockAnswered()
+	local t = X.Tool()
+	if t then t:Later() end
+	checkStock()
+end
+function checkStock()
+	local t = X.Tool()
+	if not (t and open() and t:Top() == selling and t.page.scroll:IsVisible()) or T().Looking() or X.Selecting() then
+		return true
+	end
 	for _, e in ipairs(sellPlan) do
 		if e.checking then
 			local key, as = lookOf(e)
-			if as and not T().Fresh(as) and not T().LookFailed(as) and not T().Looking(as) then
-				T().Look(e.id, function() if X.Tool() then X.Tool():Later() end end, key)
-				return as
+			if not T().Fresh(as) and not T().LookFailed(as) then
+				T().Look(e.id, stockAnswered, key)
+				return true
 			end
 		end
 	end
+	return true
 end
 function selling.head()
 	local n, total, checking, failed = 0, 0, 0, 0
@@ -324,7 +335,7 @@ end
 local PRICE_SAMPLE = money(2 ^ 53 - 1)
 local resolveStock
 function selling.items()
-	sellPlan = WC.AuctionPlan()
+	sellPlan, stockPending = WC.AuctionPlan(), false
 	local posting = T().Posting()
 	local out = {}
 	for i, e in ipairs(sellPlan) do
@@ -343,6 +354,7 @@ function selling.items()
 			row.stepWords, row.menu = "Price", SELL_MENU
 		elseif e.checking then
 			local _, as = lookOf(e)
+			stockPending = true
 			row.right = (e.why == "reading listings" or T().Looking(as)) and "Reading" or "Waiting"
 			row.action = { words = "Post", wait = true }
 		elseif e.failed then
@@ -372,13 +384,14 @@ function resolveStock(row, chosen)
 	-- Drop the previous selection's overrides to expose the stock terms again.
 	row.look, row.check, row.step, row.right, row.action = nil, nil, nil, nil, nil
 	if chosen then
-		local _, as = lookOf(row.e)
-		if row.e.failed and not T().Looking(as) then
+		local key, as = lookOf(row.e)
+		if row.e.failed and not X.Inspecting(row.ident, as) then
+			X.StopInspecting()
 			row.look, row.check = nil, "no answer"
 			row.step = false
 			row.right, row.action = "No answer", RETRY_LOOK
 		else
-			row.look, row.check = wantSell(row.e)
+			row.look, row.check = X.Inspect(row.ident, row.e.id, key, as, nil, stockAnswered)
 			if row.e.checking then
 				row.step = false
 				row.right = (row.check == "reading" or row.e.why == "reading listings" or T().Looking(as)) and "Reading" or "Waiting"
@@ -391,19 +404,13 @@ function resolveStock(row, chosen)
 			end
 		end
 	elseif row.e.checking then
-		local key, as = lookOf(row.e)
-		if open() and not T().Looking() and as and not T().Fresh(as) and not T().LookFailed(as) then
-			local tool = X.Tool()
-			if tool and tool:Top() == selling and tool.page.scroll:IsVisible() then
-				T().Look(row.e.id, function() if X.Tool() then X.Tool():Later() end end, key)
-			end
-		end
+		local _, as = lookOf(row.e)
 		row.right = (row.e.why == "reading listings" or T().Looking(as)) and "Reading" or "Waiting"
 	end
 	if row.asking then standing(row, chosen) end
 end
 function selling.panel(t, item)
-	checkNextSell()
+	if stockPending and not T().Looking() then WC.Background(checkStock, "Stock") end
 	if not (item and item.e) then
 		X.StopInspecting()
 		return t:Lines({})
@@ -418,7 +425,7 @@ function selling.leave() X.StopInspecting(); wipe(sales) end
 function selling.verbs(t)
 	return { { label = "Refresh", disabled = not t:Chosen() and "Select an item" or nil, run = function()
 		local it = t:Chosen()
-		if it and it.e then wantSell(it.e, true) end
+		if it and it.e then retrySell(it) end
 	end } }
 end
 

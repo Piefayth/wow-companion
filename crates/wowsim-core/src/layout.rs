@@ -4,6 +4,10 @@ use std::rc::Rc;
 #[derive(Default)]
 struct Axis([Option<f32>; 3]);
 impl Axis {
+    fn stretched(&self) -> bool {
+        self.0[0].is_some() && self.0[2].is_some()
+    }
+
     // An edge suppresses the implicit midpoint contributed by the other axis.
     fn span(&self, start: f32, size: f32) -> (f32, f32) {
         let size = size.max(0.);
@@ -21,46 +25,47 @@ impl Tree {
         if self.complete == self.epoch {
             return false;
         }
-        let ids: Vec<_> = self.nodes.keys().collect();
-        for id in ids {
-            self.geometry(id);
-        }
+        let mut stack: Vec<_> = self.nodes.keys().map(|id| (id, false)).collect();
+        stack.reverse();
+        self.resolve(stack);
         self.complete = self.epoch;
         true
     }
     pub fn geometry(&mut self, id: NodeId) -> Solved {
         if self[id].epoch != self.epoch {
-            let mut stack = vec![(id, false)];
-            while let Some((i, finish)) = stack.pop() {
-                if self[i].epoch == self.epoch {
-                    continue;
-                }
-                if finish {
-                    let result = self.place(i);
-                    let n = &mut self.nodes[i];
-                    n.solved = result;
-                    n.epoch = self.epoch;
-                    n.visiting = false;
-                } else if !self[i].visiting {
-                    self.nodes[i].visiting = true;
-                    stack.push((i, true));
-                    if i != self.root {
-                        for a in self[i].spec.anchors.iter().rev() {
-                            if let Some(t) = a.target {
-                                stack.push((t, false))
-                            }
+            self.resolve(vec![(id, false)]);
+        }
+        self[id].solved
+    }
+    fn resolve(&mut self, mut stack: Vec<(NodeId, bool)>) {
+        while let Some((i, finish)) = stack.pop() {
+            if self[i].epoch == self.epoch {
+                continue;
+            }
+            if finish {
+                let result = self.place(i);
+                let n = &mut self.nodes[i];
+                n.solved = result;
+                n.epoch = self.epoch;
+                n.visiting = false;
+            } else if !self[i].visiting {
+                self.nodes[i].visiting = true;
+                stack.push((i, true));
+                if i != self.root {
+                    for a in self[i].spec.anchors.iter().rev() {
+                        if let Some(t) = a.target {
+                            stack.push((t, false))
                         }
-                        stack.push((self[i].parent.unwrap_or(self.root), false));
                     }
+                    stack.push((self[i].parent.unwrap_or(self.root), false));
                 }
             }
         }
-        self[id].solved
     }
     fn place(&mut self, id: NodeId) -> Solved {
         let w = &self.nodes[id];
         let n = &w.spec;
-        let local = if n.scale == 0. { 1. } else { n.scale };
+        let local = if n.scale == 0. { 1. } else { n.scale as f32 };
         if id == self.root {
             let rect = Rect {
                 l: 0.,
@@ -68,10 +73,12 @@ impl Tree {
                 r: n.size[0],
                 t: n.size[1],
             };
+            let scale = local * self.pixel_ratio;
             return Solved {
+                ui_size: n.size.map(|v| v / scale),
                 rect,
                 clip: rect,
-                scale: local * self.pixel_ratio,
+                scale,
                 visible: true,
                 ..w.solved
             };
@@ -82,12 +89,13 @@ impl Tree {
         } else {
             self.nodes[self.root].solved
         };
-        let scale = if w.parent.is_some() {
+        let scale = if w.parent.is_some() && !n.ignore_parent_scale {
             local * p.scale
         } else {
             local * self.pixel_ratio
         };
         let mut s = Solved {
+            ui_size: n.size,
             scale,
             rect: p.rect,
             clip: p.clip,
@@ -99,12 +107,15 @@ impl Tree {
         if host.scroll_child == Some(id) {
             let l = p.rect.l - host.scroll[0] * p.scale;
             let t = p.rect.t + host.scroll[1] * p.scale;
-            s.rect = Rect {
-                l,
-                t,
-                r: l + if width > 0. { width } else { p.rect.width() },
-                b: t - if height > 0. { height } else { p.rect.height() },
-            };
+            if width <= 0. {
+                width = p.rect.width();
+                s.ui_size[0] = width / scale;
+            }
+            if height <= 0. {
+                height = p.rect.height();
+                s.ui_size[1] = height / scale;
+            }
+            s.rect = Rect { l, t, r: l + width, b: t - height };
             s.clip = p.clip.intersect(p.rect);
             return s;
         }
@@ -120,6 +131,7 @@ impl Tree {
             } else {
                 s.rect.r = s.rect.l + p.rect.width() * f
             }
+            s.ui_size = [s.rect.width() / scale, s.rect.height() / scale];
             s.visible &= f > 0.;
             return s;
         }
@@ -136,8 +148,8 @@ impl Tree {
                 .map_or(p.rect, |t| t.solved.rect);
             let [rx, ry] = r.at(a.relative);
             let [i, j] = a.point.axes();
-            x.0[i] = Some(rx + a.offset[0] * scale);
-            y.0[j] = Some(ry + a.offset[1] * scale);
+            x.0[i] = Some(rx + a.offset[0] as f32 * scale);
+            y.0[j] = Some(ry + a.offset[1] as f32 * scale);
         }
         if w.kind == Kind::Texture {
             if width <= 0. {
@@ -149,7 +161,7 @@ impl Tree {
         }
         let (mut l, mut r) = x.span(p.rect.l, width);
         if matches!(w.kind, Kind::FontString | Kind::EditBox) {
-            let constrained = width > 0. || x.0[0].is_some() && x.0[2].is_some();
+            let constrained = width > 0. || x.stretched();
             let limit = if constrained { r - l } else { 0. };
             let lines = match &w.lines {
                 Some(lines) if lines.limit == limit && lines.scale == scale => lines.clone(),
@@ -171,6 +183,13 @@ impl Tree {
         }
         let (b, t) = y.span(p.rect.b, height);
         s.rect = Rect { l, b, r, t };
+        // Only inferred dimensions need a conversion back from pixels.
+        if x.stretched() || s.ui_size[0] <= 0. {
+            s.ui_size[0] = (r - l) / scale;
+        }
+        if y.stretched() || s.ui_size[1] <= 0. {
+            s.ui_size[1] = (t - b) / scale;
+        }
         if self[id].kind == Kind::ScrollFrame || self[id].spec.clip {
             s.clip = s.clip.intersect(s.rect)
         }

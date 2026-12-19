@@ -1,0 +1,728 @@
+//! The orchestration directory. Each file has one writer:
+//! - `queue.toml`, `specs/<id>.md`, `attachments/<id>/*`: the player (and the board's player commands).
+//! - `journal/<id>.jsonl`: a card's lifecycle events, the only record of its progress.
+//! - `feeds/<id>.jsonl`: what a card's jobs are doing, for people to read; never read for decisions.
+//! - `jobs/<job>.json`: the runner, describing one job for the process that runs it.
+//! - `slots/<slot>.json`: the job running in that slot, while it runs.
+//! - `logs/<job>.log`: a job's full command output.
+use crate::{
+    machine::{Event, Rules, TaskState},
+    model::{Policy, QueueFile, Task},
+};
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+use sha1::{Digest, Sha1};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+/// Maximum size of one uploaded image attachment (10 MiB).
+pub const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
+
+struct ImageFormat {
+    ext: &'static str,
+    exts: &'static [&'static str],
+    mime: &'static str,
+    matches: fn(&[u8]) -> bool,
+}
+
+/// Single source of truth for supported image extensions, MIME types, and magic-byte sniffing.
+const IMAGE_FORMATS: [ImageFormat; 4] = [
+    ImageFormat { ext: "png", exts: &["png"], mime: "image/png", matches: |b| b.starts_with(b"\x89PNG\r\n\x1a\n") },
+    ImageFormat { ext: "jpg", exts: &["jpg", "jpeg"], mime: "image/jpeg", matches: |b| b.starts_with(&[0xFF, 0xD8, 0xFF]) },
+    ImageFormat {
+        ext: "webp",
+        exts: &["webp"],
+        mime: "image/webp",
+        matches: |b| b.len() >= 12 && &b[0..4] == b"RIFF" && &b[8..12] == b"WEBP",
+    },
+    ImageFormat { ext: "gif", exts: &["gif"], mime: "image/gif", matches: |b| b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a") },
+];
+
+pub fn attachment_mimes() -> Vec<&'static str> {
+    IMAGE_FORMATS.iter().map(|f| f.mime).collect()
+}
+
+/// Moved staged files that can be rolled back if persisting `queue.toml` fails afterward.
+pub struct StagedCommit {
+    moves: Vec<(PathBuf, PathBuf)>,
+    dir: PathBuf,
+    dir_existed: bool,
+}
+
+impl StagedCommit {
+    pub fn rollback(self) {
+        for (src, dst) in self.moves.into_iter().rev() {
+            let _ = fs::rename(dst, src);
+        }
+        if !self.dir_existed {
+            let _ = fs::remove_dir(&self.dir);
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attachment {
+    pub name: String,
+    pub mime: String,
+    pub bytes: u64,
+}
+
+pub struct Store {
+    pub root: PathBuf,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Entry {
+    pub ts: u64,
+    #[serde(flatten)]
+    pub event: Event,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct FeedLine {
+    pub ts: u64,
+    /// The job that wrote it; none for a line about the card itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    pub kind: String,
+    pub msg: String,
+}
+
+/// The job running in a slot, written only by that job's process.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SlotLive {
+    pub job: String,
+    pub pid: u32,
+    pub started_at: u64,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub turns: u32,
+    #[serde(default)]
+    pub tokens: u64,
+    #[serde(default)]
+    pub done: Option<u32>,
+    #[serde(default)]
+    pub total: Option<u32>,
+    #[serde(default)]
+    pub last_line: String,
+}
+
+pub fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+pub fn rules(task: &Task, policy: &Policy) -> Rules {
+    Rules { tries: policy.tries, max_batch: policy.max_batch, review: task.roles.reviewer.is_some() }
+}
+
+impl Store {
+    pub fn open(root: PathBuf) -> Result<Self> {
+        for d in ["journal", "feeds", "jobs", "slots", "logs", "specs", "attachments"] {
+            fs::create_dir_all(root.join(d)).with_context(|| format!("creating {}", root.join(d).display()))?;
+        }
+        Ok(Self { root })
+    }
+
+    /// Serializes every read-modify-write and append across processes.
+    pub fn locked<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+        let file = OpenOptions::new().create(true).truncate(false).write(true).open(self.root.join(".lock"))?;
+        file.lock()?;
+        let out = f();
+        let _ = file.unlock();
+        out
+    }
+
+    pub fn queue(&self) -> Result<QueueFile> {
+        read_toml(&self.root.join("queue.toml"))
+    }
+
+    /// For the player's own commands (enqueue, priority); the engine never edits the queue.
+    pub fn edit_queue(&self, f: impl FnOnce(&mut QueueFile) -> Result<()>) -> Result<()> {
+        self.locked(|| {
+            let mut q = self.queue()?;
+            f(&mut q)?;
+            self.write_queue_holding_lock(&q)
+        })
+    }
+
+    /// Persist an edited queue atomically. Caller holds `.lock`.
+    pub fn write_queue_holding_lock(&self, q: &QueueFile) -> Result<()> {
+        write_atomic(&self.root.join("queue.toml"), toml::to_string_pretty(q)?.as_bytes())
+    }
+
+    pub fn spec(&self, task: &Task) -> String {
+        let written = fs::read_to_string(self.root.join("specs").join(format!("{}.md", task.id))).unwrap_or_default();
+        if !written.trim().is_empty() {
+            return written;
+        }
+        let mut s = format!("# {}\n", task.title);
+        for (label, v) in [
+            ("Design reference", &task.design_ref),
+            ("Must delete", &task.deletes),
+            ("Required proof", &task.proof),
+            ("Notes", &task.notes),
+        ] {
+            if let Some(v) = v {
+                s.push_str(&format!("\n{label}: {v}\n"));
+            }
+        }
+        s
+    }
+
+    pub fn journal(&self, id: &str) -> Result<Vec<Entry>> {
+        let Ok(text) = fs::read_to_string(self.journal_path(id)) else {
+            return Ok(Vec::new());
+        };
+        text.lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str(l).with_context(|| format!("journal of {id}: {l}")))
+            .collect()
+    }
+
+    pub fn state(&self, task: &Task, policy: &Policy) -> Result<TaskState> {
+        let entries = self.journal(&task.id)?;
+        Ok(TaskState::fold(rules(task, policy), entries.iter().map(|e| &e.event)))
+    }
+
+    pub fn record(&self, id: &str, event: Event) -> Result<()> {
+        self.locked(|| self.record_holding_lock(id, event))
+    }
+
+    /// For callers already inside `locked`.
+    pub fn record_holding_lock(&self, id: &str, event: Event) -> Result<()> {
+        let mut line = serde_json::to_string(&Entry { ts: now(), event })?;
+        line.push('\n');
+        append(&self.journal_path(id), &line)
+    }
+
+    pub fn pid_path(&self, job: &str) -> PathBuf {
+        self.root.join("jobs").join(format!("{job}.pid"))
+    }
+
+    /// The pid a job's process claimed it with.
+    pub fn claimed_pid(&self, job: &str) -> Option<u32> {
+        fs::read_to_string(self.pid_path(job)).ok()?.trim().parse().ok()
+    }
+
+    pub fn feed(&self, id: &str, job: Option<&str>, kind: &str, msg: impl Into<String>) {
+        let line = FeedLine { ts: now(), job: job.map(String::from), kind: kind.into(), msg: msg.into() };
+        if let Ok(mut s) = serde_json::to_string(&line) {
+            s.push('\n');
+            let _ = append(&self.root.join("feeds").join(format!("{id}.jsonl")), &s);
+        }
+    }
+
+    pub fn feed_tail(&self, id: &str, n: usize) -> Vec<FeedLine> {
+        let text = fs::read_to_string(self.root.join("feeds").join(format!("{id}.jsonl"))).unwrap_or_default();
+        let lines: Vec<FeedLine> = text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+        lines[lines.len().saturating_sub(n)..].to_vec()
+    }
+
+    /// The latest `said` message written by `job` in `id`'s feed.
+    pub fn latest_said(&self, id: &str, job: &str) -> Option<String> {
+        let text = fs::read_to_string(self.root.join("feeds").join(format!("{id}.jsonl"))).ok()?;
+        text.lines()
+            .rev()
+            .filter_map(|l| serde_json::from_str::<FeedLine>(l).ok())
+            .find(|l| l.kind == "said" && l.job.as_deref() == Some(job))
+            .map(|l| l.msg)
+    }
+
+    pub fn job_path(&self, job: &str) -> PathBuf {
+        self.root.join("jobs").join(format!("{job}.json"))
+    }
+
+    pub fn log_path(&self, job: &str) -> PathBuf {
+        self.root.join("logs").join(format!("{job}.log"))
+    }
+
+    pub fn slot_live(&self, slot: &str) -> Option<SlotLive> {
+        serde_json::from_str(&fs::read_to_string(self.slot_path(slot)).ok()?).ok()
+    }
+
+    pub fn set_slot_live(&self, slot: &str, live: &SlotLive) {
+        if let Ok(text) = serde_json::to_vec(live) {
+            let _ = write_atomic(&self.slot_path(slot), &text);
+        }
+    }
+
+    pub fn clear_slot_live(&self, slot: &str, job: &str) {
+        if self.slot_live(slot).is_some_and(|l| l.job == job) {
+            let _ = fs::remove_file(self.slot_path(slot));
+        }
+    }
+
+    pub fn paused(&self) -> bool {
+        self.root.join("paused").exists()
+    }
+
+    pub fn set_paused(&self, paused: bool) -> Result<()> {
+        let p = self.root.join("paused");
+        if paused {
+            fs::write(p, b"")?;
+        } else if p.exists() {
+            fs::remove_file(p)?;
+        }
+        Ok(())
+    }
+
+    /// Held for the runner's lifetime so two runners never drive one directory.
+    pub fn runner_lock(&self) -> Result<File> {
+        let f = OpenOptions::new().create(true).truncate(false).write(true).open(self.root.join("runner.lock"))?;
+        f.try_lock().map_err(|_| anyhow::anyhow!("another runner already drives {}", self.root.display()))?;
+        Ok(f)
+    }
+
+    /// Held while one landing's after-landing commands run in the main checkout; the next waits.
+    pub fn after_land_turn(&self) -> Result<File> {
+        let f = OpenOptions::new().create(true).truncate(false).write(true).open(self.root.join("after-land.lock"))?;
+        f.lock()?;
+        Ok(f)
+    }
+
+    /// Persist an edited queue and remove every on-disk file for deleted card `id`. Caller holds `.lock`.
+    pub fn delete_card_holding_lock(&self, id: &str, queue: &QueueFile) -> Result<()> {
+        write_atomic(&self.root.join("queue.toml"), toml::to_string_pretty(queue)?.as_bytes())?;
+        for p in [
+            self.journal_path(id),
+            self.root.join("feeds").join(format!("{id}.jsonl")),
+            self.root.join("specs").join(format!("{id}.md")),
+        ] {
+            let _ = fs::remove_file(p);
+        }
+        let _ = fs::remove_dir_all(self.attachments_dir(id));
+        Ok(())
+    }
+
+    pub fn attachments_dir(&self, id: &str) -> PathBuf {
+        self.root.join("attachments").join(id)
+    }
+
+    /// Every valid image attached to card `id`, sorted by upload sequence number then filename.
+    pub fn attachments(&self, id: &str) -> Vec<Attachment> {
+        if !safe_segment(id) {
+            return Vec::new();
+        }
+        let Ok(entries) = fs::read_dir(self.attachments_dir(id)) else {
+            return Vec::new();
+        };
+        let mut out: Vec<Attachment> = entries
+            .flatten()
+            .filter_map(|e| {
+                let meta = e.metadata().ok()?;
+                if !meta.is_file() {
+                    return None;
+                }
+                let name = e.file_name().to_str()?.to_string();
+                let mime = mime_for_name(&name)?;
+                Some(Attachment { name, mime: mime.into(), bytes: meta.len() })
+            })
+            .collect();
+        out.sort_by(|a, b| {
+            attachment_seq(&a.name)
+                .unwrap_or(u32::MAX)
+                .cmp(&attachment_seq(&b.name).unwrap_or(u32::MAX))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        out
+    }
+
+    /// Validate an entire batch of images before writing any file under `attachments/<id>/`.
+    /// Caller holds `.lock`.
+    pub fn add_attachments_holding_lock(&self, id: &str, images: &[(&str, &[u8])]) -> Result<Vec<Attachment>> {
+        if images.is_empty() {
+            return Ok(Vec::new());
+        }
+        if !safe_segment(id) {
+            bail!("invalid card id {id:?}");
+        }
+        let checked: Vec<(&str, &str, &[u8], &str)> = images
+            .iter()
+            .map(|(filename, bytes)| {
+                let (ext, mime) = validate_attachment(bytes)?;
+                Ok((*filename, ext, *bytes, mime))
+            })
+            .collect::<Result<_>>()?;
+        let dir = self.attachments_dir(id);
+        let existed = dir.exists();
+        fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+        let mut next = next_attachment_seq(&dir);
+        let mut created_paths: Vec<PathBuf> = Vec::with_capacity(checked.len());
+        let mut out = Vec::with_capacity(checked.len());
+        for (filename, ext, bytes, mime) in checked {
+            let name = format!("{next:02}-{}-{}.{ext}", clean_stem(filename), short_hash(bytes));
+            next += 1;
+            let path = dir.join(&name);
+            if let Err(e) = write_atomic(&path, bytes) {
+                for p in &created_paths {
+                    let _ = fs::remove_file(p);
+                }
+                if !existed {
+                    let _ = fs::remove_dir(&dir);
+                }
+                return Err(e);
+            }
+            created_paths.push(path);
+            out.push(Attachment { name, mime: mime.into(), bytes: bytes.len() as u64 });
+        }
+        Ok(out)
+    }
+
+    /// Validate and stage one uploaded image under `tmp/` before a new card exists.
+    /// Unused staged files are cleaned automatically by `runner::sweep_tmp`.
+    pub fn stage_attachment(&self, filename: &str, bytes: &[u8]) -> Result<Attachment> {
+        let (ext, mime) = validate_attachment(bytes)?;
+        let tmp = self.root.join("tmp");
+        fs::create_dir_all(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let name = format!("staged-{}-{seq}-{}-{}.{ext}", std::process::id(), clean_stem(filename), short_hash(bytes));
+        write_atomic(&tmp.join(&name), bytes)?;
+        Ok(Attachment { name, mime: mime.into(), bytes: bytes.len() as u64 })
+    }
+
+    /// Best-effort cleanup of a staged upload in `tmp/` (e.g. when a multi-file CLI stage fails).
+    pub fn discard_staged(&self, name: &str) {
+        if safe_segment(name) && strip_staged_prefix(name).is_some() {
+            let _ = fs::remove_file(self.root.join("tmp").join(name));
+        }
+    }
+
+    /// Move previously staged uploads from `tmp/` into `attachments/<id>/`, validating every staged
+    /// file before moving any and rolling back earlier moves if a later rename fails. Caller holds `.lock`.
+    pub fn commit_staged_holding_lock(&self, id: &str, staged_names: &[String]) -> Result<StagedCommit> {
+        let dir = self.attachments_dir(id);
+        let dir_existed = dir.exists();
+        if staged_names.is_empty() {
+            return Ok(StagedCommit { moves: Vec::new(), dir, dir_existed });
+        }
+        if !safe_segment(id) {
+            bail!("invalid card id {id:?}");
+        }
+        let tmp = self.root.join("tmp");
+        let mut sources: Vec<(PathBuf, &str)> = Vec::with_capacity(staged_names.len());
+        for staged in staged_names {
+            if !safe_segment(staged) {
+                bail!("invalid staged attachment {staged:?}");
+            }
+            let Some(tail) = strip_staged_prefix(staged) else {
+                bail!("invalid staged attachment {staged:?}");
+            };
+            if mime_for_name(staged).is_none() {
+                bail!("unsupported staged attachment {staged:?}");
+            }
+            let src = tmp.join(staged);
+            let meta = fs::metadata(&src).with_context(|| format!("missing staged attachment {staged}"))?;
+            if !meta.is_file() {
+                bail!("missing staged attachment {staged}");
+            }
+            sources.push((src, tail));
+        }
+        fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+        let mut next = next_attachment_seq(&dir);
+        let mut commit = StagedCommit { moves: Vec::with_capacity(sources.len()), dir: dir.clone(), dir_existed };
+        for (src, tail) in sources {
+            let name = format!("{next:02}-{tail}");
+            next += 1;
+            let dst = dir.join(&name);
+            if let Err(e) = fs::rename(&src, &dst) {
+                commit.rollback();
+                return Err(e).with_context(|| format!("moving staged attachment to {id}/{name}"));
+            }
+            commit.moves.push((src, dst));
+        }
+        Ok(commit)
+    }
+
+    /// Read an attached image's bytes and MIME type; rejects any path traversal or non-image name.
+    pub fn read_attachment(&self, id: &str, name: &str) -> Result<(Vec<u8>, &'static str)> {
+        let (path, mime) = self.checked_attachment_path(id, name)?;
+        let bytes = fs::read(&path).with_context(|| format!("reading attachment {id}/{name}"))?;
+        Ok((bytes, mime))
+    }
+
+    /// Remove an attached image from `attachments/<id>/`. Caller holds `.lock`.
+    pub fn remove_attachment_holding_lock(&self, id: &str, name: &str) -> Result<()> {
+        let (path, _) = self.checked_attachment_path(id, name)?;
+        fs::remove_file(&path).with_context(|| format!("removing attachment {id}/{name}"))?;
+        let dir = self.attachments_dir(id);
+        if fs::read_dir(&dir).ok().is_some_and(|mut it| it.next().is_none()) {
+            let _ = fs::remove_dir(dir);
+        }
+        Ok(())
+    }
+
+    fn checked_attachment_path(&self, id: &str, name: &str) -> Result<(PathBuf, &'static str)> {
+        if !safe_segment(id) || !safe_segment(name) {
+            bail!("invalid attachment path");
+        }
+        let Some(mime) = mime_for_name(name) else {
+            bail!("unsupported image filename {name:?}");
+        };
+        Ok((self.attachments_dir(id).join(name), mime))
+    }
+
+    /// Where a Codex job writes its last message.
+    pub fn last_message_path(&self, job: &str) -> PathBuf {
+        self.root.join("jobs").join(format!("{job}.last-message.txt"))
+    }
+
+    fn journal_path(&self, id: &str) -> PathBuf {
+        self.root.join("journal").join(format!("{id}.jsonl"))
+    }
+
+    fn slot_path(&self, slot: &str) -> PathBuf {
+        self.root.join("slots").join(format!("{slot}.json"))
+    }
+}
+
+/// The (year, month, day) of a day counted from 1970-01-01.
+pub fn civil(days: u64) -> (i64, u64, u64) {
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe as i64 + era * 400 + i64::from(m <= 2), m, d)
+}
+
+fn read_toml<T: Default + for<'de> Deserialize<'de>>(path: &Path) -> Result<T> {
+    match fs::read_to_string(path) {
+        Ok(text) => toml::from_str(&text).with_context(|| format!("parsing {}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+        Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
+    }
+}
+
+fn append(path: &Path, line: &str) -> Result<()> {
+    OpenOptions::new().create(true).append(true).open(path)?.write_all(line.as_bytes())?;
+    Ok(())
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    fs::write(&tmp, bytes)?;
+    fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+fn safe_segment(s: &str) -> bool {
+    !s.is_empty() && !s.starts_with('.') && !s.contains(['/', '\\', ':', '\0']) && !s.contains("..")
+}
+
+fn mime_for_name(name: &str) -> Option<&'static str> {
+    let ext = Path::new(name).extension()?.to_str()?.to_ascii_lowercase();
+    IMAGE_FORMATS.iter().find(|f| f.exts.contains(&ext.as_str())).map(|f| f.mime)
+}
+
+fn attachment_seq(name: &str) -> Option<u32> {
+    name.split('-').next()?.parse().ok()
+}
+
+fn next_attachment_seq(dir: &Path) -> u32 {
+    fs::read_dir(dir)
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| attachment_seq(e.file_name().to_str()?))
+        .max()
+        .unwrap_or(0)
+        + 1
+}
+
+/// Strip `staged-<pid>-<seq>-` to recover `<stem>-<hash>.<ext>`.
+fn strip_staged_prefix(name: &str) -> Option<&str> {
+    let rest = name.strip_prefix("staged-")?;
+    let (_, rest) = rest.split_once('-')?;
+    let (_, tail) = rest.split_once('-')?;
+    (!tail.is_empty()).then_some(tail)
+}
+
+fn validate_attachment(bytes: &[u8]) -> Result<(&'static str, &'static str)> {
+    if bytes.is_empty() {
+        bail!("attachment is empty");
+    }
+    if bytes.len() > MAX_ATTACHMENT_BYTES {
+        bail!("attachment exceeds {} MiB limit", MAX_ATTACHMENT_BYTES / (1024 * 1024));
+    }
+    sniff_image(bytes)
+}
+
+/// Sniff image format from magic bytes so non-image payloads can never be stored or served.
+fn sniff_image(bytes: &[u8]) -> Result<(&'static str, &'static str)> {
+    IMAGE_FORMATS
+        .iter()
+        .find(|f| (f.matches)(bytes))
+        .map(|f| (f.ext, f.mime))
+        .ok_or_else(|| anyhow::anyhow!("unsupported image format (expected PNG, JPEG, WebP, or GIF)"))
+}
+
+fn clean_stem(filename: &str) -> String {
+    let base = filename.rsplit(['/', '\\']).next().unwrap_or(filename);
+    let stem = base.rsplit_once('.').map_or(base, |(s, _)| s);
+    let cleaned: String = stem
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .split('-')
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    let trimmed: String = cleaned.chars().take(40).collect();
+    let trimmed = trimmed.trim_matches('-');
+    if trimmed.is_empty() { "image".into() } else { trimmed.into() }
+}
+
+fn short_hash(bytes: &[u8]) -> String {
+    let digest = Sha1::digest(bytes);
+    format!("{:02x}{:02x}{:02x}", digest[0], digest[1], digest[2])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::machine::{JobKind, Outcome, Stage};
+
+    pub fn temp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("wc-orch-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        d
+    }
+
+    #[test]
+    fn the_journal_is_the_state() -> Result<()> {
+        let store = Store::open(temp("journal"))?;
+        let task = Task { id: "a".into(), title: "A".into(), ..Default::default() };
+        let policy = Policy::default();
+        store.record("a", Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() })?;
+        store.record("a", Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![] } })?;
+        assert_eq!(store.state(&task, &policy)?.stage, Stage::Check);
+        assert_eq!(store.journal("a")?.len(), 2);
+        assert!(store.journal("missing")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_queue_is_empty_and_player_edits_round_trip() -> Result<()> {
+        let store = Store::open(temp("queue"))?;
+        assert!(store.queue()?.tasks.is_empty());
+        store.edit_queue(|q| {
+            q.tasks.push(Task { id: "x".into(), title: "X".into(), priority: "P0".into(), ..Default::default() });
+            Ok(())
+        })?;
+        assert_eq!(store.queue()?.tasks[0].priority, "P0");
+        Ok(())
+    }
+
+    #[test]
+    fn a_slot_file_is_cleared_only_by_its_own_job() -> Result<()> {
+        let store = Store::open(temp("slots"))?;
+        store.set_slot_live("slot-1", &SlotLive { job: "a".into(), ..Default::default() });
+        store.clear_slot_live("slot-1", "b");
+        assert!(store.slot_live("slot-1").is_some());
+        store.clear_slot_live("slot-1", "a");
+        assert!(store.slot_live("slot-1").is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn latest_said_matches_only_the_requested_job_even_behind_many_commands() -> Result<()> {
+        let store = Store::open(temp("latest-said"))?;
+        store.feed("c", Some("j1"), "info", "old reviewer verdict");
+        store.feed("c", Some("j1"), "said", "old job spoke");
+        store.feed("c", Some("j2"), "said", "first narration");
+        store.feed("c", Some("j2"), "said", "latest narration");
+        for i in 0..20 {
+            store.feed("c", Some("j2"), "ran", format!("cmd {i}"));
+        }
+        assert_eq!(store.latest_said("c", "j2").as_deref(), Some("latest narration"));
+        assert_eq!(store.latest_said("c", "j3"), None, "another job's said never leaks");
+        assert_eq!(store.latest_said("missing", "j2"), None);
+        Ok(())
+    }
+
+    #[test]
+    fn attachments_sniff_sanitize_order_and_guard_paths() -> Result<()> {
+        let store = Store::open(temp("attachments"))?;
+        let png = b"\x89PNG\r\n\x1a\nfake-png";
+        let jpg = b"\xFF\xD8\xFF\xE0fake-jpg";
+        let webp = b"RIFF\x00\x00\x00\x00WEBPvp8 ";
+        let gif = b"GIF89afake-gif";
+
+        let batch = store.locked(|| {
+            store.add_attachments_holding_lock(
+                "c1",
+                &[(r"C:\Users\me\My Screenshot (1).PNG", png), ("photo.jpeg", jpg), ("", webp), ("anim.gif", gif)],
+            )
+        })?;
+        let [a1, a2, a3, a4] = batch.as_slice() else { panic!("{batch:?}") };
+        assert!(a1.name.starts_with("01-my-screenshot-1-") && a1.name.ends_with(".png"), "{}", a1.name);
+        assert_eq!(a1.mime, "image/png");
+        assert!(a2.name.starts_with("02-photo-") && a2.name.ends_with(".jpg"), "{}", a2.name);
+        assert!(a3.name.starts_with("03-image-") && a3.name.ends_with(".webp"), "{}", a3.name);
+        assert!(a4.name.starts_with("04-anim-") && a4.name.ends_with(".gif"), "{}", a4.name);
+
+        let list = store.attachments("c1");
+        assert_eq!(list.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), vec![a1.name.as_str(), a2.name.as_str(), a3.name.as_str(), a4.name.as_str()]);
+        let (read_bytes, read_mime) = store.read_attachment("c1", &a1.name)?;
+        assert_eq!((read_bytes.as_slice(), read_mime), (png.as_slice(), "image/png"));
+
+        // Reject non-image payloads, empty payloads, and path traversal.
+        assert!(store.locked(|| store.add_attachments_holding_lock("c1", &[("evil.html", b"<script>alert(1)</script>")])).is_err());
+        assert!(store.locked(|| store.add_attachments_holding_lock("c1", &[("empty.png", b"")])).is_err());
+        assert!(store.read_attachment("..", &a1.name).is_err());
+        assert!(store.read_attachment("c1", "../secret.png").is_err());
+        assert!(store.read_attachment("c1", "evil.html").is_err());
+
+        // Removing all attachments cleans up the empty directory; re-uploading different bytes gets a new hash.
+        for a in &list {
+            store.locked(|| store.remove_attachment_holding_lock("c1", &a.name))?;
+        }
+        assert!(store.attachments("c1").is_empty());
+        assert!(!store.attachments_dir("c1").exists());
+        let a_new = store
+            .locked(|| store.add_attachments_holding_lock("c1", &[("My Screenshot (1).PNG", b"\x89PNG\r\n\x1a\ndifferent")]))?
+            .pop()
+            .unwrap();
+        assert_ne!(a_new.name, a1.name, "different content produces a distinct filename");
+
+        // Batch validation rejects the whole batch before writing any file.
+        assert!(store.locked(|| store.add_attachments_holding_lock("c2", &[("ok.png", png), ("bad.bmp", b"BM\x00\x00")])).is_err());
+        assert!(!store.attachments_dir("c2").exists(), "failed batch leaves no partial files");
+
+        // Staging and committing moves staged files atomically into attachments/<id>/.
+        let staged = store.stage_attachment("shot.png", png)?;
+        assert!(staged.name.starts_with("staged-") && store.root.join("tmp").join(&staged.name).is_file());
+        store.locked(|| store.commit_staged_holding_lock("c3", std::slice::from_ref(&staged.name)))?;
+        let c3 = store.attachments("c3");
+        assert_eq!(c3.len(), 1);
+        assert!(c3[0].name.starts_with("01-shot-") && c3[0].name.ends_with(".png"));
+        assert!(!store.root.join("tmp").join(&staged.name).exists());
+        assert!(store.locked(|| store.commit_staged_holding_lock("c3", &["../evil.png".into()])).is_err());
+
+        // Sequence sorting orders numerically past 99 (`11-...` before `100-...`) and puts unnumbered last.
+        fs::write(store.attachments_dir("c3").join("11-mid.png"), png)?;
+        fs::write(store.attachments_dir("c3").join("100-late.png"), png)?;
+        fs::write(store.attachments_dir("c3").join("manual.png"), png)?;
+        let ordered: Vec<String> = store.attachments("c3").into_iter().map(|a| a.name).collect();
+        assert_eq!(ordered, vec![c3[0].name.clone(), "11-mid.png".into(), "100-late.png".into(), "manual.png".into()]);
+
+        // If a later rename fails mid-batch (duplicate staged name fails on second move), earlier moves roll back.
+        let s1 = store.stage_attachment("one.png", png)?;
+        assert!(store.locked(|| store.commit_staged_holding_lock("c4", &[s1.name.clone(), s1.name.clone()])).is_err());
+        assert!(store.root.join("tmp").join(&s1.name).is_file(), "rolled back into tmp/");
+        assert!(!store.attachments_dir("c4").exists(), "new attachment dir removed on rollback");
+        Ok(())
+    }
+}

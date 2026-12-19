@@ -1,8 +1,6 @@
--- Where a creature stands, from Harvest's records alone, with no game calls (property-tested:
--- python -I tools/guard.py tools/test_checklist.py). Each record bounds the creature's distance from where the
--- player stood (T.Add: a nameplate within the plates' reach, the interaction distances and the
--- spell ranges as read, a window within its reach), and its place is where every bound of one
--- life holds. A conflict preserves the window and records incompatible range
+-- Where a creature stands, from Harvest's records alone. Each record bounds the
+-- creature's distance from where the player stood. T.Add uses plate reach, interaction
+-- distances, spell ranges and window reach. A place satisfies every bound of one life. A conflict preserves the window and records incompatible range
 -- evidence separately. Only measured speed can classify a life as moving.
 -- A plate missing where the player stood rules nothing out: measured, a creature standing within
 -- 25.6 yd of the player had no plate 13% of the time in Orgrimmar and 53% in Booty Bay (the plate
@@ -58,17 +56,19 @@ local NONE = {}
 function T.Facts()
 	return {
 		interactions = {}, -- NPC -> window fixes and separately qualified approaches
-		lives = {},    -- life:map -> { npc, map, bounds = { bound, ... }, has (bound's, the ones held), events
-		               -- (bound's), first, last }: one creature's life (Harvest's Edges.lua), the bounds its
-		               -- edges and windows set on one map and the server's times of its first and last; life
+		lives = {},    -- npc:page -> { life, ... }: a creature's lives in the order they began, LIFE_PAGE a
+		               -- page; a life { id, npc, map, bounds = { bound, ... },
+		               -- events (bound's), first, last }: one creature's life (Harvest's Edges.lua), the bounds
+		               -- its edges and windows set on one map and the server's times of its first and last; id
 		               -- its GUID where a life line named one, else scope:number (scope the UI session its
-		               -- numbers count in)
+		               -- numbers count in). Its key, npc:id:map (T.LifeKey), names it everywhere
+		lifeAt = {},   -- npc -> { n (its lives), at = { [key] = its place among them } }: where each life is
 		guids = {},    -- scope:number -> the GUID Harvest's life line gave that life
-		livesOf = {},  -- npc -> { life:map, ... }: the same lives' keys, by creature
 		sights = {},   -- npc -> map -> { bound, ... }: a sighting no life names, each a creature of its own
 		               -- (a unit line not by its plate, read under trusted settings; a vendor's or trainer's list; a
 		               -- window before schema 13; a vignette the creature's own place, lo and hi 0)
 		rungs = {},    -- scope -> { [spell] = { min, max } }: the spell ranges its edges read (Harvest's rungs)
+		               -- (guids, rungs and scopes hold the current UI session's only: retire, below)
 		scopes = {},   -- scope -> { schema, trust, rounded (its places in whole thousandths), stretch, k (its path points so far), open = { [life:map] =
 		               -- its run's index in the life's runs of this stretch }, ring (its latest plate edges, for bursts), lastMap and
 		               -- lastI (its last path point: its map and index in the map's paths), pending }
@@ -84,7 +84,7 @@ local readers = setmetatable({}, { __mode = "k" })
 local function derived(f)
 	local memo = readers[f]
 	if not memo then
-		memo = { looks={}, occ={} }
+		memo = { looks={}, occ={}, journaled={} }
 		readers[f] = memo
 	end
 	return memo
@@ -99,9 +99,35 @@ local function scopeOf(f, scope)
 	return sc
 end
 
+-- A bound's place as one number (thousandths to three decimals), whether a window's and whether
+-- rounded (a bound's text made at every bound was most of the creatures' share of the journal's read,
+-- 2026-12-05)
+local function placeKey(x, y, direct, rd)
+	local q = math.floor(x * 1000 + 0.5) * 4194304 + math.floor(y * 1000 + 0.5)
+	if direct then q = -q - 1 end
+	if rd then q = q + 8796093022208 end
+	return q
+end
+-- The distances a list of bounds holds at each place (placeKey -> { lo, hi, lo, hi, ... }): an index
+-- of the list made from it when first asked and never kept beside it (the list is its one owner)
+local held = setmetatable({}, { __mode = "k" })
+local function heldOf(l)
+	local has = held[l]
+	if not has then
+		has = {}
+		for _, b in ipairs(l) do
+			local q = placeKey(b.x, b.y, b.direct, b.rd)
+			local at = has[q] or {}
+			has[q] = at
+			at[#at + 1], at[#at + 2] = b.lo, b.hi
+		end
+		held[l] = has
+	end
+	return has
+end
 -- The current observation collects all range bounds on this record before position deduplication.
 local now = {}
-local function bound(l, has, rec, lo, hi, rd, ev, direct)
+local function bound(l, rec, lo, hi, rd, ev, direct)
 	local e = now.event
 	if not e then
 		e = { seq = now.seq, t = now.t, visit = now.visit, ms = rec.ms, sk = now.sk, x = rec.x, y = rec.y,
@@ -110,12 +136,7 @@ local function bound(l, has, rec, lo, hi, rd, ev, direct)
 	else
 		e.lo, e.hi = math.max(e.lo, lo), math.min(e.hi, hi)
 	end
-	-- the place as one number (thousandths to three decimals), then its distances (a
-	-- bound's text made at every bound was most of the creatures' share of the journal's read,
-	-- 2026-12-05)
-	local q = math.floor(rec.x * 1000 + 0.5) * 4194304 + math.floor(rec.y * 1000 + 0.5)
-	if direct then q = -q - 1 end
-	if rd then q = q + 8796093022208 end
+	local has, q = heldOf(l), placeKey(rec.x, rec.y, direct, rd)
 	local at = has[q]
 	if not at then
 		at = {}
@@ -157,8 +178,7 @@ local function observed(f, npc, map, located, changed)
 	if not (now.unique or changed or crossed) then return end
 	r.n = r.n + 1
 	if onPlaceDirty then
-		local life = now.lifeKey and f.lives[now.lifeKey]
-		onPlaceDirty(npc,map,now.event,life)
+		onPlaceDirty(npc,map,now.event,now.lifeKey and T.LifeOf(f,npc,now.lifeKey))
 	end
 end
 function T.EvidenceRev(f, npc, map)
@@ -185,10 +205,10 @@ local function sight(f, npc, rec, lo, hi, scope)
 	if not (npc and rec.map and rec.x and rec.y) then return false end
 	local maps = f.sights[npc] or {}
 	f.sights[npc] = maps
-	local s = maps[rec.map] or { has = {}, events = {} }
+	local s = maps[rec.map] or { events = {} }
 	maps[rec.map] = s
 	if now.t and (not s.last or now.t > s.last) then s.last = now.t end
-	bound(s, s.has, rec, lo, hi, roundedIn(f, scope), s.events, rec.kind ~= "unit" and rec.kind ~= "soft" or nil)
+	bound(s, rec, lo, hi, roundedIn(f, scope), s.events, rec.kind ~= "unit" and rec.kind ~= "soft" or nil)
 	-- An immutable run start lets any reader count equal events up to
 	-- its own cursor. A session boundary can cross the packed frontier.
 	local b,previous = now.event,s.events[#s.events-1]
@@ -199,22 +219,73 @@ local function sight(f, npc, rec, lo, hi, scope)
 	observed(f,npc,rec.map,hi<math.huge,b.direct and previous and previous.seq~=b.seq)
 	return true
 end
+-- A creature's lives a page: each page one checkpoint block, so reading one creature decodes its own
+-- pages only, each of a bounded size (all lives in shards by key made a town guard's solve decode
+-- nearly every shard, and the cache over them ever again: 477 MB at one login, 2026-12-17)
+local LIFE_PAGE = 64
+local function pageName(npc, i) return npc .. ":" .. math.floor((i - 1) / LIFE_PAGE) end
+-- fetch(t, key, pause): t[key], a block it holds not yet read decoded over pause's frames; missing(t, key):
+-- a block an index names is not there. Set by the Compendium (Checkpoint's K.Fetch, K.Missing: a damaged
+-- checkpoint rejected); a plain read and nothing without
+local fetch = function(t, key) return t[key] end
+local missing = function() end
+function T.Fetch(fn, gone) fetch, missing = fn, gone or missing end
+-- the life at place i of a page its index names: one named and lacking is damage, never no life
+local function lifeIn(f, page, npc, i)
+	local l = page and page[(i - 1) % LIFE_PAGE + 1]
+	if not l then missing(f.lives, pageName(npc, i)) end
+	return l
+end
+local function pageOf(f, npc, i) return f.lives[pageName(npc, i)] end
+function T.LifeKey(l) return l.npc .. ":" .. l.id .. ":" .. l.map end
+-- creature npc's life by its key (nil when none)
+function T.LifeOf(f, npc, key)
+	local index = f.lifeAt[npc]
+	local i = index and index.at[key]
+	return i and lifeIn(f, pageOf(f, npc, i), npc, i)
+end
+function T.LifeCount(f, npc)
+	local index = f.lifeAt[npc]
+	return index and index.n or 0
+end
+-- creature npc's i-th life in the order they began; with pause, a page not read yet is decoded over
+-- the reader's frames. Read in a numeric loop: an iterator cannot pause
+function T.LifeAt(f, npc, i, pause)
+	return lifeIn(f, fetch(f.lives, pageName(npc, i), pause), npc, i)
+end
+-- a life by its key alone, which names its creature first (T.LifeKey)
+local function lifeByKey(f, key) return key and T.LifeOf(f, tonumber(key:match("^(%-?%d+):")), key) end
 -- the life of one creature on the record's map, as scope (the UI session) numbers it: its GUID's
 -- where a life line named one (one GUID across reloads is one life), seen at time t; and whether
 -- that widened its times
 local function life(f, scope, n, npc, rec, t)
 	if not (scope and n and npc and rec.map) then return nil, false end
 	local id = ("%s:%s"):format(scope, n)
-	local key = ("%s:%s"):format(f.guids[id] or id, rec.map)
+	local key = ("%s:%s:%s"):format(npc, f.guids[id] or id, rec.map)
 	now.lifeKey = key
-	local l = f.lives[key]
-
-	if not l then
-		l = { id = f.guids[id] or id, npc = npc, map = rec.map, bounds = {}, has = {}, events = {} }
-		f.lives[key] = l
-		local of = f.livesOf[npc] or {}
-		f.livesOf[npc] = of
-		of[#of + 1] = key
+	local index = f.lifeAt[npc]
+	if not index then
+		index = { n = 0, at = {} }
+		f.lifeAt[npc] = index
+	end
+	-- (the fold's: the journal's read registers its pause, K.Slice, and a live record has none)
+	local i, l = index.at[key], nil
+	if i then
+		l = lifeIn(f, fetch(f.lives, pageName(npc, i)), npc, i)
+		if not l then return nil, false end
+	else
+		-- the page first (its read may pause), then the life in it, and only then the index names it:
+		-- a reader meanwhile finds the lives the index names, never a place it names and lacks
+		i = index.n + 1
+		local name = pageName(npc, i)
+		local page = fetch(f.lives, name)
+		if not page then
+			page = {}
+			f.lives[name] = page
+		end
+		l = { id = f.guids[id] or id, npc = npc, map = rec.map, bounds = {}, events = {} }
+		page[(i - 1) % LIFE_PAGE + 1] = l
+		index.n, index.at[key] = i, i
 	end
 	-- Plate runs delimit visits. A window outside an open run is its own visit.
 	if rec.edge == "in" or ((rec.kind == "edge" or rec.sample) and (not l.visit or l.visitSk ~= now.sk)) then
@@ -284,8 +355,9 @@ local function plate(f, sc, l, key, rec)
 		if map and page(f,map,i).ok[i] then
 			page(f,map,i).ok[i] = false
 			f.pathRev[map] = f.pathRev[map]+1
+			-- a counted point withdrawn: counted again, and never from a kept count (false)
 			local looks = derived(f).looks[map]
-			if looks and i<=looks.final then derived(f).looks[map]=nil end
+			if looks and i<=looks.final then derived(f).looks[map]=false end
 			if onPassDirty then onPassDirty(map) end
 		end
 		sc.pending = true
@@ -310,7 +382,10 @@ end
 -- from it, their runs closed
 local function stretch(f, sc, scope)
 	for key, i in pairs(sc.open) do
-		f.lives[key].runs[sc.sk][i].to = sc.k
+		local l = lifeByKey(f, key)
+		if l and l.runs and l.runs[sc.sk] and l.runs[sc.sk][i] then
+			l.runs[sc.sk][i].to = sc.k
+		end
 	end
 	sc.open = {}
 	sc.stretch = sc.stretch + 1
@@ -324,7 +399,7 @@ local edgeLife, edgeRec, edgeChanged, edgeRd, edgeLo, edgeHi, edgeSaw
 local function addEdge(lo, hi)
 	if not (edgeRec.x and edgeRec.y) then return end
 	edgeSaw = true
-	edgeChanged = bound(edgeLife.bounds, edgeLife.has, edgeRec, lo, hi, edgeRd, edgeLife.events) or edgeChanged
+	edgeChanged = bound(edgeLife.bounds, edgeRec, lo, hi, edgeRd, edgeLife.events) or edgeChanged
 	if lo > edgeLo then edgeLo = lo end
 	if hi < edgeHi then edgeHi = hi end
 end
@@ -441,9 +516,7 @@ function T.Surfaces(f, npc, map, inst, art, service, top, left, m, node, claim, 
 						add(n.x,n.y,n.z,0,nil,{x=x,y=y,node=v.node,span=T.WINDOW})
 						seen[v.node] = true
 					end
-				-- an approach names its life, which may since have moved; a window opened
-				-- directly, corroborated by the sample of its tick, names none
-				elseif v.fixes and not (v.life and f.lives[v.life].moving) then
+				elseif v.fixes and lifeByKey(f, v.life) and not lifeByKey(f, v.life).moving then
 					local w = {x=x,y=y,entryX=v.enterY and top-v.enterY*m.h/1000,
 						entryY=v.enterX and left-v.enterX*m.w/1000,span=2*T.WINDOW}
 					for _, a in ipairs(v.fixes) do
@@ -510,7 +583,7 @@ byKind.unit = function(f, rec, time, scope, reach)
 	if rec.life then
 		local l = life(f, scope, rec.life, rec.npc, rec, time)
 		if not l then return false end
-		nearBounds(rec.near, function(lo, hi) bound(l.bounds, l.has, rec, lo, hi, sc.rounded, l.events) end)
+		nearBounds(rec.near, function(lo, hi) bound(l.bounds, rec, lo, hi, sc.rounded, l.events) end)
 		if now.event then observed(f,l.npc,rec.map,now.event.hi < math.huge) end
 		return true
 	end
@@ -525,9 +598,9 @@ local function observation(f, rec, time, scope, reach, row)
 	if not sc or not (rec.sample or sc.trust) then return false end
 	if rec.loading ~= false then
 		-- Only a known non-loading observation can give a bound.
-		local id = scope and rec.life and ("%s:%s"):format(scope, rec.life)
-		local key = id and rec.map and ("%s:%s"):format(f.guids[id] or id, rec.map)
-		local l = key and f.lives[key]
+		local id = scope and rec.life and row.npc and ("%s:%s"):format(scope, rec.life)
+		local key = id and rec.map and ("%s:%s:%s"):format(row.npc, f.guids[id] or id, rec.map)
+		local l = key and T.LifeOf(f, row.npc, key)
 		if l then l.visit = nil end
 		local run = l and openRun(sc, l, key)
 		if run then
@@ -642,7 +715,7 @@ byKind.dialog = function(f, rec, time, scope, reach)
 				a.fixes, a.opened = nil, time
 			end
 		end
-		bound(l.bounds, l.has, rec, 0, T.WINDOW, roundedIn(f, scope), l.events, true)
+		bound(l.bounds, rec, 0, T.WINDOW, roundedIn(f, scope), l.events, true)
 		observed(f,l.npc,rec.map,true,now.visit==#l.events)
 		return true
 	end
@@ -694,6 +767,15 @@ local function sample(f, rec, scope)
 	end
 end
 
+-- A UI session's own state (scopes: its stretch, open runs and plate ring; rungs; guids: its lives'
+-- GUIDs) ends with it: a later session's records never name an earlier one's. So a new session
+-- leaves the facts none of the earlier ones' (their keeper empties its own tables, T.Retirer: the
+-- checkpoint's directories, Creatures.lua; plain tables here).
+local SESSION = { "scopes", "rungs", "guids" }
+local function retire(t)
+	for k in pairs(t) do t[k] = nil end
+end
+function T.Retirer(fn) retire = fn end
 byKind.session = function(f, rec, time, scope, reach)
 	local gap = f.seq and rec.seq and rec.seq ~= f.seq+1
 	f.install, f.seq = rec.install, rec.seq
@@ -704,6 +786,9 @@ byKind.session = function(f, rec, time, scope, reach)
 	end
 	if not scope then return false end
 	local had = f.scopes[scope]
+	if not had then
+		for _,name in ipairs(SESSION) do retire(f[name]) end
+	end
 	local sc = scopeOf(f, scope)
 	local schema, trust = tonumber(rec.schema) or 0, trusted(rec)
 	local changed = not had or sc.schema ~= schema or sc.trust ~= trust or not sc.sk
@@ -780,6 +865,8 @@ byKind.at = function(f, rec, time, scope, reach)
 	end
 	sc.k = sc.k + 1
 	local P = f.paths[rec.map]
+	local d = derived(f)
+	if d.published and d.journaled[rec.map] == nil then d.journaled[rec.map] = P and P.n or 0 end
 	if not P or P.n-P.start==PATH_PAGE then
 		if P then f.walked[rec.map..":"..P.start]=P end
 		local start = P and P.n or 0
@@ -833,8 +920,22 @@ local function conOrder(a, b)
 	if a.y ~= b.y then return a.y < b.y end
 	return (a.e or 0) < (b.e or 0)
 end
+-- Only the tightest bound determines rounding, place order and the region's
+-- starting square. Break ties consistently across live and journal reads.
+local function tightestFirst(cons, pace)
+	local best = 1
+	for i = 2, #cons do
+		if conOrder(cons[i], cons[best]) then best = i end
+		if pace and i % 256 == 0 then pace() end
+	end
+	cons[1], cons[best] = cons[best], cons[1]
+end
 local singles = setmetatable({}, { __mode = "k" }) -- a sighting's bound -> its list of one, kept as regions' key
-local function solved(bounds, m, yards, pace, moving)
+-- known: the region an earlier solve found for these bounds' first known.n, kept by the caller
+-- ({ n, x, y, r, shape, uncertain } or { n, none = true, uncertain }): bounds only grow, so the same
+-- count is the same list; shape, T.Shape's when one was made (false: none), and uncertain, the union of
+-- the bounds' circles a life without a place (or moving) stands on, are the region's at this G.SHAPE
+local function solved(bounds, m, yards, pace, moving, known)
 	local c = regions[bounds]
 	if c and c.n == #bounds and c.m == m and c.moving == moving then return c end
 	local cons, tight, p = {}, nil, nil
@@ -842,13 +943,13 @@ local function solved(bounds, m, yards, pace, moving)
 		if pace and i % 256 == 0 then pace() end -- a life of thousands of bounds (a guard's)
 		cons[i] = yards(b)
 	end
-	-- in one order whatever order the records came in (live ones fold before the journal's older
-	-- ones: the same bounds, the same place): the tightest first
-	table.sort(cons, conOrder)
+	tightestFirst(cons, pace)
 	tight = cons[1]
 	if tight and tight.hi < math.huge and not moving then
 		if #cons == 1 then
 			p = cons[1].lo <= cons[1].hi and { x = cons[1].x, y = cons[1].y, r = cons[1].hi } or nil
+		elseif known and known.n == #bounds then
+			p = not known.none and { x = known.x, y = known.y, r = known.r, shape = known.shape } or nil
 		else
 			p = HarvestChecklist.Grid.Region(cons, pace)
 		end
@@ -864,12 +965,12 @@ end
 -- The place of one list of bounds on map m (yards: its size): solved (above). A bound in yards: a
 -- place in whole thousandths (rd: as Harvest wrote every one before schema 14) was rounded up to half
 -- of one each way, which widens it by that much.
-local function placeOf(bounds, m, pace, l)
+local function placeOf(bounds, m, pace, l, known)
 	local rounded = math.sqrt(m.w * m.w + m.h * m.h) / 2000
 	return solved(bounds, m, function(b)
 		local e = b.rd and rounded or 0
 		return { x = b.x / 1000 * m.w, y = b.y / 1000 * m.h, lo = math.max(0, b.lo - e), hi = b.hi + e, e = e, direct = b.direct }
-	end, pace, l and l.moving)
+	end, pace, l and l.moving, known)
 end
 
 -- A place's true shape (Grid.lua's G.Shape: every point its bounds allow), made when first asked
@@ -914,34 +1015,47 @@ local function before(a, b)
 end
 local function apart(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) end
 local BUCKET = 20 -- yards: the side of the squares T.Places finds a place's neighbours in
--- the most lives of a list seen over times that overlap: a sweep of their first and last
+-- Sweep numeric endpoints without a Lua comparator. Lives seen in the same
+-- second overlap, so count starts before ends on ties.
 local function atOnce(lives)
-	local ends = {}
+	local firsts, lasts = {}, {}
 	for _, l in ipairs(lives) do
 		if l.first then
-			ends[#ends + 1] = { t = l.first, d = 1 }
-			ends[#ends + 1] = { t = l.last, d = -1 }
+			firsts[#firsts + 1], lasts[#lasts + 1] = l.first, l.last
 		end
 	end
-	table.sort(ends, function(a, b)
-		if a.t ~= b.t then return a.t < b.t end
-		return a.d > b.d -- one life's start before another's end at the same second: both seen then
-	end)
-	local n, most = 0, 1
-	for _, e in ipairs(ends) do
-		n = n + e.d
-		if n > most then most = n end
+	table.sort(firsts)
+	table.sort(lasts)
+	local i, j, n, most = 1, 1, 0, 1
+	while i <= #firsts do
+		if firsts[i] <= lasts[j] then
+			n, i = n + 1, i + 1
+			if n > most then most = n end
+		else
+			n, j = n - 1, j + 1
+		end
 	end
 	return most
 end
-function T.Places(f, map, m, id, pace)
+-- known: life key -> the region an earlier solve of it found (solved's known), from the caller's
+-- keeping; the answer's regions hold every life's region solved or taken now, for it to keep, each
+-- with the chunk its life was last recorded in (seq, nil while live)
+function T.Places(f, map, m, id, pace, known)
 	local rounded = math.sqrt(m.w * m.w + m.h * m.h) / 2000
 	local places, movers, conflict, measured = {}, {}, false, false
 	local uncertain = {}
-	local function placed(bounds, l)
+	local found, of = {}, {}
+	local function placed(bounds, l, key)
 		if l and l.speedAt then measured = true end
 		if l and l.moving then movers[#movers + 1] = l; return end
-		local s = placeOf(bounds, m, pace, l)
+		local s = placeOf(bounds, m, pace, l, key and known and known[key])
+		if key and #s.cons > 1 then
+			-- seq: the chunk of its newest record, which a keeper compares with the journal it keeps for
+			local p, last = s.p, l.events[#l.events]
+			local r = p and { n = s.n, x = p.x, y = p.y, r = p.r } or { n = s.n, none = true }
+			r.seq, found[key] = last and last.seq, r
+			if p then of[r] = p end
+		end
 		if not s.tight or s.tight.hi == math.huge then return end
 		local windows = {}
 		for _, b in ipairs(bounds) do
@@ -952,12 +1066,22 @@ function T.Places(f, map, m, id, pace)
 			if #windows > 0 then s = placeOf(windows, m, pace) end
 		end
 		if not s.p or l and l.speedAt and #windows == 0 then
-			for _, b in ipairs(s.cons) do
-				if b.hi < math.huge then
-					local shape = Grid.Shape({b}, b.x, b.y, b.hi, pace)
-					if shape then uncertain[#uncertain+1] = shape end
+			-- the life's own ground, every bound's circle at once, kept with its region (false: none)
+			local kn = key and known and known[key]
+			local ground
+			if kn and kn.n == #bounds then ground = kn.uncertain end
+			if ground == nil then
+				local shapes = {}
+				for _, b in ipairs(s.cons) do
+					if b.hi < math.huge then
+						local shape = Grid.Shape({b}, b.x, b.y, b.hi, pace)
+						if shape then shapes[#shapes+1] = shape end
+					end
 				end
+				ground = Grid.Union(shapes, pace) or false
 			end
+			if ground then uncertain[#uncertain+1] = ground end
+			if key and found[key] then found[key].uncertain = ground end
 			return
 		end
 		local p = s.p
@@ -966,12 +1090,12 @@ function T.Places(f, map, m, id, pace)
 		places[#places+1] = p
 	end
 	local mine, last = {}, nil
-	for _, key in ipairs(f.livesOf[id] or {}) do
-		local l = f.lives[key]
-		if l.map == map then
+	for i = 1, T.LifeCount(f, id) do
+		local l = T.LifeAt(f, id, i, pace)
+		if l and l.map == map then
 			mine[#mine + 1] = l
 			if l.last and (not last or l.last > last) then last = l.last end
-			placed(l.bounds, l)
+			placed(l.bounds, l, T.LifeKey(l))
 			if pace then pace() end
 		end
 	end
@@ -1072,8 +1196,10 @@ function T.Places(f, map, m, id, pace)
 	end
 	local ground = #uncertain>0 and Grid.Union(uncertain, pace)
 	if ground then areas[#areas+1] = {shape=ground, source=conflict and "conflict" or "measured_motion"} end
+	-- each region kept with the shape this solve made of it, so the next need not
+	for r, p in pairs(of) do r.shape = p.shape end
 	return { spots = spots, areas = areas, moved = moved, measured_motion = measured, conflict = conflict, movers = moved and movers or nil,
-		atOnce = moved and atOnce(mine) or nil, last = last }
+		atOnce = moved and atOnce(mine) or nil, last = last, regions = found }
 end
 
 -- Freeze the append frontier before the first yield. Unchanged visits keep
@@ -1096,8 +1222,8 @@ function T.LiveEvidence(f,map,m,id,through,pace,prior)
 		watch = setmetatable({}, {__mode="k"})
 		readers[r] = watch
 	end
-	local function capture(key)
-		local l = f.lives[key]
+	local function capture(key, l)
+		l = l or T.LifeOf(f, id, key)
 		if not l or l.map~=map then return end
 		local moving = l.moving and unpacked(l.movedSeq,through) or false
 		if not moving and (#l.events==0 or not unpacked(l.events[#l.events].seq,through)) then return end
@@ -1108,7 +1234,10 @@ function T.LiveEvidence(f,map,m,id,through,pace,prior)
 		out.tails = shallow(prior.tails)
 		for key in pairs(watch[prior]) do capture(key) end
 	else
-		for _,key in ipairs(f.livesOf[id] or NONE) do capture(key) end
+		for i=1,T.LifeCount(f,id) do
+			local l = T.LifeAt(f,id,i,pace)
+			if l then capture(T.LifeKey(l),l) end
+		end
 	end
 	if watch then watch[out] = {} end
 	local mw,mh = m.w/1000,m.h/1000
@@ -1120,9 +1249,9 @@ function T.LiveEvidence(f,map,m,id,through,pace,prior)
 	-- A visit can gain bounds until a run closes. Only its open tail is
 	-- copied. A motion transition changes how every visit contributes.
 	for _,key in ipairs(sources) do
-		local l,state = f.lives[key],out.tails[key]
+		local l,state = T.LifeOf(f,id,key),out.tails[key]
 		local old = prior and prior.tails[key]
-		if state~=old then
+		if l and state~=old then
 			local visits = shallow(old and old.groups)
 			local all = shallow(old and old.all)
 			local v = visits[#visits]
@@ -1148,7 +1277,7 @@ function T.LiveEvidence(f,map,m,id,through,pace,prior)
 			for i,visit in ipairs(visits) do
 				if visit.finite then
 					if i>=first and not state.moving then
-						table.sort(visit.cons,conOrder)
+						tightestFirst(visit.cons,pace)
 						visit.p = Grid.Region(visit.cons,pace)
 						if visit.p then visit.spot = visit.p.r <= T.SPOT+visit.cons[1].e end
 					end
@@ -1205,10 +1334,8 @@ end
 -- (24 fresh worlds) and the real journal: the orphan's Sure + Weakly 99.9% of its true seconds at
 -- 5.5 times its true ground (the union it replaces: 100% at 10.9 times; on the journal 618 squares
 -- for its 3,850), Bounty Hunter Kolark's held-out shadow walk 96.6% where it had been looked at.
--- { sure, weak } (Grid shapes; weak holds sure), nil with neither. pace as T.Places', and given: its
--- ground is asked of the walking maps, which answer "ask again" while a tile is read (or held by a
--- fight), and only a pace that yields lets the read go on (asked in a loop of one frame, the frame
--- never ended).
+-- The weak shape includes the sure shape. Return nil without either. The required pace
+-- lets walking maps yield while waiting for a tile or the end of combat.
 T.WALK = 2.5
 T.SURE, T.WEAK = 1 / 3, 1 / 10
 T.EMPTY = 10 -- the looks a square needs to say "never" (BookTab's UI.OCC_EMPTY), its rate's prior
@@ -1218,18 +1345,12 @@ local function scratch()
 	rates = {}, seen = {}, part = {} }
 end
 local function empty(t) for k in pairs(t) do t[k] = nil end end
--- What T.Tiers keeps of the creature it last made (one memo per fold), so the
--- next solve of the same creature (its records grew: a new sighting, a kill while farming) works out only
--- what changed: { id, map, runs = { [life] = { [stretch] = run } }, floor = { [square] = ground } }. A run
--- is one stretch of one life's sightings worked out: { n (its sightings), v (its life's speed), cells (the
--- squares of each sighting and corridor in turn, its sightings' first), ends (where each ends in cells),
--- sure (whether each may be Sure), sights (how many are sightings) }, which only its own sightings and speed decide; the ranking against the occupancy (which
--- grows with every look) is made again each time. One creature's alone (every creature's kept was what a
--- session's browsing piled up, T.Occupancy's lesson).
-local function memoOf(f, map, id)
+-- Keep one creature's runs and floor queries in memory. Seed the runs once from
+-- the journal, keyed by life and stretch so reloading a life page preserves hits.
+local function memoOf(f, map, id, readRuns)
 	local memo = derived(f).tiers
 	if not (memo and memo.id == id and memo.map == map) then
-		memo = { id = id, map = map, runs = setmetatable({}, { __mode = "k" }), floor = {} }
+		memo = { id = id, map = map, runs = readRuns and readRuns() or {}, floor = {} }
 		derived(f).tiers = memo
 	end
 	return memo
@@ -1246,7 +1367,9 @@ function T.TiersParts(f, map, movers)
 	for _, l in ipairs(movers or NONE) do total = total + 2 * #l.events end
 	return total
 end
-function T.Tiers(f, map, m, id, movers, pace, told)
+-- Return a replacement snapshot only when a run through the closed journal cut changed.
+-- Runs contain sighting and corridor squares. Occupancy ranks them anew on every solve.
+function T.Tiers(f, map, m, id, movers, pace, told, cut, readRuns)
 	assert(pace, "T.Tiers asks the walking maps: it needs a pace")
 	if not (movers and #movers > 0) then return nil end
 	local G = HarvestChecklist.Grid
@@ -1255,7 +1378,7 @@ function T.Tiers(f, map, m, id, movers, pace, told)
 	local plate = G.SETTING + T.PLATE
 	local circle = math.floor(math.pi * (plate / S) ^ 2)
 	local nx, ny = math.ceil(m.w / S), math.ceil(m.h / S)
-	local memo = memoOf(f, map, id)
+	local memo = memoOf(f, map, id, readRuns)
 	local done, total = 0, T.TiersParts(f, map, movers)
 	local function tell(n)
 		done = done + n
@@ -1430,49 +1553,45 @@ function T.Tiers(f, map, m, id, movers, pace, told)
 			end
 		end
 	end
-	-- each life's stretches, in the order first seen (a life's stretches follow one another), worked out
-	-- or taken from the memo while their sightings and its speed are as they were
-	local runs = {}
+	-- Sightings append in journal order. Only a stretch's count and the fastest
+	-- speed across its whole life can change the geometry of an undisturbed run.
+	local runs, byKey, closed, changed = {}, {}, {}, false
 	for _, l in ipairs(movers) do
-		local list = l.events
-		local v = 0
-		for i, e in ipairs(list) do
+		local order, stretches, v = {}, {}, 0
+		for i, e in ipairs(l.events) do
 			if i%64==0 then pace() end
 			if (e.speed or 0) > v then v = e.speed end
+			local sk = e.sk or ""
+			local list = stretches[sk]
+			if not list then
+				list = {}
+				stretches[sk], order[#order + 1] = list, sk
+			end
+			list[#list + 1] = e
 		end
 		if v <= 0 then v = T.WALK end
-		local order, count = {}, {}
-		for i, e in ipairs(list) do
-			if i%64==0 then pace() end
-			local sk = e.sk or ""
-			if not count[sk] then order[#order + 1] = sk end
-			count[sk] = (count[sk] or 0) + 1
-		end
-		local kept = memo.runs[l] or {}
-		memo.runs[l] = kept
+		local prefix = T.LifeKey(l) .. ":"
 		for _, sk in ipairs(order) do
-			if not (l.disturbed and l.disturbed[sk]) then
-				local run = kept[sk]
-				if run and run.n == count[sk] and run.v == v then
+			local key, list = prefix .. sk, stretches[sk]
+			if l.disturbed and l.disturbed[sk] then
+				tell(2 * #list)
+			else
+				local run, seq = memo.runs[key], list[#list].seq
+				local keep = seq and cut and seq <= cut
+				if run and run.n == #list and run.v == v then
 					tell(run.n)
 				else
-					run = { n = count[sk], v = v, cells = {}, ends = {}, sure = {}, sights = 0 }
-					local n = 0
-					for i, e in ipairs(list) do
-						if i%64==0 then pace() end
-						if (e.sk or "") == sk then
-							local d = e.rd and eps or 0
-							n = n + 1
-							ax[n], ay[n], lo[n], hi[n], tt[n], ms[n] = e.x * mw, e.y * mh, math.max(0, e.lo - d), e.hi + d, e.t or 0, e.ms or false
-						end
+					run = { n = #list, v = v, cells = {}, ends = {}, sure = {}, sights = 0 }
+					for n, e in ipairs(list) do
+						if n%64==0 then pace() end
+						local d = e.rd and eps or 0
+						ax[n], ay[n], lo[n], hi[n], tt[n], ms[n] = e.x * mw, e.y * mh, math.max(0, e.lo - d), e.hi + d, e.t or 0, e.ms or false
 					end
-					section(n, v, run)
-					kept[sk] = run
+					section(#list, v, run)
+					if keep then changed = true end
 				end
-				runs[#runs + 1] = run
-			else
-				kept[sk] = nil
-				tell(2 * count[sk])
+				if keep then closed[key] = run end
+				byKey[key], runs[#runs + 1] = run, run
 			end
 		end
 	end
@@ -1601,7 +1720,8 @@ function T.Tiers(f, map, m, id, movers, pace, told)
 		end
 		w = G.Union(shapes,pace)
 	end
-	if w then return { sure = s, weak = w } end
+	memo.runs = byKey
+	if w then return { sure = s, weak = w, runs = changed and closed or nil } end
 end
 
 
@@ -1689,7 +1809,7 @@ end
 -- unknown ground aimed at.
 -- The square aimed at changes only on evidence (the player: the needle must not flicker): current (the
 -- key aimed at) stays while it is still a candidate unless the warmest's share is surely greater, its
--- Wilson lower bound (95%, as tools/harvest.py's) above current's upper bound; equals never swap.
+-- Wilson lower bound (95%, as wow-companion harvest's) above current's upper bound; equals never swap.
 --   -> ways { [k] = { w = 0..1 (the way's warmest not gone to, over the warmest of all ways; 0 when
 --      none is warm), unknown = true (only unknown ground that way), notched = true (a square gone to
 --      that way as warm as any not) } | nil (no ground of s that way) }, best { k (its "i j"), x, y, w,
@@ -1790,12 +1910,25 @@ function T.Crown(...)
 	job.Step(function() return true end)
 	return job.ways, job.best, job.under, job.unlooked, job.known
 end
+-- The look counts kept across sessions (set by the Compendium): read(map, m, pace) -> { final, cells }, the
+-- counts of the map's points 1..final; keep(map, m, final, cells). Only a journal's points are kept: the
+-- prefix through the point before its last, which no later record withdraws (a burst withdraws only
+-- the newest point of its own session).
+local keptLooks, keepLooks
+function T.LooksKept(read, write) keptLooks, keepLooks = read, write end
+-- The journal's read published: from now on a point folds in live, and a map's first such point
+-- notes how many the journal held there (journaled), so nothing is read to learn it
+function T.JournalPublished(f) derived(f).published = true end
 -- Finalize the prefix once. Only the last sample can still be withdrawn
 -- by the next burst. Copy just the rows changed since the previous read.
 local function looksAt(f,map,m,N,rev,pace,counted)
 	local maps = derived(f).looks
 	local L = maps[map]
 	if L and L.rev==rev then return L.cells end
+	if L == nil and keptLooks then
+		local k = keptLooks(map, m, pace)
+		if k and k.final <= N - 1 then L = { n = k.final, final = k.final, prefix = k.cells } end
+	end
 	local function extend(shared,first,last)
 		if first>last then return shared end
 		local cells = {}
@@ -1809,7 +1942,17 @@ local function looksAt(f,map,m,N,rev,pace,counted)
 		end
 		return cells
 	end
-	local prefix = extend(L and L.prefix or {},L and L.final+1 or 1,N-1)
+	local from = L and L.final or 0
+	local journaled = derived(f).journaled[map]
+	if journaled == nil and derived(f).published then journaled = N end
+	local prefix = L and L.prefix or {}
+	if keepLooks and journaled and journaled - 1 > from and journaled - 1 <= N - 1 then
+		-- the journal's own prefix first, kept for the next session, then the live points after it
+		prefix = extend(prefix, from + 1, journaled - 1)
+		keepLooks(map, m, journaled - 1, prefix)
+		from = journaled - 1
+	end
+	prefix = extend(prefix,from+1,N-1)
 	local cells = extend(prefix,N,N)
 	if counted then counted(N-(L and L.n or 0)) end
 	if rev==f.pathRev[map] then maps[map]={n=N,final=N-1,rev=rev,prefix=prefix,cells=cells} end
@@ -1835,9 +1978,9 @@ function T.Occupancy(f, map, m, id, pace, only, counted)
 	local looks = looksAt(f,map,m,N,c.rev,pace,counted)
 	if pace then pace() end
 	local lives = {}
-	for _, key in ipairs(f.livesOf[id] or {}) do
-		local l = f.lives[key]
-		if l.map == map and (not only or only[l]) then lives[#lives + 1] = l end
+	for i = 1, T.LifeCount(f, id) do
+		local l = T.LifeAt(f, id, i, pace)
+		if l and l.map == map and (not only or only[l]) then lives[#lives + 1] = l end
 		if pace then pace() end
 	end
 	-- where it was at each look its plates showed: each point's rings, every life's

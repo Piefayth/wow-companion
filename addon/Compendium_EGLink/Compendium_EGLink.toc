@@ -4,10 +4,10 @@
 ## Group: WowCompanion
 ## Author: data: Efficient Games (CC BY 4.0); packed by WoW Companion
 
-Data_Init_2113ee73e6a3fac9.lua
+Data_Init_185b7c68a940b6d9.lua
 Data_npc_22eddb9bee4dcece.lua
 Data_object_e0f501b5f693d13f.lua
-Data_quest_ccf10ef0837703ba.lua
+Data_quest_698fcf89837dc912.lua
 Data_questText_20e3fc3cde263d31.lua
 Data_questObj_69cb7d63be8ad18b.lua
 Data_vendor_4e73fcfe92661d76.lua
@@ -22,7 +22,7 @@ Data_lootQuest_4f717a5d20a0e5be.lua
 Data_encounter_78cf0537f7cbc0e8.lua
 Data_roll_9c7e60380d5c75a2.lua
 Data_instance_fe85fae44bb2f576.lua
-Data_turnIn_6745d5abee7b0baf.lua
+Data_turnIn_6ed9e08c4c0f5aa8.lua
 Data_creaturePay_46615ef1d8a84ef2.lua
 Data_factionRep_ebcc9b393194f3f3.lua
 Data_also_49ca287904e06a7a.lua

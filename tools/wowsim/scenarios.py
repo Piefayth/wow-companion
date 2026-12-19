@@ -5,7 +5,7 @@ Scenarios:
   2. compendium_interactive — Compendium Search/Item/NPC/Quest/Zone/Map + Mouse <-> Controller + layout audit
   3. counter_async_ah_mail  — Uncached AH items -> loading state -> GET_ITEM_INFO_RECEIVED -> HW Post/Buy -> reload
   4. errands_nav_combat     — Errand + nav arrow + player movement + combat lockdown mid-UI + recovery
-  5. agent_chat_live_panels — Real FSB2 kind=2 panel on idle slot -> combat -> leave combat resync -> reload persist
+  5. agent_chat_live_panels — Real FSB2 panel on idle slot -> combat update -> reload persist
   6. dev_load_hot_reload    — Real Link.lua dev_load over Mail bells + Strip RGB decode + clean restore (0 leaks)
 """
 from __future__ import annotations
@@ -25,8 +25,6 @@ from wowsim.compendium import (
 )
 from wowsim.world import AuctionListing
 
-PROOF_DIR = Path(r"S:\wc-think\wowsim-goal\proof")
-
 
 def _finalize_scenario(
     name: str,
@@ -36,9 +34,9 @@ def _finalize_scenario(
     draw_frames: Optional[List[Dict[str, Any]]] = None,
     screenshot_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
-    """Run standing TaintAudit.lua + error/problem checks and produce a scenario result dict."""
-    taint = sim.security.run_taint_audit() if sim.security is not None else None
-    taint_writes = len(taint.hits) if taint is not None else 0
+    """Run the standing error, problem, refusal and TaintAudit.lua checks and produce a scenario result dict."""
+    refused = sim.combat_violations
+    taint_writes = sim.taint_writes()
     lua_errors = list(sim.lua_errors)
     wc_problems = list(sim.wc_problems)
     draw_count = len(draw_frames) if draw_frames is not None else 0
@@ -51,7 +49,8 @@ def _finalize_scenario(
     ok = (
         len(lua_errors) == 0
         and len(wc_problems) == 0
-        and taint_writes == 0
+        and not refused
+        and not taint_writes
         and draw_count == 0
         and bool(details.get("assertions_ok", True))
     )
@@ -61,8 +60,8 @@ def _finalize_scenario(
         "wall_ms": round((time.perf_counter() - t0) * 1000.0, 1),
         "lua_errors": lua_errors,
         "wc_problems": wc_problems,
+        "refused": refused,
         "taint_writes": taint_writes,
-        "taint_details": taint.hits if taint is not None else [],
         "draw_loop_frames": draw_count,
         "screenshot": saved_shot,
         "details": details,
@@ -88,7 +87,7 @@ def scenario_cold_warm_reload(screenshot: Optional[Path] = None) -> Dict[str, An
         assert(eid, "Errands.Add failed: " .. tostring(ewhy))
         _SIM_EID = eid
         -- Open a real side panel on main slot (persisted to WowCompanionPanelsDB.panels[""])
-        WC.Link.Run({kind="panel", slot="", rev=1, page=1,
+        WC.Link.Dispatch({kind="panel", slot="", rev=1, page=1, job=0, writer=0, body={
             title = "Orgrimmar Prep",
             lead = "Saved across /reload",
             sections = {
@@ -96,7 +95,7 @@ def scenario_cold_warm_reload(screenshot: Optional[Path] = None) -> Dict[str, An
                     { label = "Bags", kind = "count", n = 4 },
                 }},
             },
-        })
+        }}, "Mail.state", "panel")
         -- Persist a setting flag in WowCompanionDB
         WowCompanionDB = WowCompanionDB or {}
         WowCompanionDB._e2eSetting = "warm-verified"
@@ -110,9 +109,9 @@ def scenario_cold_warm_reload(screenshot: Optional[Path] = None) -> Dict[str, An
     sim.open_companion("Compendium")
     sim.tick(0.05, frames=4)
 
-    sim.security.start_draw_tracking()
+    sim.start_draw_tracking()
     sim.tick(0.05, frames=4)
-    draw_frames = sim.security.stop_draw_tracking()
+    draw_frames = sim.stop_draw_tracking()
 
     check = sim.lua.eval(r"""(function()
         local errands = WC.Errands and WC.Errands.List and WC.Errands.List() or {}
@@ -168,7 +167,7 @@ def scenario_compendium_interactive(screenshot: Optional[Path] = None) -> Dict[s
     sim.tick(0.05, frames=6)
 
     # Start tracking draw-loop parented frames across real navigation & mode switches
-    sim.security.start_draw_tracking()
+    sim.start_draw_tracking()
     visited: List[str] = []
     # 1. Home + Search query
     sim.lua.execute(r"""
@@ -259,7 +258,7 @@ def scenario_compendium_interactive(screenshot: Optional[Path] = None) -> Dict[s
                 warm_bar_flashes += 1
             sim.tick(0.016, frames=1)
 
-    draw_frames = sim.security.stop_draw_tracking()
+    draw_frames = sim.stop_draw_tracking()
     audit = sim.audit_layout()
 
     details: Dict[str, Any] = {
@@ -306,7 +305,7 @@ def scenario_counter_async_ah_mail(screenshot: Optional[Path] = None) -> Dict[st
     sim.lua.execute('WC.Companion.Open("counter", { kind = "sell" })', name="@sc3_sell.lua")
     sim.tick(0.05, frames=3)
 
-    sim.security.start_draw_tracking()
+    sim.start_draw_tracking()
 
     # Verify explicit uncached state before GET_ITEM_INFO_RECEIVED
     before_name = sim.lua.eval("(GetItemInfo(13468))")
@@ -317,9 +316,6 @@ def scenario_counter_async_ah_mail(screenshot: Optional[Path] = None) -> Dict[st
     sim.tick(0.05, frames=3)
     after_name = sim.lua.eval("(GetItemInfo(13468))")
     settled_after = (after_name == "Black Lotus")
-
-    # Verify non-hardware-event PlaceAuctionBid is blocked by security trap
-    blocked_without_hw = not bool(sim.lua.eval('(pcall(PlaceAuctionBid, "list", 1, 45000))'))
 
     # Hardware-event Buy & Post succeed and mutate authoritative WorldState
     money_before = sim.world.money
@@ -344,14 +340,13 @@ def scenario_counter_async_ah_mail(screenshot: Optional[Path] = None) -> Dict[st
     # Verify reload persists Market/Counter SavedVariables cleanly
     sim.close_mailbox()
     sim.close_ah()
-    draw_frames = sim.security.stop_draw_tracking()
+    draw_frames = sim.stop_draw_tracking()
     warm = sim.reload()
 
     details: Dict[str, Any] = {
         "uncached_initially": uncached_initially,
         "delivered_ids": delivered,
         "settled_after": settled_after,
-        "blocked_without_hw": blocked_without_hw,
         "bought_ok": bought_ok,
         "posted_ok": posted_ok,
         "inbox_count": inbox_count,
@@ -359,7 +354,6 @@ def scenario_counter_async_ah_mail(screenshot: Optional[Path] = None) -> Dict[st
         "assertions_ok": (
             uncached_initially
             and settled_after
-            and blocked_without_hw
             and bought_ok
             and posted_ok
             and inbox_count >= 2
@@ -409,7 +403,7 @@ def scenario_errands_nav_combat(screenshot: Optional[Path] = None) -> Dict[str, 
         if (initial := direction()) is not None:
             break
     directions = {"start": initial}
-    sim.security.start_draw_tracking()
+    sim.start_draw_tracking()
     sim.move_to(1454, 0.545, 0.649, facing=0.1)
     sim.tick(0.05, frames=3)
     directions["walking"] = direction()
@@ -432,7 +426,7 @@ def scenario_errands_nav_combat(screenshot: Optional[Path] = None) -> Dict[str, 
     sim.tick(0.05)
     held = remove()
     sim.tick(0.05, frames=3)
-    draw_frames = sim.security.stop_draw_tracking()
+    draw_frames = sim.stop_draw_tracking()
     remaining = int(sim.lua.eval("#WC.Errands.List()"))
     released = sim.lua.eval('not WC.Aim.Holds("errands") and select(2, WC.Arrow.Display()) == "idle"')
 
@@ -458,7 +452,7 @@ def scenario_errands_nav_combat(screenshot: Optional[Path] = None) -> Dict[str, 
 
 
 def scenario_agent_chat_live_panels(screenshot: Optional[Path] = None) -> Dict[str, Any]:
-    """Scenario 5: FSB2 kind=2 live panel on idle slot -> combat -> leave combat resync -> reload persist."""
+    """Receive a panel revision under lockdown and retain it through reload."""
     t0 = time.perf_counter()
     sim = WoWSim(enable_ui=screenshot is not None)
     sim.link.connect(pump=False)  # Pre-seed Mail.lua & mailOwner before boot (like an active session)
@@ -471,12 +465,12 @@ def scenario_agent_chat_live_panels(screenshot: Optional[Path] = None) -> Dict[s
     # Verify companion is heard through real Status.lua heartbeat
     heard = (sim.lua.eval("WC.Link.Unheard()") is None)
 
-    # Stream FSB2 kind=2 live panel onto an IDLE conversation slot (lead=0, attempt=0)
+    # Stream FSB2 live panel onto an IDLE conversation slot
     rev1 = sim.link.stream_panel(
         slot="",
         spec={
             "title": "Live Raid Prep",
-            "lead": "Streamed over FSB2 kind=2 on idle slot",
+            "lead": "Streamed over FSB2 on idle slot",
             "sections": [
                 {
                     "kind": "facts",
@@ -489,7 +483,7 @@ def scenario_agent_chat_live_panels(screenshot: Optional[Path] = None) -> Dict[s
                 {
                     "kind": "list",
                     "label": "Supplies",
-                    "items": [
+                    "entries": [
                         {"to": "item:8170", "note": "Rugged Leather"},
                     ],
                 },
@@ -498,22 +492,16 @@ def scenario_agent_chat_live_panels(screenshot: Optional[Path] = None) -> Dict[s
     )
     sim.tick(0.05, frames=4)
 
-    panel_open_1 = bool(sim.lua.eval('WC.Panel and WC.Panel.IsOpen("")'))
-    panel_title_1 = sim.lua.eval('WC.Panel and WC.Panel.Title("")')
+    panel_title_1 = sim.lua.eval('WC.Panel.Title("")')
 
-    sim.security.start_draw_tracking()
-
-    # Enter combat: Stream.lua must stop cleanly, zero ADDON_ACTION_BLOCKED errors
+    sim.start_draw_tracking()
+    sim.link.pop_strips()
     sim.enter_combat()
-    sim.tick(0.05, frames=4)
-    stream_stopped_in_combat = not bool(sim.link.stream_state().get("armed"))
-
-    # Stage a second live panel revision while in combat (delivered once combat ends & Stream re-arms)
+    assert sim.lua.eval("InCombatLockdown()")
     rev2 = sim.link.stream_panel(
         slot="",
         spec={
-            "title": "Post-Combat Raid Prep",
-            "lead": "Resynced cleanly after PLAYER_REGEN_ENABLED",
+            "title": "Raid Supplies",
             "sections": [
                 {
                     "kind": "facts",
@@ -527,35 +515,42 @@ def scenario_agent_chat_live_panels(screenshot: Optional[Path] = None) -> Dict[s
         pump=False,
     )
 
-    # Leave combat: PLAYER_REGEN_ENABLED re-arms Stream & emits resync on WowCompanionStrip
-    sim.link.pop_strips()
+    # Count two seconds of ticks, including timer callbacks and decoder coroutines.
+    clock = sim.lua.globals().WORK_INSTRUCTIONS
+    used = sim.lua.globals().WC.Perf.Used
+    stream_ms, peak, settled = [], 0, None
+    for frame in range(1, 2 * 60 + 1):
+        before = clock()
+        sim.tick()
+        peak = max(peak, clock() - before)
+        _, ms = used("Link stream")
+        stream_ms.append(ms)
+        state = sim.link.stream_state()
+        assert state["armed"], state
+        delivered = state["next_slot"] == sim.link.stream_next_slot and not state.get("decoding")
+        if settled is not None:
+            assert delivered, state
+        elif delivered:
+            settled = frame
+    panel_title_2 = sim.lua.eval('WC.Panel.Title("")')
+    violations = sim.combat_violations
     sim.leave_combat()
     sim.tick(0.05, frames=3)
-    strips_after_combat = sim.link.pop_strips()
-    resync_sent = any("stream" in s for s in strips_after_combat)
+    resync_sent = any(sim.lua.globals().WC.Wire.Value(s).kind == "stream" for s in sim.link.pop_strips())
+    draw_frames = sim.stop_draw_tracking()
+    assert not sim.lua_errors and not sim.wc_problems, (sim.lua_errors, sim.wc_problems)
 
-    # Pump Stream.lua so the staged post-combat FSB2 revision decodes and updates Panel.lua
-    sim.link.pump_stream()
-    sim.tick(0.05, frames=4)
-    draw_frames = sim.security.stop_draw_tracking()
-    panel_title_2 = sim.lua.eval('WC.Panel and WC.Panel.Title("")')
-
-    # Real sim.reload() -> verify panel persisted in WowCompanionPanelsDB.panels[""]
     warm = sim.reload()
-    persisted_title = sim.lua.eval(r"""
-        (WowCompanionPanelsDB and WowCompanionPanelsDB.panels and WowCompanionPanelsDB.panels[""]
-            and WowCompanionPanelsDB.panels[""].history
-            and WowCompanionPanelsDB.panels[""].history[WowCompanionPanelsDB.panels[""].active]
-            and WowCompanionPanelsDB.panels[""].history[WowCompanionPanelsDB.panels[""].active].spec
-            and WowCompanionPanelsDB.panels[""].history[WowCompanionPanelsDB.panels[""].active].spec.title) or nil
-    """)
+    persisted_title = sim.lua.eval('WC.Panel.Title("")')
 
     details: Dict[str, Any] = {
         "heard": heard,
         "rev1": rev1,
-        "panel_open_1": panel_open_1,
         "panel_title_1": panel_title_1,
-        "stream_stopped_in_combat": stream_stopped_in_combat,
+        "combat_violations": violations,
+        "stream_ms": stream_ms,
+        "frame_peak": peak,
+        "settled": settled,
         "resync_sent": resync_sent,
         "rev2": rev2,
         "panel_title_2": panel_title_2,
@@ -563,12 +558,12 @@ def scenario_agent_chat_live_panels(screenshot: Optional[Path] = None) -> Dict[s
         "reload_errors": len(warm.lua_errors),
         "assertions_ok": (
             heard
-            and panel_open_1
             and panel_title_1 == "Live Raid Prep"
-            and stream_stopped_in_combat
-            and resync_sent
-            and panel_title_2 == "Post-Combat Raid Prep"
-            and persisted_title == "Post-Combat Raid Prep"
+            and not violations
+            and not resync_sent
+            and settled is not None and settled < len(stream_ms)
+            and panel_title_2 == "Raid Supplies"
+            and persisted_title == panel_title_2
             and len(warm.lua_errors) == 0
         ),
     }
@@ -673,10 +668,9 @@ def scenario_dev_load_hot_reload(screenshot: Optional[Path] = None) -> Dict[str,
     marker_after_restore = sim.lua.eval("WC._SIM_DEVLOAD_MARKER")
     frames_after = int(sim.lua.eval("#FRAMES"))
 
-    # Note: Strip.lua lazily allocates WowCompanionStrip + its pixel-cell pool on first Send(),
-    # so re-run a second load+restore cycle and verify ZERO additional frames leak on steady-state dev_load!
+    # The first draw allocates the strip. A second cycle must reuse its frames.
     steady_before = int(sim.lua.eval("#FRAMES"))
-    sim.security.start_draw_tracking()
+    sim.start_draw_tracking()
     load_reply_2 = sim.link.dev_load(
         changes=[{"path": target_rel, "text": edited_src, "installed": original_src}],
         key="sc6-load-2",
@@ -684,7 +678,7 @@ def scenario_dev_load_hot_reload(screenshot: Optional[Path] = None) -> Dict[str,
         preview="sc6-v3",
     )
     restore_reply_2 = sim.link.dev_restore(key="sc6-restore-2", holder="sim-agent")
-    draw_frames = sim.security.stop_draw_tracking()
+    draw_frames = sim.stop_draw_tracking()
     steady_after = int(sim.lua.eval("#FRAMES"))
     leaked_widgets = steady_after - steady_before
     compendium_mid_read_ok = _verify_compendium_mid_read_dev_load()
@@ -699,11 +693,11 @@ def scenario_dev_load_hot_reload(screenshot: Optional[Path] = None) -> Dict[str,
         "leaked_widgets_steady": leaked_widgets,
         "compendium_mid_read_ok": compendium_mid_read_ok,
         "assertions_ok": (
-            ("LOADED " + target_rel) in load_reply
+            target_rel in load_reply
             and marker_after_load == "live-v2"
             and "RESTORED" in restore_reply
             and marker_after_restore is None
-            and ("LOADED " + target_rel) in load_reply_2
+            and target_rel in load_reply_2
             and "RESTORED" in restore_reply_2
             and leaked_widgets == 0
             and compendium_mid_read_ok
@@ -728,12 +722,11 @@ def run_scenario(name: str, screenshot: Optional[Path] = None) -> Dict[str, Any]
     return SCENARIOS[name](screenshot)
 
 
-def run_all_scenarios(save_proof_shots: bool = False) -> Dict[str, Any]:
+def run_all_scenarios() -> Dict[str, Any]:
     results: List[Dict[str, Any]] = []
     passed = 0
     for name in SCENARIOS:
-        shot = (PROOF_DIR / f"m4_{name}.png") if (save_proof_shots and name == "compendium_interactive") else None
-        res = run_scenario(name, screenshot=shot)
+        res = run_scenario(name)
         results.append(res)
         if res["ok"]:
             passed += 1

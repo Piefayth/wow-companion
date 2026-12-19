@@ -134,7 +134,7 @@ fn rejects_ambiguous_inputs_and_executable_code_before_dispatch() {
         "WC.Errands.Add({})",
         "GetMoney() end",
         "GetMoney(); SendMail()",
-        "WowCompanion_Strip.Send('x')",
+        "WCAnswer(true,'x')",
         "GetMoney()()",
         "return (function() end)()",
         "GetMoney() --",
@@ -164,24 +164,14 @@ fn published_errand_examples_match_the_add_schema() {
 }
 
 #[test]
-fn strip_errors_are_never_success_text() {
-    for (text, why) in [
-        ("!already done now", "already done now"),
-        ("WAITING: the player is in a fight", "Blocked in combat"),
-        ("LUA ERROR: test", "LUA ERROR: test"),
-        ("STRIP TOO LONG: 50000", "STRIP TOO LONG: 50000"),
-    ] {
-        assert_eq!(response(text.as_bytes().to_vec(), false).unwrap_err().to_string(), why);
-    }
-    assert_eq!(response(br#"="!normal text""#.to_vec(), false).unwrap(), "!normal text");
+fn reply_text_needs_no_status_prefix() {
+    assert_eq!(response(r#""!normal text""#.into()).unwrap(), "!normal text");
+    assert_eq!(response(r#""=also text""#.into()).unwrap(), "=also text");
 }
 
 #[test]
-fn generated_requests_run_in_the_game_sandbox() {
-    use std::{
-        io::Write,
-        process::{Command, Stdio},
-    };
+fn generated_requests_run_in_the_game_sandbox() -> mlua::Result<()> {
+    use mlua::{Function, Lua, Table};
     let requests = [
         (Game, json!({"mode":"character"})),
         (Game, json!({"mode":"travel","target":"npc:2"})),
@@ -216,111 +206,90 @@ fn generated_requests_run_in_the_game_sandbox() {
         (Nav, json!({"action":"pin","to":"npc:7"})),
         (Errand, json!({"action":"add","text":"scan","done":{"scanned":{"house":"aLLiAnce"}}})),
     ];
-    let mut child = Command::new("python").args(["-I","-c",r#"
-import sys,json
-sys.path.insert(0,"tools")
-from wowsim.security import sandbox_runtime as sandbox
-lua=sandbox()
-lua.execute(r"""
-WC.Jobs={Model=function() return {Job=function() return {slot='',state='running',lead=1,attempt=1} end} end}
-WowCompanion_Strip={Send=function(t) assert(not RESULT) RESULT=t end}
-function GetMoney() return 42 end
-function WowCompanion_ExportText(n) return n end
-C_Map.GetPlayerMapPosition=function() return {x=.3,y=.4} end
-C_Map.GetMapInfo=function() return {name="Zone"} end
-local p={map=1,x=3,y=4,name="Bank",locationKind="spot"}
-calls={}
-local function log(s) calls[#calls+1]=s end
-WC.YardsTo=function() return 17 end
-WC.Has=function(service,method) return service=="nav" and method=="aim" end
-local services={
- compendium={observations=function(i) assert(i==4) return {{type="inside",container=3,at=42}},true end,thing=function(k,i)
-   if i==2 then return {spots={p}} end
-   if i==5 then return {locationKind="pending"} end
-   return {spots={{map=1,x=3,y=4,name="Other",surfaces=i==6 and {} or nil,
-     locationKind=({[3]="reference",[4]="area"})[i] or "spot"}}}
- end,travel=function(m) return {map=m} end},
- nav={find=function(q) assert(q.max==4) return {p} end},
- pins={set=function(layer,points)
-    local q=points[1]
-    if q.label=="Other" then return false end
-    log(table.concat({"pin",layer,q.map,q.x,q.y,q.label},":"))
-    return true
- end,clear=function(layer) log("clear:"..layer) return true end}}
-WC.Use=function(k) return services[k] end
-WC.Aim={Set=function(owner,key,points,name)
-    local q=points[1]
-    log(table.concat({"aim",owner,key,q.map,q.x,q.y,name},":"))
- end,Release=function() log("release") end}
-WC.Market.Evidence=function(h,id) assert(h=="Horde" and id==2) return {sold=10} end
-WC.LootData={Opening=function() return 22,"sample",0 end}
-WC.ItemName=function() return "Ore" end
-WC.QuestState=function(id) assert(id==4742) return "accepted","ready",123 end
-WC.LiveValue={BankItems=function() return nil,"unavailable" end,Holdings=function(id) return {id=id} end,Inventory=function() return {} end}
-local e={id=1,plan="town"}
-WC.Errands={Get=function() return e end, List=function() return {e} end,
- Add=function(a) if a.text=="scan" then assert(a.done.scanned.house=="Alliance") end if a.text=="already" then return nil,"already done now" end e.text=a.text return 1 end,
- State=function() return {need="Do",press={fn=function() error("never") end}} end,Progress=function() end,
- Where=function() return p end,Edit=function(id,a) return id==1 and a.due==false end,
- Aim=function() return true end,Measured=function() return {eta=10} end,Remove=function() return true end,
- Route=function(plan,quiet,req) assert(not req.refusal()) req.finish() return true end,RouteText=function() return "ordered" end}
-local value="1"
-C_CVar={GetCVar=function() return value end,GetCVarDefault=function() return "1" end,
- GetCVarInfo=function(n) return value,"1",false,false,false,n=="locked",false end,
- SetCVar=function(n,v) assert(n=="uiScale" and v~=value) value=v=="0.3" and "0.4" or v return true end}
-Enum.ConsoleCommandType={Cvar=0}
-ConsoleGetAllCommands=function() return {{command="scaleCommand",commandType=1},{command="uiScale",commandType=0}} end
-""")
-errors={20:"Protected CVar: locked",21:"already done now",23:"CVar refused: uiScale (read back 0.4)",
-        26:"Pin requires a supported spot",27:"Aim requires a supported spot: area",
-        28:"Aim requires a supported spot: pending",29:"Destination floor unknown",30:"Pins unavailable"}
-results=[]
-chunks=json.load(sys.stdin)
-for code,owned in chunks:
-    lua.globals().RESULT=None
-    msg=lua.table(code=code,due=10)
-    if owned: msg.lead=msg.attempt=1
-    lua.globals().dispatch(msg)
-    text=lua.globals().RESULT
-    i=len(results)
-    if i in errors:
-        assert text=="!"+errors[i], (i,text)
-        results.append(None)
-    else:
-        assert text and text.startswith("="), (i,text,code)
-        results.append(json.loads(text[1:]))
-assert results[2]==dict(item=4,worth=22,basis="sample",missing=0,observations=[dict(type="inside",container=3,at=42)],pending=False)
-assert results[5]==[42,'Name',['accepted','ready',123],{'id':12219}] and results[10]['errand']=='errand:1'
-p=dict(map=1,x=3,y=4,name="Bank",locationKind="spot")
-assert results[6]==[p]
-spot=dict(p,zone="Zone",units="map percent",yards=17)
-assert results[7]==results[8]==results[24]==spot
-assert results[9]==dict(ok=True,pins=True)
-assert results[25]["eta"]==10
-assert list(lua.globals().calls.values())==["pin:panel:1:3:4:Bank","aim:panel:npc:2:1:3:4:Bank","clear:panel","release","aim:panel:npc:2:1:3:4:Bank"]
-assert results[11][0]['text']=='A\nB"\\\x019' and results[14]['eta']==10 and results[15]=='ordered'
-assert results[18][0]['name']=='uiScale' and results[19]['after']=='0.8'
-assert results[22]==dict(name="uiScale",before="0.8",after="0.8",ok=True,unchanged=True)
-# Exercise the generated chunks independently of the addon's earlier combat queue.
-lua.execute("function InCombatLockdown() return true end")
-for i,(code,owned) in enumerate(chunks):
-    if owned or i in (0,3,5,6,11,17):
-        lua.globals().RESULT=None
-        lua.execute(code)
-        text=lua.globals().RESULT
-        assert text=="!Blocked in combat" if owned else text.startswith("="), (i,text)
-"#]).stdin(Stdio::piped()).spawn().unwrap();
-    let chunks: Vec<_> = requests
-        .into_iter()
-        .map(|(tool, args)| {
-            let (body, owned) = match request(tool, args) {
-                Request::Read(body) => (body, false),
-                Request::Write(body) => (body, true),
-                _ => unreachable!(),
-            };
-            (format!("{REPLY}\n{body}"), owned)
-        })
-        .collect();
-    child.stdin.take().unwrap().write_all(&serde_json::to_vec(&chunks).unwrap()).unwrap();
-    assert!(child.wait().unwrap().success());
+    let vm = Lua::new();
+    vm.load(include_str!("../../../crates/wowsim-core/tests/agent/sandbox.lua")).exec()?;
+    let engine = include_str!("../../../addon/WowCompanion/Engine.lua");
+    let gate = engine.split_once("-- gate >>>").unwrap().1.split_once('\n').unwrap().1;
+    vm.load(gate.split_once("-- <<< gate").unwrap().0).exec()?;
+    vm.load(include_str!("../../../addon/WowCompanion_Agent/AgentStore.lua")).exec()?;
+    vm.load(include_str!("../../../addon/WowCompanion_Agent/Sandbox.lua")).exec()?;
+    vm.load(include_str!("requests.lua")).exec()?;
+
+    let globals = vm.globals();
+    let dispatch: Function = vm.load("WC.Link.lua").eval()?;
+    let answer: Function = globals.get("WCAnswer")?;
+    let mut results = Vec::new();
+    let mut combat = Vec::new();
+    for (i, (tool, args)) in requests.into_iter().enumerate() {
+        let (body, owned) = match request(tool, args) {
+            Request::Read(body) => (body, false),
+            Request::Write(body) => (body, true),
+            _ => unreachable!(),
+        };
+        let question = crate::wire::Ask::Lua(format!("{REPLY}\n{body}"));
+        let msg = crate::wire::ask(question, &i.to_string(), 10, owned.then_some(("", 1, 1))).unwrap();
+        let msg: Table = vm.load(msg.lua()).eval()?;
+        assert_eq!(msg.contains_key("for")?, owned, "request {i}");
+        if owned || matches!(i, 0 | 3 | 5 | 6 | 11 | 17) {
+            combat.push((i, owned, msg.get::<String>("lua")?));
+        }
+        globals.set("RESULT", mlua::Nil)?;
+        dispatch.call::<()>((msg, &answer))?;
+        let text: String = globals.get("RESULT")?;
+        let error = match i {
+            20 => Some("Protected CVar: locked"),
+            21 => Some("already done now"),
+            23 => Some("CVar refused: uiScale (read back 0.4)"),
+            26 => Some("Pin requires a supported spot"),
+            27 => Some("Aim requires a supported spot: area"),
+            28 => Some("Aim requires a supported spot: pending"),
+            29 => Some("Destination floor unknown"),
+            30 => Some("Pins unavailable"),
+            _ => None,
+        };
+        assert_eq!(globals.get::<bool>("SUCCESS")?, error.is_none(), "request {i}: {text}");
+        results.push(if let Some(why) = error {
+            assert_eq!(text, why, "request {i}");
+            Value::Null
+        } else {
+            serde_json::from_str(&text).unwrap()
+        });
+    }
+    assert_eq!(results[2], json!({"item":4,"worth":22,"basis":"sample","missing":0,
+        "observations":[{"type":"inside","container":3,"at":42}],"pending":false}));
+    assert_eq!(results[5], json!([42,"Name",["accepted","ready",123],{"id":12219}]));
+    let mut spot = json!({"map":1,"x":3,"y":4,"name":"Bank","locationKind":"spot"});
+    assert_eq!(results[6], json!([spot]));
+    spot["zone"] = json!("Zone");
+    spot["units"] = json!("map percent");
+    spot["yards"] = json!(17);
+    for i in [7, 8, 24] {
+        assert_eq!(results[i], spot, "request {i}");
+    }
+    assert_eq!(results[9], json!({"ok":true,"pins":true}));
+    assert_eq!(results[10]["errand"], "errand:1");
+    assert_eq!(results[11][0]["text"], "A\nB\"\\\u{1}9");
+    assert_eq!(results[14]["eta"], 10);
+    assert_eq!(results[15], "ordered");
+    assert_eq!(results[18][0]["name"], "uiScale");
+    assert_eq!(results[19]["after"], "0.8");
+    assert_eq!(results[22], json!({"name":"uiScale","before":"0.8","after":"0.8","ok":true,"unchanged":true}));
+    assert_eq!(results[25]["eta"], 10);
+    assert_eq!(globals.get::<Vec<String>>("calls")?, [
+        "pin:panel:1:3:4:Bank", "aim:panel:npc:2:1:3:4:Bank", "clear:panel",
+        "release", "aim:panel:npc:2:1:3:4:Bank",
+    ]);
+
+    // Exercise each chunk's combat guard independently of the sandbox queue.
+    vm.load("function InCombatLockdown() return true end").exec()?;
+    for (i, owned, code) in combat {
+        globals.set("RESULT", mlua::Nil)?;
+        vm.load(code).exec()?;
+        let text: String = globals.get("RESULT")?;
+        assert_eq!(globals.get::<bool>("SUCCESS")?, !owned, "request {i}: {text}");
+        if owned {
+            assert_eq!(text, "Blocked in combat", "request {i}");
+        }
+    }
+    Ok(())
 }

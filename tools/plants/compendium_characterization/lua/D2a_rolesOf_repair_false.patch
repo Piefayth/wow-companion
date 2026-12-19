@@ -1,0 +1,19 @@
+D2a_rolesOf_repair_false: Disagreement 2 (design.md §1.2): Provide.lua rolesOf 'B.Fact or B.Claimed' overrides Harvest repair=false
+Provide.lua rolesOf nil-aware repair check so Harvest false beats EG Link true (NPC 54 Corina Steele)
+
+Expect: K3_harvest_repair_false_vs_eglink.nav_find_role_repair_includes_54: True != False
+Expect: role_matrix.npc.repair
+
+diff --git a/addon/Harvest_Checklist/Provide.lua b/addon/Harvest_Checklist/Provide.lua
+index 9ba7e81..173b41a 100644
+--- a/addon/Harvest_Checklist/Provide.lua
++++ b/addon/Harvest_Checklist/Provide.lua
+@@ -157,7 +157,7 @@ local function rolesOf(e)
+ 	for _, w in ipairs(B.Services(e)) do out[#out + 1] = (Fmt.serviceName(w) or w):lower() end
+ 	if B.Holds(e, "vendor") then out[#out + 1] = "vendor" end
+ 	if B.Holds(e, "trainer") then out[#out + 1] = "trainer" end
+-	if B.Fact(e, "repair") or B.Claimed(e, "repair") then out[#out + 1] = "repair" end
++	local rep = B.Fact(e, "repair"); if rep or (rep == nil and B.Claimed(e, "repair")) then out[#out + 1] = "repair" end
+ 	for line in pairs(FX.professionsOf(e)) do
+ 		out[#out + 1] = "trainer:" .. line
+ 	end

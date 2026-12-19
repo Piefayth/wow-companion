@@ -112,7 +112,7 @@ end
 
 -- An item's records, oldest first; with from, only those taken at or after it (the evidence reads the
 -- window alone: an item's whole history, a month of Blizzard's hourly reads, made into records was
--- one item's 16 ms in the Auction catalogue's slice, tools/load_all.py, 2026-12-05)
+-- one item's 16 ms in the Auction catalogue's slice, wowsim load-all, 2026-12-05)
 local function records(raw, from)
 	local out = {}
 	for taken, low, pairsText, eligible, stock, gap in (raw or ""):gmatch("([^,;]*),([^,;]*),([^,;]*),?([^,;]*),?([^,;]*),?([^,;]*)") do
@@ -163,7 +163,7 @@ local function covered(hist, all)
 	return list, total, from
 end
 
--- Blizzard's snapshots, written by the PC into Sales.lua (tools/auctions.py, api_lua):
+-- Blizzard's snapshots, written by the PC into Sales.lua (src/auctions.rs, api_lua_with_payload):
 -- WowCompanionMarketAPI.houses[house] = { scan (a scan of this file's shape, id
 -- "api:<house>@<time>", api = true), history ({ times, items } as below, only the
 -- records after the game's own newest when the PC wrote them) }, the houses as they
@@ -736,7 +736,6 @@ end
 function M.Home() return UnitFactionGroup("player") end
 function M.Neutral() return "Neutral" end
 function M.Open() return session.house end
-function M.House() return session.house end
 function M.Where(h) return WowCompanionMarketDB.where and WowCompanionMarketDB.where[h] end
 function M.Cut(h) return WC.House.Cut(h or session.house) end
 M.Rule = auctionRule
@@ -755,11 +754,6 @@ function M.Latest(h, own)
 	return best
 end
 M.CatalogueView = historyOf
-function M.CatalogueWriter()
-	return CATALOGUE_ROW, function(item)
-		return table.concat({item.id, item.up, item.low and ("%.17g"):format(item.low) or ""}, "\t")
-	end
-end
 -- A local scan never inherits a snapshot's stock.
 function M.CatalogueSeed(h, scan)
 	local a = api(h)
@@ -826,7 +820,7 @@ end
 -- snapshot, else a scan made in the game), items (how many items it listed; nil for a scan
 -- recorded before the history kept counts) }: every scan the game's history holds, and every
 -- hourly read the PC still keeps (its `reads`: times and sizes of the kept month, though their
--- prices reach the game only for the newest two days, tools/auctions.py)
+-- prices reach the game only for the newest two days, src/auctions.rs)
 function M.Reads(h)
 	local out, at = {}, {}
 	local hist = historyOf(h)

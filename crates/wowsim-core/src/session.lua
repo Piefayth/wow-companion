@@ -1,7 +1,7 @@
--- Scene navigation calls the same public page entry points as live links.
+-- Navigate through the window and page APIs available in standalone installs.
 local manager=GamepadMode.FrameControlsManager
 local function window()
-    return assert(WC.Companion.window())
+    return assert(WC.Window.Get())
 end
 local function refresh()
     local w=window()
@@ -15,7 +15,7 @@ function Resize(size)
     local i,x,y
     if preset then i,x,y=unpack(preset)
     else i=2 x,y=size:match("^(%d+)x(%d+)$") end
-    WowCompanionAgentDB.windowSize=i
+    WC.WindowStore.Set("windowSize",i)
     w:SetSize(assert(tonumber(x)),assert(tonumber(y)))
     w:ClearAllPoints()
     w:SetPoint("CENTER",UIParent)
@@ -40,8 +40,8 @@ local function book(key,arg)
     local names={browse="Browse",services="Services",recipes="Professions",spells="Spells"}
     local things={item=8170,npc=11737,spell=8921,quest=8318,recipe=10621}
     if key=="professions" then key="recipes" end
-    local function open(place) WC.Companion.Open("compendium",place) end
-    if things[key] then WC.Companion.Open("thing",key..":"..(arg or things[key]))
+    local function open(place) WC.Pages.Open("compendium",place) end
+    if things[key] then WC.Pages.Open("thing",key..":"..(arg or things[key]))
     elseif names[key] then open(P.list(key,nil,names[key]))
     elseif key=="home" then open(P.home())
     elseif key=="nearby" then open(P.list("here",1454,"Nearby"))
@@ -63,30 +63,31 @@ function Navigate(screen,arg)
     if editor then editor:ClearFocus() end
     local family,key=screen:match("^([^:]+):(.+)$")
     if family=="agent" then screen=key end
-    local show=WC.Companion.ShowTab
+    local show=WC.Pages.ShowTab
     if screen=="chat" or screen=="panel" or screen=="more" then
-        if screen~="panel" then WC.Panel.Close("") end
-        show("Chat")
+        WC.Panel.Close("")
         if screen=="panel" then
-            -- the panel as the inbox carries it (src/turn/draft.rs `carry`), a new page each
-            -- time: the message, not an addon's function, so the latency gate's base takes it too
-            PANEL_REV = (PANEL_REV or 0) + 1
-            WC.Link.Run({kind="panel", slot="", rev=PANEL_REV, page=PANEL_REV, title="Rugged Leather",lead="Silithus skinning and Horde AH snapshot",sections={
+            -- R2 measures focus paging on a restored page. The saved history
+            -- is the same input for both revisions of the addons under test.
+            local spec={title="Rugged Leather",lead="Silithus skinning and Horde AH snapshot",sections={
                 {kind="chart",item=8170},
                 {kind="facts",label="Market",rows={{label="Lowest buyout",kind="money",copper=1435},{label="Listed now",kind="count",n=2198}}},
-                {kind="list",label="Items and spots",items={{to="item:8170",note="20 in bags"},{to="npc:11737",note="Silithus"}}}
-            }})
+                {kind="list",label="Items and spots",entries={{to="item:8170",note="20 in bags"},{to="npc:11737",note="Silithus"}}}
+            }}
+            WowCompanionPanelsDB.panels[""]={rev=1,open=true,active=1,history={{at=time(),page=1,spec=spec}}}
         end
+        show("Chat")
         refresh()
+        if screen=="panel" then assert(WC.Panel.Frame():IsShown()) end
     elseif screen=="settings" then show("Settings")
     elseif family=="compendium" then
-        WC.Panel.Close("")
+        if WC.Panel then WC.Panel.Close("") end
         show("Compendium")
         book(key,arg)
     elseif family=="counter" or family=="mailbox" then
         show("Counter")
         if key=="buy_item" then arg=arg or 8170 end
-        WC.Companion.Open("counter",{kind=key:match("^buy_") and "buy" or key,arg=arg})
+        WC.Pages.Open("counter",{kind=key:match("^buy_") and "buy" or key,arg=arg})
         if key=="buy_shelf" then
             local tool=WC.AuctionBuying.Tool()
             for _,item in ipairs(tool.items) do
@@ -95,9 +96,19 @@ function Navigate(screen,arg)
         end
     elseif family=="errands" then
         show("Errands")
-        WC.Companion.Open("errands",{kind=key,arg=key=="plan" and "Orgrimmar Prep" or nil})
+        WC.Pages.Open("errands",{kind=key,arg=key=="plan" and "Orgrimmar Prep" or nil})
     else error("Unknown screen "..screen) end
     ShowUIPanel(window())
+end
+function VerifyArchive()
+    if not C_AddOns.DoesAddOnExist("Harvest_Archive") then return end
+    local db = HarvestArchiveDB
+    assert(C_AddOns.IsAddOnLoaded("Harvest_Archive") and type(db) == "table",
+        "Harvest_Archive did not load HarvestArchiveDB")
+    local expected = HarvestChecklist and HarvestChecklist.Checkpoint and HarvestChecklist.Checkpoint.FORMAT
+    if expected and db.format ~= expected then
+        error(("Harvest_Archive format %s does not match expected %s"):format(tostring(db.format), expected))
+    end
 end
 local start
 -- The Problems list is kept through reloads (Board.lua), so a save brings the past's: they are not this session's.
@@ -123,7 +134,8 @@ function Live()
     local c=tool and tool:Top()
     local counter=WC.Kept("RowOwners").Counter
     local edit=GetCurrentKeyBoardFocus()
-    return {tab=w:GetAttribute("tab"),comp_top=top and top.place.id or "",counter_top=c and (c.title or c.name or c.key) or "",
+    local m=w.usageMeters
+    return {meters=m and {w.modelBadge:IsVisible(),m.context,m.five,m.week},tab=w:GetAttribute("tab"),comp_top=top and top.place.id or "",counter_top=c and (c.title or c.name or c.key) or "",
         counter_id=c and c.id,counter_rows=counter and counter.items and #counter.items or 0,
         panel_open=not not WC.Panel.IsOpen(),panel_focused=not not WC.Panel.Focused(),
         menu_open=not not (WC.Drawer.Open() or _UI_ACTIVE_MENU),tooltip_shown=GameTooltip:IsShown(),

@@ -117,14 +117,10 @@ do
 		end)
 	end
 
-	-- While a dictation clip's job is out (named by the PC's `heard`, ended
-	-- by the chat line that carries its words or the notice that says why
-	-- none came): the tag says it is on its way, so a slow line is not given
-	-- up on and spoken again. Shown out of turn of the Say-only rule. While the
-	-- companion is not heard (WC.Link.Unheard) the tag says so instead.
+	-- A projection can end a clip before its hearing event arrives.
 	local waiting = _G["WCChatWaiting"] or CreateFrame("Frame", "WCChatWaiting")
 	waiting:Hide()
-	waiting.jobs = {}
+	local transcribing, ended = {}, {}
 	waiting:SetScript("OnUpdate", function(self, elapsed)
 		self.t = self.t + elapsed
 		local dots = ("."):rep(math.floor(self.t * 2) % 4)
@@ -133,21 +129,23 @@ do
 		tag.text:SetText(("Chat: |cffffffff%s|r  %s"):format(NAMES[current()], doing))
 		tag:Show()
 	end)
-	local ENDED = { answered = true, cancelled = true, failed = true }
-	WC.Module("ChatDictation"):On("JOB_MESSAGE", function(inbox)
-		local id = tonumber(inbox.job)
-		if inbox.slot ~= WC.Conversations.DICTATION or not id then return end
-		if inbox.state == "hearing" then
-			if not waiting:IsShown() then waiting.t = 0 end
-			waiting.jobs[id] = true
-			waiting:Show()
-		elseif ENDED[inbox.state] and waiting.jobs[id] then
-			waiting.jobs[id] = nil
-			if inbox.state == "failed" then WC.Say("Chat: " .. tostring(inbox.text or "nothing was sent")) end
-			if not next(waiting.jobs) then
-				waiting:Hide()
-				showTag()
+	WC.Module("ChatDictation"):On("JOBS", function(jobs)
+		for _, entry in ipairs(jobs) do
+			if entry.slot == WC.Conversations.DICTATION then
+				local id = entry.job
+				if entry.state == "hearing" then
+					if not ended[id] then transcribing[id] = true end
+				else
+					transcribing[id], ended[id] = nil, true
+				end
 			end
+		end
+		if next(transcribing) then
+			if not waiting:IsShown() then waiting.t = 0 end
+			waiting:Show()
+		elseif waiting:IsShown() then
+			waiting:Hide()
+			showTag()
 		end
 	end)
 

@@ -33,7 +33,7 @@ local name = C_Item.GetItemNameByID(25)                 -- game-read
 local hidden = issecretvalue                             -- game-read
 local _, class = UnitClass("player")                     -- game-read
 C_Timer.After(1, fine)                                   -- a timer reads nothing: not reported
-CloseAllBags() -- rules: ok this line only
+CloseAllBags() -- rules: ok(open-blizzard) this line only
 EditMacro(1) -- macro-edit
 CloseAllBags() -- rules: ok(open-blizzard) this rule only
 CloseAllBags(); EditMacro(1) -- rules: ok(open-blizzard) -- macro-edit
@@ -47,3 +47,5 @@ EditMacro(1) --[=[-- rules: ok]=] -- macro-edit
 EditMacro(1) -- rules: okay -- macro-edit
 EditMacro(1) -- rules: ok(macro-edit) only this occurrence
 EditMacro(1) -- macro-edit
+print("x") -- rules: ok -- waiver -- chat-print
+EditMacro(1) -- rules: ok(chat-print) -- macro-edit -- waiver

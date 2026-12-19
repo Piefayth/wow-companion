@@ -1,5 +1,9 @@
-local M, secureHandlers = ...
-local attach,dispatch
+local M, secureHandlers, explicitFrames, allWidgets = ...
+-- The engine's own state for a frame lives off the frame's Lua fields, as the game keeps it in C:
+-- a Lua field on a frame is an addon's write (or Blizzard's), never the engine's.
+local state=setmetatable({},{__mode="k"})
+local function own(f) local s=state[f] if not s then s={} state[f]=s end return s end
+local attach,dispatch,model
 local new = NewWidget
 NewWidget = nil
 local scripts, hooks, listeners, order, serial = {}, {}, {}, {[UIParent]=0}, 0
@@ -170,9 +174,10 @@ local function wrap(mode)
     if type(mode)=="boolean" then return mode and "REPEAT" or "CLAMP" end
     return mode
 end
-function M:SetTexture(v,x,y) self._atlas=nil return texture(self,v,false,wrap(x),wrap(y)) end
-function M:SetAtlas(v) self._atlas=v return texture(self,v,true) end
-function M:GetAtlas() return self._atlas end
+function M:SetTexture(v,x,y) own(self)._atlas=nil return texture(self,v,false,wrap(x),wrap(y)) end
+function M:GetTextureFileID() return tonumber(self:GetTexture()) end
+function M:SetAtlas(v,useSize) own(self)._atlas=v texture(self,v,true,useSize) end
+function M:GetAtlas() return own(self)._atlas end
 function M:SetGradient(dir,a,b) self:GradientRaw(dir=="VERTICAL",{a:GetRGBA()},{b:GetRGBA()}) end
 for k,last in pairs({SetStartPoint=false,SetEndPoint=true}) do
     M[k]=function(self,p,f,x,y)
@@ -197,9 +202,15 @@ function M:SetStatusBarTexture(v,layer)
     end
     self:FillRaw(t)
 end
+-- The bar's colour is its fill's: before a fill exists the client keeps none and reads white.
 function M:SetStatusBarColor(...)
     local texture=self:GetStatusBarTexture()
     if texture then texture:SetVertexColor(...) end
+end
+function M:GetStatusBarColor()
+    local texture=self:GetStatusBarTexture()
+    if texture then return texture:GetVertexColor() end
+    return 1,1,1,1
 end
 local setText=take("SetTextRaw")
 M.GetText=take("GetTextRaw")
@@ -209,18 +220,18 @@ function M:SetText(v)
     setText(self,v)
     local k=self:GetObjectType()
     if k=="EditBox" then trigger(self,"OnTextChanged",false)
-    elseif k=="Button" or k=="CheckButton" then
-        if not self._label then
-            self._label=self:CreateFontString(nil,"OVERLAY",self._normalFont or "GameFontNormal")
-            self._label:SetPoint("CENTER")
+    elseif self:IsObjectType("Button") then
+        if not own(self)._label then
+            own(self)._label=self:CreateFontString(nil,"OVERLAY",own(self)._normalFont or "GameFontNormal")
+            own(self)._label:SetPoint("CENTER")
         end
-        self._label:SetText(v)
+        own(self)._label:SetText(v)
     end
 end
 function M:SetFormattedText(...) self:SetText(string.format(...)) end
-function M:SetFontString(f) self._label=f end
-function M:GetFontString() return self._label end
-function M:SetNormalFontObject(f) self._normalFont=f if self._label then self._label:SetFontObject(f) end end
+function M:SetFontString(f) own(self)._label=f end
+function M:GetFontString() return own(self)._label end
+function M:SetNormalFontObject(f) own(self)._normalFont=f if own(self)._label then own(self)._label:SetFontObject(f) end end
 function M:SetFontObject(f)
     f=resolve(f)
     if not f then return end
@@ -245,7 +256,7 @@ end
 function M:ClearFocus() if self:HasFocus() then self:FocusRaw(false) trigger(self,"OnEditFocusLost") end end
 function M:Insert(v)
     local text=self:GetText()
-    local pos=self._CursorPosition or #text
+    local pos=own(self)._CursorPosition or #text
     self:SetText(text:sub(1,pos)..v..text:sub(pos+1))
     self:SetCursorPosition(pos+#v)
 end
@@ -253,12 +264,11 @@ function M:SetNumber(v) self:SetText(v) end
 function M:GetNumber() return tonumber(self:GetText()) or 0 end
 function M:IsObjectType(k)
     local kind=self:GetObjectType()
-    return kind==k or k=="Button" and kind=="CheckButton" or
+    return kind==k or k=="Button" and (kind=="CheckButton" or kind=="ItemButton") or
         k=="Frame" and kind~="Texture" and kind~="Line" and kind~="FontString"
 end
 function M:GetDebugName() return self:GetName() or tostring(self) end
 function M:IsForbidden() return false end
-function M:CanChangeProtectedState() return not self:IsProtected() or not InCombatLockdown() end
 local attributes={}
 function M:SetAttribute(k,v)
     attributes[self]=attributes[self] or {}
@@ -270,13 +280,12 @@ function M:SetFrameRef(k,v) self:SetAttribute("ref-"..k,v) end
 function M:GetFrameRef(k) return self:GetAttribute("ref-"..k) end
 function M:SetEnabled(v)
     if self:IsEnabled()==not not v then return end
-    self._disabled=not v
+    own(self)._disabled=not v
     trigger(self,v and "OnEnable" or "OnDisable")
 end
-function M:IsEnabled() return not self._disabled end
+function M:IsEnabled() return not own(self)._disabled end
 function M:Enable() self:SetEnabled(true) end
 function M:Disable() self:SetEnabled(false) end
-local protectedActions={macro=true,spell=true,item=true,action=true,target=true,focus=true,cancelaura=true}
 local buttons={LeftButton="1",RightButton="2",MiddleButton="3"}
 local function attribute(f,button,name)
     return f:GetAttribute(name..(buttons[button] or button)) or f:GetAttribute(name)
@@ -286,11 +295,8 @@ function M:Click(button,down)
     button=button or "LeftButton"
     trigger(self,"PreClick",button,down)
     local action=tostring(attribute(self,button,"type") or ""):lower()
-    if self:IsProtected() and protectedActions[action] and not IsHardwareEvent() then
-        error("ADDON_ACTION_FORBIDDEN: SecureActionButton:"..action)
-    end
     local fires=not not down==(self:GetAttribute("useOnKeyDown")==true)
-    if fires and action=="macro" then
+    if fires and action=="macro" and SIM_PRESS(self) then
         for line in (attribute(self,button,"macrotext") or ""):gmatch("[^\r\n]+") do
             local code=line:match("^/run%s+(.+)") or line:match("^/script%s+(.+)")
             if code then assert(loadstring(code))() end
@@ -302,72 +308,10 @@ function M:Click(button,down)
     trigger(self,"OnClick",button,down)
     trigger(self,"PostClick",button,down)
 end
-local drivers={}
-local protect=take("Protect")
-local setAttribute,setShown=M.SetAttribute,M.SetShown
-local function conditional(expr)
-    local combat=InCombatLockdown()
-    for part in expr:gmatch("[^;]+") do
-        local groups,value=part:match("^%s*(%[.*%])%s*(.-)%s*$")
-        if not groups then return strtrim(part) end
-        for group in groups:gmatch("%[(.-)%]") do
-            local match=true
-            for token in group:gmatch("[^,]+") do
-                local k=strtrim(token):lower()
-                if k=="combat" and not combat or k=="nocombat" and combat
-                    or k=="exists" or k=="harm" or k=="help" then
-                    match=false
-                    break
-                end
-            end
-            if match then return value end
-        end
-    end
-end
-local function update(f,state,expr)
-    local value=conditional(expr)
-    value=tonumber(value) or value
-    if state=="visibility" then
-        if value=="show" or value=="hide" then setShown(f,value=="show") end
-    elseif f:GetAttribute("state-"..state)~=value then
-        setAttribute(f,"state-"..state,value)
-    end
-end
-function RegisterStateDriver(f,state,expr)
-    if not f:CanChangeProtectedState() then error("ADDON_ACTION_BLOCKED: RegisterStateDriver") end
-    protect(f)
-    drivers[f]=drivers[f] or {}
-    drivers[f][state]=expr
-    update(f,state,expr)
-end
-function UnregisterStateDriver(f,state)
-    if not f:CanChangeProtectedState() then error("ADDON_ACTION_BLOCKED: UnregisterStateDriver") end
-    if not state then drivers[f]=nil elseif drivers[f] then drivers[f][state]=nil end
-end
-local function combat()
-    for f,states in pairs(drivers) do
-        for state,expr in pairs(states) do update(f,state,expr) end
-    end
-end
 attach,dispatch=secureHandlers(M)
-for _,k in ipairs({"SetShown","SetSize","SetWidth","SetHeight","SetScale","SetPoint","SetAllPoints","ClearAllPoints","SetParent","SetAttribute","SetEnabled"}) do
-    local fn=assert(M[k])
-    M[k]=function(f,...)
-        if not f:CanChangeProtectedState() then error("ADDON_ACTION_BLOCKED: "..k.." on "..f:GetDebugName()) end
-        return fn(f,...)
-    end
-end
-local function protected(template)
-    for name in (template or ""):gmatch("[^,%s]+") do
-        if name:match("^SecureActionButton") or name:match("^SecureHandler") or name=="SecureFrameTemplate" then
-            return true
-        end
-    end
-    return false
-end
 local function create(kind,name,parent,template)
     parent=resolve(parent)
-    local f=new(kind,name,parent,protected(template))
+    local f=new(kind,name,parent,template~=nil and SIM_PROTECTED_TEMPLATE(template))
     serial=serial+1
     order[f]=serial
     if name then _G[name]=f end
@@ -399,16 +343,17 @@ end
 for _,role in ipairs({"Normal","Pushed","Highlight","Disabled"}) do
     local k="_texture"..role
     local function get(f)
-        if not f[k] then
+        local s=own(f)
+        if not s[k] then
             local texture=f:CreateTexture(nil,role=="Highlight" and "HIGHLIGHT" or "ARTWORK")
             texture:SetAllPoints()
             texture:SetShown(role=="Normal" or role=="Highlight")
-            f[k]=texture
+            s[k]=texture
         end
-        return f[k]
+        return s[k]
     end
     M["Get"..role.."Texture"]=get
-    M["Set"..role.."Texture"]=function(f,v) if type(v)=="userdata" then f[k]=v else get(f):SetTexture(v) end end
+    M["Set"..role.."Texture"]=function(f,v) if type(v)=="userdata" then own(f)[k]=v else get(f):SetTexture(v) end end
     M["Set"..role.."Atlas"]=function(f,v) get(f):SetAtlas(v) end
 end
 MinimalSliderWithSteppersMixin = {Event={OnValueChanged="OnValueChanged"}}
@@ -464,16 +409,41 @@ local function dropdown(f)
     end
 end
 
+local allFrames,framePos={UIParent},{[UIParent]=1}
+function EnumerateFrames(cur)
+    if cur==nil then return allFrames[1] end
+    local i=framePos[cur]
+    return i and allFrames[i+1] or nil
+end
+
 function CreateFrame(kind,name,parent,template)
     local f=create(kind,name,parent,template)
+    allFrames[#allFrames+1]=f
+    framePos[f]=#allFrames
     if template then attach(f,template) end
+    if kind=="Cooldown" then
+        function f:Clear() self:Hide() end
+        function f:SetSwipeColor(r,g,b,a) own(self)._swipeColor={r,g,b,a or 1} end
+        function f:SetDrawEdge(on) own(self)._drawEdge=on end
+    end
+    if template and template:find("%f[%w_]ActionButtonTemplate%f[^%w_]") then
+        f.NormalTexture,f.PushedTexture=f:GetNormalTexture(),f:GetPushedTexture()
+        f.icon,f.IconMask=f:CreateTexture(),f:CreateMaskTexture()
+        f.icon:AddMaskTexture(f.IconMask)
+        f.SlotArt,f.SlotBackground,f.CheckedTexture=f:CreateTexture(),f:CreateTexture(),f:CreateTexture()
+        f.Count,f.Name=f:CreateFontString(),f:CreateFontString()
+        for _,k in ipairs({"cooldown","chargeCooldown"}) do
+            f[k]=CreateFrame("Cooldown",nil,f)
+        end
+    end
+    if template=="GamepadActionBarEditModeFocusBackground" then
+        f.EditFocusAllStart=f:CreateAnimationGroup()
+        for _,k in ipairs({"EditBackgroundFocus","FocusParticles1","FocusParticles2","FocusParticles3"}) do
+            f[k]=f:CreateTexture()
+        end
+    end
     if template=="MinimalSliderWithSteppersTemplate" then slider(f) end
     if template=="Metal2DropdownWithSteppersAndLabelTemplate" then dropdown(f) end
-    if template and template:find("GamepadBaseDialogTemplate",1,true) then
-        f.FrameGlow=CreateFrame("Frame",nil,f)
-        f.FrameGlow:SetFrameLevel(math.max(0,f:GetFrameLevel()-1))
-        f.FrameGlow:SetAllPoints()
-    end
     if template and template:find("ButtonFrameTemplate",1,true) then
         f.NineSlice=CreateFrame("Frame",nil,f)
         f.NineSlice:SetAllPoints()
@@ -484,30 +454,61 @@ function CreateFrame(kind,name,parent,template)
         f.CloseButton=CreateFrame("Button",nil,f)
         f.Bg=f:CreateTexture(nil,"BACKGROUND",nil,-6)
     end
+    if template and template:find("GamepadBaseDialogTemplate",1,true) then
+        f.FrameGlow=CreateFrame("Frame",nil,f)
+        f.FrameGlow:SetFrameLevel(math.max(0,f:GetFrameLevel()-1))
+        -- anchored to the window's NineSlice, as FrameGlowMixin does (S: FocusEffects.lua)
+        local container=f.NineSlice or f
+        f.FrameGlow:SetPoint("TOPLEFT",container,"TOPLEFT")
+        f.FrameGlow:SetPoint("BOTTOMRIGHT",container,"BOTTOMRIGHT")
+        model.dialog(f)
+    end
     return f
 end
-for _,k in ipairs({"ID","ClampedToScreen","Movable","Resizable","AutoFocus","MultiLine","MaxLetters","CursorPosition","HistoryLines","ButtonState","MouseMotionEnabled","MouseClickEnabled","IsHoldAction","SnapToPixelGrid","TexelSnappingBias","MotionScriptsWhileDisabled"}) do
-    M["Set"..k]=function(f,v) f["_"..k]=v end
-    M["Get"..k]=function(f) return f["_"..k] end
+for _,k in ipairs({"ID","Checked","SwipeTexture","HideCountdownNumbers","ToFinalAlpha","Toplevel","PropagateKeyboardInput","InputKey","PromptText","MaxBytes","ClampedToScreen","Movable","Resizable","AutoFocus","MultiLine","MaxLetters","CursorPosition","HistoryLines","ButtonState","MouseMotionEnabled","MouseClickEnabled","IsHoldAction","SnapToPixelGrid","TexelSnappingBias","MotionScriptsWhileDisabled"}) do
+    M["Set"..k]=function(f,v) own(f)["_"..k]=v end
+    M["Get"..k]=function(f) return own(f)["_"..k] end
 end
 M.IsClampedToScreen=M.GetClampedToScreen
-for _,k in ipairs({"RegisterForClicks","RegisterForDrag","SetClampRectInsets","SetResizeBounds","EnableMouseWheel","SetAlphaGradient","HighlightText","SetDisabledFontObject","SetHighlightFontObject","SetTextInsets"}) do
-    M[k]=function(f,...) f["_"..k]={...} end
+function M:EnableGamePadButton(on) own(self)._pad=on end
+function M:IsGamePadButtonEnabled() return own(self)._pad==true end
+function M:BeginHold(duration) assert(self:GetIsHoldAction()) own(self)._hold=GetTime()+duration end
+function M:EndHold() own(self)._hold=nil end
+function M:SetPromptInputIconKey(i,key)
+    own(self)._keys=own(self)._keys or {}
+    own(self)._keys[i]=key
 end
-function M:ClearAlphaGradient() self._SetAlphaGradient=nil end
-function M:SetOwner(f) self._owner=f end
-function M:IsOwned(f) return self._owner==f end
-function M:ClearLines() self._lines={} end
-function M:AddLine(v) self._lines=self._lines or {} table.insert(self._lines,v) end
+function M:RefreshInputPromptSize()
+    self:SetText(self:GetPromptText())
+end
+function M:UpdateExtended()
+    own(self)._extended=self:GetID()>C_Container.GetContainerNumSlots(self:GetParent():GetID())
+end
+function M:IsExtended() return own(self)._extended end
+function M:UpdateNewItem(quality) own(self)._newQuality=quality end
+function M:UpdateQuestItem(quest,id,active) own(self)._questItem,own(self)._questID,own(self)._questActive=quest,id,active end
+for _,k in ipairs({"RegisterForClicks","RegisterForDrag","SetClampRectInsets","SetResizeBounds","EnableMouseWheel","SetAlphaGradient","HighlightText","SetDisabledFontObject","SetHighlightFontObject","SetTextInsets"}) do
+    M[k]=function(f,...) own(f)["_"..k]={...} end
+end
+function M:ClearAlphaGradient() own(self)._SetAlphaGradient=nil end
+function M:SetOwner(f)
+    local s=own(self)
+    s._owner,s.link,s.item=f,nil,nil
+end
+function M:SetItemByID(id) own(self).item=id end
+function M:SetHyperlink(link) own(self).link=link end
+function M:IsOwned(f) return own(self)._owner==f end
+function M:ClearLines() own(self)._lines={} end
+function M:AddLine(v) own(self)._lines=own(self)._lines or {} table.insert(own(self)._lines,v) end
 
 function M:UpdateScrollChildRect()
     local c=self:GetScrollChild()
     if c then c:GetRect() end
 end
-function M:ClearBindings() self._bindings={} end
+function M:ClearBindings() own(self)._bindings={} end
 function M:SetBindingClick(priority,key,target,button)
-    self._bindings=self._bindings or {}
-    self._bindings[key]={target,button}
+    own(self)._bindings=own(self)._bindings or {}
+    own(self)._bindings[key]={target,button}
 end
 
 function M:CreateAnimationGroup()
@@ -517,7 +518,7 @@ function M:CreateAnimationGroup()
     function group:CreateAnimation(kind)
         assert(kind=="Alpha",kind)
         local a={Duration=0,Order=1}
-        for _,key in ipairs({"FromAlpha","ToAlpha","Duration","Order"}) do
+        for _,key in ipairs({"FromAlpha","ToAlpha","Duration","Order","Target"}) do
             a["Set"..key]=function(anim,v) anim[key]=v end
         end
         table.insert(sequence,a)
@@ -531,9 +532,10 @@ function M:CreateAnimationGroup()
             elapsed=elapsed+dt
             local t=elapsed
             for _,a in ipairs(sequence) do
-                if t<a.Duration then target:SetAlpha(a.FromAlpha+(a.ToAlpha-a.FromAlpha)*t/a.Duration) return end
+                local dest=a.Target or target
+                if t<a.Duration then dest:SetAlpha(a.FromAlpha+(a.ToAlpha-a.FromAlpha)*t/a.Duration) return end
                 t=t-a.Duration
-                target:SetAlpha(a.ToAlpha)
+                dest:SetAlpha(a.ToAlpha)
             end
             g:Stop()
             trigger(g,"OnFinished")
@@ -545,7 +547,7 @@ end
 
 local function click(f,button,down)
     local edge=down and "Down" or "Up"
-    for _,v in ipairs(f._RegisterForClicks or {"AnyUp"}) do
+    for _,v in ipairs(own(f)._RegisterForClicks or {"AnyUp"}) do
         if v=="Any"..edge or v==button..edge then f:Click(button,down) return end
     end
 end
@@ -560,8 +562,8 @@ local function mouse(f,action,b,delta)
             trigger(f,"OnMouseDown",b)
             click(f,b,true)
         end
-    elseif action=="move" and pressed and not dragging and pressed._RegisterForDrag then
-        for _,button in ipairs(pressed._RegisterForDrag) do
+    elseif action=="move" and pressed and not dragging and own(pressed)._RegisterForDrag then
+        for _,button in ipairs(own(pressed)._RegisterForDrag) do
             if button==b then dragging=pressed trigger(pressed,"OnDragStart",b) break end
         end
     elseif action=="up" then
@@ -595,7 +597,7 @@ local function keyboard(key,text)
     local special=({ESCAPE="OnEscapePressed",ENTER="OnEnterPressed",TAB="OnTabPressed"})[key]
     if special then trigger(f,special) return end
     local value=f:GetText()
-    local pos=f._CursorPosition or #value
+    local pos=own(f)._CursorPosition or #value
     if key=="BACKSPACE" or key=="DELETE" then
         local before,after=value:sub(1,pos),value:sub(pos+1)
         if key=="BACKSPACE" then before=before:gsub("[%z\1-\127\194-\244][\128-\191]*$","")
@@ -615,25 +617,6 @@ local function keyboard(key,text)
     end
 end
 
--- Capture the host's tables once its APIs are installed, before the first addon runs.
-local function secure()
-    local roots,snaps={},{}
-    local function snapshot(t)
-       if type(t)~="table" or snaps[t] then return end
-       local s={}
-       snaps[t]=s
-       for k,v in pairs(t) do s[k]=v snapshot(v) end
-    end
-    for name,v in pairs(_G) do
-       if name:match("^C_") or name=="Enum" or name=="UIParent" or name=="GameTooltip" then
-           roots[name]=v snapshot(v)
-       end
-    end
-    function issecurevariable(t,k)
-       if k==nil then k,t=t,_G end
-       local base=t==_G and roots or snaps[t]
-       if not base or base[k]~=nil and base[k]==t[k] then return true end
-       return false,"Addon"
-    end
-end
-return {combat=combat,tick=tick,resetTime=resetTime,event=event,trigger=trigger,click=click,mouse=mouse,keyboard=keyboard,secure=secure}
+model=SIM_INSTALL_SECURITY(M,explicitFrames,take("Protect"),allWidgets)
+return {tick=tick,resetTime=resetTime,event=event,trigger=trigger,click=click,mouse=mouse,keyboard=keyboard,
+    guard=model.guard,secure=model.arm,combat=model.combat}

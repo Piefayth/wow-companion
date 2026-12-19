@@ -83,9 +83,18 @@ function A.GetAddOnMetadata(n,k)
     return spec and spec.meta[k:lower()]
 end
 function A.DoesAddOnExist(n) return specOf(n) ~= nil end
-function A.GetAddOnDependencies(n) return unpack(specOf(n).requires) end
-function A.GetAddOnOptionalDependencies(n) return unpack(specOf(n).optional) end
-function A.IsAddOnDefaultEnabled(n) return specOf(n).meta.defaultstate ~= "disabled" end
+function A.GetAddOnDependencies(n)
+    local spec = specOf(n)
+    if spec then return unpack(spec.requires) end
+end
+function A.GetAddOnOptionalDependencies(n)
+    local spec = specOf(n)
+    if spec then return unpack(spec.optional) end
+end
+function A.IsAddOnDefaultEnabled(n)
+    local spec = specOf(n)
+    return spec ~= nil and spec.meta.defaultstate ~= "disabled"
+end
 function A.GetAddOnEnableState(n)
     local spec = specOf(n)
     return spec and spec.enabled and 2 or 0
@@ -94,8 +103,14 @@ function A.IsAddOnLoadOnDemand(n)
     local spec = specOf(n)
     return spec and spec.lazy or false
 end
-function A.DisableAddOn(n) specOf(n).enabled = false end
-function A.EnableAddOn(n) specOf(n).enabled = true end
+function A.DisableAddOn(n)
+    local spec = specOf(n)
+    if spec then spec.enabled = false end
+end
+function A.EnableAddOn(n)
+    local spec = specOf(n)
+    if spec then spec.enabled = true end
+end
 function A.DisableAllAddOns() for _, spec in pairs(specs) do spec.enabled = false end end
 function A.EnableAllAddOns() for _, spec in pairs(specs) do spec.enabled = true end end
 A.ResetAddOns, A.ResetDisabledAddOns = A.EnableAllAddOns, A.EnableAllAddOns

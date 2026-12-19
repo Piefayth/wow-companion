@@ -12,7 +12,7 @@
 //! addon folder the game has not got (a restart), a file no .toc names, a file the
 //! worktree's own check refuses (tools/dev_load_refused.txt: one whose second run
 //! leaves the session otherwise than it was, one using its addon's private table, one
-//! marked never), a data addon's file (`data_addon`), and a set past the `BUDGET`
+//! marked never), a data addon's file (`data_addon`), and a set past the `EDIT_BYTES`
 //! (all of it refused, each file said). The inbox keeps the dev_load only until the
 //! game answers it, its due passes or the next replaces it (src/inbox.rs), so at
 //! most one is ever there. What was built once at load from the old code stays as
@@ -21,7 +21,7 @@
 
 use std::{collections::{BTreeMap, HashMap}, fs, io, path::Path, process::Command};
 
-use crate::strip::{self, Ask, Edit};
+use crate::{strip, wire::{Ask, Edit, EDIT_BYTES}};
 use wow_companion_settings::Settings;
 
 /// How long the game has to answer, from the send: it runs none of it after.
@@ -44,14 +44,9 @@ pub(crate) fn lease(id: &str, release: bool) -> io::Result<()> {
     if !release {
         permission(&Settings::read()?)?;
     }
-    let answer = strip::ask(Ask::Lease { owner: id.into(), release }, SECONDS)?;
-    let reply = String::from_utf8(answer).map_err(io::Error::other)?;
-    if (release && reply.starts_with("RESTORED: ")) || (!release && reply == "RENEWED") {
-        println!("{reply}");
-        Ok(())
-    } else {
-        Err(io::Error::other(reply))
-    }
+    let reply = strip::ask(Ask::Lease { owner: id.into(), release }, SECONDS, None)?;
+    println!("{reply}");
+    Ok(())
 }
 
 pub(crate) fn command(worktree: &Path, mode: Mode<'_>) -> io::Result<()> {
@@ -63,10 +58,8 @@ pub(crate) fn command(worktree: &Path, mode: Mode<'_>) -> io::Result<()> {
         Mode::Load | Mode::Restore => {
             let slot = std::env::var(wow_companion_settings::AGENT_SLOT).ok();
             let holder = serde_json::to_string(&(slot, worktree.canonicalize()?))?;
-            let read = strip::send(r#"WowCompanion_Strip.Send("OWNER " .. WC.Link.PreviewOwner())"#.into(), None)?;
-            let previous = std::str::from_utf8(&read).map_err(io::Error::other)?.strip_prefix("OWNER ")
-                .filter(|s| !s.is_empty()).ok_or_else(|| io::Error::other("cannot read live edit revision"))?;
-            (previous.into(), if mode == Mode::Load { Edit::Load(holder) } else { Edit::Restore(holder) })
+            let previous = strip::send(r#"WCAnswer(true, WC.Link.PreviewOwner())"#.into(), None)?;
+            (previous, if mode == Mode::Load { Edit::Load(holder) } else { Edit::Restore(holder) })
         }
     };
     let Plan { build, files, not_sent } = if mode == Mode::Restore {
@@ -77,13 +70,7 @@ pub(crate) fn command(worktree: &Path, mode: Mode<'_>) -> io::Result<()> {
         return Err(io::Error::other("every change must have a live, restorable copy"));
     }
     if mode == Mode::Load && files.is_empty() { return Err(io::Error::other("nothing to load")) }
-    let reply = String::from_utf8(strip::ask(Ask::Edit { previous, build, action, files }, SECONDS)?).map_err(io::Error::other)?;
-    let success = match mode {
-        Mode::Load => reply.starts_with("LOADED "),
-        Mode::Restore => reply.starts_with("RESTORED: "),
-        Mode::Preview { .. } => reply.starts_with("PREVIEW "),
-    };
-    if !success { return Err(io::Error::other(reply)) }
+    let reply = strip::ask(Ask::Edit { previous, build, action, files }, SECONDS, None)?;
     println!("{reply}");
     Ok(())
 }
@@ -158,9 +145,9 @@ fn plan(worktree: &Path, installed: &Path) -> io::Result<Plan> {
     }
     changed.sort();
     let carried: usize = changed.iter().map(|(_, (_, text, back))| text.len() + back.len()).sum();
-    if carried > BUDGET {
+    if carried > EDIT_BYTES {
         for (_, (path, text, back)) in changed {
-            let why = format!("refused, with every file of this dev-load: {} KB of {} KB, past the {} KB one may carry: install and reload", (text.len() + back.len()) >> 10, carried >> 10, BUDGET >> 10);
+            let why = format!("refused, with every file of this dev-load: {} KB of {} KB, past the {} KB one may carry: install and reload", (text.len() + back.len()) >> 10, carried >> 10, EDIT_BYTES >> 10);
             plan.not_sent.push((format!("addon/{path}"), why));
         }
         return Ok(plan);
@@ -168,13 +155,6 @@ fn plan(worktree: &Path, installed: &Path) -> io::Result<Plan> {
     plan.files = changed.into_iter().map(|(_, file)| file).collect();
     Ok(plan)
 }
-
-/// The most file text one dev-load carries. The inbox holds it, and every slot
-/// load reads it, until the game has answered it (src/inbox.rs): 2.2 ms a slot
-/// load for each MB, measured (31.7 MB: 65-70 ms, 2026-12-10). A changed set
-/// larger than this is never a preview's: the install it is measured against is
-/// behind (the incident's 43 code files from a stale install were 1.4 MB).
-const BUDGET: usize = 2 << 20;
 
 /// Generated data addons can carry megabytes per file. Install and reload them as a unit.
 fn data_addon(addon: &str) -> bool {
@@ -192,7 +172,7 @@ const NEVER: &[&str] = &[
 ];
 
 /// What the worktree's own check found no file may run again: { "Addon/File.lua": why }, from
-/// tools/dev_load_refused.txt, which `python -I tools/guard.py tools/load_all.py --again` writes (a file whose
+/// tools/dev_load_refused.txt, which `wowsim load-all --again` writes (a file whose
 /// second run left the session broken, one that uses its addon's private table, one marked
 /// `-- dev-load: never (why)`).
 fn refused(worktree: &Path) -> io::Result<HashMap<String, String>> {
@@ -517,7 +497,7 @@ mod tests {
         assert_eq!(data, ["addon/WowCompanion_Items/Items.lua", "addon/WowCompanion_Walk0_1/Tiles.lua"]);
 
         // one file too many bytes: none goes, each said with its size
-        write(&tree, "addon/Core/A.lua", &"A".repeat(BUDGET));
+        write(&tree, "addon/Core/A.lua", &"A".repeat(EDIT_BYTES));
         write(&tree, "addon/Core/B.lua", "B = 2\n");
         let over = plan(&tree, &game).unwrap();
         assert!(over.files.is_empty());

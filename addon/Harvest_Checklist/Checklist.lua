@@ -25,7 +25,7 @@ local K = C.Checkpoint
 local state = C.journal
 if not state then
 	state = {
-		whole = {}, visited = {}, terrain = {}, drafting = {}, lifted = {}, heights = {}, clear = {}, stamps = {}, points = {},
+		whole = {}, visited = {}, terrain = {}, drafting = {}, lifted = {}, heights = {}, clear = {}, grids = {}, stamps = {}, points = {},
 		listeners = {}, reducers = {}, takers = {}, kinds = {}, maps = {}, kept = {},
 		reads = {}, jobs = {}, reaches = {}, mapInstance = {}, changes = {}, total = 0, done = 0,
 	}
@@ -58,7 +58,7 @@ function C.OnSeen(fn) listeners[#listeners + 1] = fn end
 local function tell()
 	for _, fn in ipairs(listeners) do
 		local ok, err = pcall(fn)
-		if not ok and err ~= WC.WITHDRAWN then geterrorhandler()(err) end
+		if not ok then geterrorhandler()(err) end
 	end
 end
 
@@ -71,8 +71,7 @@ local takers = state.takers
 -- the record kinds the journal's read hands on: the checklist's own (its headers, instances,
 -- the path and the plates' edges) and each taker's. A line of another kind is skipped
 -- before its fields are read (a soft target, a craft, a gain: a quarter of the journal's lines,
--- which nothing here reads). tools/test_data_coverage.py fails on a kind some reader reads that is
--- not here, so a taker cannot forget one.
+-- which nothing here reads). The coverage test checks every reader against this set.
 local KINDS = state.kinds
 -- Only reducers edit the checkpoint. Subscribers see the finished record.
 function C.OnRecord(fn, kinds, writes)
@@ -98,7 +97,6 @@ function C.JournalRejected() return state.tx ~= nil and state.tx.rejected == tru
 function C.JournalRestored() return state.tx ~= nil and state.tx.restored == true end
 function C.JournalHashing() return state.hashing == true end
 function C.JournalCut() return state.before, state.source and state.source.roots[state.before] end
-function C.JournalRoot(cut) return state.source and state.source.roots[cut] end
 function C.JournalLiveDir(dir, key)
 	local d = state.tx and state.tx.dirs and state.tx.dirs[dir]
 	return d ~= nil and d.live[key] ~= nil
@@ -117,9 +115,11 @@ local function take(rec, time, character, reach, inside, scope, tx)
 	for _, fn in ipairs(takers) do fn(rec, time, character, reach, scope) end
 end
 
--- A map's grid (Grid.lua's G.Map), from its size in yards as the game gives it (the
--- hybrid minimap's C_Map.GetMapWorldSize); false for a map with no size (an instance)
--- and for a continent or the world, whose ground is their zones'.
+-- A map's grid (Grid.lua's G.Map), from its size in yards: the size the journal's fold first
+-- gridded it at (ground.grids, kept with the checkpoint and taken in as the read opens it, so a
+-- cell's number means one place whatever build reads it), else as the game gives it (the hybrid minimap's
+-- C_Map.GetMapWorldSize); false for a map with no size (an instance) and for a continent or the
+-- world, whose ground is their zones'.
 local maps = state.maps
 function C.Map(map)
 	if maps[map] ~= nil then return maps[map] end
@@ -184,6 +184,7 @@ end
 local function see(map, x, y, plates, time, z, ze)
 	local m = C.Map(map)
 	if not m then return false end
+	if not K.Has(state.grids, map) then state.grids[map] = { w = m.w, h = m.h } end
 	state.clear[map], state.whole[map], state.visited[map] = state.clear[map] or {}, state.whole[map] or {}, state.visited[map] or {}
 	local shut, full, part = state.clear[map], state.whole[map], state.visited[map]
 	local shown, draft = terrain[map], drafting[map]
@@ -391,14 +392,11 @@ function C.Journal(name)
 end
 C.LoadLog = C.LoadLog or {}
 -- A Compendium calculation's coroutine ended in error: kept in the load log and said once, with its
--- stack (WC.Stacked). Whether it failed: one whose inputs were withdrawn (WC.WITHDRAWN) did not, and
--- its owner starts it again.
+-- stack (WC.Stacked)
 function C.Failed(label, co, err)
-	if err == WC.WITHDRAWN then return false end
 	local text = label .. ": " .. WC.Stacked(co, err)
 	C.LoadLog.jobError = text
 	WC.Problem("Compendium calculation failed (" .. text .. ")")
-	return true
 end
 function C.ReadRestored() return C.LoadLog.read and C.LoadLog.read.restored end
 function C.ReadPublished() return C.LoadLog.read and C.LoadLog.read.published end
@@ -462,6 +460,8 @@ function C.Read()
 	local function spent() return debugprofilestop() >= stop end
 	local function pause() if spent() then coroutine.yield() end end
 	local function work()
+		-- a block the fold reads first is decoded over the read's frames (K.Fetch)
+		K.Slice(pause)
 		mark("journal identity")
 		local source,base,head,fromArchive = K.Source(before,chunks,install,manifest,saved,pause,state,not state.archiveRejected)
 		usingArchive = fromArchive
@@ -476,12 +476,18 @@ function C.Read()
 		state.source,state.total,state.done = source,source.bytes,head and head.bytes or 0
 		log.bytes,log.chunks,log.dropped = state.total,before,0
 		mark("directories")
-		local ground = {whole={},visited={},points={},lifted={},heights={},clear={}}
+		local ground = {whole={},visited={},points={},lifted={},heights={},clear={},grids={}}
 		local roots = {ground=ground}
 		for name in pairs(kept) do roots[name]=C.Journal(name) end
 		local tx = K.Open(roots,base,head,reject)
 		state.tx = tx
 		for name,t in pairs(ground) do state[name]=t end
+		-- grids asked before the checkpoint was open were the game's; the kept ones stand
+		for map in pairs(maps) do maps[map]=nil end
+		for map,g in K.Each(state.grids) do
+			maps[map] = G.Map(g.w,g.h)
+			pause()
+		end
 		for map in pairs(base and base.blocks["ground.clear"] or {}) do stamps[map]=(stamps[map] or 0)+1 end
 		local write
 		if cut < before then
@@ -523,13 +529,15 @@ function C.Read()
 		log.scope = scope
 		-- Never let a partial replay outrank a complete archive on the next login.
 		if log.missing then
-			WC.Problem("Some journal history is missing. Rebuild the private Harvest archive for this client.")
+			WC.Problem("Some journal history is missing. Rebuild the private Harvest archive.")
 		elseif before>0 and (cut<before or base.generation~=source.generation) and source.roots[before] then
-			write = K.Freeze(tx,source,before,install,scope)
-			log.kept = {began=GetTime(),cut=before,blocks=0,done=0,total=tx.changes+1}
+			log.kept = {began=GetTime(),cut=before,blocks=0,done=0}
+			write,log.kept.total = K.Freeze(tx,source,before,install,scope)
 		elseif fromArchive then
 			HarvestChecklistDB.checkpoint = base
 		end
+		-- the checkpoint the transaction's blocks are: the restored one, or the one written below
+		local covering = not write and not log.missing and base or nil
 		mark("publish")
 		log.published = WC.WorkStats.frames
 		state.ready = true
@@ -564,10 +572,23 @@ function C.Read()
 			elseif current==chunks and id==install and m==manifest and state.tx==tx
 				and source.generation==out.generation and source.roots[before]==out.root then
 				HarvestChecklistDB.checkpoint = out
+				covering = out
 				log.kept.done,log.kept.ended = log.kept.total,GetTime()
 				if WC.StartupMark then WC.StartupMark("Journal kept",log.kept.blocks) end
 			else
 				log.kept.error = "Journal changed during checkpoint write"
+			end
+		end
+		-- What the kept checkpoint holds, Harvest need not (Journal.lua's H.Covered), once every block of
+		-- it is known intact (K.Verify) while a chunk it covers is still in Harvest's save
+		if covering and not rejected then
+			local held = false
+			for n in pairs(chunks) do
+				if n <= covering.cut then held = true break end
+			end
+			if held then mark("checkpoint verify") end
+			if not held or K.Verify(tx,pause) and not rejected and state.tx==tx then
+				C.Sources.Covered(covering.cut, covering.root)
 			end
 		end
 		return true
@@ -661,7 +682,7 @@ changedSeed = function(map, m, p, was)
 		q.add = q.add or {}
 		q.add[#q.add+1] = {x=top-p.y*m.h/1000, y=left-p.x*m.w/1000, z=p.z, ze=p.ze}
 	end
-	WC.Background(state.runTiles)
+	WC.Background(state.runTiles, "Journal tiles")
 end
 
 -- the walked points on instance map inst, in its world frame: a reach's seeds
@@ -882,7 +903,7 @@ function C.Walk(map)
 	reads[map] = "reading"
 	jobs[#jobs + 1] = job
 	job.queued = debugprofilestop()
-	WC.Background(state.runTiles)
+	WC.Background(state.runTiles, "Journal tiles")
 end
 
 -- Unknown ground stays nil. Only a tile still loading asks for another slice.

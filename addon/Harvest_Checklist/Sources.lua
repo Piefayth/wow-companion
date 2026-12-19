@@ -5,7 +5,7 @@
 -- and other players' records (Compendium_EGLink, Compendium_DropTables). Without Travel or a walking
 -- map the game will load for this character, the checklist leaves every cell as ground. An unreadable
 -- tile likewise leaves its cells unclassified.
--- tools/test_checklist.py holds every other file of the addon to naming none.
+-- The Checklist test holds every other file of the addon to naming none.
 --   S.HasGround(inst)  Travel's T.HasWalkMaps(inst), or S.TravelWaits() until Travel loads
 --   S.Ground(inst, x, y, reach, stop)  the walking maps' tile holding world point x, y (x north,
 --                    y west) of instance map inst, as Travel's T.GroundRead reads it (with reach, an S.Reach
@@ -38,6 +38,8 @@ function S.HarvestChunks() return Harvest.Chunks() end
 function S.OpenLines() return Harvest.OpenLines() end
 function S.Digest(...) return Harvest.Model.Digest(...) end
 function S.CommitChunk(...) Harvest.Model.Commit(...) end
+-- a verified checkpoint now holds the journal through cut (root: the manifest's there): Harvest may drop what it covers
+function S.Covered(cut, root) Harvest.Covered(cut, root) end
 function S.ErrorText(id) return Harvest.ErrorText(id) end
 function S.OnHarvest(fn) Harvest.On(fn) end
 function S.CharacterID() return Harvest.CharacterID() end

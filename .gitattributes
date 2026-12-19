@@ -1,2 +1,6 @@
 addon/Compendium_*/Data_*.lua text eol=lf
 addon/Compendium_*/Data.lua text eol=lf
+addon/Harvest_Checklist/*.lua text eol=lf
+addon/WowCompanion_Compendium/*.lua text eol=lf
+src/compendium.rs text eol=lf
+tools/plants/**/*.patch -text

@@ -13,7 +13,7 @@ fn describe(id: &str, name: &str, input: &Value, progress: &mut dyn FnMut(Progre
     let (tool, label) = match name {
         "StructuredOutput" => return,
         "Read" => (Tool::Read, format!("Reading {}", d::file(field("file_path")))),
-        "Edit" | "Write" | "MultiEdit" => (Tool::Edit, d::edits(input["file_path"].as_str().into_iter())),
+        n if agent_catalog::is_edit_tool("claude", n) => (Tool::Edit, d::edits(input["file_path"].as_str().into_iter())),
         "Grep" | "Glob" => (Tool::Search, d::search(field("pattern"), field("path"), name == "Glob")),
         "WebSearch" => (Tool::Web, d::web(field("query"))),
         "WebFetch" => (Tool::Web, d::fetch(field("url"))),
@@ -468,7 +468,7 @@ mod tests {
         let (answer, said) = read_fixture(&[INIT, READS, empty, real], false);
         let answer = answer.unwrap().unwrap();
         assert_eq!(answer.spoken.say, "Done.");
-        assert!(answer.spoken.inbox.is_some() && !answer.spoken.out_of_steps);
+        assert!(answer.spoken.steps.live() && !answer.spoken.out_of_steps);
         assert_eq!(answer.thread, "s1");
         assert_eq!(answer.context, Some((100, 200000)));
         assert_eq!(said, ["Reading StanceBar.lua"]);

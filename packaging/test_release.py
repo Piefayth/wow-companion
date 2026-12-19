@@ -17,12 +17,8 @@ def check(root):
     (data / "settings.toml").write_text('agent = "off"\n')
     (data / "ledger.json").write_text("unreadable private history")
     env = dict(os.environ, LOCALAPPDATA=str(local))
-    for name in ["WOW_COMPANION_SOURCE_EXE", "WOW_COMPANION_WATCH_SOURCE"]:
+    for name in ["WOW_COMPANION_SOURCE_EXE", "WOW_COMPANION_WATCH_SOURCE", "WOW_COMPANION_DATA"]:
         env.pop(name, None)
-
-    check_tools = Path(__file__).with_name("check_tools.py").resolve()
-    subprocess.run([sys.executable, "-I", "tools/guard.py", check_tools], cwd=home, env=env,
-                   check=True, timeout=30)
 
     def run(*args):
         return subprocess.run([home / "wow-companion.exe", *args], cwd=home, env=env,

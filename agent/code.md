@@ -136,14 +136,14 @@ helpers have no player MCP tool yet.
 ## Changing the companion
 
 Build only in a developer checkout. Read the guarded Cargo command in the checkout's
-`CLAUDE.md` before building. Use `wc-dev cargo` (`crates/wc-dev/target/release/wc-dev.exe`)
+`CLAUDE.md` before building. Use `wc-dev cargo` (`crates/wc-dev/target/bin/wc-dev.exe`)
 for every invocation. Never invoke Cargo directly. If `wc-dev` is missing, build it with
 `./crates/wc-dev/bootstrap.ps1` or skip builds and report that limitation.
-In worktrees append `test --no-default-features`. In the main checkout append
-`build` (set `CMAKE_CUDA_ARCHITECTURES` for CUDA) or, for an authorized install from a clean commit,
-`run -- install <AddOns>`.
+In worktrees append `test`. In the main checkout, `wc-dev companion` builds the player's companion
+(`target/companion/wow-companion.exe`, for this PC's speech backend); for an authorized install from a
+clean commit, then run `target/companion/wow-companion.exe install <AddOns>`.
 Reload the UI, or restart the game for new folders. To switch the running companion to the
-new build, run `target/debug/wow-companion.exe restart`. It moves within seconds, even
+new build, run `target/companion/wow-companion.exe restart`. It moves within seconds, even
 while you work: you keep running, the new copy delivers your answer, and the
 conversation carries over. A player's own PC-side program goes in `player/extensions/<name>/main.py`: the watcher
 starts each with `pythonw` beside the companion and restarts it if it exits; it must exit

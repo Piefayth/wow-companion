@@ -108,7 +108,7 @@
 --                          corridor followed as Detour's dtPathCorridor is: its header, at the function
 --   T.Sight(c, at, x, y, tx, ty, res, to)  whether the straight line from x, y on place at to tx, ty lies on the mesh
 --                          at one speed (Detour's raycast): its header, at the function
---   T.Mesh                 the reader's own (an ADT read, a polygon's neighbours and drops), for crates/wc-nav/tests/walkmaps.rs and test_arrow.py
+--   T.Mesh                 the reader's own (an ADT read, a polygon's neighbours and drops), for crates/wc-nav/tests/walkmaps.rs
 --   T.CELL, T.CELLS        the Compendium's cell (4.17 yd) and an ADT's cells a side (128)
 local T = WC.Travel
 local byte, char, concat = string.byte, string.char, table.concat
@@ -1261,7 +1261,7 @@ function T.Locate(c, x, y, z, was)
 	if not d or not d.partOf then return nil, "unread" end
 	local dataset = T.Dataset(c)
 	if not z and was and was.c == c and was.dataset == dataset then
-		local A = adt(c, d, was.a, nil, true)
+		local A = adt(c, d, was.a, nil, "mesh")
 		if A and A ~= "fail" then
 			local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
 			-- (kept, its point the one last located on it: the next move begins there)
@@ -1285,6 +1285,7 @@ function T.Locate(c, x, y, z, was)
 				if was.x == ax and was.y == ay and was.gap == dd * CS then return was end
 				return {c=c,dataset=dataset,a=was.a,p=was.p,x=ax,y=ay,gap=dd * CS}
 			end
+			if not A.loc then return nil, "unread" end
 			local h = heightAt(A, was.p, bx, bz)
 			z = h and h * CH
 		end
@@ -1419,11 +1420,12 @@ local function job(body)
 	end
 	return task
 end
-function T.Footing(hold, walk, position)
+function T.Footing(hold, walk, position, prior)
 	return job(function(J)
 		while true do
 			local x,y,_,c = position()
-			if not c or T.Load(c,x,y,hold) and (not walk or T.Hold(walk,hold)) then return end
+			if not c or T.Load(c,x,y,hold) and (not walk or T.Hold(walk,hold))
+				and (not prior or T.Load(prior.c,prior.x,prior.y,hold)) then return end
 			J.pace()
 		end
 	end).resume
@@ -2844,7 +2846,7 @@ end
 --     OPT_TIME_THR 0.5 s, one agent an update; its own words: "The more inaccurate the agent movement, the more
 --     beneficial this function becomes. Simply adjust the frequency of the call to match the needs to the agent." A
 --     player is not steered by the corridor at all: on the timer the needle pointed back through the portal just crossed
---     for up to half a second each time a cut corner took them off the plan's polygons, tools/arrow_follow.py --cut. Run
+--     for up to half a second each time a cut corner took them off the plan's polygons, wowsim arrow-follow --cut. Run
 --     at every polygon the player entered, its search by the portals' middles bent corridors the visibility ray had made
 --     straight, and the needle went to corners beside a player riding the straight line, Durotar's coast);
 --   findCorners: the funnel from the player through the front's portals and then the stretch's (findStraightPath), to

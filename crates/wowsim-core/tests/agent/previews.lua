@@ -1,0 +1,56 @@
+local store, lines, changed = {}, {}, 0
+local deps = {store=store, lines=lines, now=function() return 0 end, wall=function() return 0 end,
+    heard=function() return true end, changed=function() changed=changed+1 end}
+local m = WC.JobsModel.new(deps)
+local function view(round, revision, attempt, slot, lead)
+    return m:Preview({slot=slot or "",lead=lead or 10,attempt=attempt or 1,round=round,revision=revision,
+        kind="activity",caption="editing"})
+end
+local function start(id, attempt)
+    return {kind="job",state="running",slot="",lead=10,attempt=attempt,job=id}
+end
+m:Mail({{kind="job",job=12,state="queued",slot=""}})
+assert(m:StatusOf(m:Job(12))=="queued")
+assert(not view(0,1))
+m:Mail({start(10,1),start(12,1)})
+assert(changed==2)
+assert(not m:StatusOf(m:Job(12)) and not m:StatusOf(m:Job(10)))
+local before = changed
+m:Mail({start(10,1),start(12,1),{kind="job",job=10,state="hearing",slot=""}})
+assert(changed==before)
+assert(not view(0,1,1,"l2") and not view(0,1,1,"",12))
+assert(view(0,5) and not view(0,4) and not view(0,5) and view(1,1) and not view(0,99))
+local _, work=m:Work("")
+assert(work.text=="editing" and #work.ids==2 and work.view.revision==1)
+local function chat(revision, text, round)
+    return m:Preview({kind="draft",slot="",lead=10,attempt=1,round=round or 1,
+        revision=revision,text=text,omitted=false})
+end
+assert(chat(1,"abcdef") and not chat(1,"duplicate"))
+assert(chat(2,"new") and not chat(1,"old") and chat(3,"newer"))
+assert(m:Job(10).reply.text=="newer" and m.views[""].caption=="editing")
+assert(not store.jobs[10].reply and not store.jobs[10].details)
+assert(changed==before and not next(lines) and not store.jobs[10].text)
+assert(not store.jobs[10].preview and not store.jobs[10].revision and not m:Job(10).text)
+assert(m:Preview(nil) and not m:Preview(nil) and view(1,1) and view(1,2))
+assert(m:Job(10).reply.text=="newer" and not chat(2,"old"))
+m=WC.JobsModel.new(deps)
+assert(not next(m.views) and view(1,3) and view(1,5))
+assert(not m:Job(10).reply and chat(4,"newer t"))
+assert(chat(5,"replacing") and m:Job(10).reply.text=="replacing")
+assert(chat(6,"") and m:Job(10).reply.text=="")
+assert(chat(7,"one") and view(2,1) and not m:Job(10).reply)
+assert(chat(2,"two",2))
+assert(view(3,1))
+assert(not m:Job(10).reply and not chat(8,"old"))
+assert(chat(2,"last",3))
+m:Mail({start(10,2),start(12,2)})
+assert(not store.jobs[10].reply and not m:Job(10).reply)
+m:Mail({start(10,1)})
+assert(not next(m.views) and not view(2,1) and view(0,1,2))
+m:Mail({{kind="job",slot="",job=10,state="answered"},{kind="job",slot="",job=12,state="answered"}})
+local _, work=m:Work("")
+assert(not work and not next(m.views))
+assert(not view(0,3,2))
+m:Mail({start(10,3)})
+assert(not m:Running(""))

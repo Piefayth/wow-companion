@@ -1,0 +1,19 @@
+D7_guild_vault_guildBanker: Disagreement 7 (design.md §1.2): Guild Vault object:656399 fails nav.find({role='guildBanker'})
+Provide.lua rolesOf emits canonical service key alongside display label so guildBanker matches
+
+Expect: D5_2_guild_vault_vs_bank.nav_find_guildBanker: False != True
+Expect: role_matrix.object.guildB: len 0 != 1
+
+diff --git a/addon/Harvest_Checklist/Provide.lua b/addon/Harvest_Checklist/Provide.lua
+index 9ba7e81..c0576f5 100644
+--- a/addon/Harvest_Checklist/Provide.lua
++++ b/addon/Harvest_Checklist/Provide.lua
+@@ -154,7 +154,7 @@ local LIST = { vendor = "vendor", trainer = "trainer" }
+ -- a thing's words for find: its name, title, roles and zones
+ local function rolesOf(e)
+ 	local out = {}
+-	for _, w in ipairs(B.Services(e)) do out[#out + 1] = (Fmt.serviceName(w) or w):lower() end
++	for _, w in ipairs(B.Services(e)) do out[#out + 1] = (Fmt.serviceName(w) or w):lower(); out[#out + 1] = w:lower() end
+ 	if B.Holds(e, "vendor") then out[#out + 1] = "vendor" end
+ 	if B.Holds(e, "trainer") then out[#out + 1] = "trainer" end
+ 	if B.Fact(e, "repair") or B.Claimed(e, "repair") then out[#out + 1] = "repair" end

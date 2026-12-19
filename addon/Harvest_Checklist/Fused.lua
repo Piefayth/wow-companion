@@ -437,7 +437,7 @@ local function change(grid, base, i, j, delta)
 	put(grid,i,j,value>0 and value or nil)
 end
 
-local function apply(e, base, s, m, through, pace, dirty, cells)
+local function apply(e, base, s, m, through, pace, dirty, cells, counts)
 	local x,y = s.x*m.w/1000,s.y*m.h/1000
 	local nx,ny = e.map.nx,e.map.ny
 	local n, pos = 0, 1
@@ -482,7 +482,7 @@ local function apply(e, base, s, m, through, pace, dirty, cells)
 		while prev and pos <= prev.n and prev[pos].key < c.key do pos = pos+1 end
 		local prior = prev and pos <= prev.n and prev[pos].key == c.key and prev[pos]
 		local old = prior and prior.w or 0
-		if not prior then change(e.E,base.E,i,j,1) end
+		if counts and not prior then change(counts,base.E,i,j,1) end
 		if prior and prior.d <= c.d then
 			c.d,c.w = prior.d,old
 		else
@@ -659,56 +659,77 @@ function F.Ground(npc,ui,facts,m,pace)
 	return locations(base,facts,ui,m,pace).outline
 end
 
--- Persist only cells that differ from this pack. The open disk's distance
--- and winner are needed even when a pass did not change the painted ranks.
-function F.PassVersion(base,facts,pace)
+-- Exposure and the open disk's distances depend only on the map and pass
+-- prefix. Only sightings and the winners' weights depend on the species.
+local function passVersion(base,facts,pace)
 	local map = base.map
 	local hash = C.Sources.Digest
-	local sum = hash(base.data,nil,pace)
-	sum = hash(map.exposure,sum,pace)
+	local sum = hash(map.exposure,nil,pace)
 	sum = hash(map.open or "",sum,pace)
-	return table.concat({sum,map.nx,map.ny,map.art or "-",map.protocol or "-",F.PackedThrough(base,facts) or "-"},":")
+	return table.concat({sum,map.nx,map.ny,map.art or "-",map.protocol or "-",F.PackedThrough(base,facts) or "-"},":"),
+		hash(base.data,nil,pace)
 end
-function F.PassDelta(base,view,pace)
-	local out = {cursor=view.cursor,epoch=view.epoch,art=view.art,protocol=view.protocol,ranked=view.ranks~=nil}
-	for _,field in ipairs({"E","Y"}) do
-		local rows = {}
-		out[field] = rows
-		for j,row in pairs(view[field]) do
-			local before = base[field][j]
-			if row~=before then
-				local cells = {}
-				for i,v in pairs(row) do if not before or before[i]~=v then cells[i]=v end end
-				for i in pairs(before or {}) do if not row[i] then cells[i]=0 end end
-				if next(cells) then rows[j]=cells end
-			end
-			pace()
+local function difference(base,view,pace)
+	local rows = {}
+	for j,row in pairs(view) do
+		local before = base[j]
+		if row~=before then
+			local cells = {}
+			for i,v in pairs(row) do if not before or before[i]~=v then cells[i]=v end end
+			for i in pairs(before or {}) do if not row[i] then cells[i]=0 end end
+			if next(cells) then rows[j]=cells end
 		end
+		pace()
 	end
+	return rows
+end
+function F.PassDelta(base,view,facts,pace)
+	local pack,entry = passVersion(base,facts,pace)
+	local grid = {pack=pack,cursor=view.cursor,epoch=view.epoch,art=view.art,protocol=view.protocol,
+		E=difference(base.E,view.E,pace)}
+	local species = {pack=pack,entry=entry,cursor=view.cursor,ranked=view.ranks~=nil,Y=difference(base.Y,view.Y,pace)}
 	if view.open and view.open~=base.open then
-		out.open = {}
+		grid.open,species.weights = {},{}
 		for k=1,view.open.n do
 			local c=view.open[k]
-			out.open[k]={key=c.key,d=c.d,w=c.w}
+			grid.open[k]={key=c.key,d=c.d}
+			if c.w~=0 then species.weights[k]=c.w end
 		end
 	end
-	return out
+	return grid,species
 end
-function F.Resume(base,delta,pace)
+function F.Resume(base,grid,species,facts,pace)
+	local pack,entry = passVersion(base,facts,pace)
+	if grid.pack~=pack or species.pack~=pack or species.entry~=entry or grid.cursor~=species.cursor then return end
 	local e = copy(base)
-	e.cursor,e.epoch,e.art,e.protocol = delta.cursor,delta.epoch,delta.art,delta.protocol
-	if delta.open then e.open=delta.open e.open.n=#e.open end
-	for _,field in ipairs({"E","Y"}) do
+	e.cursor,e.epoch,e.art,e.protocol = grid.cursor,grid.epoch,grid.art,grid.protocol
+	if grid.open then
+		e.open={n=#grid.open}
+		for k,c in ipairs(grid.open) do e.open[k]={key=c.key,d=c.d,w=species.weights[k] or 0} end
+	end
+	local function restore(field,delta)
 		e[field] = copy(base[field])
-		for j,cells in pairs(delta[field]) do
+		for j,cells in pairs(delta) do
 			local row=copy(base[field][j] or {})
 			for i,v in pairs(cells) do row[i]=v>0 and v or nil end
 			e[field][j]=row
 			pace()
 		end
 	end
-	if delta.ranked then F.Rebuild(e,pace) end
+	restore("E",grid.E)
+	restore("Y",species.Y)
+	if species.ranked then F.Rebuild(e,pace) end
 	return e
+end
+
+-- A map's pass prefix has one exposure grid. Keep only the last replay
+-- per journal, so switching species on that map reuses the same rows.
+local replays = setmetatable({}, {__mode="k"})
+local function sighted(s,npc)
+	for _,r in ipairs(s) do if r.npc==npc then return true end end
+end
+local function unpacked(s,through)
+	return not through or not s.seq or s.seq>through
 end
 function F.MergeLive(base, facts, ui, m, pace, previous)
 	if not facts then return base end
@@ -724,25 +745,52 @@ function F.MergeLive(base, facts, ui, m, pace, previous)
 		e.merged = true
 	end
 	e.rev = rev
-	local dirty, cells = {}, {}
-	for k=(prior.cursor or 0)+1,last do
+	local first = (prior.cursor or 0)+1
+	local shared = replays[facts]
+	if shared and (shared.map~=base.map or shared.ui~=ui or shared.w~=m.w or shared.h~=m.h
+		or shared.through~=through or shared.start~=prior.E or shared.first~=first or shared.last~=last) then
+		shared = nil
+	end
+	local dirty, cells, counts = {}, {}
+	local epoch, pending, active, final
+	for k=first,last do
 		local s = C.Places.Pass(facts,ui,k)
-		if not through or not s.seq or s.seq>through then
-			if e.E == prior.E then
-				e.E,e.Y = copy(prior.E),copy(prior.Y)
+		if unpacked(s,through) then
+			if not final then
+				if not shared then counts = copy(prior.E) end
+				e.E,e.Y = counts or shared.E,copy(prior.Y)
 				e.art = e.art or e.map.art
+				if e.protocol ~= "mixed" then
+					e.protocol = e.protocol == "historical" and "mixed" or "synchronous"
+				end
+				e.merged = true
 			end
-			cells = apply(e,prior,s,m,through,pace,dirty,cells)
-			if e.protocol ~= "mixed" then
-				e.protocol = e.protocol == "historical" and "mixed" or "synchronous"
+			-- A break closes every disk. Within an epoch even an empty
+			-- sample can displace a sighting, so replay the whole epoch if
+			-- it touches this species, the incoming disk or the final disk.
+			if not final or epoch~=s.epoch then
+				epoch,pending,active = s.epoch,k,not final and prior.open
 			end
-			e.merged = true
+			final = k
+			if not shared or active or k==shared.final or sighted(s,e.npc) then
+				for i=pending,k do
+					local sample = i==k and s or C.Places.Pass(facts,ui,i)
+					if unpacked(sample,through) then
+						cells = apply(e,prior,sample,m,through,pace,dirty,cells,counts)
+					end
+				end
+				pending,active = k+1,true
+			end
 		end
 		if k%128==0 then pace() end
 	end
 	e.cursor = last
+	if counts then
+		replays[facts] = {map=base.map,ui=ui,w=m.w,h=m.h,through=through,start=prior.E,
+			first=first,last=last,final=final,E=counts}
+	end
 	if next(dirty) then
-		F.Rebuild(e,pace,dirty)
+		F.Rebuild(e,pace,not shared and dirty)
 		if sameRows(e.rows,prior.rows,pace) then e.rows = prior.rows end
 	end
 	-- The paint key excludes the cursor, open disk and exact counters.

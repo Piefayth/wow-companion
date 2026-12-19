@@ -45,8 +45,7 @@ local function resolvePlace(p)
 		point.name = p.name or spotLabel(p)
 		return point
 	end
-	local addr = p.to or (p.npc and "npc:"..p.npc) or (p.object and "object:"..p.object)
-	local row = addr and WC.Pages.Row(addr,"place:",p)
+	local row = p.to and WC.Pages.Row(p.to, "place:", p)
 	if row and row.spot then
 		local spot = shallow(row.spot)
 		spot.name = p.name or spot.name or row.name
@@ -1183,7 +1182,7 @@ local function addFacts(out, sec)
 			local v, tone = FACT[r.kind](r)
 			cells[r.of][key] = { v, tone, none = r.kind == "none", label = r.label }
 		else
-			if not said and heading then out.lines[#out.lines + 1] = { kind = "head", text = heading, value = sec.meta, weight = sec.weight } end
+			if not said and heading then out.lines[#out.lines + 1] = { kind = "head", text = heading, weight = sec.weight } end
 			said = true
 			local value, kind, progress = FACT[r.kind](r)
 			if r.kind == "ratio" and r.bar == true then
@@ -1197,7 +1196,6 @@ local function addFacts(out, sec)
 					total = tonumber(r.total) or 0,
 					meter = true,
 					icon = r.icon,
-					atlas = r.atlas,
 					note = r.note,
 					status = r.status,
 					weight = sec.weight,

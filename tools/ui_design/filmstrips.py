@@ -15,6 +15,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from PIL import Image
+
 TOOLS_DIR = Path(__file__).resolve().parent.parent
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
@@ -24,7 +26,6 @@ from wowsim.native import Session, design_session  # noqa: E402
 from wowsim.storyboard import (  # noqa: E402
     CaptureEntry,
     _render_contact_sheet,
-    non_blank_metrics,
 )
 
 _LUA_PAGE_TELEMETRY = r"""
@@ -175,15 +176,15 @@ def capture_loading_filmstrip(
         step_fn(sim)
         png_path = sc_dir / f"{idx:02d}_{label}.png"
         ft0 = time.perf_counter()
-        img = sim.screenshot(png_path, crop_window=True)
+        render = sim.call("render", path=str(png_path), crop=True, pad=40)
+        img = Image.open(png_path)
         fms = (time.perf_counter() - ft0) * 1000.0
-        non_bg, std_luma = non_blank_metrics(img)
         telem = snap_page_telemetry(sim)
         telem["audit"]=sim.audit_layout()
         telem["step_label"] = label
         telem["png"] = str(png_path)
-        telem["non_bg"] = round(non_bg, 4)
-        telem["std_luma"] = round(std_luma, 2)
+        telem["non_bg"] = round(render["non_blank_coverage"], 4)
+        telem["std_luma"] = round(render["pixel_std"], 2)
         telem["lua_errors"] = list(sim.lua_errors)
         telem["wc_problems"] = list(sim.wc_problems)
         raw_frames.append((label, png_path, img, fms, telem))

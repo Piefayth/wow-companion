@@ -52,15 +52,15 @@ pub struct Anchor {
     pub point: Point,
     pub target: Option<NodeId>,
     pub relative: Point,
-    pub offset: Pair,
+    pub offset: [f64; 2],
 }
 impl Anchor {
-    pub fn new(point: Point, target: Option<NodeId>, relative: Point, x: f32, y: f32) -> Self {
+    pub fn new(point: Point, target: Option<NodeId>, relative: Point, x: impl Into<f64>, y: impl Into<f64>) -> Self {
         Self {
             point,
             target,
             relative,
-            offset: [x, y],
+            offset: [x.into(), y.into()],
         }
     }
 }
@@ -103,6 +103,7 @@ impl Rect {
 #[derive(Default, Debug, Copy, Clone, PartialEq)]
 #[cfg_attr(feature = "lua", derive(serde::Serialize))]
 pub struct Solved {
+    pub ui_size: Pair,
     pub rect: Rect,
     pub clip: Rect,
     pub scale: f32,
@@ -118,10 +119,12 @@ pub enum Kind {
     Frame,
     Button,
     CheckButton,
+    ItemButton,
     EditBox,
     ScrollFrame,
     Slider,
     StatusBar,
+    Cooldown,
     GameTooltip,
     Texture,
     FontString,
@@ -147,7 +150,8 @@ pub const LAYERS: [&str; 5] = ["BACKGROUND", "BORDER", "ARTWORK", "OVERLAY", "HI
 #[derive(Clone, Debug, PartialEq)]
 pub struct Spec {
     pub size: Pair,
-    pub scale: f32,
+    pub scale: f64,
+    pub ignore_parent_scale: bool,
     pub shown: bool,
     pub clip: bool,
     pub anchors: Vec<Anchor>,
@@ -164,6 +168,7 @@ impl Default for Spec {
         Self {
             size: [0.; 2],
             scale: 1.,
+            ignore_parent_scale: false,
             shown: true,
             clip: false,
             anchors: vec![],
@@ -265,11 +270,13 @@ impl Widget {
     }
 }
 #[derive(Clone)]
+#[cfg_attr(feature = "lua", derive(serde::Serialize, serde::Deserialize))]
 pub struct Map {
     pub name: String,
     pub kind: u32,
     pub parent: u32,
-    pub bounds: Option<(i32, [f64; 4])>,
+    /// instance, then left, right, bottom, top: UiMapAssignment's region, float columns as the client holds them
+    pub bounds: Option<(i32, [f32; 4])>,
 }
 #[derive(Clone, Default)]
 pub struct World {
@@ -286,6 +293,8 @@ pub struct Tree {
     pub(crate) root: NodeId,
     pub(crate) epoch: u64,
     pub(crate) complete: u64,
+    #[cfg(feature = "lua")]
+    fingerprint: Option<(u64, Option<NodeId>, String)>,
     pub fonts: Fonts,
     pub world: World,
     pub(crate) pixel_ratio: f32,
@@ -317,6 +326,7 @@ impl Tree {
         }
     }
     pub fn restore(&mut self, snap: &TreeSnapshot) {
+        self.invalidate_paint();
         self.nodes = snap.nodes.clone();
         self.root = snap.root;
         self.epoch = snap.epoch;
@@ -331,6 +341,8 @@ impl Tree {
             root: NodeId::default(),
             epoch: 1,
             complete: 0,
+            #[cfg(feature = "lua")]
+            fingerprint: None,
             fonts,
             world: World {
                 position: (1454, 0.50, 0.65),
@@ -345,7 +357,7 @@ impl Tree {
         self.pixel_ratio = if hidpi { height as f32 / 768. } else { 1. };
         self.epoch += 1;
         self.edit(self.root(), |r| {
-            r.scale = scale;
+            r.scale = scale.into();
             r.size = [width as f32, height as f32]
         });
     }
@@ -365,8 +377,8 @@ impl Tree {
                 .rect
                 .at(a.relative);
             [
-                x + a.offset[0] * w.solved.scale,
-                height - y - a.offset[1] * w.solved.scale,
+                x + a.offset[0] as f32 * w.solved.scale,
+                height - y - a.offset[1] as f32 * w.solved.scale,
             ]
         }))
     }
@@ -391,7 +403,7 @@ impl Tree {
                 align: [0., 0.5],
                 ..Paint::default()
             },
-            mouse: matches!(kind, Kind::Button | Kind::CheckButton | Kind::EditBox),
+            mouse: matches!(kind, Kind::Button | Kind::CheckButton | Kind::ItemButton | Kind::EditBox),
             hit_insets: [0.; 4],
             protected: false,
             solved: Solved::default(),
@@ -445,6 +457,7 @@ impl Tree {
         }
     }
     fn inherit(&mut self, id: NodeId) {
+        self.invalidate_paint();
         let mut pending = vec![id];
         while let Some(i) = pending.pop() {
             let parent = self[i].parent.map(|p| self[p].solved);
@@ -466,7 +479,27 @@ impl Tree {
             pending.extend_from_slice(&n.children);
         }
     }
+    fn invalidate_paint(&mut self) {
+        #[cfg(feature = "lua")]
+        {
+            self.fingerprint = None;
+        }
+    }
+    // Layout advances the epoch. Style and paint changes invalidate directly.
+    #[cfg(feature = "lua")]
+    pub(crate) fn fingerprint(&mut self, compute: impl FnOnce(&Tree) -> String) -> String {
+        if let Some((epoch, hover, value)) = &self.fingerprint
+            && *epoch == self.epoch && *hover == self.world.hover
+        {
+            return value.clone();
+        }
+        self.solve();
+        let value = compute(self);
+        self.fingerprint = Some((self.epoch, self.world.hover, value.clone()));
+        value
+    }
     pub fn paint(&mut self, id: NodeId) -> &mut Paint {
+        self.invalidate_paint();
         &mut self.nodes[id].paint
     }
     pub(crate) fn set<T: PartialEq>(

@@ -41,7 +41,7 @@ fn observe(cache: &Mutex<Observation>, ids: Option<&[u32]>, verify: impl FnOnce(
 }
 
 fn verify(addons: &Path, process: &Process) -> Option<Identity> {
-    let expected = addons.parent()?.parent()?.join("Wow.exe").canonicalize().ok()?;
+    let expected = wow_companion_settings::client_dir(addons)?.join("Wow.exe").canonicalize().ok()?;
     let actual = process.executable().and_then(fs::canonicalize).ok()?;
     (actual == expected && process.running()).then(|| Identity::Single { pid: process.pid, created: process.started() })
 }
@@ -63,16 +63,8 @@ pub(crate) fn supported(addons: &Path) -> std::io::Result<bool> {
 
 /// Only a single active Forever product identifies the client build.
 pub(crate) fn version(addons: &Path) -> std::io::Result<Option<String>> {
-    let Some(root) = addons.ancestors().nth(3) else { return Ok(None) };
-    let text = fs::read_to_string(root.join(".build.info"))?;
-    let mut lines = text.trim_start_matches('\u{feff}').lines();
-    let fields: Vec<_> = lines.next().unwrap_or_default().split('|').map(|s| s.split('!').next().unwrap()).collect();
-    let mut active = lines.filter_map(|line| {
-        let row = fields.iter().copied().zip(line.split('|'));
-        let get = |key| row.clone().find(|(name, _)| *name == key).map(|(_, value)| value);
-        (get("Product") == Some("wowf") && get("Active") == Some("1")).then(|| get("Version"))
-    });
-    Ok(active.next().flatten().filter(|v| !v.is_empty() && active.next().is_none()).map(str::to_owned))
+    let Some(root) = wow_companion_settings::game_root(addons) else { return Ok(None) };
+    wc_casc::Build::version(root)
 }
 
 /// When the running game started, or None when it does not run.

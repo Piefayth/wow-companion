@@ -1,5 +1,5 @@
 //! sherpa-onnx's DLLs beside every binary that links them. Its build script copies
-//! them into the profile's folder (target/debug), beside the exe; the test binaries
+//! them into the profile's folder (target/<profile>), beside the exe; the test binaries
 //! are in deps/, where Windows would otherwise find System32's own, older
 //! onnxruntime.dll before PATH and the test dies at load (0xc000007b). Cargo runs
 //! this after sherpa-onnx-sys's build script (a direct dependency on a `links`

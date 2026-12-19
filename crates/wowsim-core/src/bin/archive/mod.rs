@@ -236,249 +236,6 @@ unsafe fn journal(l: *mut lua_State, db_idx: c_int, dir: &Path) -> Result<(c_int
     }
 }
 
-fn csv_rows(text: &str) -> Vec<Vec<String>> {
-    let mut rows = Vec::new();
-    for line in text.trim_start_matches('\u{feff}').lines() {
-        let line = line.trim_end_matches('\r');
-        if line.is_empty() {
-            continue;
-        }
-        let mut fields = Vec::new();
-        let mut chars = line.chars().peekable();
-        loop {
-            let mut field = String::new();
-            if chars.peek() == Some(&'"') {
-                chars.next();
-                while let Some(c) = chars.next() {
-                    if c == '"' {
-                        if chars.peek() == Some(&'"') {
-                            chars.next();
-                            field.push('"');
-                        } else {
-                            break;
-                        }
-                    } else {
-                        field.push(c);
-                    }
-                }
-            } else {
-                while let Some(&c) = chars.peek() {
-                    if c == ',' {
-                        break;
-                    }
-                    field.push(c);
-                    chars.next();
-                }
-            }
-            fields.push(field);
-            if chars.peek() == Some(&',') {
-                chars.next();
-            } else {
-                break;
-            }
-        }
-        rows.push(fields);
-    }
-    rows
-}
-
-fn load_maps(dir: &Path) -> Result<BTreeMap<u32, Map>> {
-    let col = |header: &[String], name: &str| -> Result<usize> {
-        header
-            .iter()
-            .position(|h| h == name)
-            .ok_or_else(|| format!("missing CSV column {name}").into())
-    };
-    let uimap_path = dir.join("UiMap.csv");
-    wowsim_core::record::file(&uimap_path);
-    let uimap_rows = csv_rows(&fs::read_to_string(uimap_path)?);
-    let header = uimap_rows.first().ok_or("empty UiMap.csv")?;
-    let (i_id, i_name, i_type, i_parent) = (
-        col(header, "ID")?,
-        col(header, "Name_lang")?,
-        col(header, "Type")?,
-        col(header, "ParentUiMapID")?,
-    );
-    let mut maps = BTreeMap::new();
-    for row in &uimap_rows[1..] {
-        maps.insert(
-            row[i_id].parse()?,
-            Map {
-                name: row[i_name].clone(),
-                kind: row[i_type].parse()?,
-                parent: row[i_parent].parse()?,
-                bounds: None,
-            },
-        );
-    }
-    let assign_path = dir.join("UiMapAssignment.csv");
-    wowsim_core::record::file(&assign_path);
-    let assign_rows = csv_rows(&fs::read_to_string(assign_path)?);
-    let header = assign_rows.first().ok_or("empty UiMapAssignment.csv")?;
-    let (i_min0, i_min1, i_max0, i_max1) = (
-        col(header, "UiMin_0")?,
-        col(header, "UiMin_1")?,
-        col(header, "UiMax_0")?,
-        col(header, "UiMax_1")?,
-    );
-    let (i_r0, i_r1, i_r3, i_r4) = (
-        col(header, "Region_0")?,
-        col(header, "Region_1")?,
-        col(header, "Region_3")?,
-        col(header, "Region_4")?,
-    );
-    let (i_mid, i_ord, i_inst) = (
-        col(header, "UiMapID")?,
-        col(header, "OrderIndex")?,
-        col(header, "MapID")?,
-    );
-    let mut best: BTreeMap<u32, (i32, i32, [f64; 4])> = BTreeMap::new();
-    for row in &assign_rows[1..] {
-        let span = (
-            row[i_min0].parse::<f64>()?,
-            row[i_min1].parse::<f64>()?,
-            row[i_max0].parse::<f64>()?,
-            row[i_max1].parse::<f64>()?,
-        );
-        if span != (0.0, 0.0, 1.0, 1.0) {
-            continue;
-        }
-        let mid: u32 = row[i_mid].parse()?;
-        let ord: i32 = row[i_ord].parse()?;
-        if best.get(&mid).is_some_and(|&(prev, _, _)| ord >= prev) {
-            continue;
-        }
-        best.insert(
-            mid,
-            (
-                ord,
-                row[i_inst].parse()?,
-                [
-                    row[i_r4].parse()?,
-                    row[i_r1].parse()?,
-                    row[i_r0].parse()?,
-                    row[i_r3].parse()?,
-                ],
-            ),
-        );
-    }
-    for (mid, (_, inst, bounds)) in best {
-        if let Some(map) = maps.get_mut(&mid) {
-            map.bounds = Some((inst, bounds));
-        }
-    }
-    Ok(maps)
-}
-
-fn require_closed() -> Result<()> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let list = process::Command::new("tasklist")
-            .args(["/NH", "/FO", "CSV"])
-            .creation_flags(0x08000000) // CREATE_NO_WINDOW
-            .output()?;
-        let names = String::from_utf8_lossy(&list.stdout).to_ascii_lowercase();
-        if !list.status.success()
-            || names.contains("\"wow.exe\"")
-            || names.contains("\"wowclassic.exe\"")
-        {
-            return Err("close WoW before pruning Harvest.lua".into());
-        }
-    }
-    Ok(())
-}
-
-unsafe fn prune(
-    l: *mut lua_State,
-    home: &Path,
-    save: &Path,
-    original: &[u8],
-    db_idx: c_int,
-    prefix_idx: c_int,
-) -> Result<()> {
-    unsafe {
-        let top = ffi::lua_gettop(l);
-        let db = ffi::abs_index(l, db_idx);
-        let prefix = ffi::abs_index(l, prefix_idx);
-        let dir = home.join("harvest");
-        let cut = get_field_u32(l, prefix, c"seq")?;
-        let chunks = push_field_table(l, db, c"chunks")?;
-        let count = table_pair_count(l, chunks);
-        for n in 1..=cut {
-            ffi::lua_pushnil(l);
-            ffi::lua_rawseti(l, chunks, n as c_int);
-        }
-        let data = save_bytes("HarvestDB", l, db)?;
-        let restored = match read_save(l, &data) {
-            Ok(idx) => idx,
-            Err(e) => {
-                ffi::lua_settop(l, top);
-                return Err(e);
-            }
-        };
-        let (after, available) = match journal(l, restored, &dir) {
-            Ok(v) => v,
-            Err(e) => {
-                ffi::lua_settop(l, top);
-                return Err(e);
-            }
-        };
-        if available != cut {
-            ffi::lua_settop(l, top);
-            return Err("copied prefix changed before prune".into());
-        }
-        ffi::load_chunk(l, include_bytes!("same.lua"), "@same.lua")?;
-        if let Err(e) = ffi::pcall(l, 0, 1) {
-            ffi::lua_settop(l, top);
-            return Err(e.into());
-        }
-        let same = ffi::lua_gettop(l);
-        for (a, b) in [(db, restored), (prefix, after)] {
-            ffi::lua_pushvalue(l, same);
-            ffi::lua_pushvalue(l, a);
-            ffi::lua_pushvalue(l, b);
-            if let Err(e) = ffi::pcall(l, 2, 0) {
-                ffi::lua_settop(l, top);
-                return Err(e.into());
-            }
-        }
-        let kept = table_pair_count(l, chunks);
-        ffi::lua_settop(l, top);
-
-        let backups = home.join("backups/harvest-prune");
-        fs::create_dir_all(&backups)?;
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_nanos();
-        let backup = backups.join(format!("Harvest-before-prune-{cut}-{stamp}.lua"));
-        fs::File::create_new(&backup)?.write_all(original)?;
-        let part = save.with_extension("lua.part");
-        let mut file = fs::File::create_new(&part)?;
-        let swapped = (|| -> Result<()> {
-            file.write_all(&data)?;
-            drop(file);
-            if fs::read(&backup)? != original
-                || fs::read(&part)? != data
-                || fs::read(save)? != original
-            {
-                return Err("prune verification failed or Harvest.lua changed".into());
-            }
-            fs::rename(&part, save)?;
-            Ok(())
-        })();
-        if swapped.is_err() {
-            let _ = fs::remove_file(&part);
-        }
-        swapped?;
-        println!(
-            "Pruned {} chunks from Harvest.lua ({kept} kept)",
-            count - kept
-        );
-        Ok(())
-    }
-}
-
 /// A headless client of `full_version` whose addon manager knows `root` and `extra`, with
 /// `saves` as their SavedVariables files.
 fn client(
@@ -509,7 +266,7 @@ pub(super) fn run(root: &Path, args: Vec<String>) -> Result<()> {
     let [mode, home, addons, save, full_version] = args.as_slice() else {
         return Err("expected mode, companion data, AddOns, Harvest.lua and client version".into());
     };
-    if !matches!(mode.as_str(), "status" | "build" | "prune") {
+    if !matches!(mode.as_str(), "status" | "build") {
         return Err("invalid mode".into());
     }
     let home = Path::new(home);
@@ -524,7 +281,7 @@ pub(super) fn run(root: &Path, args: Vec<String>) -> Result<()> {
     let mut verifier = client(BTreeMap::new(), full_version, root, &[], BTreeMap::new())?;
     verifier.load_addon("Harvest")?;
     let v = verifier.raw_state();
-    let (db, prefix, cut) = unsafe {
+    let (prefix, cut) = unsafe {
         let db = read_save(v, &original)?;
         let store = home.join("harvest");
         let (prefix, cut) = journal(v, db, &store)?;
@@ -533,7 +290,7 @@ pub(super) fn run(root: &Path, args: Vec<String>) -> Result<()> {
         let count = table_pair_count(v, chunks);
         ffi::lua_pop(v, 1);
         println!("build={build} journal_chunks={seq} sv_chunks={count} copied_through={cut}");
-        (db, prefix, cut)
+        (prefix, cut)
     };
     if mode == "status" {
         return Ok(());
@@ -563,7 +320,7 @@ pub(super) fn run(root: &Path, args: Vec<String>) -> Result<()> {
                 "{interface}\n## Title: Harvest: Personal Archive\n## Group: WowCompanion\n\nArchive.lua\n"
             ),
         )?;
-        let maps = load_maps(&home.join("gamedata").join(full_version))?;
+        let maps = super::installation::load_maps(&home.join("gamedata").join(full_version))?;
         let mut sim = client(
             maps,
             full_version,
@@ -615,94 +372,8 @@ pub(super) fn run(root: &Path, args: Vec<String>) -> Result<()> {
     if result.is_ok() || !stage.join("previous").exists() {
         fs::remove_dir_all(&stage)?
     }
-    result?;
-    if mode == "prune" {
-        require_closed()?;
-        unsafe { prune(v, home, save, &original, db, prefix)? };
-    }
-    Ok(())
+    result
 }
 
-#[test]
-fn prune_only_verified_copies() -> Result<()> {
-    let mut sim = pack::load_headless(BTreeMap::new())?;
-    sim.exec_named(
-        include_str!("../../../../../addon/Harvest/Model.lua"),
-        "@Model.lua",
-    )?;
-    let l = sim.raw_state();
-    unsafe {
-        ffi::load_chunk(
-            l,
-            br#"
-        local m = {install="A", generation="G", bytes=0, roots={}}
-        local chunks = {}
-        for i=1,2 do
-            local s = "0 session install=A time="..i.."\n1 count"
-            chunks[i] = s
-            Harvest.Model.Commit(m,i,#s,Harvest.Model.Digest(s))
-        end
-        return {install="A", seq=2, on=true, chunks=chunks, manifest=m}
-    "#,
-            "@test_db",
-        )?;
-        ffi::pcall(l, 0, 1)?;
-        let db = ffi::lua_gettop(l);
-
-        let home = std::env::temp_dir().join(format!("harvest-prune-{}", process::id()));
-        if home.exists() {
-            fs::remove_dir_all(&home)?;
-        }
-        fs::create_dir(&home)?;
-        let save = home.join("Harvest.lua");
-        let store = home.join("harvest");
-        fs::create_dir_all(store.join("A"))?;
-        let original = save_bytes("HarvestDB", l, db)?;
-        fs::write(&save, &original)?;
-        let first = store.join("A/1.txt");
-        let chunks = push_field_table(l, db, c"chunks")?;
-        ffi::lua_rawgeti(l, chunks, 1);
-        let chunk1 = ffi::arg_string(l, -1)?;
-        ffi::lua_pop(l, 1);
-        fs::write(&first, &chunk1)?;
-
-        let (prefix, cut) = journal(l, db, &store)?;
-        assert_eq!(cut, 1);
-        fs::remove_file(&first)?;
-        let saved_db = read_save(l, &original)?;
-        assert!(prune(l, &home, &save, &original, saved_db, prefix).is_err());
-        ffi::lua_pop(l, 1);
-        assert_eq!(fs::read(&save)?, original);
-
-        fs::write(&first, &chunk1)?;
-        fs::write(&save, b"HarvestDB = {}")?;
-        let saved_db = read_save(l, &original)?;
-        assert!(prune(l, &home, &save, &original, saved_db, prefix).is_err());
-        ffi::lua_pop(l, 1);
-        assert!(!save.with_extension("lua.part").exists());
-
-        fs::remove_dir_all(home.join("backups/harvest-prune"))?;
-        fs::write(&save, &original)?;
-        prune(l, &home, &save, &original, db, prefix)?;
-
-        let pruned = read_save(l, &fs::read(&save)?)?;
-        let kept = push_field_table(l, pruned, c"chunks")?;
-        ffi::lua_rawgeti(l, kept, 1);
-        let has1 = ffi::lua_type(l, -1) != LUA_TNIL;
-        ffi::lua_pop(l, 1);
-        ffi::lua_rawgeti(l, kept, 2);
-        let has2 = ffi::lua_type(l, -1) != LUA_TNIL;
-        ffi::lua_pop(l, 1);
-        assert!(!has1 && has2);
-        ffi::lua_getfield(l, pruned, c"on".as_ptr());
-        assert!(ffi::lua_toboolean(l, -1) != 0);
-        ffi::lua_pop(l, 1);
-
-        let backup = fs::read_dir(home.join("backups/harvest-prune"))?
-            .next()
-            .unwrap()?;
-        assert_eq!(fs::read(backup.path())?, original);
-        fs::remove_dir_all(home)?;
-    }
-    Ok(())
-}
+#[cfg(test)]
+mod checkpoint;

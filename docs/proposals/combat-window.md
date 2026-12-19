@@ -157,7 +157,7 @@ There is **one focusable frame** inside `WowCompanionLog` for its entire lifetim
    - Every frame built after `buildLog()` (`makeTab`, `page`, `mouseClose`, drawer hits, row pools) uses `WC.ChildFrame`, with late `AddTab` under lockdown queued into `K.added` and flushed via `WC.AfterCombat`.
 4. **`dev-load` re-run safety (Finding 7):**
    - Keep all mutable `WindowKeys` state (`held`, `spoiled`, `scrolling`, `moving`, `moveWait`, `armed`, `pendingPress`, `capturePaused`) in `WC.Kept("Agent/WindowKeys")`.
-   - Reuse all 11 `_G.WCWin*` frames, `WCWindowStop`, `WCWindowMouseClose`, and (if Option A) `WCWindowState` by name / `K` cache; guard `SecureHandlerWrapScript` with a one-time flag (`w.secureWrapped`, `stop.secureWrapped`) so `load_all.py --again` never stacks duplicate secure wraps.
+   - Reuse all 11 `_G.WCWin*` frames, `WCWindowStop`, `WCWindowMouseClose`, and (if Option A) `WCWindowState` by name / `K` cache; guard `SecureHandlerWrapScript` with a one-time flag (`w.secureWrapped`, `stop.secureWrapped`) so `wowsim load-all --again` never stacks duplicate secure wraps.
    - Install `w`, `w.FrameGlow`, `WCWindowStop`, and `WCBindCapture` script hooks via `WC.KeptHook`, and register `Gamepad.RefreshFrameFocus` via a stable `K` callback owner (unregistering/delegating cleanly on re-run) so stale file-local closures never linger after `dev-load`.
    - Companion's Settings `p.pad` dispatches through `WC.SettingsPage` methods so a `SettingsPage.lua` re-run (`SettingsPage.lua:939`) seamlessly rebinds to the newly built `page`.
 5. **Visible cold Compendium work:**

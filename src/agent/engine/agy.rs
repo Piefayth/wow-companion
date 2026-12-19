@@ -422,7 +422,7 @@ impl Stream {
                 let name = step["tool_name"].as_str().or_else(|| info["name"].as_str()).unwrap_or("");
                 let (tool, label) = match name {
                     "read_file" => (Tool::Read, format!("Reading {}", d::file(field("Path")))),
-                    "edit_file" | "write_file" => (Tool::Edit, d::edits(params["Path"].as_str().into_iter())),
+                    n if agent_catalog::is_edit_tool("agy", n) => (Tool::Edit, d::edits(params["Path"].as_str().into_iter())),
                     "grep_search" => (Tool::Search, d::search(field("Query"), field("SearchPath"), false)),
                     "find_by_name" => (Tool::Search, d::search(field("Pattern"), field("SearchDirectory"), true)),
                     "search_web" => (Tool::Web, d::web(field("query"))),
@@ -896,7 +896,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
     /// Two real rounds of agy as the companion starts them, its hooks this checkout's built
     /// exe: one that answers after a command, and the same with a step limit of one, which
     /// ends out of steps. Costs agy quota, so run by hand: `WC_AGY_EXE=<target\debug\
-    /// wow-companion.exe> wc-dev cargo test --no-default-features -p
+    /// wow-companion.exe> wc-dev cargo test -p
     /// wow-companion agy_for_real -- --ignored --nocapture`; each stream is kept in the
     /// temp folder it prints.
     #[test]

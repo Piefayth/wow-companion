@@ -1,7 +1,7 @@
 # The taint model: what our addons can and cannot do
 
 What the game enforces, as measured in this build (Forever 1.60.1, retail 11.x with
-12.0's secret values) with taint.log and the taint audit (`python -I tools/guard.py tools/taint_audit.py`),
+12.0's secret values) with taint.log and the taint audit (`wow-companion taint-audit`),
 and what other addons' source shows. **M** = measured here; **S** = read in Blizzard's or
 another addon's source; **R** = reported (wiki, another addon's notes), not measured here.
 `docs/game-code-rules.md` is the short form; this is why they hold.
@@ -83,13 +83,18 @@ another addon's source; **R** = reported (wiki, another addon's notes), not meas
 
 ## Still open
 
+- **Our slash command in `SlashCmdList`** (`/wc`): every addon's lives there, and Blizzard walks
+  the table as it builds its command hash (S: ChatFrameUtil.lua `ImportListToHash`). Whether that
+  walk then runs as ours, and what it could reach, is unmeasured; the simulators list the entry
+  (crates/wowsim-core/tests/taint_known.txt) only so a new write stands out.
+
 - **File-local caches in Blizzard's gamepad mixins** (`castingAnimData`,
   ActionBarButton.lua:134 and :204; `SpellInfoCache`, :644) are invisible to the audit,
   which walks only what globals reach. Our buttons no longer touch that code.
 
 ## How to tell
 
-- **The audit** (`python -I tools/guard.py tools/taint_audit.py`): walks every table Blizzard's secure
+- **The audit** (`wow-companion taint-audit`): walks every table Blizzard's secure
   globals reach and lists each value an addon wrote, by addon and holding table. Run it
   before and after a change, without a reload between: a new line is a new leak.
   It sees string and number keys (`issecurevariable`); a table keyed by frame is

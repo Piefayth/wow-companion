@@ -1,0 +1,11 @@
+[package]
+name = "wc-casc"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+flate2 = "1"
+md-5 = "0.10"
+sha2 = "0.10"

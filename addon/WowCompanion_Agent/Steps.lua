@@ -1,31 +1,29 @@
--- WowCompanion_Agent: the steps an answer carries (a batch of them, a macro,
--- a bar slot) and what each did, in its conversation.
-
+-- Run a reply in order. Each step has its own error boundary.
 local function remember(who, text) WC.Send("AGENT_REMEMBER", who, text) end
-local handlers = {}
+local handlers = {
+	chat = function(step) return WC.Chat.Line(step.text) end,
+	lua = function(step) return WC.Sandbox.Lua(step.code) end,
+	module = function(step) return WC.Sandbox.Module(step) end,
+	reload = function() WC.Link.PromptReload() end,
+	issues = function(step)
+		WC.Panel.Issues(step.list)
+	end,
+}
 
 function handlers.macro(inbox)
 	if InCombatLockdown() then
 		return "refused: in combat"
 	end
-	if not inbox.name then
-		return "refused: no macro name"
-	end
 	local index = GetMacroIndexByName(inbox.name)
 	if index and index > 0 then
 		return ("refused: macro %q already exists at %d"):format(inbox.name, index)
 	end
-	index = CreateMacro(inbox.name, inbox.icon or "INV_MISC_QUESTIONMARK", inbox.body, false)
+	index = CreateMacro(inbox.name, "INV_MISC_QUESTIONMARK", inbox.body, false)
 	-- not placed on a bar: that is a `bar` step's
 	return index and index > 0 and ("created macro %s at %d"):format(inbox.name, index) or "refused: CreateMacro failed"
 end
 
--- What a step did: a failure or a refusal ("in combat", "no macro named") is
--- a problem (WC.Problem: chat and Settings' Status), seen rather than
--- silently dropped; what a macro or bar step did is a note in its conversation.
--- Chat, lua and press show themselves. A macro or bar step's outcome, a refusal
--- too, goes to the record the agent reads (WC.Sandbox.Record), as a lua or module
--- step's does.
+-- Bar and macro outcomes also go into the next character export.
 local REPORTED = { bar = "slot", macro = "name" }
 local function report(step, ok, outcome)
 	if REPORTED[step.kind] then
@@ -59,15 +57,10 @@ local function staleBars(steps)
 	return #stale > 0 and table.concat(stale, "; ") or nil
 end
 
--- Several steps from one answer, in order, each reported. One failing does not
--- stop the rest, but the bar steps land together or not at all: a rearrangement
--- half placed leaves what it moved on no bar, so when a slot holds other than its
--- first step says, none of the answer's bar steps is placed and one refusal names
--- every such slot. Agent code runs one chunk at a time (Sandbox.lua), so the steps
--- after it wait for it, in the same conversation.
-function handlers.batch(inbox)
+-- Refuse a stale rearrangement as a whole before placing anything.
+WC.Link.Handle("act", function(inbox)
+	local steps = inbox.steps
 	local slot = WC.Link.Current()
-	local steps = inbox.steps or {}
 	local stale = staleBars(steps)
 	if stale then
 		local refused = "refused, none of this answer's bar steps placed: " .. stale
@@ -86,11 +79,12 @@ function handlers.batch(inbox)
 				end)
 				return
 			end
-			if not (stale and steps[at].kind == "bar") then report(steps[at], WC.Link.Run(steps[at])) end
+			local step = steps[at]
+			if not (stale and step.kind == "bar") then report(step, pcall(handlers[step.kind], step)) end
 		end
 	end
 	from(1)
-end
+end)
 
 -- Put a spell, macro or item on a bar slot, or empty one.
 --
@@ -148,7 +142,3 @@ function handlers.bar(inbox)
 	remember("claude", ("slot %d now %s (was %s)"):format(slot, after, before))
 	return ("slot %d: %s, was %s"):format(slot, after, before)
 end
-
--- a follow-up step (an answer's andThen) ran
-WC.Module("Steps"):On("LINK_STEP", function(step, ok, outcome) report(step, ok, outcome) end)
-for kind, fn in pairs(handlers) do WC.Link.Handle(kind, fn) end

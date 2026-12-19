@@ -10,6 +10,7 @@ publish = false
 # The setup window: a binary of its own, so a GUI library never touches the
 # companion's (or Whisper's) build.
 [dependencies]
+wc-casc = { path = "../wc-casc" }
 wow-companion-pad = { path = "../pad" }
 wow-companion-settings = { path = "../settings" }
 cpal = "0.18.2"
