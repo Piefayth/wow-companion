@@ -198,11 +198,21 @@
   .cs.act { display: flex; flex-direction: row; align-items: center; gap: 8px; padding: 12px 16px; margin: 0; }
   .cs.act textarea { flex: 1 1 auto; min-width: 0; height: 40px; min-height: 40px; resize: none; padding: 9px 12px; line-height: 20px; }
   .cs.act button { flex: none; align-self: auto; min-width: 0; }
-  @media (hover: hover) { .card:hover, .row:hover { background: #1a2029; } }
   .row {
     background: var(--raised); border: 1px solid var(--line); border-top-color: var(--line-soft);
-    padding: 12px 16px; cursor: pointer; min-width: 0;
+    padding: 12px 16px; cursor: pointer; min-width: 0; position: relative; overflow: hidden;
   }
+  .row.blocked { background: var(--surface); }
+  .row.blocked::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--amber); }
+  @media (hover: hover) { .card:hover, .row:hover { background: #1a2029; } }
+  .q-deps { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 8px; }
+  .q-dep { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .q-dep-k { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); }
+  .q-dep.is-blocker .q-dep-k { color: var(--amber-t); }
+  .q-dep-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .q-dep-list li { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 12px; line-height: 1.35; }
+  .q-dep-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #c8d3e4; }
+  .q-dep-s { margin-left: auto; flex: none; font-size: 11px; font-weight: 600; white-space: nowrap; }
   .row + .row { border-top-width: 1px; margin-top: -1px; }
   :not(.row) + .row, .row:first-child { border-top-color: var(--line); border-radius: 12px 12px 0 0; }
   .row:last-child, .row:has(+ :not(.row)) { border-radius: 0 0 12px 12px; margin-bottom: 12px; }
@@ -502,8 +512,8 @@
 <div id="toast" role="status" onclick="hideToast()"></div>
 
 <script>
-// A card's `column`, `produced`, `gates`, current revision (`state.revisions`), and `output_revisions` come
-// straight from the server; the board never folds the journal to re-derive state.
+// A card's `column`, `produced`, `gates`, `blocked_by`, `blocks`, current revision (`state.revisions`),
+// and `output_revisions` come straight from the server; the board never folds the journal to re-derive state.
 const COLUMNS = ['you', 'in_flight', 'queued', 'done'];
 const DOING = { work: 'Working', check: 'Checking', review: 'Reviewing', merge: 'Merging', after_merge: 'Finishing up after landing', apply: 'Running action' };
 const JOB_NAME = { work: 'Work', check: 'Checks', review: 'Review', merge: 'Merge', after_merge: 'Finish up', apply: 'Run action' };
@@ -641,9 +651,15 @@ function md(text, full = false) {
   return `<div class="md">${out.join('')}</div>`;
 }
 
-function liveHtml(c) {
+function liveHtml(c, byId) {
   if (c.live) return `<div class="cs live"><code>${esc(c.live.last_line || '…')}</code></div>`;
-  return c.waiting ? `<div class="cs warn">${esc(c.waiting)}</div>` : '';
+  if (c.waiting) return `<div class="cs warn">${esc(c.waiting)}</div>`;
+  const blockedBy = c.blocked_by || [];
+  if (blockedBy.length) {
+    const names = blockedBy.map(id => byId?.get(id)?.task.title || id).join(', ');
+    return `<div class="cs warn">Blocked by ${esc(names)}</div>`;
+  }
+  return '';
 }
 
 // Build the card's step bar directly from server-resolved gates + produced flags.
@@ -1082,19 +1098,8 @@ function historyHtml(journal, spans, feed, running) {
   }).join('')}</ol>`;
 }
 
-function buildGraph(cards) {
-  const byId = {}, dependents = {};
-  for (const c of cards) { byId[c.task.id] = c; dependents[c.task.id] = []; }
-  for (const c of cards) for (const dep of (c.task.depends_on || [])) if (dependents[dep]) dependents[dep].push(c.task.id);
-  return { byId, dependents };
-}
-const isDone = (graph, id) => graph.byId[id]?.state?.stage === 'done';
-function openUnblocks(t, graph) {
-  return (graph.dependents[t.id] || []).filter(u => {
-    const col = graph.byId[u]?.column;
-    return col !== 'done' && col !== 'archived';
-  });
-}
+const cardsById = cards => new Map((cards || []).map(c => [c.task.id, c]));
+const isDone = (byId, id) => byId.get(id)?.state?.stage === 'done';
 const COL_ORDER = { in_flight: 0, queued: 1, you: 2 };
 function cardOptionLabel(c) {
   const title = c.task.title.length > 56 ? c.task.title.slice(0, 55) + '…' : c.task.title;
@@ -1108,18 +1113,18 @@ function cardOptionsHtml(cards, placeholder) {
     .concat(sorted.map(x => `<option value="${esc(x.task.id)}">${esc(cardOptionLabel(x))}</option>`))
     .join('');
 }
-function blockingHtml(c, data, graph) {
+function blockingHtml(c, data, byId) {
   const t = c.task, s = c.state, id = t.id;
   const frozen = s.stage === 'done' || s.stage === 'archived';
   const deps = t.depends_on || [];
-  const unblocks = frozen ? [] : openUnblocks(t, graph);
-  const toCards = ids => (ids || []).map(x => graph.byId[x]).filter(Boolean);
+  const unblocks = c.blocks || [];
+  const toCards = ids => (ids || []).map(x => byId.get(x)).filter(Boolean);
   const addableBlockers = toCards(data.valid_blockers);
   const addableDependents = toCards(data.valid_dependents);
   if (frozen && !deps.length) return '';
 
   const row = (targetId, note, cls, rm) => {
-    const o = graph.byId[targetId];
+    const o = byId.get(targetId);
     const rmBtn = rm
       ? `<button type="button" class="icon rm-rel" aria-label="Remove blocking link" data-id="${esc(rm.id)}" data-blocker="${esc(rm.blocker)}" onclick="event.stopPropagation(); unblockCard(this.dataset.id, this.dataset.blocker, this)">✕</button>`
       : '';
@@ -1133,7 +1138,7 @@ function blockingHtml(c, data, graph) {
     const note = !data.can_block && !frozen ? '<span class="sub-note">stop card to add blockers</span>' : '';
     html += `<div class="sub">Blocked by${note}</div>`;
     if (deps.length) {
-      html += `<div class="jobs">${deps.map(d => isDone(graph, d)
+      html += `<div class="jobs">${deps.map(d => isDone(byId, d)
         ? row(d, 'Done', 's-ok', null)
         : row(d, 'Blocking', 's-ask', frozen ? null : { id, blocker: d })).join('')}</div>`;
     }
@@ -1229,10 +1234,11 @@ function render(st) {
     for (const id of ['addFiles', 'cardFiles']) document.getElementById(id).accept = accept;
   }
 
+  const byId = cardsById(st.cards);
   for (const key of COLUMNS) {
     document.getElementById('cnt-' + key).textContent = cols[key].length;
     document.getElementById('tab-' + key).textContent = cols[key].length;
-    const items = cols[key].map(c => ({ id: c.task.id, html: renderCard(c) }));
+    const items = cols[key].map(c => ({ id: c.task.id, html: renderCard(c, byId) }));
     if (!items.length) items.push({ id: '', html: `<div class="empty">${key === 'you' ? 'Nothing needs you' : 'None'}</div>` });
     patchColumn(document.getElementById('col-' + key), items);
   }
@@ -1288,7 +1294,10 @@ function stateOf(c) {
     return ['Parked', 's-quiet'];
   }
   if (c.column === 'archived') return ['Archived', 's-quiet'];
-  if (c.column === 'queued') return c.waiting ? ['', ''] : ['Launching', 's-ok'];
+  if (c.column === 'queued') {
+    if ((c.blocked_by || []).length) return ['Blocked', 's-wait'];
+    return c.waiting ? ['Queued', 's-quiet'] : ['Launching', 's-ok'];
+  }
   if (kind === 'work') return [WORK_DOING[s.work_reason] || 'Working', s.work_reason === 'fix_merge' ? 's-merge' : 's-run'];
   if (kind) return [DOING[kind], kind === 'merge' || kind === 'after_merge' || kind === 'apply' ? 's-merge' : 's-run'];
   if (s.stage === 'work' && s.work_reason && s.work_reason !== 'implement') return [WORK_STEP[s.work_reason] || 'Waiting', 's-wait'];
@@ -1325,6 +1334,7 @@ function outputsHtml(c) {
 function faceStage(c) {
   if (c.column === 'done') return ['Done', 's-ok'];
   if (c.column === 'in_flight') {
+    if (!c.live && (c.blocked_by || []).length) return ['Blocked', 's-wait'];
     if (c.waiting && !c.live) return ['Waiting', 's-wait'];
     const cur = stepStates(c).find(st => st.st === 'now');
     return [cur ? cur.label : 'Work', 's-run'];
@@ -1340,13 +1350,39 @@ function faceActionsHtml(c) {
   const label = (GRANT[s.stage] || [])[1] || 'Continue';
   return `<div class="cs act grant"><textarea rows="1" placeholder="Note" enterkeyhint="done"></textarea><button class="ok" onclick="grantCard('${id}', this)">${label}</button></div>`;
 }
-function renderCard(c) {
+function queuedBlockingHtml(blockedBy, blocks, byId) {
+  const parts = [];
+  if (blockedBy.length) {
+    const items = blockedBy.map(id => {
+      const o = byId.get(id);
+      const [word, tone] = o ? faceStage(o) : ['Missing', 's-ask'];
+      return `<li><span class="q-dep-t">${esc(o ? o.task.title : id)}</span>${word ? `<span class="q-dep-s ${tone}">${esc(word)}</span>` : ''}</li>`;
+    }).join('');
+    parts.push(`<div class="q-dep is-blocker"><span class="q-dep-k">Blocked by</span><ul class="q-dep-list">${items}</ul></div>`);
+  }
+  if (blocks.length) {
+    const items = blocks.map(id => {
+      const o = byId.get(id);
+      return `<li><span class="q-dep-t">${esc(o ? o.task.title : id)}</span></li>`;
+    }).join('');
+    parts.push(`<div class="q-dep"><span class="q-dep-k">Blocks</span><ul class="q-dep-list">${items}</ul></div>`);
+  }
+  return parts.length ? `<div class="q-deps">${parts.join('')}</div>` : '';
+}
+function renderCard(c, byId) {
   const t = c.task, s = c.state;
   const open = `onclick="onCardClick(event, '${esc(t.id)}')"`;
   const asks = c.column === 'you' && needsYou(c);
   if (!asks && c.column !== 'in_flight' && c.column !== 'done') {
-    const why = c.column === 'queued' && c.waiting ? `<div class="meta">${esc(c.waiting)}</div>` : '';
-    return `<article class="row" ${open}><div class="title">${esc(t.title)}</div>${metaHtml(c)}${why}</article>`;
+    if (c.column === 'queued') {
+      const blockedBy = c.blocked_by || [];
+      const blocks = c.blocks || [];
+      const rowCls = blockedBy.length ? 'row blocked' : 'row';
+      const why = c.waiting ? `<div class="meta">${esc(c.waiting)}</div>` : '';
+      const deps = queuedBlockingHtml(blockedBy, blocks, byId);
+      return `<article class="${rowCls}" ${open}><div class="title">${esc(t.title)}</div>${metaHtml(c)}${why}${deps}</article>`;
+    }
+    return `<article class="row" ${open}><div class="title">${esc(t.title)}</div>${metaHtml(c)}</article>`;
   }
   const [word, tone] = faceStage(c);
   const secs = spentTotal(c) + (c.live ? now() - c.live.started_at : 0);
@@ -1359,7 +1395,7 @@ function renderCard(c) {
       <div class="c-id">${esc(t.id)}</div>
       ${trackHtml(c)}
     </div>
-    ${c.column === 'in_flight' ? liveHtml(c) : ''}
+    ${c.column === 'in_flight' ? liveHtml(c, byId) : ''}
     ${asks ? youHtml(c, true) : ''}
     ${outputsHtml(c)}
     ${asks ? faceActionsHtml(c) : ''}
@@ -1440,7 +1476,7 @@ function openSettings(keepScroll) {
   showSheet('Settings', html, keepScroll);
 }
 
-function nowHtml(c) {
+function nowHtml(c, byId) {
   const s = c.state;
   if (c.column === 'you') {
     if (isPlayerGate(s)) {
@@ -1465,7 +1501,7 @@ function nowHtml(c) {
     return `<div class="status"><div class="status-head">Done<span>${meta.join(' · ')}</span></div>${factsLine}${grantHtml(c)}</div>`;
   }
   if (c.column === 'queued') {
-    return `<div class="status"><div class="status-head">Queued</div><div class="facts-line"><span>${esc(c.waiting || 'Launching')}</span></div></div>`;
+    return `<div class="status"><div class="status-head">Queued</div><div class="facts-line"><span>${esc(c.waiting || stateOf(c)[0])}</span></div></div>`;
   }
   const [word] = stateOf(c);
   const facts = [];
@@ -1476,7 +1512,7 @@ function nowHtml(c) {
     if (l.tokens) facts.push(`<span><b>${fmtTokens(l.tokens)}</b> tokens</span>`);
   } else facts.push(`<span>for <b>${fmtDur(now() - c.since)}</b></span>`);
   facts.push(`<span>${plural(s.remaining, 'try', 'tries')} left</span>`);
-  return `<div class="status"><div class="status-head">${word}</div>${trackHtml(c)}${liveHtml(c)}<div class="facts-line">${facts.join('')}</div></div>`;
+  return `<div class="status"><div class="status-head">${word}</div>${trackHtml(c)}${liveHtml(c, byId)}<div class="facts-line">${facts.join('')}</div></div>`;
 }
 
 async function openCard(id, keepDraft) {
@@ -1488,7 +1524,7 @@ async function openCard(id, keepDraft) {
   const data = await res.json();
   const t = data.task, s = data.state;
   const c = { ...(STATE.cards.find(x => x.task.id === t.id) || { column: null, spent: {} }), task: t, state: s, produced: data.produced, gates: data.gates };
-  const graph = buildGraph(STATE.cards);
+  const byId = cardsById(STATE.cards);
   const eid = esc(t.id);
 
   let html = `<div class="meta sh-meta">${priHtml(t.priority)}<span class="id">${eid}</span></div>`;
@@ -1496,10 +1532,10 @@ async function openCard(id, keepDraft) {
   // When waiting for player OK, put the thing to inspect (plan, outputs, diff) right before/alongside the OK action!
   if (isPlayerGate(s)) {
     html += standingsHtml(data, c);
-    html += nowHtml(c);
+    html += nowHtml(c, byId);
     html += attachmentsHtml(t.id, data.attachments || [], Boolean(data.can_attach));
   } else {
-    html += nowHtml(c);
+    html += nowHtml(c, byId);
     html += attachmentsHtml(t.id, data.attachments || [], Boolean(data.can_attach));
     html += standingsHtml(data, c);
   }
@@ -1519,7 +1555,7 @@ async function openCard(id, keepDraft) {
   }
   if (s.backlog.length) brief += `<div class="sub">Backlog from review</div>${md(s.backlog.map(b => `- ${b}`).join('\n'))}`;
   if (brief) html += `<section class="sec"><h3>Brief</h3>${brief}</section>`;
-  html += blockingHtml(c, data, graph);
+  html += blockingHtml(c, data, byId);
   if (data.spec) {
     const waiting = c.column === 'queued' || c.column === 'you';
     html += `<details class="sec"${waiting ? ' open' : ''}><summary>Spec</summary>${md(data.spec)}</details>`;
@@ -1697,7 +1733,7 @@ function renderStagedBlockers(force = false) {
   const sel = document.getElementById('addBlocker');
   const host = document.getElementById('addDeps');
   if (!bar || !sel || !host || !STATE) return;
-  const byId = new Map(STATE.cards.map(c => [c.task.id, c]));
+  const byId = cardsById(STATE.cards);
   const open = (STATE.valid_blockers || []).map(id => byId.get(id)).filter(Boolean);
   const avail = open.filter(c => !stagedBlockers.includes(c.task.id));
   bar.hidden = !open.length && !stagedBlockers.length;
