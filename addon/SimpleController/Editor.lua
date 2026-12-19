@@ -398,29 +398,31 @@ end
 -- transparent (our frames), Blizzard's held invisible by an alpha animation of ours
 -- aimed at its bar frame, nothing of its set. So does the controller's pointer on the
 -- window under it (the spellbook): the window keeps its focus, our catcher takes the
--- pad's buttons, and only the pointer is hidden. Taking the focus off the window
--- instead, through the manager call Blizzard wraps for addons (FrameHidden), had its
--- binding update reach SetPreferredGamepadInteractTarget tainted: A and B blocked
--- (taint.log, 2026-11-24).
+-- pad's buttons, and only the pointer is hidden. SmartNavigation.Pointer can be absent
+-- or forbidden while anchored to a forbidden frame (e.g. TradeFrame's money input), so
+-- each of the two targets builds its hider once it is present and not forbidden. Taking
+-- the focus off the window instead, through the manager call Blizzard wraps for addons
+-- (FrameHidden), had its binding update reach SetPreferredGamepadInteractTarget tainted:
+-- A and B blocked (taint.log, 2026-11-24).
 local hiders = {}
+local function hideTarget(slot, target)
+	if not hiders[slot] and target then
+		local group = screen:CreateAnimationGroup()
+		group:SetLooping("REPEAT")
+		local hold = group:CreateAnimation("Alpha")
+		hold:SetTarget(target)
+		hold:SetFromAlpha(0)
+		hold:SetToAlpha(0)
+		hold:SetDuration(1)
+		hiders[slot] = group
+	end
+	return hiders[slot]
+end
 local function hidePlay(on)
-	local targets = { GamepadMainActionBarFrame, SmartNavigation and SmartNavigation.Pointer }
-	for i = 1, 2 do
-		local target = targets[i]
-		if target and not hiders[target] and not (target.IsForbidden and target:IsForbidden()) then
-			local group = screen:CreateAnimationGroup()
-			group:SetLooping("REPEAT")
-			local hold = group:CreateAnimation("Alpha")
-			hold:SetTarget(target)
-			hold:SetFromAlpha(0)
-			hold:SetToAlpha(0)
-			hold:SetDuration(1)
-			hiders[target] = group
-		end
-	end
-	for _, group in pairs(hiders) do
-		if on then group:Play() else group:Stop() end
-	end
+	local bar = hideTarget(1, GamepadMainActionBarFrame)
+	local pointer = hideTarget(2, SC.SmartNavPointer())
+	if bar then if on then bar:Play() else bar:Stop() end end
+	if pointer then if on then pointer:Play() else pointer:Stop() end end
 	for _, fn in ipairs(onEditor) do fn(on) end
 end
 

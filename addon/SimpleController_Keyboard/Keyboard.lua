@@ -893,13 +893,9 @@ SimpleController.AfterCombat(function()
 	startCatching()
 end)
 
-local function forbidden(obj)
-	return obj ~= nil and obj.IsForbidden and obj:IsForbidden() == true
-end
-
 -- `said`: words already in the line, with the highlight on Done (Search)
 local function open(box, said)
-	if forbidden(box) then
+	if box:IsForbidden() then
 		say(("%s (forbidden)"):format(REFUSED))
 		return
 	end
@@ -946,8 +942,8 @@ end
 
 -- the text box the keyboard would serve now
 local function focusedBox()
-	local box = GetCurrentKeyBoardFocus()
-	if box and not forbidden(box) and box.IsObjectType and box:IsObjectType("EditBox") and box:IsVisible() then
+	local box = SimpleController.KeyFocus()
+	if box and box.IsObjectType and box:IsObjectType("EditBox") and box:IsVisible() then
 		return box
 	end
 end
@@ -970,7 +966,7 @@ SimpleControllerKeyboard = {
 	IsAuctionBox = function(box) return box == auctionBox() end,
 	-- whether addon text may go into `box` (Boxes.lua): for dictation too
 	Writable = function(box)
-		return not forbidden(box) and not box:IsProtected() and not KB.Unsafe(box) and (KB.Testing() or KB.Safe(box))
+		return not box:IsForbidden() and not box:IsProtected() and not KB.Unsafe(box) and (KB.Testing() or KB.Safe(box))
 	end,
 	REFUSED = REFUSED,
 	Search = function(words) open(auctionBox(), words) end,
@@ -996,21 +992,14 @@ SimpleControllerKeyboard = {
 -- refused in one); a fight keeps what it was as the fight began. Never a protected
 -- child of SmartNavigation: that made the cursor protected, and its own SetPoint to a
 -- button was then refused ("Cannot anchor protected frames to regions", 2026-11-29).
--- SmartNavigation becomes forbidden while anchored to a forbidden button
--- (e.g. TradeFrame's money input), so IsShown() throws; its Lua state still
--- tells whether it is active.
-local function navShown()
-	if not SmartNavigation then return false end
-	if forbidden(SmartNavigation) then
-		return SmartNavigation.activeInfo ~= nil or SmartNavigation.bindingActive == true
-	end
-	return SmartNavigation:IsShown()
-end
-
 local chatOwner, chatKey = CreateFrame("Frame"), nil
 chatOwner:SetScript("OnUpdate", function()
 	if InCombatLockdown() then return end
-	local key = not navShown() and GetBindingKey("SIMPLECONTROLLER_KEYBOARD") or nil
+	local nav = SimpleController.SmartNav()
+	-- SmartNavigation becomes forbidden while anchored to a forbidden button (e.g.
+	-- TradeFrame's money input): keep OPENCHAT unbound rather than calling :IsShown().
+	local active = (SmartNavigation ~= nil and nav == nil) or (nav ~= nil and nav:IsShown())
+	local key = not active and GetBindingKey("SIMPLECONTROLLER_KEYBOARD") or nil
 	if key == chatKey then return end
 	ClearOverrideBindings(chatOwner)
 	if key then SetOverrideBinding(chatOwner, false, key, "OPENCHAT") end
@@ -1019,9 +1008,10 @@ end)
 
 -- the text box the controller's cursor is on, unfocused: the key focuses it
 local function cursorBox()
-	if focusedBox() or not navShown() then return end
-	local b = SmartNavigation:GetCurrentButton()
-	if b and not forbidden(b) and b.IsObjectType and b:IsObjectType("EditBox") and b:IsVisible() then return b end
+	local nav = SimpleController.SmartNav()
+	if focusedBox() or not (nav and nav:IsShown()) then return end
+	local b = SimpleController.SmartNavButton()
+	if b and b.IsObjectType and b:IsObjectType("EditBox") and b:IsVisible() then return b end
 end
 
 local wasDown = false

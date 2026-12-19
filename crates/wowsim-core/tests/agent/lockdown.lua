@@ -347,6 +347,7 @@ GamepadMode = {
 SMART_NAV_INPUT_DIRECTION = { Up = 1, Down = 2, Left = 3, Right = 4 }
 SmartNavigation = {
 	currentButton = nil,
+	IsForbidden = function() return false end,
 	Pointer = CreateFrame("Frame", nil, UIParent),
 	UpdateParent = function() if LOCKDOWN or RESTRICTED[COMBAT_RESTRICTION] then error("SmartNavigation:UpdateParent called under combat restriction", 2) end end,
 	SetTargetButtonForFrame = function(_, _, btn)

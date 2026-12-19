@@ -26,6 +26,8 @@
 --   Glow(prompt, lit)  its buttons' glow (all, or some), as Blizzard's active bar shows its triggers'
 --   Say(text, from)  the suite's notices, each a line in the game's chat frame, never a window
 --   AfterCombat(fn)  fn now, or once the fight ends
+--   KeyFocus(), SmartNav(), SmartNavButton(), SmartNavPointer()  forbidden-safe reads of
+--       Blizzard's shared focus objects, returning nil when absent or forbidden
 -- Its other parts: Keys.lua (the pure bar-picking rule), Buttons.lua (the suite's action
 -- buttons and bars), GearSets.lua and GearSetForm.lua (the character sheet's gear sets).
 -- Alone, with nothing using it, it says so at login.
@@ -196,6 +198,25 @@ events:SetScript("OnEvent", function(_, event)
 end)
 function SC.AfterCombat(fn)
 	if InCombatLockdown() then afterCombat[#afterCombat + 1] = fn else fn() end
+end
+
+-- Forbidden-safe reads of Blizzard's shared focus objects: nil when absent or forbidden.
+function SC.KeyFocus()
+	local f = GetCurrentKeyBoardFocus()
+	return f and not f:IsForbidden() and f or nil
+end
+function SC.SmartNav()
+	return SmartNavigation and not SmartNavigation:IsForbidden() and SmartNavigation or nil
+end
+function SC.SmartNavButton()
+	local nav = SC.SmartNav()
+	local b = nav and nav:GetCurrentButton()
+	return b and not b:IsForbidden() and b or nil
+end
+function SC.SmartNavPointer()
+	local nav = SC.SmartNav()
+	local p = nav and nav.Pointer
+	return p and not p:IsForbidden() and p or nil
 end
 
 -- Keyed persistent frames and event listeners for addons of the suite (reused on dev-load).
