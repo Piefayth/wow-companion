@@ -256,18 +256,34 @@ pub fn compiled_by(manifest: &str) -> Vec<String> {
 }
 
 fn normalize_rel(path: &Path) -> String {
+    let mut prefix = String::new();
+    let mut rooted = false;
     let mut parts = Vec::<String>::new();
     for comp in path.components() {
         match comp {
+            std::path::Component::Prefix(p) => {
+                prefix = p.as_os_str().to_string_lossy().replace('\\', "/");
+            }
+            std::path::Component::RootDir => rooted = true,
             std::path::Component::CurDir => {}
             std::path::Component::ParentDir => {
                 parts.pop();
             }
             std::path::Component::Normal(s) => parts.push(s.to_string_lossy().into_owned()),
-            _ => {}
         }
     }
-    parts.join("/")
+    let body = parts.join("/");
+    if !prefix.is_empty() {
+        if rooted {
+            format!("{prefix}/{body}")
+        } else {
+            format!("{prefix}{body}")
+        }
+    } else if rooted {
+        format!("/{body}")
+    } else {
+        body
+    }
 }
 
 /// Resolve the transitive Cargo `path` dependency roots for `manifest` (e.g. `Cargo.toml`

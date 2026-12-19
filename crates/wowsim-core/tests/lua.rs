@@ -363,7 +363,10 @@ fn taint_audit_walks_every_table_it_queues() -> Result<()> {
  end
  "#,
     )?;
-    sim.exec(include_str!("../../../addon/WowCompanion_Agent/TaintAudit.lua"))?;
+    let audit = wowsim_core::record::read_addon_string(
+        &wowsim_core::offline::addon().join("WowCompanion_Agent/TaintAudit.lua"),
+    )?;
+    sim.exec(&audit)?;
     sim.exec("WowCompanion_TaintAudit.Start()")?;
     for _ in 0..10_000 {
         let done = sim.eval_json("return WowCompanion_TaintAudit.result.done", "@check", &Json::Null)?;

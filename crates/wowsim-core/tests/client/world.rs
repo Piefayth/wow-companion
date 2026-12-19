@@ -729,7 +729,7 @@ fn publish(s: &mut Session, msg: V) {
 #[test]
 fn dev_load_hot_reload() {
     let path = "WowCompanion_Market/Coins.lua";
-    let source = fs::read_to_string(root().join(path)).unwrap();
+    let source = wowsim_core::record::read_addon_string(&root().join(path)).unwrap();
     storyboard::stream::linked(&root(),8,&json!({}), |_|Ok(()),|s|{
         let cycle=|s:&mut Session,version:u32|{
             for restore in [false,true]{

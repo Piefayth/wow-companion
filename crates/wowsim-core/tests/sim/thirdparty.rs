@@ -24,7 +24,7 @@ fn load(path: &Path, dir: &Path, out: &mut Vec<V>) {
     }
     if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("lua")) {
         use base64::{Engine, engine::general_purpose::STANDARD};
-        let bytes = fs::read(path).unwrap();
+        let bytes = wowsim_core::record::read_addon(path).unwrap();
         let src = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
         out.push(json!({"name":name,"source":STANDARD.encode(src)}));
         return;

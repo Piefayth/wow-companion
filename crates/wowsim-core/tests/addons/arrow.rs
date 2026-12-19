@@ -5,10 +5,7 @@ use super::fixtures::{
     kept, simulator,
 };
 use serde_json::{Value, json};
-use std::{
-    f64::consts::{PI, TAU},
-    fs,
-};
+use std::f64::consts::{PI, TAU};
 use wowsim_core::{assets::Assets, lua_ffi::Result, vm::Simulator};
 
 fn mesh() -> Result<Simulator> {
@@ -45,8 +42,8 @@ fn travel() -> Result<Simulator> {
     let mut sim = game()?;
     let mut files = Vec::new();
     for name in ["TravelData", "Travel", "Plan"] {
-        files.push(fs::read_to_string(
-            addon().join(format!("WowCompanion_Travel/{name}.lua")),
+        files.push(wowsim_core::record::read_addon_string(
+            &addon().join(format!("WowCompanion_Travel/{name}.lua")),
         )?);
     }
     files.push(include_str!("arrow/walk.lua").into());
@@ -362,7 +359,7 @@ fn needle_art() {
             let name = format!("{look}{sheet}-5");
             let path = addon().join(format!("WowCompanion_Nav/Art/{name}.tga"));
             let mut assets = Assets::default();
-            assets.decode(&name, &fs::read(path).unwrap()).unwrap();
+            assets.decode(&name, &wowsim_core::record::read_addon(&path).unwrap()).unwrap();
             let image = assets.get(&name).unwrap();
             assert_eq!((image.width(), image.height()), (1024, 1024));
             if sheet == "Shine" {

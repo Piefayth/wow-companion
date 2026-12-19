@@ -242,8 +242,7 @@ unsafe fn load_files(
                 ffi::lua_settop(l, top);
                 return Err(Error(format!("unsupported TOC entry {rel}")));
             }
-            crate::record::file(&path);
-            let mut bytes = fs::read(&path).map_err(|e| Error(format!("{rel}: {e}")))?;
+            let mut bytes = crate::record::read_addon(&path).map_err(|e| Error(format!("{rel}: {e}")))?;
             let mut covered = false;
             if let Some(chunks) = coverage {
                 let source = coverage_source()?.join("addon");

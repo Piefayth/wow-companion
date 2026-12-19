@@ -84,31 +84,35 @@ unsafe extern "C-unwind" fn read(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let mut path = PathBuf::from(ffi::arg_string(l, 1)?);
-            if ffi::lua_gettop(l) == 2 {
+            let rel = if ffi::lua_gettop(l) == 2 {
                 let rel = ffi::arg_string(l, 2)?;
                 path.push(&rel);
-                if let Some(root) = std::env::var_os("WC_COVERAGE_ROOT") {
-                    let source = crate::boot::coverage_source()
-                        .map_err(|e| e.0)?
-                        .join("addon")
-                        .join(&rel);
-                    if source.is_file()
-                        && fs::canonicalize(source).ok() == fs::canonicalize(&path).ok()
-                    {
-                        let bytes = fs::read(Path::new(&root).join("chunks").join(rel))
-                            .map_err(|e| e.to_string())?;
-                        ffi::push_bytes(l, &bytes);
-                        return Ok(1);
-                    }
-                }
-            }
-            match fs::read(&path) {
-                Ok(bytes) => {
-                    ffi::push_bytes(l, bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
-                }
+                Some(rel)
+            } else {
+                None
+            };
+            let bytes = match crate::record::read_addon(&path) {
+                Ok(bytes) => bytes,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
                 Err(e) => return Err(format!("{}: {e}", path.display())),
+            };
+            if let Some(rel) = rel
+                && let Some(root) = std::env::var_os("WC_COVERAGE_ROOT")
+            {
+                let source = crate::boot::coverage_source()
+                    .map_err(|e| e.0)?
+                    .join("addon")
+                    .join(&rel);
+                if source.is_file()
+                    && fs::canonicalize(source).ok() == fs::canonicalize(&path).ok()
+                {
+                    let bytes = fs::read(Path::new(&root).join("chunks").join(rel))
+                        .map_err(|e| e.to_string())?;
+                    ffi::push_bytes(l, &bytes);
+                    return Ok(1);
+                }
             }
+            ffi::push_bytes(l, bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes));
             Ok(1)
         })
     }
@@ -295,7 +299,7 @@ pub fn run(
         "@fixtures/Harvest.lua",
     )?;
     if config["again"].is_array() {
-        let link = fs::read_to_string(addon().join("WowCompanion_Link/Link.lua"))?;
+        let link = crate::record::read_addon_string(&addon().join("WowCompanion_Link/Link.lua"))?;
         let dev = link
             .split_once("-- dev_load >>>")
             .and_then(|p| p.1.split_once('\n'))
