@@ -31,7 +31,7 @@
         "slot": "slot-1",
         "running": { "job": "j-work-2", "kind": "work", "slot": "slot-1" },
         "remaining": 4,
-        "tally": { "work": 2, "failed_checks": 0, "reviews": 1, "merges": 0, "lost": 0, "grants": 0 },
+        "tally": { "work": 2, "checks": 1, "reviews": 1, "merges": 0, "lost": 0 },
         "feedback": [],
         "answers": [],
         "backlog": []
@@ -97,7 +97,7 @@
         "slot": "slot-2",
         "running": { "job": "j-work-fresh", "kind": "work", "slot": "slot-2" },
         "remaining": 4,
-        "tally": { "work": 2, "failed_checks": 0, "reviews": 1, "merges": 0, "lost": 0, "grants": 0 },
+        "tally": { "work": 2, "checks": 1, "reviews": 1, "merges": 0, "lost": 0 },
         "feedback": [],
         "answers": [],
         "backlog": []
