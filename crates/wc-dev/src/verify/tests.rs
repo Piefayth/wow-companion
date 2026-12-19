@@ -715,9 +715,16 @@ fn addon_deps_key_excludes_addon_bodies_and_rejects_empty_or_relative_recordings
     assert_ne!(key_agent, key_market);
     assert_ne!(key_agent, key_thirdparty);
 
-    // attach_addon_deps must always pass absolute paths even when Scratch lives under a relative dir.
+    // attach_addon_deps must always pass absolute paths even when Scratch lives under a relative dir,
+    // so a child process running from crates/wowsim-core (as Cargo runs test binaries) writes the log.
     let rel_scratch = Scratch::new(std::path::Path::new("target/verify-test-rel"))?;
-    let mut cmd = std::process::Command::new("cargo");
+    let mut cmd = std::process::Command::new("python");
+    cmd.args([
+        "-I",
+        "-c",
+        "import os; open(os.environ['WC_ADDON_DEPS'], 'a').write('addon/SimpleController_Spin/Spin.lua\\n')",
+    ])
+    .current_dir(repo.join("crates/wowsim-core"));
     let attached = attach_addon_deps(&mut cmd, &rel_scratch)?;
     assert!(attached.is_absolute(), "attached log path must be absolute: {attached:?}");
     let env_map: std::collections::HashMap<String, String> = cmd
@@ -726,6 +733,11 @@ fn addon_deps_key_excludes_addon_bodies_and_rejects_empty_or_relative_recordings
         .collect();
     assert!(std::path::Path::new(&env_map[ADDON_DEPS_ENV]).is_absolute());
     assert!(std::path::Path::new(&env_map[ADDON_DEPS_ROOT_ENV]).is_absolute());
+    assert!(cmd.status()?.success());
+    assert_eq!(
+        read_addon_deps_log(&attached)?,
+        set("addon/SimpleController_Spin/Spin.lua")
+    );
     drop(rel_scratch);
     let _ = fs::remove_dir("target/verify-test-rel");
 
