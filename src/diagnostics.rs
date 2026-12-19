@@ -3,7 +3,7 @@ mod hairlines;
 mod triage;
 pub(crate) use hairlines::hairlines;
 pub(crate) use triage::{triage, houselog};
-use crate::{strip, wire::Ask};
+use crate::{audit, savedvars, strip, wire::Ask};
 use std::{
     collections::BTreeMap,
     fs, io, thread,
@@ -191,6 +191,56 @@ fn grouped(hits: &[String], filter: &str) -> String {
         }
     }
     out.join("\n")
+}
+
+/// Merge the PC logs with the most recent audit saved by each account.
+pub(crate) fn audit(args: &[String]) -> io::Result<()> {
+    let (mut minutes, mut slot, mut grep) = (30.0, None, String::new());
+    for pair in args.chunks(2) {
+        match pair {
+            [k, v] if k == "--minutes" => minutes = v.parse::<f64>().map_err(io::Error::other)?,
+            [k, v] if k == "--slot" => slot = Some(v.as_str()),
+            [k, v] if k == "--grep" => grep = v.to_lowercase(),
+            _ => return Err(io::Error::other("expected --minutes N, --slot NAME or --grep TEXT")),
+        }
+    }
+    let since = audit::now_ms().saturating_sub((minutes * 60000.) as u128);
+    let mut rows = Vec::new();
+    let mut collect = |line: &str| {
+        let Some(entry) = audit::parse_line(line) else {
+            return;
+        };
+        if entry.ms < since || slot.is_some_and(|s| s != entry.slot) || !line.to_lowercase().contains(&grep) {
+            return;
+        }
+        rows.push((entry.ms, !entry.is_pc(), entry.format()));
+    };
+    audit::read_lines(&mut collect)?;
+    if let Some(accounts) = wow_companion_settings::configured_client_dir()
+        .map(|p| p.join("WTF/Account"))
+        .filter(|p| p.is_dir())
+    {
+        for entry in fs::read_dir(accounts)? {
+            let path = entry?.path().join("SavedVariables/WowCompanion_Link.lua");
+            if path.is_file()
+                && let Some(db) = savedvars::global(&savedvars::read(&path)?, "WowCompanionLinkDB")
+                && let Some(saved) = db.get("audit")
+            {
+                for (_, value) in saved.entries() {
+                    collect(&value.text());
+                }
+            }
+        }
+    }
+    rows.sort_by_key(|r| (r.0, r.1));
+    if rows.is_empty() {
+        eprintln!("nothing in that window");
+    }
+    for (ms, _, line) in rows {
+        let t = time::OffsetDateTime::from_unix_timestamp((ms / 1000) as i64).map_err(io::Error::other)?;
+        println!("{:02}:{:02}:{:02}.{:03} UTC {line}", t.hour(), t.minute(), t.second(), ms % 1000);
+    }
+    Ok(())
 }
 
 #[test]

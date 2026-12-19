@@ -745,7 +745,7 @@ fn sources(opts: &Options, c: &Census, pack: &Pack, scans: &[market::ScanView]) 
 
 pub(crate) fn command(args: &[String]) -> io::Result<()> {
     let opts = Options::parse(args)?;
-    let base = gamedata::home_dir()?;
+    let base = wow_companion_settings::resolve_dir()?;
     let player = if opts.mode == "sources" {
         None
     } else {

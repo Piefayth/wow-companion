@@ -741,7 +741,7 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
         .find(|(i, n)| i == line || n == line)
         .ok_or_else(|| Error::other("unknown profession"))?;
     let mut target = number(target)?;
-    let base = items::gamedata::home_dir()?;
+    let base = wow_companion_settings::resolve_dir()?;
     let house = market::default_house(&base)?;
     let scan = market::research_scans(&base, 0, market::as_of_env())?
         .into_iter()

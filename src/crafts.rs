@@ -1091,7 +1091,7 @@ pub(crate) fn parse_args(args: &[String]) -> io::Result<Options> {
 }
 
 pub(crate) fn command(args: &[String]) -> io::Result<()> {
-    let base = gamedata::home_dir()?;
+    let base = wow_companion_settings::resolve_dir()?;
     let opts = parse_args(args)?;
     let out = run_text(&base, &opts)?;
     if !out.is_empty() {

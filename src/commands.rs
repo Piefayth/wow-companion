@@ -78,7 +78,7 @@ const COMMANDS: &[Command] = &[
     command("quest-requirements", "ID ...", "quest prerequisites published by Blizzard", |a| {
         (!a.is_empty()).then(|| crate::auctions::quest_requirements(a))
     }),
-    command("audit", "[--minutes N] [--slot NAME] [--grep TEXT]", "merge game and PC audit timelines", |a| Some(crate::audit::command(a))),
+    command("audit", "[--minutes N] [--slot NAME] [--grep TEXT]", "merge game and PC audit timelines", |a| Some(crate::diagnostics::audit(a))),
     command("chatshot", "IMAGE NAME [X0 Y0 X1 Y1] [--max WIDTH]", "prepare a chat texture and print its markup", |a| Some(crate::chatshot::command(a))),
     command("perf", "[report | startup | reset | plans | bench]", "read live Lua timings", |a| Some(crate::diagnostics::perf(a))),
     command("triage", "[--live] [--sv-only] [--sv-dir DIR] [--json]", "inspect the daemon, saves and live diagnostics", |a| {

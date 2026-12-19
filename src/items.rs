@@ -1658,8 +1658,8 @@ pub(crate) fn load() -> io::Result<Arc<Census>> {
     static CACHED: Mutex<Option<Arc<Census>>> = Mutex::new(None);
     let build = gamedata::game_build()?;
     prepare_inputs(&build)?;
-    let home = gamedata::home_dir()?;
-    let client = gamedata::client_dir();
+    let home = settings::resolve_dir()?;
+    let client = settings::configured_client_dir();
     load_in(&home, client.as_deref(), &CACHED, &build)
 }
 
@@ -1731,7 +1731,7 @@ fn ensure_snapshot_for_census(census: &Census, items_dir: &Path) -> io::Result<P
 fn ensure_snapshot() -> io::Result<PathBuf> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     gamedata::with_deadline(deadline, || {
-        ensure_snapshot_for_census(load()?.as_ref(), &gamedata::home_dir()?.join("items"))
+        ensure_snapshot_for_census(load()?.as_ref(), &settings::resolve_dir()?.join("items"))
     })
 }
 
@@ -2501,13 +2501,13 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
         }
         Some("build") => {
             let build = gamedata::game_build()?;
-            let dir = gamedata::home_dir()?.join("gamedata");
+            let dir = settings::resolve_dir()?.join("gamedata");
             println!("{build} {}", dir.display());
             Ok(())
         }
         Some("bake-build") => {
-            let home = gamedata::home_dir()?;
-            let client = gamedata::client_dir();
+            let home = settings::resolve_dir()?;
+            let client = settings::configured_client_dir();
             let build = gamedata::bake_build(&home, client.as_deref())?;
             println!("{build}");
             Ok(())
