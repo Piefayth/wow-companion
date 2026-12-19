@@ -1,7 +1,7 @@
 # WoW Companion
 
 Voice and agent control for World of Warcraft: Forever, played on a controller.
-This file is the lean root briefing for developers (in-game agents never load it). Detailed subsystem truth lives in directory-scoped `CLAUDE.md` files and each part's entry-file header; the full parts and ownership index is `docs/architecture.md`.
+This file is the lean root briefing for developers (in-game agents never load it). Detailed subsystem truth lives in directory-scoped `CLAUDE.md` files and each part's entry-file header; the ownership map and hard boundaries are in `docs/architecture.md`.
 
 ## Global non-negotiables
 
@@ -32,7 +32,7 @@ This file is the lean root briefing for developers (in-game agents never load it
 
 ## Where the rest lives (read on demand)
 
-- **Ownership & full Parts index:** `docs/architecture.md`
+- **Ownership map & hard boundaries:** `docs/architecture.md`
 - **Lua addons, UI lists, game rules:** `addon/CLAUDE.md`, `docs/ui-style.md`, `docs/game-code-rules.md`
 - **Companion daemon, channel, panels, MCP & agent design:** `src/CLAUDE.md`
 - **Runner, coverage, queue, latency profiler details:** `crates/wc-dev/CLAUDE.md`
