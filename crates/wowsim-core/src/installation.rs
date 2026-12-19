@@ -64,10 +64,22 @@ pub fn checkout() -> Result<PathBuf> {
     if !out.status.success() {
         return Err("missing main checkout".into());
     }
-    Ok(Path::new(String::from_utf8(out.stdout)?.trim())
+    let git = PathBuf::from(String::from_utf8(out.stdout)?.trim());
+    let alt = git.join("objects/info/alternates");
+    let git = if alt.is_file() {
+        PathBuf::from(
+            fs::read_to_string(alt)?
+                .lines()
+                .next()
+                .ok_or("empty alternates")?,
+        )
         .parent()
         .ok_or("no checkout")?
-        .to_owned())
+        .to_owned()
+    } else {
+        git
+    };
+    Ok(git.parent().ok_or("no checkout")?.to_owned())
 }
 
 pub fn build() -> Result<wc_casc::Build> {
