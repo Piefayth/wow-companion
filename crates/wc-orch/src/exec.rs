@@ -346,30 +346,61 @@ fn merge(store: &Store, job: &JobSpec, live: &mut SlotLive) -> Result<Option<Out
     }
     let to = git::rev(&dir, "HEAD")?;
     let short = git::git(&repo, &["rev-parse", "--short", &to])?;
+    enum LandResult {
+        Landed,
+        BaseMoved,
+        LostOwnership,
+        Failed(Outcome),
+    }
     // Under the lock, so base moves only while every card still has this job (a stopped card
-    // never lands), and the landing is recorded the moment base moves.
-    let landed = store.locked(|| {
+    // never lands), and the landing or release is recorded the moment git::land decides.
+    let result = store.locked(|| {
         if !owns(store, job)? {
-            return Ok(Err(None));
+            return Ok(LandResult::LostOwnership);
         }
-        if let Err(e) = git::land(&repo, base, &from, &to) {
-            return Ok(Err(Some(Outcome::MergeFailed { size, report: format!("Landing failed: {e:#}"), log: log.clone() })));
+        match git::land(&repo, base, &from, &to) {
+            Ok(git::Land::Landed) => {
+                let after_merge = !job.policy.after_merge.is_empty();
+                for c in &job.cards {
+                    store.record_holding_lock(
+                        &c.id,
+                        Event::Finished {
+                            job: job.id.clone(),
+                            outcome: Outcome::Merged { commit: short.clone(), after_merge },
+                            tokens: 0,
+                        },
+                    )?;
+                }
+                Ok(LandResult::Landed)
+            }
+            Ok(git::Land::BaseMoved) => {
+                for c in &job.cards {
+                    store.record_holding_lock(&c.id, Event::Released { job: job.id.clone() })?;
+                }
+                Ok(LandResult::BaseMoved)
+            }
+            Err(e) => Ok(LandResult::Failed(Outcome::MergeFailed {
+                size,
+                report: format!("Landing failed: {e:#}"),
+                log: log.clone(),
+            })),
         }
-        let after_merge = !job.policy.after_merge.is_empty();
-        for c in &job.cards {
-            store.record_holding_lock(
-                &c.id,
-                Event::Finished {
-                    job: job.id.clone(),
-                    outcome: Outcome::Merged { commit: short.clone(), after_merge },
-                    tokens: 0,
-                },
-            )?;
-        }
-        Ok(Ok(()))
     })?;
-    if let Err(instead) = landed {
-        return Ok(instead);
+    match result {
+        LandResult::Landed => {}
+        LandResult::BaseMoved => {
+            for c in &job.cards {
+                store.feed(
+                    &c.id,
+                    Some(&job.id),
+                    "info",
+                    format!("{base} moved while the batch was being checked; retrying merge on the new {base}"),
+                );
+            }
+            return Ok(None);
+        }
+        LandResult::LostOwnership => return Ok(None),
+        LandResult::Failed(outcome) => return Ok(Some(outcome)),
     }
     for c in &job.cards {
         let _ = git::git_ok(&repo, &["branch", "-d", &c.branch]);
