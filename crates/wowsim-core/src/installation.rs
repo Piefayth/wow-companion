@@ -1,5 +1,9 @@
-use super::*;
-
+use std::{
+    collections::BTreeMap,
+    env, fs, io,
+    path::{Path, PathBuf},
+};
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub fn addons() -> Result<PathBuf> {
     let settings = wow_companion_settings::Settings::read()?;
     Ok(PathBuf::from(
@@ -10,9 +14,7 @@ pub fn addons() -> Result<PathBuf> {
 }
 
 pub fn accounts() -> Result<PathBuf> {
-    Ok(addons()?
-        .ancestors()
-        .nth(2)
+    Ok(wow_companion_settings::client_dir(&addons()?)
         .ok_or("invalid AddOns directory")?
         .join("WTF/Account"))
 }
@@ -52,33 +54,30 @@ pub fn companion() -> Result<PathBuf> {
     if let Some(path) = env::var_os("WOW_COMPANION_EXE") {
         return Ok(path.into());
     }
+    Ok(checkout()?.join("target/companion/wow-companion.exe"))
+}
+
+pub(crate) fn checkout() -> Result<PathBuf> {
     let out = std::process::Command::new("git")
         .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
         .output()?;
     if !out.status.success() {
-        return Err("set WOW_COMPANION_EXE outside a checkout".into());
+        return Err("missing main checkout".into());
     }
     Ok(Path::new(String::from_utf8(out.stdout)?.trim())
         .parent()
         .ok_or("no checkout")?
-        .join("target/companion/wow-companion.exe"))
-}
-
-pub fn build() -> Result<String> {
-    let info = std::process::Command::new(companion()?)
-        .args(["items", "build"])
-        .output()?;
-    if !info.status.success() {
-        return Err(String::from_utf8_lossy(&info.stderr).into_owned().into());
-    }
-    Ok(String::from_utf8(info.stdout)?
-        .split_whitespace()
-        .next()
-        .ok_or("missing build")?
         .to_owned())
 }
 
-use wowsim_core::tree::Map;
+pub fn build() -> Result<wc_casc::Build> {
+    let addons = addons()?;
+    let root = wow_companion_settings::game_root(&addons).ok_or("invalid AddOns path")?;
+    crate::record::file(&root.join(".build.info"));
+    Ok(wc_casc::Build::read(root)?)
+}
+
+use crate::tree::Map;
 
 pub fn gamedata(build: &str) -> Result<PathBuf> {
     Ok(wow_companion_settings::dir()
@@ -87,12 +86,12 @@ pub fn gamedata(build: &str) -> Result<PathBuf> {
         .join(build))
 }
 
-fn table<T: serde::de::DeserializeOwned>(
+pub fn table<T: serde::de::DeserializeOwned>(
     dir: &Path,
     name: &str,
-) -> Result<impl Iterator<Item = csv::Result<T>>> {
+) -> Result<impl Iterator<Item = csv::Result<T>> + use<T>> {
     let path = dir.join(format!("{name}.csv"));
-    wowsim_core::record::file(&path);
+    crate::record::file(&path);
     Ok(csv::Reader::from_path(path)?.into_deserialize())
 }
 
@@ -218,20 +217,22 @@ pub fn load_maps(dir: &Path) -> Result<BTreeMap<u32, Map>> {
 
 #[test]
 fn map_bounds_and_unambiguous_world_points() -> Result<()> {
-    let dir = Temp::create(&env::temp_dir(), "maps")?;
+    let dir = env::temp_dir().join(format!("wowsim-maps-{}", std::process::id()));
+    fs::create_dir(&dir)?;
     fs::write(
-        dir.0.join("UiMap.csv"),
+        dir.join("UiMap.csv"),
         "\u{feff}ID,Name_lang,Type,ParentUiMapID\n1,\"One, Two\",3,0\n2,B,3,1\n",
     )?;
     fs::write(
-        dir.0.join("UiMapAssignment.csv"),
+        dir.join("UiMapAssignment.csv"),
         "UiMapID,MapID,OrderIndex,UiMin_0,UiMin_1,UiMax_0,UiMax_1,Region_0,Region_1,Region_3,Region_4\n1,0,1,0,0,1,1,2,3,4,5\n1,1,0,0,0,1,1,6,7,8,9\n2,1,0,0,0,1,1,1,2,3,4\n",
     )?;
-    let maps = load_maps(&dir.0)?;
+    let maps = load_maps(&dir)?;
     assert_eq!(maps[&1].name, "One, Two");
     assert_eq!(maps[&1].bounds, Some((1, [9., 7., 6., 8.])));
-    let known = regions(&dir.0)?;
+    let known = regions(&dir)?;
     assert_eq!(known.len(), 1);
     assert_eq!(known[&2].north, 3.);
+    fs::remove_dir_all(dir)?;
     Ok(())
 }

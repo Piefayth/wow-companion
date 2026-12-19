@@ -1,4 +1,7 @@
-Platform()
+local atlases=Platform()
+local function atlas(name)
+    if type(name)=="string" then return atlases[string.lower(name)] end
+end
 local _origFC = FrameCreated
 function FrameCreated(f, template)
     f.w,f.h,f.top=0,0,0
@@ -111,7 +114,7 @@ function Apply(f,e,concrete)
     if a.id then f:SetID(tonumber(a.id)) end
     if a.text then f:SetText(_G[a.text] or a.text) end
     if a.file and f.SetTexture then f:SetTexture(a.file) end
-    if a.atlas and f.SetAtlas then f:SetAtlas(a.atlas) end
+    if a.atlas and f.SetAtlas then f:SetAtlas(a.atlas,yes(a.useAtlasSize)) end
     for _,c in ipairs(e.children) do
         local t,b=c.tag,c.a
         if t=="Size" then
@@ -178,8 +181,13 @@ function Apply(f,e,concrete)
     end
 end
 Host={
-    get_atlas_info=function()
-        return {width=32,height=32,file=0,leftTexCoord=0,rightTexCoord=1,topTexCoord=0,bottomTexCoord=1,tilesHorizontally=false,tilesVertically=false}
+    atlas=atlas,
+    get_atlas_info=function(name)
+        local a=atlas(name)
+        if not a then return end
+        local info={}
+        for k,v in pairs(a) do info[k]=v end
+        return info
     end,
     resolve_xml_intrinsic=function(name) return intrinsics[name] and intrinsics[name].tag end,
     apply_xml_intrinsic=function(f,key,withTemplate) Apply(f,intrinsics[key]) if not deferred and not withTemplate then loaded(f) end end,

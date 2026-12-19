@@ -531,7 +531,7 @@ pub(super) fn run(args: impl Iterator<Item = String>) -> Result<()> {
             Some(p) => p.clone(),
             None => installation::addons()?.join("Harvest_Archive"),
         });
-        build = Some(installation::build()?);
+        build = Some(installation::build()?.version);
         let paths = match &opt.saves_from {
             Some(dir) => installation::files(dir)?
                 .into_iter()

@@ -32,7 +32,7 @@ TOOLS = Path(__file__).resolve().parents[1]
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
-import game
+import luagame
 from wowsim.client import WoWSim
 
 PROBE_LUA = Path(__file__).resolve().parent / "probe.lua"
@@ -70,12 +70,9 @@ CORE_SUBSYSTEMS: Dict[str, List[str]] = {
 }
 
 
-def load_blizzard_api_catalog(ui_source: Optional[str] = None) -> Dict[str, Any]:
+def load_blizzard_api_catalog() -> Dict[str, Any]:
     """Execute all Blizzard_APIDocumentationGenerated/*.lua files in Lua 5.1 to extract ground-truth Forever 1.60.1 specs."""
-    src = ui_source or game.UI_SOURCE
-    if not src:
-        raise RuntimeError(game.UI_SOURCE_MISSING)
-    doc_dir = Path(src) / "Interface" / "AddOns" / "Blizzard_APIDocumentationGenerated"
+    doc_dir = luagame.ui_addons() / "Blizzard_APIDocumentationGenerated"
     if not doc_dir.is_dir():
         raise FileNotFoundError(f"Missing Blizzard_APIDocumentationGenerated at {doc_dir}")
 
@@ -191,9 +188,9 @@ def _scan_noop_bodies_in_wowsim() -> Tuple[Set[str], Set[str]]:
     return noop_names, static_names
 
 
-def analyze_forever_coverage(ui_source: Optional[str] = None) -> Dict[str, Any]:
+def analyze_forever_coverage() -> Dict[str, Any]:
     """Measure WoWSim's coverage of Forever 1.60.1 APIs, widgets, and events."""
-    catalog = load_blizzard_api_catalog(ui_source)
+    catalog = load_blizzard_api_catalog()
     noop_names, static_names = _scan_noop_bodies_in_wowsim()
 
     sim = WoWSim(enable_ui=True)

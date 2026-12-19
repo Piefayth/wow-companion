@@ -628,7 +628,6 @@ Minimap:SetPoint("TOPRIGHT")
 DEFAULT_CHAT_FRAME={AddMessage=function(_,text) print(text) end}
 SlashCmdList,UIPanelWindows,UISpecialFrames,StaticPopupDialogs,SOUNDKIT={},{},{},{},{}
 NUM_BAG_SLOTS,BACKPACK_CONTAINER,MAX_PARTY_MEMBERS=4,0,4
-STANDARD_TEXT_FONT=[[Fonts\FRIZQT__.TTF]]
 function UnitExists(u) return u=="player" end
 function UnitName(u) if UnitExists(u) then return "Thrall" end end
 UnitFullName=UnitName

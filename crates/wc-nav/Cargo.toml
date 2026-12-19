@@ -13,12 +13,13 @@ anyhow = "1"
 base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
 flate2 = { version = "1", default-features = false, features = ["zlib"] }
-md-5 = "0.10"
 mlua = { version = "0.11", features = ["lua51", "vendored", "send"] }
 rayon = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+wc-casc = { path = "../wc-casc" }
+wow-companion-settings = { path = "../settings" }
 
 [build-dependencies]
 cc = "1"

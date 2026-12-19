@@ -3,7 +3,6 @@ mod archive;
 #[cfg(test)]
 mod background;
 mod image;
-mod installation;
 mod latency;
 mod navigation;
 mod reload;
@@ -22,7 +21,7 @@ use std::{
 };
 use wowsim_core::{
     assets::Assets,
-    inspect, pack,
+    inspect, installation, pack,
     render::Renderer,
     text::Fonts,
     tree::{Rect, Tree},
@@ -446,6 +445,10 @@ fn main() -> Result<()> {
     }
     if command == "workbench" {
         return workbench::run(args);
+    }
+    if command == "extract" {
+        println!("{}", pack::cache_dir()?.display());
+        return Ok(());
     }
     if command == "host-apis" {
         return host_apis();

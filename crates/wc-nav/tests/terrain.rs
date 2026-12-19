@@ -1,5 +1,4 @@
 //! Input identity, measured places, closures, and gaps.
-use md5::{Digest, Md5};
 use std::path::PathBuf;
 
 use wc_nav::{bake, harness};
@@ -15,11 +14,13 @@ fn checkout() -> PathBuf {
 
 #[test]
 fn terrain_input_identity() {
-    let mut x = [0u8; 32];
-    let mut y = [0u8; 32];
-    x[..16].copy_from_slice(&Md5::digest(b"a"));
-    y[..16].copy_from_slice(&Md5::digest(b"b"));
-    assert_ne!(bake::settings_hash(&x), bake::settings_hash(&y));
+    let key = [0; 32];
+    let hash = bake::settings_hash(&key);
+    for i in 0..key.len() {
+        let mut changed = key;
+        changed[i] = 1;
+        assert_ne!(hash, bake::settings_hash(&changed), "ignored input byte {i}");
+    }
 }
 
 #[test]

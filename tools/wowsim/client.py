@@ -25,7 +25,7 @@ from wowsim.boot import (  # noqa: E402
     count_lua51_constants,
     discover_all_addons,
 )
-from wowsim.blizzard_data import install_enums_and_constants, install_global_strings  # noqa: E402
+from wowsim.blizzard_data import atlases, font_globals, install_enums_and_constants, install_global_strings  # noqa: E402
 from wowsim.blizzard_shared import boot_blizzard_shared, install_shared_xml_templates  # noqa: E402
 from wowsim.blizzard_ui import boot_blizzard_ui  # noqa: E402
 from wowsim.framexml import _apply_element_body, apply_template, load_xml_file  # noqa: E402
@@ -59,6 +59,17 @@ def _run_sim_base_lua(lua, py_api_table, specs, files, event):
     global _SIM_BASE_BC
     if _SIM_BASE_BC is None:
         _SIM_BASE_BC = luagame.bytecode(_SIM_BASE_LUA, "@sim_base.lua")
+
+    def atlas(name):
+        return atlases().get(name.lower()) if isinstance(name, str) else None
+
+    def get_atlas_info(name):
+        info = atlas(name)
+        return lua.table_from(info) if info else None
+
+    py_api_table.atlas = atlas
+    py_api_table.get_atlas_info = get_atlas_info
+    lua.execute(font_globals(), name="@Blizzard_Fonts_Shared")
     lua.execute(_SIM_BASE_BC, py_api_table)
     import work_budget
 
@@ -185,44 +196,7 @@ class WoWSim:
         self._renderer = None
 
     # ---- Python callbacks exposed to Lua as SIM_PY ----
-    _atlas_store: Any = None
-
-    @classmethod
-    def _get_atlas_store(cls) -> Any:
-        if cls._atlas_store is None:
-            from wowsim.pack_assets import AssetStore
-            cls._atlas_store = AssetStore()
-        return cls._atlas_store
-
     def _py_api(self) -> Dict[str, Any]:
-        def get_atlas_info(name: str) -> Any:
-            if not name:
-                return None
-            if self._renderer:
-                info = self._renderer.script("return C_Texture.GetAtlasInfo(...)", args=name)
-                if info:
-                    return self.lua.table_from(info)
-                atlas = self._get_atlas_store().get_atlas_info(str(name))
-                if atlas is not None:
-                    return self.lua.table_from({
-                        "width": atlas.override_width or atlas.width,
-                        "height": atlas.override_height or atlas.height,
-                        "file": atlas.file_data_id,
-                        "leftTexCoord": atlas.left_uv,
-                        "rightTexCoord": atlas.right_uv,
-                        "topTexCoord": atlas.top_uv,
-                        "bottomTexCoord": atlas.bottom_uv,
-                        "tilesHorizontally": atlas.tiles_h,
-                        "tilesVertically": atlas.tiles_v,
-                    })
-                return None
-            return self.lua.table_from({
-                "width": 32, "height": 32, "file": 0,
-                "leftTexCoord": 0.0, "rightTexCoord": 1.0,
-                "topTexCoord": 0.0, "bottomTexCoord": 1.0,
-                "tilesHorizontally": False, "tilesVertically": False,
-            })
-
         def apply_xml_template(frame: Any, tmpl: str) -> None:
             if tmpl and self._xml_templates:
                 apply_template(self, frame, str(tmpl), self._xml_templates)
@@ -268,7 +242,6 @@ class WoWSim:
             return self.lua.table_from(names)
 
         api: Dict[str, Any] = {
-            "get_atlas_info": get_atlas_info,
             "apply_xml_template": apply_xml_template,
             "resolve_xml_intrinsic": resolve_xml_intrinsic,
             "apply_xml_intrinsic": apply_xml_intrinsic,
@@ -795,7 +768,7 @@ class WoWSim:
         return self.window_frame()
 
     def _start_renderer(self):
-        from wowsim.native import CRATE, Session
+        from wowsim.native import Session
 
         renderer = self._renderer = Session(self.addon_root)
         renderer.call("display", width=self.screen_w, height=self.screen_h,
@@ -804,7 +777,7 @@ class WoWSim:
         def query(code):
             return tuple(renderer.script(code, name="@scenario.lua"))
 
-        art = (CRATE / "src/art.lua").read_text(encoding="utf8")
+        art = (luagame.WOWSIM / "src/art.lua").read_text(encoding="utf8")
         self.lua.execute(art, self.lua.table_from(renderer.map_art(), recursive=True))
         snapshot = Path(__file__).with_name("snapshot.lua").read_text(encoding="utf8")
         self._snapshot = self.lua.execute(snapshot, query)

@@ -2,34 +2,15 @@ use super::*;
 use image::Image;
 use std::collections::BTreeSet;
 
-static STORAGE: std::sync::LazyLock<wc_nav::casc::Storage> =
-    std::sync::LazyLock::new(|| wc_nav::casc::Storage::open(None).unwrap());
-fn texture(id: u32) -> Vec<u8> {
-    STORAGE
-        .read(id)
-        .unwrap()
-        .unwrap_or_else(|| panic!("CASC texture {id}"))
-}
-
 #[test]
 fn assets() {
-    #[derive(serde::Deserialize)]
-    struct Index {
-        manifest: BTreeMap<String, u32>,
-        atlases: BTreeMap<String, serde::de::IgnoredAny>,
-    }
-    let cache = pack::cache_dir();
-    let index: Index = serde_pickle::from_slice(
-        &fs::read(cached_file(&cache, "db2_indexes_v2-", ".pkl")).unwrap(),
-        Default::default(),
-    )
-    .unwrap();
-    assert!(index.manifest.len() > 100000 && index.atlases.len() > 15000);
-    let meta: V = serde_json::from_slice(
-        &fs::read(cached_file(&cache, "ui_source_meta-", ".json")).unwrap(),
-    )
-    .unwrap();
-    let fonts = &meta["font_objects"];
+    let cache = pack::cache_dir().unwrap();
+    let read =
+        |file: &str| serde_json::from_slice::<V>(&fs::read(cache.join(file)).unwrap()).unwrap();
+    assert!(read("native.json")["manifest_entries"].as_u64().unwrap() > 100000);
+    let atlases = read("atlases.json");
+    assert!(atlases.as_object().unwrap().len() > 15000);
+    let fonts = read("font_objects.json");
     assert!(fonts.as_object().unwrap().len() >= 100);
     let files = fs::read_dir(cache.join("fonts"))
         .unwrap()
@@ -76,7 +57,6 @@ fn assets() {
         assert_eq!(fonts["GameFontHighlight"]["color"][i].as_f64(), Some(1.));
     }
     session(&root(), &[], |s| {
-        let mut art = Assets::default();
         for addon in ["WowCompanion", "WowCompanion_Window"] {
             for f in fs::read_dir(root().join(addon).join("Art")).unwrap() {
                 let p = f.unwrap().path();
@@ -104,9 +84,7 @@ fn assets() {
             r"Interface\Minimap\UI-Minimap-Background",
             r"Interface\Minimap\MiniMap-TrackingBorder",
         ] {
-            let id = index.manifest[&format!("{path}.blp").to_lowercase()];
-            art.decode(&id.to_string(), &texture(id)).unwrap();
-            assert!(art.get(&id.to_string()).is_some(), "{path} {id}");
+            assert!(s.sim.assets().get(path).is_some(), "{path}");
         }
         let mut names = [
             r"CircleMask",
@@ -147,7 +125,7 @@ fn assets() {
             names.push(name)
         }
         for name in names {
-            assert!(index.atlases.contains_key(&name), "{name}");
+            assert!(atlases.get(&name).is_some(), "{name}");
             let pix = s
                 .sim
                 .assets()
@@ -374,10 +352,7 @@ impl Workbench<'_, '_, '_> {
 }
 #[test]
 fn live() {
-    let mut pack = pack::Pack::load(&root(), &[]).unwrap();
-    for id in [133604, 134355] {
-        pack.texture(id, &texture(id)).unwrap();
-    }
+    let pack = pack::Pack::load(&root(), &[]).unwrap();
     prepared(&pack, |main| {
         prepared(&pack, |compare| {
             let mut app = Workbench {

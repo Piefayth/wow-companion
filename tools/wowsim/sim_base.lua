@@ -467,11 +467,18 @@ C_GamePad = {
 		return rev[tonumber(idx) or 0]
 	end,
 }
+function REGION_METHODS:SetAtlas(name, useSize)
+    self.atlas = name
+    if useSize then
+        local a = SIM_PY.atlas(name)
+        if a then self:SetSize(a.width, a.height) end
+    end
+end
 C_Texture = {
 	GetAtlasInfo = function(name)
 		return SIM_PY.get_atlas_info(tostring(name))
 	end,
-	GetAtlasExists = function(name) return C_Texture.GetAtlasInfo(name) ~= nil end,
+	GetAtlasExists = function(name) return SIM_PY.atlas(name) ~= nil end,
 	GetAtlasID = function() return 0 end,
 	GetAtlasElementID = function() return 0 end,
 	GetAtlasElements = function() return {} end,
@@ -1975,7 +1982,6 @@ end
 -- Forever 1.60.1 C++ engine bindings & system APIs
 CreateFontFamily = CreateFontFamily or function(name, members) return CreateFont(name) end
 GetBindingText = GetBindingText or function(key) return tostring(key or "") end
--- Headless scenario widgets have no atlas resolver.
 InputIconTextureSetUtility = { GetNormalActiveInputIconButtonTexture = function() return nil end }
 SetPortraitTextureFromCreatureDisplayID = SetPortraitTextureFromCreatureDisplayID or function() end
 IsUsingGamepad = IsUsingGamepad or function() return SIM_MOUSE_MODE == false end

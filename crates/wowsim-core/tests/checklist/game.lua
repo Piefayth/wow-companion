@@ -1,12 +1,6 @@
 for i,name in ipairs({"Hated","Hostile","Unfriendly","Neutral","Friendly","Honored","Revered","Exalted"}) do
     _G["FACTION_STANDING_LABEL"..i]=name
 end
-local instructionClock = debugprofilestop
-function useClock()
-    debug.counter()
-    debugprofilestop = instructionClock
-end
-debug.counter(false)
 BUILT, NOW, CLOCK, MOUSE = false, 0, 0, false
 GetServerTime = function() return NOW end
 debugprofilestop = function() CLOCK = CLOCK + 0.01 return CLOCK end
@@ -40,7 +34,6 @@ C_TooltipInfo.GetHyperlink = function(link)
 	if TIPS == "bare" then return {} end
 	return { lines = { { leftText = "Creature " .. id, type = 2 }, { leftText = id % 4 == 0 and ("Title " .. id) or "Level 5", type = 0 } } }
 end
-C_Texture.GetAtlasInfo = function() return { width = 32, height = 32 } end
 C_GamePad.GetActiveDeviceID = function() return 0 end
 C_GamePad.GetDeviceMappedState = function() return STICKS and { sticks = STICKS } end
 C_GamePad.StickIndexToConfigName = function(i) return i == 0 and "Movement" or "Camera" end

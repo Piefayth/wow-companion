@@ -14,7 +14,7 @@ _TOC_TAG_RE = re.compile(r"\[([A-Za-z]+)\s+([^\]]+)\]")
 
 
 def _parse_toc_file_line(line: str, game_types: FrozenSet[str] = FOREVER_GAME_TYPES) -> Optional[str]:
-    """Parse a TOC file line, evaluating [Family] and [AllowLoadGameType ...]/[ExcludeLoadGameType ...] directives."""
+    """Resolve family paths and select the files the in-game client loads."""
     if "[Family]" in line:
         line = line.replace("[Family]", "Mainline")
     if "[Game]" in line:
@@ -24,6 +24,8 @@ def _parse_toc_file_line(line: str, game_types: FrozenSet[str] = FOREVER_GAME_TY
         for directive, raw_vals in tags:
             vals = {v.strip().lower() for v in raw_vals.replace(",", " ").split() if v.strip()}
             d = directive.lower()
+            if d == "allowload" and not vals.intersection(("game", "both")):
+                return None
             if d == "allowloadgametype" and not (vals & game_types):
                 return None
             if d == "excludeloadgametype" and (vals & game_types):

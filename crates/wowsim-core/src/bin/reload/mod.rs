@@ -89,7 +89,7 @@ fn installed(opt: &Options, root: &Path, config: &mut V) -> Result<V> {
     let (account, dir) = character(opt.character.as_deref())?;
     let who = dir.file_name().unwrap().to_string_lossy();
     let (player, realm) = who.split_once('-').ok_or("expected Character-Realm")?;
-    let build = installation::build()?;
+    let build = installation::build()?.version;
     let (version, number) = build.rsplit_once('.').ok_or("invalid client build")?;
     config["version"] = json!(version);
     config["build"] = json!(number);

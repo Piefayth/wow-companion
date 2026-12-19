@@ -42,12 +42,8 @@ pub(crate) fn addons_dir() -> Option<PathBuf> {
     Settings::load().get("addons").map(PathBuf::from)
 }
 
-/// The Forever client folder (`...\_forever_`), two parents above `Interface\AddOns`.
 pub(crate) fn client_dir() -> Option<PathBuf> {
-    let addons = addons_dir()?;
-    let interface = addons.parent()?;
-    let client = interface.parent()?;
-    Some(client.to_path_buf())
+    settings::client_dir(&addons_dir()?).map(Path::to_path_buf)
 }
 
 /// `.build.info` beside the `_forever_` client folder.
@@ -60,69 +56,14 @@ pub(crate) fn build_info_from_client(client: &Path) -> Option<PathBuf> {
     Some(client.parent()?.join(".build.info"))
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct InstalledBuild {
-    pub(crate) version: String,
-    pub(crate) build_key: String,
-}
-
-/// Active Forever (`Product == "wowf"`, `Active == "1"`) row in `.build.info`.
-pub(crate) fn installed() -> io::Result<Option<InstalledBuild>> {
-    let Some(path) = build_info_path() else {
-        return Ok(None);
-    };
+pub(crate) fn installed() -> io::Result<Option<wc_casc::Build>> {
+    let Some(path) = build_info_path() else { return Ok(None) };
     installed_from_path(&path)
 }
 
-pub(crate) fn installed_from_path(path: &Path) -> io::Result<Option<InstalledBuild>> {
-    if !path.is_file() {
-        return Ok(None);
-    }
-    let raw = fs::read_to_string(path)?;
-    installed_from_text(&raw)
-}
-
-pub(crate) fn installed_from_text(raw: &str) -> io::Result<Option<InstalledBuild>> {
-    let text = raw.strip_prefix('\u{feff}').unwrap_or(raw);
-    let mut lines = text.lines();
-    let Some(header_line) = lines.next() else {
-        return Ok(None);
-    };
-    let keys: Vec<&str> = header_line
-        .trim_end_matches('\r')
-        .split('|')
-        .map(|col| col.split('!').next().unwrap_or(col))
-        .collect();
-    let col_idx = |name: &str| keys.iter().position(|&k| k == name);
-    let Some(i_prod) = col_idx("Product") else {
-        return Ok(None);
-    };
-    let Some(i_active) = col_idx("Active") else {
-        return Ok(None);
-    };
-    let i_ver = col_idx("Version");
-    let i_bkey = col_idx("Build Key");
-
-    let mut active = Vec::new();
-    for line in lines {
-        let line = line.trim_end_matches('\r');
-        if line.is_empty() {
-            continue;
-        }
-        let cols: Vec<&str> = line.split('|').collect();
-        if cols.get(i_prod).copied() == Some("wowf") && cols.get(i_active).copied() == Some("1") {
-            let version = i_ver.and_then(|i| cols.get(i)).copied().unwrap_or("").to_owned();
-            let build_key = i_bkey.and_then(|i| cols.get(i)).copied().unwrap_or("").to_owned();
-            active.push(InstalledBuild { version, build_key });
-        }
-    }
-    if active.len() > 1 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Multiple active Forever installs in .build.info",
-        ));
-    }
-    Ok(active.into_iter().next())
+fn installed_from_path(path: &Path) -> io::Result<Option<wc_casc::Build>> {
+    if !path.is_file() { return Ok(None); }
+    wc_casc::Build::active(path.parent().unwrap(), &fs::read_to_string(path)?)
 }
 
 /// Client version recorded in `%LOCALAPPDATA%\wow-companion\character.txt`, e.g. `1.60.1.71427`.
@@ -161,7 +102,7 @@ pub(crate) fn parse_exported_build(text: &str) -> Option<String> {
 }
 
 pub(super) fn local_build() -> io::Result<Option<String>> {
-    Ok(installed()?.map(|row| row.version).filter(|v| !v.is_empty()).or_else(exported_build))
+    Ok(installed()?.map(|row| row.version).or_else(exported_build))
 }
 
 pub(crate) fn game_build() -> io::Result<String> {

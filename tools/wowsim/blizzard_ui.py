@@ -19,18 +19,14 @@ _ANCHORS: Optional[dict] = None
 
 
 def _xml_anchors() -> dict:
-    """Every named frame's own anchors in Blizzard's XML for this build (`game.UI_SOURCE`)."""
+    """Every named frame's own anchors in the XML recorded by the WoWSim pack."""
     global _ANCHORS
     if _ANCHORS is not None:
         return _ANCHORS
     import xml.etree.ElementTree as ET
 
-    import game
-
-    if not game.UI_SOURCE:
-        raise RuntimeError(game.UI_SOURCE_MISSING)
     out: dict = {}
-    for path in sorted((Path(game.UI_SOURCE) / "Interface").rglob("*.xml")):
+    for path in sorted((luagame.ui_source() / "Interface").rglob("*.xml")):
         try:
             root = ET.parse(path).getroot()
         except ET.ParseError:

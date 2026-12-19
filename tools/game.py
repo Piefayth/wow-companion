@@ -11,7 +11,6 @@ whose house a tool reads unless told another.
     game.house()     # that faction, or exit asking for the house
     game.DATA        # the player's data, player/: every tool's path to it starts here (from a
                      # worktree, the main checkout's, read only: a write there is refused loudly)
-    game.UI_SOURCE   # Blizzard's UI source for this build (docs/wow-ui-source), or None
     game.companion() # the player's companion a tool runs (`strip --send` reaches the running one through it)
     game.money(31046)     # "3g10s46c": every money value a tool says, its coins named (310 is "3s10c")
     game.copper("3s10c")  # 310: money words read back, the way an agent writes them
@@ -67,15 +66,8 @@ def _checkout(root):
     return os.path.dirname(gitdir)
 
 
-# Blizzard's UI source for this build: never tracked, cloned into the main checkout's docs/ (CLAUDE.md),
-# so a worktree reads that one (a fresh worktree had none, and the tests' stand-ins of the game's
-# frames answered no widget method: "CopyFontObject (a nil value)", 2026-12-05); None when not cloned
-_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_ROOT = os.path.dirname(_TOOLS)
 CHECKOUT = _checkout(_ROOT)
-UI_SOURCE = next((p for p in (os.path.join(r, "docs", "wow-ui-source") for r in (_ROOT, _checkout(_ROOT)))
-                  if os.path.isdir(os.path.join(p, "Interface"))), None)
-UI_SOURCE_MISSING = ("Blizzard's UI source is not cloned: git clone --depth 1 -b forever "
-                     "https://github.com/Gethe/wow-ui-source docs/wow-ui-source (in the main checkout)")
 
 
 def companion():

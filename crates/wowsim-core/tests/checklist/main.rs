@@ -93,7 +93,14 @@ impl Game {
     fn journal_world_base() -> Self {
         static ENGINE: LazyLock<String> = LazyLock::new(engine);
         let mut g = Self::ui();
-        g.exec("MAP,CHILD,PARENT,NEIGHBOUR,MW,MH=7,9,1,77,380,260");
+        g.exec("MAP,CHILD,PARENT,NEIGHBOUR,MW,MH=7,9,1,77,380,260
+            local instructionClock = debugprofilestop
+            function useClock()
+                debug.counter()
+                debugprofilestop = instructionClock
+            end
+            debug.counter(false)
+            C_Texture.GetAtlasInfo = function() return { width = 32, height = 32 } end");
         g.fixture("game");
         g.exec("HIDE,TIPS,SEED={},'whole',71346");
         g.fixture("secrets");

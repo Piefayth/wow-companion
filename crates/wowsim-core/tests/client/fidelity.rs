@@ -25,6 +25,46 @@ fn compare(path: &str, expected: &V, actual: &V) -> usize {
 }
 
 #[test]
+fn atlas_size_uses_member_metadata_with_and_without_a_packed_image() {
+    let probe = r#"
+        local name = "House-Drawing-Stone-BG"
+        local info = assert(C_Texture.GetAtlasInfo(name))
+        local full = assert(C_Texture.GetAtlasInfo(name .. "_2x"))
+        assert(info.width == 600 and info.height == 400)
+        assert(full.width == 1200 and full.height == 800)
+        assert(C_Texture.GetAtlasInfo("unit_barmask_2x"))
+        assert(C_Texture.GetAtlasInfo("unit_barmask") == nil)
+        local quest = assert(C_Texture.GetAtlasInfo("questnormal"))
+        assert(quest.width == 32 and quest.height == 32)
+        local check = assert(C_Texture.GetAtlasInfo("auctionhouse-icon-checkmark"))
+        assert(check.width == 9 and check.height == 11)
+        -- A zero-area duplicate follows the usable cursor in UiTextureAtlasMember.
+        local cursor = assert(C_Texture.GetAtlasInfo("cursor_transmogrify_128"))
+        assert(cursor.width == 128 and cursor.height == 128)
+        assert(C_Texture.GetAtlasInfo("Missing-WoWSim-Atlas") == nil)
+        local t = UIParent:CreateTexture()
+        t:SetSize(13, 17)
+        C_Texture.GetAtlasInfo = function() error("SetAtlas requested a table") end
+        assert(t:SetAtlas("unit_barmask", true) == nil)
+        assert(t:GetWidth() == 13 and t:GetHeight() == 17)
+        t:SetAtlas(nil, true)
+        assert(t:GetWidth() == 13 and t:GetHeight() == 17)
+        t:SetAtlas(name, false)
+        assert(t:GetWidth() == 13 and t:GetHeight() == 17)
+        t:SetAtlas(name, true)
+        assert(t:GetWidth() == info.width and t:GetHeight() == info.height)
+        t:SetAtlas("questnormal", true)
+        assert(t:GetWidth() == quest.width and t:GetHeight() == quest.height)
+        t:SetAtlas("auctionhouse-icon-checkmark", true)
+        assert(t:GetWidth() == check.width and t:GetHeight() == check.height)
+        t:SetAtlas("cursor_transmogrify_128", true)
+        assert(t:GetWidth() == cursor.width and t:GetHeight() == cursor.height)
+    "#;
+    platform(&BTreeMap::new(), &[], false).exec(probe).unwrap();
+    session(&root(), &[], |s| s.sim.exec(probe).unwrap());
+}
+
+#[test]
 fn golden() {
     let mut sim = platform(&BTreeMap::new(), &[], false);
     let result = sim

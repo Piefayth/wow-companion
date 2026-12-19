@@ -28,6 +28,7 @@ function Platform()
     setmetatable(_G,{__index=strings,__newindex=function(t,k,v) strings[k]=nil rawset(t,k,v) end})
     UIParent._pw,UIParent._ph=1280,800
     SIM_MOUSE_MODE,SIM_LOGGED_IN=false,false
+    return data.atlases
 end
 local shared={}
 function Shared(owner,fn)

@@ -81,17 +81,12 @@ fn map_overlays() {
         .find_map(|line| line.strip_prefix("build = \"")?.strip_suffix("\","))
         .unwrap();
     let rows = |table: &str, fields: &str| {
-        let t = wc_nav::gamedata::load_table(build, table).unwrap();
-        let columns: Vec<_> = fields
-            .split_whitespace()
-            .map(|c| t.col(c).unwrap())
-            .collect();
-        t.rows
-            .iter()
+        let columns: Vec<_> = fields.split_whitespace().collect();
+        db2(build, table)
             .map(|r| {
                 columns
                     .iter()
-                    .map(|&c| t.get(r, c).parse::<i64>().unwrap())
+                    .map(|&c| r[c].parse::<i64>().unwrap())
                     .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>()

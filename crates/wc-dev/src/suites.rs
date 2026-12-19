@@ -335,6 +335,7 @@ pub fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
     }
     if any(|p| {
         p.starts_with("crates/wc-nav/")
+            || p.starts_with("crates/wc-casc/")
             || p.starts_with("addon/WowCompanion_Nav/")
             || p.starts_with("addon/WowCompanion_Travel/")
             || p.starts_with("addon/WowCompanion_Walk")
@@ -359,7 +360,10 @@ pub fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
     if any(|p| p.starts_with("crates/wowsim-core/") || p.starts_with("addon/")) {
         wowsim_suites(changed, &mut cargo);
     }
-    // Non-addon / non-wowsim-core runtime inputs into specific wowsim-core suites.
+    if any(|p| p.starts_with("crates/wc-casc/")) {
+        push_unique(&mut cargo, CLIENT);
+        push_unique(&mut cargo, AGENT);
+    }
     if any(|p| {
         p.starts_with("tools/channel_traces/")
             || matches!(
@@ -380,8 +384,7 @@ pub fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
     if any(|p| {
         matches!(
             p,
-            "crates/wc-nav/src/casc.rs"
-                | "tools/luagame_ui.lua"
+            "tools/luagame_ui.lua"
                 | "tools/wowsim/probe.lua"
                 | "tools/wowsim/forever_1601_golden.json"
                 | "tools/wowsim/forever_1601_engine_data.json"
@@ -460,8 +463,9 @@ pub fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
     cargo
 }
 
+pub const WOWSIM_EXE: &str = "crates/wowsim-core/target/release/wowsim.exe";
 pub const PREBUILT: [(&str, &str); 2] = [
-    ("WC_WOWSIM_EXE", "crates/wowsim-core/target/release/wowsim.exe"),
+    ("WC_WOWSIM_EXE", WOWSIM_EXE),
     ("WOW_COMPANION_EXE", "target/debug/wow-companion.exe"),
 ];
 

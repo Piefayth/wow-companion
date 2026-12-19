@@ -15,21 +15,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compendium
 import luagame
-import game
 import places_fusion as pf
 import pack_publish
 import places_pack as pp
 import places_truth as pt
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def setUpModule():
-    settings = patch.object(game, "addons", return_value=None)
-    settings.start()
-    unittest.addModuleCleanup(settings.stop)
-
-
 ADDON = ROOT / "addon" / "Harvest_Checklist"
 
 

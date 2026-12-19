@@ -9,7 +9,6 @@ mod stream;
 mod thirdparty;
 #[path = "../shared/platform.rs"]
 mod platform;
-use platform::cached_file;
 mod visuals;
 
 pub(crate) fn root() -> PathBuf {

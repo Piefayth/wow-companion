@@ -1,7 +1,7 @@
 use super::*;
 #[path = "../client/fidelity.rs"]
 mod fidelity;
-use xml::reader::{EventReader, XmlEvent};
+use pack::ui::flavor;
 
 fn directory(var: &str, path: &str) -> PathBuf {
     env::var_os(var).map(PathBuf::from).unwrap_or_else(|| path.into())
@@ -14,26 +14,7 @@ fn staged() -> PathBuf {
 }
 use platform::{UI, text};
 fn xml(path: &Path) -> V {
-    let mut stack = vec![];
-    for event in EventReader::from_str(&text(path)) {
-        match event.unwrap_or_else(|e| panic!("{}: {e}", path.display())) {
-            XmlEvent::StartElement { name, attributes, .. } => {
-                let mut a = BTreeMap::new();
-                for attr in attributes {
-                    a.insert(attr.name.local_name, attr.value);
-                }
-                stack.push(json!({"tag":name.local_name,"a":a,"children":[]}));
-            }
-            XmlEvent::Characters(t) | XmlEvent::CData(t) => stack.last_mut().unwrap()["text"] = json!(t),
-            XmlEvent::EndElement { .. } => {
-                let node = stack.pop().unwrap();
-                let Some(parent) = stack.last_mut() else { return node };
-                parent["children"].as_array_mut().unwrap().push(node);
-            }
-            _ => {}
-        }
-    }
-    panic!("empty XML {}", path.display())
+    pack::ui::xml(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
 fn load(path: &Path, dir: &Path, out: &mut Vec<V>) {
@@ -69,26 +50,6 @@ fn load(path: &Path, dir: &Path, out: &mut Vec<V>) {
     }
     expand(&xml(path), path, dir, out)
 }
-fn flavor(line: &str) -> Option<String> {
-    let mut value = line.replace("[Family]", "Mainline").replace("[Game]", "Camelot");
-    while let Some((head, tail)) = value.split_once('[') {
-        let Some((tag, end)) = tail.split_once(']') else { break };
-        let Some((name, values)) = tag.split_once(' ') else {
-            break;
-        };
-        let yes = values
-            .split([',', ' '])
-            .any(|v| v.eq_ignore_ascii_case("mainline") || v.eq_ignore_ascii_case("camelot"));
-        match name.to_ascii_lowercase().as_str() {
-            "allowloadgametype" if !yes => return None,
-            "excludeloadgametype" if yes => return None,
-            "allowloadgametype" | "excludeloadgametype" => value = format!("{head}{end}"),
-            _ => break,
-        }
-    }
-    Some(value.trim().into())
-}
-
 fn specs(dir: &Path, accept: impl Fn(&str) -> bool) -> BTreeMap<String, V> {
     let mut all = BTreeMap::new();
     for e in fs::read_dir(dir).unwrap() {
