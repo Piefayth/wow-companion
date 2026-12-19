@@ -13,7 +13,7 @@
     --line: #262e3b; --line-soft: #1f2631;
     --text: #e6ecf5; --muted: #95a1b5; --faint: #627085;
     --green: #3ddc97; --amber: #f5b942; --red: #f26464; --blue: #5aa9ff; --teal: #4fd1b5;
-    --green-t: #8af0c4; --amber-t: #ffd782; --red-t: #ff9a9a; --blue-t: #9accff; --purple-t: #c4b5fd;
+    --green-t: #8af0c4; --amber-t: #ffd782; --red-t: #ff9a9a; --blue-t: #9accff; --cyan-t: #67e8f9; --purple-t: #c4b5fd;
     --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
     --tap: 32px;
   }
@@ -228,11 +228,11 @@
   .p0 { color: var(--red-t); } .p1 { color: var(--amber-t); } .p2 { color: var(--blue-t); }
   .p3 { color: var(--purple-t); } .p4 { color: var(--muted); }
   .s-ask { color: var(--red-t); } .s-wait { color: var(--amber-t); } .s-run { color: var(--blue-t); }
-  .s-check { color: #67e8f9; } .s-review { color: var(--purple-t); }
+  .s-check { color: var(--cyan-t); } .s-review { color: var(--purple-t); }
   .s-merge { color: var(--teal); } .s-ok { color: var(--green-t); } .s-quiet { color: var(--faint); }
   .empty { color: var(--faint); font-size: 13px; padding: 24px 4px; text-align: center; }
 
-  /* Each step gets one column, including earlier attempts. */
+  /* Each column includes the step's earlier attempts. */
   .track { display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); column-gap: 6px; margin-top: 8px; }
   .tk { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; }
   .tk.todo { color: var(--muted); }
@@ -683,14 +683,18 @@ function trackHtml(c) {
     id === 'work' || id === active || c.gates?.includes(id) || s.tally?.[STEPS[id].tally] > 0 ||
     (id === 'merge' && c.produced?.change) || (id === 'apply' && c.produced?.action));
   const at = steps.indexOf(active);
+  const fx = r?.effects;
+  const finished = ok => s.stage === 'decide' && !ok ? 'fail' : 'done';
   function standing(id, i) {
     if (s.stage === 'done') return 'done';
     if (id === active) return 'now ' + STEPS[id].tone;
     if (id === 'work') return r ? 'done' : 'todo';
+    if (id === 'checks' && s.stage === 'base_broken') return 'fail';
     const vote = r?.votes?.[id];
-    if (vote) return vote.verdict === 'fail' ? 'fail' : 'done';
-    if (i < at || (id === 'merge' && r?.effects?.landed) || (id === 'apply' && r?.effects?.applied)) return 'done';
-    return 'todo';
+    if (vote) return finished(vote.verdict !== 'fail');
+    if (id === 'after_merge' && fx?.after_merge_ok != null) return finished(fx.after_merge_ok);
+    if (id === 'apply' && fx?.applied) return finished(fx.applied.ok);
+    return i < at || (id === 'merge' && fx?.landed) ? 'done' : 'todo';
   }
   return `<div class="track" style="--n:${Math.max(4, steps.length)}">${steps.map((id, i) => {
     const st = STEPS[id];
