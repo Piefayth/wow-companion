@@ -347,7 +347,7 @@ fn logout(s: &mut Session, root: &Path, saves: &[PathBuf], out: &Path) -> Result
         if name == "Harvest" || !toc.is_file() {
             continue;
         }
-        let toc = wowsim_core::boot::parse(&fs::read_to_string(toc)?);
+        let toc = wowsim_core::boot::parse(&wowsim_core::record::read_addon_string(&toc)?);
         let Some(vars) = toc.metadata.get("SavedVariables") else {
             continue;
         };

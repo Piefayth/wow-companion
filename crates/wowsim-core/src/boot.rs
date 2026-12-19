@@ -243,8 +243,7 @@ unsafe fn load_files(
                 ffi::lua_settop(l, top);
                 return Err(Error(format!("unsupported TOC entry {rel}")));
             }
-            crate::record::file(&path);
-            let mut bytes = fs::read(&path).map_err(|e| Error(format!("{rel}: {e}")))?;
+            let mut bytes = crate::record::read_addon(&path).map_err(|e| Error(format!("{rel}: {e}")))?;
             let mut covered = false;
             if let Some(chunks) = coverage {
                 let source = coverage_source()?.join("addon");
@@ -498,8 +497,10 @@ mod tests {
     use crate::{assets::Assets, text::Fonts, tree::Tree};
 
     fn boot(graph: &BTreeMap<String, Toc>) -> Result<Simulator> {
-        let bytes = include_bytes!("../../../addon/WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf");
-        let font = ab_glyph::FontArc::try_from_slice(bytes).unwrap();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../addon/WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf");
+        let bytes = crate::record::read_addon(&path)?;
+        let font = ab_glyph::FontArc::try_from_vec(bytes).unwrap();
         let mut sim = Simulator::new(Tree::new(100, 100, Fonts::new(font)), Assets::default(), &[])?;
         sim.exec("C_AddOns, log, events = {}, {}, {}")?;
         let l = sim.raw_state();

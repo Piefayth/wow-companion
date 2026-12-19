@@ -119,7 +119,7 @@ local function egObj(id, name, wins, map, x, y)
     CompendiumEGLink.object[id] = table.concat({ name, "3", wins or "", pts, "", "", "1", "3" }, "\t")
 end
 
--- Entities covering EVERY ONE of the 16 FX.PICKS + 7 extra services + bank variants
+-- Entities covering 16 of the 17 FX.PICKS (all except honor) + 7 extra services + bank variants
 egNpc(7001, "Verna Plainvendor", "Weaponsmith", "A", "merchant", 1431, 710, 440, "", "", "A5")
 CompendiumEGLink.vendor[7001] = "i5004,100,1,-1,////\t1\t3"
 

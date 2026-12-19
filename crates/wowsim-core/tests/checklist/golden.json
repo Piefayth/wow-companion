@@ -685,6 +685,11 @@
           "here": 2,
           "unchecked": 0
         },
+        "honor": {
+          "all": 0,
+          "here": 0,
+          "unchecked": 0
+        },
         "inn": {
           "all": 1,
           "best": {

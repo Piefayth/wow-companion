@@ -12,7 +12,6 @@ use serde_json::Value as JsonValue;
 use std::{
     collections::BTreeMap,
     ffi::{CStr, CString, c_int, c_void},
-    fs,
     path::Path,
     rc::Rc,
     time::Instant,
@@ -596,6 +595,21 @@ impl Simulator {
 
     /// Capture an exact byte-for-byte snapshot of the Lua arena and all Rust host state.
     pub fn snapshot(&self) -> Snapshot {
+        // Exhaustiveness guard: any new field on `Host` must be snapshotted/restored or
+        // explicitly classified here as immutable or external to the VM.
+        let _exhaustive = |h: &Host| {
+            let Host {
+                arena: _,
+                tree: _,
+                assets: _,
+                start: _,
+                addons: _,
+                alloc_trace: _,
+                coverage_chunks: _,
+                coverage_file: _,
+                coverage_hits: _,
+            } = h;
+        };
         unsafe {
             Snapshot {
                 arena: (*(&raw const (*self.host).arena)).snapshot(),
@@ -648,8 +662,7 @@ impl Simulator {
     }
 
     pub fn exec_file_named(&mut self, path: &Path, name: &str) -> Result<()> {
-        crate::record::file(path);
-        let bytes = fs::read(path)?;
+        let bytes = crate::record::read_addon(path)?;
         let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
         unsafe {
             ffi::protect(self.l, |l| {
@@ -1164,5 +1177,485 @@ mod tests {
                 .iter()
                 .any(|s| s["stack"].as_str().unwrap().contains("armed"))
         );
+    }
+
+    /// Direct proof of `Simulator::snapshot`/`restore` (covering `Arena::restore`, `Tree::restore`,
+    /// `Host::addons`, and `Host::alloc_trace`): a restored VM after heavy mutation across every
+    /// Lua and Rust state class must match an identically built fresh VM byte-for-byte.
+    #[test]
+    fn snapshot_restore_matches_fresh_vm_across_all_state() {
+        use crate::tree::{Kind, Map};
+        use std::{env, fs, path::PathBuf};
+
+        struct TempDir(PathBuf);
+        impl Drop for TempDir {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let tmp = TempDir(env::temp_dir().join(format!(
+            "wowsim-restore-proof-{}",
+            std::process::id()
+        )));
+        let _ = fs::remove_dir_all(&tmp.0);
+        let eager_dir = tmp.0.join("EagerMod");
+        let lazy_dir = tmp.0.join("LazyMod");
+        fs::create_dir_all(&eager_dir).unwrap();
+        fs::create_dir_all(&lazy_dir).unwrap();
+        fs::write(
+            eager_dir.join("EagerMod.toc"),
+            "## SavedVariables: EagerDB\nEagerMod.lua\n",
+        )
+        .unwrap();
+        fs::write(
+            eager_dir.join("EagerMod.lua"),
+            r#"
+            local f = CreateFrame("Frame")
+            f:RegisterEvent("ADDON_LOADED")
+            f:SetScript("OnEvent", function(_, _, name)
+                if name == "EagerMod" then EAGER_LOADED = EagerDB.tag end
+            end)
+            "#,
+        )
+        .unwrap();
+        fs::write(
+            lazy_dir.join("LazyMod.toc"),
+            "## LoadOnDemand: 1\n## SavedVariables: LazyDB\nLazyMod.lua\n",
+        )
+        .unwrap();
+        fs::write(lazy_dir.join("LazyMod.lua"), "LAZY_FILE_RAN = true").unwrap();
+
+        let make_sim = || {
+            let bytes = crate::record::read_addon(
+                &crate::offline::addon().join("WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf"),
+            )
+            .unwrap();
+            let font = ab_glyph::FontArc::try_from_vec(bytes).unwrap();
+            let mut tree = Tree::new(1280, 800, Fonts::new(font));
+            tree.world.maps.insert(
+                1454,
+                Map {
+                    name: "Orgrimmar".into(),
+                    kind: 3,
+                    parent: 1414,
+                    bounds: Some((1, [-3680., -5083., 1338., 2274.])),
+                },
+            );
+            Simulator::new(tree, Assets::default(), &[]).unwrap()
+        };
+
+        let setup_state = |sim: &mut Simulator, addons_root: &Path| {
+            sim.manage_addons(
+                addons_root,
+                &[],
+                BTreeMap::from([
+                    (
+                        "EagerMod".into(),
+                        b"EagerDB = { count = 3, tag = 'saved' }".to_vec(),
+                    ),
+                    (
+                        "LazyMod".into(),
+                        b"LazyDB = { from = 'snap', items = { 10, 20 } }".to_vec(),
+                    ),
+                ]),
+            )
+            .unwrap();
+            sim.load_addon("EagerMod").unwrap();
+            sim.tree_mut().display(1280, 800, 1.0, false);
+            sim.tree_mut().world.position = (1454, 0.50, 0.65);
+
+            sim.exec(
+                r#"
+                math.randomseed(42)
+                for _ = 1, 3 do math.random() end
+                SetBuildInfo("1.60.1", "71427")
+                EagerDB.count = EagerDB.count + 1
+
+                local shared = 10
+                local box = { a = 1, b = { nested = "clean" } }
+                function get_state() return shared, box.a, box.b.nested end
+                function set_shared(v) shared = v end
+                function mutate_box(a, n) box.a, box.b.nested, box.extra = a, n, "leak" end
+
+                local env = { tag = "orig" }
+                function read_env() return tag end
+                setfenv(read_env, env)
+
+                -- Live suspended coroutine with an open upvalue on its stack.
+                local co_acc = 100
+                PRE_CO = coroutine.create(function()
+                    local step = 1
+                    co_acc = co_acc + step
+                    coroutine.yield("first:" .. co_acc)
+                    step = step + 1
+                    co_acc = co_acc + step
+                    coroutine.yield("second:" .. co_acc)
+                    return "done:" .. co_acc
+                end)
+                local ok, first = coroutine.resume(PRE_CO)
+                assert(ok and first == "first:101")
+
+                -- Hash table with known placement / iteration order.
+                LAYOUT_T = {}
+                for i = 1, 20 do LAYOUT_T["k" .. i] = i end
+                function layout_order(t)
+                    local out = {}
+                    for k in pairs(t) do out[#out + 1] = tostring(k) end
+                    return table.concat(out, ",")
+                end
+
+                -- Frames, regions, scripts, hooks, events, paint, and focus.
+                local frame = CreateFrame("Frame", "SnapFrame", UIParent)
+                frame:SetSize(100, 40)
+                frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 10, -20)
+                frame.custom = "before"
+                local fired, hooked = 0, 0
+                frame:RegisterEvent("SNAP_TEST")
+                frame:SetScript("OnEvent", function() fired = fired + 1 end)
+                frame:HookScript("OnEvent", function() hooked = hooked + 1 end)
+                function get_fired() return fired, hooked end
+
+                local btn = CreateFrame("Button", "SnapBtn", UIParent)
+                btn:SetSize(80, 40)
+                btn:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+                btn:EnableMouse(true)
+
+                local tex = frame:CreateTexture("SnapTex")
+                tex:SetAllPoints(frame)
+                tex:SetColorTexture(0.2, 0.4, 0.6, 1.0)
+
+                local label = frame:CreateFontString("SnapLabel")
+                label:SetPoint("CENTER", frame, "CENTER", 0, 0)
+                label:SetText("before")
+
+                local edit = CreateFrame("EditBox", "SnapEdit", UIParent)
+                edit:SetSize(120, 24)
+                edit:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 10, 10)
+                edit:SetFocus()
+                "#,
+            )
+            .unwrap();
+
+            // Advance elapsed clock so pre-snapshot timers sit on a non-zero timeline.
+            sim.tick(0.25).unwrap();
+            sim.exec(
+                r#"
+                TIMER_LOG = {}
+                C_Timer.After(0.5, function()
+                    TIMER_LOG[#TIMER_LOG + 1] = { "after", GetTime() }
+                end)
+                PRE_CANCEL = C_Timer.NewTimer(0.5, function()
+                    TIMER_LOG[#TIMER_LOG + 1] = { "kept", GetTime() }
+                end)
+                local dead = C_Timer.NewTimer(0.2, function()
+                    TIMER_LOG[#TIMER_LOG + 1] = { "dead", GetTime() }
+                end)
+                dead:Cancel()
+                local ticks = 0
+                C_Timer.NewTicker(0.3, function()
+                    ticks = ticks + 1
+                    TIMER_LOG[#TIMER_LOG + 1] = { "tick" .. ticks, GetTime() }
+                end, 2)
+
+                debug.counter()
+                debug.allocrun()
+                debug.alloctrace("pre")
+                PRE_ALLOC = { 1, 2, 3 }
+                "#,
+            )
+            .unwrap();
+            sim.tree_mut().solve();
+            assert_eq!(
+                sim.pointer(640., 400.).unwrap(),
+                Some(sim.global_node("SnapBtn").unwrap())
+            );
+            // Warm the paint fingerprint cache before snapshotting.
+            sim.eval_json("return ScreenFingerprint()", "@fp0", &JsonValue::Null)
+                .unwrap();
+        };
+
+        let workload = |sim: &mut Simulator| -> JsonValue {
+            // Layout is already solved at snapshot time: `solve()` must report clean.
+            assert!(!sim.tree_mut().solve(), "epoch/complete drifted across restore");
+
+            let pre = sim
+                .eval_json(
+                    r#"
+                    assert(LEAKED_GLOBAL == nil, "leaked global")
+                    assert(LEAKED_TIMER == nil, "leaked timer")
+                    assert(C_Sound.probe == nil, "leaked blizzard table write")
+                    assert(RogueFrame == nil, "leaked named frame")
+                    assert(POST_CO == nil, "leaked post-snapshot coroutine")
+                    assert(not InCombatLockdown(), "leaked combat state")
+                    assert(not IsHardwareEvent(), "leaked hardware state")
+                    assert(GetMouseFocus() == SnapBtn, "hover not restored")
+                    assert(GetCurrentKeyBoardFocus() == SnapEdit, "focus not restored")
+                    assert(SnapFrame:IsShown() and SnapFrame:GetWidth() == 100 and SnapFrame:GetHeight() == 40)
+                    assert(SnapFrame.custom == "before" and SnapFrame.leakedField == nil)
+                    assert(SnapLabel:GetText() == "before", "fontstring text drifted")
+                    assert(read_env() == "orig", "fenv leaked")
+                    assert(debug.getmetatable(0) == nil, "number metatable leaked")
+                    assert(debug.getmetatable(nil) == nil, "nil metatable leaked")
+                    assert(debug.getmetatable(true) == nil, "boolean metatable leaked")
+                    assert(debug.getmetatable(function() end) == nil, "function metatable leaked")
+                    assert(getmetatable("").poison_str == nil, "string metatable leaked")
+                    local reg = debug.getregistry()
+                    assert(reg.PLANTED_REG_KEY == nil, "named registry key leaked")
+                    assert(reg[987654] == nil, "integer registry ref leaked")
+                    assert(reg.PLANTED_REG_CO == nil, "registry coroutine leaked")
+                    assert(coroutine.status(PRE_CO) == "suspended", "PRE_CO not suspended")
+
+                    local s, a, n = get_state()
+                    local fired, hooked = get_fired()
+                    local m, px, py = PlayerPosition()
+                    local cx, cy = GetCursorPosition()
+                    local sw, sh = GetPhysicalScreenSize()
+                    local ver, build = GetBuildInfo()
+                    local rand = {}
+                    for i = 1, 8 do rand[i] = math.random(1, 100000) end
+                    return {
+                        gc = collectgarbage("count"),
+                        serial = tostring({}),
+                        instr = debug.instructions(),
+                        prof = debugprofilestop(),
+                        now = GetTime(),
+                        build = { ver, build },
+                        eager = { EagerDB.count, EagerDB.tag, EagerDB.poison, EAGER_LOADED },
+                        upvalues = { s, a, n, fired, hooked },
+                        pos = { m, px, py },
+                        cursor = { cx, cy },
+                        screen = { sw, sh, UIParent:GetEffectiveScale() },
+                        fp = ScreenFingerprint(),
+                        rand = rand,
+                        g_order = layout_order(_G),
+                        t_order = layout_order(LAYOUT_T),
+                    }
+                    "#,
+                    "@pre",
+                    &JsonValue::Null,
+                )
+                .unwrap();
+
+            // Exercise timers, events, coroutines, lazy SavedVariables (Host::addons),
+            // arena allocations, and Host::alloc_trace after restore.
+            sim.load_addon("LazyMod").unwrap();
+            sim.event("SNAP_TEST", ()).unwrap();
+            for _ in 0..4 {
+                sim.tick(0.25).unwrap();
+            }
+            let post = sim
+                .eval_json(
+                    r#"
+                    assert(LEAKED_TIMER == nil, "stale post-snapshot timer fired")
+                    local ok2, v2 = coroutine.resume(PRE_CO)
+                    local ok3, v3 = coroutine.resume(PRE_CO)
+                    assert(ok2 and ok3 and coroutine.status(PRE_CO) == "dead")
+                    -- Allocate after restore to exercise restored Arena free lists & bump.
+                    local churn = {}
+                    for i = 1, 200 do churn[i] = { k = "post_" .. i, v = i * 2 } end
+                    local fired, hooked = get_fired()
+                    return {
+                        co = { v2, v3 },
+                        timers = TIMER_LOG,
+                        fired = { fired, hooked },
+                        lazy = LazyDB,
+                        lazy_ran = LAZY_FILE_RAN,
+                        churn_tail = churn[200].k,
+                        alloc = debug.allocreport(),
+                        now = GetTime(),
+                    }
+                    "#,
+                    "@post",
+                    &JsonValue::Null,
+                )
+                .unwrap();
+
+            let map_names: BTreeMap<u32, String> = sim
+                .tree()
+                .world
+                .maps
+                .iter()
+                .map(|(&id, m)| (id, m.name.clone()))
+                .collect();
+            json!({
+                "pre": pre,
+                "post": post,
+                "widgets": sim.tree().widgets().count(),
+                "maps": map_names,
+            })
+        };
+
+        let mut fresh = make_sim();
+        setup_state(&mut fresh, &tmp.0);
+        let expected = workload(&mut fresh);
+
+        let mut restored = make_sim();
+        setup_state(&mut restored, &tmp.0);
+        let snap = restored.snapshot();
+        assert_eq!(restored.arena_bytes().0, snap.arena_bytes());
+
+        // 1. Paint-only mutation (does not bump `Tree::epoch` or change `hover`) + fingerprint
+        //    cache fill: catches forgetting `Tree::invalidate_paint()` in `Tree::restore`.
+        let fp_clean = restored
+            .eval_json("return ScreenFingerprint()", "@fp_clean", &JsonValue::Null)
+            .unwrap();
+        restored
+            .exec("SnapTex:SetColorTexture(1.0, 0.0, 0.0, 1.0)")
+            .unwrap();
+        let fp_dirty = restored
+            .eval_json("return ScreenFingerprint()", "@fp_dirty", &JsonValue::Null)
+            .unwrap();
+        assert_ne!(fp_dirty, fp_clean);
+        restored.restore(&snap);
+        assert_eq!(
+            restored
+                .eval_json("return ScreenFingerprint()", "@fp_after", &JsonValue::Null)
+                .unwrap(),
+            fp_clean,
+            "stale paint fingerprint survived restore"
+        );
+        restored.restore(&snap);
+
+        // 2. Heavily mutate EVERY Lua, Arena, Tree, World, Host::addons, and Host::alloc_trace
+        //    field after snapshot.
+        restored
+            .manage_addons(
+                &tmp.0,
+                &[],
+                BTreeMap::from([(
+                    "LazyMod".into(),
+                    b"LazyDB = { from = 'dirty', items = { 99 } }".to_vec(),
+                )]),
+            )
+            .unwrap();
+        restored.tree_mut().display(1280, 1536, 1.0, true);
+        restored.tree_mut().world.maps.insert(
+            9999,
+            Map {
+                name: "LeakedZone".into(),
+                kind: 3,
+                parent: 0,
+                bounds: None,
+            },
+        );
+        restored.tree_mut().world.maps.get_mut(&1454).unwrap().name = "Corrupted".into();
+        restored.tree_mut().world.position = (1411, 0.12, 0.34);
+        restored.tree_mut().world.hardware = true;
+        restored.combat(true).unwrap();
+        restored.pointer(10., 10.).unwrap();
+
+        restored
+            .exec(
+                r#"
+                LEAKED_GLOBAL = { poison = true }
+                SetBuildInfo("9.9.9", "99999")
+                EagerDB.count = 999
+                EagerDB.poison = true
+                set_shared(999)
+                mutate_box(77, "dirty")
+                setfenv(read_env, { tag = "mutated" })
+                SnapFrame:SetSize(500, 500)
+                SnapFrame.custom = "after"
+                SnapFrame.leakedField = true
+                SnapFrame:Hide()
+                SnapLabel:SetText("after")
+                SnapEdit:ClearFocus()
+                local rogue = CreateFrame("Frame", "RogueFrame", UIParent)
+                rogue:SetSize(20, 20)
+                rogue:Show()
+                PRE_CANCEL:Cancel()
+                C_Timer.After(0.01, function() LEAKED_TIMER = true end)
+                C_Sound.probe = 123
+
+                for i = 1, 500 do _G["__GROW_" .. i] = i end
+                for i = 1, 500 do _G["__GROW_" .. i] = nil end
+                for i = 1, 200 do LAYOUT_T["extra_" .. i] = i end
+                for i = 1, 200 do LAYOUT_T["extra_" .. i] = nil end
+
+                debug.setmetatable(0, { __index = { poison_num = true } })
+                debug.setmetatable(nil, { __index = { poison_nil = true } })
+                debug.setmetatable(true, { __index = { poison_bool = true } })
+                debug.setmetatable(function() end, { __index = { poison_fn = true } })
+                getmetatable("").poison_str = true
+
+                local reg = debug.getregistry()
+                reg.PLANTED_REG_KEY = "survive?"
+                reg[987654] = "int_ref_leak"
+                local reg_co = coroutine.create(function() coroutine.yield("reg_alive") end)
+                coroutine.resume(reg_co)
+                reg.PLANTED_REG_CO = reg_co
+
+                math.randomseed(999999)
+                for _ = 1, 50 do math.random() end
+                debug.counter(true)
+                debug.alloctrace()
+                local _ = debug.allocreport()
+                debug.allocrun()
+                debug.alloctrace("dirty")
+                local dirty_alloc = { 99, 100 }
+
+                local ok2, v2 = coroutine.resume(PRE_CO)
+                assert(ok2 and v2 == "second:103")
+                local ok3, v3 = coroutine.resume(PRE_CO)
+                assert(ok3 and v3 == "done:103" and coroutine.status(PRE_CO) == "dead")
+                POST_CO = coroutine.create(function() coroutine.yield("post") end)
+                coroutine.resume(POST_CO)
+
+                -- Grow and fragment the arena well beyond snapshot bump, then free and re-grow.
+                local big = {}
+                for i = 1, 4000 do big[i] = { s = string.rep("x", (i % 64) + 8), n = i } end
+                big = nil
+                collectgarbage("collect")
+                collectgarbage("stop")
+                local junk = {}
+                for i = 1, 2000 do junk[i] = { s = "junk_" .. i } end
+                "#,
+            )
+            .unwrap();
+        restored.event("SNAP_TEST", ()).unwrap();
+        restored.tick(0.6).unwrap();
+
+        // Restore and prove exact equivalence with the fresh VM.
+        restored.restore(&snap);
+        assert_eq!(restored.arena_bytes().0, snap.arena_bytes());
+        assert_eq!(workload(&mut restored), expected);
+
+        // Repeat restore (non-destructive snapshot) must produce the exact same result again.
+        restored.restore(&snap);
+        assert_eq!(workload(&mut restored), expected);
+
+        // 3. Unsolved-layout snapshot: catches forgetting `Tree::complete = snap.complete`.
+        //    Create a new widget without solving (`complete = 0`), snapshot, solve (`complete = epoch`),
+        //    restore, then verify `solve()` actually lays out the widget instead of skipping it.
+        restored.restore(&snap);
+        let unsolved = {
+            let root = restored.tree().root();
+            let id = restored
+                .tree_mut()
+                .create(Kind::Frame, Some("Unsolved".into()), Some(root));
+            restored.tree_mut().edit(id, |s| {
+                s.size = [42., 18.];
+                s.point(crate::tree::Anchor::new(
+                    crate::tree::Point::BottomLeft,
+                    None,
+                    crate::tree::Point::BottomLeft,
+                    5.,
+                    7.,
+                ));
+            });
+            id
+        };
+        let snap_unsolved = restored.snapshot();
+        assert!(restored.tree_mut().solve());
+        let expected_rect = restored.tree()[unsolved].solved().rect;
+        assert_eq!(expected_rect.width(), 42.);
+
+        restored.restore(&snap_unsolved);
+        assert!(
+            restored.tree_mut().solve(),
+            "Tree::complete not restored: solve() skipped unsolved widget"
+        );
+        assert_eq!(restored.tree()[unsolved].solved().rect, expected_rect);
     }
 }

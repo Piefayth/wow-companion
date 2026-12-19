@@ -662,7 +662,7 @@ function UI.more(it, current)
 			for _, p in ipairs(FX.HOME_PICKS) do
 				if p.key ~= curKey then
 					local name = p.short or p.name
-					local label = p.icon and ("|T%s:16:16:0:0|t %s"):format(p.icon, name) or name
+					local label = ("|T%s:16:16:0:0|t %s"):format(FX.pickIcon(p), name)
 					add(label, function()
 						FX.SetHomePick(slot, p.key)
 						draw()

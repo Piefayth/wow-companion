@@ -813,12 +813,15 @@ end
 function FX.searching() return next(FX.searches)~=nil end
 function FX.asked(s) return FX.searches[s or FX]~=nil end
 
--- The browsable services: each a service or a fact of a kind of thing (Book's B.FACTS: a vendor
--- that repairs; a trainer of a kind the game gave, C_Trainer.GetTrainerType, 0 general (class
--- trainers, weapon masters), 2 a profession's, 3 a pet trainer's; riding unmeasured). A need on a
--- fact older records lack is never a dead end: a thing of that kind whose fact is not known is
--- "unchecked", listed under its own heading with what would check it. Entries marked browseOnly
--- stay in Browse -> Services and out of Home's configurable Nearest grid (FX.HOME_PICKS).
+local HONOR_CURRENCY = Constants.CurrencyConsts.HONOR_CURRENCY_ID
+
+-- The browsable services: each a service, a vendor ware class or currency cost, or a fact of a
+-- kind of thing (Book's B.FACTS: a vendor that repairs; a trainer of a kind the game gave,
+-- C_Trainer.GetTrainerType, 0 general (class trainers, weapon masters), 2 a profession's, 3 a pet
+-- trainer's; riding unmeasured). A need on a fact older records lack is never a dead end: a thing
+-- of that kind whose fact is not known is "unchecked", listed under its own heading with what
+-- would check it. Entries marked browseOnly stay in Browse -> Services and out of Home's
+-- configurable Nearest grid (FX.HOME_PICKS).
 FX.PICKS = {
 	{ key = "vendor", icon = [[Interface\Icons\INV_Misc_Coin_01]], name = "Vendor", atlas = "crosshair_buy_32", of = "vendor" },
 	{ key = "repair", icon = [[Interface\Icons\Trade_BlackSmithing]], name = "Repair", atlas = "crosshair_repairnpc_32", of = "vendor", fact = "repair", want = true, surface = "repair" },
@@ -835,6 +838,7 @@ FX.PICKS = {
 	{ key = "reagent", icon = [[Interface\Icons\INV_Misc_Dust_02]], name = "Reagent vendor", short = "Reagents", atlas = "crosshair_buy_32", of = "vendor", sells = "reagent" },
 	{ key = "general", icon = [[Interface\Icons\INV_Misc_Bag_07]], name = "General goods", short = "General goods", atlas = "crosshair_buy_32", of = "vendor", sells = "general" },
 	{ key = "food", icon = [[Interface\Icons\INV_Drink_07]], name = "Food and drink", short = "Food & Drink", atlas = "crosshair_buy_32", of = "vendor", sells = "food" },
+	{ key = "honor", currency = HONOR_CURRENCY, name = "Honor vendors", short = "Honor", atlas = "crosshair_buy_32", of = "vendor", sells = "honor" },
 	{ key = "battlemaster", icon = [[Interface\Icons\Ability_DualWield]], name = "Battlemaster", atlas = "Battlemaster", services = { battleMaster = true }, browseOnly = true },
 }
 FX.DEFAULT_PICKS = { "vendor", "repair", "mailbox", "bank", "flight", "inn", "auction", "class", "profession", "stable" }
@@ -850,6 +854,9 @@ for _, p in ipairs(FX.PICKS) do
 	end
 end
 function FX.pick(k) return picks[k] end
+function FX.pickIcon(p)
+	return p.icon or (p.currency and R.CurrencyIcon(p.currency)) or Fmt.NO_ICON
+end
 function FX.HomePicks()
 	local saved = HarvestChecklistDB and HarvestChecklistDB.homePicks
 	local keys = (type(saved) == "table" and #saved == #FX.DEFAULT_PICKS) and saved or FX.DEFAULT_PICKS
@@ -882,21 +889,38 @@ local function itemMatchesSells(id, kind)
 	if kind == "food" then return classID == 0 and subClassID == 5 end
 	return false
 end
+local function rowCostsCurrency(r, currencyID)
+	if type(r) ~= "table" then return false end
+	if r.currencies then
+		for _, c in ipairs(Fmt.costsOf(r.currencies)) do
+			if c[1] == currencyID and c[2] > 0 then return true end
+		end
+	end
+	if r.costs then
+		for _, c in ipairs(r.costs) do
+			if c.currency == currencyID and (c.n or 0) > 0 then return true end
+		end
+	end
+	return false
+end
+local function rowMatchesSells(r, kind)
+	if kind == "honor" then return rowCostsCurrency(r, HONOR_CURRENCY) end
+	local id = type(r) == "table" and (r.id or r.item) or r
+	return itemMatchesSells(id, kind)
+end
 local function vendorSells(e, kind)
 	local seen = false
 	if e.vendor and e.vendor.rows then
 		seen = true
 		for _, r in ipairs(e.vendor.rows) do
-			local id = type(r) == "table" and (r.id or r.item) or r
-			if itemMatchesSells(id, kind) then return "yes" end
+			if rowMatchesSells(r, kind) then return "yes" end
 		end
 	end
 	local cl = e.npc and C.Claims and C.Claims.Vendor and C.Claims.Vendor(e.npc)
 	if cl and cl.rows then
 		seen = true
 		for _, r in ipairs(cl.rows) do
-			local id = type(r) == "table" and (r.id or r.item) or r
-			if itemMatchesSells(id, kind) then return "yes" end
+			if rowMatchesSells(r, kind) then return "yes" end
 		end
 	end
 	return seen and "no" or "unchecked"
