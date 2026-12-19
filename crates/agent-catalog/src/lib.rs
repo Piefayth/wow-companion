@@ -19,6 +19,8 @@ pub struct Catalog {
     pub variants: &'static [Variants],
     pub efforts: &'static [&'static str],
     pub default_effort: Option<&'static str>,
+    /// Tool names this engine emits when editing or writing files.
+    pub edit_tools: &'static [&'static str],
 }
 
 impl Catalog {
@@ -52,6 +54,7 @@ pub const CATALOGS: &[Catalog] = &[
         variants: &[],
         efforts: &["low", "medium", "high"],
         default_effort: Some("medium"),
+        edit_tools: &["Edit", "Write", "MultiEdit"],
     },
     Catalog {
         cli: "agy",
@@ -65,6 +68,7 @@ pub const CATALOGS: &[Catalog] = &[
         }],
         efforts: &[],
         default_effort: None,
+        edit_tools: &["edit_file", "write_file"],
     },
     Catalog {
         cli: "codex",
@@ -74,6 +78,7 @@ pub const CATALOGS: &[Catalog] = &[
         variants: &[],
         efforts: &["low", "medium", "high"],
         default_effort: None,
+        edit_tools: &[],
     },
 ];
 
@@ -86,6 +91,11 @@ pub fn find(cli: &str) -> Option<&'static Catalog> {
     CATALOGS.iter().find(|c| c.cli == cli)
 }
 
+/// Whether `name` is one of `cli`'s file-editing tools.
+pub fn is_edit_tool(cli: &str, name: &str) -> bool {
+    find(cli).is_some_and(|c| c.edit_tools.contains(&name))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,5 +105,7 @@ mod tests {
         let agy: Vec<_> = find("agy").unwrap().choices().collect();
         assert_eq!(agy, [("", "Default".into()), ("gemini-4-neon-low", "Neon Low".into()), ("gemini-4-neon-high", "Neon High".into())]);
         assert!(find("astra").is_none());
+        assert!(is_edit_tool("agy", "edit_file") && is_edit_tool("agy", "write_file") && !is_edit_tool("agy", "run_command"));
+        assert!(is_edit_tool("claude", "Edit") && is_edit_tool("claude", "MultiEdit") && !is_edit_tool("claude", "Bash"));
     }
 }
