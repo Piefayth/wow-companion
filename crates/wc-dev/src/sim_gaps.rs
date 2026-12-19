@@ -5,9 +5,8 @@
 use crate::{
     Command,
     addons::Addons,
-    bindings::{File, Kind},
+    bindings::{Analyses, File, Kind},
     graph::{Graph, Set},
-    lua::Analyses,
     ratchet, source,
 };
 use anyhow::{Context, Result};

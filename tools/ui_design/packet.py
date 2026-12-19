@@ -186,7 +186,7 @@ def build_design_packet(
         ledger.format_designer_brief(target_screens),
         "",
         "## Mandatory Verification Command Before Submitting Candidate",
-        f"```powershell\npython tools/ui_design/cli.py check --screens {' '.join(target_screens)}\n```",
+        f"```powershell\npython -I tools/guard.py tools/ui_design/cli.py check --screens {' '.join(target_screens)}\n```",
     ])
 
     brief_path = out_dir / "DESIGN_PACKET.md"
@@ -277,7 +277,7 @@ def build_review_pack(
     md.extend([
         "## Record Verdict (Feeds Back Into Self-Improving Taste Ledger)",
         "```powershell",
-        f"python tools/ui_design/cli.py verdict --id {design_id} --verdict approved --screens {' '.join(target_screens)} --feedback \"...\"",
+        f"python -I tools/guard.py tools/ui_design/cli.py verdict --id {design_id} --verdict approved --screens {' '.join(target_screens)} --feedback \"...\"",
         "```",
     ])
 

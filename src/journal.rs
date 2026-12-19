@@ -1,4 +1,5 @@
-//! Research journals. Only resolve persists scores. A replay never reads live trades.
+//! Research journal reads and edits share a per-conversation lock through replacement.
+//! Only resolve persists scores. A replay never reads live trades.
 use crate::{
     auctions::local_md_hm as when,
     market::{self, Good, ScanView},
@@ -169,19 +170,29 @@ struct Journal {
     next: BTreeMap<String, u64>,
 }
 
+pub(crate) fn brief(slot: &str) -> Option<String> {
+    let base = crate::items::gamedata::home_dir().ok()?;
+    let (j, _lock) = Journal::locked(slot, &base).ok()?;
+    j.brief["text"].as_str().map(str::to_owned)
+}
+
 impl Journal {
-    fn load(path: &std::path::Path) -> io::Result<Self> {
-        match fs::read(path) {
-            Ok(b) => Ok(serde_json::from_slice(&b)?),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self {
+    fn locked(slot: &str, base: &std::path::Path) -> io::Result<(Self, fs::File)> {
+        let path = crate::data::journal(slot);
+        fs::create_dir_all(base)?;
+        let lock = wow_companion_settings::lock_file(&base.join(path.file_name().unwrap()).with_extension("lock"))?;
+        let journal = match fs::read(path) {
+            Ok(b) => serde_json::from_slice(&b)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Self {
                 beliefs: BTreeMap::new(),
                 questions: BTreeMap::new(),
                 predictions: BTreeMap::new(),
                 brief: Value::Null,
                 next: BTreeMap::from([("B".into(), 1), ("Q".into(), 1), ("P".into(), 1)]),
-            }),
-            Err(e) => Err(e),
-        }
+            },
+            Err(e) => return Err(e),
+        };
+        Ok((journal, lock))
     }
     fn key(&mut self, prefix: &str) -> io::Result<String> {
         let next = self
@@ -557,16 +568,8 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
     if of.is_empty() || of.starts_with('-') || !of.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')) {
         return Err(Error::other("invalid journal name"));
     }
-    let path = crate::data::journal(of);
     let base = crate::items::gamedata::home_dir()?;
-    // Lock across read, edit and atomic replacement, including concurrent MCP processes.
-    let _lock = if !matches!(action, "show" | "evidence") {
-        fs::create_dir_all(&base)?;
-        Some(wow_companion_settings::lock_file(&base.join(format!("journal-{of}.lock")))?)
-    } else {
-        None
-    };
-    let mut j = Journal::load(&path)?;
+    let (mut j, _lock) = Journal::locked(of, &base)?;
     let now = market::now_as_of();
     let write = match action {
         "show" | "resolve" => {
@@ -605,7 +608,7 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
         }
     };
     if write {
-        wow_companion_settings::replace_file(path, serde_json::to_vec_pretty(&j)?)?
+        wow_companion_settings::replace_file(crate::data::journal(of), serde_json::to_vec_pretty(&j)?)?
     }
     Ok(())
 }

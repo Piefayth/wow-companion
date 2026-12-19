@@ -2,7 +2,9 @@
 //! Local table and parameter identities survive until addon-wide linking.
 use crate::{globals, lexer::Token};
 use anyhow::{Result, ensure};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::PathBuf};
+
+pub type Analyses<'a> = BTreeMap<&'a PathBuf, File<'a>>;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {

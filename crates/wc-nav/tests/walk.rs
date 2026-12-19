@@ -14,7 +14,8 @@ const RUN: f64 = 7.0;
 const SWIM: f64 = 4.72;
 const CROSS: f64 = 8.0;
 const WORK: i64 = 100_000;
-const WALKS_PATH: &str = r"S:\wc-cache\nav-walks.json";
+// The 41 Kalimdor walks: their endpoints and measured seconds (navmesh-proto, 2026-12-09).
+const WALKS: &str = include_str!("walks.json");
 const KNOWN: &[usize] = &[9, 18];
 const SLOWER: &[usize] = &[17];
 
@@ -879,13 +880,9 @@ fn walk_fixed_contacts_all_continents() {
 
 #[test]
 fn walk_41_kalimdor_benchmark() {
-    let walks_path = Path::new(WALKS_PATH);
     let root = checkout();
     let addon = root.join("addon");
-    if !walks_path.is_file() || !addon.join("WowCompanion_Walk1").is_dir() {
-        return;
-    }
-    let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(walks_path).unwrap()).unwrap();
+    let raw: serde_json::Value = serde_json::from_str(WALKS).unwrap();
     let mut recs = vec![raw["silithus"].clone()];
     for w in raw["walks"].as_array().unwrap() {
         recs.push(w.clone());
