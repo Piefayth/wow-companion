@@ -53,15 +53,7 @@ pub fn check(rel: &str, raw: &str, code: &Code, module: bool, reads: bool, names
         {
             continue;
         }
-        let mut report = |rule: &'static str, message: String| {
-            if !code
-                .waivers
-                .iter()
-                .any(|(n, r)| *n == index && (r.is_empty() || r == rule))
-            {
-                out.push(Diagnostic(index + 1, rule, message));
-            }
-        };
+        let mut report = |rule, message| out.push(Diagnostic(index + 1, rule, message));
         if line.contains('(') {
             let pattern = re!(
                 r"\b(ChatFrame_OpenChat|ChatFrameUtil\.OpenChat|ChatFrameUtil\.ActivateChat|ChatEdit_ActivateChat|CloseAllBags|OpenAllBags|ToggleAllBags|ToggleBackpack|ToggleBag|OpenBag|CloseBag|ToggleBackpack_Combined|ToggleCharacter|ToggleSpellBook|ToggleFriendsFrame|ToggleGameMenu|ToggleWorldMap|ToggleQuestLog|ToggleCollectionsJournal)\s*\("
@@ -253,6 +245,19 @@ pub fn check(rel: &str, raw: &str, code: &Code, module: bool, reads: bool, names
             }
         }
     }
+    for (index, rule) in &code.waivers {
+        let line = index + 1;
+        let before = out.len();
+        out.retain(|d| d.0 != line || d.1 != rule);
+        if out.len() == before {
+            let message = if rule.is_empty() {
+                "name the waived rule with -- rules: ok(<rule>) <why>".into()
+            } else {
+                format!("remove the waiver for {rule}, which finds nothing on this line")
+            };
+            out.push(Diagnostic(line, "waiver", message));
+        }
+    }
     out
 }
 
@@ -271,6 +276,7 @@ pub fn control(names: &mut Names, raw: &str) -> bool {
         "game-read",
         "macro-edit",
         "bar-template",
+        "waiver",
     ];
     let mut want = BTreeSet::new();
     for (i, line) in raw.lines().enumerate() {
@@ -332,10 +338,20 @@ mod tests {
     fn exemptions_are_scoped() {
         let mut names = Names::default();
         names.methods.insert("FrameHidden".into());
-        let src = "WC.FrameHidden(f)\nx:FrameHidden()\nprint(1) -- rules: ok(chat-print)\nB.x==1\nC_Timer.After()\nC_TimerOther.Foo()\nEditMacro(1) -- rules: ok(chat-print)\n";
+        let src = "WC.FrameHidden(f)\nx:FrameHidden()\nprint(1) -- rules: ok(chat-print)\nB.x==1\nC_Timer.After()\nC_TimerOther.Foo()\nEditMacro(1) -- rules: ok(chat-print)\nprint(2) -- rules: ok any rule\n";
         let hits = check("addon/test.lua", src, &lex(src), false, true, &names);
         let actual: Vec<_> = hits.into_iter().map(|d| (d.0, d.1)).collect();
-        assert_eq!(actual, [(2, "engine-only"), (6, "game-read"), (7, "macro-edit")]);
+        assert_eq!(
+            actual,
+            [
+                (2, "engine-only"),
+                (6, "game-read"),
+                (7, "macro-edit"),
+                (8, "chat-print"),
+                (7, "waiver"),
+                (8, "waiver")
+            ]
+        );
     }
 
     #[test]

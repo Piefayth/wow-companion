@@ -108,7 +108,7 @@
 --                          corridor followed as Detour's dtPathCorridor is: its header, at the function
 --   T.Sight(c, at, x, y, tx, ty, res, to)  whether the straight line from x, y on place at to tx, ty lies on the mesh
 --                          at one speed (Detour's raycast): its header, at the function
---   T.Mesh                 the reader's own (an ADT read, a polygon's neighbours and drops), for crates/wc-nav/tests/walkmaps.rs and test_arrow.py
+--   T.Mesh                 the reader's own (an ADT read, a polygon's neighbours and drops), for crates/wc-nav/tests/walkmaps.rs
 --   T.CELL, T.CELLS        the Compendium's cell (4.17 yd) and an ADT's cells a side (128)
 local T = WC.Travel
 local byte, char, concat = string.byte, string.char, table.concat
@@ -1413,7 +1413,7 @@ local function job(body)
 		running = task
 		local ok, a, b, c = coroutine.resume(co)
 		running = was
-		if not ok then error(a, 0) end
+		if not ok then error(WC.Stacked(co, a), 0) end
 		if coroutine.status(co) == "dead" then return true, a, b, c end
 		return false
 	end
@@ -2844,7 +2844,7 @@ end
 --     OPT_TIME_THR 0.5 s, one agent an update; its own words: "The more inaccurate the agent movement, the more
 --     beneficial this function becomes. Simply adjust the frequency of the call to match the needs to the agent." A
 --     player is not steered by the corridor at all: on the timer the needle pointed back through the portal just crossed
---     for up to half a second each time a cut corner took them off the plan's polygons, tools/arrow_follow.py --cut. Run
+--     for up to half a second each time a cut corner took them off the plan's polygons, wowsim arrow-follow --cut. Run
 --     at every polygon the player entered, its search by the portals' middles bent corridors the visibility ray had made
 --     straight, and the needle went to corners beside a player riding the straight line, Durotar's coast);
 --   findCorners: the funnel from the player through the front's portals and then the stretch's (findStraightPath), to

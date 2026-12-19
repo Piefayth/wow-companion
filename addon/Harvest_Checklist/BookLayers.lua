@@ -8,8 +8,7 @@ local pace, prepare = Store.pace, Store.prepare
 local Layers = WC.Kept("HarvestChecklist/BookLayers")
 C.BookLayers = Layers
 
--- What the maps draw over the art, one palette (tools/test_checklist_window.py holds each to a floor
--- so it cannot drift faint again). Colours are r, g, b, a.
+-- Map overlays use RGBA. The window test checks minimum opacity.
 local LOOK = {
 	fog = { 0.02, 0.03, 0.06, 0.6 },       -- over unwalked ground
 	area = { 0.8, 0.6, 0.32, 0.38 },        -- where a creature may stand (its row lit): inside
@@ -103,7 +102,7 @@ function Layers.resolveFused(e, map, asker)
 	local j = Store.want(asker, slot, 0, function()
 		local fp = rec and rec.entry or C.Fused.Get(npc, map, pace)
 		local old = rec and rec.view
-		local prior = old or fp and Store.checkpoint.resume(key, fp, facts, samples)
+		local prior = old or fp and Store.checkpoint.resume(key, fp, facts, samples, pace)
 		local view = fp and C.Fused.MergeLive(fp, facts, map, C.Map(map), pace, prior)
 		local changed = not old or not view or view.paint ~= old.paint or view.outline ~= old.outline
 		if changed and view then

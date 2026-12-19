@@ -69,7 +69,7 @@ jobs:
       - name: Every check
         run: |
           ./crates/wc-dev/bootstrap.ps1
-          ./crates/wc-dev/target/release/wc-dev.exe verify all --strict
+          ./crates/wc-dev/target/bin/wc-dev.exe verify all --strict
 
   windows:
     needs: test
@@ -94,15 +94,15 @@ jobs:
       - name: Build the contained Cargo runner
         run: ./crates/wc-dev/bootstrap.ps1
       - name: Build (Vulkan)
-        run: ./crates/wc-dev/target/release/wc-dev.exe cargo build --release --locked --no-default-features --features vulkan
+        run: ./crates/wc-dev/target/bin/wc-dev.exe cargo build --release --locked --features vulkan
         env:
           CARGO_TARGET_DIR: C:/tv
       - name: Build (CPU fallback)
-        run: ./crates/wc-dev/target/release/wc-dev.exe cargo build --release --locked --no-default-features
+        run: ./crates/wc-dev/target/bin/wc-dev.exe cargo build --release --locked
         env:
           CARGO_TARGET_DIR: C:/tc
       - name: Build (setup window)
-        run: ./crates/wc-dev/target/release/wc-dev.exe cargo build --manifest-path crates/setup/Cargo.toml --release --locked
+        run: ./crates/wc-dev/target/bin/wc-dev.exe cargo build --manifest-path crates/setup/Cargo.toml --release --locked
         env:
           CARGO_TARGET_DIR: C:/ts
       - name: Package
@@ -120,7 +120,7 @@ jobs:
           $zip = [System.IO.Compression.ZipFile]::OpenRead("dist/wow-companion-windows.zip")
           try {
             $entries = @($zip.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
-            foreach ($need in "wc-dev.exe", "wow-companion.exe", "wow-companion-setup.exe", "wow-companion-cpu.exe", "sherpa-onnx-c-api.dll", "onnxruntime.dll", "player/profile.template.md", "tools/game.py", "tools/agent_usage.py", "tools/auction_catalogue.py") {
+            foreach ($need in "wc-dev.exe", "wow-companion.exe", "wow-companion-setup.exe", "wow-companion-cpu.exe", "sherpa-onnx-c-api.dll", "onnxruntime.dll", "player/profile.template.md") {
               if ($need -notin $entries) { throw "archive missing expected entry: $need" }
             }
           } finally { $zip.Dispose() }
@@ -168,16 +168,16 @@ jobs:
       - name: Build the contained Cargo runner
         run: ./crates/wc-dev/bootstrap.ps1
       - name: Build (CUDA, GTX 10 to RTX 50)
-        run: ./crates/wc-dev/target/release/wc-dev.exe cargo build --release --locked
+        run: ./crates/wc-dev/target/bin/wc-dev.exe cargo build --release --locked --features cuda
         env:
           CMAKE_CUDA_ARCHITECTURES: "61-real;75-real;86-real;89-real;120"
           CARGO_TARGET_DIR: C:/tg
       - name: Build (CPU fallback)
-        run: ./crates/wc-dev/target/release/wc-dev.exe cargo build --release --locked --no-default-features
+        run: ./crates/wc-dev/target/bin/wc-dev.exe cargo build --release --locked
         env:
           CARGO_TARGET_DIR: C:/tc
       - name: Build (setup window)
-        run: ./crates/wc-dev/target/release/wc-dev.exe cargo build --manifest-path crates/setup/Cargo.toml --release --locked
+        run: ./crates/wc-dev/target/bin/wc-dev.exe cargo build --manifest-path crates/setup/Cargo.toml --release --locked
         env:
           CARGO_TARGET_DIR: C:/ts
       - name: Package
@@ -197,7 +197,7 @@ jobs:
           $zip = [System.IO.Compression.ZipFile]::OpenRead("dist/wow-companion-windows-cuda.zip")
           try {
             $entries = @($zip.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
-            foreach ($need in "wc-dev.exe", "wow-companion.exe", "wow-companion-setup.exe", "wow-companion-cpu.exe", "sherpa-onnx-c-api.dll", "onnxruntime.dll", "cudart64_12.dll", "cublas64_12.dll", "cublasLt64_12.dll", "player/profile.template.md", "tools/game.py") {
+            foreach ($need in "wc-dev.exe", "wow-companion.exe", "wow-companion-setup.exe", "wow-companion-cpu.exe", "sherpa-onnx-c-api.dll", "onnxruntime.dll", "cudart64_12.dll", "cublas64_12.dll", "cublasLt64_12.dll", "player/profile.template.md") {
               if ($need -notin $entries) { throw "archive missing expected entry: $need" }
             }
           } finally { $zip.Dispose() }

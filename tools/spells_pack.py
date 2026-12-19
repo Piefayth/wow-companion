@@ -31,7 +31,6 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pack_publish import literal, publish_pack
-import combatlog
 
 SPELL, AURA, TALENT, PROFESSION, ITEM, CLASS = (1, 2, 4, 8, 16, 32)
 PER_FILE = 2048  # rows per compilation unit; the Lua 5.1 test measures constants and CPU per file
@@ -230,17 +229,17 @@ def write_pack(out, indexes, built, build=None, source_hash=None):
 
 
 def main():
+    import game
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="command", required=True)
     shipped = subs.add_parser("build-shipped")
     local = subs.add_parser("build-local")
     for cmd in (shipped, local):
         cmd.add_argument("--out", type=Path, required=True)
-    local.add_argument("--combatlog", type=Path, default=Path(combatlog.STATE))
+    local.add_argument("--combatlog", type=Path, default=Path(game.HOME) / "combatlog/read.json")
     args = parser.parse_args()
     build = source_hash = None
     if args.command == "build-shipped":
-        import game
         build = game.db2_bake_build()
         indexes = catalog(game.db2_table, game.item_effects())
     else:

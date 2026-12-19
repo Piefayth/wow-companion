@@ -17,5 +17,5 @@ Authenticated, hard-capped staging inbox for Harvest chunks:
 - **Deploy Worker:** `cd worker/harvest-inbox && npx wrangler deploy`
 - **Mint a friend token:** `.\worker\harvest-inbox\mint_token.ps1 -Contributor <name>`
 - **Revoke a token:** `.\worker\harvest-inbox\mint_token.ps1 -Revoke <token>`
-- **Pull chunks locally (non-destructive):** `python tools/harvest_pull.py` -> `%LOCALAPPDATA%\wow-companion\harvest-inbox\<contributor>\<install>\<n>.txt`
-- **Upload locally (also runs automatically in companion on save):** `python tools/harvest_upload.py`
+- **Pull chunks locally (non-destructive):** `wow-companion harvest-pull` -> `%LOCALAPPDATA%\wow-companion\harvest-inbox\<contributor>\<install>\<n>.txt`
+- **Upload locally (also runs automatically in companion on save):** `wow-companion harvest-upload`

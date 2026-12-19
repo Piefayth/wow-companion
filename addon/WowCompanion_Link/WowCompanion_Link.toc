@@ -2,7 +2,7 @@
 ## Title: WoW Companion: Link
 ## Notes: The bridge to the companion on your PC: its messages, dictation into the chat box, the data strip, the minimap status.
 ## Dependencies: WowCompanion, WowCompanion_Settings
-## OptionalDeps: SimpleController_Keyboard, SimpleController_Wheels
+## OptionalDeps: Harvest, SimpleController_Keyboard, SimpleController_Wheels
 ## SavedVariables: WowCompanionLinkDB
 ## Group: WowCompanion
 ## AddonCompartmentFunc: WowCompanion_OnCompartmentClick
@@ -10,6 +10,8 @@
 ## AddonCompartmentFuncOnLeave: WowCompanion_OnCompartmentLeave
 
 Build.lua
+Catalog.lua
+Wire.lua
 Link.lua
 Strip.lua
 Inflate.lua

@@ -1,83 +1,12 @@
-//! What one engine's thread has received, plus the static engine catalog and
-//! per-conversation CLI/model/effort selection. A run holds the proposed snapshot
+//! What one engine's thread has received, and per-conversation CLI/model/effort selection over
+//! the engine catalog (`agent-catalog`). A run holds the proposed snapshot
 //! until its stream succeeds. Replaying that run publishes the same snapshot again.
 
 use std::{fs, io, path::PathBuf, time::SystemTime};
 use serde::{Deserialize, Serialize};
 use wow_companion_settings::Settings;
 
-/// A model whose selectable variants encode effort in the model ID.
-#[derive(Clone, Copy)]
-pub(crate) struct Variants {
-    pub label: &'static str,
-    pub preferred: &'static str,
-    pub choices: &'static [(&'static str, &'static str, u8)],
-}
-
-/// Empty model IDs inherit the engine's default. Efforts are ordered from low to high.
-#[derive(Clone, Copy)]
-pub(crate) struct Catalog {
-    pub cli: &'static str,
-    pub label: &'static str,
-    pub icon: &'static str,
-    pub models: &'static [(&'static str, &'static str)],
-    pub variants: &'static [Variants],
-    pub efforts: &'static [&'static str],
-    pub default_effort: Option<&'static str>,
-}
-
-impl Catalog {
-    pub fn model(&self, id: &str) -> Option<(String, u8)> {
-        if let Some((_, label)) = self.models.iter().find(|(model, _)| *model == id) {
-            return Some((label.to_string(), 0));
-        }
-        self.variants.iter().find_map(|group| {
-            let (_, label, tier) = group.choices.iter().find(|(model, ..)| *model == id)?;
-            Some((format!("{} {label}", group.label), *tier))
-        })
-    }
-}
-
-pub(crate) const DEFAULT_CLI: &str = "claude";
-pub(crate) const DEFAULT_MODEL: &str = "opus";
-
-pub(crate) const CATALOGS: &[Catalog] = &[
-    Catalog {
-        cli: DEFAULT_CLI,
-        label: "Claude",
-        icon: "Model-Claude-1",
-        models: &[("", "Default"), ("sonnet", "Sonnet"), ("opus", "Opus")],
-        variants: &[],
-        efforts: &["low", "medium", "high"],
-        default_effort: Some("medium"),
-    },
-    Catalog {
-        cli: "agy",
-        label: "Gemini",
-        icon: "Model-Gemini-1",
-        models: &[("", "Default")],
-        variants: &[Variants {
-            label: "Neon",
-            preferred: "gemini-4-neon-high",
-            choices: &[("gemini-4-neon-low", "Low", 1), ("gemini-4-neon-high", "High", 3)],
-        }],
-        efforts: &[],
-        default_effort: None,
-    },
-    Catalog {
-        cli: "codex",
-        label: "Codex",
-        icon: "Model-OpenAI-1",
-        models: &[("", "Default"), ("gpt-6.3-astra", "Astra 6.3"), ("gpt-6.2-astra", "Astra 6.2")],
-        variants: &[],
-        efforts: &["low", "medium", "high"],
-        default_effort: None,
-    },
-];
-
-pub(crate) fn catalogs() -> impl Iterator<Item = &'static Catalog> {
-    CATALOGS.iter()
-}
+pub(crate) use agent_catalog::{CATALOGS, Catalog, DEFAULT_CLI, DEFAULT_MODEL, catalogs};
 
 /// Raw per-conversation overrides, including custom model IDs from the file.
 pub(crate) struct Selection<'a> {

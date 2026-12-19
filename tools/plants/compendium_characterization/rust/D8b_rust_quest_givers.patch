@@ -1,0 +1,24 @@
+D8b_rust_quest_givers: Disagreement 8B (design.md §1.2): src/compendium.rs suppresses all Baseline givers on Quest 109
+src/compendium.rs per-entity Baseline quest giver gap-fill restores npc:233 & npc:237 on Quest 109
+
+Expect: K9b Quest 109 baseline
+
+diff --git a/src/compendium.rs b/src/compendium.rs
+index f0d8edc..fc1720b 100644
+--- a/src/compendium.rs
++++ b/src/compendium.rs
+@@ -416,10 +416,10 @@ impl Book {
+             c.insert("startItem".into(), self.named("item", id));
+         }
+         for (key, i, j) in [("givers", 13, 4), ("enders", 14, 5)] {
+-            list(c, key, self.targets(eg(i)));
+-            if !c.contains_key(key) {
+-                list(b, key, self.targets(base(j)).into_iter().filter(|t| start.is_none() || t["kind"] != "item"));
+-            }
++            let crowd = self.targets(eg(i));
++            let have: BTreeSet<(String, u64)> = crowd.iter().map(|t| (t["kind"].as_str().unwrap_or("").to_string(), t["id"].as_u64().unwrap_or(0))).collect();
++            list(c, key, crowd);
++            list(b, key, self.targets(base(j)).into_iter().filter(|t| (start.is_none() || t["kind"] != "item") && !have.contains(&(t["kind"].as_str().unwrap_or("").to_string(), t["id"].as_u64().unwrap_or(0)))));
+         }
+         self.links(c, "pre", "quest", ids(eg(15)));
+         if !c.contains_key("pre") {

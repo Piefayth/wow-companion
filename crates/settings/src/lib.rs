@@ -1,12 +1,15 @@
 //! This PC's settings: where the game is, which model, pad, buttons and mic.
 //!
-//! One file, `%LOCALAPPDATA%\wow-companion\settings.toml`, written by the setup
-//! window and the in-game page through a locked read-modify-replace, and read by `wow-companion run` and `doctor`.
+//! One file, `settings.toml` in the companion's update-safe data home (`dir()`:
+//! `WOW_COMPANION_DATA`, else the path in `%LOCALAPPDATA%\wow-companion\data-home.txt`,
+//! else `%LOCALAPPDATA%\wow-companion`), written by the setup window and the in-game
+//! page through a locked read-modify-replace, and read by `wow-companion run` and `doctor`.
 //! Flat `key = "value"` lines, so it is plain to read and edit by hand; command-line
 //! options still win over it.
 //!
-//! Keys: `addons` (the game's Interface\AddOns folder), `engine` (`cpu` to use
-//! the CPU build a release ships beside the GPU one), and the run options: `pad`
+//! Keys: `addons` (the game's Interface\AddOns folder), `engine` (the speech backend this
+//! PC's companion is built for, `Engine`: `cpu` also runs the CPU build a release ships beside
+//! the GPU one), and the run options: `pad`
 //! (vid:pid; unset with no controller), `talk`, `l1`, `l2`, `r1`, `r2`, `quick`,
 //! `say` (the talk button and the conversations' chords,
 //! `byte:mask+vk:0x..+... NAME+...`, set on the game's settings page),
@@ -35,17 +38,182 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The companion's own folder, `%LOCALAPPDATA%\wow-companion`: settings, conversations,
-/// logs, backups. None without LOCALAPPDATA; it may not exist yet (`made_dir`).
-pub fn dir() -> Option<PathBuf> {
+/// The product directory containing Wow.exe, Interface and WTF.
+pub fn client_dir(addons: &Path) -> Option<&Path> {
+    addons.parent()?.parent()
+}
+
+/// The installation containing .build.info and Data for all products.
+pub fn game_root(addons: &Path) -> Option<&Path> {
+    client_dir(addons)?.parent()
+}
+
+/// Environment override for the companion's data home (settings, `player/`, models, caches, logs).
+pub const DATA_DIR: &str = "WOW_COMPANION_DATA";
+/// Pointer file in `%LOCALAPPDATA%\wow-companion` naming an alternate data home (e.g. off C:).
+pub const DATA_HOME_POINTER: &str = "data-home.txt";
+
+/// How `resolve_dir` selected the companion's data home.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DataHomeSource {
+    /// Selected by the `WOW_COMPANION_DATA` environment variable.
+    Env,
+    /// Selected by `%LOCALAPPDATA%\wow-companion\data-home.txt`.
+    Configured,
+    /// Default `%LOCALAPPDATA%\wow-companion`.
+    Default,
+}
+
+/// The default companion data home, `%LOCALAPPDATA%\wow-companion` (also where
+/// `data-home.txt` lives when configured to another drive/folder).
+pub fn default_dir() -> Option<PathBuf> {
     Some(PathBuf::from(env::var_os("LOCALAPPDATA")?).join("wow-companion"))
+}
+
+/// Resolve the companion's data home and how it was selected:
+/// 1. `WOW_COMPANION_DATA` (must be an absolute path)
+/// 2. `%LOCALAPPDATA%\wow-companion\data-home.txt` (single absolute path line)
+/// 3. `%LOCALAPPDATA%\wow-companion`
+pub fn resolve_dir_with_source() -> io::Result<(PathBuf, DataHomeSource)> {
+    if let Some(raw) = env::var_os(DATA_DIR).filter(|v| !v.is_empty()) {
+        let path = PathBuf::from(raw);
+        if !path.is_absolute() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{DATA_DIR} must be an absolute path: {}", path.display()),
+            ));
+        }
+        return Ok((path, DataHomeSource::Env));
+    }
+    let default = default_dir().ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?;
+    resolve_dir_from(&default)
+}
+
+/// Resolve the data home given the default `%LOCALAPPDATA%\wow-companion` root.
+pub fn resolve_dir_from(default: &Path) -> io::Result<(PathBuf, DataHomeSource)> {
+    let pointer = default.join(DATA_HOME_POINTER);
+    match fs::read_to_string(&pointer) {
+        Ok(text) => {
+            let trimmed = text.trim_start_matches('\u{feff}').trim();
+            if trimmed.is_empty() {
+                return Ok((default.to_path_buf(), DataHomeSource::Default));
+            }
+            if trimmed.contains('\n') || trimmed.contains('\r') {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{}: expected a single path line", pointer.display()),
+                ));
+            }
+            let path = PathBuf::from(trimmed);
+            if !path.is_absolute() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{}: data home must be an absolute path ({trimmed})", pointer.display()),
+                ));
+            }
+            Ok((path, DataHomeSource::Configured))
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok((default.to_path_buf(), DataHomeSource::Default)),
+        Err(err) => Err(io::Error::new(err.kind(), format!("{}: {err}", pointer.display()))),
+    }
+}
+
+/// Resolve the companion's data home, returning an error if unconfigured/invalid.
+pub fn resolve_dir() -> io::Result<PathBuf> {
+    resolve_dir_with_source().map(|(path, _)| path)
+}
+
+/// The companion's update-safe data home: settings, `player/`, models, conversations,
+/// logs, backups. None if unavailable or misconfigured; it may not exist yet (`made_dir`).
+pub fn dir() -> Option<PathBuf> {
+    resolve_dir().ok()
 }
 
 /// `dir`, made if missing.
 pub fn made_dir() -> io::Result<PathBuf> {
-    let dir = dir().ok_or_else(|| io::Error::other("no LOCALAPPDATA"))?;
+    let dir = resolve_dir()?;
     fs::create_dir_all(&dir)?;
     Ok(dir)
+}
+
+/// `player/` inside the companion's update-safe data home (outside the program folder).
+pub fn player_dir() -> Option<PathBuf> {
+    Some(dir()?.join("player"))
+}
+
+/// `player_dir`, made if missing.
+pub fn made_player_dir() -> io::Result<PathBuf> {
+    let dir = resolve_dir()?.join("player");
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+/// Normalized path key for case-insensitive comparison on Windows.
+fn normalized_components(path: &Path) -> Vec<String> {
+    use std::path::Component;
+    let mut parts = Vec::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                parts.pop();
+            }
+            other => {
+                let s = other.as_os_str().to_string_lossy();
+                let s = if cfg!(windows) { s.trim_start_matches(r"\\?\").to_ascii_lowercase() } else { s.into_owned() };
+                parts.push(s);
+            }
+        }
+    }
+    parts
+}
+
+/// Whether `path` equals or lies inside `root`.
+pub fn is_same_or_under(path: &Path, root: &Path) -> bool {
+    let a = normalized_components(path);
+    let b = normalized_components(root);
+    !b.is_empty() && a.len() >= b.len() && a[..b.len()] == b[..]
+}
+
+/// Whether two paths denote the same location (after component normalization).
+pub fn same_path(a: &Path, b: &Path) -> bool {
+    let na = normalized_components(a);
+    let nb = normalized_components(b);
+    !na.is_empty() && na == nb
+}
+
+/// Write or clear `data-home.txt` in `default`, returning the resulting active data home.
+pub fn write_pointer(default: &Path, target: Option<&Path>) -> io::Result<PathBuf> {
+    let pointer = default.join(DATA_HOME_POINTER);
+    match target {
+        None => {
+            if let Err(err) = fs::remove_file(&pointer)
+                && err.kind() != io::ErrorKind::NotFound
+            {
+                return Err(err);
+            }
+            Ok(default.to_path_buf())
+        }
+        Some(path) if same_path(path, default) => {
+            if let Err(err) = fs::remove_file(&pointer)
+                && err.kind() != io::ErrorKind::NotFound
+            {
+                return Err(err);
+            }
+            Ok(default.to_path_buf())
+        }
+        Some(path) => {
+            if !path.is_absolute() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("data home must be an absolute path: {}", path.display()),
+                ));
+            }
+            fs::create_dir_all(default)?;
+            replace_file(&pointer, format!("{}\n", path.display()).as_bytes())?;
+            Ok(path.to_path_buf())
+        }
+    }
 }
 
 /// Run a companion tool through `python -I tools/guard.py` from home, hidden and below
@@ -70,13 +238,14 @@ pub const AGENT_SLOT: &str = "WOW_COMPANION_SLOT";
 /// Set on the watcher process, naming the exe it came from.
 pub const WATCH_SOURCE: &str = "WOW_COMPANION_WATCH_SOURCE";
 
-/// Where the companion's own files are (addon/, agent/, integrations/, and the player's
-/// data, player/): the nearest folder holding the exe that has them, the exe's own in a
-/// release, the checkout whose target/ holds it in development (build.rs: a checkout's
-/// target/ holds only its own builds). `run` and the watcher execute from copies, which
-/// name the exe they came from (`SOURCE_EXE`, `WATCH_SOURCE`), so that one counts. Found
-/// once; never a path written in at build time (one named a deleted worktree, and every
-/// request failed, 2026-12-05). A command asks `find_home` first and ends when there is none.
+/// Where the companion's shipped program files are (`addon/`, `agent/`, `integrations/`):
+/// the nearest folder holding the exe that has them, the exe's own in a release, or the
+/// checkout whose `target/` holds it in development (build.rs: a checkout's `target/` holds
+/// only its own builds). `run` and the watcher execute from copies, which name the exe they
+/// came from (`SOURCE_EXE`, `WATCH_SOURCE`), so that one counts. Found once; never a path
+/// written in at build time (one named a deleted worktree, and every request failed,
+/// 2026-12-05). Player data lives outside this folder under `dir()` / `player_dir()`.
+/// A command asks `find_home` first and ends when there is none.
 pub fn home() -> PathBuf {
     match find_home() {
         Ok(home) => home.clone(),
@@ -116,6 +285,48 @@ pub const VERSION: &str = match option_env!("WOW_COMPANION_VERSION") {
     None => "a development build",
 };
 
+/// The speech backend this PC's companion is built for, settings' `engine`, which the setup
+/// window records from the graphics card it finds: the one owner of that choice. `wc-dev`
+/// builds the player's companion with its feature; test builds never ask for one.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Engine {
+    Cpu,
+    Vulkan,
+    /// NVIDIA, with the GPU's compute capability without the point (`cuda:89`), which
+    /// whisper-rs-sys's CMake build needs as `CMAKE_CUDA_ARCHITECTURES`.
+    Cuda { architectures: String },
+}
+
+impl Engine {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "cpu" => Some(Self::Cpu),
+            "vulkan" => Some(Self::Vulkan),
+            _ => value
+                .strip_prefix("cuda:")
+                .filter(|a| !a.is_empty() && a.bytes().all(|b| b.is_ascii_digit()))
+                .map(|a| Self::Cuda { architectures: a.into() }),
+        }
+    }
+
+    pub fn value(&self) -> String {
+        match self {
+            Self::Cpu => "cpu".into(),
+            Self::Vulkan => "vulkan".into(),
+            Self::Cuda { architectures } => format!("cuda:{architectures}"),
+        }
+    }
+
+    /// The companion's Cargo feature for it (crates/voice/Cargo.toml); none is the CPU.
+    pub fn feature(&self) -> Option<&'static str> {
+        match self {
+            Self::Cpu => None,
+            Self::Vulkan => Some("vulkan"),
+            Self::Cuda { .. } => Some("cuda"),
+        }
+    }
+}
+
 /// The run options a settings file may carry, in the order they are written.
 pub const OPTIONS: &[&str] =
     &["pad", "talk", "l1", "l2", "r1", "r2", "quick", "say", "feedback", "mic", "cue", "volume", "agent", "speech", "model", "stream_model"];
@@ -135,7 +346,7 @@ impl Settings {
     }
 
     fn read_file(name: &str) -> io::Result<Self> {
-        Self::read_in(&dir().ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?, name)
+        Self::read_in(&resolve_dir()?, name)
     }
 
     /// `name` in the companion's folder `local` (`dir`, a test's own).
@@ -168,6 +379,13 @@ impl Settings {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "unsupported configuration schema_version"));
         }
         Ok(Self { entries })
+    }
+
+    /// `engine`, unset or what it names; a value that names none is an error.
+    pub fn engine(&self) -> Result<Option<Engine>, String> {
+        self.get("engine")
+            .map(|v| Engine::parse(v).ok_or_else(|| format!("engine = {v:?} names no speech backend (cpu, vulkan, cuda:<compute capability>)")))
+            .transpose()
     }
 
     pub fn get(&self, key: &str) -> Option<&str> {
@@ -212,7 +430,8 @@ impl Settings {
         Self::update_at(&made_dir()?.join("settings.toml"), change)
     }
 
-    fn update_at(path: &Path, change: impl FnOnce(&mut Settings) -> io::Result<()>) -> io::Result<Self> {
+    /// Update a settings file at an explicit path under a file lock.
+    pub fn update_at(path: &Path, change: impl FnOnce(&mut Settings) -> io::Result<()>) -> io::Result<Self> {
         let _lock = lock_file(&path.with_extension("lock"))?;
         let mut current = Self::read_at(path)?;
         let before = current.clone();
@@ -283,9 +502,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn engine_names_one_backend_or_is_refused() {
+        for value in ["cpu", "vulkan", "cuda:89"] {
+            assert_eq!(Engine::parse(value).unwrap().value(), value);
+        }
+        for value in ["cuda", "cuda:", "cuda:8.9", "gpu", "CPU"] {
+            assert_eq!(Engine::parse(value), None, "{value}");
+        }
+        let with = |v: &str| Settings::parse(&format!("engine = \"{v}\"\n")).unwrap().engine();
+        assert_eq!(with("cuda:120"), Ok(Some(Engine::Cuda { architectures: "120".into() })));
+        assert!(with("gpu").is_err());
+        assert_eq!(Settings::default().engine(), Ok(None));
+    }
+
+    #[test]
     fn tool_marks_the_command_with_its_script_name() {
-        let command = tool("auctions.py", &["tick"]);
-        assert!(command.get_envs().any(|(key, value)| key == "WOW_COMPANION_TOOL" && value == Some("auctions.py".as_ref())));
+        let command = tool("recipes.py", &["item", "50"]);
+        assert!(command.get_envs().any(|(key, value)| key == "WOW_COMPANION_TOOL" && value == Some("recipes.py".as_ref())));
     }
 
     /// The companion's files are found from where its exe sits, a release's folder or
@@ -399,5 +632,46 @@ mod tests {
         let mut settings = Settings::parse("mic = \"airpods\"\n").unwrap();
         settings.set("mic", "");
         assert_eq!(settings.get("mic"), None);
+    }
+
+    #[test]
+    fn data_home_pointer_resolves_and_rejects_invalid_paths() {
+        let root = env::temp_dir().join(format!("wc-data-home-ptr-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let default = root.join("default");
+        let custom = root.join("off-c");
+        fs::create_dir_all(&default).unwrap();
+
+        // Missing pointer -> default
+        assert_eq!(resolve_dir_from(&default).unwrap(), (default.clone(), DataHomeSource::Default));
+
+        // Configured absolute path (with BOM + whitespace)
+        fs::write(default.join(DATA_HOME_POINTER), format!("\u{feff}  {}  \r\n", custom.display())).unwrap();
+        assert_eq!(resolve_dir_from(&default).unwrap(), (custom.clone(), DataHomeSource::Configured));
+
+        // Relative path -> InvalidData (never silently falls back)
+        fs::write(default.join(DATA_HOME_POINTER), "relative/path\n").unwrap();
+        assert_eq!(resolve_dir_from(&default).unwrap_err().kind(), io::ErrorKind::InvalidData);
+
+        // Multi-line pointer -> InvalidData
+        fs::write(default.join(DATA_HOME_POINTER), format!("{}\n{}\n", custom.display(), default.display())).unwrap();
+        assert_eq!(resolve_dir_from(&default).unwrap_err().kind(), io::ErrorKind::InvalidData);
+
+        // write_pointer writes custom and clears on None or default
+        assert_eq!(write_pointer(&default, Some(&custom)).unwrap(), custom);
+        assert_eq!(resolve_dir_from(&default).unwrap(), (custom.clone(), DataHomeSource::Configured));
+        assert_eq!(write_pointer(&default, Some(&default)).unwrap(), default);
+        assert!(!default.join(DATA_HOME_POINTER).exists());
+        assert_eq!(write_pointer(&default, Some(&custom)).unwrap(), custom);
+        assert_eq!(write_pointer(&default, None).unwrap(), default);
+        assert!(!default.join(DATA_HOME_POINTER).exists());
+
+        // Path containment checks
+        assert!(is_same_or_under(&custom.join("player"), &custom));
+        assert!(is_same_or_under(&custom, &custom));
+        assert!(!is_same_or_under(&default, &custom));
+        assert!(same_path(&custom.join("a").join(".."), &custom));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -11,7 +11,7 @@ corresponding notes. Delete this file when it is empty.
 
 ## Style.lua
 
-    `Style.lua` (Blizzard look, glyphs, the vine dividers `WC.Style.Vine`/`VineLine`; the tool pages' three sizes of words, `Style.FONT` (title, row, caption: nothing smaller); `List`, each run of rows in its container (`Container`: the lighter stone in a one-pixel bronze frame), the chosen one lit (`Lamp`: Blizzard's selection light in our bronze, never paint; its name gold), a field to type in sunk in a pixel line (`Field`), every icon through `Icon` (a picture cropped of its baked bevel, in a pixel line at a row's size and the bark rim from 32 up; a glyph whole; one set never both, `IconKind`), an entry's `label` over a run of them (small gold capitals on a thin vine, the rows under it set in); **a list of any length is whole**: `list:Lay` lays its entries as numbers (each height from its words on a probe, kept on the entry), what the view reaches at once and the rest a slice a frame after, and frames are made only for the rows within a view of the view (`list:View`, a pool; `list.painted`, `list:RowOf`), as the Compendium's `UI.slots` does; `list:Pick(keys, key)`, **one cursor**: a chosen row that leaves gives the choice to the row now at its position, which is lit, the only row lit; the page is one stop for Blizzard's pointer, so the lit row is the only cursor and cross only ever presses it (the Auction critique, 2026-12-04: a cancel then a cross cancelled another auction; `tools/test_auction_counter.py`); every page's parts, which a page builds from rather than copies: the palette, `Stone`, `Well`, `Spine`, `Heading`, `Chips`, `Button`. **Every stop in a list is one of the list's things, and a press never changes the list in place** (the player, 2026-12-04: "forcing it into the existing list box because it's a list"; player/research/grouped-lists-review-2026-12-04.md): a group is never a row, no heading the cursor lands on, nothing that opens or closes. Ask what the group is to the player: a set they pick one of is a level (cross in, circle back: the Compendium's stack of places, Nav.lua) or, few and fixed, a view (`Style.Chips`, a list's filter strip, left and right); a property of rows they read through is their order and a label between runs (an entry's `label`, never a stop); a part of one thing is a section of its page (a Compendium thing's sections). A tree only where the game's own screen for that data is one, built as Blizzard's is. A new shape is a new part in Style.lua first, agreed, never an improvisation inside a tab (the Loot tab's folds spread to the Compendium by citation); `tools/test_checklist_window.py` presses every row of the Compendium's lists and fails a press that changes the rows under the same head),
+    `Style.lua` (Blizzard look, glyphs, the vine dividers `WC.Style.Vine`/`VineLine`; the tool pages' three sizes of words, `Style.FONT` (title, row, caption: nothing smaller); `List`, each run of rows in its container (`Container`: the lighter stone in a one-pixel bronze frame), the chosen one lit (`Lamp`: Blizzard's selection light in our bronze, never paint; its name gold), a field to type in sunk in a pixel line (`Field`), every icon through `Icon` (a picture cropped of its baked bevel, in a pixel line at a row's size and the bark rim from 32 up; a glyph whole; one set never both, `IconKind`), an entry's `label` over a run of them (small gold capitals on a thin vine, the rows under it set in); **a list of any length is whole**: `list:Lay` lays its entries as numbers (each height from its words on a probe, kept on the entry), what the view reaches at once and the rest a slice a frame after, and frames are made only for the rows within a view of the view (`list:View`, a pool; `list.painted`, `list:RowOf`), as the Compendium's `UI.slots` does; `list:Pick(keys, key)`, **one cursor**: a chosen row that leaves gives the choice to the row now at its position, which is lit, the only row lit; the page is one stop for Blizzard's pointer, so the lit row is the only cursor and cross only ever presses it (the Auction critique, 2026-12-04: a cancel then a cross cancelled another auction; `crates/wowsim-core/tests/market/auction_counter.lua`); every page's parts, which a page builds from rather than copies: the palette, `Stone`, `Well`, `Spine`, `Heading`, `Chips`, `Button`. **Every stop in a list is one of the list's things, and a press never changes the list in place** (the player, 2026-12-04: "forcing it into the existing list box because it's a list"; player/research/grouped-lists-review-2026-12-04.md): a group is never a row, no heading the cursor lands on, nothing that opens or closes. Ask what the group is to the player: a set they pick one of is a level (cross in, circle back: the Compendium's stack of places, Nav.lua) or, few and fixed, a view (`Style.Chips`, a list's filter strip, left and right); a property of rows they read through is their order and a label between runs (an entry's `label`, never a stop); a part of one thing is a section of its page (a Compendium thing's sections). A tree only where the game's own screen for that data is one, built as Blizzard's is. A new shape is a new part in Style.lua first, agreed, never an improvisation inside a tab (the Loot tab's folds spread to the Compendium by citation); `crates/wowsim-core/tests/checklist/window.rs` presses every row of the Compendium's lists and fails a press that changes the rows under the same head),
 
 ## Market, Bags and Counter
 
@@ -20,16 +20,17 @@ corresponding notes. Delete this file when it is empty.
   - In `WowCompanion_Counter`, `AuctionPost.lua` selects eligible stacks and calls
     `WC.Trade.Post`. `AuctionLength.lua` sets the duration. See the headers of `AuctionCounter.lua`
     and `AuctionBuying.lua` and the buying rules in `AuctionBuy.lua`. The Counter tab uses
-    `addon/WowCompanion_ToolPage/ToolPage.lua`. `tools/test_auction_counter.py`
+    `addon/WowCompanion_ToolPage/ToolPage.lua`. `crates/wowsim-core/tests/market/auction_counter.lua`
     exercises the December 4 design (player/research/window-information-design-2026-12-04.md
     section 3, ah-browse-buy-design-2026-12-04.md).
   - In `WowCompanion_Market`, `Market.lua` reads only scans it requests. The player starts
     a scan from Counter. The server allows one per account every 15 minutes. `Price.lua`
-    uses those scans and Blizzard's hourly snapshots (`tools/test_market_price.py`).
-    `Trade.lua` records the steps of posts (`PostModel.lua`, `tools/test_post.py`) and
-    purchases (`PurchaseModel.lua`, `tools/test_purchase.py`). `AuctionSearch.lua` exposes
+    uses those scans and Blizzard's hourly snapshots (`crates/wowsim-core/tests/market/valuation.lua`).
+    `Trade.lua` records the steps of posts (`PostModel.lua`, `crates/wowsim-core/tests/market/post.lua`) and
+    purchases (`PurchaseModel.lua`, `crates/wowsim-core/tests/market/purchase.lua`). `AuctionSearch.lua` exposes
     the player's last search through `WCAHResults`.
-  - Core's `Chart.lua` draws price history. `tools/test_chart.py` checks `WC.ChartLayout`.
+  - Core's `Chart.lua` draws price history. The `chart` test in
+    `crates/wowsim-core/tests/checklist/compendium/journal.rs` checks `WC.ChartLayout`.
 
 ## Places.lua, the Compendium tab (BookTab.lua), and what they draw
 
@@ -64,15 +65,15 @@ corresponding notes. Delete this file when it is empty.
     the walking maps through `C.Ground`; a tile they cannot tell is ground, as with no walking maps: called none, it cut all of Kolark's) and no fragment of 3 squares or fewer (the narrowest band a reading gives, an
     interaction ring's 4.2 yd: a disc of it is 3.5 squares). Each record's bounds are kept as one event a
     record beside the life's bounds (`bound`'s events), which it reads. Measured: the simulator's orphans 99.9% of their
-    true seconds at 5.5 times their ground, Kolark's held-out shadow walk 96.6% where looked (scratchpad agy/report.md);
-    `tools/test_sim_places.py` holds standing creatures whole and says the tiers' recall; never a database's spawn: its spawns are claims about
+    true seconds at 5.5 times their ground, Kolark's held-out shadow walk 96.6% where looked (scratchpad agy/report.md).
+    The solver excludes database spawn points because they make claims about
     a world that changes by season, quest state and phase, the player, 2026-12-03), `Creatures.lua` (the facts folded,
     `C.Facts`, and what the game calls a creature, `C.NpcName`, `C.NpcTitle`: its tooltip's lines), `Book.lua` (pure, the
     entries the Compendium lists), `Find.lua` (the search's index). **The Compendium tab** (`BookTab.lua`; the player, 2026-12-04: the endgame is an in-game
     Wowhead that discovers by itself and guides to its gaps; its navigation designed without reading this code,
     player/research/compendium-navigation-design-2026-12-04.md, the player: "go ahead w the design as long as we can
     revert if big miss": the tag `pre-compendium-nav` is the state before it): what Harvest saw and what the game says
-    of a thing, nothing of a database. **Places one at a time, a stack** (Core's `Nav.lua`, `WC.Nav`, pure, `tools/test_nav.py`):
+    of a thing, nothing of a database. **Places one at a time, a stack** (Core's `Nav.lua`, `WC.Nav`, pure, `crates/wc-nav/tests/navigation/main.rs`):
     Home at the bottom, cross on a row pushes the place it names, circle pops one, nothing else changes depth; a place
     already on the stack pops back to it; the trail along the top is the stack's names (the middle folded into "N
     more", never an ellipsis), circle's word in the foot names the place behind ("Close" at Home), each entry keeps its
@@ -159,12 +160,12 @@ corresponding notes. Delete this file when it is empty.
     scored (a first letter's 1,232 matches were 41 ms in one frame), the hits shown and drawn in a frame after the
     scoring's last; the box living while its row is on screen. The Map's fog is laid over the view at once
     and its margin a slice a frame after (`UI.fogMore`).
-    `tools/test_book.py` checks how `Book.lua` turns journal records into entries.
-    `tools/test_wowsim_e2e.py` visits Compendium pages and switches between mouse and controller.
-    `tools/sim_places.py` compares the solver's results with known positions on a simulated city walk.
-    `tools/test_sim_places.py` checks coverage for stationary creatures and reports it for moving ones.
+    In `crates/wowsim-core/tests/checklist/compendium.rs`, `book_fold` checks how `Book.lua` turns journal
+    records into entries. `city_walk` requires at least 99% recall for stationary creatures on a simulated city walk.
+    `tools/sim_places.py` reports recall by tier for stationary and moving creatures.
+    `crates/wowsim-core/tests/sim/book.rs` visits Compendium pages and switches between mouse and controller.
     **Every read of another addon is `Sources.lua`'s** (the walking maps, through WowCompanion_Travel's reader, and `S.EGLink`, `S.DropTables`, below; the test holds every other file to it). **The Compendium is the companion's source of places** (`Provide.lua`, the player, 2026-12-05): the `itemSource` capability (`npc`, `object`: its places; `sources`: every shop a read of ours or theirs holds an item, every creature whose corpses held it; `npcName`) and nav's `nearest` (its needs, the player's continent first) and `find`, so Errands, Loot's names and the agents read what Harvest and other players recorded, a creature's place asked of the solver in the background (`C.BookWarm`).
-    **The walking maps are ours** (`docs/proposals/navmesh.md`). `crates/wc-nav/src/casc.rs` reads the game client's
+    **The walking maps are ours** (`docs/proposals/navmesh.md`). `crates/wc-casc` reads the game client's
     files. Polestar's maps are never an input. `crates/wc-nav/src/geometry.rs` extracts terrain and collision data.
     `crates/wc-nav/src/bake.rs` feeds each ADT to in-process Recast (`crates/wc-nav/cpp/rcbake_lib.cpp`) and caches the mesh in `target/nav/`.
     `crates/wc-nav/src/mesh.rs` joins the tiles and `crates/wc-nav/src/pack.rs` writes the data addons.

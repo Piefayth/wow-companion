@@ -263,6 +263,16 @@ pub(crate) fn paint_order(t: &Tree) -> impl Iterator<Item = (usize, i32, NodeId,
         .map(|(strata, level, _, _, _, id, op)| (strata, level, id, op))
 }
 
+pub fn png(image: &Pixmap, out: impl Write) -> Result<(), png::EncodingError> {
+    let mut enc = png::Encoder::new(out, image.width(), image.height());
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.set_compression(png::Compression::Fast);
+    let mut writer = enc.write_header()?;
+    writer.write_image_data(image.data())?;
+    writer.finish()
+}
+
 pub struct Renderer<'a> {
     assets: &'a Assets,
     canvas: Pixmap,
@@ -284,24 +294,18 @@ impl<'a> Renderer<'a> {
     pub fn rgba(&self) -> &[u8] {
         self.canvas.data()
     }
-    pub fn png(&self, out: impl Write, crop: Option<Rect>) -> Result<(), png::EncodingError> {
+    pub fn frame(&self, crop: Option<Rect>) -> std::borrow::Cow<'_, Pixmap> {
         let cropped = crop.map(|rect| {
             let b = BoxPx::screen(rect, self.canvas.height() as i32);
             self.canvas
-                .clone_rect(
-                    tiny_skia::IntRect::from_xywh(b.x, b.y, b.width() as u32, b.height() as u32)
-                        .unwrap(),
-                )
+                .clone_rect(tiny_skia::IntRect::from_xywh(b.x, b.y, b.width() as u32, b.height() as u32).unwrap())
                 .unwrap()
         });
-        let image = cropped.as_ref().unwrap_or(&self.canvas);
-        let mut enc = png::Encoder::new(out, image.width(), image.height());
-        enc.set_color(png::ColorType::Rgba);
-        enc.set_depth(png::BitDepth::Eight);
-        enc.set_compression(png::Compression::Fast);
-        let mut writer = enc.write_header()?;
-        writer.write_image_data(image.data())?;
-        writer.finish()
+
+        match cropped {
+            Some(p) => std::borrow::Cow::Owned(p),
+            None => std::borrow::Cow::Borrowed(&self.canvas),
+        }
     }
     pub fn render(&mut self, t: &Tree) -> &[u8] {
         assert_eq!(t.complete, t.epoch, "solve before painting");

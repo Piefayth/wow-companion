@@ -203,9 +203,11 @@ function FX.posting(name,id,pause)
 		end
 	end
 end
+-- BookStore's entry reader; the postings read through the last one stay (a second run of BookStore,
+-- dev-load's, reads the same kept store)
 function FX.install(entry)
 	lookup = entry
-	FX.resetPostings()
+	if not FX.revisions then FX.resetPostings() end
 end
 function FX.projectMaps(e)
 	for map in pairs(e.maps) do
@@ -302,9 +304,8 @@ function FX.countWork(spent, pace, claimsDone)
 	if zc.scan then
 		local ok, done = coroutine.resume(zc.scan)
 		if not ok then
+			C.Failed("zones", zc.scan, done)
 			zc.scan, zc.failed, FX.zonesCaught = nil, true, true
-			C.NoteJobError("zones: " .. tostring(done))
-			WC.Problem("Compendium calculation failed (zones): " .. tostring(done))
 			return true
 		end
 		if not done then return false end
@@ -640,9 +641,8 @@ function FX.work(spent, pace, claimsDone)
 		local ok, ix = coroutine.resume(FX.namesJob)
 		C.LoadLog.namesMS = (C.LoadLog.namesMS or 0) + debugprofilestop() - start
 		if not ok then
+			C.Failed("names", FX.namesJob, ix)
 			FX.namesDone, FX.namesJob = true, nil
-			C.NoteJobError("names: " .. tostring(ix))
-			WC.Problem("Compendium calculation failed (names): " .. tostring(ix))
 			return "frame"
 		end
 		if not ix then return end
@@ -656,10 +656,9 @@ function FX.work(spent, pace, claimsDone)
 		FX.syncJob = FX.syncJob or coroutine.create(function() return runPendingSync(pace) end)
 		local ok, done = coroutine.resume(FX.syncJob)
 		if not ok then
+			C.Failed("sync", FX.syncJob, done)
 			FX.syncJob = nil
 			FX.syncPending = hasPendingSync() and true or nil
-			C.NoteJobError("sync: " .. tostring(done))
-			WC.Problem("Compendium calculation failed (sync): " .. tostring(done))
 		elseif done then
 			FX.syncJob = nil
 			FX.syncPending = hasPendingSync() and true or nil
@@ -820,8 +819,8 @@ function FX.asked(s) return FX.searches[s or FX]~=nil end
 -- unmeasured). A need on a fact older records lack is never a dead end: a thing of that kind whose
 -- fact is not known is "unchecked", listed under its own heading with what would check it.
 FX.PICKS = {
-	{ key = "vendor", icon = [[Interface\Icons\INV_Misc_Coin_01]], name = "Vendor", atlas = "crosshair_buy_32", of = "vendor", surface = "merchant" },
-	{ key = "repair", icon = [[Interface\Icons\Trade_BlackSmithing]], name = "Repair", atlas = "crosshair_repairnpc_32", of = "vendor", fact = "repair", want = true },
+	{ key = "vendor", icon = [[Interface\Icons\INV_Misc_Coin_01]], name = "Vendor", atlas = "crosshair_buy_32", of = "vendor" },
+	{ key = "repair", icon = [[Interface\Icons\Trade_BlackSmithing]], name = "Repair", atlas = "crosshair_repairnpc_32", of = "vendor", fact = "repair", want = true, surface = "repair" },
 	{ key = "mailbox", icon = [[Interface\Icons\INV_Letter_15]], name = "Mailbox", atlas = "Mailbox", services = { mailInfo = true } },
 	{ key = "bank", icon = [[Interface\Icons\INV_Misc_Bag_10]], name = "Bank", atlas = "Banker", services = { banker = true, characterBanker = true, accountBanker = true } },
 	{ key = "flight", icon = [[Interface\Icons\Ability_Mount_Wyvern_01]], name = "Flight master", atlas = "FlightMaster", services = { taxiNode = true } },
@@ -831,14 +830,18 @@ FX.PICKS = {
 	{ key = "class", icon = [[Interface\Icons\INV_Misc_Book_09]], name = "Class and weapon trainers", short = "Class trainers", atlas = "crosshair_trainer_32", of = "trainer", fact = "trainerType", want = TRAINER.general },
 	{ key = "profession", icon = [[Interface\Icons\Trade_Engineering]], name = "Profession trainers", atlas = "Profession", of = "trainer", fact = "trainerType", want = TRAINER.profession },
 	{ key = "pet", icon = [[Interface\Icons\Ability_Hunter_BeastTaming]], name = "Pet trainers", atlas = "crosshair_trainer_32", of = "trainer", fact = "trainerType", want = TRAINER.pet },
-	{ key = "riding", icon = [[Interface\Icons\Ability_Mount_RidingHorse]], name = "Riding trainers", short = "Riding", atlas = "crosshair_trainer_32", riding = true },
+	{ key = "riding", icon = [[Interface\Icons\Ability_Mount_RidingHorse]], name = "Riding trainers", short = "Riding", atlas = "crosshair_trainer_32", riding = true, surface = "trainer" },
 	{ key = "reagent", icon = [[Interface\Icons\INV_Misc_Dust_02]], name = "Reagent vendor", short = "Reagents", atlas = "crosshair_buy_32", of = "vendor", sells = "reagent" },
 	{ key = "general", icon = [[Interface\Icons\INV_Misc_Bag_07]], name = "General goods", short = "General goods", atlas = "crosshair_buy_32", of = "vendor", sells = "general" },
 	{ key = "food", icon = [[Interface\Icons\INV_Drink_07]], name = "Food and drink", short = "Food & Drink", atlas = "crosshair_buy_32", of = "vendor", sells = "food" },
 }
 FX.DEFAULT_PICKS = { "vendor", "repair", "mailbox", "bank", "flight", "inn", "auction", "class", "profession", "stable" }
+local SURFACE_OF = { vendor = "merchant", trainer = "trainer" }
 local picks = {}
-for _, p in ipairs(FX.PICKS) do picks[p.key] = p end
+for _, p in ipairs(FX.PICKS) do
+	if not p.surface and p.of then p.surface = SURFACE_OF[p.of] end
+	picks[p.key] = p
+end
 function FX.pick(k) return picks[k] end
 function FX.HomePicks()
 	local saved = HarvestChecklistDB and HarvestChecklistDB.homePicks

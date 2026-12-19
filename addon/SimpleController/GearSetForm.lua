@@ -66,9 +66,9 @@ local function join()
 	local standing = not box.OkayButton:IsShown()
 	okay:SetShown(standing)
 	cancel:SetShown(standing)
-	if form.smartNavigationFocusKey ~= nil then SmartNavigation_MarkFrameSubSection(form, nil) end -- rules: ok out of a fight only (guarded above)
+	if form.smartNavigationFocusKey ~= nil then SmartNavigation_MarkFrameSubSection(form, nil) end -- rules: ok(engine-only) out of a fight only (guarded above)
 	local active = SmartNavigation.activeInfo
-	if active and active.frame == CharacterFrame then SmartNavigation:RefreshButtonGroups() end -- rules: ok out of a fight only (guarded above)
+	if active and active.frame == CharacterFrame then SmartNavigation:RefreshButtonGroups() end -- rules: ok(engine-only) out of a fight only (guarded above)
 end
 -- after their OnShow, and a frame later so the grid's buttons are built
 form:HookScript("OnShow", function()
@@ -95,13 +95,13 @@ local function toOkay()
 	if key == edgeKey then return end
 	edgeKey = key
 	for b in pairs(edge) do
-		SmartNavigation_ClearJumpNavigationOverridesInDirection(b, RIGHT) -- rules: ok out of a fight only (guarded above)
+		SmartNavigation_ClearJumpNavigationOverridesInDirection(b, RIGHT) -- rules: ok(engine-only) out of a fight only (guarded above)
 		edge[b] = nil
 	end
 	for _, b in ipairs(frames) do
 		local i = b.GetElementData and b:GetElementData()
 		if type(i) == "number" and i % stride == 0 and b:IsShown() then
-			SmartNavigation_AddJumpNavigationOverride(b, RIGHT, target) -- rules: ok out of a fight only (guarded above)
+			SmartNavigation_AddJumpNavigationOverride(b, RIGHT, target) -- rules: ok(engine-only) out of a fight only (guarded above)
 			edge[b] = true
 		end
 	end
@@ -154,18 +154,18 @@ local function reach()
 	local last = ids and ids[#ids]
 	local lastRow
 	for row in pairs(marked) do
-		SmartNavigation_ClearJumpNavigationOverridesInDirection(row, DOWN) -- rules: ok out of a fight only (guarded above)
+		SmartNavigation_ClearJumpNavigationOverridesInDirection(row, DOWN) -- rules: ok(engine-only) out of a fight only (guarded above)
 		marked[row] = nil
 	end
 	for _, row in ipairs(pane.ScrollBox:GetFrames()) do
 		if last and row.setID == last and row:IsShown() then lastRow = row end
 	end
 	if lastRow then
-		SmartNavigation_AddJumpNavigationOverride(lastRow, DOWN, newSet) -- rules: ok out of a fight only (guarded above)
+		SmartNavigation_AddJumpNavigationOverride(lastRow, DOWN, newSet) -- rules: ok(engine-only) out of a fight only (guarded above)
 		marked[lastRow] = true
-		SmartNavigation_AddJumpNavigationOverride(newSet, UP, lastRow) -- rules: ok out of a fight only (guarded above)
+		SmartNavigation_AddJumpNavigationOverride(newSet, UP, lastRow) -- rules: ok(engine-only) out of a fight only (guarded above)
 	else
-		SmartNavigation_ClearJumpNavigationOverridesInDirection(newSet, UP) -- rules: ok out of a fight only (guarded above)
+		SmartNavigation_ClearJumpNavigationOverridesInDirection(newSet, UP) -- rules: ok(engine-only) out of a fight only (guarded above)
 	end
 end
 if PaperDollEquipmentManagerPane_Update then hooksecurefunc("PaperDollEquipmentManagerPane_Update", reach) end

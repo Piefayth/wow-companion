@@ -32,9 +32,9 @@ pub(crate) fn with_deadline<T>(deadline: Instant, f: impl FnOnce() -> io::Result
     f()
 }
 
-/// The companion's data folder (`%LOCALAPPDATA%\wow-companion`), if LOCALAPPDATA is set.
+/// The companion's data home (`wow_companion_settings::resolve_dir()`).
 pub(crate) fn home_dir() -> io::Result<PathBuf> {
-    settings::dir().ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))
+    settings::resolve_dir()
 }
 
 /// The AddOns folder chosen in `settings.toml` (`addons = "..."`).
@@ -42,12 +42,8 @@ pub(crate) fn addons_dir() -> Option<PathBuf> {
     Settings::load().get("addons").map(PathBuf::from)
 }
 
-/// The Forever client folder (`...\_forever_`), two parents above `Interface\AddOns`.
 pub(crate) fn client_dir() -> Option<PathBuf> {
-    let addons = addons_dir()?;
-    let interface = addons.parent()?;
-    let client = interface.parent()?;
-    Some(client.to_path_buf())
+    settings::client_dir(&addons_dir()?).map(Path::to_path_buf)
 }
 
 /// `.build.info` beside the `_forever_` client folder.
@@ -60,69 +56,14 @@ pub(crate) fn build_info_from_client(client: &Path) -> Option<PathBuf> {
     Some(client.parent()?.join(".build.info"))
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct InstalledBuild {
-    pub(crate) version: String,
-    pub(crate) build_key: String,
-}
-
-/// Active Forever (`Product == "wowf"`, `Active == "1"`) row in `.build.info`.
-pub(crate) fn installed() -> io::Result<Option<InstalledBuild>> {
-    let Some(path) = build_info_path() else {
-        return Ok(None);
-    };
+pub(crate) fn installed() -> io::Result<Option<wc_casc::Build>> {
+    let Some(path) = build_info_path() else { return Ok(None) };
     installed_from_path(&path)
 }
 
-pub(crate) fn installed_from_path(path: &Path) -> io::Result<Option<InstalledBuild>> {
-    if !path.is_file() {
-        return Ok(None);
-    }
-    let raw = fs::read_to_string(path)?;
-    installed_from_text(&raw)
-}
-
-pub(crate) fn installed_from_text(raw: &str) -> io::Result<Option<InstalledBuild>> {
-    let text = raw.strip_prefix('\u{feff}').unwrap_or(raw);
-    let mut lines = text.lines();
-    let Some(header_line) = lines.next() else {
-        return Ok(None);
-    };
-    let keys: Vec<&str> = header_line
-        .trim_end_matches('\r')
-        .split('|')
-        .map(|col| col.split('!').next().unwrap_or(col))
-        .collect();
-    let col_idx = |name: &str| keys.iter().position(|&k| k == name);
-    let Some(i_prod) = col_idx("Product") else {
-        return Ok(None);
-    };
-    let Some(i_active) = col_idx("Active") else {
-        return Ok(None);
-    };
-    let i_ver = col_idx("Version");
-    let i_bkey = col_idx("Build Key");
-
-    let mut active = Vec::new();
-    for line in lines {
-        let line = line.trim_end_matches('\r');
-        if line.is_empty() {
-            continue;
-        }
-        let cols: Vec<&str> = line.split('|').collect();
-        if cols.get(i_prod).copied() == Some("wowf") && cols.get(i_active).copied() == Some("1") {
-            let version = i_ver.and_then(|i| cols.get(i)).copied().unwrap_or("").to_owned();
-            let build_key = i_bkey.and_then(|i| cols.get(i)).copied().unwrap_or("").to_owned();
-            active.push(InstalledBuild { version, build_key });
-        }
-    }
-    if active.len() > 1 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Multiple active Forever installs in .build.info",
-        ));
-    }
-    Ok(active.into_iter().next())
+fn installed_from_path(path: &Path) -> io::Result<Option<wc_casc::Build>> {
+    if !path.is_file() { return Ok(None); }
+    wc_casc::Build::active(path.parent().unwrap(), &fs::read_to_string(path)?)
 }
 
 /// Client version recorded in `%LOCALAPPDATA%\wow-companion\character.txt`, e.g. `1.60.1.71427`.
@@ -160,14 +101,12 @@ pub(crate) fn parse_exported_build(text: &str) -> Option<String> {
     Some(format!("{ver}.{build_digits}"))
 }
 
-/// Active Forever build version: `.build.info` first, then `character.txt`, else wago.tools newest `wowf`.
+pub(super) fn local_build() -> io::Result<Option<String>> {
+    Ok(installed()?.map(|row| row.version).or_else(exported_build))
+}
+
 pub(crate) fn game_build() -> io::Result<String> {
-    if let Some(row) = installed()?
-        && !row.version.is_empty()
-    {
-        return Ok(row.version);
-    }
-    if let Some(ver) = exported_build() {
+    if let Some(ver) = local_build()? {
         return Ok(ver);
     }
     let body = fetch_url("https://wago.tools/api/builds")?;
@@ -412,8 +351,18 @@ pub(crate) fn availability_path() -> PathBuf {
     settings::home().join("addon").join("WowCompanion_Items").join("Availability.lua")
 }
 
-/// Decode `Availability.lua` into `(rows_by_item_id, timestamp)`.
-pub(crate) fn decode_availability(text: &str) -> io::Result<(HashMap<u32, BTreeMap<String, String>>, String)> {
+pub(crate) fn availability_label(fields: &BTreeMap<String, String>) -> &'static str {
+    if fields.keys().any(|key| key.starts_with("observed:")) {
+        "Recorded by EG Link players"
+    } else if fields.contains_key("defined:eglink-quest") {
+        "EG Link quest data"
+    } else {
+        "Game data only"
+    }
+}
+
+/// Check the entire batch before the publisher replaces Availability.lua.
+pub(crate) fn decode_availability(text: &str) -> io::Result<super::Availability> {
     let text = text.replace("\r\n", "\n");
     const SEP: &str = "\nWowCompanionItems.evidence = [==[\n\n";
     const TAIL: &str = "\n]==]\n";
@@ -431,28 +380,46 @@ pub(crate) fn decode_availability(text: &str) -> io::Result<(HashMap<u32, BTreeM
     let mut rows = HashMap::new();
     for line in body.lines() {
         let mut parts = line.split('\t');
-        let Some(id_str) = parts.next() else {
-            continue;
-        };
-        let Ok(id) = id_str.parse::<u32>() else {
-            continue;
-        };
-        let _summary = parts.next();
+        let invalid = || io::Error::new(io::ErrorKind::InvalidData, "Invalid availability row");
+        let id = parts.next().and_then(|s| s.parse::<u32>().ok()).ok_or_else(invalid)?;
+        let summary = parts.next().ok_or_else(invalid)?;
         let mut fields = BTreeMap::new();
         for field in parts {
-            if let Some((k, v)) = field.split_once('=') {
-                fields.insert(k.to_owned(), v.to_owned());
+            let (key, value) = field.split_once('=').ok_or_else(invalid)?;
+            if !matches!(
+                key,
+                "defined:recipe" | "defined:eglink-quest" | "observed:eglink-loot" | "observed:eglink-use" | "observed:eglink-vendor"
+            ) {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, format!("Unapproved source for item {id}: {key}")));
+            }
+            if value.is_empty() || value.contains("]==]") || value.contains('\r')
+                || fields.insert(key.to_owned(), value.to_owned()).is_some()
+            {
+                return Err(invalid());
             }
         }
-        rows.insert(id, fields);
+        if fields.is_empty() || summary != availability_label(&fields) || rows.insert(id, fields).is_some() {
+            return Err(invalid());
+        }
     }
     Ok((rows, stamp.to_owned()))
 }
 
-pub(crate) fn read_availability_file(path: &Path) -> io::Result<(HashMap<u32, BTreeMap<String, String>>, String)> {
+pub(crate) fn read_availability_file(path: &Path) -> io::Result<super::Availability> {
     match fs::read_to_string(path) {
         Ok(text) => decode_availability(&text),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok((HashMap::new(), "not baked".to_owned())),
         Err(e) => Err(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shipped_item_evidence_is_public() {
+        let pack = include_str!("../../addon/WowCompanion_Items/Availability.lua");
+        assert!(!decode_availability(pack).unwrap().0.is_empty());
     }
 }

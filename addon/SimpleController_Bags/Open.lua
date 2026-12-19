@@ -75,7 +75,7 @@ function B.Open(f)
 	function clock:Drop()
 		SimpleController.AfterCombat(function()
 			local m = GamepadMode and GamepadMode.FrameControlsManager
-			if m and rider:GetAttribute("kept") and blizz:IsShown() then m:FrameHidden(blizz) end -- rules: ok out of a fight only (SC.AfterCombat): the suite has no Engine
+			if m and rider:GetAttribute("kept") and blizz:IsShown() then m:FrameHidden(blizz) end -- rules: ok(engine-only) out of a fight only (SC.AfterCombat): the suite has no Engine
 		end)
 	end
 	-- the character panel is not protected, so a snippet's handle to it is invalid in a
@@ -211,9 +211,9 @@ function B.Open(f)
 			local m = GamepadMode and GamepadMode.FrameControlsManager
 			if InCombatLockdown() or not (m and blizz:IsShown() and f:IsShown()) then return end
 			local slot = f.focused
-			if slot and SmartNavigation then SmartNavigation:SetTargetButtonForFrame(f, slot) end -- rules: ok out of a fight
-			m:FrameHidden(blizz) -- rules: ok out of a fight
-			if slot and SmartNavigation then SmartNavigation:SetTargetButtonForFrame(f, nil) end -- rules: ok out of a fight
+			if slot and SmartNavigation then SmartNavigation:SetTargetButtonForFrame(f, slot) end -- rules: ok(engine-only) out of a fight
+			m:FrameHidden(blizz) -- rules: ok(engine-only) out of a fight
+			if slot and SmartNavigation then SmartNavigation:SetTargetButtonForFrame(f, nil) end -- rules: ok(engine-only) out of a fight
 		end)
 	end)
 	clock:RegisterEvent("CURRENT_SPELL_CAST_CHANGED")

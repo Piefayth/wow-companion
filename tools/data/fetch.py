@@ -1,21 +1,26 @@
 """Fetching the outside sources at pinned revisions, cached on this PC.
 
-Every file is fetched once into %LOCALAPPDATA%\\wow-companion\\data\\<source>\\<revision>\\<path>
+Every file is fetched once into <data_home>\\data\\<source>\\<revision>\\<path>
 and read from there after: a revision never changes, so a cached file is never fetched again.
 Nothing about the player is ever sent: a plain user agent and the file's own URL, no more.
 """
 import os
+import sys
 import time
 import urllib.request
 
-HOME = os.path.join(os.environ.get("LOCALAPPDATA", "."), "wow-companion", "data")
+_TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _TOOLS not in sys.path:
+    sys.path.insert(0, _TOOLS)
+import guard  # noqa: E402
+
+HOME = os.path.join(guard.data_home(), "data")
 UA = {"User-Agent": "wow-companion data import"}
 
 
 def cached(source, revision, path, url):
     """The bytes of url, cached under source/revision/path."""
     out = os.path.join(HOME, source, revision, *path.split("/"))
-    import guard
     with guard.produce(out) as stage:
         if stage is None:
             with open(out, "rb") as f:

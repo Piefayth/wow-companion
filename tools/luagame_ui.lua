@@ -833,7 +833,14 @@ local methods = {
 	-- StatusBar & Slider stateful methods
 	SetMinMaxValues = function(s, lo, hi) s.minVal, s.maxVal = tonumber(lo) or 0, tonumber(hi) or 1; TRIGGER(s, "OnMinMaxChanged", s.minVal, s.maxVal) end,
 	GetMinMaxValues = function(s) return s.minVal or 0, s.maxVal or 1 end,
-	SetValue = function(s, v) s._sbVal = tonumber(v) or 0; TRIGGER(s, "OnValueChanged", s._sbVal, false) end,
+	SetValue = function(s, v)
+		local nv = tonumber(v) or 0
+		if s.minVal and nv < s.minVal then nv = s.minVal end
+		if s.maxVal and nv > s.maxVal then nv = s.maxVal end
+		if nv == (s._sbVal or 0) then s._sbVal = nv; return end
+		s._sbVal = nv
+		TRIGGER(s, "OnValueChanged", s._sbVal, false)
+	end,
 	GetValue = function(s) return s._sbVal or (type(s.value) == "number" and s.value) or 0 end,
 	SetOrientation = function(s, o) s.orientation = o end,
 	GetOrientation = function(s) return s.orientation or "HORIZONTAL" end,

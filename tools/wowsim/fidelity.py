@@ -32,7 +32,7 @@ TOOLS = Path(__file__).resolve().parents[1]
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
-import game
+import luagame
 from wowsim.client import WoWSim
 
 PROBE_LUA = Path(__file__).resolve().parent / "probe.lua"
@@ -70,12 +70,9 @@ CORE_SUBSYSTEMS: Dict[str, List[str]] = {
 }
 
 
-def load_blizzard_api_catalog(ui_source: Optional[str] = None) -> Dict[str, Any]:
+def load_blizzard_api_catalog() -> Dict[str, Any]:
     """Execute all Blizzard_APIDocumentationGenerated/*.lua files in Lua 5.1 to extract ground-truth Forever 1.60.1 specs."""
-    src = ui_source or game.UI_SOURCE
-    if not src:
-        raise RuntimeError(game.UI_SOURCE_MISSING)
-    doc_dir = Path(src) / "Interface" / "AddOns" / "Blizzard_APIDocumentationGenerated"
+    doc_dir = luagame.ui_addons() / "Blizzard_APIDocumentationGenerated"
     if not doc_dir.is_dir():
         raise FileNotFoundError(f"Missing Blizzard_APIDocumentationGenerated at {doc_dir}")
 
@@ -181,7 +178,7 @@ def _scan_noop_bodies_in_wowsim() -> Tuple[Set[str], Set[str]]:
     )
     wdir = Path(__file__).resolve().parent
     for py in wdir.glob("*.py"):
-        if py.name in ("fidelity.py", "scoreboard.py"):
+        if py.name == "fidelity.py":
             continue
         txt = py.read_text(encoding="utf-8", errors="replace")
         for m in noop_re.finditer(txt):
@@ -191,9 +188,9 @@ def _scan_noop_bodies_in_wowsim() -> Tuple[Set[str], Set[str]]:
     return noop_names, static_names
 
 
-def analyze_forever_coverage(ui_source: Optional[str] = None) -> Dict[str, Any]:
+def analyze_forever_coverage() -> Dict[str, Any]:
     """Measure WoWSim's coverage of Forever 1.60.1 APIs, widgets, and events."""
-    catalog = load_blizzard_api_catalog(ui_source)
+    catalog = load_blizzard_api_catalog()
     noop_names, static_names = _scan_noop_bodies_in_wowsim()
 
     sim = WoWSim(enable_ui=True)
@@ -379,13 +376,13 @@ def run_probe_in_wowsim() -> Dict[str, Any]:
 
 def capture_live_forever_golden(exe: Optional[Path] = None, out_path: Path = GOLDEN_JSON) -> Dict[str, Any]:
     """Run `probe.lua` inside the live WoW Forever 1.60.1 client via `wow-companion strip --send`."""
-    from wowsim.rust_bridge import find_companion_exe
+    from wowsim.link import find_companion_exe
 
     bin_path = find_companion_exe(exe)
     probe_src = PROBE_LUA.read_text(encoding="utf-8")
-    # Strip `--` full-line comments and wrap to transmit via WowCompanion_Strip.Send
+    # Strip `--` full-line comments and wrap to transmit via WCAnswer
     lines = [ln for ln in probe_src.splitlines() if not ln.lstrip().startswith("--")]
-    body = "\n".join(lines).replace("return runProbe()", "WowCompanion_Strip.Send(runProbe())")
+    body = "\n".join(lines).replace("return runProbe()", "WCAnswer(true, runProbe())")
     proc = subprocess.run(
         [str(bin_path), "strip", "--send", body],
         capture_output=True,

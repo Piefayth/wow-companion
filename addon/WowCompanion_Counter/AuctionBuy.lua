@@ -1,15 +1,17 @@
 -- The Counter's buying side, its rules (the AH browse and buy design,
--- player/research/ah-browse-buy-design-2026-12-04.md): pure, held by tools/test_auction_counter.py.
+-- player/research/ah-browse-buy-design-2026-12-04.md).
 -- AuctionBuying.lua and AuctionCounter.lua draw them; the presses are Market's (Trade.lua).
 --
 -- A ladder uses the same cheapest-first units as a live market read.
 local B = WC.AuctionBuy or {}
 WC.AuctionBuy = B
 
--- The snapshot baker and the in-game catalogue use these same reductions and orders.
-function B.Stock(text)
-	local up, low = 0, nil
+-- A single item can have thousands of auctions. The catalogue yields within that item.
+function B.Stock(text, pace)
+	local up, low, n = 0, nil, 0
 	for count, buyout in (text or ""):gmatch("([^,;]+),([^,;]+),[^;]*") do
+		n = n + 1
+		if pace and n % 256 == 0 then pace() end
 		count, buyout = tonumber(count), tonumber(buyout)
 		if count and buyout and count > 0 and buyout >= 0 then
 			up = up + count

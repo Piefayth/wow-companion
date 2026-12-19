@@ -3,9 +3,8 @@
 use crate::{
     Command,
     addons::{self, Addons},
-    bindings::{File, Kind},
+    bindings::{Analyses, File, Kind},
     graph::{self, Graph, Set},
-    lua::Analyses,
     ratchet,
 };
 use anyhow::Result;

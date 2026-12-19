@@ -1,0 +1,20 @@
+D6_harvest_vendor_itemWayShort: Disagreement 6 (design.md §1.2): BookRecipeModel.itemWayShort omits Harvest-only vendor items
+BookRecipeModel.lua itemWayShort skips personal vendor rows (reintroduces Disagreement 6 / K7)
+
+Expect: K7_harvest_vendor_item_short_way.recipe_itemWayShort: 'sold by a vendor' != ''
+
+diff --git a/addon/Harvest_Checklist/BookRecipeModel.lua b/addon/Harvest_Checklist/BookRecipeModel.lua
+index d8ecfe7..edf84a3 100644
+--- a/addon/Harvest_Checklist/BookRecipeModel.lua
++++ b/addon/Harvest_Checklist/BookRecipeModel.lua
+@@ -183,9 +183,8 @@ function Recipe.itemWayShort(id)
+ 	end
+ 	local kinds = {}
+ 	for _, row in ipairs(Store.personalSources(id)) do
+-		if row.type == "vendor" and row.offer then return "sold by a vendor", false end
+ 		if row.type == "trainer" and row.offer then return "taught by a trainer", false end
+-		kinds[row.type] = true
++		if row.type ~= "vendor" then kinds[row.type] = true end
+ 	end
+ 	for _, key in ipairs(ci and ci.loot or {}) do
+ 		local l = C.Claims.Loot(key)

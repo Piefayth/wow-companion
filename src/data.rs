@@ -1,8 +1,9 @@
-//! The player's data, `player/` in the companion's folder: their profile and findings,
-//! each conversation's notes and journal, the agents' modules
-//! (`player/modules/`, src/modules.rs). It is a git repository of its own, apart from
-//! the source and never shipped, so nothing an agent keeps exists only once (the
-//! journals, notes and modules were lost to one deletion, 2026-12-02).
+//! The player's data, `player/` inside the companion's update-safe data home
+//! (`wow_companion_settings::dir()`, outside the program folder and off `C:` when
+//! configured): their profile and findings, each conversation's notes and journal,
+//! and the agents' modules (`player/modules/`, src/modules.rs). It is a git repository
+//! of its own, apart from the source and never shipped, so nothing an agent keeps exists
+//! only once (the journals, notes and modules were lost to one deletion, 2026-12-02).
 //!
 //! The companion commits it when an agent's run ends (`after_run`, from
 //! runs::finished: a turn, a thinking time, a ponder, a tell or a note), and the
@@ -24,9 +25,17 @@ use std::{
 
 const TICK: Duration = Duration::from_secs(300);
 
-/// `player/` in the companion's folder: every file of the player's data is under it.
+/// `player/` inside the companion's update-safe data home (outside the program folder).
 pub fn dir() -> PathBuf {
-    wow_companion_settings::home().join("player")
+    wow_companion_settings::resolve_dir()
+        .expect("companion data home unavailable")
+        .join("player")
+}
+
+/// A legacy `player/` folder still sitting inside the program/checkout folder, if present.
+pub(crate) fn legacy_dir() -> Option<PathBuf> {
+    let legacy = wow_companion_settings::find_home().as_ref().ok()?.join("player");
+    legacy.is_dir().then_some(legacy)
 }
 
 /// Use the same conversation key as journal_query, including "main".
@@ -127,11 +136,340 @@ fn git_status(dir: &Path, args: &[&str]) -> io::Result<Output> {
     })
 }
 
-/// A conversation's own notes, `player/notes-<conversation>.md` ("main" for Main):
+/// A conversation's own notes, `<data_home>/player/notes-<conversation>.md` ("main" for Main):
 /// its standing work and plan, kept by the agent, sent with each of its requests so
 /// neither a compaction nor starting over loses them. In the player's data (src/data.rs).
 pub(crate) fn notes_file(slot: &str) -> std::path::PathBuf {
     dir().join(format!("notes-{}.md", wow_companion_voice::Slot::named(&slot)))
+}
+
+/// Summary of a completed `data-home` move/adoption.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct MoveReport {
+    pub(crate) dest: PathBuf,
+    pub(crate) adopted: bool,
+    pub(crate) copied_data_files: usize,
+    pub(crate) migrated_legacy_player_files: usize,
+    pub(crate) updated_model_paths: bool,
+}
+
+/// `wow-companion data-home [<dir> | --default]`: show or relocate the unified data home.
+pub(crate) fn command(args: &[String]) -> Option<io::Result<()>> {
+    match args {
+        [] => Some(show_home()),
+        [flag] if flag == "--default" => Some(move_home(None)),
+        [path] if !path.starts_with('-') => Some(move_home(Some(Path::new(path)))),
+        _ => None,
+    }
+}
+
+fn show_home() -> io::Result<()> {
+    use wow_companion_settings::DataHomeSource;
+    let (home, source) = wow_companion_settings::resolve_dir_with_source()?;
+    let how = match source {
+        DataHomeSource::Env => wow_companion_settings::DATA_DIR,
+        DataHomeSource::Configured => wow_companion_settings::DATA_HOME_POINTER,
+        DataHomeSource::Default => "default (%LOCALAPPDATA%\\wow-companion)",
+    };
+    println!("data home: {} ({how})", home.display());
+    println!("player data: {}", home.join("player").display());
+    if let Some(legacy) = legacy_dir() {
+        println!(
+            "legacy folder still in program folder: {} (run `wow-companion data-home {}` with WoW and companion stopped to move it)",
+            legacy.display(),
+            home.display()
+        );
+    }
+    Ok(())
+}
+
+fn move_home(target: Option<&Path>) -> io::Result<()> {
+    use wow_companion_settings::{DATA_DIR, platform::{self, Process}};
+    if std::env::var_os(DATA_DIR).is_some_and(|v| !v.is_empty()) {
+        return Err(io::Error::other(format!(
+            "{DATA_DIR} is set in the environment and overrides data-home.txt; unset it before moving"
+        )));
+    }
+    let lock = |name| platform::take_lock(name, Duration::ZERO, || Ok(()));
+    let _watcher = lock(platform::WATCHER_LOCK).map_err(|_| io::Error::other("Stop the watcher first (`wow-companion stop`)."))?;
+    let _companion = lock(platform::COMPANION_LOCK).map_err(|_| io::Error::other("Stop the companion first (`wow-companion stop`)."))?;
+    if !Process::matching("Wow.exe")?.is_empty() {
+        return Err(io::Error::other("Close WoW before moving the data home."));
+    }
+    let default = wow_companion_settings::default_dir().ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?;
+    let (current, _) = wow_companion_settings::resolve_dir_from(&default)?;
+    let program = wow_companion_settings::home();
+    let report = move_home_in(&default, &current, &program, target)?;
+    println!("data home: {}", report.dest.display());
+    println!("player data: {}", report.dest.join("player").display());
+    if report.adopted {
+        println!("adopted existing data home");
+    } else if report.copied_data_files > 0 {
+        println!("moved {} companion data file(s)", report.copied_data_files);
+    }
+    if report.migrated_legacy_player_files > 0 {
+        println!("moved {} legacy player/ file(s) out of program folder", report.migrated_legacy_player_files);
+    }
+    if report.updated_model_paths {
+        println!("updated model paths in settings.toml");
+    }
+    Ok(())
+}
+
+fn is_transient_top_entry(name: &std::ffi::OsStr) -> bool {
+    let s = name.to_string_lossy();
+    s.eq_ignore_ascii_case(wow_companion_settings::DATA_HOME_POINTER)
+        || s.eq_ignore_ascii_case("bin")
+        || s.to_ascii_lowercase().ends_with(".lock")
+}
+
+fn has_meaningful_data(dir: &Path) -> io::Result<bool> {
+    if !dir.is_dir() {
+        return Ok(false);
+    }
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if !is_transient_top_entry(&entry.file_name()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn has_any_entries(dir: &Path) -> io::Result<bool> {
+    if !dir.is_dir() {
+        return Ok(false);
+    }
+    Ok(fs::read_dir(dir)?.next().is_some())
+}
+
+fn copy_tree_verified(src: &Path, dst: &Path, skip_top_transient: bool) -> io::Result<usize> {
+    fs::create_dir_all(dst)?;
+    let mut copied = 0;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if skip_top_transient && is_transient_top_entry(&name) {
+            continue;
+        }
+        let from = entry.path();
+        let to = dst.join(&name);
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copied += copy_tree_verified(&from, &to, false)?;
+        } else if kind.is_file() {
+            fs::copy(&from, &to)?;
+            let want = fs::metadata(&from)?.len();
+            let got = fs::metadata(&to)?.len();
+            if got != want {
+                return Err(io::Error::other(format!(
+                    "short copy for {}: expected {want} bytes, got {got}",
+                    to.display()
+                )));
+            }
+            copied += 1;
+        } else {
+            return Err(io::Error::other(format!(
+                "refusing to copy non-regular entry {}",
+                from.display()
+            )));
+        }
+    }
+    Ok(copied)
+}
+
+/// Remove a directory tree, clearing Windows read-only attributes (such as `.git/objects/*`).
+fn remove_tree(path: &Path) -> io::Result<()> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err),
+    };
+    if meta.is_dir() {
+        for entry in fs::read_dir(path)? {
+            remove_tree(&entry?.path())?;
+        }
+        let mut perms = meta.permissions();
+        if perms.readonly() {
+            perms.set_readonly(false);
+            let _ = fs::set_permissions(path, perms);
+        }
+        fs::remove_dir(path)
+    } else {
+        let mut perms = meta.permissions();
+        if perms.readonly() {
+            perms.set_readonly(false);
+            let _ = fs::set_permissions(path, perms);
+        }
+        fs::remove_file(path)
+    }
+}
+
+fn strip_prefix_norm(path: &Path, root: &Path) -> Option<PathBuf> {
+    use std::path::Component;
+    if !wow_companion_settings::is_same_or_under(path, root) {
+        return None;
+    }
+    fn collapse(p: &Path) -> Vec<Component<'_>> {
+        let mut out = Vec::new();
+        for c in p.components() {
+            match c {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    out.pop();
+                }
+                other => out.push(other),
+            }
+        }
+        out
+    }
+    let p_parts = collapse(path);
+    let r_parts = collapse(root);
+    let tail: PathBuf = p_parts.into_iter().skip(r_parts.len()).collect();
+    Some(tail)
+}
+
+fn rewrite_moved_paths(settings_path: &Path, old_home: &Path, new_home: &Path) -> io::Result<bool> {
+    if !settings_path.is_file() {
+        return Ok(false);
+    }
+    let mut changed = false;
+    wow_companion_settings::Settings::update_at(settings_path, |settings| {
+        for key in ["model", "stream_model"] {
+            if let Some(val) = settings.get(key).map(str::to_owned) {
+                let p = Path::new(&val);
+                if let Some(rel) = strip_prefix_norm(p, old_home) {
+                    let moved = new_home.join(rel);
+                    if moved.exists() {
+                        settings.set(key, &moved.display().to_string());
+                        changed = true;
+                    }
+                }
+            }
+        }
+        Ok(())
+    })?;
+    Ok(changed)
+}
+
+fn move_home_in(default_home: &Path, current_home: &Path, program_home: &Path, target: Option<&Path>) -> io::Result<MoveReport> {
+    let dest = target.unwrap_or(default_home);
+    if !dest.is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("data home must be an absolute path: {}", dest.display()),
+        ));
+    }
+    if wow_companion_settings::is_same_or_under(dest, program_home) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("data home ({}) must be outside the program folder ({})", dest.display(), program_home.display()),
+        ));
+    }
+    let same_dest = wow_companion_settings::same_path(dest, current_home);
+    if !same_dest
+        && (wow_companion_settings::is_same_or_under(dest, current_home)
+            || wow_companion_settings::is_same_or_under(current_home, dest))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("destination ({}) cannot overlap current data home ({})", dest.display(), current_home.display()),
+        ));
+    }
+
+    let legacy_player = program_home.join("player");
+    let has_legacy_player = legacy_player.is_dir();
+
+    if same_dest {
+        let mut migrated_legacy_player_files = 0;
+        let dest_player = dest.join("player");
+        if has_legacy_player {
+            if dest_player.exists() {
+                return Err(io::Error::other(format!(
+                    "both {} and legacy {} exist; merge or remove the legacy folder first",
+                    dest_player.display(),
+                    legacy_player.display()
+                )));
+            }
+            migrated_legacy_player_files = copy_tree_verified(&legacy_player, &dest_player, false)?;
+            wow_companion_settings::write_pointer(default_home, target)?;
+            remove_tree(&legacy_player)?;
+        } else {
+            wow_companion_settings::write_pointer(default_home, target)?;
+        }
+        return Ok(MoveReport {
+            dest: dest.to_path_buf(),
+            adopted: false,
+            copied_data_files: 0,
+            migrated_legacy_player_files,
+            updated_model_paths: false,
+        });
+    }
+
+    let current_has_data = has_meaningful_data(current_home)?;
+    let dest_has_entries = if wow_companion_settings::same_path(dest, default_home) {
+        has_meaningful_data(dest)?
+    } else {
+        has_any_entries(dest)?
+    };
+    let dest_looks_like_home = dest.join("settings.toml").is_file() || dest.join("player").is_dir();
+
+    let (adopted, copied_data_files) = if dest_has_entries {
+        if !current_has_data && dest_looks_like_home {
+            (true, 0)
+        } else {
+            return Err(io::Error::other(format!(
+                "destination {} is not empty; choose an empty folder or clear it first",
+                dest.display()
+            )));
+        }
+    } else if current_has_data {
+        (false, copy_tree_verified(current_home, dest, true)?)
+    } else {
+        fs::create_dir_all(dest)?;
+        (false, 0)
+    };
+
+    let dest_player = dest.join("player");
+    let migrated_legacy_player_files = if has_legacy_player && !dest_player.exists() {
+        copy_tree_verified(&legacy_player, &dest_player, false)?
+    } else {
+        0
+    };
+
+    let updated_model_paths = if !adopted {
+        rewrite_moved_paths(&dest.join("settings.toml"), current_home, dest)?
+    } else {
+        false
+    };
+
+    wow_companion_settings::write_pointer(default_home, target)?;
+
+    if !adopted && current_home.is_dir() {
+        let keep_pointer = wow_companion_settings::same_path(current_home, default_home);
+        for entry in fs::read_dir(current_home)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if keep_pointer && name.to_string_lossy().eq_ignore_ascii_case(wow_companion_settings::DATA_HOME_POINTER) {
+                continue;
+            }
+            if name.to_string_lossy().to_ascii_lowercase().ends_with(".lock") {
+                continue;
+            }
+            remove_tree(&entry.path())?;
+        }
+    }
+    if migrated_legacy_player_files > 0 {
+        remove_tree(&legacy_player)?;
+    }
+
+    Ok(MoveReport {
+        dest: dest.to_path_buf(),
+        adopted,
+        copied_data_files,
+        migrated_legacy_player_files,
+        updated_model_paths,
+    })
 }
 
 
@@ -160,17 +498,93 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// Every file of the player's data the companion writes is under `dir()`.
+    /// Every file of the player's data the companion writes is under `dir()`,
+    /// and `dir()` lives inside the update-safe data home, outside the program folder.
     #[test]
     fn the_players_data_is_under_its_repository() {
+        let data = dir();
+        assert!(data.starts_with(wow_companion_settings::dir().unwrap()));
+        assert!(!wow_companion_settings::is_same_or_under(&data, &wow_companion_settings::home()));
         for path in [
             crate::modules::dir(),
             crate::data::notes_file("l2"),
             crate::data::notes_file(""),
             journal("l2"),
         ] {
-            assert!(path.starts_with(dir()), "{} is outside {}", path.display(), dir().display());
+            assert!(path.starts_with(&data), "{} is outside {}", path.display(), data.display());
         }
+    }
+
+    #[test]
+    fn move_home_unifies_local_and_legacy_player_rewrites_models_and_guards_boundaries() {
+        let root = std::env::temp_dir().join(format!("wc-move-home-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let default = root.join("local").join("wow-companion");
+        let program = root.join("program");
+        let off_c = root.join("drive-s").join("wow-companion");
+        fs::create_dir_all(default.join("models")).unwrap();
+        fs::create_dir_all(default.join("bin")).unwrap();
+        fs::create_dir_all(program.join("player").join("modules")).unwrap();
+
+        let old_model = default.join("models").join("ggml-small.bin");
+        fs::write(&old_model, "model-bytes").unwrap();
+        fs::write(default.join("bin").join("temp.exe"), "ephemeral").unwrap();
+        let mut settings = wow_companion_settings::Settings::default();
+        settings.set("model", &old_model.display().to_string());
+        fs::write(default.join("settings.toml"), settings.render()).unwrap();
+        fs::write(program.join("player").join("profile.md"), "my profile").unwrap();
+        fs::write(program.join("player").join("modules").join("Mod.lua"), "x=1").unwrap();
+        // Make a real git repo in legacy player/ to prove read-only .git/objects files migrate cleanly.
+        assert!(commit(&program.join("player"), "legacy").unwrap());
+
+        // Refuses placing data home inside the program folder.
+        assert!(move_home_in(&default, &default, &program, Some(&program.join("data"))).is_err());
+        // Refuses overlapping current data home.
+        assert!(move_home_in(&default, &default, &program, Some(&default.join("nested"))).is_err());
+        // Refuses relative path.
+        assert!(move_home_in(&default, &default, &program, Some(Path::new("relative"))).is_err());
+
+        // Move default + legacy program/player into off_c.
+        let report = move_home_in(&default, &default, &program, Some(&off_c)).unwrap();
+        assert!(!report.adopted);
+        assert_eq!(report.dest, off_c);
+        assert!(report.copied_data_files >= 2);
+        assert!(report.migrated_legacy_player_files >= 2);
+        assert!(report.updated_model_paths);
+        assert!(!program.join("player").exists(), "legacy player/ removed from program folder");
+        assert!(!default.join("settings.toml").exists(), "old settings moved out of default");
+        assert!(default.join(wow_companion_settings::DATA_HOME_POINTER).is_file(), "pointer kept in default");
+        assert!(!off_c.join("bin").exists(), "ephemeral bin/ not copied");
+        assert_eq!(fs::read_to_string(off_c.join("player").join("profile.md")).unwrap(), "my profile");
+        assert!(off_c.join("player").join(".git").is_dir(), "git history preserved");
+        assert_eq!(wow_companion_settings::resolve_dir_from(&default).unwrap().0, off_c);
+        let moved_settings = wow_companion_settings::Settings::read_in(&off_c, "settings.toml").unwrap();
+        assert_eq!(moved_settings.get("model"), Some(off_c.join("models").join("ggml-small.bin").to_string_lossy().as_ref()));
+
+        // Refuses moving into a non-empty folder when source also has data.
+        let occupied = root.join("occupied");
+        fs::create_dir_all(&occupied).unwrap();
+        fs::write(occupied.join("existing.txt"), "keep").unwrap();
+        assert!(move_home_in(&default, &off_c, &program, Some(&occupied)).is_err());
+
+        // Adopting an already-populated home when current has no data succeeds without overwriting.
+        let fresh_default = root.join("fresh-local").join("wow-companion");
+        fs::create_dir_all(&fresh_default).unwrap();
+        let adopt = move_home_in(&fresh_default, &fresh_default, &program, Some(&off_c)).unwrap();
+        assert!(adopt.adopted);
+        assert_eq!(wow_companion_settings::resolve_dir_from(&fresh_default).unwrap().0, off_c);
+        assert_eq!(fs::read_to_string(off_c.join("player").join("profile.md")).unwrap(), "my profile");
+
+        // Moving back to --default restores default and removes pointer.
+        let back = move_home_in(&default, &off_c, &program, None).unwrap();
+        assert!(!back.adopted);
+        assert_eq!(back.dest, default);
+        assert!(!default.join(wow_companion_settings::DATA_HOME_POINTER).exists());
+        assert_eq!(fs::read_to_string(default.join("player").join("profile.md")).unwrap(), "my profile");
+        let restored = wow_companion_settings::Settings::read_in(&default, "settings.toml").unwrap();
+        assert_eq!(restored.get("model"), Some(old_model.to_string_lossy().as_ref()));
+
+        let _ = remove_tree(&root);
     }
 
     /// Nothing but this file and tools/game.py (`DATA`) names the folder: every
@@ -280,15 +694,6 @@ mod tests {
         }
         names.sort();
         names.dedup();
-        if !names.is_empty() {
-            let mut args = vec!["grep", "-n", "-I", "-w", "-F"];
-            for name in &names {
-                args.extend(["-e", name.as_str()]);
-            }
-            let out = git_status(root, &args).unwrap();
-            let hits = String::from_utf8_lossy(&out.stdout);
-            assert!(hits.is_empty(), "tracked files name the player's accounts or characters ({names:?}):\n{hits}");
-        }
 
         let mut export_tokens: Vec<String> = Vec::new();
         if let Ok(made) = wow_companion_settings::made_dir() {
@@ -306,18 +711,42 @@ mod tests {
         }
         export_tokens.sort();
         export_tokens.dedup();
-        if !export_tokens.is_empty() {
-            let mut args = vec!["grep", "-n", "-I", "-F"];
-            for tok in &export_tokens {
-                args.extend(["-e", tok.as_str()]);
+
+        std::thread::scope(|scope| {
+            let names_job = (!names.is_empty()).then(|| {
+                let names = &names;
+                scope.spawn(move || {
+                    let mut args = vec!["grep", "-n", "-I", "-w", "-F"];
+                    for name in names {
+                        args.extend(["-e", name.as_str()]);
+                    }
+                    git_status(root, &args).unwrap()
+                })
+            });
+            let tokens_job = (!export_tokens.is_empty()).then(|| {
+                let export_tokens = &export_tokens;
+                scope.spawn(move || {
+                    let mut args = vec!["grep", "-n", "-I", "-F"];
+                    for tok in export_tokens {
+                        args.extend(["-e", tok.as_str()]);
+                    }
+                    git_status(root, &args).unwrap()
+                })
+            });
+            if let Some(job) = names_job {
+                let out = job.join().unwrap();
+                let hits = String::from_utf8_lossy(&out.stdout);
+                assert!(hits.is_empty(), "tracked files name the player's accounts or characters ({names:?}):\n{hits}");
             }
-            let out = git_status(root, &args).unwrap();
-            let hits = String::from_utf8_lossy(&out.stdout);
-            assert!(
-                hits.is_empty(),
-                "tracked files reproduce identifying lines from this PC's character export(s):\n{hits}"
-            );
-        }
+            if let Some(job) = tokens_job {
+                let out = job.join().unwrap();
+                let hits = String::from_utf8_lossy(&out.stdout);
+                assert!(
+                    hits.is_empty(),
+                    "tracked files reproduce identifying lines from this PC's character export(s):\n{hits}"
+                );
+            }
+        });
     }
 
     #[test]
@@ -351,7 +780,7 @@ level: 50
     fn the_source_holds_no_private_server_code_or_data() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let pattern = r"(trinity ?core|c?mangos|vmangos|anocore|azeroth ?core|classic-?db)";
-        let out = git_status(root, &["grep", "-n", "-I", "-i", "-w", "-E", pattern]).unwrap();
+        let out = git_status(root, &["grep", "-n", "-I", "-i", "-w", "-P", pattern]).unwrap();
         let hits = String::from_utf8_lossy(&out.stdout);
         let mut bad = Vec::new();
         for hit in hits.lines() {

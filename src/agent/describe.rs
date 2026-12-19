@@ -1,7 +1,7 @@
 //! Only selected public fields reach an activity label. Never echo a shell argument list.
 use std::sync::LazyLock;
 use regex::Regex;
-use crate::stream::clip;
+use crate::message::clip;
 use super::{Progress, Tool, progress::LABEL};
 
 fn sensitive(text: &str) -> bool {

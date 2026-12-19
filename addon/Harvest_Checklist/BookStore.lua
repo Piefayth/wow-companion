@@ -353,7 +353,7 @@ end
 T.Floor(groundAt)
 T.Fetch(function(t,key,pause) return C.Checkpoint.Fetch(t,key,pause) end,
 	function(t,key) C.Checkpoint.Missing(t,key) end)
-T.LooksKept(function(map,m) return Store.checkpoint.readLooks(map,m) end,
+T.LooksKept(function(map,m,pause) return Store.checkpoint.readLooks(map,m,pause) end,
 	function(map,m,final,cells) Store.checkpoint.keepLooks(map,m,final,cells) end)
 T.Packed(function(npc,map,facts)
 	return C.Fused.PackedThrough(C.Fused.Header(npc,map),facts)
@@ -477,9 +477,7 @@ local function advance(stop,j)
 	if jobs[j.key] ~= j then return true end
 	retire(j)
 	if not ok then
-		local label = j.label or j.key
-		C.NoteJobError(label .. ": " .. tostring(publish))
-		WC.Problem("Compendium calculation failed (" .. label .. "): " .. tostring(publish))
+		C.Failed(j.label or j.key, j.co, publish)
 		if j.place then
 			local subject = j.key:sub(7)
 			stale[subject] = nil
@@ -679,13 +677,9 @@ local claimRev = Store.claimRev
 local function claimVersion(e)
 	return claimRev[keyOf(e)] or 0
 end
-local function placeInputs()
-	return C.Ready() and (Store.claimsDone or Store.claimsFailed())
-end
--- the parked solves run once their inputs are in: called as the journal is read and as the claims
--- load or fail, never polled
+-- the parked solves run once the journal is read (C.OnSeen), never polled
 local function resumePlaces()
-	if not (next(parkedPlaces) and placeInputs()) then return end
+	if not (next(parkedPlaces) and C.Ready()) then return end
 	for j in pairs(parkedPlaces) do
 		parkedPlaces[j] = nil
 		if jobs[j.key] == j then attach(nil, j, nil) end
@@ -716,10 +710,10 @@ local function enqueue(e,map,key,asker,kind,facts)
 					Store.dirty("place",keyOf(e))
 				end
 			end
-			if KEPT.read(e,map,key) ~= nil and not stale[key] then
+			if KEPT.read(e,map,key,pace) ~= nil and not stale[key] then
 				return function() Store.dirty("place",keyOf(e)) end
 			end
-			local p = T.Places(facts,map,m,e.npc,pace,KEPT.readRegions(key))
+			local p = T.Places(facts,map,m,e.npc,pace,KEPT.readParts(key,"regions",pace))
 			p.revision = rev
 			prepare(p,pace)
 			return function()
@@ -732,11 +726,11 @@ local function enqueue(e,map,key,asker,kind,facts)
 	j.place = true
 	j.live = j.live or C.Ready() and tier==0 and stale[key] or nil
 	if asker then owner(asker).lastPlace = slot end
-	-- A place is solved from the journal's facts and the packs' claims: until both are in (the journal
-	-- read, the claims loaded or failed) its solve would work on inputs about to change, and as the
-	-- open page's work it would take every frame from the reads it waits on. It waits, parked, and
-	-- runs when they are in (resumePlaces).
-	if not placeInputs() then
+	-- A place is solved from the journal's facts and the thing's own claims (read by its ID, never
+	-- changed by the bulk pass: Store.entry). Until the journal is read its solve would work on facts
+	-- about to change, and as the open page's work it would take every frame from that read. It waits,
+	-- parked, and runs when the journal is in (resumePlaces).
+	if not C.Ready() then
 		parkedPlaces[j] = true
 		WC.Schedule(j, nil)
 	end
@@ -954,7 +948,7 @@ do
 			if generation~=C.Claims.Generation() then retry.running=nil; arm(); return true end
 			stop = deadline
 			local ok, err = coroutine.resume(job)
-			if not ok then retry.running=nil; error(err) end
+			if not ok then retry.running=nil; error(WC.Stacked(job, err), 0) end
 			if coroutine.status(job) ~= "dead" then return false end
 			retry.running=nil; arm()
 			if published or Store.claimsPlaced() then Store.dirty("list"); Store.wake() end
@@ -1819,18 +1813,20 @@ local function layers(key)
 	end
 	return type(k.places[key])=="table" and k.places[key] or {},k.places
 end
+local function looksTag(m)
+	return ("%d:%.17g:%.17g:%.17g:%.17g"):format(KEPT.looks,m.w,m.h,G.SHAPE,G.REACH)
+end
 local function version(key,layer,p)
+	if layer=="looks" then return looksTag(p) end
 	local id,map = key:match("^(%d+):(%d+)$")
 	id,map = tonumber(id),tonumber(map)
 	local m,f = C.Map(map),C.Facts()
 	if not m then return end
 	local tag = ("%d:%d:%.17g:%.17g:%s"):format(KEPT[layer],KEPT.base,m.w,m.h,tostring(R.MapArtID(map)))
-	-- a pass and a life's region say for themselves what they cover: a cursor, a count of bounds; a
-	-- region's shapes are drawn at the solver's squares and its search's step
+	-- Passes, regions and runs validate their own journal coverage.
 	if layer=="passes" then return tag end
 	if layer=="regions" then return tag..":"..G.SHAPE..":"..G.STEP end
-	-- a stretch's run says what it covers (its sightings' count and speed); its squares are the grid's
-	if layer=="runs" then return tag..":"..G.SHAPE..":"..G.REACH..":"..G.SETTING..":"..T.PLATE..":"..T.WALK end
+	if layer=="runs" then return ("%s:%.17g:%.17g:%.17g:%.17g"):format(tag,G.SHAPE,G.REACH,G.SETTING,T.PLATE) end
 	tag = tag..":"..T.EvidenceRev(f,id,map)
 	if layer=="base" then return tag end
 	if layer~="tiers" then tag=tag..":"..tostring(p.tiers) end
@@ -1845,29 +1841,31 @@ end
 function Store.setHeat(key,p,v)
 	if p then p.heat,p.heatTag = v,version(key,"heat",p) end
 end
-local function readLayer(row,key,layer,p)
+-- Only the caller knows whether this read runs in a scheduled coroutine.
+local function readLayer(row,key,layer,pause,p)
 	local blob = row[layer]
 	if not blob then return end
-	local ok,answer,_,cut = pcall(K.Decode,layer,key,blob)
+	local ok,answer,_,cut = K.TryDecode(layer,key,blob,pause)
+	if row[layer] ~= blob then return end
 	local before = C.JournalCut()
+	-- one generation's prefix through cut never changes (layers() keeps one generation's)
 	if ok and type(answer)=="table" and cut and before and cut<=before
-		and answer.root and answer.root==C.JournalRoot(cut)
 		and answer.tag==version(key,layer,p) then return answer.value end
 	row[layer] = nil
 end
 local function encodeLayer(layer,key,tag,value)
-	local cut, root = C.JournalCut()
-	local blob = K.Encode(layer,key,{root=root,tag=tag,value=value},cut,0,pace)
+	local cut = C.JournalCut()
+	local blob = K.Encode(layer,key,{tag=tag,value=value},cut,0,pace)
 	return function()
 		local row,all = layers(key)
 		row[layer],all[key] = blob,row
 	end
 end
-function KEPT.resume(key,base,facts,count)
+function KEPT.resume(key,base,facts,count,pause)
 	if not (count and C.Ready() and C.ReadRestored()) then return end
-	local delta = readLayer(layers(key),key,"passes")
-	if delta and delta.cursor<=count and delta.pack==C.Fused.PassVersion(base,facts,pace) then
-		return C.Fused.Resume(base,delta,pace)
+	local delta = readLayer(layers(key),key,"passes",pause)
+	if delta and delta.cursor<=count and delta.pack==C.Fused.PassVersion(base,facts,pause) then
+		return C.Fused.Resume(base,delta,pause)
 	end
 end
 function KEPT.passesFor(key,base,view,facts,map)
@@ -1882,65 +1880,32 @@ function KEPT.passesFor(key,base,view,facts,map)
 		return encodeLayer("passes",key,tag,delta)
 	end,base,view.cursor,function() return C.Facts()==facts and tag==version(key,"passes") end)
 end
--- Each life's region the last solve found (Places' T.Places known): a creature seen again keeps
--- the regions of every life the new records left alone. Only lives the journal's closed chunks hold
--- whole are kept: a live record is in no journal yet, so the count of a life it touched means nothing
--- at the next read.
--- Each moving life's runs (Places' T.Tiers known): the stretches the journal's closed chunks hold whole,
--- worked out once; a stretch still growing in play is worked out again next session.
-function KEPT.readRuns(key)
+-- A sighting can invalidate the final place while leaving other lives and stretches intact.
+function KEPT.readParts(key,layer,pause)
 	if not (C.Ready() and C.ReadRestored()) then return end
-	return readLayer(layers(key),key,"runs")
+	return readLayer(layers(key),key,layer,pause)
 end
-function KEPT.keepRuns(key,runs)
-	local kept,any = {},false
-	local cut,root = C.JournalCut()
-	for life,stretches in pairs(runs or {}) do
-		for sk,run in pairs(stretches) do
-			if run.seq and cut and run.seq<=cut then
-				kept[life] = kept[life] or {}
-				kept[life][sk],any = run,true
-			end
-		end
-	end
-	local tag = any and root and version(key,"runs")
+function KEPT.keepParts(key,layer,parts)
+	local _,root = C.JournalCut()
+	local facts,tag = C.Facts(),root and version(key,layer)
 	if not tag then return end
-	Store.want("keep","keep:runs:"..key,Store.RANK.keep,function()
-		return encodeLayer("runs",key,tag,kept)
-	end,runs,tag,function() return tag==version(key,"runs") end)
-end
-function KEPT.readRegions(key)
-	if not (C.Ready() and C.ReadRestored()) then return end
-	return readLayer(layers(key),key,"regions")
+	Store.want("keep","keep:"..layer..":"..key,Store.RANK.keep,function()
+		return encodeLayer(layer,key,tag,parts)
+	end,parts,tag,function() return facts==C.Facts() and tag==version(key,layer) end)
 end
 function KEPT.keepRegions(key,regions)
-	local kept,any = {},false
-	local cut,root = C.JournalCut()
+	local kept,cut = {},C.JournalCut()
 	for life,r in pairs(regions) do
-		if r.seq and cut and r.seq<=cut then kept[life],any = r,true end
+		if r.seq and cut and r.seq<=cut then kept[life] = r end
 	end
-	local tag = any and root and version(key,"regions")
-	if not tag then return end
-	Store.want("keep","keep:regions:"..key,Store.RANK.keep,function()
-		return encodeLayer("regions",key,tag,kept)
-	end,regions,tag,function() return tag==version(key,"regions") end)
+	if next(kept) then KEPT.keepParts(key,"regions",kept) end
 end
 -- A map's look counts (Places' looksAt): the journal's points 1..final counted, tagged with what they
 -- were counted under (the map's size, the squares and the reach) and the journal cut they came from.
-local function looksTag(m)
-	return ("%d:%.17g:%.17g:%.17g:%.17g"):format(KEPT.looks,m.w,m.h,G.SHAPE,G.REACH)
-end
-function KEPT.readLooks(map,m)
+function KEPT.readLooks(map,m,pause)
 	if not (C.Ready() and C.ReadRestored()) then return end
 	local key = "looks:"..map
-	local row = layers(key)
-	local blob = row.looks
-	if not blob then return end
-	local ok,answer,_,cut = pcall(K.Decode,"looks",key,blob)
-	local before = C.JournalCut()
-	if ok and type(answer)=="table" and cut and before and cut<=before and answer.root
-		and answer.root==C.JournalRoot(cut) and answer.tag==looksTag(m) then return answer.value end
-	row.looks = nil
+	return readLayer(layers(key),key,"looks",pause,m)
 end
 function KEPT.keepLooks(map,m,final,cells)
 	local _,root = C.JournalCut()
@@ -1950,19 +1915,19 @@ function KEPT.keepLooks(map,m,final,cells)
 		return encodeLayer("looks",key,tag,{final=final,cells=cells})
 	end,cells,final)
 end
-function KEPT.read(e,map,key)
+function KEPT.read(e,map,key,pause)
 	local p = places[key]
 	if p~=nil or not (C.Ready() and C.ReadRestored()) then return p end
 	local row = layers(key)
-	p = readLayer(row,key,"base")
+	p = readLayer(row,key,"base",pause)
 	if p then
 		if p.moved then
-			local t = readLayer(row,key,"tiers",p)
+			local t = readLayer(row,key,"tiers",pause,p)
 			if t then p.tiers,p.sure,p.weak,p.tierTag = t.tiers,t.sure,t.weak,version(key,"tiers",p) end
 		end
-		p.extent = readLayer(row,key,"extent",p)
-		Store.setHeat(key,p,readLayer(row,key,"heat",p))
-		prepare(p,pace)
+		p.extent = readLayer(row,key,"extent",pause,p)
+		Store.setHeat(key,p,readLayer(row,key,"heat",pause,p))
+		prepare(p,pause)
 	end
 	if p~=nil and (not p or p.revision==T.EvidenceRev(C.Facts(),e.npc,map)) then
 		places[key],stale[key] = p,nil
@@ -2153,17 +2118,14 @@ function Store.claimWork()
 	local ok, done = coroutine.resume(c.run)
 	C.LoadLog.claimsMS = (C.LoadLog.claimsMS or 0) + debugprofilestop() - start
 	if not ok then
+		C.Failed("claims", c.run, done)
 		c.run, c.failed = nil, true
-		C.NoteJobError("claims: " .. tostring(done))
-		WC.Problem("Compendium calculation failed (claims): " .. tostring(done))
 		Store.dirty("list")
-		resumePlaces()
 		return false
 	end
 	if done and currentPacks(c) then
 		Store.claimsDone, c.run = true, nil
 		Store.dirty("list")
-		resumePlaces()
 	end
 	Store.claimsPlaced()
 	return Store.claimsDone
@@ -2295,8 +2257,9 @@ function Store.searchWork(s)
 	current = previous
 	Fmt.setWants(wants)
 	if not ok then
+		local co = j.run
 		j.run = nil
-		error(done, 0)
+		error(WC.Stacked(co, done), 0)
 	end
 	return done
 end
@@ -2440,8 +2403,9 @@ function Store.tiersFor(e, map, placed, asker)
 				pace()
 			end
 		end
-		local t = m and T.Tiers(f, map, m, e.npc, movers, pace, function(done, total) job.parts = { done, total + 2 } end,
-			KEPT.readRuns(key))
+		local function progress(done, total) job.parts = { done, total + 2 } end
+		local function readRuns() return KEPT.readParts(key,"runs",pace) end
+		local t = m and T.Tiers(f, map, m, e.npc, movers, pace, progress, C.JournalCut(), readRuns)
 		for k, s in ipairs({ t and t.sure or false, t and t.weak or false }) do
 			if s and places[key] == placed then G.Fill(s, pace) end
 			if job.parts then job.parts[1] = job.parts[2] - 2 + k end
@@ -2453,7 +2417,7 @@ function Store.tiersFor(e, map, placed, asker)
 				live.tiers, live.tierTag = t ~= nil, tag
 				Store.keep(key, "tiers")
 			end
-			if t then KEPT.keepRuns(key, t.runs) end
+			if t and t.runs then KEPT.keepParts(key,"runs",t.runs) end
 			local rec = answers["place:npc:" .. key]
 			local ans = rec and rec.facts == f and rec.value
 			if ans and ans.revision == placed.revision then

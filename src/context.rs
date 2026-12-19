@@ -250,14 +250,18 @@ fn save_path(addons: &Path, addon: &str) -> io::Result<Option<PathBuf>> {
     }
 }
 
-/// The player's profile. A release ships only `profile.template.md`, so unzipping
-/// an update over an install never overwrites what the agent wrote: the profile
-/// is made from the template the first time it is wanted.
+/// The player's profile in the unified data home. A release ships only
+/// `packaging/profile.template.md` in the program folder, so updates never touch
+/// the player's profile: it is created from the template the first time it is wanted.
 pub(crate) fn profile() -> PathBuf {
     let dir = crate::data::dir();
     let path = dir.join("profile.md");
     if !path.exists() {
-        let _ = fs::copy(dir.join("profile.template.md"), &path);
+        let template = wow_companion_settings::home().join("packaging").join("profile.template.md");
+        if template.is_file() {
+            let _ = fs::create_dir_all(&dir);
+            let _ = fs::copy(template, &path);
+        }
     }
     path
 }

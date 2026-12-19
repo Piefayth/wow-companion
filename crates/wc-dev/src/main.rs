@@ -7,10 +7,12 @@ macro_rules! re {
     }};
 }
 mod addons;
+mod api;
 mod bindings;
 mod clock;
 mod contain;
 mod coverage;
+mod fresh;
 mod globals;
 mod graph;
 mod impact;
@@ -18,12 +20,15 @@ mod job;
 mod lexer;
 mod lua;
 mod memo;
+mod guard_hook;
+mod install;
+mod plant;
 mod python;
-mod queue;
 mod rules;
 mod rust;
 mod scan;
 mod seams;
+mod sim_gaps;
 mod source;
 mod suites;
 mod ui;
@@ -111,17 +116,25 @@ fn ratchet(label: &str, found: &Set, detail: &str) -> Result<bool> {
 #[derive(clap::Parser)]
 #[command(name = "wc-dev", about = "Run contained commands and check the repository")]
 enum Command {
-    /// Run a program with memory limits and crash timeout. Print job accounting to stderr.
-    Run(contain::Run),
-    /// Queue a contained command machine-wide via Global\ mutexes (up to 5 parallel jobs, 900 s default timeout; outermost only).
+    /// Run a program on one CPU ticket, below normal priority, with memory limits; stopped once it
+    /// has held the ticket past the hold limit. Print job accounting to stderr.
     Queue(contain::Run),
-    /// Run Cargo with compile caching under the shared jobserver and crash timeout.
+    /// Run Cargo with its compiles and test binaries on the machine's CPU tickets (each stopped past the hold limit) and the shared compile cache. A test run goes on past failing targets.
     Cargo {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Build the player's companion, target/companion/wow-companion.exe, for this PC's speech backend (settings' engine). Takes Cargo build options other than features and profiles.
+    Companion {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Serve the checkout's developer MCP from a private copy of the debug build.
+    McpDev,
     /// Plan or run verification suites.
     Verify(verify::Options),
+    /// Prove a test catches a fault: run it on an overlay of this checkout with the patch applied (exit 0 when it fails). The checkout is never written.
+    Plant(plant::Plant),
     /// On-demand addon line and behaviour coverage. Never part of verification.
     Coverage {
         #[command(subcommand)]
@@ -148,6 +161,11 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Check game APIs called by addons against WoWSim's implementation.
+    SimApiGaps {
+        #[arg(long)]
+        list: bool,
+    },
     /// Check dependency and intra-addon seam baselines.
     CheckDeps {
         #[arg(long)]
@@ -173,6 +191,17 @@ enum Command {
     AddonScan(scan::Scan),
     /// Build the measured Lupa VM's library (examples/work_clock.rs) and print its path.
     WorkClock,
+    /// Read secure API names from the running companion.
+    ApiNames,
+    /// Generate signatures, classifications and UI usage from the client documentation.
+    ApiSurface { #[arg(long)] refresh: bool },
+    /// Claude Code PreToolUse guardrail on stdin (blocks sleep/poll loops, bare cargo, destructive player/ deletes).
+    GuardHook,
+    /// Install the player's bundle with WoW closed: `wc-dev companion`, then `wow-companion install`.
+    Install {
+        #[arg(long)]
+        allow_live: bool,
+    },
 }
 
 impl Command {
@@ -194,6 +223,9 @@ impl Command {
     fn dependencies(&self) -> bool {
         matches!(self, Self::CheckDeps { .. } | Self::Lint { .. })
     }
+    fn sim_gaps(&self) -> bool {
+        matches!(self, Self::SimApiGaps { .. } | Self::Lint { .. })
+    }
 }
 
 struct CheckedAddons {
@@ -202,8 +234,11 @@ struct CheckedAddons {
 }
 
 fn check_lua(cmd: &Command, indexed: bool) -> Result<(bool, Option<CheckedAddons>)> {
-    let inspect = matches!(cmd, Command::Seams { .. });
+    let seams_only = matches!(cmd, Command::Seams { .. });
     let check = cmd.dependencies();
+    let gaps = cmd.sim_gaps();
+    let need_addons = seams_only || gaps || indexed;
+    let need_parsed = cmd.globals() || check || seams_only || gaps;
     let mut ui = Ok(None);
     let mut lua = None;
     let mut extra = Sources::new();
@@ -213,7 +248,7 @@ fn check_lua(cmd: &Command, indexed: bool) -> Result<(bool, Option<CheckedAddons
         }
         let (tracked, sources) = rayon::join(
             || {
-                if inspect || indexed {
+                if need_addons {
                     addons::tracked()
                 } else {
                     Ok(None)
@@ -228,16 +263,20 @@ fn check_lua(cmd: &Command, indexed: bool) -> Result<(bool, Option<CheckedAddons
             },
         );
         let inventory = sources?;
-        let mut addons = if indexed || inspect {
-            addons::manifests(&inventory, tracked?.as_ref(), check || inspect)?
+        let mut addons = if need_addons {
+            addons::manifests(&inventory, tracked?.as_ref(), check || seams_only || gaps)?
         } else {
             Addons::default()
         };
-        if lua.is_none() && (inspect || check) {
+        if lua.is_none() && (seams_only || check || gaps) {
             extra = addons
                 .parts
                 .par_iter()
-                .flat_map_iter(|(name, a)| a.handwritten(name).map(|(_, p)| p))
+                .flat_map_iter(|(name, a)| {
+                    a.paths(name)
+                        .filter(move |(rel, _)| check || !addons::generated(name, rel))
+                        .map(|(_, p)| p)
+                })
                 .map(|p| Ok((p.clone(), source::read(p)?)))
                 .collect::<Result<_>>()?;
         }
@@ -245,15 +284,15 @@ fn check_lua(cmd: &Command, indexed: bool) -> Result<(bool, Option<CheckedAddons
         let code: addons::Parsed = raw.par_iter().map(|(p, s)| (p, lexer::lex(s))).collect();
         let (parsed, scan) = rayon::join(
             || {
-                if cmd.globals() || check || inspect {
+                if need_parsed {
                     lua::analyze(&code)
                 } else {
-                    Ok(lua::Analyses::new())
+                    Ok(bindings::Analyses::new())
                 }
             },
             || {
                 if indexed {
-                    addons::scan(&mut addons, raw, &code, check)
+                    addons::scan(&mut addons, &code)
                 } else {
                     Ok(())
                 }
@@ -263,7 +302,7 @@ fn check_lua(cmd: &Command, indexed: bool) -> Result<(bool, Option<CheckedAddons
         Ok((inventory, addons, lua.as_ref(), code, parsed?))
     })?;
     let mut ok = !cmd.compile() || lua.unwrap().compiled();
-    let (checks, (violations, seams)) = rayon::join(
+    let (checks, (violations, (seams_ok, gaps_ok))) = rayon::join(
         || -> Result<bool> {
             let Some(mut names) = ui? else { return Ok(true) };
             names.saves(&inventory.tocs);
@@ -271,71 +310,76 @@ fn check_lua(cmd: &Command, indexed: bool) -> Result<(bool, Option<CheckedAddons
         },
         || {
             rayon::join(
-                || check.then(|| addons.violations()),
+                || check.then(|| addons.violations(&parsed)),
                 || {
-                    if inspect || check {
-                        seams::run(cmd, &addons, &parsed)
-                    } else {
-                        Ok(true)
-                    }
+                    rayon::join(
+                        || {
+                            if seams_only || check {
+                                seams::run(cmd, &addons, &parsed)
+                            } else {
+                                Ok(true)
+                            }
+                        },
+                        || {
+                            if gaps {
+                                sim_gaps::run(cmd, &addons, &parsed)
+                            } else {
+                                Ok(true)
+                            }
+                        },
+                    )
                 },
             )
         },
     );
-    ok &= checks? & seams?;
+    ok &= checks? & seams_ok? & gaps_ok?;
     Ok((ok, indexed.then_some(CheckedAddons { addons, violations })))
 }
 
 fn run() -> Result<bool> {
     use clap::Parser;
     let cmd = Command::parse();
-    job::join()?;
+    // The hook runs on every agent tool call: no job, no freshness check, nothing to slow it.
+    if !matches!(cmd, Command::GuardHook) {
+        job::join(Some(job::TOTAL))?;
+    }
+    if !matches!(
+        cmd,
+        Command::Queue(_) | Command::Cargo { .. } | Command::McpDev | Command::WorkClock | Command::GuardHook | Command::Install { .. }
+    ) {
+        fresh::check()?;
+    }
     let stats = match cmd {
-        Command::Run(run) => {
+        Command::Queue(run) => {
             let stats = run.execute()?;
             eprintln!("{}", serde_json::to_string(&stats)?);
             stats
         }
-        Command::Queue(run) => {
-            let stats = run.execute_queued()?;
-            eprintln!("{}", serde_json::to_string(&stats)?);
-            stats
+        Command::Cargo { args } => {
+            let mut cmd = contain::cargo(&args)?;
+            let _run = contain::UiRun::attach(&mut cmd)?;
+            contain::run(&mut cmd)?
         }
-        Command::Cargo { args } => contain::run(&mut contain::cargo(&args), contain::DEFAULT_TIMEOUT)?,
+        Command::Companion { args } => contain::run(&mut contain::companion(&args)?)?,
+        Command::McpDev => return contain::mcp_dev(),
         Command::Verify(options) => return verify::run(options),
+        Command::Plant(plant) => return plant::run(plant),
         Command::AddonScan(s) => return scan::run(s),
+        Command::ApiNames => return api::names().map(|_| true),
+        Command::ApiSurface { refresh } => return api::publish(refresh).map(|_| true),
         Command::WorkClock => {
             println!("{}", clock::build()?.display());
             return Ok(true);
         }
         Command::Coverage { action } => return coverage::execute(action),
+        Command::GuardHook => std::process::exit(guard_hook::run()?),
+        Command::Install { allow_live } => {
+            install::run(&source::checkout()?, &std::env::current_exe()?, allow_live)?;
+            return Ok(true);
+        }
         other => return check(other),
     };
-    std::process::exit(stats.exit_code.unwrap_or(124))
-}
-
-pub(crate) fn load_index() -> Result<Index> {
-    let dummy = Command::Impact {
-        git: false,
-        base: None,
-        json: false,
-        paths: Vec::new(),
-    };
-    let mut rust = None;
-    let mut tools = None;
-    let (_, graph) = rayon::scope(|pool| {
-        pool.spawn(|_| rust = Some(rust::scan()));
-        pool.spawn(|_| tools = Some(python::scan()));
-        check_lua(&dummy, true)
-    })?;
-    let CheckedAddons { addons, .. } = graph.expect("indexed addons");
-    let (rust, errors) = rust.unwrap()?;
-    Ok(Index {
-        addons,
-        rust,
-        errors,
-        tools: tools.unwrap()?,
-    })
+    std::process::exit(stats.exit_code.unwrap_or(wc_tickets::OVERTIME_EXIT))
 }
 
 fn check(cmd: Command) -> Result<bool> {
@@ -375,8 +419,7 @@ fn check(cmd: Command) -> Result<bool> {
             )?;
         }
         if let Some(paths) = changed {
-            let (resolved_base, set) = paths?;
-            impact::analyze(&index, set, resolved_base.as_deref())
+            impact::analyze(&index, paths?)
                 .print(matches!(cmd, Command::Impact { json: true, .. }))?;
         }
     }
@@ -405,42 +448,12 @@ mod tests {
     use clap::Parser;
 
     #[test]
-    fn cli_commands_default_to_crash_timeout_above_three_minutes_and_reject_zero() {
-        assert!(
-            Command::try_parse_from(["wc-dev", "queue", "--light", "--", "python", "-I", "-c", "pass"]).is_err(),
-            "--light must be rejected"
-        );
-        assert!(
-            Command::try_parse_from(["wc-dev", "run", "--timeout", "0", "--", "python", "-I", "-c", "pass"]).is_err(),
-            "--timeout 0 must be rejected"
-        );
-
-        let Command::Run(direct) =
-            Command::try_parse_from(["wc-dev", "run", "--", "python", "-I", "-c", "pass"]).unwrap()
-        else {
-            panic!("expected Run command");
-        };
-        assert_eq!(direct.timeout(), contain::DEFAULT_TIMEOUT);
-
-        let Command::Queue(run) =
-            Command::try_parse_from(["wc-dev", "queue", "--", "python", "-I", "-c", "pass"]).unwrap()
-        else {
-            panic!("expected Queue command");
-        };
-        assert_eq!(run.timeout(), contain::DEFAULT_TIMEOUT);
-        assert!(
-            run.timeout() > 180,
-            "default crash timeout must not kill a 3-minute job"
-        );
-        assert_eq!(contain::timeout_millis(run.timeout()), contain::DEFAULT_TIMEOUT * 1000);
-
-        let Command::Queue(explicit) =
-            Command::try_parse_from(["wc-dev", "queue", "--timeout", "180", "--", "python", "-I", "-c", "pass"])
-                .unwrap()
-        else {
-            panic!("expected Queue command");
-        };
-        assert_eq!(explicit.timeout(), 180);
-        assert_eq!(contain::timeout_millis(explicit.timeout()), 180_000);
+    fn every_contained_program_runs_on_a_ticket_and_takes_no_time_limit_of_its_own() {
+        // The ticket's holder stops it past the hold limit (wc-tickets); there is no ticketless `run`.
+        assert!(Command::try_parse_from(["wc-dev", "run", "--", "python", "-I", "-c", "pass"]).is_err());
+        for flag in ["--light", "--timeout"] {
+            assert!(Command::try_parse_from(["wc-dev", "queue", flag, "1", "--", "python", "-I", "-c", "pass"]).is_err(), "{flag}");
+        }
+        assert!(Command::try_parse_from(["wc-dev", "queue", "--", "python", "-I", "-c", "pass"]).is_ok());
     }
 }

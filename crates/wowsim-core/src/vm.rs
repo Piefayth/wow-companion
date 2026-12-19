@@ -22,7 +22,7 @@ use std::{
 pub struct Snapshot {
     arena: ArenaSnapshot,
     tree: TreeSnapshot,
-    addons: BTreeMap<String, Addon>,
+    addons: Rc<BTreeMap<String, Addon>>,
     alloc_trace: AllocTrace,
 }
 
@@ -331,28 +331,29 @@ unsafe extern "C-unwind" fn get_atlas_info(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let k = ffi::arg_string(l, 1)?;
-            let dims = (*(&raw const (*host_ptr(l)).assets))
-                .get(&k)
-                .map(|p| (p.width(), p.height()));
-            let Some((w, h)) = dims else {
+            let Some(atlas) = (*(&raw const (*host_ptr(l)).assets)).atlas(&k) else {
                 ffi::lua_pushnil(l);
                 return Ok(1);
             };
-            ffi::lua_createtable(l, 0, 7);
-            ffi::lua_pushnumber(l, w as f64);
-            ffi::lua_setfield(l, -2, c"width".as_ptr());
-            ffi::lua_pushnumber(l, h as f64);
-            ffi::lua_setfield(l, -2, c"height".as_ptr());
-            ffi::push_str(l, &k);
-            ffi::lua_setfield(l, -2, c"file".as_ptr());
-            for (key, val) in [
-                (c"leftTexCoord", 0.0),
-                (c"rightTexCoord", 1.0),
-                (c"topTexCoord", 0.0),
-                (c"bottomTexCoord", 1.0),
+            ffi::lua_createtable(l, 0, 9);
+            for (field, value) in [
+                (c"file", atlas.file as f64),
+                (c"width", atlas.width.into()),
+                (c"height", atlas.height.into()),
+                (c"leftTexCoord", atlas.left_tex_coord.into()),
+                (c"rightTexCoord", atlas.right_tex_coord.into()),
+                (c"topTexCoord", atlas.top_tex_coord.into()),
+                (c"bottomTexCoord", atlas.bottom_tex_coord.into()),
             ] {
-                ffi::lua_pushnumber(l, val);
-                ffi::lua_setfield(l, -2, key.as_ptr());
+                ffi::lua_pushnumber(l, value);
+                ffi::lua_setfield(l, -2, field.as_ptr());
+            }
+            for (field, value) in [
+                (c"tilesHorizontally", atlas.tiles_horizontally),
+                (c"tilesVertically", atlas.tiles_vertically),
+            ] {
+                ffi::lua_pushboolean(l, value.into());
+                ffi::lua_setfield(l, -2, field.as_ptr());
             }
             Ok(1)
         })
@@ -378,13 +379,13 @@ unsafe fn install_encoding(l: *mut lua_State) -> Result<()> {
 
 impl Simulator {
     /// Only run trusted local addon code. The Lua 5.1 debug library exposes VM internals.
-    pub fn new(tree: Tree, assets: Assets, items: &[JsonValue]) -> Result<Self> {
+    pub(crate) fn runtime(tree: Tree, assets: Assets) -> Result<Self> {
         let host = Box::into_raw(Box::new(Host {
             arena: Arena::new(),
             tree,
             assets: Rc::new(assets),
             start: Instant::now(),
-            addons: BTreeMap::new(),
+            addons: Rc::default(),
             alloc_trace: AllocTrace::default(),
             coverage_chunks: None,
             coverage_file: None,
@@ -406,6 +407,25 @@ impl Simulator {
                 ffi::init_traceback(l);
                 crate::alloc::install(l);
 
+                ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"WOWSIM_WALL_MS", wowsim_wall_ms);
+                ffi::load_host_chunk(
+                    l,
+                    b"debug.counter() local instr = debug.instructions function debugprofilestop() return instr() / 131072 end",
+                    "@clock.lua",
+                )?;
+                ffi::pcall(l, 0, 0)?;
+                install_encoding(l)?;
+                Ok(())
+            })?;
+        }
+        Ok(sim)
+    }
+
+    pub fn new(tree: Tree, assets: Assets, items: &[JsonValue]) -> Result<Self> {
+        let sim = Self::runtime(tree, assets)?;
+        let l = sim.l;
+        unsafe {
+            ffi::protect(l, |l| {
                 // Expose only os.date; remove os, dofile, loadfile, loadlib.
                 ffi::lua_getfield(l, LUA_GLOBALSINDEX, c"os".as_ptr());
                 ffi::lua_getfield(l, -1, c"date".as_ptr());
@@ -416,16 +436,7 @@ impl Simulator {
                     ffi::lua_setfield(l, LUA_GLOBALSINDEX, name.as_ptr());
                 }
 
-                // Host globals.
-                // Frozen Lua 5.1 instruction clock calibration shared with tools/work_budget.py (1 << 17 instr/ms).
                 ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"PlayerPosition", player_position);
-                ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"WOWSIM_WALL_MS", wowsim_wall_ms);
-                ffi::load_host_chunk(
-                    l,
-                    b"debug.counter() local instr = debug.instructions function debugprofilestop() return instr() / 131072 end",
-                    "@clock.lua",
-                )?;
-                ffi::pcall(l, 0, 0)?;
                 ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"InCombatLockdown", in_combat_lockdown);
                 ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"IsHardwareEvent", is_hardware_event);
                 ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"GetCursorPosition", get_cursor_position);
@@ -453,8 +464,6 @@ impl Simulator {
                     ffi::lua_setfield(l, -2, name.as_ptr());
                 }
                 ffi::lua_setfield(l, LUA_GLOBALSINDEX, c"bit".as_ptr());
-
-                install_encoding(l)?;
 
                 // Widgets API + secure.lua + widgets.lua -> dispatch table.
                 ffi::load_host_chunk(l, include_bytes!("widgets.lua"), "@widgets.lua")?;
@@ -841,6 +850,22 @@ mod tests {
 
     fn fresh_sim() -> Simulator {
         Simulator::new(Tree::new(0, 0, Fonts::default()), Assets::default(), &[]).unwrap()
+    }
+
+    #[test]
+    fn atlas_tiling_tracks_the_selected_member() {
+        let mut art = Assets::default();
+        art.load_atlases(br#"{"banner":{"file":1,"width":16,"height":8,
+            "leftTexCoord":0,"rightTexCoord":1,"topTexCoord":0,"bottomTexCoord":1,
+            "tilesHorizontally":true,"tilesVertically":false}}"#).unwrap();
+        let mut sim = Simulator::new(Tree::new(0, 0, Fonts::default()), art, &[]).unwrap();
+        sim.exec("T = UIParent:CreateTexture() T:SetAtlas('banner', false)").unwrap();
+        let id = sim.global_node("T").unwrap();
+        assert_eq!(sim.tree()[id].paint.tile, [true, false]);
+        sim.exec("T:SetTexture('strip', 'CLAMP', 'REPEAT')").unwrap();
+        assert_eq!(sim.tree()[id].paint.tile, [false, true]);
+        sim.exec("T:SetAtlas(nil)").unwrap();
+        assert_eq!(sim.tree()[id].paint.tile, [false; 2]);
     }
 
     // What a workload allocates after a collection, with collection stopped, in a

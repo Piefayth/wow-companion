@@ -260,7 +260,7 @@ local function search()
 			filters = {}, itemClassFilters = {},
 		})
 	end
-	target:ClearFocus() -- rules: ok the box lets go after a search, as Blizzard's Search does
+	target:ClearFocus() -- the box lets go after a search, as Blizzard's Search does
 	close()
 end
 
@@ -279,7 +279,7 @@ local function buy()
 			quote.state = "sent"
 			C_AuctionHouse.ConfirmCommoditiesPurchase(quote.id, quote.n)
 		end
-		target:ClearFocus() -- rules: ok the box lets go after the buy, as Blizzard's Buy does
+		target:ClearFocus() -- the box lets go after the buy, as Blizzard's Buy does
 		close()
 		return
 	end
@@ -357,7 +357,7 @@ local function edit(new)
 	end
 	text = new
 	if not own then
-		target:SetText(text) -- rules: ok a box the player chose, on their press
+		target:SetText(text) -- a box the player chose, on their press
 		wrote = target
 		KB.Wrote(target)
 		text = target:GetText() or ""
@@ -1027,7 +1027,7 @@ watcher:SetScript("OnUpdate", function()
 			if not SimpleControllerKeyboard.Writable(under) then
 				say(("%s (%s)"):format(REFUSED, KB.PathOf(under)))
 			else
-				under:SetFocus() -- rules: ok the box the player's cursor is on, no box focused, on their press
+				under:SetFocus() -- the box the player's cursor is on, no box focused, on their press
 				open(under)
 			end
 		else

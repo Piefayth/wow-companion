@@ -1,4 +1,2 @@
-# What the shipped tools import beyond Python's standard library: the setup window
-# installs these.
-lupa>=2.6,<3
+# Setup installs the dependencies of the shipped Python tools.
 Pillow>=11,<13

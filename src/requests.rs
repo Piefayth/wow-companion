@@ -1,8 +1,8 @@
 //! Request entry points and live delivery of committed replies.
 
 use std::{fs, io, path::Path, time::Instant};
-use crate::{agent, channel::{post, send}, context::agent_context, typed::conversation, jobs, agent::execution};
-use crate::message::{job_entry, Line, Msg};
+use crate::{agent, channel::post, context::agent_context, typed::conversation, jobs, agent::execution};
+use crate::{message::Line, wire::{Command, Response, Setting}};
 
 /// A reload turns a pending look into a durable queued request. Takeover can
 /// dispatch it whether the previous copy left before or after this transaction.
@@ -18,97 +18,87 @@ pub(crate) fn watch_for_looks(begin: impl Fn(u64)) {
     }
 }
 
-fn cancel_request(slot: &str, req: u64, now: bool) -> io::Result<()> {
-    if now && execution::interrupt(slot, req)? {
-        send(&Msg::new("ack").text("verb", "now").text("slot", slot).int("job", req));
-    } else {
-        let states = if now { crate::ledger::state(slot, req) } else { execution::cancel(slot, req)? };
-        send(&Msg::new("stopped").text("slot", slot).list("list",
-            states.iter().map(|(id, slot, state)| job_entry(*id, slot, *state)).collect()));
-    }
-    Ok(())
-}
-
 fn command(
     nonce: &str,
-    line: &str,
+    cmd: Command,
     begin: impl Fn(&str) -> io::Result<()>,
-    submit: impl Fn(&str, &str, &str) -> io::Result<u64>,
-) -> io::Result<Option<u64>> {
-    // the settings page's answer (src/settings_page.rs), if a command has one,
-    // after the status it depends on (a new tab listed before `created` names it)
-    let page = |key: &str, answer: Option<Msg>| {
-        if let Some(answer) = answer {
-            let (status, rev) = crate::settings_page::current();
-            crate::channel::answer(answer.text("submission", key), vec![("status", status, rev, crate::channel::Delivery::Wake)]);
-        }
-    };
-    let words: Vec<&str> = line.split_whitespace().collect();
+    submit: impl Fn(&str, &str, &str) -> io::Result<()>,
+) -> io::Result<Response> {
+    let page = |field: &str, result: Result<Setting, String>| Ok(match result {
+        Ok(setting) => Response::Changed(setting),
+        Err(why) => Response::Refused { field: Some(field.into()), why },
+    });
     let target = |slot: &str| conversation(slot).ok_or_else(|| io::Error::other(format!("no conversation {slot:?}")));
-    let value = || line.splitn(3, ' ').nth(2).unwrap_or_default();
-    match words.as_slice() {
-        [verb @ ("cancel" | "now"), slot, req, ..] => {
-            cancel_request(if *slot == "say" { "say" } else { target(slot)? },
-                req.parse().map_err(io::Error::other)?, *verb == "now")?;
-        }
-        ["fresh", slot] => {
-            let slot = target(slot)?;
-            let engine = agent::engine::selected(slot)?;
-            crate::ledger::reset(slot, engine)?;
+    let job_slot = |slot: &str| if slot == "say" { Ok("say") } else { target(slot) };
+    match cmd {
+        Command::Cancel { slot, job } => execution::cancel(job_slot(&slot)?, job)?,
+        Command::Now { slot, job } => { execution::interrupt(job_slot(&slot)?, job)?; }
+        Command::Fresh { slot } => {
+            let slot = target(&slot)?;
+            crate::ledger::reset(slot, agent::engine::selected(slot)?)?;
             if let Err(err) = begin(slot) {
                 crate::logfile::failed(&format!("reset [{slot}] stays queued for recovery: {err}"));
             }
         }
-        ["compact", slot] => return submit(nonce, target(slot)?, jobs::COMPACT).map(Some),
-        ["ask", slot, ..] => {
-            let text = value().trim();
-            if text.is_empty() { return Err(io::Error::other("empty request")); }
-            return submit(nonce, target(slot)?, text).map(Some);
+        Command::Compact { slot } => submit(nonce, target(&slot)?, jobs::COMPACT)?,
+        Command::AskCmd { slot, text } => {
+            if text.trim().is_empty() { return Err(io::Error::other("empty request")); }
+            submit(nonce, target(&slot)?, &text)?;
         }
-        // the game's video wheel (src/video.rs); with no video open, nothing to do
-        #[cfg(windows)]
-        ["video", words @ ..] => {
-            let _ = crate::video::send(&words.join(" "));
+        Command::Video { text } => {
+            #[cfg(windows)]
+            let _ = crate::video::send(&text);
         }
-        ["bind", key, id, what] => page(nonce, crate::settings_page::bind(key, id, what)),
-        ["set", key, ..] => page(nonce, crate::settings_page::set(key, value())),
-        _ => return Err(io::Error::other("invalid command")),
+        Command::Bind { field, capture, value } => return page(&field, crate::settings_page::bind(&field, &capture, &value)),
+        Command::Set { field, value } => return page(&field, crate::settings_page::set(&field, &value)),
     }
-    Ok(None)
+    Ok(Response::Read)
 }
 
 pub(crate) fn watch_commands(
     begin: impl Fn(&str) -> io::Result<()>,
-    submit: impl Fn(&str, &str, &str) -> io::Result<u64>,
+    submit: impl Fn(&str, &str, &str) -> io::Result<()>,
 ) {
-    crate::strip::serve(|nonce, line| command(nonce, line, &begin, &submit))
+    crate::strip::serve(|nonce, cmd| command(nonce, cmd, &begin, &submit))
 }
 
 #[test]
 fn command_submission_keeps_the_original_key_without_a_screen_reader() {
-    let job = command("17943", "ask l2 sell the ore  then mail it ", |_| unreachable!(), |key, slot, text| {
-        assert_eq!((key, slot, text), ("17943", "l2", "sell the ore  then mail it"));
-        Ok(42)
-    });
-    assert_eq!(job.unwrap(), Some(42));
-    for empty in ["ask main", "ask main   "] {
-        assert!(command("17943", empty, |_| unreachable!(), |_, _, _| unreachable!()).is_err());
+    let ask = |text: &str| Command::AskCmd { slot: "l2".into(), text: text.into() };
+    let question = "sell the ore\n  then mail it ";
+    command("17943", ask(question), |_| unreachable!(), |key, slot, text| {
+        assert_eq!((key, slot, text), ("17943", "l2", question));
+        Ok(())
+    }).unwrap();
+    for empty in ["", "  \n "] {
+        assert!(command("17943", ask(empty), |_| unreachable!(), |_, _, _| unreachable!()).is_err());
     }
 }
 
-/// The only copy of a committed reply with live steps goes to the sender.
-pub(crate) fn deliver(addons: &Path, reply: Line) {
-    if let Err(err) = crate::ledger::apply_modules(addons) {
-        let why = format!("was withheld because committed module files are pending ({err})");
-        if reply.steps.is_some() {
-            crate::ledger::withheld(&reply.slot, reply.n, &why);
-        } else {
-            post(addons, Line::new(&reply.slot, "error", &format!("Committed module files are pending: {err}")));
-        }
-        crate::channel::numbered(reply.steps(None));
-        return;
+#[test]
+fn refused_settings_name_the_row_and_the_strip_item() {
+    for (cmd, field) in [
+        (Command::Set { field: "feedback".into(), value: "invalid".into() }, "feedback"),
+        (Command::Bind { field: "missing".into(), capture: "1".into(), value: "start".into() }, "missing"),
+    ] {
+        let response = command("17", cmd, |_| unreachable!(), |_, _, _| unreachable!()).unwrap();
+        let receipt = response.receipt("17");
+        assert_eq!(receipt.receipt_key(), Some("17"));
+        assert!(receipt.has("refused") && !receipt.has("answer"));
+        assert!(receipt.lua().contains(&format!("field = {field:?}")));
     }
-    crate::channel::numbered(reply);
+}
+
+/// Publish committed files before their live steps can run.
+pub(crate) fn deliver(addons: &Path, mut reply: crate::message::Reply) {
+    if let Err(err) = crate::ledger::apply_modules(addons) {
+        let line = &reply.line;
+        post(addons, Line::new(&line.slot, "error", &format!("Committed module files are pending: {err}")));
+        if reply.act.take().is_some() {
+            crate::ledger::withheld(&line.slot, line.n, "was withheld because committed module files are pending");
+        }
+    }
+    crate::channel::reply(reply);
 }
 
 /// The agent's answer to `spoken`, sent nowhere. `keep`, a folder: the run's
@@ -137,7 +127,7 @@ pub(crate) fn think(addons: &Path, spoken: &str, keep: Option<&Path>) -> io::Res
     }
     let answer = answer?.ok_or_else(|| io::Error::other("the run was left"))?;
     let seconds = started.elapsed().as_secs_f32();
-    let lua = answer.inbox.as_ref().map(Msg::lua);
+    let lua = answer.steps.preview()?;
     println!("({seconds:.1}s) say: {}", answer.say);
     println!("would send: {}", lua.as_deref().unwrap_or("nothing"));
     if let Some((tokens, window)) = session.usage() {

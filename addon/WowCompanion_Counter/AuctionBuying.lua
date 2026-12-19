@@ -54,6 +54,8 @@ end
 local cat = X.cat
 -- The background job and its pending build and sort survive a file reload together.
 function X.Building() return K.nxt end
+K.run = K.run or function(stop) return K.build(stop) end
+local function queueCatalogue() WC.Background(K.run, "Catalogue") end
 -- named: its words, and what is known of it with the name (the level it needs, its quality); the words
 -- are the shown catalogue's for the same name (each read made a read's thousands again)
 local function named(c, it, name, quality, level)
@@ -79,14 +81,15 @@ local function catalogueMark()
 		if cat.waiting == 0 then WC.StartupMark("Auction names settled", cat.unloadable) end
 	end
 end
--- an item of a catalogue's that arrived: named (again, in another language: the game's own in place of
--- the packed one), or counted unloadable
-local function arrived(ids)
-	local changed
-	for id, ok in pairs(ids) do
+-- Resolve names for both catalogues in the job's slice. A late success supersedes a timeout.
+K.arrived = K.arrived or {}
+local function takeArrived(stop)
+	local changed, n = false, 0
+	for id, ok in pairs(K.arrived) do
+		K.arrived[id] = nil
+		local name, quality, level = item(id)
 		for _, c in ipairs({ cat, K.nxt }) do
 			local it = c.items[id]
-			local name, quality, level = item(id)
 			if it and c.unnamed[id] then
 				changed = true
 				if name then named(c, it, name, quality, level)
@@ -97,11 +100,19 @@ local function arrived(ids)
 				named(c, it, name, quality, level)
 			end
 		end
+		n = n + 1
+		if n % 64 == 0 and debugprofilestop() >= stop then break end
 	end
-	if not changed then return end -- another's item: nothing here changed
-	catalogueMark()
-	sortOrders()
-	X.Lists()
+	if changed then
+		catalogueMark()
+		sortOrders()
+		X.Lists()
+	end
+	return next(K.arrived) == nil and debugprofilestop() < stop
+end
+local function arrived(ids)
+	for id, ok in pairs(ids) do K.arrived[id] = K.arrived[id] or ok end
+	queueCatalogue()
 end
 local function shelfKey(it)
 	return ("%s:%s:%s"):format(tostring(it.class), tostring(it.sub), tostring(it.slot))
@@ -181,7 +192,6 @@ end
 -- matched) is Core's, in the frame's one budget for it (WC.Background); BUDGET is a page's own
 -- first slice, made inside its draw
 local BUDGET = 3
-K.run = K.run or function(stop) return K.build(stop) end
 -- catalogue c shown in place of the last, whole, in one frame
 local function publish(c)
 	local version, ordered = cat.version, cat.ordered
@@ -240,7 +250,7 @@ local function startCatalogue()
 		for key, order in pairs(seed.orders) do K.nxt.seed[key] = order end
 	end
 	K.pending = { ids = ids, i = 1, h = h, blocks = seed and seed.blocks, block = 1, rows = seed and {} }
-	WC.Background(K.run)
+	queueCatalogue()
 end
 -- the orders sorted: a catalogue built behind first (it is shown once they are), else the one shown,
 -- again, when names or the house's answers came since its last
@@ -255,7 +265,7 @@ function sortOrders()
 	local jobs = {}
 	for i, o in ipairs(B.Orders) do jobs[i] = { key = o[1], o = o } end
 	K.sorting = { c = c, jobs = jobs, orders = { named = c.named, live = c.live } }
-	WC.Background(K.run)
+	queueCatalogue()
 end
 -- each order's items gathered, sorted, then read off as IDs, a step at a time within stop
 local function sortSome(stop)
@@ -334,12 +344,28 @@ local function sortSome(stop)
 	end
 	sortOrders()
 end
--- the catalogue built behind, then the orders sorted: done when neither is left
+local function enterItems(p,c,stop)
+	local function pace()
+		if debugprofilestop() >= stop then stop = coroutine.yield() end
+	end
+	while p.i <= #p.ids do
+		pace()
+		local id = p.ids[p.i]
+		local row = p.rows and p.rows[id]
+		local up, low
+		if row then up, low = row.up, row.low else up, low = B.Stock(c.scan.items[id],pace) end
+		if up > 0 then enter(c, id, up, low, p.h, row) end
+		p.i = p.i + 1
+	end
+	pace()
+	return true
+end
 function K.build(stop)
+	if next(K.arrived) and not takeArrived(stop) then return false end
 	local p = K.pending
 	if not p then
 		if K.sorting then sortSome(stop) end
-		return K.sorting == nil and K.pending == nil
+		return K.sorting == nil and K.pending == nil and next(K.arrived) == nil
 	end
 	local c = K.nxt
 	while p.blocks and p.block <= #p.blocks do
@@ -356,16 +382,8 @@ function K.build(stop)
 		for _, row in ipairs(rows) do p.rows[row.id] = row end
 		p.block = p.block + 1
 	end
-	while p.i <= #p.ids and debugprofilestop() < stop do
-		local id = p.ids[p.i]
-		-- every unit up; the cheapest of those with a buyout (none: bid only, low nil)
-		local row = p.rows and p.rows[id]
-		local up, low
-		if row then up, low = row.up, row.low else up, low = B.Stock(c.scan.items[id]) end
-		if up > 0 then enter(c, id, up, low, p.h, row) end
-		p.i = p.i + 1
-	end
-	if p.i > #p.ids and debugprofilestop() < stop then
+	p.enter = p.enter or coroutine.wrap(function(deadline) return enterItems(p,c,deadline) end)
+	if p.enter(stop) then
 		K.pending = nil
 		sortOrders()
 	end
@@ -543,7 +561,7 @@ function X.Inspect(row, id, key, as, force, done)
 	inspected.state = nil
 	if not t.Looking() and not agentCode() then
 		inspected.state, inspected.id, inspected.key, inspected.done = "queued", id, key, done or redraw
-		WC.Background(sendInspected)
+		WC.Background(sendInspected, "Inspect")
 	end
 	return nil, "reading"
 end
@@ -582,10 +600,10 @@ local function make(m, later, stop)
 	making, deadline = m, stop or (debugprofilestop() + BUDGET)
 	local ok, rows, items, counts = coroutine.resume(m.co)
 	making, deadline = nil, nil
-	if coroutine.status(m.co) ~= "dead" then return WC.Background(makeOn) end
+	if coroutine.status(m.co) ~= "dead" then return WC.Background(makeOn, "Auction list") end
 	if not ok then
 		m.rows = {}
-		return geterrorhandler()(rows)
+		return geterrorhandler()(WC.Stacked(m.co, rows))
 	end
 	m.rows, m.items, m.counts, m.last = rows, items, counts, nil
 	if later then X.Lists() end
@@ -631,7 +649,7 @@ local function listPlace(id, title, set, viewed)
 			-- a list first asked for (this view, this order) has its first slice in this draw, to show its
 			-- rows at once; a list made again behind its own rows waits for the background's turn (its
 			-- slice in the draw too stacked two budgets in one frame: 7.7 ms as an answer joined, 2026-12-06)
-			if again then WC.Background(makeOn) else make(m) end
+			if again then WC.Background(makeOn, "Auction list") else make(m) end
 		end
 		local now = m.rows and m or m.last or m
 		if now.rows then shown = now end
@@ -769,7 +787,7 @@ local function matches()
 		job = { query = X.query, words = q, version = cat.version, ordered = cat.ordered, n = n,
 			list = cat.orders and cat.orders.sold or {}, i = 1, ids = {}, rows = { field }, kinds = { false, {}, {} }, m = 2, at = 1,
 			only = narrows and shown.ids or nil, since = narrows and shown.n or 0 }
-		WC.Background(find)
+		WC.Background(find, "Auction search")
 	end
 	return shown.rows, true, shown.query
 end

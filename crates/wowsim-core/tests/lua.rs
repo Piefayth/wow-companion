@@ -23,6 +23,22 @@ fn refuses_to_run_under_a_companion_tool() {
     );
 }
 
+#[test]
+fn host_apis_are_current() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_wowsim"))
+        .env_remove("WOWSIM_ADDONS")
+        .arg("host-apis")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let listed =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/host_apis.txt")).unwrap();
+    assert!(
+        String::from_utf8_lossy(&out.stdout) == listed.replace("\r\n", "\n"),
+        "crates/wowsim-core/host_apis.txt is stale: write `wowsim host-apis` into it"
+    );
+}
+
 fn simulator() -> Simulator {
     let bytes = include_bytes!("../../../addon/WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf");
     let font = ab_glyph::FontArc::try_from_slice(bytes).unwrap();
@@ -113,6 +129,49 @@ fn canonical_handles_events_timer_hooks_and_geometry() -> Result<()> {
  assert(f:IsShown() and not f:IsVisible() and trace=="TEST1HUTKX",trace)
  f:SetParent(UIParent) assert(f:IsVisible() and Parent:GetNumChildren()==0)
  "#,
+    )
+}
+
+#[test]
+fn auction_posts_complete_once_per_listing_without_confirmation() -> Result<()> {
+    let mut sim = simulator();
+    sim.exec(
+        r#"
+        SetBag(0, 16, {{id=8170,count=20},{id=14047,count=1}})
+        local f=CreateFrame("Frame")
+        f:RegisterEvent("AUCTION_HOUSE_AUCTION_CREATED")
+        receipts={}
+        f:SetScript("OnEvent", function(_, _, id) table.insert(receipts,id) end)
+        local leather=ItemLocation:CreateFromBagAndSlot(0,1)
+        local cloth=ItemLocation:CreateFromBagAndSlot(0,2)
+        assert(C_AuctionHouse.PostCommodity(leather,1,20,1400)==false)
+        assert(C_AuctionHouse.PostItem(cloth,2,1,100,200)==false)
+        assert(#receipts==0)
+        "#,
+    )?;
+    sim.tick(1. / 60.)?;
+    sim.exec("assert(#receipts==2 and receipts[1]~=receipts[2])")
+}
+
+#[test]
+fn action_button_cooldowns_and_texture_ids() -> Result<()> {
+    simulator().exec(
+        r#"
+        local button=CreateFrame("Button",nil,UIParent,"ActionButtonTemplate")
+        assert(button.cooldown and button.chargeCooldown and button.cooldown~=button.chargeCooldown)
+        for _,cd in ipairs({button.cooldown,button.chargeCooldown}) do
+            assert(cd:IsObjectType("Cooldown") and cd:IsObjectType("Frame"))
+            cd:SetSwipeColor(0,0,0)
+            cd:SetDrawEdge(false)
+            cd:Clear()
+            assert(not cd:IsShown())
+        end
+        local icon=button.icon
+        icon:SetTexture(134256)
+        assert(icon:GetTextureFileID()==134256)
+        icon:SetTexture("Interface/Icons/INV_Gizmo_02")
+        assert(icon:GetTextureFileID()==nil)
+        "#,
     )
 }
 

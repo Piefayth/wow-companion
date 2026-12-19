@@ -6,43 +6,17 @@ import os
 import subprocess
 import tempfile
 import weakref
-from functools import cache
 from pathlib import Path
 
 from PIL import Image
-import guard
+from luagame import client_data, executable
 
 ROOT = Path(__file__).resolve().parents[2]
-CRATE = ROOT / "crates" / "wowsim-core"
-PACK = Path(os.environ.get("WC_UI_CACHE", r"S:\wc-think\offline-ui-goal\cache")) / "native.json"
 
 
-@cache
-def executable():
-    pre = os.environ.get("WC_WOWSIM_EXE")
-    if pre:
-        binary = Path(pre)
-    else:
-        binary = CRATE / "target" / "release" / ("wowsim.exe" if os.name == "nt" else "wowsim")
-        guard.build_release(CRATE)
-    if not PACK.exists():
-        from wowsim.pack_assets import AssetStore, pack
-
-        pack(AssetStore())
-    return binary
-
-
-def work_inputs():
-    """The executable contains the simulator, probe, Lua VM and rich fixtures."""
-    yield executable()
-    yield PACK
-    yield PACK.parent / "maps.tsv"
-    yield from (PACK.parent / "fonts").glob("*")
-    yield from (PACK.parent / "atlases").glob("*.png")
-    yield from (PACK.parent / "textures").glob("*.png")
-    symbols = Path(r"C:\Windows\Fonts\seguisym.ttf")
-    if symbols.is_file():
-        yield symbols
+def fixtures(worktree=ROOT):
+    """Use the messages defined by the same checkout as the addons under comparison."""
+    return str(Path(worktree) / "crates/wowsim-core/src/fixtures.lua")
 
 
 class Session:
@@ -69,7 +43,7 @@ class Session:
 
     @staticmethod
     def map_art():
-        return json.loads(PACK.read_bytes())["art"]
+        return json.loads((client_data() / "native.json").read_bytes())["art"]
 
     def call(self, op, **data):
         stream = self.process.stdin
@@ -138,7 +112,7 @@ def design_session(size="medium", frames=3):
 
 def populated_session(window_size):
     sim = Session()
-    sim.call("boot", rich=True)
+    sim.call("boot", fixtures=fixtures())
     sim.call("size", size=window_size)
     sim.settle()
     return sim

@@ -31,7 +31,7 @@ $stage = (New-Item -ItemType Directory (Join-Path $parent ([guid]::NewGuid().ToS
 try {
     Copy-Item $Exe (Join-Path $stage "wow-companion.exe")
     Copy-Item $Setup (Join-Path $stage "wow-companion-setup.exe")
-    Copy-Item (Join-Path $root "crates/wc-dev/target/release/wc-dev.exe") $stage
+    Copy-Item (Join-Path $root "crates/wc-dev/target/bin/wc-dev.exe") $stage
     if ($CpuExe) { Copy-Item $CpuExe (Join-Path $stage "wow-companion-cpu.exe") }
     foreach ($file in $Extra) {
         if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file" }
@@ -55,19 +55,17 @@ try {
         }
     }
 
-    # what the repository gives (shipped.ps1, which docs/shipping.md lists)
+    # what the repository gives (shipped.ps1), and its list (index.ps1)
     . (Join-Path $PSScriptRoot "shipped.ps1")
     foreach ($item in Get-ShippedFiles $root) {
         $to = Join-Path $stage $item.To
         New-Item -ItemType Directory -Force (Split-Path -Parent $to) | Out-Null
         Copy-Item (Join-Path $root $item.From) $to
     }
-    foreach ($dir in "player", "models") {
-        New-Item -ItemType Directory -Force (Join-Path $stage $dir) | Out-Null
-    }
+    & (Join-Path $PSScriptRoot "index.ps1") -Out (Join-Path $stage "SHIPPING.md")
 
     $dest = Join-Path $parent "$Name.zip"
-    python -I (Join-Path $root "tools/guard.py") (Join-Path $PSScriptRoot "inventory.py") $stage $dest $Notices
+    python -I (Join-Path $root "tools/guard.py") (Join-Path $PSScriptRoot "inventory.py") $stage $dest $Notices $Tools
     if ($LASTEXITCODE) { throw "Release archive verification failed" }
     Get-Item -LiteralPath $dest | Select-Object Name, Length
 } finally {

@@ -1,0 +1,18 @@
+D9c_bookguide_service_revocation: Disagreement 9C (design.md §1.2): BookGuide.step leaves guide active after service revoked
+BookGuide.lua GD.step stops guide when service answer flips to 'no'
+
+Expect: K8_map_selection_and_guide_service.guide_still_active_after_repair_revoked: True != False
+
+diff --git a/addon/WowCompanion_Compendium/BookGuide.lua b/addon/WowCompanion_Compendium/BookGuide.lua
+index 731f01e..df13695 100644
+--- a/addon/WowCompanion_Compendium/BookGuide.lua
++++ b/addon/WowCompanion_Compendium/BookGuide.lua
+@@ -194,7 +194,7 @@ function GD.step(inView)
+ 	if g.e then
+ 		local placed,pending = Store.geometryOf(g.e,g.map,"guide")
+ 		if pending then g.target=nil; Store.wake(); return end
+-		if not placed then return GD.stop() end
++		if not placed or (g.service and C.BookIndex.pick(g.service) and C.BookIndex.answers(g.e, C.BookIndex.pick(g.service)) == "no") then return GD.stop() end
+ 		if g.rev ~= T.EvidenceRev(C.Facts(),g.npc,g.map) or g.claims ~= g.e.claims or g.points ~= g.e.positionRev then
+ 			return GD.start({key=g.key,e=g.e,map=g.map,placed=placed,service=g.service,name=g.name})
+ 		end

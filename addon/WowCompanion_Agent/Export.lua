@@ -522,7 +522,7 @@ section("modules", function(line)
 	end
 	table.sort(stored)
 	for _, name in ipairs(stored) do
-		local _, lines = tostring(all[name].code):gsub(newline, "")
+		local _, lines = all[name]:gsub(newline, "")
 		line(("%s: player/modules/%s.lua (%d lines)"):format(name, name, lines))
 	end
 	if #stored == 0 then
@@ -622,8 +622,7 @@ local function write(list, stamp)
 	return out, failures, released
 end
 
--- One section as it is now, as the export writes it (a live read for the strip:
--- WowCompanion_Strip.Send(WowCompanion_ExportText("action slots")))
+-- Live reads use the same section writer as the export.
 function WowCompanion_ExportText(name)
 	local names = {}
 	for _, s in ipairs(sections) do
