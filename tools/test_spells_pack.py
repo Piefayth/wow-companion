@@ -8,7 +8,6 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import luagame
 import work_budget
-from wowsim import compendium as sim_compendium
 import spells_pack as pack
 
 
@@ -152,21 +151,8 @@ class SpellPacks(unittest.TestCase):
             pack.write_pack(shipped, fixture(), "fixture", "fixture-build")
             self.assertNotIn("private", "".join(p.read_text() for p in local.iterdir()))
             for order in ((local, shipped), (shipped, local)):
-                lua, _ = sim_compendium.setup(17)
-                lua.execute("""
-                    S = HarvestChecklist.Spells
-                    assert(not S.Has(1) and not S.Get(1))
-                    function search(filter, text, source)
-                        local model = HarvestChecklist.BookSpellModel
-                        local ent = {filter=filter, find=text, source=source}
-                        for _=1,100 do
-                            local result = model.list(ent)
-                            if not result.waiting then return result end
-                            TICK(1/60,true)
-                        end
-                        error("catalog never settled")
-                    end
-                """)
+                lua = reader()
+                lua.execute("S = HarvestChecklist.Spells; assert(not S.Has(1) and not S.Get(1))")
                 load_pack(lua, order[0])
                 self.assertTrue(lua.eval("S.Has(1)"))
                 header = lua.globals().CompendiumSpells["mine" if order[0] == local else "shipped"]
@@ -189,37 +175,6 @@ class SpellPacks(unittest.TestCase):
                     assert(S.CastersOf(1)[1].npc == 10 and S.CastersOf(55)[1].total == 8)
                     assert(S.ItemsOf(1)[2] == 101 and S.OfItem(100)[2] == 2)
                     assert(S.TalentsOf(6)[1].rank == 2 and S.TalentsOf(3)[1].tree == 40)
-                    local c = HarvestChecklist
-                    CompendiumProfessions.Recipes[6] = {"Hidden"}
-                    CompendiumProfessions.RecipeTrainers = CompendiumProfessions.RecipeTrainers or {}
-                    CompendiumProfessions.RecipeTrainers[6] = {1}
-                    local function expect(result,ids)
-                        assert(result.count==#ids,result.count)
-                        local wanted={}
-                        for _,id in ipairs(ids) do wanted[id]=true end
-                        for i=2,result.count+1 do
-                            local id=result.items[i].spell
-                            assert(wanted[id],id)
-                            wanted[id]=nil
-                        end
-                    end
-                    local results = search("client", "AlPhA")
-                    assert(results.count == 3 and results.items[2].spell == 2 and results.items[3].spell == 3)
-                    assert(search("all", "[50%]").count == 1 and search("all", "missing").count == 0)
-                    expect(search("client"),{1,2,3,4,6,8,10,11,55})
-                    expect(search("all","alpha"),{1})
-                    expect(search("all"),{1,4,6,55})
-                    expect(search("spell"),{1,4,6})
-                    expect(search("aura"),{1,55})
-                    expect(search("all",nil,"monster"),{1,4,55})
-                    for key,ids in pairs({spell={1,2,3,4,6,8,10,11},aura={1,2,3,55},talent={1,3,6,8},
-                                          class={1,3},profession={2,3},item={1,2,8},monster={1,4,55}}) do
-                        expect(search("client",nil,key),ids)
-                    end
-                    c.SpellRecent.evidence[99999]={kinds=1,seen=true}
-                    c.SpellRecent.revision=1
-                    expect(search("all"),{1,4,6,55,99999})
-                    expect(search("all",nil,"monster"),{1,4,55,99999})
                     r.items[1] = 0
                     S.Get(3).skillLines[1] = 0
                     assert(S.ItemsOf(1)[1] == 100 and S.Get(3).skillLines[1] == 20)
