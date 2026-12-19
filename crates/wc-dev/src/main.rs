@@ -198,6 +198,8 @@ enum Command {
     ApiSurface { #[arg(long)] refresh: bool },
     /// Claude Code PreToolUse guardrail on stdin (blocks sleep/poll loops, bare cargo, destructive player/ deletes).
     GuardHook,
+    /// Install the repository's git pre-commit hook (refuses direct commits on the base branch).
+    InstallHooks,
     /// Install the player's bundle: `wc-dev companion`, then `wow-companion install`.
     Install,
 }
@@ -343,7 +345,13 @@ fn run() -> Result<bool> {
     }
     if !matches!(
         cmd,
-        Command::Queue(_) | Command::Cargo { .. } | Command::McpDev | Command::WorkClock | Command::GuardHook | Command::Install { .. }
+        Command::Queue(_)
+            | Command::Cargo { .. }
+            | Command::McpDev
+            | Command::WorkClock
+            | Command::GuardHook
+            | Command::InstallHooks
+            | Command::Install { .. }
     ) {
         fresh::check()?;
     }
@@ -371,6 +379,10 @@ fn run() -> Result<bool> {
         }
         Command::Coverage { action } => return coverage::execute(action),
         Command::GuardHook => std::process::exit(guard_hook::run()?),
+        Command::InstallHooks => {
+            guard_hook::install_git_hook(&std::env::current_dir()?, suites::SHARED_BASE)?;
+            return Ok(true);
+        }
         Command::Install => {
             install::run(&std::env::current_dir()?)?;
             return Ok(true);

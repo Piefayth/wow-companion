@@ -316,13 +316,24 @@ pub struct TreeSnapshot {
 }
 impl Tree {
     pub fn snapshot(&self) -> TreeSnapshot {
+        let Self {
+            nodes,
+            root,
+            epoch,
+            complete,
+            #[cfg(feature = "lua")]
+            fingerprint: _,
+            fonts: _,
+            world,
+            pixel_ratio,
+        } = self;
         TreeSnapshot {
-            nodes: self.nodes.clone(),
-            root: self.root,
-            epoch: self.epoch,
-            complete: self.complete,
-            world: self.world.clone(),
-            pixel_ratio: self.pixel_ratio,
+            nodes: nodes.clone(),
+            root: *root,
+            epoch: *epoch,
+            complete: *complete,
+            world: world.clone(),
+            pixel_ratio: *pixel_ratio,
         }
     }
     pub fn restore(&mut self, snap: &TreeSnapshot) {
