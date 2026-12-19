@@ -350,10 +350,11 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
         "POST" if head.path == "/api/enqueue" => match text("title") {
             None => respond(&mut stream, "400 Bad Request", "application/json", br#"{"error":"missing title"}"#),
             Some(title) => {
+                let parked = json.get("parked").and_then(|v| v.as_bool()).unwrap_or(false);
                 let res = staged_names(&json).and_then(|staged| {
                     board
                         .store()
-                        .and_then(|s| commands::enqueue(&s, &title, &text("priority").unwrap_or_else(|| "P1".into()), text("notes"), &staged))
+                        .and_then(|s| commands::enqueue(&s, &title, &text("priority").unwrap_or_else(|| "P1".into()), text("notes"), &staged, parked))
                 });
                 match res {
                     Ok(id) => respond(&mut stream, "200 OK", "application/json", serde_json::json!({ "ok": true, "id": id }).to_string().as_bytes()),
@@ -548,6 +549,9 @@ mod tests {
         assert!(post(port, "/api/slots", r#"{"slots":3}"#, "").contains("\"ok\":true"));
         assert_eq!(store.queue().unwrap().policy.max_wip, 3);
         assert!(post(port, "/api/enqueue", r#"{"title":"Fix the thing","priority":"P2"}"#, "").contains("fix-the-thing"));
+        assert!(post(port, "/api/enqueue", r#"{"title":"Someday idea","priority":"P2","parked":true}"#, "").contains("someday-idea"));
+        let st = commands::status(&store, None).unwrap();
+        assert_eq!(st.cards.iter().find(|c| c.task.id == "someday-idea").unwrap().state.stage, crate::machine::Stage::Parked);
         assert!(post(port, "/api/pause", "", "").contains("\"ok\":true"));
         assert!(store.paused());
     }
