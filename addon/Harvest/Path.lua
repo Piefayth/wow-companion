@@ -1,6 +1,7 @@
 -- Freeze map, clock and plate state together. The journal reserves the line while
--- Height reads anchors. A service opening is its own observation even when its
--- inventory was already known or no map assignment is available.
+-- Height waits out transient blocks and reads anchors. A service opening is its
+-- own observation even when its inventory was already known or no map assignment
+-- is available.
 local H = Harvest
 local state = H.State("Path")
 local live = {}
@@ -10,7 +11,7 @@ local MOVED = 5
 
 local function record(rec, stationary, wait)
 	local waiting, why = H.Height(H.Fixed, rec, stationary, wait)
-	H.Count((rec.kind == "at" and "path" or rec.kind) .. "." .. (why or (waiting and "free" or "busy")))
+	H.Count((rec.kind == "at" and "path" or rec.kind) .. "." .. (why or "free"))
 	if not waiting then
 		if stationary then state.sample = state.sample - 1 else H.Write(rec) end
 	end

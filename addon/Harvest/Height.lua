@@ -126,7 +126,6 @@ local function retry()
 end
 
 local function blocked()
-	if not retry() then return "restore" end
 	if GameTooltip and GameTooltip:IsShown() then return "tooltip" end
 	if DungeonNavLocator and DungeonNavLocator.IsRunning and DungeonNavLocator.IsRunning() then return "dungeonnav" end
 end
@@ -203,6 +202,7 @@ function H.Height(done, rec, stationary, wait)
 	if state.job then return false, "busy" end
 	if rec and (not H.Recording() or not H.Started()) then return false, "inactive" end
 	if InCombatLockdown() then return false, "fight" end
+	if not retry() then return false, "restore" end
 	local why = blocked()
 	if why and not wait then return false, why end
 	local top = C_SuperTrack.GetHighestPrioritySuperTrackingType()

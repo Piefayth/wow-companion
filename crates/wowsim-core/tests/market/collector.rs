@@ -394,14 +394,14 @@ DNL = false
 TICK()
 FIRE("MERCHANT_CLOSED")
 
--- 6) Pending pin restore at MERCHANT_SHOW waits until ClearSuperTrackedMapPin succeeds, then resolves z=20.
+-- 6) Pending pin restore failure is NOT polled per frame: writes once with z=nil and only retries on PLAYER_REGEN_ENABLED.
 STEP()
 FAILED = true
-Harvest.CancelHeight()
-FIRE("MERCHANT_SHOW")
-TICK()
+Harvest.CancelHeight() -- 1st restore_fail
+FIRE("MERCHANT_SHOW") -- 2nd restore_fail; does not start a polling job
+TICK() -- must not add per-frame restore_fail counts
 FAILED = false
-TICK()
+FIRE("PLAYER_REGEN_ENABLED")
 assert(not PIN)
 FIRE("MERCHANT_CLOSED")
 
@@ -462,7 +462,7 @@ assert(not PIN)
             json!(["merchant", 3323, null]),
             json!(["merchant", 3323, null]),
             json!(["merchant", 3323, 20]),
-            json!(["merchant", 3323, 20]),
+            json!(["merchant", 3323, null]),
             json!(["merchant", 3323, null]),
             json!(["merchant", 3323, null]),
         ]
@@ -487,6 +487,7 @@ assert(not PIN)
     assert_eq!(counts["interaction.dungeonnav"], 1);
     assert_eq!(counts["interaction.restore"], 1);
     assert_eq!(counts["interaction.fight"], 1);
+    assert_eq!(counts["height.restore_fail"], 2);
 
     lua.run(&format!(
         "local verify=function(...) {} end verify(HarvestDB,{{}},HarvestDB.seq)",
