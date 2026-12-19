@@ -192,6 +192,7 @@ GamepadMode = { FrameControlsManager = setmetatable({}, { __index = function(_, 
 EventRegistry = setmetatable({}, { __index = function(_, k) return noop("er." .. k) end })
 Settings = setmetatable({}, { __index = function(_, k) return noop("settings." .. k) end })
 Enum = setmetatable({}, { __index = function(t, k) local v = setmetatable({}, { __index = function() return 0 end }) rawset(t, k, v) return v end })
+Constants = { CurrencyConsts = { HONOR_CURRENCY_ID = 1792 } }
 SlashCmdList, hash_SlashCmdList = {}, {}
 RAID_CLASS_COLORS = setmetatable({}, { __index = function() return { r = 1, g = 1, b = 1, colorStr = "ffffffff" } end })
 NORMAL_FONT_COLOR = { r = 1, g = 0.82, b = 0, GetRGB = function() return 1, 0.82, 0 end }

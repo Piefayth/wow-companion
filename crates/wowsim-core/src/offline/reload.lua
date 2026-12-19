@@ -230,7 +230,7 @@ COUNTING=false
 SAMPLING=false
 collectgarbage("restart")
 if settle then
-    assert(settled, "did not settle within "..limit.." frames: "..tostring(lastWhy))
+    assert(settled, "did not settle within "..limit.." frames: "..tostring(lastWhy)..(LASTERR and (" (last error: "..LASTERR..")") or ""))
     metrics.settled_frame = settled
     assert(ERRCOUNT == errBase, "runtime error during frames: " .. tostring(LASTERR))
     local probs = WC and WC.Problems and WC.Problems()
