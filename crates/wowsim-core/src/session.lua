@@ -15,7 +15,8 @@ function Resize(size)
     local i,x,y
     if preset then i,x,y=unpack(preset)
     else i=2 x,y=size:match("^(%d+)x(%d+)$") end
-    WowCompanionAgentDB.windowSize=i
+    WowCompanionWindowDB=WowCompanionWindowDB or {}
+    WowCompanionWindowDB.windowSize=i
     w:SetSize(assert(tonumber(x)),assert(tonumber(y)))
     w:ClearAllPoints()
     w:SetPoint("CENTER",UIParent)

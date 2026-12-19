@@ -40,7 +40,7 @@ import game  # noqa: E402
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CASES = os.path.join(game.DATA, "evals", "cases")
 RESULTS = os.path.join(game.DATA, "evals", "results")
-HOME = os.path.join(os.environ["LOCALAPPDATA"], "wow-companion")
+HOME = game.HOME
 FIXTURES = os.path.join(HOME, "evals", "fixtures")
 EXE = game.companion()
 NO_WINDOW = 0x08000000
@@ -75,16 +75,16 @@ def worktree(rev):
     root = tempfile.mkdtemp(prefix="wc-eval-")
     tree = os.path.join(root, "repo")
     subprocess.run(["git", "-C", REPO, "worktree", "add", "--detach", tree, rev], check=True, capture_output=True)
-    shutil.copytree(game.DATA, os.path.join(tree, game.FOLDER), ignore=shutil.ignore_patterns(".git", "evals"))
     return root, tree
 
 
 def local_for(root, fixture, label):
-    """A LOCALAPPDATA of the run's own: the fixture's scans and files, no companion."""
+    """A LOCALAPPDATA of the run's own: the fixture's scans, files, and player data, no companion."""
     local = os.path.join(root, label)
     home = os.path.join(local, "wow-companion")
     src = os.path.join(FIXTURES, fixture)
     os.makedirs(home)
+    shutil.copytree(game.DATA, os.path.join(home, game.FOLDER), ignore=shutil.ignore_patterns(".git", "evals"))
     for folder in FOLDERS:
         shutil.copytree(os.path.join(src, folder), os.path.join(home, folder), copy_function=os.link)
     for f in os.listdir(src):
@@ -138,6 +138,7 @@ def one(case, n, root, tree, addons_of):
     local = local_for(root, case["fixture"], label)
     keep = os.path.join(root, "keep", label)
     env = dict(os.environ, LOCALAPPDATA=local, WOW_COMPANION_SOURCE_EXE=os.path.join(tree, "wow-companion.exe"))
+    env.pop("WOW_COMPANION_DATA", None)
     started = time.time()
     # its output to a file, never a pipe: a process the agent started inherits the pipe
     # and held a run open three hours after its answer, until it ended

@@ -1,15 +1,9 @@
-//! Environment discovery (game folder, LocalAppData, checkout root) and below-normal priority setup.
+//! Environment discovery (game folder, data home, checkout root) and below-normal priority setup.
 use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
 
-pub fn local_app_data() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
-}
-
 pub fn home_dir() -> PathBuf {
-    local_app_data().join("wow-companion")
+    wow_companion_settings::dir().unwrap_or_else(|| PathBuf::from(".").join("wow-companion"))
 }
 
 fn addons_dir() -> Option<PathBuf> {
@@ -61,65 +55,6 @@ pub fn checkout_root() -> Result<PathBuf> {
         }
     }
     bail!("cannot locate repository checkout root holding addon/ and crates/")
-}
-
-/// Resolve the main checkout root (following a worktree's `.git` file if needed), read-only for `player/`.
-pub fn main_checkout_root(root: &Path) -> PathBuf {
-    let dotgit = root.join(".git");
-    if !dotgit.is_file() {
-        return root.to_path_buf();
-    }
-    let Ok(text) = std::fs::read_to_string(&dotgit) else {
-        return root.to_path_buf();
-    };
-    let Some(rest) = text.strip_prefix("gitdir:") else {
-        return root.to_path_buf();
-    };
-    let mut gitdir = root.join(rest.trim());
-    let common = gitdir.join("commondir");
-    let alternates = gitdir.join("objects").join("info").join("alternates");
-    if let Ok(ctext) = std::fs::read_to_string(&common) {
-        gitdir = gitdir.join(ctext.trim());
-    } else if let Some(objects) = std::fs::read_to_string(&alternates).ok().and_then(|a| a.lines().next().map(PathBuf::from)) {
-        // a repository borrowing another's objects (wc-dev plant's overlay): that one's checkout
-        gitdir = objects.parent().map(Path::to_path_buf).unwrap_or(gitdir);
-    }
-    let canonical = std::fs::canonicalize(&gitdir).unwrap_or(gitdir);
-    canonical
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| root.to_path_buf())
-}
-
-/// The player data folder (`player/` in this checkout or main checkout).
-pub fn player_data_dir(root: &Path) -> PathBuf {
-    let own = root.join("player");
-    if own.is_dir() {
-        return own;
-    }
-    main_checkout_root(root).join("player")
-}
-
-#[test]
-fn worktree_player_data() -> std::io::Result<()> {
-    use std::fs;
-    let root = std::env::temp_dir().join(format!("wc-nav-worktree-{}", std::process::id()));
-    fs::create_dir(&root)?;
-    let git = root.join(".git/worktrees/w");
-    let wt = root.join("worktrees/w");
-    fs::create_dir_all(&git)?;
-    fs::create_dir_all(&wt)?;
-    fs::write(git.join("commondir"), "../..\n")?;
-    fs::write(wt.join(".git"), "gitdir: ../../.git/worktrees/w\n")?;
-    let data = root.join("player");
-    fs::create_dir(&data)?;
-    fs::write(data.join("profile.md"), "terms")?;
-    assert_eq!(player_data_dir(&root), data);
-    assert_eq!(player_data_dir(&wt).canonicalize()?, data.canonicalize()?);
-    assert_eq!(fs::read(player_data_dir(&wt).join("profile.md"))?, b"terms");
-    fs::create_dir(wt.join("player"))?;
-    assert_eq!(player_data_dir(&wt), wt.join("player"));
-    fs::remove_dir_all(root)
 }
 
 /// Set process priority to BELOW_NORMAL_PRIORITY_CLASS so background bakes never starve WoW.

@@ -740,6 +740,7 @@ mod tests {
         let root = env::temp_dir().join(format!("wc-upgrade-{}", std::process::id()));
         let output = std::process::Command::new(env::current_exe().unwrap())
             .args(["--exact", "inbox::tests::upgrade_fixture", "--ignored", "--nocapture"])
+            .env_remove(wow_companion_settings::DATA_DIR)
             .env("LOCALAPPDATA", &root).env("WC_UPGRADE_FIXTURE", &root).output().unwrap();
         fs::remove_dir_all(root).unwrap();
         assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("recovered twice"),

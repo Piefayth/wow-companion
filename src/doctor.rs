@@ -52,6 +52,18 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
     } else {
         line(true, "auction data", "no client set (the setup window's Auction data)");
     }
+    // the unified data home (outside the program folder, off C: when configured)
+    match wow_companion_settings::resolve_dir_with_source() {
+        Err(err) => line(false, "data home", &err.to_string()),
+        Ok((home, source)) => {
+            let how = match source {
+                wow_companion_settings::DataHomeSource::Env => wow_companion_settings::DATA_DIR,
+                wow_companion_settings::DataHomeSource::Configured => wow_companion_settings::DATA_HOME_POINTER,
+                wow_companion_settings::DataHomeSource::Default => "default",
+            };
+            line(true, "data home", &format!("{} ({how})", home.display()));
+        }
+    }
     // the player's data: committed after every agent run and by the watcher (src/data.rs)
     let data = crate::data::dir();
     match crate::data::state(&data) {
@@ -63,6 +75,16 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
                 None => "no commit yet".to_string(),
             },
             state.changed, data.display())),
+    }
+    if let Some(legacy) = crate::data::legacy_dir() {
+        line(
+            false,
+            "legacy player/",
+            &format!(
+                "{} is still inside the program folder; stop WoW and the companion, then run `wow-companion data-home <folder>` to move it",
+                legacy.display()
+            ),
+        );
     }
     // the last line of each of our logs that is not this process's output
     for (name, what) in [(crate::logfile::CRASHES, "panics"), (crate::logfile::FAILURES, "failures")] {

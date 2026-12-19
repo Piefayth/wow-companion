@@ -129,6 +129,7 @@ fn dev_permission() {
             Command::new(std::path::Path::new(game::ROOT).join("target/debug/wow-companion.exe"));
         cmd.arg("dev-permission")
             .env("LOCALAPPDATA", &dir.0)
+            .env_remove("WOW_COMPANION_DATA")
             .env_remove("WOW_COMPANION_SLOT")
             .env_remove("WOW_COMPANION_TOOL");
         if tool {

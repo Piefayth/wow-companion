@@ -17,7 +17,7 @@ def check(root):
     (data / "settings.toml").write_text('agent = "off"\n')
     (data / "ledger.json").write_text("unreadable private history")
     env = dict(os.environ, LOCALAPPDATA=str(local))
-    for name in ["WOW_COMPANION_SOURCE_EXE", "WOW_COMPANION_WATCH_SOURCE"]:
+    for name in ["WOW_COMPANION_SOURCE_EXE", "WOW_COMPANION_WATCH_SOURCE", "WOW_COMPANION_DATA"]:
         env.pop(name, None)
 
     def run(*args):

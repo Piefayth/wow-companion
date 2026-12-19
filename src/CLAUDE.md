@@ -6,8 +6,12 @@ Loaded automatically when working on `src/`. See root `CLAUDE.md` for global rul
 `wow-companion` with no arguments prints every command (src/commands.rs).
 
 - `wow-companion run` (options from `settings.toml`, written by the setup window; `run
-  <AddOns> mic=<name> …` overrides them) starts the companion. It runs from a copy (with its
-  DLLs) under `%LOCALAPPDATA%\wow-companion\bin`, so the workspace can build while it runs.
+  <AddOns> mic=<name> …` overrides them) starts the companion. All player data (`player/`)
+  and companion state (`settings.toml`, models, logs, caches, runs, conversations) live
+  together in one update-safe data home outside the program folder (`wow_companion_settings::dir()`:
+  `WOW_COMPANION_DATA`, else `%LOCALAPPDATA%\wow-companion\data-home.txt`, else
+  `%LOCALAPPDATA%\wow-companion`; relocate with `wow-companion data-home <folder>`).
+  `run` executes from a copy (with its DLLs) under `<data_home>\bin`, so the workspace can build while it runs.
   **Conversation tabs** use stable keys. The `conversations` setting orders tabs and
   keeps archived keys with a leading minus. Dictation never streams. Each stream value
   names its conversation by key. The writer fills up to six frames per publication and

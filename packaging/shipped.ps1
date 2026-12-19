@@ -1,7 +1,8 @@
 # What a release ships from the repository: the one rule package.ps1 copies by and
 # index.ps1 lists (SHIPPING.md in each release). Each item: From (a tracked path) and To (its
-# path in the release). Beside these the release holds the build's exes and DLLs and
-# the player template and empty models/ (package.ps1).
+# path in the release). Beside these the release holds the build's exes and DLLs
+# (package.ps1). Player data (player/) and models live outside the program folder in the
+# update-safe data home (%LOCALAPPDATA%\wow-companion or the configured off-C: home).
 #
 # What the companion and its agents read beside the exe (home() in src/main.rs), and
 # the source. Of addon/, only what install lays down (addons.ps1); of docs/ and tools/,
@@ -54,10 +55,9 @@ $RootFiles = $Notices + @(
     "README.md",
     "assets/sample.wav",
     "build.rs",
+    "packaging/profile.template.md",
     "rust-toolchain.toml"
 )
-
-$ProfileTemplate = "packaging/profile.template.md"
 
 function Get-ShippedFiles([string] $Root) {
     foreach ($pin in 'Cargo.lock sherpa-onnx-sys 2.0.1', 'Cargo.lock whisper-rs-sys 0.15.0', 'crates/wc-dev/Cargo.lock lua-src 550.0.0') {
@@ -76,7 +76,7 @@ function Get-ShippedFiles([string] $Root) {
     $tracked = [string[]]@(git -C $Root ls-files)
     if ($LASTEXITCODE -ne 0) { throw "git ls-files failed: run this in a checkout of the repo" }
     $trackedSet = [System.Collections.Generic.HashSet[string]]::new($tracked, [System.StringComparer]::OrdinalIgnoreCase)
-    foreach ($listed in $Docs + $Tools + $RootFiles + @($ProfileTemplate)) {
+    foreach ($listed in $Docs + $Tools + $RootFiles) {
         if (-not $trackedSet.Contains($listed)) { throw "$listed is listed to ship but git does not track it" }
     }
     $explicitSet = [System.Collections.Generic.HashSet[string]]::new([string[]]($Docs + $Tools + $RootFiles), [System.StringComparer]::OrdinalIgnoreCase)
@@ -99,9 +99,6 @@ function Get-ShippedFiles([string] $Root) {
         $files.Add([pscustomobject]@{ From = $file; To = $file })
         $destinations.Add($file)
     }
-    # Unzipping an update must preserve the player's profile.
-    $files.Add([pscustomobject]@{ From = $ProfileTemplate; To = "player/profile.template.md" })
-    $destinations.Add("player/profile.template.md")
 
     $readme = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $Root "README.md")
     Assert-ReadmeLinks $readme $destinations

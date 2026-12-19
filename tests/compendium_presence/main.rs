@@ -103,6 +103,7 @@ fn bake_build() -> std::io::Result<()> {
         Command::new(COMPANION)
             .args(["items", name])
             .env("LOCALAPPDATA", &root)
+            .env_remove("WOW_COMPANION_DATA")
             .output()
     };
     for (build, name) in [(71309, "bake-build"), (99999, "build")] {

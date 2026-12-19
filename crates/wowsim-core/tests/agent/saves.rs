@@ -81,3 +81,81 @@ fn loading() {
         )
     }
 }
+
+#[test]
+fn stale_keys_cleaned_once_at_load() {
+    // 1. WowCompanion_Agent: retired keys (including ~93 KB panels) cleared on ADDON_LOADED,
+    //    active AgentStore keys and custom module keys preserved, and dev-load re-run stays safe.
+    let mut g = game(false);
+    g.run("LOADING['WowCompanion_Agent'] = true");
+    g.files("_Agent", "AgentStore");
+    g.run(r#"
+WowCompanionAgentDB = {
+    panels = { [""] = { rev = 42, body = string.rep("x", 1024) } },
+    windowSize = 2,
+    windowScale = 1.2,
+    windowFontScale = 1.0,
+    frameLook = 3,
+    wellStyle = 1,
+    convLook = 1,
+    focusGlow = 1,
+    offers = {},
+    viewSlot = "l1",
+    windowCombat = {},
+    contextSize = 100,
+    chords = {},
+    chordsFixed = true,
+    chordStats = {},
+    chordMisses = {},
+    log = { "hello" },
+    lines = { [""] = 5 },
+    mailOwner = "Player-A",
+    kitTrace = { "kept-module-data" },
+}
+FIRE("ADDON_LOADED", "WowCompanion_Agent")
+for _, k in ipairs({
+    "panels", "windowSize", "windowScale", "windowFontScale",
+    "frameLook", "wellStyle", "convLook", "focusGlow", "offers",
+    "viewSlot", "windowCombat", "contextSize",
+    "chords", "chordsFixed", "chordStats", "chordMisses",
+}) do
+    assert(WowCompanionAgentDB[k] == nil, "stale AgentDB key survived load: " .. k)
+end
+assert(WowCompanionAgentDB.log[1] == "hello", "active log preserved")
+assert(WowCompanionAgentDB.lines[""] == 5, "active lines preserved")
+assert(WowCompanionAgentDB.mailOwner == "Player-A", "active mailOwner preserved")
+assert(WowCompanionAgentDB.kitTrace[1] == "kept-module-data", "non-retired module key preserved")
+assert(WC.Kept("Engine").saved["WowCompanion_Agent"] == nil, "cleanup ran once and unqueued")
+-- Second run (dev-load) after ADDON_LOADED also cleans if stale data re-appeared.
+WowCompanionAgentDB.panels = { stale = true }
+"#);
+    g.files("_Agent", "AgentStore");
+    g.run(r#"
+assert(WowCompanionAgentDB.panels == nil, "dev-load re-run cleaned stale AgentDB.panels")
+assert(WowCompanionAgentDB.mailOwner == "Player-A", "dev-load kept active keys")
+"#);
+
+    // 2. WowCompanion_Bags: retired keys cleared on ADDON_LOADED while marks stays intact.
+    let mut b = game(false);
+    b.run("LOADING['WowCompanion_Bags'] = true; WC.KeptEvents = function() end");
+    b.files("_Bags", "BagsEvaluate");
+    b.run(r#"
+WowCompanionBagsDB = {
+    auction = { length = 2 },
+    recent = { 11815 },
+    locked = { ["item:1"] = true },
+    collapsed = { sell = true },
+    results = { sold = 3 },
+    lastHouse = "Horde",
+    view = "sections",
+    skin = true,
+    marks = { [6948] = "keep" },
+}
+FIRE("ADDON_LOADED", "WowCompanion_Bags")
+for _, k in ipairs({ "auction", "recent", "locked", "collapsed", "results", "lastHouse", "view", "skin" }) do
+    assert(WowCompanionBagsDB[k] == nil, "stale BagsDB key survived load: " .. k)
+end
+assert(WowCompanionBagsDB.marks and WowCompanionBagsDB.marks[6948] == "keep", "active BagsDB.marks preserved")
+assert(WC.Kept("Engine").saved["WowCompanion_Bags"] == nil, "Bags cleanup ran once and unqueued")
+"#);
+}
