@@ -10,7 +10,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
-use std::{collections::BTreeSet, path::Path};
+use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 
 /// Reopen or revise a card (decide, base broken, parked, archived, waiting for player OK with
 /// feedback, or done with feedback) with a fresh budget. Checked and recorded atomically under `.lock`.
@@ -453,11 +453,11 @@ pub struct CardStatus {
     pub column: Column,
     /// When its last lifecycle event happened (0 if it has none).
     pub since: u64,
-    /// Why the card is not getting the job it needs.
+    /// Why the card is not getting the job it needs, other than unmet blockers (`blocked_by`).
     pub waiting: Option<String>,
     /// Unfinished blockers currently holding this card back (`schedule::unmet_blockers`).
     pub blocked_by: Vec<String>,
-    /// Open cards currently held back by this card (`schedule::blocking`).
+    /// Open cards currently held back by this card (inverse of `blocked_by`).
     pub blocks: Vec<String>,
     pub spent: Spent,
     pub live: Option<SlotLive>,
@@ -465,6 +465,15 @@ pub struct CardStatus {
     pub said: Option<String>,
     /// Number of images attached to the card.
     pub attachments: usize,
+}
+
+impl CardStatus {
+    /// Plain-text waiting summary for text surfaces (CLI, in-game panel).
+    pub fn waiting_text(&self) -> Option<String> {
+        self.waiting.clone().or_else(|| {
+            (!self.blocked_by.is_empty()).then(|| format!("waiting on {}", self.blocked_by.join(", ")))
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -588,33 +597,35 @@ pub fn status(store: &Store, hold: Option<String>) -> Result<Status> {
         .map(|(task, _)| task.id.clone())
         .collect();
     let all_cards = view.cards();
-    let blocking_info: Vec<(Vec<String>, Vec<String>)> = all_cards
+    let blocked_by: Vec<Vec<String>> = all_cards
         .iter()
-        .map(|card| {
-            (
-                schedule::unmet_blockers(card, &all_cards).into_iter().map(String::from).collect(),
-                schedule::blocking(card, &all_cards).into_iter().map(String::from).collect(),
-            )
-        })
+        .map(|card| schedule::unmet_blockers(card, &all_cards).into_iter().map(String::from).collect())
         .collect();
+    let mut blocks: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (task, deps) in view.queue.tasks.iter().zip(&blocked_by) {
+        for dep in deps {
+            blocks.entry(dep.clone()).or_default().push(task.id.clone());
+        }
+    }
     let cards = view
         .queue
         .tasks
         .iter()
         .cloned()
         .zip(view.states)
-        .zip(blocking_info)
-        .map(|((task, state), (blocked_by, blocks))| {
+        .zip(blocked_by)
+        .map(|((task, state), blocked_by)| {
             let journal = store.journal(&task.id).unwrap_or_default();
             let produced = state.produced();
             let gates = state.gates(&store::rules(&task, policy));
+            let card_blocks = blocks.remove(&task.id).unwrap_or_default();
             CardStatus {
                 column: column(&state),
                 since: journal.last().map_or(0, |e| e.ts),
                 spent: Spent::of(&journal),
                 waiting: plan.waiting.remove(&task.id),
                 blocked_by,
-                blocks,
+                blocks: card_blocks,
                 live: state.running.as_ref().and_then(|r| store.slot_live(&r.slot).filter(|l| l.job == r.job)),
                 said: state.running.as_ref().and_then(|r| store.latest_said(&task.id, &r.job)),
                 attachments: store.attachments(&task.id).len(),
@@ -1118,12 +1129,14 @@ mod tests {
         }
         assert_eq!(card_st(&st, &a).blocked_by, vec![c.clone()]);
         assert_eq!(card_st(&st, &a).blocks, vec![b.clone()]);
+        assert!(card_st(&st, &a).waiting.is_none(), "blocked cards do not duplicate blockers in waiting");
+        assert_eq!(card_st(&st, &a).waiting_text().as_deref(), Some(format!("waiting on {c}").as_str()));
         assert_eq!(card_st(&st, &b).blocked_by, vec![a.clone()]);
         assert!(card_st(&st, &b).blocks.is_empty());
         assert!(card_st(&st, &c).blocked_by.is_empty());
         assert_eq!(card_st(&st, &c).blocks, vec![a.clone(), d.clone()]);
         assert_eq!(card_st(&st, &d).blocked_by, vec![c.clone()]);
-        // Pausing overwrites `waiting` with "paused" without hiding `blocked_by` / `blocks`.
+        // Pausing sets `waiting` to "paused" without hiding `blocked_by` / `blocks`.
         store.set_paused(true).unwrap();
         let paused_st = status(&store, None).unwrap();
         assert_eq!(card_st(&paused_st, &a).waiting.as_deref(), Some("paused"));

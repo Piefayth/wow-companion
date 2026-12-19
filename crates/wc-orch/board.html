@@ -651,9 +651,15 @@ function md(text, full = false) {
   return `<div class="md">${out.join('')}</div>`;
 }
 
-function liveHtml(c) {
+function liveHtml(c, byId) {
   if (c.live) return `<div class="cs live"><code>${esc(c.live.last_line || '…')}</code></div>`;
-  return c.waiting ? `<div class="cs warn">${esc(c.waiting)}</div>` : '';
+  if (c.waiting) return `<div class="cs warn">${esc(c.waiting)}</div>`;
+  const blockedBy = c.blocked_by || [];
+  if (blockedBy.length) {
+    const names = blockedBy.map(id => byId?.get(id)?.task.title || id).join(', ');
+    return `<div class="cs warn">Blocked by ${esc(names)}</div>`;
+  }
+  return '';
 }
 
 // Build the card's step bar directly from server-resolved gates + produced flags.
@@ -1290,7 +1296,7 @@ function stateOf(c) {
   if (c.column === 'archived') return ['Archived', 's-quiet'];
   if (c.column === 'queued') {
     if ((c.blocked_by || []).length) return ['Blocked', 's-wait'];
-    return c.waiting ? ['', ''] : ['Launching', 's-ok'];
+    return c.waiting ? ['Queued', 's-quiet'] : ['Launching', 's-ok'];
   }
   if (kind === 'work') return [WORK_DOING[s.work_reason] || 'Working', s.work_reason === 'fix_merge' ? 's-merge' : 's-run'];
   if (kind) return [DOING[kind], kind === 'merge' || kind === 'after_merge' || kind === 'apply' ? 's-merge' : 's-run'];
@@ -1328,6 +1334,7 @@ function outputsHtml(c) {
 function faceStage(c) {
   if (c.column === 'done') return ['Done', 's-ok'];
   if (c.column === 'in_flight') {
+    if (!c.live && (c.blocked_by || []).length) return ['Blocked', 's-wait'];
     if (c.waiting && !c.live) return ['Waiting', 's-wait'];
     const cur = stepStates(c).find(st => st.st === 'now');
     return [cur ? cur.label : 'Work', 's-run'];
@@ -1343,17 +1350,12 @@ function faceActionsHtml(c) {
   const label = (GRANT[s.stage] || [])[1] || 'Continue';
   return `<div class="cs act grant"><textarea rows="1" placeholder="Note" enterkeyhint="done"></textarea><button class="ok" onclick="grantCard('${id}', this)">${label}</button></div>`;
 }
-function blockerStatus(o) {
-  if (!o) return ['Missing', 's-ask'];
-  if (o.column === 'queued' && !(o.blocked_by || []).length && o.waiting) return ['Queued', 's-quiet'];
-  return faceStage(o);
-}
 function queuedBlockingHtml(blockedBy, blocks, byId) {
   const parts = [];
   if (blockedBy.length) {
     const items = blockedBy.map(id => {
       const o = byId.get(id);
-      const [word, tone] = blockerStatus(o);
+      const [word, tone] = o ? faceStage(o) : ['Missing', 's-ask'];
       return `<li><span class="q-dep-t">${esc(o ? o.task.title : id)}</span>${word ? `<span class="q-dep-s ${tone}">${esc(word)}</span>` : ''}</li>`;
     }).join('');
     parts.push(`<div class="q-dep is-blocker"><span class="q-dep-k">Blocked by</span><ul class="q-dep-list">${items}</ul></div>`);
@@ -1376,9 +1378,7 @@ function renderCard(c, byId) {
       const blockedBy = c.blocked_by || [];
       const blocks = c.blocks || [];
       const rowCls = blockedBy.length ? 'row blocked' : 'row';
-      const showWaiting = c.waiting && (!blockedBy.length
-        || (c.waiting !== 'paused' && c.waiting !== STATE.hold && c.waiting !== `waiting on ${blockedBy.join(', ')}`));
-      const why = showWaiting ? `<div class="meta">${esc(c.waiting)}</div>` : '';
+      const why = c.waiting ? `<div class="meta">${esc(c.waiting)}</div>` : '';
       const deps = queuedBlockingHtml(blockedBy, blocks, byId);
       return `<article class="${rowCls}" ${open}><div class="title">${esc(t.title)}</div>${metaHtml(c)}${why}${deps}</article>`;
     }
@@ -1395,7 +1395,7 @@ function renderCard(c, byId) {
       <div class="c-id">${esc(t.id)}</div>
       ${trackHtml(c)}
     </div>
-    ${c.column === 'in_flight' ? liveHtml(c) : ''}
+    ${c.column === 'in_flight' ? liveHtml(c, byId) : ''}
     ${asks ? youHtml(c, true) : ''}
     ${outputsHtml(c)}
     ${asks ? faceActionsHtml(c) : ''}
@@ -1476,7 +1476,7 @@ function openSettings(keepScroll) {
   showSheet('Settings', html, keepScroll);
 }
 
-function nowHtml(c) {
+function nowHtml(c, byId) {
   const s = c.state;
   if (c.column === 'you') {
     if (isPlayerGate(s)) {
@@ -1501,7 +1501,7 @@ function nowHtml(c) {
     return `<div class="status"><div class="status-head">Done<span>${meta.join(' · ')}</span></div>${factsLine}${grantHtml(c)}</div>`;
   }
   if (c.column === 'queued') {
-    return `<div class="status"><div class="status-head">Queued</div><div class="facts-line"><span>${esc(c.waiting || 'Launching')}</span></div></div>`;
+    return `<div class="status"><div class="status-head">Queued</div><div class="facts-line"><span>${esc(c.waiting || stateOf(c)[0])}</span></div></div>`;
   }
   const [word] = stateOf(c);
   const facts = [];
@@ -1512,7 +1512,7 @@ function nowHtml(c) {
     if (l.tokens) facts.push(`<span><b>${fmtTokens(l.tokens)}</b> tokens</span>`);
   } else facts.push(`<span>for <b>${fmtDur(now() - c.since)}</b></span>`);
   facts.push(`<span>${plural(s.remaining, 'try', 'tries')} left</span>`);
-  return `<div class="status"><div class="status-head">${word}</div>${trackHtml(c)}${liveHtml(c)}<div class="facts-line">${facts.join('')}</div></div>`;
+  return `<div class="status"><div class="status-head">${word}</div>${trackHtml(c)}${liveHtml(c, byId)}<div class="facts-line">${facts.join('')}</div></div>`;
 }
 
 async function openCard(id, keepDraft) {
@@ -1532,10 +1532,10 @@ async function openCard(id, keepDraft) {
   // When waiting for player OK, put the thing to inspect (plan, outputs, diff) right before/alongside the OK action!
   if (isPlayerGate(s)) {
     html += standingsHtml(data, c);
-    html += nowHtml(c);
+    html += nowHtml(c, byId);
     html += attachmentsHtml(t.id, data.attachments || [], Boolean(data.can_attach));
   } else {
-    html += nowHtml(c);
+    html += nowHtml(c, byId);
     html += attachmentsHtml(t.id, data.attachments || [], Boolean(data.can_attach));
     html += standingsHtml(data, c);
   }

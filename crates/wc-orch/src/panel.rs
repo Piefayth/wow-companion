@@ -176,7 +176,8 @@ pub fn payload(st: &Status) -> Value {
             .take(4)
             .map(|c| {
                 let doing = c.state.running.as_ref().map_or_else(|| stage_name(c), |r| format!("{:?}", r.kind).to_lowercase());
-                let line = c.live.as_ref().map(|l| l.last_line.as_str()).or(c.waiting.as_deref()).unwrap_or("");
+                let wait = c.waiting_text();
+                let line = c.live.as_ref().map(|l| l.last_line.as_str()).or(wait.as_deref()).unwrap_or("");
                 json!({"id": c.task.id, "cells": [c.task.id, doing, clip(line, 65)]})
             })
             .collect();
@@ -186,7 +187,7 @@ pub fn payload(st: &Status) -> Value {
         let rows = queued
             .iter()
             .take(6)
-            .map(|c| json!({"id": c.task.id, "cells": [c.task.id, c.task.priority, clip(&c.task.title, 55), c.waiting.as_deref().unwrap_or("next")]}))
+            .map(|c| json!({"id": c.task.id, "cells": [c.task.id, c.task.priority, clip(&c.task.title, 55), c.waiting_text().unwrap_or_else(|| "next".into())]}))
             .collect();
         sections.push(table("orch-queued", format!("Queued ({})", queued.len()), &["Card", "Pri", "Title", "State"], rows));
     }

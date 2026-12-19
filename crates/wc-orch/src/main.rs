@@ -255,7 +255,7 @@ fn main() -> Result<()> {
                             Stage::Archived => "archived".into(),
                             _ => format!("{other:?}").to_lowercase(),
                         };
-                        match (&c.state.running, &c.waiting) {
+                        match (&c.state.running, c.waiting_text()) {
                             (Some(r), _) => format!("{name} running in {}", r.slot),
                             (None, Some(w)) => format!("{name} (waiting: {w})"),
                             (None, None) => name,
