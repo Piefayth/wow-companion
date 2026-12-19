@@ -30,6 +30,7 @@ pub(super) const PATHS: &[&str] = &[
     r"Interface\MoneyFrame\UI-CopperIcon",
     r"Interface\Icons\UI_Chat",
     r"Interface\Icons\INV_Misc_QuestionMark",
+    r"Interface\Icons\Ability_DualWield",
     r"Interface\Buttons\CheckButtonHilight",
     r"Interface\Common\spacer",
     r"Interface\Minimap\MinimapArrow",
