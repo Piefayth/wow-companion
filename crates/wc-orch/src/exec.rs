@@ -41,6 +41,9 @@ pub struct JobCard {
     /// Image files attached to this job's turn.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<PathBuf>,
+    /// Previous Work job whose outputs seed this Work job's `$WC_ORCH_OUTPUTS`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed_outputs_from: Option<String>,
     /// Base and head of the card's last passing check.
     pub passed: Option<(String, String)>,
 }
@@ -137,13 +140,15 @@ fn work(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) 
     if let Err(e) = prepare(store, job, &dir, live) {
         store.feed(&card.id, Some(&job.id), "warn", format!("Building the branch's tools failed; the worker runs without them:\n{e}"));
     }
-    let report = run_agent(store, job, agents, &dir, &card.prompt, card.resume.as_deref(), live)?;
+    let outputs_dir = store.prepare_outputs_dir(&card.id, &job.id, card.seed_outputs_from.as_deref())?;
+    let report = run_agent(store, job, agents, &dir, &card.prompt, card.resume.as_deref(), Some(&outputs_dir), live)?;
     git::commit_all(&dir, &format!("WIP: {} (committed by the orchestrator after the agent's turn)", card.id))?;
     let head = git::rev(&dir, "HEAD")?;
     let session = report.session.map(|id| Session { worker: card.worker.clone(), id });
     let attachments = attachment_names(card);
+    let outputs = store.list_outputs(&card.id, &job.id);
     let outcome = match report.failure {
-        None => Outcome::Worked { session, head, summary: clip(report.last_message.trim(), 2000), attachments },
+        None => Outcome::Worked { session, head, summary: clip(report.last_message.trim(), 2000), attachments, outputs },
         Some(reason) => Outcome::AgentFailed { session, reason },
     };
     Ok((outcome, report.tokens))
@@ -152,7 +157,7 @@ fn work(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) 
 fn review(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) -> Result<(Outcome, u64)> {
     let card = &job.cards[0];
     let dir = worktree(job, Some(&card.branch))?;
-    let report = run_agent(store, job, agents, &dir, &card.prompt, card.resume.as_deref(), live)?;
+    let report = run_agent(store, job, agents, &dir, &card.prompt, card.resume.as_deref(), None, live)?;
     let session = report.session.map(|id| Session { worker: card.worker.clone(), id });
     let attachments = attachment_names(card);
     let outcome = match report.failure {
@@ -162,6 +167,7 @@ fn review(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive
     Ok((outcome, report.tokens))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_agent(
     store: &Store,
     job: &JobSpec,
@@ -169,6 +175,7 @@ fn run_agent(
     dir: &Path,
     prompt: &str,
     resume: Option<&str>,
+    outputs_dir: Option<&Path>,
     live: &mut SlotLive,
 ) -> Result<agent::Report> {
     let card = &job.cards[0];
@@ -182,6 +189,7 @@ fn run_agent(
         prompt,
         resume,
         attachments: &card.attachments,
+        outputs_dir,
         path_first: tools(job, dir),
         temp_dir: Some(&temp_dir),
         last_message: &last_message,

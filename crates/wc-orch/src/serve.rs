@@ -21,6 +21,9 @@ use std::{
 /// The board page, read from the checkout on every request so an edit shows on the next refresh.
 pub const BOARD_HTML: &str = "crates/wc-orch/board.html";
 const COOKIE_NAME: &str = "wc_orch_auth";
+/// Applied to every response on `/api/output/*` so agent-written HTML gets an opaque origin even
+/// when opened directly in a top-level tab rather than inside an iframe.
+const OUTPUT_CSP: &str = "sandbox allow-scripts";
 /// Body cap for normal JSON/form API routes.
 const MAX_BODY: usize = 1 << 20;
 /// Body cap for the unauthenticated login form.
@@ -307,8 +310,18 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
         "GET" if pair("/api/attachment/").is_some() => {
             let (card_id, name) = pair("/api/attachment/").unwrap_or_default();
             match board.store().and_then(|s| s.read_attachment(&card_id, &name)) {
-                Ok((bytes, mime)) => respond_with(&mut stream, "200 OK", mime, "private, max-age=3600", &bytes),
+                Ok((bytes, mime)) => respond_with(&mut stream, "200 OK", mime, "private, max-age=3600", "", &bytes),
                 Err(_) => respond(&mut stream, "404 Not Found", "application/json", br#"{"error":"not found"}"#),
+            }
+        }
+        "GET" if head.path.starts_with("/api/output/") => {
+            let res = parse_output_path(&head.path)
+                .ok_or_else(|| anyhow::anyhow!("invalid output path"))
+                .and_then(|(card_id, job_id, rel)| board.store()?.read_output(&card_id, &job_id, &rel));
+            let csp = format!("Content-Security-Policy: {OUTPUT_CSP}\r\n");
+            match res {
+                Ok((bytes, mime)) => respond_with(&mut stream, "200 OK", mime, "private, max-age=3600", &csp, &bytes),
+                Err(_) => respond_with(&mut stream, "404 Not Found", "application/json", "no-store", &csp, br#"{"error":"not found"}"#),
             }
         }
         "POST" if head.path == "/api/pause" => done(&mut stream, board.store().and_then(|s| s.set_paused(true))),
@@ -362,9 +375,23 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
                 let res = (|| {
                     let staged = string_list(&json, "staged")?;
                     let depends_on = string_list(&json, "depends_on")?;
-                    board
-                        .store()
-                        .and_then(|s| commands::enqueue(&s, &title, &text("priority").unwrap_or_else(|| "P1".into()), text("notes"), &staged, &depends_on, parked))
+                    let deliver = match json.get("deliver") {
+                        None | Some(serde_json::Value::Null) => crate::model::Deliver::Base,
+                        Some(v) => serde_json::from_value::<crate::model::Deliver>(v.clone())
+                            .map_err(|_| anyhow::anyhow!("deliver must be \"base\" or \"player\""))?,
+                    };
+                    board.store().and_then(|s| {
+                        commands::enqueue(
+                            &s,
+                            &title,
+                            &text("priority").unwrap_or_else(|| "P1".into()),
+                            text("notes"),
+                            &staged,
+                            &depends_on,
+                            parked,
+                            deliver,
+                        )
+                    })
                 })();
                 match res {
                     Ok(id) => respond(&mut stream, "200 OK", "application/json", serde_json::json!({ "ok": true, "id": id }).to_string().as_bytes()),
@@ -420,14 +447,29 @@ fn redirect(stream: &mut TcpStream, location: &str) -> Result<()> {
     Ok(stream.flush()?)
 }
 
-fn respond(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]) -> Result<()> {
-    respond_with(stream, status, content_type, "no-store", body)
+fn parse_output_path(path: &str) -> Option<(String, String, String)> {
+    let rest = path.strip_prefix("/api/output/")?;
+    let (card, rest) = rest.split_once('/')?;
+    let (job, file) = rest.split_once('/')?;
+    let mut segs = Vec::new();
+    for raw in file.split('/') {
+        let seg = percent_decode(raw);
+        if seg.contains('/') {
+            return None;
+        }
+        segs.push(seg);
+    }
+    Some((percent_decode(card), percent_decode(job), segs.join("/")))
 }
 
-fn respond_with(stream: &mut TcpStream, status: &str, content_type: &str, cache: &str, body: &[u8]) -> Result<()> {
+fn respond(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]) -> Result<()> {
+    respond_with(stream, status, content_type, "no-store", "", body)
+}
+
+fn respond_with(stream: &mut TcpStream, status: &str, content_type: &str, cache: &str, extra_headers: &str, body: &[u8]) -> Result<()> {
     stream.write_all(
         format!(
-            "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: {cache}\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: {cache}\r\n{extra_headers}X-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
             body.len()
         )
         .as_bytes(),
@@ -744,5 +786,75 @@ mod tests {
         assert_eq!(percent_decode("msg%2Dstep%206+x%4"), "msg-step 6 x%4");
         assert_eq!(percent_decode("end%41"), "endA");
         assert_eq!(form_field("a=1&token=w%2Dx", "token").as_deref(), Some("w-x"));
+    }
+
+    #[test]
+    fn outputs_route_sets_csp_on_every_response_and_guards_paths() {
+        let (store, port) = board("outputs", None);
+        let dir = store.prepare_outputs_dir("c1", "j1", None).unwrap();
+        fs::write(dir.join("report.md"), "# Findings\nAll good.\n").unwrap();
+        fs::write(dir.join("ui.html"), "<html><script>fetch('/api/pause')</script></html>").unwrap();
+        let png = b"\x89PNG\r\n\x1a\nimg";
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::write(dir.join("sub").join("chart.png"), png).unwrap();
+        fs::write(dir.join(".secret"), "hidden").unwrap();
+
+        let split = |raw: Vec<u8>| -> (String, Vec<u8>) {
+            let sep = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+            (String::from_utf8_lossy(&raw[..sep]).into_owned(), raw[sep + 4..].to_vec())
+        };
+
+        for (path, want_mime, want_body) in [
+            ("/api/output/c1/j1/report.md", "text/markdown; charset=utf-8", b"# Findings\nAll good.\n".as_slice()),
+            ("/api/output/c1/j1/ui.html", "text/html; charset=utf-8", b"<html><script>fetch('/api/pause')</script></html>".as_slice()),
+            ("/api/output/c1/j1/sub/chart.png", "image/png", png.as_slice()),
+        ] {
+            let (hdr, body) = split(get_bytes(port, &format!("GET {path} HTTP/1.1\r\n\r\n")));
+            assert!(hdr.starts_with("HTTP/1.1 200"), "{path}: {hdr}");
+            assert!(hdr.contains(&format!("Content-Type: {want_mime}")), "{path}: {hdr}");
+            assert!(hdr.contains("Content-Security-Policy: sandbox allow-scripts"), "{path}: {hdr}");
+            assert!(hdr.contains("X-Content-Type-Options: nosniff"), "{path}: {hdr}");
+            assert_eq!(body, want_body, "{path}");
+        }
+
+        // Every error / traversal response on /api/output/* also carries the sandbox CSP header.
+        for bad in [
+            "/api/output/c1/j1/missing.md",
+            "/api/output/c1/j1/.secret",
+            "/api/output/c1/j1/..%2Freport.md",
+            "/api/output/c1/j1/%2e%2e/report.md",
+            "/api/output/c1/j1/sub/..%5Creport.md",
+            "/api/output/../j1/report.md",
+            "/api/output/c1/../report.md",
+            "/api/output/c1/j1",
+        ] {
+            let (hdr, _) = split(get_bytes(port, &format!("GET {bad} HTTP/1.1\r\n\r\n")));
+            assert!(hdr.starts_with("HTTP/1.1 404"), "{bad}: {hdr}");
+            assert!(hdr.contains("Content-Security-Policy: sandbox allow-scripts"), "{bad}: {hdr}");
+        }
+
+        // Unauthenticated requests to /api/output/* are rejected before touching disk.
+        let (_, auth_port) = board("outputs-auth", Some("amber-anvil-aspen-atlas"));
+        assert!(get(auth_port, "GET /api/output/c1/j1/report.md HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 401"));
+
+        // Enqueue with deliver = "player", deliver, and revise via /api/grant.
+        let enq = post(port, "/api/enqueue", r#"{"title":"Research UI","deliver":"player"}"#, "");
+        assert!(enq.starts_with("HTTP/1.1 200") && enq.contains("research-ui"), "{enq}");
+        assert_eq!(store.queue().unwrap().tasks.last().unwrap().deliver, crate::model::Deliver::Player);
+        assert!(post(port, "/api/enqueue", r#"{"title":"Bad","deliver":"mars"}"#, "").starts_with("HTTP/1.1 400"));
+
+        use crate::machine::{Event, JobKind, Outcome, Stage};
+        store.record("research-ui", Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() }).unwrap();
+        store.record(
+            "research-ui",
+            Event::Finished {
+                job: "j1".into(),
+                outcome: Outcome::Worked { session: None, head: "h".into(), summary: "done".into(), attachments: vec![], outputs: vec!["report.md".into()] },
+                tokens: 0,
+            },
+        ).unwrap();
+        assert_eq!(commands::status(&store, None).unwrap().cards.last().unwrap().state.stage, Stage::Delivered);
+        assert!(post(port, "/api/grant/research-ui", r#"{"answer":"add mockup"}"#, "").contains("\"ok\":true"));
+        assert_eq!(commands::status(&store, None).unwrap().cards.last().unwrap().state.stage, Stage::Work);
     }
 }

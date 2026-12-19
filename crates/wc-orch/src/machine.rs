@@ -4,7 +4,8 @@
 //! that dies, spends one try from the card's budget; a move that needs a try when none is left
 //! lands in `Decide` for a human. All other moves strictly advance the card (see
 //! `tests::every_machine_move_terminates_or_strictly_decreases`), so without a human the card
-//! reaches `Landed` or `Decide` after a bounded number of jobs.
+//! reaches `Landed`, `Delivered`, or `Decide` after a bounded number of jobs.
+use crate::model::Deliver;
 use serde::{Deserialize, Serialize};
 
 pub type JobId = String;
@@ -34,7 +35,8 @@ pub struct Session {
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum Outcome {
     /// The worker ended its turn; everything it wrote is committed at `head`, `summary` keeps its
-    /// closing message, and `attachments` lists the attachment filenames given to that turn.
+    /// closing message, `attachments` lists the attachment filenames given to that turn, and
+    /// `outputs` lists the relative file paths written to `$WC_ORCH_OUTPUTS`.
     Worked {
         session: Option<Session>,
         head: String,
@@ -42,6 +44,8 @@ pub enum Outcome {
         summary: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        outputs: Vec<String>,
     },
     /// The agent exited badly (a crash, a refusal for quota, a bad flag).
     AgentFailed { session: Option<Session>, reason: String },
@@ -133,6 +137,9 @@ pub enum Stage {
     Review,
     Ready,
     Landed { commit: String },
+    /// Player-delivered card whose latest Work job wrote outputs in `$WC_ORCH_OUTPUTS`; holds no
+    /// slot, and accepts `Granted` (revise) or `Archived` (dismiss).
+    Delivered,
     Decide { reason: String },
     /// Base fails the card's checks without it. Nothing an agent does helps; once base is fixed,
     /// a grant checks the card again (or hands it to its worker, when the grant says something).
@@ -265,6 +272,9 @@ pub struct TaskState {
     pub last_must_fix: Vec<String>,
     /// Why the card is in (or last entered) `Stage::Work`.
     pub work_reason: WorkReason,
+    /// The latest completed Work job, used to seed the next Work job's `$WC_ORCH_OUTPUTS`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_work_job: Option<JobId>,
     /// Most cards this card may be merged with; halves on each failed batch.
     pub batch_limit: usize,
     pub backlog: Vec<String>,
@@ -277,6 +287,7 @@ pub struct Rules {
     pub tries: u32,
     pub max_batch: usize,
     pub review: bool,
+    pub deliver: Deliver,
 }
 
 impl TaskState {
@@ -296,6 +307,7 @@ impl TaskState {
             reviewed_head: None,
             last_must_fix: Vec::new(),
             work_reason: WorkReason::Implement,
+            last_work_job: None,
             batch_limit: rules.max_batch.max(1),
             backlog: Vec::new(),
             tally: Tally::default(),
@@ -320,7 +332,12 @@ impl TaskState {
             Stage::Check => Some(JobKind::Check),
             Stage::Review => Some(JobKind::Review),
             Stage::Ready => Some(JobKind::Merge),
-            Stage::Landed { .. } | Stage::Decide { .. } | Stage::BaseBroken { .. } | Stage::Parked | Stage::Archived => None,
+            Stage::Landed { .. }
+            | Stage::Delivered
+            | Stage::Decide { .. }
+            | Stage::BaseBroken { .. }
+            | Stage::Parked
+            | Stage::Archived => None,
         }
     }
 
@@ -333,10 +350,18 @@ impl TaskState {
         matches!(self.stage, Stage::Landed { .. })
     }
 
+    /// True when `Event::Granted` reopens the card with a fresh budget.
+    pub fn can_grant(&self) -> bool {
+        matches!(
+            self.stage,
+            Stage::Decide { .. } | Stage::BaseBroken { .. } | Stage::Parked | Stage::Archived | Stage::Delivered
+        )
+    }
+
     pub fn apply(&mut self, rules: Rules, event: &Event) {
         match event {
             Event::Granted { answer } => {
-                if !matches!(self.stage, Stage::Decide { .. } | Stage::BaseBroken { .. } | Stage::Parked | Stage::Archived) {
+                if !self.can_grant() {
                     return;
                 }
                 self.tally.grants += 1;
@@ -412,7 +437,7 @@ impl TaskState {
                     return;
                 }
                 self.tally.tokens = self.tally.tokens.saturating_add(*tokens);
-                self.finish(rules, outcome);
+                self.finish(rules, job, outcome);
             }
         }
     }
@@ -424,13 +449,25 @@ impl TaskState {
         self.running.take().map(|r| r.kind)
     }
 
-    fn finish(&mut self, rules: Rules, outcome: &Outcome) {
+    fn finish(&mut self, rules: Rules, job: &str, outcome: &Outcome) {
         match outcome {
-            Outcome::Worked { session, attachments, .. } => {
+            Outcome::Worked { session, attachments, outputs, .. } => {
                 // Only a turn that ended surely read its prompt; a lost or failed one hears the
                 // answers and sees the attachments again.
                 self.worker_session.record_turn(session, &self.slot, self.answers.len(), attachments);
-                self.stage = Stage::Check;
+                self.last_work_job = Some(job.to_string());
+                match rules.deliver {
+                    Deliver::Base => self.stage = Stage::Check,
+                    Deliver::Player if outputs.is_empty() => {
+                        self.work_reason = WorkReason::Retry;
+                        self.feedback.push("You delivered nothing in $WC_ORCH_OUTPUTS.".into());
+                        self.spend(Stage::Work, "You delivered nothing in $WC_ORCH_OUTPUTS and no tries are left.".into());
+                    }
+                    Deliver::Player => {
+                        self.slot = None;
+                        self.stage = Stage::Delivered;
+                    }
+                }
             }
             Outcome::AgentFailed { session, reason } => {
                 let stage = self.stage.clone();
@@ -563,7 +600,8 @@ impl TaskState {
 mod tests {
     use super::*;
 
-    const RULES: Rules = Rules { tries: 3, max_batch: 4, review: true };
+    const RULES: Rules = Rules { tries: 3, max_batch: 4, review: true, deliver: Deliver::Base };
+    const PLAYER_RULES: Rules = Rules { tries: 3, max_batch: 4, review: true, deliver: Deliver::Player };
 
     fn rank(s: &TaskState) -> Option<(u32, u8, usize, u8)> {
         let stage = match s.stage {
@@ -571,7 +609,12 @@ mod tests {
             Stage::Check => 3,
             Stage::Review => 2,
             Stage::Ready => 1,
-            Stage::Landed { .. } | Stage::Decide { .. } | Stage::BaseBroken { .. } | Stage::Parked | Stage::Archived => return None,
+            Stage::Landed { .. }
+            | Stage::Delivered
+            | Stage::Decide { .. }
+            | Stage::BaseBroken { .. }
+            | Stage::Parked
+            | Stage::Archived => return None,
         };
         Some((s.remaining, stage, s.batch_limit, u8::from(s.running.is_none())))
     }
@@ -580,7 +623,14 @@ mod tests {
         let s = || Some(Session { worker: "codex".into(), id: "sess".into() });
         match kind {
             JobKind::Work => vec![
-                Outcome::Worked { session: s(), head: "h1".into(), summary: String::new(), attachments: vec![] },
+                Outcome::Worked { session: s(), head: "h1".into(), summary: String::new(), attachments: vec![], outputs: vec![] },
+                Outcome::Worked {
+                    session: s(),
+                    head: "h1".into(),
+                    summary: String::new(),
+                    attachments: vec![],
+                    outputs: vec!["report.md".into()],
+                },
                 Outcome::AgentFailed { session: s(), reason: "quota".into() },
             ],
             JobKind::Check => vec![
@@ -652,18 +702,25 @@ mod tests {
     #[test]
     fn every_machine_move_terminates_or_strictly_decreases() {
         let mut moves = 0;
-        for s in all_states() {
-            let before = rank(&s).unwrap();
-            for e in machine_events(&s) {
-                let mut t = s.clone();
-                t.apply(RULES, &e);
-                moves += 1;
-                if let Some(after) = rank(&t) {
-                    assert!(after < before, "{e:?} took {:?} {before:?} to {:?} {after:?}", s.stage, t.stage);
+        for rules in [RULES, PLAYER_RULES] {
+            for s in all_states() {
+                let before = rank(&s).unwrap();
+                for e in machine_events(&s) {
+                    let mut t = s.clone();
+                    t.apply(rules, &e);
+                    moves += 1;
+                    if let Some(after) = rank(&t) {
+                        assert!(
+                            after < before,
+                            "{rules:?} {e:?} took {:?} {before:?} to {:?} {after:?}",
+                            s.stage,
+                            t.stage
+                        );
+                    }
                 }
             }
         }
-        assert!(moves > 1000);
+        assert!(moves > 2000);
     }
 
     #[test]
@@ -700,7 +757,7 @@ mod tests {
             (rank(s).map_or(0, |r| r.1), s.remaining, s.batch_limit, s.approved.is_some())
         }
         /// Most jobs any path from `s` runs before the card leaves the machine's hands.
-        fn walk(s: &TaskState, memo: &mut std::collections::HashMap<Key, u32>) -> u32 {
+        fn walk(rules: Rules, s: &TaskState, memo: &mut std::collections::HashMap<Key, u32>) -> u32 {
             let Some(kind) = s.next_job() else {
                 return 0;
             };
@@ -708,7 +765,7 @@ mod tests {
                 return w;
             }
             let mut launched = s.clone();
-            launched.apply(RULES, &Event::Launched { job: "j".into(), kind, slot: "slot-1".into() });
+            launched.apply(rules, &Event::Launched { job: "j".into(), kind, slot: "slot-1".into() });
             let mut ends: Vec<Event> = outcomes(kind)
                 .into_iter()
                 .map(|outcome| Event::Finished { job: "j".into(), outcome, tokens: 0 })
@@ -717,24 +774,27 @@ mod tests {
             let mut worst = 0;
             for e in ends {
                 let mut t = launched.clone();
-                t.apply(RULES, &e);
-                worst = worst.max(1 + walk(&t, memo));
+                t.apply(rules, &e);
+                worst = worst.max(1 + walk(rules, &t, memo));
             }
             memo.insert(key(s), worst);
             worst
         }
-        let worst = walk(&TaskState::new(RULES), &mut std::collections::HashMap::new());
+        let worst = walk(RULES, &TaskState::new(RULES), &mut std::collections::HashMap::new());
         let per_try = 3 + RULES.max_batch.ilog2() + 1;
         assert!(worst <= RULES.tries * per_try, "worst path ran {worst} jobs");
         assert!(worst >= RULES.tries);
+
+        let player_worst = walk(PLAYER_RULES, &TaskState::new(PLAYER_RULES), &mut std::collections::HashMap::new());
+        assert_eq!(player_worst, PLAYER_RULES.tries, "player cards only ever run Work jobs");
     }
 
     #[test]
     fn the_happy_path_lands_with_one_try() {
-        let r = Rules { tries: 1, max_batch: 4, review: true };
+        let r = Rules { tries: 1, max_batch: 4, review: true, deliver: Deliver::Base };
         let ev = [
             Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-2".into() },
-            Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: Some(Session { worker: "agy".into(), id: "s".into() }), head: "h".into(), summary: String::new(), attachments: vec![] }, tokens: 0 },
+            Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: Some(Session { worker: "agy".into(), id: "s".into() }), head: "h".into(), summary: String::new(), attachments: vec![], outputs: vec![] }, tokens: 0 },
             Event::Launched { job: "2".into(), kind: JobKind::Check, slot: "slot-2".into() },
             Event::Finished { job: "2".into(), outcome: Outcome::Passed { base: "b".into(), head: "h".into() }, tokens: 0 },
         ];
@@ -758,11 +818,11 @@ mod tests {
 
     #[test]
     fn failures_reach_the_worker_once_and_the_answer_reopens_the_card() {
-        let r = Rules { tries: 2, max_batch: 4, review: false };
+        let r = Rules { tries: 2, max_batch: 4, review: false, deliver: Deliver::Base };
         let mut s = TaskState::new(r);
         for e in [
             Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() },
-            Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![] }, tokens: 0 },
+            Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![], outputs: vec![] }, tokens: 0 },
             Event::Launched { job: "2".into(), kind: JobKind::Check, slot: "slot-1".into() },
             Event::Finished { job: "2".into(), outcome: Outcome::Failed { report: "boom".into(), log: "L".into() }, tokens: 0 },
         ] {
@@ -785,18 +845,18 @@ mod tests {
         s.apply(r, &Event::Granted { answer: Some("ignored while working".into()) });
         s.apply(r, &Event::Launched { job: "4".into(), kind: JobKind::Work, slot: "slot-1".into() });
         assert_eq!(s.answers_for(true), ["use the cache"], "until a turn ends, the answer is still unheard");
-        s.apply(r, &Event::Finished { job: "4".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![] }, tokens: 0 });
+        s.apply(r, &Event::Finished { job: "4".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![], outputs: vec![] }, tokens: 0 });
         assert!(s.answers_for(true).is_empty(), "a resumed worker hears an answer once");
         assert_eq!(s.answers_for(false), ["use the cache"], "a new session hears every answer");
     }
 
     #[test]
     fn a_base_break_frees_the_slot_and_a_grant_rechecks_or_hands_the_answer_to_the_worker() {
-        let r = Rules { tries: 3, max_batch: 4, review: false };
+        let r = Rules { tries: 3, max_batch: 4, review: false, deliver: Deliver::Base };
         let mut s = TaskState::new(r);
         for e in [
             Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() },
-            Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![] }, tokens: 0 },
+            Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![], outputs: vec![] }, tokens: 0 },
             Event::Launched { job: "2".into(), kind: JobKind::Check, slot: "slot-1".into() },
             Event::Finished { job: "2".into(), outcome: Outcome::BaseBroken { base: "b".into(), report: "x".into(), log: "l".into() }, tokens: 0 },
         ] {
@@ -824,7 +884,7 @@ mod tests {
 
     #[test]
     fn a_failed_batch_shrinks_until_the_card_merges_alone() {
-        let r = Rules { tries: 2, max_batch: 4, review: false };
+        let r = Rules { tries: 2, max_batch: 4, review: false, deliver: Deliver::Base };
         let mut s = TaskState::new(r);
         s.stage = Stage::Ready;
         let mut sizes = Vec::new();
@@ -846,7 +906,7 @@ mod tests {
         s.apply(RULES, &Event::Stopped);
         assert_eq!(s.stage, Stage::Parked);
         let parked = s.clone();
-        s.apply(RULES, &Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![] }, tokens: 0 });
+        s.apply(RULES, &Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![], outputs: vec![] }, tokens: 0 });
         assert_eq!(s, parked);
         s.apply(RULES, &Event::Granted { answer: None });
         assert_eq!(s.stage, Stage::Work);
@@ -855,7 +915,7 @@ mod tests {
     #[test]
     fn older_journal_outcomes_without_summary_still_deserialize() {
         let worked: Outcome = serde_json::from_str(r#"{"outcome":"worked","session":null,"head":"abc"}"#).unwrap();
-        assert_eq!(worked, Outcome::Worked { session: None, head: "abc".into(), summary: String::new(), attachments: vec![] });
+        assert_eq!(worked, Outcome::Worked { session: None, head: "abc".into(), summary: String::new(), attachments: vec![], outputs: vec![] });
         let approved: Outcome = serde_json::from_str(r#"{"outcome":"approved","backlog":[]}"#).unwrap();
         assert_eq!(approved, Outcome::Approved { session: None, summary: String::new(), backlog: vec![], attachments: vec![] });
         let must_fix: Outcome = serde_json::from_str(r#"{"outcome":"must_fix","items":["x"]}"#).unwrap();
@@ -864,7 +924,7 @@ mod tests {
 
     #[test]
     fn attachments_reach_a_session_once_and_reset_when_the_session_changes() {
-        let r = Rules { tries: 3, max_batch: 4, review: false };
+        let r = Rules { tries: 3, max_batch: 4, review: false, deliver: Deliver::Base };
         let mut s = TaskState::new(r);
         let first = vec!["01-a.png".to_string()];
         assert_eq!(s.attachments_for(&first, false), vec!["01-a.png"]);
@@ -878,6 +938,7 @@ mod tests {
                     head: "h1".into(),
                     summary: String::new(),
                     attachments: first.clone(),
+                    outputs: vec![],
                 },
                 tokens: 0,
             },
@@ -906,7 +967,7 @@ mod tests {
 
     #[test]
     fn work_reason_tracks_every_transition_into_work() {
-        let r = Rules { tries: 6, max_batch: 1, review: true };
+        let r = Rules { tries: 6, max_batch: 1, review: true, deliver: Deliver::Base };
         let mut s = TaskState::new(r);
         assert_eq!(s.work_reason, WorkReason::Implement);
 
@@ -917,14 +978,14 @@ mod tests {
 
         // Failed check -> FixChecks
         s.apply(r, &Event::Launched { job: "w2".into(), kind: JobKind::Work, slot: "slot-1".into() });
-        s.apply(r, &Event::Finished { job: "w2".into(), outcome: Outcome::Worked { session: None, head: "h1".into(), summary: String::new(), attachments: vec![] }, tokens: 0 });
+        s.apply(r, &Event::Finished { job: "w2".into(), outcome: Outcome::Worked { session: None, head: "h1".into(), summary: String::new(), attachments: vec![], outputs: vec![] }, tokens: 0 });
         s.apply(r, &Event::Launched { job: "c1".into(), kind: JobKind::Check, slot: "slot-1".into() });
         s.apply(r, &Event::Finished { job: "c1".into(), outcome: Outcome::Failed { report: "fail".into(), log: "l".into() }, tokens: 0 });
         assert_eq!(s.work_reason, WorkReason::FixChecks);
 
         // MustFix review -> FixReview
         s.apply(r, &Event::Launched { job: "w3".into(), kind: JobKind::Work, slot: "slot-1".into() });
-        s.apply(r, &Event::Finished { job: "w3".into(), outcome: Outcome::Worked { session: None, head: "h2".into(), summary: String::new(), attachments: vec![] }, tokens: 0 });
+        s.apply(r, &Event::Finished { job: "w3".into(), outcome: Outcome::Worked { session: None, head: "h2".into(), summary: String::new(), attachments: vec![], outputs: vec![] }, tokens: 0 });
         s.apply(r, &Event::Launched { job: "c2".into(), kind: JobKind::Check, slot: "slot-1".into() });
         s.apply(r, &Event::Finished { job: "c2".into(), outcome: Outcome::Passed { base: "b".into(), head: "h2".into() }, tokens: 0 });
         s.apply(r, &Event::Launched { job: "r1".into(), kind: JobKind::Review, slot: "slot-1".into() });
@@ -955,14 +1016,14 @@ mod tests {
         let with_tok = Event::Finished { job: "1".into(), outcome: Outcome::AgentFailed { session: None, reason: "quota".into() }, tokens: 12_500 };
         assert!(serde_json::to_string(&with_tok).unwrap().contains(r#""tokens":12500"#));
 
-        let r = Rules { tries: 4, max_batch: 1, review: true };
+        let r = Rules { tries: 4, max_batch: 1, review: true, deliver: Deliver::Base };
         let ev = [
             Event::Launched { job: "w1".into(), kind: JobKind::Work, slot: "slot-1".into() },
             Event::Finished { job: "w1".into(), outcome: Outcome::AgentFailed { session: None, reason: "quota".into() }, tokens: 12_500 },
             // Stale duplicate for w1 must not double-count.
             Event::Finished { job: "w1".into(), outcome: Outcome::AgentFailed { session: None, reason: "quota".into() }, tokens: 12_500 },
             Event::Launched { job: "w2".into(), kind: JobKind::Work, slot: "slot-1".into() },
-            Event::Finished { job: "w2".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![] }, tokens: 800_000 },
+            Event::Finished { job: "w2".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![], outputs: vec![] }, tokens: 800_000 },
             Event::Launched { job: "c1".into(), kind: JobKind::Check, slot: "slot-1".into() },
             Event::Finished { job: "c1".into(), outcome: Outcome::Passed { base: "b".into(), head: "h".into() }, tokens: 0 },
             Event::Launched { job: "r1".into(), kind: JobKind::Review, slot: "slot-1".into() },
@@ -972,5 +1033,103 @@ mod tests {
         ];
         let s = TaskState::fold(r, &ev);
         assert_eq!(s.tally.tokens, 867_500);
+    }
+
+    #[test]
+    fn player_delivery_reaches_delivered_and_supports_revise_and_archive() {
+        let r = Rules { tries: 2, max_batch: 4, review: true, deliver: Deliver::Player };
+        let mut s = TaskState::new(r);
+        let sess = Some(Session { worker: "agy".into(), id: "s1".into() });
+        s.apply(r, &Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-2".into() });
+        s.apply(
+            r,
+            &Event::Finished {
+                job: "j1".into(),
+                outcome: Outcome::Worked {
+                    session: sess.clone(),
+                    head: "h1".into(),
+                    summary: "Wrote report".into(),
+                    attachments: vec![],
+                    outputs: vec!["report.md".into()],
+                },
+                tokens: 0,
+            },
+        );
+        assert_eq!(s.stage, Stage::Delivered);
+        assert!(!s.holds_slot(), "Delivered holds no slot");
+        assert_eq!(s.next_job(), None);
+        assert_eq!(s.last_work_job.as_deref(), Some("j1"));
+        assert_eq!(s.resumable("agy"), Some(("s1", "slot-2")));
+        assert!(s.can_grant());
+
+        // Revise is a Granted event with an answer: fresh budget, Work stage, same session.
+        s.apply(r, &Event::Granted { answer: Some("expand section 2".into()) });
+        assert_eq!(s.stage, Stage::Work);
+        assert_eq!(s.remaining, 1);
+        assert_eq!(s.work_reason, WorkReason::Answer);
+        assert_eq!(s.answers_for(true), ["expand section 2"]);
+        assert_eq!(s.resumable("agy"), Some(("s1", "slot-2")));
+
+        // Deliver again, then dismiss via Archived.
+        s.apply(r, &Event::Launched { job: "j2".into(), kind: JobKind::Work, slot: "slot-2".into() });
+        s.apply(
+            r,
+            &Event::Finished {
+                job: "j2".into(),
+                outcome: Outcome::Worked {
+                    session: sess,
+                    head: "h1".into(),
+                    summary: "Updated report".into(),
+                    attachments: vec![],
+                    outputs: vec!["report.md".into()],
+                },
+                tokens: 0,
+            },
+        );
+        assert_eq!(s.stage, Stage::Delivered);
+        assert_eq!(s.last_work_job.as_deref(), Some("j2"));
+        s.apply(r, &Event::Archived);
+        assert_eq!(s.stage, Stage::Archived);
+    }
+
+    #[test]
+    fn player_delivery_spends_on_empty_outputs_until_decide() {
+        let r = Rules { tries: 2, max_batch: 4, review: false, deliver: Deliver::Player };
+        let mut s = TaskState::new(r);
+        assert_eq!(s.remaining, 1);
+
+        // First empty turn spends a try and feeds back the $WC_ORCH_OUTPUTS message.
+        s.apply(r, &Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() });
+        s.apply(
+            r,
+            &Event::Finished {
+                job: "j1".into(),
+                outcome: Outcome::Worked {
+                    session: Some(Session { worker: "codex".into(), id: "s1".into() }),
+                    head: "h1".into(),
+                    summary: "forgot to write files".into(),
+                    attachments: vec![],
+                    outputs: vec![],
+                },
+                tokens: 0,
+            },
+        );
+        assert_eq!(s.stage, Stage::Work);
+        assert_eq!(s.remaining, 0);
+        assert_eq!(s.work_reason, WorkReason::Retry);
+        assert!(s.feedback[0].to_lowercase().contains("you delivered nothing in $wc_orch_outputs"), "{:?}", s.feedback);
+
+        // Second empty turn exhausts budget and lands in Decide.
+        s.apply(r, &Event::Launched { job: "j2".into(), kind: JobKind::Work, slot: "slot-1".into() });
+        s.apply(
+            r,
+            &Event::Finished {
+                job: "j2".into(),
+                outcome: Outcome::Worked { session: None, head: "h1".into(), summary: String::new(), attachments: vec![], outputs: vec![] },
+                tokens: 0,
+            },
+        );
+        assert!(matches!(&s.stage, Stage::Decide { reason } if reason.contains("$WC_ORCH_OUTPUTS")), "{:?}", s.stage);
+        assert!(!s.holds_slot());
     }
 }

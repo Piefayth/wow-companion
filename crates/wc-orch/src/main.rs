@@ -6,6 +6,7 @@ use wc_orch::{
     agent::{clip, first_line},
     commands, exec, import,
     machine::Stage,
+    model::Deliver,
     os, panel, runner, serve, shot,
     stack::{self, Options},
     store::Store,
@@ -56,7 +57,7 @@ enum Cmd {
         #[arg(default_value_t = 40)]
         n: usize,
     },
-    /// Reopen a card waiting on you (decide or parked) with a fresh budget.
+    /// Reopen a card waiting on you (decide, parked, archived, or delivered for revision) with a fresh budget.
     Grant { id: String, answer: Vec<String> },
     /// Attach one or more image files to a card for the agent to see.
     Attach {
@@ -102,6 +103,9 @@ enum Cmd {
         /// Add the card parked so it will not auto-launch until granted.
         #[arg(long)]
         parked: bool,
+        /// Where the card delivers: `base` (merged to base branch) or `player` (outputs dir).
+        #[arg(long, value_enum, default_value_t = Deliver::Base)]
+        deliver: Deliver,
     },
     Priority { id: String, priority: String },
     /// Which agents and models work and review a card.
@@ -222,6 +226,7 @@ fn main() -> Result<()> {
             for c in &s.cards {
                 let stage = match &c.state.stage {
                     Stage::Landed { commit } => format!("landed {commit}"),
+                    Stage::Delivered => "delivered".into(),
                     Stage::Decide { reason } => format!("DECIDE: {}", clip(first_line(reason), 70)),
                     Stage::BaseBroken { base, report } => format!("BASE BROKEN at {base:.8}: {}", clip(first_line(report), 60)),
                     other => {
@@ -258,9 +263,9 @@ fn main() -> Result<()> {
         Cmd::Stop { id } => commands::stop(&store, &id)?,
         Cmd::Archive { id } => commands::archive(&store, &id)?,
         Cmd::Delete { id } => commands::delete(&store, &id)?,
-        Cmd::Enqueue { title, priority, notes, attach, depends_on, parked } => {
+        Cmd::Enqueue { title, priority, notes, attach, depends_on, parked, deliver } => {
             let staged = commands::stage_files(&store, &attach)?;
-            let id = commands::enqueue(&store, &title, &priority, notes, &staged, &depends_on, parked)
+            let id = commands::enqueue(&store, &title, &priority, notes, &staged, &depends_on, parked, deliver)
                 .inspect_err(|_| staged.iter().for_each(|n| store.discard_staged(n)))?;
             println!("{id}");
         }

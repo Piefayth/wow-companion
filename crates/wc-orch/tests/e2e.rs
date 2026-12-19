@@ -417,7 +417,7 @@ fn ready(w: &World, ids: &[&str]) {
         git(&dir, &["checkout", "-q", "--detach"]).unwrap();
         for e in [
             Event::Launched { job: format!("w-{id}"), kind: JobKind::Work, slot: "slot-1".into() },
-            Event::Finished { job: format!("w-{id}"), outcome: Outcome::Worked { session: None, head: head.clone(), summary: String::new(), attachments: vec![] }, tokens: 0 },
+            Event::Finished { job: format!("w-{id}"), outcome: Outcome::Worked { session: None, head: head.clone(), summary: String::new(), attachments: vec![], outputs: vec![] }, tokens: 0 },
             Event::Launched { job: format!("c-{id}"), kind: JobKind::Check, slot: "slot-1".into() },
             Event::Finished { job: format!("c-{id}"), outcome: Outcome::Passed { base: "an older base".into(), head }, tokens: 0 },
         ] {
@@ -730,5 +730,101 @@ fn player_block_holds_a_ready_card_until_its_blocker_lands_and_unblock_releases_
             .unwrap()
     };
     assert!(merge_of("b") < merge_of("a"), "a must not merge before its blocker b lands: {:?}", l.jobs);
+    let _ = fs::remove_dir_all(&w.root);
+}
+
+#[test]
+fn player_delivery_card_reaches_delivered_and_revise_resumes_with_new_job_dir() {
+    use wc_orch::{
+        machine::{Event, Outcome},
+        model::Deliver,
+    };
+    let mut t = card("inv", "P1");
+    t.deliver = Deliver::Player;
+    // Even if a reviewer is configured, player cards never enter Check/Review/Merge.
+    t.roles.reviewer = Some("claude".into());
+    let w = world("player-deliver", vec![t], |_| {});
+    let base_before = git(&w.repo, &["rev-parse", "main"]).unwrap();
+
+    // Track (resume, outputs_dir, prompt) across turns.
+    let turns: Mutex<Vec<(Option<String>, PathBuf, String)>> = Mutex::new(Vec::new());
+    struct PlayerAgent<'a> {
+        turns: &'a Mutex<Vec<(Option<String>, PathBuf, String)>>,
+    }
+    impl Agents for PlayerAgent<'_> {
+        fn run(&self, req: &Request, _: &mut dyn FnMut(&Progress)) -> anyhow::Result<Report> {
+            let out_dir = req.outputs_dir.expect("Work job must set outputs_dir").to_path_buf();
+            let mut log = self.turns.lock().unwrap();
+            let n = log.len();
+            log.push((req.resume.map(String::from), out_dir.clone(), req.prompt.to_string()));
+            drop(log);
+            match n {
+                // Run 0: writes nothing -> spends a try and gets feedback about $WC_ORCH_OUTPUTS.
+                0 => Ok(Report { session: Some("sess-inv".into()), last_message: "oops empty".into(), ..Default::default() }),
+                // Run 1: writes report.md and mockup.html with NO git commits -> Delivered.
+                1 => {
+                    fs::write(out_dir.join("report.md"), "# Findings v1\n").unwrap();
+                    fs::write(out_dir.join("mockup.html"), "<h1>Mockup</h1>").unwrap();
+                    Ok(Report { session: Some("sess-inv".into()), last_message: "Delivered v1".into(), ..Default::default() })
+                }
+                // Run 2 (after revise grant): seeded with v1 files, updates report.md and adds chart.png.
+                _ => {
+                    assert_eq!(fs::read_to_string(out_dir.join("report.md")).unwrap(), "# Findings v1\n");
+                    assert_eq!(fs::read_to_string(out_dir.join("mockup.html")).unwrap(), "<h1>Mockup</h1>");
+                    fs::write(out_dir.join("report.md"), "# Findings v2\nWith chart.\n").unwrap();
+                    fs::write(out_dir.join("chart.png"), b"\x89PNG\r\n\x1a\nchart").unwrap();
+                    Ok(Report { session: Some("sess-inv".into()), last_message: "Delivered v2".into(), ..Default::default() })
+                }
+            }
+        }
+    }
+
+    let agent = PlayerAgent { turns: &turns };
+    let mut l = Inline { agents: &agent, crash: vec![], jobs: vec![] };
+    let v = settle(&w, &mut l);
+
+    assert_eq!(*stage(&v, "inv"), Stage::Delivered);
+    assert!(!v.states[0].holds_slot(), "Delivered holds no slot");
+    assert!(l.jobs.iter().all(|(k, _)| *k == JobKind::Work), "never runs Check/Review/Merge: {:?}", l.jobs);
+    assert_eq!(l.jobs.len(), 2, "empty turn + delivered turn");
+    assert_eq!(git(&w.repo, &["rev-parse", "main"]).unwrap(), base_before, "base never moves");
+
+    let job_v1 = v.states[0].last_work_job.clone().expect("recorded last_work_job");
+    assert_eq!(w.store.list_outputs("inv", &job_v1), vec!["mockup.html", "report.md"]);
+    let detail_v1 = commands::card(&w.store, "inv").unwrap();
+    let recorded_v1 = detail_v1.journal.iter().rev().find_map(|e| match &e.event {
+        Event::Finished { outcome: Outcome::Worked { outputs, .. }, .. } => Some(outputs.clone()),
+        _ => None,
+    });
+    assert_eq!(recorded_v1, Some(vec!["mockup.html".to_string(), "report.md".to_string()]));
+
+    // Revise via grant with an answer: resumes same session and produces a fresh seeded job dir.
+    commands::grant(&w.store, "inv", Some("add chart.png and expand report".into())).unwrap();
+    let v2 = settle(&w, &mut l);
+    assert_eq!(*stage(&v2, "inv"), Stage::Delivered);
+    assert_eq!(l.jobs.len(), 3);
+    assert!(l.jobs.iter().all(|(k, _)| *k == JobKind::Work));
+
+    let job_v2 = v2.states[0].last_work_job.clone().expect("v2 last_work_job");
+    assert_ne!(job_v2, job_v1, "revise gets a fresh job outputs dir");
+    // v1 dir stayed frozen while v2 holds the updated revision.
+    assert_eq!(w.store.read_output("inv", &job_v1, "report.md").unwrap().0, b"# Findings v1\n");
+    assert_eq!(w.store.read_output("inv", &job_v2, "report.md").unwrap().0, b"# Findings v2\nWith chart.\n");
+    assert_eq!(w.store.list_outputs("inv", &job_v2), vec!["chart.png", "mockup.html", "report.md"]);
+
+    let log = turns.lock().unwrap();
+    assert_eq!(log.len(), 3);
+    assert_eq!(log[0].0, None);
+    assert_eq!(log[1].0.as_deref(), Some("sess-inv"));
+    assert!(log[1].2.to_lowercase().contains("you delivered nothing in $wc_orch_outputs"), "{}", log[1].2);
+    assert_eq!(log[2].0.as_deref(), Some("sess-inv"), "revise resumes same session");
+    assert!(log[2].2.contains("add chart.png and expand report"), "{}", log[2].2);
+    assert_ne!(log[1].1, log[2].1, "revise passes a new outputs dir");
+
+    // Dismiss via archive and clean up via delete.
+    commands::archive(&w.store, "inv").unwrap();
+    assert_eq!(commands::status(&w.store, None).unwrap().cards[0].state.stage, Stage::Archived);
+    commands::delete(&w.store, "inv").unwrap();
+    assert!(!w.store.outputs_card_dir("inv").exists());
     let _ = fs::remove_dir_all(&w.root);
 }
