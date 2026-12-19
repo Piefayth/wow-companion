@@ -6,9 +6,10 @@ use crate::{
 use std::path::PathBuf;
 
 /// Single source of truth for the diff quality bar shared by both worker and reviewer prompts.
-const BAR: &str = "bugs, weakened tests or mocked-out core logic, kept old versions or shims, \
-borrowed flags or special-case patches, second owners of one fact or constant, stale comments \
-beside touched code, missing deletions or proof";
+const BAR: &str = "bugs, out-of-scope additions (features, refactors, or test suites outside the \
+spec), weakened tests or mocked-out core logic, kept old versions or shims, borrowed flags or \
+special-case patches, second owners of one fact or constant, stale comments beside touched code, \
+missing deletions or proof";
 
 fn answers_section(answers: &[String]) -> String {
     if answers.is_empty() {
@@ -92,12 +93,14 @@ pub fn work(
         "You are the worker for card `{id}` ({title}) in a git worktree on its own branch, which merges onto `{base}` when done.\n\
          \n## Spec\n{spec}\n{images}{answers}{news}\
          \n## How this works\n\
-         - Stay inside the spec. The repository's CLAUDE.md rules apply in full.\n\
+         - Stay inside the spec. Apply the repository's CLAUDE.md rules in full to files and behavior this card owns. \
+         If you spot an unrelated bug, missing test suite, or cleanup outside this card's spec, do NOT implement it on \
+         this branch — list it under `Follow-ups:` in your closing summary instead.\n\
          - The reviewer will reject any diff containing: {BAR}. Self-check your diff against that bar before finishing.\n\
          - Commit your work on this branch. Anything left uncommitted is committed for you when you end your turn.\n\
          - Run `wc-dev lint`, `wc-dev verify --plan --changed --base {base}` (to see which suites your edits affect), and targeted tests for those suites. \
          Do not run `wc-dev verify` itself: when you end your turn, the orchestrator merges `{base}` into the branch and runs {checks}, and any failure comes back to you in this same session.\n\
-         - End your turn with a short summary: what changed, what was deleted, what you ran.\n",
+         - End your turn with a short summary: what changed, what was deleted, what you ran (and `Follow-ups:` only if you found unrelated issues outside this spec).\n",
         id = task.id,
         title = task.title,
         spec = spec.trim(),
@@ -199,7 +202,7 @@ mod tests {
         let p = work(&task(), "SPEC", &s, "main", &[vec!["wc-dev".into(), "lint".into()]], &[], true);
         assert!(p.contains("FAIL x") && !p.contains("SPEC"));
         let p = work(&task(), "SPEC", &s, "main", &[vec!["wc-dev".into(), "lint".into()]], &[], false);
-        assert!(p.contains("SPEC") && p.contains("FAIL x") && p.contains("`wc-dev lint`") && p.contains("verify --plan --changed") && p.contains(BAR));
+        assert!(p.contains("SPEC") && p.contains("FAIL x") && p.contains("`wc-dev lint`") && p.contains("verify --plan --changed") && p.contains("Follow-ups:") && p.contains(BAR));
     }
 
     #[test]

@@ -203,7 +203,12 @@ fn main() -> Result<()> {
                     Stage::Decide { reason } => format!("DECIDE: {}", clip(first_line(reason), 70)),
                     Stage::BaseBroken { base, report } => format!("BASE BROKEN at {base:.8}: {}", clip(first_line(report), 60)),
                     other => {
-                        let name = format!("{other:?}").to_lowercase();
+                        let name = match other {
+                            Stage::Work if c.state.work_reason != wc_orch::machine::WorkReason::Implement => {
+                                format!("work ({})", c.state.work_reason.label())
+                            }
+                            _ => format!("{other:?}").to_lowercase(),
+                        };
                         match (&c.state.running, &c.waiting) {
                             (Some(r), _) => format!("{name} running in {}", r.slot),
                             (None, Some(w)) => format!("{name} (waiting: {w})"),
