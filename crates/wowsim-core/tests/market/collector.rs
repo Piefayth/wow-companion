@@ -394,7 +394,7 @@ DNL = false
 TICK()
 FIRE("MERCHANT_CLOSED")
 
--- 6) Pending pin restore failure is NOT polled per frame: writes once with z=nil and only retries on PLAYER_REGEN_ENABLED.
+-- 6) Pending pin restore failure is not polled per frame: writes once with z=nil and does not start a waiting job.
 STEP()
 FAILED = true
 Harvest.CancelHeight() -- 1st restore_fail
