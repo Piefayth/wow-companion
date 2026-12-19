@@ -808,9 +808,12 @@ end
 local target, show, adopt
 local function locate(a, c, x, y)
 	local T = WC.Travel
-	if not (T and T.Locate) then a.at, a.why = nil, nil return end
+	if not (T and T.Locate) then a.at, a.why, a.priorAt = nil, nil, nil return end
 	local z = c == a.zc and x == a.zx and y == a.zy and a.z or nil
-	a.at, a.why = T.Locate(c, x, y, z, a.at)
+	local was = a.at or a.priorAt
+	if was and was.c ~= c then was = nil end
+	a.at, a.why = T.Locate(c, x, y, z, was)
+	a.priorAt = a.why == "unread" and was or nil
 	local w = a.way
 	if w and w.passage then
 		local b = w.passage.to
@@ -832,7 +835,7 @@ local function locate(a, c, x, y)
 				end
 				if exit and ((nextWay.walks == 0 and (inside or wasInside))
 					or (nextWay.walks > 0 and target(nextWay, x, y, exit))) then
-					a.at, a.why = exit, nil
+					a.at, a.why, a.priorAt = exit, nil, nil
 					nextWay.moved = w.moved
 					a.replan = nil
 					show(a, nextWay)
@@ -862,17 +865,21 @@ end
 local function offGroundLongEnough(a)
 	return a.gapSince and navClock - a.gapSince >= 2.5
 end
--- Keep the player's tile and current corridor alive across competing reads.
+-- Keep the player's tile, prior tile across unread crossings, and current corridor alive across competing reads.
 local function footing(a)
-	local hold, way = {}, a.way
+	local hold, way, prior = {}, a.way, a.priorAt
 	local walk = way and way.walks > 0 and way.walk
+	local heldC, heldA
 	local read = WC.Travel.Footing(hold,walk,function()
 		local x,y,_,c = UnitPosition("player")
-		if known(x,y,c) then return x,y,nil,c end
-	end)
+		if known(x,y,c) then
+			heldC, heldA = c, WC.Travel.TileAt and WC.Travel.TileAt(x, y)
+			return x,y,nil,c
+		end
+	end, prior)
 	background(a, "footing", function(more)
 		while not read(more) do coroutine.yield() end
-		a.held, a.heldWay = hold, way
+		a.held, a.heldWay, a.heldC, a.heldA = hold, way, heldC, heldA
 	end, true)
 end
 
@@ -1268,7 +1275,7 @@ was = {}
 -- Neither loading nor movement identifies a vessel. Keep the conditional landing
 -- instruction until the next plan answers; never infer boarding from a clock.
 local function carriedAway()
-	aim.at,aim.z,aim.ze,aim.floorQuery,aim.floorWait,aim.gapSince,aim.height=nil,nil,nil,nil,nil,nil,nil
+	aim.at,aim.priorAt,aim.z,aim.ze,aim.floorQuery,aim.floorWait,aim.gapSince,aim.height=nil,nil,nil,nil,nil,nil,nil,nil
 	discarded(aim, loading and "loading" or "carried or position lost")
 	if aim.way then aim.crossing = aim.way.crossing end
 	if aim.way or aim.bearing or aim.search or aim.pending then reset(aim) end
@@ -1459,7 +1466,7 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 		if not falling and aim.falling then justLanded = true end
 		-- Preserve horizontal/vertical floor continuity across normal jumps (< 1.35s) while following an active route;
 		-- longer falls (cliffs/ledges) clear aim.at so landing resolves the new floor cleanly.
-		if not aim.way or (not falling and (not aim.fallStart or navClock - aim.fallStart >= 1.35)) then aim.at = nil end
+		if not aim.way or (not falling and (not aim.fallStart or navClock - aim.fallStart >= 1.35)) then aim.at, aim.priorAt = nil, nil end
 		if not falling then aim.fallStart = nil end
 		if not aim.way then aim.search,aim.want = nil,true end
 		aim.falling = falling
@@ -1536,7 +1543,9 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 			reset(aim)
 			aim.want = true
 		end
-		if canRoute and (aim.why == "unread" or aim.way and aim.heldWay ~= aim.way) and not aim.footing then footing(aim) end
+		local tile = WC.Travel.TileAt and WC.Travel.TileAt(north, west)
+		if canRoute and (aim.why == "unread" or aim.way and aim.heldWay ~= aim.way
+			or tile and (aim.heldC ~= cont or aim.heldA ~= tile)) and not aim.footing then footing(aim) end
 		if canRoute and not (aim.bearing or aim.floorQuery or aim.floorWait) and
 			(aim.why=="floors" or (aim.want or aim.way and aim.way.walks > 0 and aim.why ~= "unread"
 				and not target(aim.way,north,west,aim.at)) and not aim.height) then
@@ -1622,7 +1631,7 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 		timed(none)
 		return
 	end
-	if not aim.way and not aim.bearing and aim.why == "floors" then
+	if not aim.way and not aim.bearing and aim.why == "floors" and not aim.floorQuery then
 		needle.Rest(true)
 		crown:SetAlpha(0)
 		say(footWords(aim.why))
@@ -1669,13 +1678,15 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 			local C = to.walk.corridor
 			if C and C.left and C.left ~= to.leftSeen then to.leftSeen, aim.challenge = C.left, true end
 		else
-			local why = offGround and "Off mapped ground" or footWords(aim.why)
+			local why = offGround and "Off mapped ground"
+				or aim.why == "floors" and aim.floorQuery and "Finding direction..."
+				or footWords(aim.why)
 			if here and aim.steering then missing(aim.steering,to,north,west,cont,why,aim.steering.frames) end
 			if here and not falling then logDrop(why, cont, north, west, aim.z, aim.label, falling, run) end
 			to.line,aim.paint = nil,nil
 			clearMap()
 			crown:SetAlpha(0)
-			needle.Rest(aim.search ~= nil or aim.footing ~= nil)
+			needle.Rest(aim.search ~= nil or aim.footing ~= nil or aim.floorQuery ~= nil)
 			say(why)
 			return
 		end

@@ -1261,7 +1261,7 @@ function T.Locate(c, x, y, z, was)
 	if not d or not d.partOf then return nil, "unread" end
 	local dataset = T.Dataset(c)
 	if not z and was and was.c == c and was.dataset == dataset then
-		local A = adt(c, d, was.a, nil, true)
+		local A = adt(c, d, was.a, nil, "mesh")
 		if A and A ~= "fail" then
 			local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
 			-- (kept, its point the one last located on it: the next move begins there)
@@ -1285,6 +1285,7 @@ function T.Locate(c, x, y, z, was)
 				if was.x == ax and was.y == ay and was.gap == dd * CS then return was end
 				return {c=c,dataset=dataset,a=was.a,p=was.p,x=ax,y=ay,gap=dd * CS}
 			end
+			if not A.loc then return nil, "unread" end
 			local h = heightAt(A, was.p, bx, bz)
 			z = h and h * CH
 		end
@@ -1419,11 +1420,12 @@ local function job(body)
 	end
 	return task
 end
-function T.Footing(hold, walk, position)
+function T.Footing(hold, walk, position, prior)
 	return job(function(J)
 		while true do
 			local x,y,_,c = position()
-			if not c or T.Load(c,x,y,hold) and (not walk or T.Hold(walk,hold)) then return end
+			if not c or T.Load(c,x,y,hold) and (not walk or T.Hold(walk,hold))
+				and (not prior or T.Load(prior.c,prior.x,prior.y,hold)) then return end
 			J.pace()
 		end
 	end).resume
