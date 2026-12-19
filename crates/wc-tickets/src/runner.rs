@@ -155,7 +155,11 @@ fn parse_libtest_args(args: &[OsString]) -> ParsedArgs {
                 p.has_filters = true;
                 p.list_args.push(arg.clone());
             }
-            "--test" => p.list_args.push(arg.clone()),
+            "--test" => {
+                p.has_filters = true;
+                p.list_args.push(arg.clone());
+                p.worker_args.push(arg.clone());
+            }
             "--report-time" | "--ensure-time" | "--force-run-in-process" => {
                 p.worker_args.push(arg.clone());
             }
@@ -230,34 +234,28 @@ fn parse_libtest_args(args: &[OsString]) -> ParsedArgs {
     p
 }
 
-struct Listed {
-    tests: Vec<String>,
-    benchmarks: usize,
-}
-
-/// Parse `libtest --list --format=terse` stdout. Returns `None` if any non-empty line is not a
-/// valid `: test` or `: benchmark` entry (so non-`libtest` binaries never get misclassified).
-fn parse_list(stdout: &[u8]) -> Option<Listed> {
-    let mut tests = Vec::new();
-    let mut benchmarks = 0;
+/// Parse `libtest --list --format=terse` stdout. Both `: test` and `: benchmark` entries are
+/// runnable (normal `cargo test` runs each `#[bench]` once as a test; `--test` omits them in
+/// `--list` itself). Returns `None` if any non-empty line is neither, so non-`libtest` binaries
+/// pass straight through untouched.
+fn parse_list(stdout: &[u8]) -> Option<Vec<String>> {
+    let mut items = Vec::new();
     for raw in String::from_utf8_lossy(stdout).lines() {
         let line = raw.trim_end_matches('\r');
         if line.is_empty() {
             continue;
         }
-        if let Some(name) = line.strip_suffix(": test") {
-            tests.push(name.to_owned());
-        } else if line.ends_with(": benchmark") {
-            benchmarks += 1;
+        if let Some(name) = line.strip_suffix(": test").or_else(|| line.strip_suffix(": benchmark")) {
+            items.push(name.to_owned());
         } else {
             return None;
         }
     }
-    Some(Listed { tests, benchmarks })
+    Some(items)
 }
 
 enum ProbeResult {
-    Listed(Listed),
+    Listed(Vec<String>),
     NotLibtest,
     Overtime,
 }
@@ -375,22 +373,22 @@ pub fn run_tests(name: &str, max: u32, program: OsString, args: &[OsString], sta
         }
     };
 
-    let (runnable, ignored_count) = if !parsed.ignored && !parsed.include_ignored && !matched.tests.is_empty() {
+    let (runnable, ignored_count) = if !parsed.ignored && !parsed.include_ignored && !matched.is_empty() {
         match probe_list(&program, &parsed.list_args, Some("--ignored"))? {
             ProbeResult::Listed(ign) => {
-                let ignored: HashSet<String> = ign.tests.into_iter().collect();
+                let ignored: HashSet<String> = ign.into_iter().collect();
                 let count = ignored.len();
-                let run: Vec<String> = matched.tests.into_iter().filter(|t| !ignored.contains(t)).collect();
+                let run: Vec<String> = matched.into_iter().filter(|t| !ignored.contains(t)).collect();
                 (run, count)
             }
             ProbeResult::Overtime => {
                 drop(first_ticket);
                 return Ok(OVERTIME_EXIT);
             }
-            ProbeResult::NotLibtest => (matched.tests, 0),
+            ProbeResult::NotLibtest => (matched, 0),
         }
     } else {
-        (matched.tests, 0)
+        (matched, 0)
     };
 
     if runnable.len() <= 1 {
@@ -401,10 +399,7 @@ pub fn run_tests(name: &str, max: u32, program: OsString, args: &[OsString], sta
 
     let filtered_out = if parsed.has_filters {
         match probe_list(&program, &[], None)? {
-            ProbeResult::Listed(all) => {
-                let total_in_bin = all.tests.len() + all.benchmarks;
-                total_in_bin.saturating_sub(runnable.len() + ignored_count + matched.benchmarks)
-            }
+            ProbeResult::Listed(all) => all.len().saturating_sub(runnable.len() + ignored_count),
             ProbeResult::Overtime => {
                 drop(first_ticket);
                 return Ok(OVERTIME_EXIT);
@@ -743,11 +738,9 @@ mod tests {
     }
 
     #[test]
-    fn parses_terse_list_strictly_and_counts_benchmarks() {
+    fn parses_terse_list_strictly_including_benchmarks_as_runnable_tests() {
         let out = b"a::one: test\r\nb::two: test\r\nc::bench: benchmark\r\n";
-        let listed = parse_list(out).unwrap();
-        assert_eq!(listed.tests, vec!["a::one", "b::two"]);
-        assert_eq!(listed.benchmarks, 1);
+        assert_eq!(parse_list(out).unwrap(), vec!["a::one", "b::two", "c::bench"]);
         assert!(parse_list(b"DESKTOP-1Q3UFLH\r\n").is_none());
     }
 }
