@@ -1,17 +1,18 @@
-//! WoW Companion's orchestrator: cards in `queue.toml` become merged branches through agent runs,
-//! checks, reviews and batched merges, each card's progress a pure fold over its own journal.
+//! WoW Companion's orchestrator: cards in `queue.toml` deliver code changes, player outputs,
+//! and/or player-approved actions through revisions, votes and effects, each card's progress a
+//! pure fold over its own journal.
 //!
 //! Layers, each using only those above it:
-//! `model` (what the player writes) → `machine` (a card's lifecycle) → `schedule` (what starts)
+//! `model` (what the player writes) → `machine` (revisions, votes, effects) → `schedule` (what starts)
 //! → `store` (the directory) → `git`, `agent`, `os`, `prompts` → `exec` (one job)
 //! → `runner` (the loop) → `commands` (the player's actions and view) → `serve`, `panel`, `shot`
-//! (the board, in a browser and in game) → `stack` (keeping it all running) and `import` (once).
+//! (the board, in a browser and in game) → `stack` (keeping it all running) and `migrate` (once).
 pub mod agent;
 pub mod commands;
 pub mod exec;
 pub mod git;
-pub mod import;
 pub mod machine;
+pub mod migrate;
 pub mod model;
 pub mod os;
 pub mod panel;

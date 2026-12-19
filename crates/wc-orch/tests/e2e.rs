@@ -76,7 +76,7 @@ fn world(name: &str, tasks: Vec<Task>, tune: impl FnOnce(&mut Policy)) -> World 
             // Passes only once `{base}` has become the real base branch.
             ["git", "rev-parse", "--verify", "-q", "{base}"].map(String::from).to_vec(),
         ],
-        after_land: vec![],
+        after_merge: vec![],
         ..Policy::default()
     };
     tune(&mut policy);
@@ -206,7 +206,7 @@ fn cards_land_through_failed_checks_reviews_dependencies_and_conflicts() {
     let v = settle(&w, &mut l);
 
     for id in ["a", "b", "c", "x"] {
-        assert!(matches!(stage(&v, id), Stage::Landed { .. }), "{id}: {:?}\njobs {:?}", stage(&v, id), l.jobs);
+        assert!(matches!(stage(&v, id), Stage::Done { landed: Some(_), .. }), "{id}: {:?}\njobs {:?}", stage(&v, id), l.jobs);
     }
     let files = git(&w.repo, &["ls-files"]).unwrap();
     assert!(files.contains("a.txt") && files.contains("c.txt") && !files.contains("BUG"), "{files}");
@@ -236,7 +236,7 @@ fn a_batch_that_cannot_merge_splits_and_the_loser_is_told_why() {
     };
     let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
     let v = settle(&w, &mut l);
-    assert!(v.states.iter().all(|s| matches!(s.stage, Stage::Landed { .. })), "{:?}", l.jobs);
+    assert!(v.states.iter().all(|s| matches!(s.stage, Stage::Done { landed: Some(_), .. })), "{:?}", l.jobs);
     let merges: Vec<_> = l.jobs.iter().filter(|j| j.0 == JobKind::Merge).map(|j| j.1.len()).collect();
     assert_eq!(merges, vec![2, 1, 1, 1], "batch, then each alone, then the fixed loser: {:?}", l.jobs);
     let calls = agents.calls.lock().unwrap();
@@ -267,7 +267,7 @@ fn a_card_that_never_passes_goes_to_the_player_and_their_answer_reaches_the_work
 
     commands::grant(&w.store, "s", Some("delete BUG".into())).unwrap();
     let v = settle(&w, &mut l);
-    assert!(matches!(stage(&v, "s"), Stage::Landed { .. }), "{:?}", stage(&v, "s"));
+    assert!(matches!(stage(&v, "s"), Stage::Done { landed: Some(_), .. }), "{:?}", stage(&v, "s"));
 }
 
 #[test]
@@ -330,7 +330,7 @@ fn a_failed_push_still_lands() {
     } };
     let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
     let v = settle(&w, &mut l);
-    assert!(matches!(stage(&v, "p"), Stage::Landed { .. }));
+    assert!(matches!(stage(&v, "p"), Stage::Done { landed: Some(_), .. }));
     assert!(w.store.feed_tail("p", 5).iter().any(|f| f.msg.starts_with("Landed but not pushed")));
 }
 
@@ -359,7 +359,7 @@ fn a_check_base_fails_by_itself_never_reaches_the_worker() {
     git(&w.repo, &["commit", "-q", "-m", "fix base"]).unwrap();
     commands::grant(&w.store, "a", None).unwrap();
     let v = settle(&w, &mut l);
-    assert!(matches!(v.states[0].stage, Stage::Landed { .. }), "{:?}\njobs {:?}", v.states[0].stage, l.jobs);
+    assert!(matches!(v.states[0].stage, Stage::Done { landed: Some(_), .. }), "{:?}\njobs {:?}", v.states[0].stage, l.jobs);
     assert_eq!(agents.calls.lock().unwrap().len(), 1, "the recheck needed no agent turn");
 }
 
@@ -407,9 +407,12 @@ fn the_base_probe_runs_the_failed_step_on_a_clean_tree() {
     }
 }
 
-/// Bring `ids` to Ready on branches of their own.
+/// Bring `ids` to Effect(Merge) on branches of their own.
 fn ready(w: &World, ids: &[&str]) {
-    use wc_orch::machine::{Event, Outcome};
+    use wc_orch::{
+        machine::{Event, Judged, Outcome, Verdict},
+        model::Gate,
+    };
     for id in ids {
         let dir = wc_orch::git::prepare(&w.repo, &w.root.join("pool"), "slot-1", "main", Some(&format!("orch/{id}"))).unwrap();
         write_commit(&dir, &format!("{id}.txt"), "ok\n");
@@ -417,9 +420,35 @@ fn ready(w: &World, ids: &[&str]) {
         git(&dir, &["checkout", "-q", "--detach"]).unwrap();
         for e in [
             Event::Launched { job: format!("w-{id}"), kind: JobKind::Work, slot: "slot-1".into() },
-            Event::Finished { job: format!("w-{id}"), outcome: Outcome::Worked { session: None, head: head.clone(), summary: String::new(), attachments: vec![], outputs: vec![] }, tokens: 0 },
+            Event::Finished {
+                job: format!("w-{id}"),
+                outcome: Outcome::Revision {
+                    session: None,
+                    head: head.clone(),
+                    ahead: 1,
+                    summary: String::new(),
+                    attachments: vec![],
+                    outputs: vec![],
+                    plan: None,
+                },
+                tokens: 0,
+            },
             Event::Launched { job: format!("c-{id}"), kind: JobKind::Check, slot: "slot-1".into() },
-            Event::Finished { job: format!("c-{id}"), outcome: Outcome::Passed { base: "an older base".into(), head }, tokens: 0 },
+            Event::Finished {
+                job: format!("c-{id}"),
+                outcome: Outcome::Vote {
+                    gate: Gate::Checks,
+                    revision: format!("w-{id}"),
+                    verdict: Verdict::Pass {
+                        judged: Judged { base: "an older base".into(), head },
+                        summary: String::new(),
+                        backlog: vec![],
+                    },
+                    session: None,
+                    attachments: vec![],
+                },
+                tokens: 0,
+            },
         ] {
             w.store.record(id, e).unwrap();
         }
@@ -441,7 +470,7 @@ fn stopping_one_card_of_a_merge_batch_costs_the_others_nothing() {
     l.crash.clear();
     let v = settle(&w, &mut l);
     assert_eq!(*stage(&v, "a"), Stage::Parked);
-    assert!(matches!(stage(&v, "b"), Stage::Landed { .. }), "{:?}", stage(&v, "b"));
+    assert!(matches!(stage(&v, "b"), Stage::Done { landed: Some(_), .. }), "{:?}", stage(&v, "b"));
     assert_eq!((v.states[1].tally.lost, v.states[1].remaining), (0, before));
 }
 
@@ -494,7 +523,7 @@ fn the_reviewer_hears_the_players_answers() {
     };
     let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
     let v = settle(&w, &mut l);
-    assert!(matches!(stage(&v, "r"), Stage::Landed { .. }), "{:?}", stage(&v, "r"));
+    assert!(matches!(stage(&v, "r"), Stage::Done { landed: Some(_), .. }), "{:?}", stage(&v, "r"));
     let calls = agents.calls.lock().unwrap();
     assert_eq!(calls.len(), 2);
     assert!(calls.iter().all(|c| c.2.contains("Keep the pack tests")), "{calls:?}");
@@ -529,14 +558,17 @@ fn worker_and_reviewer_summaries_are_saved_in_the_journal() {
     };
     let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
     let v = settle(&w, &mut l);
-    assert!(matches!(stage(&v, "sum"), Stage::Landed { .. }), "{:?}", stage(&v, "sum"));
+    assert!(matches!(stage(&v, "sum"), Stage::Done { landed: Some(_), .. }), "{:?}", stage(&v, "sum"));
     let detail = commands::card(&w.store, "sum").unwrap();
     let worked = detail.journal.iter().find_map(|e| match &e.event {
-        Event::Finished { outcome: Outcome::Worked { summary, .. }, .. } => Some(summary.as_str()),
+        Event::Finished { outcome: Outcome::Revision { summary, .. }, .. } => Some(summary.as_str()),
         _ => None,
     });
     let approved = detail.journal.iter().find_map(|e| match &e.event {
-        Event::Finished { outcome: Outcome::Approved { summary, .. }, .. } => Some(summary.as_str()),
+        Event::Finished {
+            outcome: Outcome::Vote { gate: wc_orch::model::Gate::Review, verdict: wc_orch::machine::Verdict::Pass { summary, .. }, .. },
+            ..
+        } => Some(summary.as_str()),
         _ => None,
     });
     assert_eq!(worked, Some("Committed change.\n\n- Added sum.txt\n- Verified locally"));
@@ -636,7 +668,7 @@ fn attached_images_reach_worker_resumed_worker_and_reviewer() {
     let att2 = commands::attach(&w.store, "img", "after.png", png2).unwrap();
     commands::grant(&w.store, "img", Some("check the new screenshot".into())).unwrap();
     let v = settle(&w, &mut l);
-    assert!(matches!(stage(&v, "img"), Stage::Landed { .. }), "{:?}", stage(&v, "img"));
+    assert!(matches!(stage(&v, "img"), Stage::Done { landed: Some(_), .. }), "{:?}", stage(&v, "img"));
 
     let calls = seen.lock().unwrap();
     assert_eq!(calls.len(), 4, "3 work runs + 1 review: {calls:?}");
@@ -688,7 +720,7 @@ fn follow_up_review_resumes_reviewer_session_with_prior_context() {
     let agents = RevAgents { reviews: &review_calls };
     let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
     let v = settle(&w, &mut l);
-    assert!(matches!(stage(&v, "revpersist"), Stage::Landed { .. }), "{:?}", stage(&v, "revpersist"));
+    assert!(matches!(stage(&v, "revpersist"), Stage::Done { landed: Some(_), .. }), "{:?}", stage(&v, "revpersist"));
 
     let calls = review_calls.lock().unwrap();
     assert_eq!(calls.len(), 2, "expected 2 review rounds: {calls:?}");
@@ -720,7 +752,7 @@ fn player_block_holds_a_ready_card_until_its_blocker_lands_and_unblock_releases_
     let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
     let v = settle(&w, &mut l);
     for id in ["a", "b", "c"] {
-        assert!(matches!(stage(&v, id), Stage::Landed { .. }), "{id}: {:?}", stage(&v, id));
+        assert!(matches!(stage(&v, id), Stage::Done { landed: Some(_), .. }), "{id}: {:?}", stage(&v, id));
     }
     let merge_of = |target: &str| {
         l.jobs
@@ -733,19 +765,18 @@ fn player_block_holds_a_ready_card_until_its_blocker_lands_and_unblock_releases_
 }
 
 #[test]
-fn player_delivery_card_reaches_delivered_and_revise_resumes_with_new_job_dir() {
+fn player_delivery_card_reaches_done_and_revise_resumes_with_new_job_dir() {
     use wc_orch::{
         machine::{Event, Outcome},
-        model::Deliver,
+        model::{Deliverable, Deliverables},
     };
     let mut t = card("inv", "P1");
-    t.deliver = Deliver::Player;
-    // Even if a reviewer is configured, player cards never enter Check/Review/Merge.
+    t.deliverables = Deliverables::new([Deliverable::Outputs], false).unwrap();
+    // Even if a reviewer is configured, outputs-only cards have no code gates or merge.
     t.roles.reviewer = Some("claude".into());
     let w = world("player-deliver", vec![t], |_| {});
     let base_before = git(&w.repo, &["rev-parse", "main"]).unwrap();
 
-    // Track (resume, outputs_dir, prompt) across turns.
     let turns: Mutex<Vec<(Option<String>, PathBuf, String)>> = Mutex::new(Vec::new());
     struct PlayerAgent<'a> {
         turns: &'a Mutex<Vec<(Option<String>, PathBuf, String)>>,
@@ -758,15 +789,12 @@ fn player_delivery_card_reaches_delivered_and_revise_resumes_with_new_job_dir() 
             log.push((req.resume.map(String::from), out_dir.clone(), req.prompt.to_string()));
             drop(log);
             match n {
-                // Run 0: writes nothing -> spends a try and gets feedback about $WC_ORCH_OUTPUTS.
                 0 => Ok(Report { session: Some("sess-inv".into()), last_message: "oops empty".into(), ..Default::default() }),
-                // Run 1: writes report.md and mockup.html with NO git commits -> Delivered.
                 1 => {
                     fs::write(out_dir.join("report.md"), "# Findings v1\n").unwrap();
                     fs::write(out_dir.join("mockup.html"), "<h1>Mockup</h1>").unwrap();
                     Ok(Report { session: Some("sess-inv".into()), last_message: "Delivered v1".into(), ..Default::default() })
                 }
-                // Run 2 (after revise grant): seeded with v1 files, updates report.md and adds chart.png.
                 _ => {
                     assert_eq!(fs::read_to_string(out_dir.join("report.md")).unwrap(), "# Findings v1\n");
                     assert_eq!(fs::read_to_string(out_dir.join("mockup.html")).unwrap(), "<h1>Mockup</h1>");
@@ -782,31 +810,29 @@ fn player_delivery_card_reaches_delivered_and_revise_resumes_with_new_job_dir() 
     let mut l = Inline { agents: &agent, crash: vec![], jobs: vec![] };
     let v = settle(&w, &mut l);
 
-    assert_eq!(*stage(&v, "inv"), Stage::Delivered);
-    assert!(!v.states[0].holds_slot(), "Delivered holds no slot");
-    assert!(l.jobs.iter().all(|(k, _)| *k == JobKind::Work), "never runs Check/Review/Merge: {:?}", l.jobs);
-    assert_eq!(l.jobs.len(), 2, "empty turn + delivered turn");
-    assert_eq!(git(&w.repo, &["rev-parse", "main"]).unwrap(), base_before, "base never moves");
+    assert_eq!(*stage(&v, "inv"), Stage::Done { landed: None, applied: None });
+    assert!(!v.states[0].holds_slot());
+    assert!(l.jobs.iter().all(|(k, _)| *k == JobKind::Work), "{:?}", l.jobs);
+    assert_eq!(l.jobs.len(), 2);
+    assert_eq!(git(&w.repo, &["rev-parse", "main"]).unwrap(), base_before);
 
     let job_v1 = v.states[0].last_work_job.clone().expect("recorded last_work_job");
     assert_eq!(w.store.list_outputs("inv", &job_v1), vec!["mockup.html", "report.md"]);
     let detail_v1 = commands::card(&w.store, "inv").unwrap();
     let recorded_v1 = detail_v1.journal.iter().rev().find_map(|e| match &e.event {
-        Event::Finished { outcome: Outcome::Worked { outputs, .. }, .. } => Some(outputs.clone()),
+        Event::Finished { outcome: Outcome::Revision { outputs, .. }, .. } => Some(outputs.clone()),
         _ => None,
     });
     assert_eq!(recorded_v1, Some(vec!["mockup.html".to_string(), "report.md".to_string()]));
 
-    // Revise via grant with an answer: resumes same session and produces a fresh seeded job dir.
     commands::grant(&w.store, "inv", Some("add chart.png and expand report".into())).unwrap();
     let v2 = settle(&w, &mut l);
-    assert_eq!(*stage(&v2, "inv"), Stage::Delivered);
+    assert_eq!(*stage(&v2, "inv"), Stage::Done { landed: None, applied: None });
     assert_eq!(l.jobs.len(), 3);
     assert!(l.jobs.iter().all(|(k, _)| *k == JobKind::Work));
 
     let job_v2 = v2.states[0].last_work_job.clone().expect("v2 last_work_job");
-    assert_ne!(job_v2, job_v1, "revise gets a fresh job outputs dir");
-    // v1 dir stayed frozen while v2 holds the updated revision.
+    assert_ne!(job_v2, job_v1);
     assert_eq!(w.store.read_output("inv", &job_v1, "report.md").unwrap().0, b"# Findings v1\n");
     assert_eq!(w.store.read_output("inv", &job_v2, "report.md").unwrap().0, b"# Findings v2\nWith chart.\n");
     assert_eq!(w.store.list_outputs("inv", &job_v2), vec!["chart.png", "mockup.html", "report.md"]);
@@ -816,16 +842,264 @@ fn player_delivery_card_reaches_delivered_and_revise_resumes_with_new_job_dir() 
     assert_eq!(log[0].0, None);
     assert_eq!(log[1].0.as_deref(), Some("sess-inv"));
     assert!(log[1].2.to_lowercase().contains("you delivered nothing in $wc_orch_outputs"), "{}", log[1].2);
-    assert_eq!(log[2].0.as_deref(), Some("sess-inv"), "revise resumes same session");
+    assert_eq!(log[2].0.as_deref(), Some("sess-inv"));
     assert!(log[2].2.contains("add chart.png and expand report"), "{}", log[2].2);
-    assert_ne!(log[1].1, log[2].1, "revise passes a new outputs dir");
+    assert_ne!(log[1].1, log[2].1);
 
-    // Dismiss via archive and clean up via delete.
-    commands::archive(&w.store, "inv").unwrap();
-    assert_eq!(commands::status(&w.store, None).unwrap().cards[0].state.stage, Stage::Archived);
+    assert!(commands::archive(&w.store, "inv").is_err(), "done cards cannot be archived");
     commands::delete(&w.store, "inv").unwrap();
     assert!(!w.store.outputs_card_dir("inv").exists());
     let _ = fs::remove_dir_all(&w.root);
+}
+
+#[test]
+fn reopening_a_done_card_cuts_a_fresh_branch_from_base_and_lands_again() {
+    let mut a = card("a", "P0");
+    a.roles.reviewer = Some("claude".into());
+    let w = world("reopen-done", vec![a], |_| {});
+
+    let log: Mutex<Vec<(bool, Option<String>, Vec<String>, String)>> = Mutex::new(Vec::new());
+    struct ReopenAgents<'a> {
+        log: &'a Mutex<Vec<(bool, Option<String>, Vec<String>, String)>>,
+    }
+    impl Agents for ReopenAgents<'_> {
+        fn run(&self, req: &Request, _: &mut dyn FnMut(&Progress)) -> anyhow::Result<Report> {
+            let is_review = req.prompt.starts_with("You review");
+            let atts: Vec<String> = req.attachments.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+            self.log.lock().unwrap().push((is_review, req.resume.map(String::from), atts, req.prompt.to_string()));
+            if is_review {
+                let summary = if req.resume.is_some() { "Follow-up fix approved." } else { "Initial landing approved." };
+                return Ok(Report {
+                    session: Some("sess-rev".into()),
+                    last_message: format!(r#"{{"verdict":"approve","summary":"{summary}"}}"#),
+                    ..Default::default()
+                });
+            }
+            if req.resume.is_none() {
+                write_commit(req.dir, "a.txt", "v1\n");
+            } else {
+                assert!(req.dir.join("a.txt").exists());
+                assert!(req.dir.join("other.txt").exists());
+                write_commit(req.dir, "a.txt", "v2 with edge-case fix\n");
+            }
+            Ok(worked("a"))
+        }
+    }
+
+    let agents = ReopenAgents { log: &log };
+    let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
+    let v1 = settle(&w, &mut l);
+    let Stage::Done { landed: Some(first_commit), applied: None } = stage(&v1, "a").clone() else {
+        panic!("expected Done with landed commit, got {:?}", stage(&v1, "a"));
+    };
+    assert!(!git(&w.repo, &["branch"]).unwrap().contains("orch/a"));
+
+    write_commit(&w.repo, "other.txt", "unrelated change\n");
+
+    assert!(commands::grant(&w.store, "a", None).is_err());
+    assert!(commands::grant(&w.store, "a", Some("   ".into())).is_err());
+    let shot = commands::attach(&w.store, "a", "bug.png", b"\x89PNG\r\n\x1a\nbug").unwrap();
+    commands::grant(&w.store, "a", Some("handle empty list edge case".into())).unwrap();
+
+    let v2 = settle(&w, &mut l);
+    let Stage::Done { landed: Some(second_commit), applied: None } = stage(&v2, "a").clone() else {
+        panic!("expected second Done, got {:?}", stage(&v2, "a"));
+    };
+    assert_ne!(second_commit, first_commit);
+    assert_eq!(fs::read_to_string(w.repo.join("a.txt")).unwrap(), "v2 with edge-case fix\n");
+    assert_eq!(fs::read_to_string(w.repo.join("other.txt")).unwrap(), "unrelated change\n");
+    assert!(!git(&w.repo, &["branch"]).unwrap().contains("orch/a"));
+
+    let calls = log.lock().unwrap();
+    assert_eq!(calls.len(), 4, "2 work + 2 review calls: {calls:?}");
+    assert_eq!((calls[2].0, calls[2].1.as_deref()), (false, Some("sess-a")));
+    assert_eq!(calls[2].2, vec![shot.name.clone()]);
+    assert!(calls[2].3.contains("handle empty list edge case"));
+    assert!(calls[2].3.contains(&first_commit));
+    assert_eq!((calls[3].0, calls[3].1.as_deref()), (true, Some("sess-rev")));
+    assert_eq!(calls[3].2, vec![shot.name]);
+    assert!(calls[3].3.contains("handle empty list edge case"));
+    assert!(calls[3].3.contains("git diff main...HEAD"), "reopened review must diff against base: {}", calls[3].3);
+
+    let detail = commands::card(&w.store, "a").unwrap();
+    assert!(detail.branch.diffstat.contains("a.txt") && !detail.branch.diffstat.contains("other.txt"), "{}", detail.branch.diffstat);
+    let _ = fs::remove_dir_all(&w.root);
+}
+
+#[test]
+fn combined_change_outputs_and_action_runs_gates_merge_after_merge_and_apply_in_order() {
+    use wc_orch::{
+        machine::{Event, Outcome},
+        model::{Deliverable, Deliverables, Gate},
+    };
+    let mut t = card("mig", "P0");
+    t.deliverables = Deliverables::new([Deliverable::Change, Deliverable::Outputs, Deliverable::Action], true).unwrap();
+    t.roles.reviewer = Some("claude".into());
+
+    let w = world("all-deliv", vec![t], |p| {
+        // Effect #2 (after-merge command) writes a marker file in the main checkout before Apply runs.
+        p.after_merge = vec![vec!["cmd".into(), "/C".into(), "echo after-merge-ok > after_merge_marker.txt".into()]];
+    });
+
+    struct AllAgent;
+    impl Agents for AllAgent {
+        fn run(&self, req: &Request, _: &mut dyn FnMut(&Progress)) -> anyhow::Result<Report> {
+            if req.prompt.starts_with("You review") {
+                return Ok(Report { last_message: r#"{"verdict":"approve","summary":"Migration looks safe."}"#.into(), ..Default::default() });
+            }
+            write_commit(req.dir, "schema.txt", "v2\n");
+            let out = req.outputs_dir.unwrap();
+            fs::write(out.join("report.md"), "# Migration Audit\nSafe to apply.\n").unwrap();
+            // Script verifies both the landed commit AND the after-merge effect ran before Apply!
+            fs::write(
+                out.join("apply.ps1"),
+                "if (!(Test-Path schema.txt)) { exit 2 }\nif (!(Test-Path after_merge_marker.txt)) { exit 3 }\n'applied-v2' | Set-Content applied.txt\nWrite-Output 'Migration applied cleanly'\n",
+            )
+            .unwrap();
+            Ok(Report {
+                session: Some("sess-mig".into()),
+                last_message: "Reads `schema.txt` and `after_merge_marker.txt`, writes `applied.txt`.".into(),
+                ..Default::default()
+            })
+        }
+    }
+
+    let mut l = Inline { agents: &AllAgent, crash: vec![], jobs: vec![] };
+    let v1 = settle(&w, &mut l);
+    assert_eq!(*stage(&v1, "mig"), Stage::Gate { gate: Gate::Player });
+    assert!(!v1.states[0].holds_slot(), "player gate releases worktree slot");
+    assert!(!w.repo.join("schema.txt").exists(), "nothing merged before player OK");
+    assert!(!w.repo.join("applied.txt").exists(), "nothing applied before player OK");
+    let cur = v1.states[0].current_revision().unwrap();
+    assert_eq!(cur.revision.outputs, vec!["apply.ps1", "report.md"]);
+    assert!(cur.revision.plan.as_ref().unwrap().description.contains("after_merge_marker.txt"));
+
+    let rev_id = cur.revision.id.clone();
+    assert!(commands::approve(&w.store, "mig", "wrong-rev").is_err(), "stale approval refused");
+    commands::approve(&w.store, "mig", &rev_id).unwrap();
+
+    let v2 = settle(&w, &mut l);
+    let Stage::Done { landed: Some(commit), applied: Some(app) } = stage(&v2, "mig").clone() else {
+        panic!("expected Done with landed + applied, got {:?}", stage(&v2, "mig"));
+    };
+    assert!(app.ok && app.output.contains("Migration applied cleanly"), "{app:?}");
+    assert_eq!(app.at, commit, "apply ran at the exact landed commit");
+    assert!(w.repo.join("applied.txt").exists());
+    let kinds: Vec<JobKind> = l.jobs.iter().map(|(k, _)| *k).collect();
+    assert_eq!(
+        kinds,
+        vec![JobKind::Work, JobKind::Check, JobKind::Review, JobKind::Merge, JobKind::AfterMerge, JobKind::Apply]
+    );
+    let journal = w.store.journal("mig").unwrap();
+    assert!(
+        journal.iter().any(|e| matches!(e.event, Event::Finished { outcome: Outcome::AfterMerged { ok: true, .. }, .. })),
+        "after-merge effect must be journaled"
+    );
+    let _ = fs::remove_dir_all(&w.root);
+}
+
+#[test]
+fn failed_after_merge_blocks_apply_and_goes_to_decide_until_granted() {
+    use wc_orch::model::{Deliverable, Deliverables, Gate};
+    let mut t = card("amfail", "P0");
+    t.deliverables = Deliverables::new([Deliverable::Change, Deliverable::Action], true).unwrap();
+    let w = world("fail-after-merge", vec![t], |p| {
+        p.after_merge = vec![vec!["cmd".into(), "/C".into(), "echo bootstrap broken && exit 1".into()]];
+    });
+    struct ActAgent;
+    impl Agents for ActAgent {
+        fn run(&self, req: &Request, _: &mut dyn FnMut(&Progress)) -> anyhow::Result<Report> {
+            write_commit(req.dir, "code.txt", "ok\n");
+            let out = req.outputs_dir.unwrap();
+            fs::write(out.join("apply.ps1"), "'ran' | Set-Content applied.txt\n").unwrap();
+            Ok(Report { session: Some("sess-amfail".into()), last_message: "Writes applied.txt".into(), ..Default::default() })
+        }
+    }
+    let mut l = Inline { agents: &ActAgent, crash: vec![], jobs: vec![] };
+    let v1 = settle(&w, &mut l);
+    assert_eq!(*stage(&v1, "amfail"), Stage::Gate { gate: Gate::Player });
+    let rev_id = v1.states[0].current_revision().unwrap().revision.id.clone();
+    commands::approve(&w.store, "amfail", &rev_id).unwrap();
+
+    // AfterMerge fails -> Decide; Apply MUST NOT have run!
+    let v2 = settle(&w, &mut l);
+    assert!(matches!(stage(&v2, "amfail"), Stage::Decide { reason } if reason.contains("bootstrap broken")), "{:?}", stage(&v2, "amfail"));
+    assert!(!w.repo.join("applied.txt").exists(), "apply must never run when after-merge fails");
+    let kinds: Vec<JobKind> = l.jobs.iter().map(|(k, _)| *k).collect();
+    assert_eq!(kinds, vec![JobKind::Work, JobKind::Check, JobKind::Merge, JobKind::AfterMerge]);
+
+    // Fix the after-merge command and grant with no answer -> retries AfterMerge, then runs Apply -> Done.
+    w.store
+        .edit_queue(|q| {
+            q.policy.after_merge = vec![vec!["cmd".into(), "/C".into(), "echo ok".into()]];
+            Ok(())
+        })
+        .unwrap();
+    commands::grant(&w.store, "amfail", None).unwrap();
+    let v3 = settle(&w, &mut l);
+    assert!(matches!(stage(&v3, "amfail"), Stage::Done { landed: Some(_), applied: Some(a) } if a.ok), "{:?}", stage(&v3, "amfail"));
+    assert!(w.repo.join("applied.txt").exists());
+    let kinds: Vec<JobKind> = l.jobs.iter().map(|(k, _)| *k).collect();
+    assert_eq!(kinds, vec![JobKind::Work, JobKind::Check, JobKind::Merge, JobKind::AfterMerge, JobKind::AfterMerge, JobKind::Apply]);
+    let _ = fs::remove_dir_all(&w.root);
+}
+
+#[test]
+fn failed_apply_goes_to_decide_without_retrying_and_merge_fast_path_uses_judged_pair() {
+    use wc_orch::model::{Deliverable, Deliverables, Gate};
+
+    // Part 1: Failed apply goes straight to Decide even with tries left.
+    let mut act = card("badact", "P0");
+    act.deliverables = Deliverables::new([Deliverable::Action], true).unwrap();
+    let w = world("fail-apply", vec![act], |p| p.tries = 5);
+    struct BadApplyAgent;
+    impl Agents for BadApplyAgent {
+        fn run(&self, req: &Request, _: &mut dyn FnMut(&Progress)) -> anyhow::Result<Report> {
+            let out = req.outputs_dir.unwrap();
+            fs::write(out.join("apply.ps1"), "Write-Output 'partial work'\nexit 7\n").unwrap();
+            Ok(Report { session: Some("sess-badact".into()), last_message: "Will run migration".into(), ..Default::default() })
+        }
+    }
+    let mut l = Inline { agents: &BadApplyAgent, crash: vec![], jobs: vec![] };
+    let v1 = settle(&w, &mut l);
+    assert_eq!(*stage(&v1, "badact"), Stage::Gate { gate: Gate::Player });
+    let rev_id = v1.states[0].current_revision().unwrap().revision.id.clone();
+    commands::approve(&w.store, "badact", &rev_id).unwrap();
+    let v2 = settle(&w, &mut l);
+    assert!(matches!(stage(&v2, "badact"), Stage::Decide { reason } if reason.contains("partial work")), "{:?}", stage(&v2, "badact"));
+    assert_eq!(v2.states[0].remaining, 4, "failed apply never retries or spends tries");
+    assert_eq!(l.jobs.len(), 2, "only Work + Apply ran: {:?}", l.jobs);
+    let _ = fs::remove_dir_all(&w.root);
+
+    // Part 2: Merge fast path skips re-running checks when the checks vote's judged pair matches base + head.
+    let marker = std::env::temp_dir().join(format!("wc-orch-fastpath-count-{}.txt", std::process::id()));
+    let _ = fs::remove_file(&marker);
+    let w2 = world("fastpath", vec![card("fp", "P0")], |p| {
+        p.checks = vec![vec!["cmd".into(), "/C".into(), format!("echo run >> {}", marker.display())]];
+    });
+    let agents = Scripted {
+        calls: Mutex::new(Vec::new()),
+        act: |id, req, _| {
+            write_commit(req.dir, "fp.txt", "ok\n");
+            worked(id)
+        },
+    };
+    let mut l2 = Inline { agents: &agents, crash: vec![], jobs: vec![] };
+    let v3 = settle(&w2, &mut l2);
+    assert!(matches!(stage(&v3, "fp"), Stage::Done { landed: Some(_), .. }));
+    let runs = fs::read_to_string(&marker).unwrap().lines().count();
+    assert_eq!(runs, 1, "check ran once during Check and was skipped by Merge fast path");
+    // Adding policy.after_merge later must never pull an already-landed card out of Done.
+    w2.store
+        .edit_queue(|q| {
+            q.policy.after_merge = vec![vec!["cmd".into(), "/C".into(), "echo late".into()]];
+            Ok(())
+        })
+        .unwrap();
+    let v_after = View::read(&w2.store).unwrap();
+    assert!(matches!(stage(&v_after, "fp"), Stage::Done { landed: Some(_), .. }));
+    let _ = fs::remove_file(&marker);
+    let _ = fs::remove_dir_all(&w2.root);
 }
 
 #[test]
@@ -847,7 +1121,7 @@ fn stopped_and_lost_runs_count_their_tokens() {
     assert_eq!(commands::status(&w.store, None).unwrap().cards[0].spent.tokens, 32_000);
 
     // 2. A run whose agent errors partway through leaves SlotLive for runner::tick to capture on Event::Lost,
-    // and its spend sums with the subsequent winning run when the card lands.
+    // and its spend sums with the subsequent winning run when the card finishes.
     commands::grant(&w.store, "t", None).unwrap();
     struct FailOnce(AtomicUsize);
     impl Agents for FailOnce {
@@ -867,7 +1141,6 @@ fn stopped_and_lost_runs_count_their_tokens() {
     impl Launcher for Resilient<'_> {
         fn launch(&mut self, store: &Store, job: &JobSpec) -> anyhow::Result<()> {
             self.jobs.push(job.kind);
-            // Real child processes exit non-zero on error; the runner detects `!alive` next tick.
             let _ = exec::run(store, job, self.agents);
             Ok(())
         }
@@ -885,7 +1158,7 @@ fn stopped_and_lost_runs_count_their_tokens() {
         }
     }
     let st = commands::status(&w.store, None).unwrap();
-    assert!(matches!(st.cards[0].state.stage, Stage::Landed { .. }), "{:?}", st.cards[0].state.stage);
+    assert!(matches!(st.cards[0].state.stage, Stage::Done { landed: Some(_), .. }), "{:?}", st.cards[0].state.stage);
     assert_eq!(st.cards[0].state.tally.lost, 1);
     assert_eq!(st.cards[0].spent.tokens, 32_000 + 18_500 + 100_000);
     assert!(w.store.slot_live("slot-1").is_none());
