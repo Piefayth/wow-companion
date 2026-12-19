@@ -302,22 +302,34 @@ fn parts() {
         .captures_iter(parts)
         .map(|m| m[1].trim_end_matches('/').to_string())
         .collect::<Set>();
-    for pattern in ["addon/*/", "crates/*/", "src/*.rs", "src/agent/engine/*.rs"] {
-        for p in glob::glob(root().join(pattern).to_str().unwrap()).unwrap() {
-            let p = p.unwrap();
-            if pattern.ends_with('/') && !p.is_dir() {
-                continue;
+    // Enumerate tracked and unignored files via git rather than raw filesystem globs so leftover
+    // gitignored `target/` folders after a branch switch never masquerade as live crates.
+    let mut found = Set::new();
+    for file in paths(&["ls-files", "--cached", "--others", "--exclude-standard", "-z", "addon", "crates", "src"], "") {
+        let segs: Vec<&str> = file.split('/').collect();
+        match segs.as_slice() {
+            ["addon" | "crates", dir, _, ..] => {
+                found.insert(format!("{}/{dir}", segs[0]));
             }
-            let path = p.strip_prefix(root()).unwrap().to_str().unwrap().replace('\\', "/");
-            assert!(
-                headings.contains(&path)
-                    || headings
-                        .iter()
-                        .filter_map(|h| h.strip_suffix('*'))
-                        .any(|prefix| path.starts_with(prefix)),
-                "missing {path}"
-            );
+            ["src", name] if name.ends_with(".rs") => {
+                found.insert(file);
+            }
+            ["src", "agent", "engine", name] if name.ends_with(".rs") => {
+                found.insert(file);
+            }
+            _ => {}
         }
+    }
+    assert!(!found.is_empty());
+    for path in found {
+        assert!(
+            headings.contains(&path)
+                || headings
+                    .iter()
+                    .filter_map(|h| h.strip_suffix('*'))
+                    .any(|prefix| path.starts_with(prefix)),
+            "missing {path}"
+        );
     }
 }
 

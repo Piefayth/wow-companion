@@ -1,11 +1,11 @@
 //! The raw observations behind the installed Compendium's EG Link generation.
-use crate::items::gamedata;
+use crate::{compendium::Builds, items::gamedata};
 use std::{fs, io, path::Path};
 
 pub(crate) struct Generation {
     files: Vec<(String, std::path::PathBuf)>,
     revision: String,
-    builds: Vec<String>,
+    builds: Builds,
 }
 
 impl Generation {
@@ -29,12 +29,8 @@ impl Generation {
             .map(|(s, _)| s)
             .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
             .ok_or_else(invalid)?;
-        let (list, _) = data
-            .split_once("builds={")
-            .and_then(|(_, s)| s.split_once('}'))
-            .ok_or_else(invalid)?;
-        let builds: Vec<String> = serde_json::from_str(&format!("[{list}]"))?;
-        for build in &builds {
+        let builds = Builds::parse(&data)?;
+        for build in builds.iter() {
             gamedata::validate_build(build)?;
         }
         Ok(Self {
@@ -45,13 +41,7 @@ impl Generation {
     }
 
     pub(crate) fn build(&self, index: &str) -> io::Result<&str> {
-        index
-            .parse::<usize>()
-            .ok()
-            .and_then(|n| n.checked_sub(1))
-            .and_then(|i| self.builds.get(i))
-            .map(String::as_str)
-            .ok_or_else(|| io::Error::other("invalid EG Link build index"))
+        self.builds.get(index)
     }
 
     pub(crate) fn tables(&self, tables: &[&str], mut row: impl FnMut(&str, &str, &str) -> io::Result<()>) -> io::Result<()> {

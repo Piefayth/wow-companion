@@ -86,6 +86,53 @@ class Publication(unittest.TestCase):
             self.publish(1)
         self.assertEqual(first.read_text(), "tampered")
 
+    def test_agent_evidence(self):
+        from wowsim.compendium import setup
+
+        # Synthetic Hand of Justice sample. The shipped Angerforge sample is the axe (11816).
+        data = {
+            "loot": {"sources": {
+                "npc:9033": {"windows": 7, "items": {"11815": {"drops": 1, "quantity": 1}}},
+                "npc:9033|group": {"windows": 4, "items": {"11815": {"drops": 2, "quantity": 2}}},
+            }},
+            "vendors": {"vendors": {"227853": {"entries": {"item:272437": {
+                "itemId": 272437, "costItems": [{"currencyId": 3469, "amount": 125}]}}}}},
+            "turn_ins": {"quests": {"8467": [{"xp": 566, "money": 0, "level": 55, "sources": 2,
+                "rep": [{"factionId": 576, "change": 50, "to": -2785}]}]}},
+        }
+        with patch.object(eg, "OUT", self.out), patch.object(eg.game, "db2_table", return_value=[]), \
+                patch.object(eg.eglink, "dataset", side_effect=lambda build, name: data.get(name)):
+            pack = eg.Pack()
+            pack.add("1.60.1.1")
+            data = {"quests.enUS": {"quests": {q: {"rewards": {"reputation": [{"factionId": 576, "tier": 3}]}}
+                                             for q in ("8467", "8468")}}}
+            pack.add("1.60.1.2")
+            eg.write(pack)
+        lua, _ = setup(17, chunks=[], headless=True)
+        load(lua, self.out)
+        lua.execute("""
+            local samples = PROVIDED.itemSource.sources(11815)
+            assert(#samples == 2)
+            for _, r in ipairs(samples) do
+                assert(r.npc == 9033 and r.denominator == "windows")
+                assert(r.drops == (r.group and 2 or 1) and r.of == (r.group and 4 or 7))
+            end
+            assert(samples[1].group ~= samples[2].group)
+            local thing = PROVIDED.compendium.thing
+            local cost = thing("npc", 227853).wares[1].costs[1]
+            assert(cost.currency == 3469 and cost.n == 125)
+            local q = thing("quest", 8467)
+            assert(q.source.build == "1.60.1.2" and q.payouts.source.build == "1.60.1.1")
+            assert(q.reputation[1].tier == 3 and q.source.link:match("/quests%.enUS%.json$"))
+            assert(q.payouts.source.link:match("/turn_ins%.json$"))
+            local o = q.payouts.obs[1]
+            assert(o.level == 55 and o.xp == 566 and o.money == 0 and o.sources == 2)
+            assert(o.rep[1].faction == 576 and o.rep[1].change == 50 and o.rep[1].to == -2785)
+            local listed = thing("quest", 8468)
+            assert(listed.source.build == "1.60.1.2" and listed.reputation[1].faction == 576)
+            assert(not listed.payouts and not HarvestChecklist.Claims.TurnIn(8468))
+        """)
+
     def test_claims_readers(self):
         lua = luagame.runtime()
         eg_out, dt_out = self.out / "eg", self.out / "dt"

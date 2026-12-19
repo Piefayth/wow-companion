@@ -50,4 +50,4 @@ for _, r in ipairs(sources or {}) do
         return
     end
 end
-error("Missing General Angerforge's grouped Hand of Justice windows")
+error("Missing General Angerforge's grouped Battle Axe windows")

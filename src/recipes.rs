@@ -86,12 +86,8 @@ impl Terms {
                 let p = |i:usize|parts.get(i).copied().filter(|s|!s.is_empty()).unwrap_or("?");
                 if kind=="vendor" {
                     let Some(item) = p(0).strip_prefix('i').and_then(|v|v.parse().ok()) else {continue};
-                    let costs = p(5).split('+').filter_map(|v| {
-                        let (id, count)=v.split_once('x')?;
-                        let (kind,id)=id.split_at_checked(1)?;
-                        let label=match kind {"i"=>"item","c"=>"currency",_=>return None};
-                        Some(format!("{count} x {label} {id}"))
-                    }).collect::<Vec<_>>();
+                    let costs = compendium::vendor_costs(p(5))
+                        .map(|(kind,id,n)| format!("{n} x {kind} {id}")).collect::<Vec<_>>();
                     out.sellers.entry(item).or_default().push(format!(
                         "EG Link seller NPC {npc}, build {}: {}, stack {}, limited {}, maximum seen {}, {}, additional costs {:?}",
                         generation.build(build)?,p(6),p(1).parse::<u32>().unwrap_or(1),p(2)=="1",p(3),prices(p(4),p(7)),costs));

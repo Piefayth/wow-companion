@@ -235,7 +235,7 @@ for _, st in ipairs({ { "available", false, false }, { "active", true, false }, 
 end
 ON_QUEST[109], READY_QUEST[109] = false, false
 
--- Sampled Items: 11816 (Hand of Justice), 252850 (currency vendor), 271994 (quest reward),
+-- Sampled Items: 11816 (Angerforge's Battle Axe), 252850 (currency vendor), 271994 (quest reward),
 --                4870 (quest-only drop), 18675 (Baseline-only), 5966 (crafted Guardian Gloves), 101 (AH-listed)
 local sampleItems = { 11816, 252850, 271994, 4870, 18675, 5966, 101 }
 for _, id in ipairs(sampleItems) do
