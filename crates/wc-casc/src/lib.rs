@@ -82,13 +82,6 @@ impl ArchiveFiles {
     }
 }
 
-pub fn decoder_id() -> [u8; 32] {
-    let mut hash = Sha256::new();
-    hash.update(include_bytes!("lib.rs"));
-    hash.update(include_bytes!("wdc5.rs"));
-    hash.finalize().into()
-}
-
 enum Content {
     Complete(Vec<u8>),
     Sectioned(Vec<u8>),

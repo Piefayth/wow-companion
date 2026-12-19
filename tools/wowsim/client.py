@@ -768,7 +768,6 @@ class WoWSim:
         return self.window_frame()
 
     def _start_renderer(self):
-        from wowsim.blizzard_data import CRATE
         from wowsim.native import Session
 
         renderer = self._renderer = Session(self.addon_root)
@@ -778,7 +777,7 @@ class WoWSim:
         def query(code):
             return tuple(renderer.script(code, name="@scenario.lua"))
 
-        art = (CRATE / "src/art.lua").read_text(encoding="utf8")
+        art = (luagame.WOWSIM / "src/art.lua").read_text(encoding="utf8")
         self.lua.execute(art, self.lua.table_from(renderer.map_art(), recursive=True))
         snapshot = Path(__file__).with_name("snapshot.lua").read_text(encoding="utf8")
         self._snapshot = self.lua.execute(snapshot, query)

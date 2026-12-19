@@ -8,17 +8,12 @@ use std::{
 };
 use xml::reader::{EventReader, XmlEvent};
 
+const SOURCE: &str = "ui-source.txt";
+const ADDONS: &str = "Interface/AddOns";
+
 pub fn source() -> Result<PathBuf> {
-    let local = crate::offline::addon()
-        .parent()
-        .unwrap()
-        .join("docs/wow-ui-source");
-    let root = if local.is_dir() {
-        local
-    } else {
-        crate::installation::checkout()?.join("docs/wow-ui-source")
-    };
-    Ok(root.join("Interface/AddOns"))
+    let root = fs::read_to_string(super::cache_dir()?.join(SOURCE))?;
+    Ok(Path::new(&root).join(ADDONS))
 }
 
 pub fn xml(path: &Path) -> Result<V> {
@@ -85,6 +80,7 @@ pub(super) const ENGINE: &str =
     include_str!("../../../../tools/wowsim/forever_1601_engine_data.json");
 
 pub(super) struct Sources {
+    pub(super) root: PathBuf,
     docs: Vec<PathBuf>,
     toc: PathBuf,
     fonts: Vec<PathBuf>,
@@ -92,7 +88,20 @@ pub(super) struct Sources {
 
 impl Sources {
     pub(super) fn load() -> Result<Self> {
-        let ui = source()?;
+        let local = crate::offline::addon()
+            .parent()
+            .unwrap()
+            .join("docs/wow-ui-source");
+        let root = if local.join(ADDONS).is_dir() {
+            local
+        } else {
+            crate::installation::checkout()?.join("docs/wow-ui-source")
+        };
+        let root = std::path::absolute(root)?;
+        let ui = root.join(ADDONS);
+        if !ui.is_dir() {
+            return Err(format!("missing Blizzard UI source at {}", ui.display()).into());
+        }
         let docs = ui.join("Blizzard_APIDocumentationGenerated");
         crate::record::dir(&docs);
         let docs = crate::installation::files(&docs)?
@@ -107,7 +116,12 @@ impl Sources {
             .filter_map(|s| flavor(s))
             .map(|file| folder.join(file))
             .collect();
-        Ok(Self { docs, toc, fonts })
+        Ok(Self {
+            root,
+            docs,
+            toc,
+            fonts,
+        })
     }
 
     pub(super) fn files(&self) -> impl Iterator<Item = &PathBuf> {
@@ -115,10 +129,14 @@ impl Sources {
     }
 }
 
-pub(super) const OUTPUTS: [&str; 3] = ["enums.json", "font_objects.json", "fonts.lua"];
+pub(super) const OUTPUTS: [&str; 4] = ["enums.json", "font_objects.json", "fonts.lua", SOURCE];
 
 pub(super) fn extract(ui: &Sources, dir: &Path) -> Result<()> {
-    let [enums_path, objects_path, scripts_path] = OUTPUTS.map(|name| dir.join(name));
+    let [enums_path, objects_path, scripts_path, source_path] = OUTPUTS.map(|name| dir.join(name));
+    fs::write(
+        source_path,
+        ui.root.to_str().ok_or("non-UTF8 UI source path")?,
+    )?;
     let mut sim = crate::offline::simulator()?;
     let engine: V = serde_json::from_str(ENGINE)?;
     sim.call_host_chunk_json(include_str!("documentation.lua"), "@documentation", &engine)?;

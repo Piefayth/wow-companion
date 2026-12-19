@@ -19,6 +19,7 @@ struct Inputs {
 
 fn fingerprint(parts: &[&[u8]], files: impl IntoIterator<Item = PathBuf>) -> Result<String> {
     let mut hash = blake3::Hasher::new();
+    hash.update(env!("WOWSIM_PACK_SOURCE").as_bytes());
     for part in parts {
         hash.update(blake3::hash(part).as_bytes());
     }
@@ -65,16 +66,7 @@ impl Inputs {
 
     fn assets_key(&self) -> Result<String> {
         fingerprint(
-            &[
-                self.build.key.as_bytes(),
-                self.build.version.as_bytes(),
-                include_bytes!("extract.rs"),
-                include_bytes!("fixtures.rs"),
-                include_bytes!("../assets/format.rs"),
-                include_bytes!("../installation.rs"),
-                &wc_casc::decoder_id(),
-                include_bytes!("../../Cargo.lock"),
-            ],
+            &[self.build.key.as_bytes(), self.build.version.as_bytes()],
             self.tables.iter().chain([&self.census]).cloned(),
         )
     }
@@ -82,21 +74,7 @@ impl Inputs {
     fn docs_key(&self) -> Result<String> {
         fingerprint(
             &[
-                include_bytes!("ui.rs"),
-                include_bytes!("documentation.lua"),
-                include_bytes!("fonts.lua"),
-                include_bytes!("../assets.rs"),
-                include_bytes!("../boot.rs"),
-                include_bytes!("../tree.rs"),
-                include_bytes!("../vm.rs"),
-                include_bytes!("../offline/mod.rs"),
-                include_bytes!("../api.rs"),
-                include_bytes!("../widgets.lua"),
-                include_bytes!("../secure.lua"),
-                include_bytes!("../world.lua"),
-                include_bytes!("../inventory.lua"),
-                include_bytes!("../menu.lua"),
-                include_bytes!("../../Cargo.lock"),
+                self.ui.root.as_os_str().as_encoded_bytes(),
                 ui::ENGINE.as_bytes(),
             ],
             self.ui.files().cloned(),

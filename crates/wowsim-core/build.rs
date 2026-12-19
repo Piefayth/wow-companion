@@ -2,10 +2,70 @@
 fn main() {}
 
 #[cfg(feature = "lua")]
+fn pack_source_hash(metadata: &serde_json::Value) -> blake3::Hash {
+    use std::{collections::BTreeSet, fs, path::Path};
+
+    fn hash_tree(path: &Path) -> blake3::Hash {
+        let mut hash = blake3::Hasher::new();
+        hash.update(blake3::hash(path.file_name().unwrap().as_encoded_bytes()).as_bytes());
+        if path.is_dir() {
+            hash.update(b"dir");
+            let mut entries: Vec<_> = fs::read_dir(path)
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .collect();
+            entries.sort();
+            for entry in entries {
+                hash.update(hash_tree(&entry).as_bytes());
+            }
+        } else {
+            hash.update(b"file").update(&fs::read(path).unwrap());
+        }
+        hash.finalize()
+    }
+
+    // Cargo.lock covers registry dependencies. Follow local production dependencies
+    // from the manifest so a new module or crate needs no cache-specific registration.
+    let packages = metadata["packages"].as_array().unwrap();
+    let mut pending = vec![Path::new(env!("CARGO_MANIFEST_DIR"))];
+    let mut sources = BTreeSet::new();
+    while let Some(root) = pending.pop() {
+        if !sources.insert(root) {
+            continue;
+        }
+        let manifest = root.join("Cargo.toml");
+        let pkg = packages
+            .iter()
+            .find(|p| p["manifest_path"] == manifest.to_str().unwrap())
+            .unwrap();
+        for dep in pkg["dependencies"].as_array().unwrap() {
+            if dep["kind"] != "dev"
+                && let Some(path) = dep["path"].as_str()
+            {
+                pending.push(Path::new(path));
+            }
+        }
+    }
+    let mut hash = blake3::Hasher::new();
+    hash.update(hash_tree(Path::new("Cargo.lock")).as_bytes());
+    for root in sources {
+        for path in [
+            root.join("Cargo.toml"),
+            root.join("src"),
+            root.join("build.rs"),
+        ] {
+            if path.try_exists().unwrap() {
+                println!("cargo:rerun-if-changed={}", path.display());
+                hash.update(hash_tree(&path).as_bytes());
+            }
+        }
+    }
+    hash.finalize()
+}
+
+#[cfg(feature = "lua")]
 fn main() {
     use std::{env, fs, path::Path, process::Command};
-    println!("cargo:rerun-if-changed=src/count.h");
-    println!("cargo:rerun-if-changed=src/blocks.h");
     println!("cargo:rerun-if-changed=Cargo.lock");
     // lua-src exposes its compiled library and public headers only. Locate the
     // locked sources through Cargo, including when using a vendored registry.
@@ -26,6 +86,10 @@ fn main() {
         String::from_utf8_lossy(&metadata.stderr)
     );
     let data: serde_json::Value = serde_json::from_slice(&metadata.stdout).unwrap();
+    println!(
+        "cargo:rustc-env=WOWSIM_PACK_SOURCE={}",
+        pack_source_hash(&data)
+    );
     let package = data["packages"]
         .as_array()
         .unwrap()

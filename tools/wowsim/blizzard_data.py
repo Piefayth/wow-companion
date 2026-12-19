@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import json
-import os
-import subprocess
 import sys
 from functools import cache
 from pathlib import Path
@@ -13,37 +11,17 @@ _TOOLS_DIR = Path(__file__).resolve().parents[1]
 if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
 
-import guard  # noqa: E402
 import luagame  # noqa: E402
-
-CRATE = _TOOLS_DIR.parent / "crates" / "wowsim-core"
-
-
-@cache
-def executable():
-    prebuilt = os.environ.get("WC_WOWSIM_EXE")
-    if prebuilt:
-        return Path(prebuilt)
-    guard.build_release(CRATE)
-    return CRATE / "target" / "release" / ("wowsim.exe" if os.name == "nt" else "wowsim")
-
-
-@cache
-def client_data():
-    run = os.environ.get("WC_WOWSIM_RUN")
-    if run and (pack := Path(run) / "pack").is_file():
-        return Path(pack.read_text(encoding="utf-8"))
-    return Path(subprocess.check_output([executable(), "extract"], encoding="utf-8").strip())
 
 
 @cache
 def atlases():
-    return json.loads((client_data() / "atlases.json").read_bytes())
+    return json.loads((luagame.client_data() / "atlases.json").read_bytes())
 
 
 @cache
 def font_globals():
-    return (client_data() / "fonts.lua").read_text(encoding="utf-8")
+    return (luagame.client_data() / "fonts.lua").read_text(encoding="utf-8")
 
 
 # Globals owned by luagame_ui.lua's deterministic test harness that GlobalStrings must not overwrite
@@ -112,7 +90,7 @@ def _build_enum_lua_source(data: Dict[str, Any]) -> bytes:
 
 @cache
 def enum_chunk() -> bytes:
-    data = json.loads((client_data() / "enums.json").read_bytes())
+    data = json.loads((luagame.client_data() / "enums.json").read_bytes())
     return luagame.bytecode(_build_enum_lua_source(data), "@blizzard_enums.lua")
 
 
@@ -122,7 +100,7 @@ def install_enums_and_constants(lua: Any) -> None:
 
 @cache
 def load_global_strings() -> Dict[str, str]:
-    strings = json.loads((client_data() / "global_strings.json").read_bytes())
+    strings = json.loads((luagame.client_data() / "global_strings.json").read_bytes())
     for key in _HARNESS_RESERVED_GLOBALS:
         strings.pop(key, None)
     return strings

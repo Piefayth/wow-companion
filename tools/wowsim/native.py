@@ -9,7 +9,7 @@ import weakref
 from pathlib import Path
 
 from PIL import Image
-from wowsim.blizzard_data import client_data, executable
+from luagame import client_data, executable
 
 ROOT = Path(__file__).resolve().parents[2]
 

@@ -13,26 +13,28 @@ A frame's time is the work it did, never the wall clock: `CPU_MS()` in the runti
 the game's does (the Lua's own cost) and holds while other processes take the CPU. `os.clock` is no measure of that on Windows, where the C
 runtime's clock() is wall time since the process began.
 
-known() is read from docs/api-1.60.1-signatures.txt (Blizzard's documentation of the client's
-functions and its widgets' methods, SimpleFrameAPI:SetScale) and, when Blizzard's UI source is
-cloned, the methods its Lua defines on frames (mixins): every name a real frame could answer.
+known() combines the widget methods in docs/api-1.60.1-signatures.txt with the
+frame mixins defined by the Blizzard UI source recorded in the WoWSim pack.
 """
 import base64
 import codecs
 import glob
 import os
 import re
+import subprocess
 import time
 import zlib
 from functools import cache
 from pathlib import Path
 
-import game  # noqa: E402 (Blizzard's UI source, found from a worktree too; and the tools' packages)
+import game  # noqa: F401 (installs the worktree's read-only player data guard)
+import guard
 from lupa import lua51
 import work_budget
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+WOWSIM = Path(ROOT, "crates/wowsim-core")
 
 # what the client adds to Lua 5.1 (FrameXML's environment): the string aliases and `bit`
 CLIENT = Path(ROOT, "crates/wowsim-core/tests/addons/load_all/client.lua").read_text(encoding="utf8")
@@ -344,12 +346,30 @@ def errands_offers(lua):
     lua.execute("WC = WC or {} WC.Errands = WC.Errands or {} local E = WC.Errands\n" + block.group(1))
 
 
-def _ui_source():
-    """Blizzard's UI source (game.UI_SOURCE); without it no stand-in knows a widget method, so a test
-    stops here saying so, never later on the first method its frames are asked for."""
-    if not game.UI_SOURCE:
-        raise SystemExit(game.UI_SOURCE_MISSING)
-    return game.UI_SOURCE
+@cache
+def executable():
+    prebuilt = os.environ.get("WC_WOWSIM_EXE")
+    if prebuilt:
+        return Path(prebuilt)
+    guard.build_release(WOWSIM)
+    return WOWSIM / "target" / "release" / ("wowsim.exe" if os.name == "nt" else "wowsim")
+
+
+@cache
+def client_data():
+    run = os.environ.get("WC_WOWSIM_RUN")
+    if run and (pack := Path(run) / "pack").is_file():
+        return Path(pack.read_text(encoding="utf-8"))
+    return Path(subprocess.check_output([executable(), "extract"], encoding="utf-8").strip())
+
+
+@cache
+def ui_source():
+    return Path((client_data() / "ui-source.txt").read_text(encoding="utf-8"))
+
+
+def ui_addons():
+    return ui_source() / "Interface" / "AddOns"
 
 
 def _known():
@@ -359,7 +379,7 @@ def _known():
         m = re.match(r"^[A-Za-z_][A-Za-z0-9_]*:([A-Za-z_][A-Za-z0-9_]*)\(", line)
         if m:
             names.add(m.group(1))
-    for path in glob.glob(os.path.join(_ui_source(), "Interface", "**", "*.lua"), recursive=True):
+    for path in glob.glob(os.path.join(ui_source(), "Interface", "**", "*.lua"), recursive=True):
         text = Path(path).read_text(encoding="utf-8", errors="replace")
         names.update(re.findall(r"function\s+[A-Za-z_][A-Za-z0-9_.]*:([A-Za-z_][A-Za-z0-9_]*)\s*\(", text))
     return names
@@ -371,7 +391,7 @@ def _widget():
     mixins is not among them, nor one of our own parts (a removed chart:Range passed a test as "a
     method some frame of the game has", 2026-12-05)."""
     names = set()
-    for path in glob.glob(os.path.join(_ui_source(), "Interface", "AddOns", "Blizzard_APIDocumentationGenerated", "*.lua")):
+    for path in glob.glob(os.path.join(ui_addons(), "Blizzard_APIDocumentationGenerated", "*.lua")):
         text = Path(path).read_text(encoding="utf-8", errors="replace")
         if 'Type = "ScriptObject"' in text:
             names.update(re.findall(r'Name = "([A-Za-z_][A-Za-z0-9_]*)",\s*\n\s*Type = "Function"', text))
@@ -384,7 +404,7 @@ _WIDGET = []
 
 def _source_commit():
     """The commit Blizzard's UI source is a clone of (a clone of theirs, never changed here), or None."""
-    git = os.path.join(_ui_source(), ".git")
+    git = os.path.join(ui_source(), ".git")
     try:
         head = Path(git, "HEAD").read_text(encoding="utf-8").strip()
         if not head.startswith("ref: "):
@@ -411,7 +431,6 @@ def _kept(name, make):
     sig = hashlib.sha1(Path(__file__).read_bytes() + commit.encode())
     sig.update(Path(ROOT, "docs", "api-1.60.1-signatures.txt").read_bytes())
     path = os.path.join(ROOT, "target", "luagame", "%s-%s.txt" % (name, sig.hexdigest()))
-    import guard
     with guard.produce(path) as stage:
         if stage is None:
             return dict.fromkeys(Path(path).read_text(encoding="utf-8").split())
