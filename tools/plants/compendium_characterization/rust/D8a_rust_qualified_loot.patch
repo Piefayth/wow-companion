@@ -1,0 +1,17 @@
+D8a_rust_qualified_loot: Disagreement 8A (design.md §1.2): src/compendium.rs folds |quest and |group loot into plain drops
+src/compendium.rs excludes |quest and |group entries from plain book.loot drops
+
+Expect: K9a item 4870 / NPC 3128 baseline
+
+diff --git a/src/compendium.rs b/src/compendium.rs
+index 1882f11..8b51f96 100644
+--- a/src/compendium.rs
++++ b/src/compendium.rs
+@@ -318,6 +318,7 @@ impl Book {
+                     }
+                     if key == "loot" {
+                         let address = index.trim_matches('"');
++                        if address.contains("|quest") || address.contains("|group") { continue; }
+                         let mut parts = address.split('|');
+                         let Some((side, id)) = parts.next().and_then(|k| k.split_once(':')) else { continue };
+                         let kind = match side {

@@ -1,0 +1,111 @@
+local a, log = CreateFrame("Frame"), {}
+local b = CreateFrame("EditBox", nil, a)
+assert(a:GetChildren() == b)
+for _, f in ipairs({a,b}) do
+    f:RegisterEvent("TEST")
+    f:SetScript("OnEvent", function(self, ev, n)
+        assert(self == f and ev=="TEST")
+        table.insert(log,n)
+    end)
+end
+FIRE("TEST",1)
+a:UnregisterEvent("TEST")
+b:HookScript("OnEvent",function() table.insert(log,3) end)
+b:HookScript("OnEvent",function() table.insert(log,4) end)
+b:SetScript("OnEvent",function() table.insert(log,2) end)
+FIRE("TEST",5)
+b:UnregisterAllEvents()
+FIRE("TEST",6)
+assert(table.concat(log)=="11234")
+local updates = 0
+b:HookScript("OnUpdate", function() updates = updates + 1 end)
+TICK(0, true)
+assert(updates == 1)
+b:SetFocus()
+assert(GetCurrentKeyBoardFocus()==b and b:HasFocus())
+b:ClearFocus()
+a:Hide()
+assert(b:IsShown() and not b:IsVisible())
+TICK(0, true)
+assert(updates == 1)
+b:SetParent(nil)
+assert(not a:GetChildren() and b:IsVisible())
+a.forbidden=true
+assert(not pcall(CreateFrame,"Frame",nil,a) and not pcall(b.SetParent,b,a))
+assert(not b.MadeUp and not pcall(function() b:MadeUp() end))
+C_Timer.After(1,function()
+    calls=1
+    C_Timer.After(0,function() calls=2 end)
+end)
+TICK(.5)
+assert(not calls)
+TICK(.5)
+assert(calls==1)
+
+-- Disabled Button still receives OnMouseDown, never OnClick (Blizzard_CustomizationTemplates.lua:110-122).
+local btn, downs, clicks, sawDown = CreateFrame("Button"), 0, 0, nil
+btn:SetScript("OnMouseDown", function() downs = downs + 1 end)
+btn:SetScript("OnClick", function(_, _, down) clicks = clicks + 1; sawDown = down end)
+btn:Disable()
+MOUSE_EVENT(btn, "OnMouseDown")
+MOUSE_EVENT(btn, "OnClick")
+btn:Click("LeftButton", false)
+assert(downs == 1 and clicks == 0)
+btn:Enable()
+MOUSE_EVENT(btn, "OnClick")
+assert(clicks == 1 and sawDown == false)
+
+btn:RegisterForClicks("AnyDown", "RightButtonUp")
+BUTTON_EVENT(btn, "LeftButton", true, true)
+BUTTON_EVENT(btn, "LeftButton", false, true)
+assert(clicks == 2 and sawDown)
+MOUSE_EVENT(btn, "OnClick", "RightButton")
+assert(clicks == 3 and not sawDown)
+btn:RegisterForClicks()
+MOUSE_EVENT(btn, "OnClick", "RightButton")
+assert(clicks == 3)
+
+-- SecureTemplates.lua:450-464,792-826 selects a saved macro before inline text.
+local sec, ran = CreateFrame("Button", nil, nil, "SecureActionButtonTemplate"), 0
+_G._luagame_sec = function() ran = ran + 1 end
+sec:SetAttribute("useOnKeyDown", false)
+sec:SetAttribute("macrotext1", "/run _luagame_sec()")
+sec:Click("LeftButton", true)
+sec:Click("LeftButton", false)
+assert(ran == 0, "macro ran without type1 == 'macro'")
+sec:SetAttribute("type1", "macro")
+sec:Click("LeftButton", false)
+assert(ran == 0 and SIM_REFUSED[1] == "press: Button macro")
+sec:RegisterForClicks("AnyDown", "AnyUp")
+BUTTON_EVENT(sec, "LeftButton", true, true)
+assert(ran == 0, "useOnKeyDown=false ran on down edge")
+BUTTON_EVENT(sec, "LeftButton", false, true)
+assert(ran == 1 and not IsHardwareEvent())
+MOUSE_EVENT(sec, "OnClick")
+assert(ran == 2)
+GetMacroInfo = function(id)
+    if id == 1 then return "Saved", nil, "/run savedRan = true" end
+end
+sec:SetAttribute("macro1", 1)
+MOUSE_EVENT(sec, "OnClick")
+assert(savedRan and ran == 2)
+sec:SetAttribute("macro1", "Missing")
+MOUSE_EVENT(sec, "OnClick")
+assert(ran == 2)
+LOCKDOWN = true
+sec:SetAttribute("macrotext1", "/run _luagame_sec_fight()")
+assert(sec:GetAttribute("macrotext1") == "/run _luagame_sec()")
+assert(#SIM_REFUSED == 2 and SIM_REFUSED[2]:find("^ADDON_ACTION_BLOCKED"))
+LOCKDOWN = false
+_G._luagame_sec = nil
+
+-- ScrollFrame:UpdateScrollChildRect recomputes scroll range and fires OnScrollRangeChanged.
+local sf, sc, rangeEvents, lastY = CreateFrame("ScrollFrame"), CreateFrame("Frame"), 0, 0
+sf:SetSize(200, 100)
+sc:SetSize(200, 350)
+sf:SetScript("OnScrollRangeChanged", function(_, _, y) rangeEvents = rangeEvents + 1; lastY = y end)
+sf:SetScrollChild(sc)
+assert(sf:GetVerticalScrollRange() == 250 and rangeEvents == 1 and lastY == 250)
+sc:SetHeight(500)
+sf:UpdateScrollChildRect()
+assert(sf:GetVerticalScrollRange() == 400 and rangeEvents == 2 and lastY == 400)

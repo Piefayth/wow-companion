@@ -469,9 +469,9 @@ function E.Route(plan,quiet,request)
 		end
 		deadline=stop
 		local ok,reason=coroutine.resume(work)
-		if not ok then reason="Routing failed: "..tostring(reason) end
+		if not ok then reason="Routing failed: "..tostring(WC.Stacked(work,reason)) end
 		if coroutine.status(work)=="dead" then finish(job,reason) return true end
-	end)
+	end, "Errands route")
 	return true
 end
 

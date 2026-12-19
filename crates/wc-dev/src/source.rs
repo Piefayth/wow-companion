@@ -90,23 +90,63 @@ pub fn git_dir() -> Result<PathBuf> {
 }
 
 pub fn checkout() -> Result<PathBuf> {
-    if !Path::new(".git").is_file() {
-        return Ok(PathBuf::new());
+    match Path::new(".git").is_file() {
+        true => checkout_of(&std::path::absolute(".")?).context("invalid git directory"),
+        false => Ok(PathBuf::new()),
     }
-    let dir = git_dir()?;
-    let common = dir.join("commondir");
+}
+
+/// The main checkout of the checkout at `root`: itself, the one a worktree was made from
+/// (its git folder's `commondir`), or for a repository borrowing another's objects (wc-dev
+/// plant's overlay, `objects/info/alternates`) that one's.
+pub fn checkout_of(root: &Path) -> Option<PathBuf> {
+    let dot_git = root.join(".git");
+    if !dot_git.is_file() {
+        return Some(root.to_path_buf());
+    }
+    let pointer = fs::read_to_string(&dot_git).ok()?;
+    let gitdir = root.join(pointer.trim().strip_prefix("gitdir:")?.trim());
+    let common = gitdir.join("commondir");
+    let alternates = gitdir.join("objects/info/alternates");
     let git = if common.is_file() {
-        dir.join(read(common)?.trim())
+        gitdir.join(fs::read_to_string(common).ok()?.trim())
+    } else if alternates.is_file() {
+        PathBuf::from(fs::read_to_string(alternates).ok()?.lines().next()?).parent()?.to_path_buf()
     } else {
-        dir.to_owned()
+        gitdir
     };
-    Ok(std::path::absolute(git)?
-        .parent()
-        .context("invalid git directory")?
-        .to_owned())
+    Some(std::path::absolute(git).ok()?.parent()?.to_path_buf())
 }
 
 pub fn relative(p: &Path) -> Result<PathBuf> {
     let abs = std::path::absolute(p)?;
     Ok(abs.strip_prefix(std::env::current_dir()?).unwrap_or(&abs).to_owned())
+}
+
+#[test]
+fn game_data_checkout() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let main = temp.path();
+    assert_eq!(checkout_of(main).as_deref(), Some(main));
+    let git = main.join(".git/worktrees/w");
+    fs::create_dir_all(&git)?;
+    fs::write(git.join("commondir"), "../..\n")?;
+    let wt = main.join("worktrees/w");
+    fs::create_dir_all(&wt)?;
+    fs::write(wt.join(".git"), "gitdir: ../../.git/worktrees/w\n")?;
+    assert_eq!(
+        checkout_of(&wt).unwrap().canonicalize()?,
+        main.canonicalize()?
+    );
+    let cwd = std::env::current_dir()?;
+    let inside = Path::new("addon").join("x.lua");
+    assert_eq!(relative(&cwd.join(&inside))?, inside);
+    #[cfg(windows)]
+    {
+        let other = if cwd.starts_with(r"Q:\") { r"R:\player" } else { r"Q:\player" };
+        assert_eq!(relative(Path::new(other))?, Path::new(other));
+    }
+    fs::write(wt.join(".git"), "damaged")?;
+    assert!(checkout_of(&wt).is_none());
+    Ok(())
 }

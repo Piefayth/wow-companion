@@ -2,7 +2,10 @@
 -- Background (urgent, ready[1..3], jobs) takes the rest: urgent keeps a floor while foreground waits,
 -- the ordinary jobs the slice's last part, and the whole of the update after draws overran one.
 -- Input yields background for at most one update at a time (alternating during continuous input).
-WC.SLICE = 3
+-- Allow a step plus publication and queue rotation beyond the frame deadline.
+local STEP = 0.2
+local UNIT = STEP + 0.05
+WC.SLICE, WC.UNIT = 3, UNIT
 local FRAME_MS, MIN_SLICE = 1000 / 60, 0.5 -- 60 Hz target and minimum job turn
 -- The queues and their runner, kept across this file's second run (WC.Kept): a job queued before it
 -- goes on. WC.Slice reports the slice running: its start, budget and current turn.
@@ -16,7 +19,7 @@ K.ready = K.ready or {[0]={},{},{},{}}
 K.deferred = K.deferred or {}
 -- K.overran: the draws used the last update's whole slice while background waited: this one is background's
 -- While a measured job is queued, count each runner frame once (K.watched, K.counts). Missed turns are
--- named by the last callback's registration site, not charged the time between frames.
+-- named by the last callback's owner, not charged the time between frames.
 K.names = K.names or setmetatable({}, { __mode = "k" })
 -- state tracks K.runner's lifecycle: 0 = hidden/idle, 1 = shown (fg/repeat only), 2 = shown + watching global mouse.
 -- Initialized from runner:IsShown() so a second run of this file stays in sync with K.runner.
@@ -108,6 +111,12 @@ function WC.RepeatInput(fn, held)
 		end
 	end
 end
+-- A coroutine's failure as its runner passes it on: the error and where the coroutine's own stack stood
+-- (the runner's stack is not the coroutine's, and an error the VM raises itself, a yield across a C call,
+-- names no line). Called only on the failure, so a resume that succeeds pays nothing.
+function WC.Stacked(co, err)
+	return tostring(err) .. "\n" .. debugstack(co)
+end
 local function problem(fn, err)
 	WC.Problem(("Background work stopped (%s): %s"):format(K.names[fn], tostring(err)))
 end
@@ -163,19 +172,18 @@ local function dispatch(stop,limit,fight)
 		if not n then break end
 		local start = debugprofilestop()
 		if start >= stop then break end
-		if fight and not n.combat or n.live and stats.live >= 0.25 or n.frame == stats.frames then
+		if fight and not n.combat or n.live and stats.live >= UNIT or n.frame == stats.frames then
 			unlink(n)
 			append(n,deferred)
 		else
-			-- Reserve the last 0.05 ms of a unit for publication and queue rotation.
-			local quantum = math.min(stop,start+0.2)
+			local quantum = math.min(stop,start+STEP)
 			stats.maxAge = math.max(stats.maxAge,stats.frames-n.since)
 			K.turnAt = start
 			run(n,quantum)
 			local ms = debugprofilestop()-start
 			stats.steps = stats.steps+1
 			if ms>stats.maxMS then stats.maxMS,stats.maxJob = ms,n.key end
-			if ms > 0.25 then stats.overruns = stats.overruns+1 end
+			if ms > UNIT then stats.overruns = stats.overruns+1 end
 			if n.live then
 				stats.live = stats.live+ms
 				stats.maxLive = math.max(stats.maxLive or 0,stats.live)
@@ -198,7 +206,7 @@ local function serve(q, stop, target, onlyCombat)
 			last = job
 			if job == target then served = true end
 			local ok, done, wait
-			if WC.Perf and WC.Perf.Call then ok, done, wait = WC.Perf.Call("bg " .. (names[job] or "?"), job, stop)
+			if WC.Perf and WC.Perf.Call then ok, done, wait = WC.Perf.Call("bg " .. names[job], job, stop)
 			else ok, done, wait = pcall(job, stop) end
 			-- A blocked reader may subscribe its continuation to an input.
 			if ok and not done and type(wait)=="function" then wait(job); done=true end
@@ -254,7 +262,7 @@ K.runner:SetScript("OnUpdate", function(self, elapsed)
 			local fn = table.remove(first, 1)
 			firstSet[fn] = nil
 			local ok, err
-			if WC.Perf and WC.Perf.Call then ok, err = WC.Perf.Call("draw " .. (names[fn] or "?"), fn)
+			if WC.Perf and WC.Perf.Call then ok, err = WC.Perf.Call("draw " .. names[fn], fn)
 			else ok, err = pcall(fn) end
 			if not ok then problem(fn, err) end
 		end
@@ -309,7 +317,7 @@ K.runner:SetScript("OnUpdate", function(self, elapsed)
 			firstSet[fn] = nil
 			last = fn
 			local ok, err
-			if WC.Perf and WC.Perf.Call then ok, err = WC.Perf.Call("draw " .. (names[fn] or "?"), fn)
+			if WC.Perf and WC.Perf.Call then ok, err = WC.Perf.Call("draw " .. names[fn], fn)
 			else ok, err = pcall(fn) end
 			if not ok then problem(fn, err) end
 		end
@@ -356,9 +364,9 @@ K.runner:SetScript("OnUpdate", function(self, elapsed)
 		if #first == 0 and ready0.head == nil and not K.repeatInput and state ~= 0 then state = 0; hideRunner(self) end
 	end
 end)
-function WC.First(fn)
+function WC.First(fn, name)
 	if firstSet[fn] then return end
-	names[fn] = names[fn] or debugstack(2, 1, 0):match("^[^%c]+") or "unknown draw"
+	names[fn] = name or "draw"
 	firstSet[fn] = true
 	first[#first + 1] = fn
 	if state == 0 then state = 1; showRunner(runner) end
@@ -368,7 +376,7 @@ end
 -- runner's frame
 function WC.Slice() if K.stats.active then return K.lastStart, K.slice, K.turnAt end end
 -- Ordinary WC callbacks change queues only between frames. Combat is opt-in.
-function WC.Background(job, frameCounts, direction, combat)
+function WC.Background(job, name, direction, combat, frameCounts)
 	local q = direction and urgent or jobs
 	K.combat[job] = combat and true or nil
 	if frameCounts then K.watched, K.counts = job, frameCounts end
@@ -379,7 +387,7 @@ function WC.Background(job, frameCounts, direction, combat)
 		return
 	end
 	queued[job] = q
-	names[job] = names[job] or debugstack(2, 1, 0):match("^[^%c]+") or "unknown job"
+	names[job] = name or "job"
 	q[#q + 1] = job
 	if state ~= 2 then watch() end
 end

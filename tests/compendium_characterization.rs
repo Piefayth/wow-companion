@@ -1,7 +1,9 @@
 //! Step 0 characterization tests for Rust offline `compendium_lookup` and `compendium_search`
 //! (`src/compendium.rs`). Records exact current behaviour across every sampled entity of §3.2
 //! and explicitly marks known-wrong answers K9a-K9e (design.md §1.2 Disagreement 8, §2.7, §3.3 K9,
-//! and Decision 5.5) for deliberate updates in Step 7.
+//! and Decision 5.5) for deliberate updates in Step 7. That it catches the fixes of K9a-K9c is
+//! proved by `wc-dev plant tools/plants/compendium_characterization/rust -- wc-dev cargo
+//! test --locked --test compendium_characterization -- --nocapture`.
 use serde_json::{Map, Value, json};
 use std::{
     fs,

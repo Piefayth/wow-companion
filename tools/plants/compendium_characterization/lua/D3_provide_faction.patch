@@ -1,0 +1,22 @@
+D3_provide_faction: Disagreement 3 (design.md §1.2): Provide.faction disagrees with BookFormat.npcSide on c.side & single-side react
+Provide.lua faction(e) delegates to BookFormat.npcSide(e)
+
+Expect: K4_faction_split.npc1776_itemSource_faction
+Expect: K4_faction_split.npc1776_nav_find_alliance_includes: False != True
+Expect: K4_faction_split.npc467_itemSource_faction
+Expect: K4_faction_split.npc467_nav_find_horde_includes: True != False
+Expect: itemSource:npc:467.faction
+Expect: itemSource:npc:1776.faction
+
+diff --git a/addon/Harvest_Checklist/Provide.lua b/addon/Harvest_Checklist/Provide.lua
+index 9ba7e81..f12bdb7 100644
+--- a/addon/Harvest_Checklist/Provide.lua
++++ b/addon/Harvest_Checklist/Provide.lua
+@@ -15,6 +15,7 @@ local keyOf = Fmt.keyOf
+ -- the sides a creature serves, as other players' records read its reaction to each (4 neutral and
+ -- above: it deals with them); nil when none says, or both
+ local function faction(e)
++	if true then return Fmt.npcSide(e) end
+ 	local react = e.claims and e.claims.react
+ 	if not react then return nil end
+ 	local a, h = react.A and react.A >= 4, react.H and react.H >= 4

@@ -62,7 +62,8 @@ function MV:StepLay(stop)
 	local ok, err = coroutine.resume(co)
 	if not ok then
 		self:StopLay()
-		if geterrorhandler then geterrorhandler()(err) else error(err) end
+		err = WC.Stacked(co, err)
+		if geterrorhandler then geterrorhandler()(err) else error(err, 0) end
 		return true
 	end
 	if coroutine.status(co) == "dead" then
@@ -330,7 +331,7 @@ function MV:Draw(spec, width, maxHeight)
 				mv.shapeSig = sig
 			end)
 			self.job = self.job or function(stop) return mv:StepLay(stop) end
-			WC.Background(self.job, nil, true, true)
+			WC.Background(self.job, "Map tiles", true, true)
 		end
 	end
 

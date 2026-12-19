@@ -1,0 +1,20 @@
+D1b_anchors_repair_false: Disagreement 1B (design.md §1.2): repair=false/nil NPC 228 leaks Baseline coords stamped service='repair'
+BookStore.lua Store.anchors refuses service='repair' when FX.answers=='no' or reference+'unchecked'
+
+Expect: K1_npc228_repair_nil.itemSource_spawn1
+Expect: K2_npc228_repair_false.itemSource_spawn1
+Expect: K2_npc228_repair_false.compendium_map_place
+Expect: K2_npc228_repair_false.pages_row_spot
+
+diff --git a/addon/Harvest_Checklist/BookStore.lua b/addon/Harvest_Checklist/BookStore.lua
+index c5812b3..958a87f 100644
+--- a/addon/Harvest_Checklist/BookStore.lua
++++ b/addon/Harvest_Checklist/BookStore.lua
+@@ -1377,6 +1377,7 @@ function Store.anchors(p,map,e,service)
+ 	local x, y
+ 	if map and R.PlayerMap() == map then x, y = Fmt.playerPlace(map) end
+ 	if service and e and p and p.spots[2] then p = Store.forService(e,map,p,service) end
++	if service and e and not e.referenceOnly and FX.pick(service) and (FX.answers(e,FX.pick(service))=="no" or (p.reference and FX.answers(e,FX.pick(service))=="unchecked")) then return {} end
+ 	local list, surfaces, visits = {}
+ 	if e and not p.reference and p.spots[1] then
+ 		local v, top, left, m

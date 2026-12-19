@@ -33,3 +33,18 @@ What is used:
 
 Walking ground: our walking maps are ours (WowCompanion_Walk<map>, built from the
 game client's own files by `crates/wc-nav`); Polestar's are never an input.
+
+Player fork (rebased on upstream `v0.5.0.3`):
+- `guide-native-focus` (installed): in `Polestar/UI/GamepadGuide.lua`, with Forever's
+  gamepad interface enabled, the focus binding registers `PolestarGuideFrame` into the
+  game's native focus cycle (`ShowUIPanel`, `GamepadMode.FrameControlsManager`, leaving on
+  combat activation and refocusing after).
+- `class-trainer-anywhere` (rebased on `v0.5.0.3`, not installed): removes the
+  `goal.zone` / `Guides.AnyTrainer` zone-pinning rule on `train class` steps and ranks
+  class trainers by route detour with teleports and Hearthstone back (`Nav.HearthInn`).
+- `train-before-hearth` (rebased on `class-trainer-anywhere`, not installed): adds
+  `Engine.TrainNow` / `GF.TrainIfNow` to point the arrow at a class trainer first before
+  a Hearthstone leg when that detour is cheapest, counting a cooling Hearthstone's wait
+  remaining on the way back.
+- Removed as superseded: `nav-ground` (`Path.Ground` / `Polestar_Nav/Routing/Ground.lua`),
+  deleted locally and from origin once `WowCompanion_Walk<map>` replaced it.

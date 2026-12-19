@@ -1,0 +1,12 @@
+# The machine's CPU tickets: a broker every heavy process on this PC asks before it computes.
+# Its own workspace so it builds in seconds and anything (wc-dev, wc-orch) can depend on it.
+[workspace]
+
+[package]
+name = "wc-tickets"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+
+[dependencies]

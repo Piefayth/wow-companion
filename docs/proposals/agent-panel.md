@@ -12,7 +12,7 @@ In round 2, the panel included a talk-back path (`sendReply`, `sentReplies`, the
 - `addon/WowCompanion_Agent/Panel.lua`: `sendReply`, `K.sentReplies`, `COMPANION_HEARD` listener, `inspectKind`/`inspectId` menu hack, and every call to `WowCompanion_Strip.Command` / `WC.Link.Unheard`.
 - `addon/WowCompanion_Agent/PanelBuild.lua`: `addChoices` (`choices` section), `e.reply` in `addList`, `b.reply` and `b.send` in `addActions`, `sendReply`/`sentReply` plumbing, plus ~310 lines of duplicated hand-rolled `addThing` builders replaced by `WC.Pages.Resolve`.
 - `src/agent/spoken.rs`: `options` (`choices`), `reply`, `send`, `open_kind`/`open_id`, and old `kind`/`id`/`ids` parallel naming.
-- `agent/rules.md` & `tools/test_agent_panel.py`: all `choices`, `reply`, and `send` references and strip-reply tests.
+- `agent/rules.md` & `crates/wowsim-core/tests/agent/panel.rs`: all `choices`, `reply`, and `send` references and strip-reply tests.
 
 ### What replaces `choices` (derived from first principles)
 When an agent presents multiple options (farm routes, gear upgrades, errands, market plays), the player does not want a survey form that emails the agent back — they want to **inspect, compare, and act locally**:
@@ -154,4 +154,4 @@ Unchanged from the approved round-2 layout and `docs/ui-style.md` §4 / §6:
 
 - **Real step**: `WC.Link.Run({ kind = "panel", to = "item:8170" })` (or composed `sections`/`views`).
 - **Live preview**: `python -I tools/guard.py tools/preview.py Chat --setup <setup.lua>` (setups and screenshots in `S:\wc-worktrees\panel3-neon-shots\`).
-- **Automated tests**: `python -I tools/guard.py tools/test_agent_panel.py`, `wc-dev cargo test --workspace`, `wc-dev verify all`.
+- **Automated tests**: `wc-dev cargo test --manifest-path crates/wowsim-core/Cargo.toml --release --test agent panel::`, `wc-dev cargo test --workspace`, `wc-dev verify all`.

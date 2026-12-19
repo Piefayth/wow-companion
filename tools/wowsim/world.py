@@ -420,6 +420,15 @@ class WorldState:
         self.zone = zone
         self.subzone = subzone
         self.bind_location = bind_location
+        # The client's chat colours, sent at login as UPDATE_CHAT_COLOR: the stock ones a new
+        # client has (Blizzard's defaults, as hex: say ffffff, party aaaaff, raid ff7f00...)
+        self.chat_colors: Dict[str, Tuple[float, float, float]] = {
+            t: tuple(int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)) for t, h in (
+                ("SAY", "ffffff"), ("PARTY", "aaaaff"), ("RAID", "ff7f00"), ("RAID_WARNING", "ff4800"),
+                ("GUILD", "40ff40"), ("OFFICER", "40c040"), ("YELL", "ff4040"), ("WHISPER", "ff80ff"),
+                ("EMOTE", "ff8040"), ("SYSTEM", "ffff00"), ("INSTANCE_CHAT", "ff7f00"),
+            )
+        }
 
         self.maps: Dict[int, Dict[str, Any]] = {k: dict(v) for k, v in DEFAULT_MAPS.items()}
         self.items: Dict[int, ItemDef] = {k: ItemDef(**vars(v)) for k, v in DEFAULT_ITEMS.items()}
@@ -468,7 +477,7 @@ class WorldState:
         self.send_mail_cod: int = 0
         self._pending_mail: Optional[Callable[[], None]] = None
         self._send_slots: Dict[int, Tuple[int, int, BagSlot]] = {}
-        self.postage = 30  # GetSendMailPrice fixture in tools/test_mailbox.py
+        self.postage = 30
         self.has_new_mail: bool = False
 
         self.merchant_open: bool = False

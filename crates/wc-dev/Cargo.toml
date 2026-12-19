@@ -29,10 +29,15 @@ rustpython-parser = { version = "0.4", default-features = false, features = ["nu
 rustpython-ast = { version = "0.4", default-features = false, features = ["num-bigint", "fold"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha1 = "0.11"
+tempfile = "3"
+toml = "0.8"
 which = "8"
-windows-sys = { version = "0.101", features = ["Win32_System_Registry"] }
+wc-tickets = { path = "../wc-tickets" }
+wow-companion-settings = { path = "../settings" }
+windows-sys = { version = "0.101", features = ["Win32_Storage_FileSystem", "Win32_System_Registry"] }
 
 [dev-dependencies]
 base64 = "0.22"
 flate2 = "1"
+fancy-regex = "0.14"
+glob = "0.3"

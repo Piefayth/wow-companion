@@ -4,7 +4,7 @@ local function no() return false end
 local function zero() return 0 end
 LUA_ERRORS={}
 function geterrorhandler() return function(e) table.insert(LUA_ERRORS,tostring(e)) end end
-function debugstack() return debug.traceback() end
+function debugstack(co) if type(co)=="thread" then return debug.traceback(co) end return debug.traceback() end
 GetTimePreciseSec=GetTime
 function time() return 1797336000+math.floor(GetTime()) end
 GetServerTime=time
@@ -45,6 +45,105 @@ function Mixin(t,...)
     return t
 end
 function CreateFromMixins(...) return Mixin({},...) end
+function CreateAndInitFromMixin(mixin,...)
+    local obj=CreateFromMixins(mixin)
+    obj:Init(...)
+    return obj
+end
+function CopyTable(settings,shallow)
+    local copy={}
+    for k,v in pairs(settings) do
+        if type(v)=="table" and not shallow then copy[k]=CopyTable(v)
+        else copy[k]=v end
+    end
+    return copy
+end
+function tIndexOf(tbl,item)
+    for i,v in ipairs(tbl) do if item==v then return i end end
+end
+function tContains(tbl,item)
+    for _,v in pairs(tbl) do if item==v then return true end end
+    return false
+end
+function securecall(fn,...)
+    if type(fn)=="string" then fn=_G[fn] end
+    if type(fn)=="function" then return fn(...) end
+end
+function strlenutf8(s)
+    s=tostring(s or "")
+    local n=0
+    for i=1,#s do
+        local b=s:byte(i)
+        if b<128 or b>=192 then n=n+1 end
+    end
+    return n
+end
+function BreakUpLargeNumbers(largeNumber,natural)
+    local n=tonumber(largeNumber)
+    if not n then return tostring(largeNumber or "") end
+    local neg=n<0
+    n=abs(n)
+    local intPart=floor(n)
+    local frac=n-intPart
+    local s=tostring(intPart)
+    local out=s:reverse():gsub("(%d%d%d)","%1,"):reverse():gsub("^,","")
+    if not natural and frac>0 then
+        local f=tostring(frac):match("%.%d+")
+        if f then out=out..f end
+    end
+    return neg and ("-"..out) or out
+end
+function FormatPercentage(percentage,roundToNearestInteger)
+    if roundToNearestInteger then percentage=Round(percentage*100)
+    else percentage=percentage*100 end
+    return format("%d%%",percentage)
+end
+function CreateAtlasMarkup(atlasName,width,height,offsetX,offsetY,r,g,b)
+    if r or g or b then
+        return format("|A:%s:%d:%d:%d:%d:%d:%d:%d|a",atlasName,height or 0,width or 0,offsetX or 0,offsetY or 0,r or 0,g or 0,b or 0)
+    end
+    return format("|A:%s:%d:%d:%d:%d|a",atlasName,height or 0,width or 0,offsetX or 0,offsetY or 0)
+end
+-- Blizzard's FormattingUtil.lua with colorblind mode off, coins as the client's icon strings.
+function GetMoneyString(money,separateThousands,checkGoldThreshold,showZeroAsGold,color)
+    local gold=floor(money/10000)
+    local silver=floor((money-gold*10000)/100)
+    local copper=money%100
+    local goldString=format("%s|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t",separateThousands and BreakUpLargeNumbers(gold) or gold)
+    local silverString=format("%d|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t",silver)
+    local copperString=format("%d|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t",copper)
+    if showZeroAsGold and money==0 then
+        return color and color:WrapTextInColorCode(goldString) or goldString
+    end
+    if checkGoldThreshold and gold>10 then copper=0 end
+    local moneyString,separator="",""
+    if gold>0 then moneyString,separator=goldString," " end
+    if silver>0 then moneyString,separator=moneyString..separator..silverString," " end
+    if copper>0 or moneyString=="" then moneyString=moneyString..separator..copperString end
+    return color and color:WrapTextInColorCode(moneyString) or moneyString
+end
+AnchorMixin={}
+function AnchorMixin:Init(point,relativeTo,relativePoint,x,y) self:Set(point,relativeTo,relativePoint,x,y) end
+function AnchorMixin:Set(point,relativeTo,relativePoint,x,y)
+    self.point,self.relativeTo,self.relativePoint,self.x,self.y=point,relativeTo,relativePoint,x,y
+end
+function AnchorMixin:SetRelativeTo(relativeTo) self.relativeTo=relativeTo end
+function AnchorMixin:SetOffsets(x,y) self.x,self.y=x,y end
+function AnchorMixin:SetFromPoint(region,pointIndex) self:Set(region:GetPoint(pointIndex)) end
+function AnchorMixin:Get() return self.point or "TOPLEFT",self.relativeTo,self.relativePoint or "TOPLEFT",self.x or 0,self.y or 0 end
+function AnchorMixin:GetRelativeTo() return self.relativeTo end
+function AnchorMixin:SetPoint(region,clearAllPoints)
+    if clearAllPoints then region:ClearAllPoints() end
+    region:SetPoint(self:Get())
+end
+function AnchorMixin:SetPointWithExtraOffset(region,clearAllPoints,extraX,extraY)
+    if clearAllPoints then region:ClearAllPoints() end
+    local p,rel,rp,x,y=self:Get()
+    region:SetPoint(p,rel,rp,x+(extraX or 0),y+(extraY or 0))
+end
+function CreateAnchor(point,relativeTo,relativePoint,x,y)
+    return CreateAndInitFromMixin(AnchorMixin,point,relativeTo,relativePoint or point,x or 0,y or 0)
+end
 function Clamp(x,a,b) return max(a,min(x,b)) end
 function Round(x) return floor(x+0.5) end
 function CreateColor(r,g,b,a)
@@ -53,6 +152,7 @@ function CreateColor(r,g,b,a)
     function c:GetRGB() return self.r,self.g,self.b end
     return c
 end
+local registeredFonts={}
 function CreateFont(name)
     local f={face=[[Fonts\FRIZQT__.TTF]],height=12,flags="",color={1,1,1,1}}
     function f:SetFont(face,h,flags) self.face,self.height,self.flags=face,h,flags return true end
@@ -62,8 +162,16 @@ function CreateFont(name)
     function f:SetShadowOffset(...) self.offset={...} end
     function f:SetShadowColor(...) self.shadow={...} end
     function f:CopyFontObject(o) if type(o)=="string" then o=_G[o] end self:SetFont(o:GetFont()) self:SetTextColor(o:GetTextColor()) end
-    _G[name]=f
+    if name then
+        _G[name]=f
+        registeredFonts[#registeredFonts+1]=name
+    end
     return f
+end
+function GetFonts()
+    local out={}
+    for i=1,#registeredFonts do out[i]=registeredFonts[i] end
+    return out
 end
 for name,size in pairs({GameFontNormal=12,GameFontHighlight=12,GameFontHighlightSmall=10,GameFontNormalSmall=10,GameFontNormalLarge=16,GameFontHighlightLarge=16,GameFontDisableSmall=10,ChatFontNormal=14,NumberFontNormal=12}) do CreateFont(name).height=size end
 local manager={}
@@ -84,6 +192,20 @@ function manager:FrameHidden(f) if self.focusedFrame==f then self:SetFocus(nil) 
 function manager:ClearFocus() self:SetFocus(nil) end
 function ShowUIPanel(f) manager:FrameShown(f) f:Show() end
 function HideUIPanel(f) manager:FrameHidden(f) f:Hide() end
+UIPanelLayoutFrame=CreateFrame("Frame","UIPanelLayoutFrame",UIParent)
+function GetUIPanelLayoutAttribute(name) return UIPanelLayoutFrame:GetAttribute(name) end
+function SetUIPanelAttribute(frame,name,value)
+    if not frame then return end
+    frame:SetAttribute("UIPanelLayout-"..name,value)
+end
+function ButtonFrameTemplate_HidePortrait(self)
+    if not self then return end
+    if self.SetBorder then self:SetBorder("ButtonFrameTemplateNoPortrait") end
+    if self.SetPortraitShown then self:SetPortraitShown(false)
+    elseif self.portrait then self.portrait:Hide() end
+end
+function ChatEdit_GetActiveWindow() return nil end
+function SetItemRef() end
 function hooksecurefunc(t,name,fn)
     if type(t)=="string" then t,name,fn=_G,t,name end
     local orig=assert(t[name],name)
@@ -113,7 +235,7 @@ Enum.AuctionHouseNotification={BidPlaced=0,AuctionRemoved=1,AuctionWon=2,Auction
 Enum.AuctionStatus={Active=0,Sold=1}
 Enum.BankType={Character=0,Guild=1,Account=2}
 C_InputInterfaceStyle={GetCurrentStyle=function() return mouse and Enum.InputDeviceInterfaceType.Mkb or Enum.InputDeviceInterfaceType.Gamepad end}
-C_RestrictedActions={IsAddOnRestrictionActive=function(k) return k==0 and InCombatLockdown() end}
+C_RestrictedActions={IsAddOnRestrictionActive=function(k) return k==Enum.AddOnRestrictionType.Combat and InCombatLockdown() end}
 NUM_TOTAL_EQUIPPED_BAG_SLOTS=4
 TooltipDataProcessor={AddTooltipPostCall=empty}
 Enum.FlightPathFaction={Neutral=0,Horde=1,Alliance=2}
@@ -136,8 +258,40 @@ StaticPopup_Show,StaticPopup_Hide=empty,empty
 ChatFrameUtil={ActivateChat=empty,OpenChat=empty}
 TakeTaxiNode,SendMailFrame_SendMail,DisplayInterfaceActionBlockedMessage=empty,empty,empty
 C_SpellBook={GetNumSpellBookSkillLines=zero}
-C_TooltipInfo={GetUnit=empty,GetItemByID=empty}
-C_SuperTrack={IsSuperTrackingAnything=no,GetSuperTrackedQuestID=zero,GetSuperTrackedMapPin=empty}
+C_TooltipInfo={GetUnit=empty,GetItemByID=empty,GetHyperlink=empty,GetBagItem=empty,GetSpellByID=empty,GetTrainerService=empty}
+C_TooltipComparison={GetItemComparisonDelta=function() return {} end}
+local superTrack={kind=nil,questID=0,mapPin=nil,content=nil,vignette=nil,userWaypoint=false}
+C_SuperTrack={
+    IsSuperTrackingAnything=function() return superTrack.kind~=nil end,
+    GetHighestPrioritySuperTrackingType=function() return superTrack.kind end,
+    IsSuperTrackingUserWaypoint=function() return superTrack.userWaypoint end,
+    GetSuperTrackedQuestID=function() return superTrack.questID end,
+    GetSuperTrackedMapPin=function()
+        if superTrack.mapPin then return superTrack.mapPin.type,superTrack.mapPin.typeID end
+    end,
+    GetSuperTrackedContent=function()
+        if superTrack.content then return superTrack.content.type,superTrack.content.id end
+    end,
+    GetSuperTrackedVignette=function() return superTrack.vignette end,
+    SetSuperTrackedQuestID=function(id)
+        superTrack={kind=id and id~=0 and Enum.SuperTrackingType.Quest or nil,questID=id or 0,userWaypoint=false}
+    end,
+    SetSuperTrackedUserWaypoint=function(on)
+        superTrack={kind=on and Enum.SuperTrackingType.UserWaypoint or nil,questID=0,userWaypoint=not not on}
+    end,
+    SetSuperTrackedMapPin=function(pinType,typeID)
+        superTrack={kind=Enum.SuperTrackingType.MapPin,questID=0,mapPin={type=pinType,typeID=typeID},userWaypoint=false}
+    end,
+    ClearSuperTrackedMapPin=function()
+        if superTrack.kind==Enum.SuperTrackingType.MapPin then superTrack={kind=nil,questID=0,userWaypoint=false} end
+    end,
+    SetSuperTrackedContent=function(trackableType,trackableID)
+        superTrack={kind=Enum.SuperTrackingType.Content,questID=0,content={type=trackableType,id=trackableID},userWaypoint=false}
+    end,
+    SetSuperTrackedVignette=function(guid)
+        superTrack={kind=guid and Enum.SuperTrackingType.Vignette or nil,questID=0,vignette=guid,userWaypoint=false}
+    end,
+}
 C_Navigation={GetDistance=empty}
 C_Bank={FetchPurchasedBankTabIDs=function() return {} end}
 C_PlayerInteractionManager={IsInteractingWithNpcOfType=no}
@@ -154,13 +308,85 @@ end
 function CreateVector2D(x,y) return {x=x,y=y,GetXY=function(v) return v.x,v.y end} end
 local function none() return {} end
 C_Reputation={GetNumFactions=zero,GetFactionDataByIndex=empty,GetFactionDataByID=empty}
-C_Calendar={GetNumDayEvents=zero,GetMonthInfo=empty}
+C_Calendar={GetNumDayEvents=zero,GetMonthInfo=empty,GetDayEvent=empty}
 C_DateAndTime={GetCurrentCalendarTime=function() return {year=2026,month=12,monthDay=15,weekday=3,hour=12,minute=0} end}
-C_VignetteInfo={GetVignettes=none}
-C_TaxiMap={GetTaxiNodesForMap=none,ShouldMapShowTaxiNodes=no}
-C_AreaPoiInfo={GetAreaPOIForMap=none}
-C_QuestLine={GetAvailableQuestLines=none}
-C_GossipInfo={GetNumOptions=zero}
+C_VignetteInfo={GetVignettes=none,GetVignetteInfo=empty,GetVignettePosition=empty}
+C_TaxiMap={GetTaxiNodesForMap=none,GetAllTaxiNodes=none,ShouldMapShowTaxiNodes=no}
+GetNumRoutes,TaxiGetNodeSlot,TaxiNodeCost=zero,zero,zero
+C_AreaPoiInfo={GetAreaPOIForMap=none,GetAreaPOIInfo=empty}
+C_QuestLine={GetAvailableQuestLines=none,GetQuestLineInfo=empty}
+C_GossipInfo={GetNumOptions=zero,GetOptions=none,GetAvailableQuests=none,GetActiveQuests=none}
+C_QuestInfoSystem={GetQuestRewardCurrencies=none,GetQuestRewardSpells=none}
+local CLASS_INFO={
+    [1]={className="Warrior",classFile="WARRIOR",classID=1},
+    [2]={className="Paladin",classFile="PALADIN",classID=2},
+    [3]={className="Hunter",classFile="HUNTER",classID=3},
+    [4]={className="Rogue",classFile="ROGUE",classID=4},
+    [5]={className="Priest",classFile="PRIEST",classID=5},
+    [7]={className="Shaman",classFile="SHAMAN",classID=7},
+    [8]={className="Mage",classFile="MAGE",classID=8},
+    [9]={className="Warlock",classFile="WARLOCK",classID=9},
+    [11]={className="Druid",classFile="DRUID",classID=11},
+}
+local CREATURE_TYPES={
+    [1]="Beast",[2]="Dragonkin",[3]="Demon",[4]="Elemental",[5]="Giant",[6]="Undead",
+    [7]="Humanoid",[8]="Critter",[9]="Mechanical",[10]="Not specified",[11]="Totem",
+}
+C_CreatureInfo={
+    GetClassInfo=function(id) return CLASS_INFO[id] end,
+    GetCreatureTypeInfo=function(id) local n=CREATURE_TYPES[id] if n then return {name=n,id=id} end end,
+}
+C_SkillInfo={GetNumSkillLines=zero,GetSkillLineInfo=empty}
+function GetProfessionInfo() end
+C_Trainer={GetTrainerType=function() return Enum.TrainerType.General end}
+GetNumTrainerServices,GetTrainerServiceInfo,GetTrainerServiceCost,GetTrainerServiceSkillReq=zero,empty,zero,empty
+function GetTrainerServiceTypeFilter() return true end
+local stock,repair={},nil
+function OpenMerchant(entries,cost)
+    stock,repair=entries,cost
+    FIRE("MERCHANT_SHOW")
+end
+function CloseMerchant()
+    stock,repair={},nil
+    FIRE("MERCHANT_CLOSED")
+end
+function GetMerchantNumItems() return #stock end
+function GetMerchantItemID(i) return stock[i] and stock[i].id end
+function CanMerchantRepair() return repair~=nil end
+GetMerchantItemCostInfo,GetMerchantItemCostItem=zero,empty
+function BuyMerchantItem(i,n)
+    assert(IsHardwareEvent(),"ADDON_ACTION_FORBIDDEN: BuyMerchantItem")
+    local item=stock[i]
+    assert(item.cost*n<=GetMoney())
+    SetMoney(GetMoney()-item.cost*n)
+    AddBagItem(item.id,item.count*n)
+end
+function RepairAllItems()
+    assert(IsHardwareEvent(),"ADDON_ACTION_FORBIDDEN: RepairAllItems")
+    SetMoney(GetMoney()-repair)
+    repair=0
+end
+GetNumBuybackItems,GetBuybackItemLink=zero,empty
+C_MerchantFrame={GetItemInfo=empty}
+function CanLootUnit() return false,false end
+IsFishingLoot=no
+GetNumLootItems,GetLootSlotInfo,GetLootSlotLink,GetLootSourceInfo=zero,empty,empty,empty
+function GetLootSlotType() return Enum.LootSlotType.None end
+C_UnitAuras={GetPlayerAuraBySpellID=empty,GetAuraDataByIndex=empty,GetAuraDataByAuraInstanceID=empty,GetAuraDataBySpellName=empty}
+C_AddOnProfiler={
+    IsEnabled=function() return true end,
+    GetAddOnMetric=zero,
+    GetApplicationMetric=zero,
+    GetOverallMetric=zero,
+    GetTopKAddOnsForMetric=none,
+    MeasureCall=function(fn,...)
+        local t0=debugprofilestop()
+        local function finish(...)
+            return {elapsedMilliseconds=debugprofilestop()-t0,allocatedBytes=0},...
+        end
+        return finish(fn(...))
+    end,
+}
 
 Settings={VarType={Boolean="boolean"},Default={True=true,False=false},CreateCheckbox=empty,RegisterAddOnCategory=empty}
 function Settings.RegisterVerticalLayoutCategory(name) return {GetID=function() return name end} end
@@ -182,38 +408,99 @@ end
 function PanelTemplates_SetTab(f,id) f.selectedTab=id end
 function PanelTemplates_GetSelectedTab(f) return f.selectedTab end
 function GetBindingText(k) return k end
+function GetBindingName(binding) return _G["BINDING_NAME_"..tostring(binding)] or binding end
 function GetCVarDefault() end
-SmartNavigation={UpdateParent=empty,targets={}}
+SMART_NAV_INPUT_DIRECTION={
+    UP={x=0,y=1,dirKey="up"},DOWN={x=0,y=-1,dirKey="down"},
+    LEFT={x=-1,y=0,dirKey="left"},RIGHT={x=1,y=0,dirKey="right"},
+}
+SmartNavigation={UpdateParent=empty,targets={},IsForbidden=function() return false end}
 function SmartNavigation:SetTargetButtonForFrame(frame,btn) self.targets[frame]=btn end
 function SmartNavigation:AttemptClose(frame) frame:Hide() end
--- Blizzard_GamepadSmartNavigation/Utility.lua: a frame's mark for the controller's walk
-local focusable,ignored={},{}
-function SmartNavigation_MarkFrameFocusable(f) focusable[f]=true end
-function SmartNavigation_IsFrameFocusable(f) return focusable[f]==true end
-function SmartNavigation_MarkFrameIgnored(f) ignored[f]=true end
-function SmartNavigation_IsFrameIgnored(f) return ignored[f]==true end
+function SmartNavigation_MarkFrameFocusable(f) if f then f.smartNavigationCanFocus=true end end
+function SmartNavigation_MarkFrameIgnored(f,dontPropagate)
+    if not f then return end
+    if dontPropagate then f.smartNavigationIgnoredDontPropagate=true
+    else f.smartNavigationIgnored=true end
+end
+function SmartNavigation_IsFrameFocusable(f) return f.smartNavigationCanFocus==true end
+function SmartNavigation_IsFrameIgnored(f) return f.smartNavigationIgnored==true or f.smartNavigationIgnoredDontPropagate==true end
+function SmartNavigation_ClearIgnoreStatus(f)
+    if not f then return end
+    f.smartNavigationIgnored=nil
+    f.smartNavigationIgnoredDontPropagate=nil
+end
+function SmartNavigation_MarkFrameSubSection(f,key) if f then f.smartNavigationFocusKey=key end end
+function SmartNavigation_MarkScrollFrameMaintainPreviousButtonOnScroll(f)
+    if f then f.smartNavMaintainPreviousButtonOnScroll=true end
+end
+function SmartNavigation_SetCustomCursorAnchorPointForFrame(f,anchor)
+    if not f then return end
+    local p,rel,rp,x,y
+    if anchor then p,rel,rp,x,y=anchor:Get() end
+    f["smartNavigationCustomCursorAnchor-point"]=p
+    f["smartNavigationCustomCursorAnchor-relativeTo"]=rel
+    f["smartNavigationCustomCursorAnchor-relativePoint"]=rp
+    f["smartNavigationCustomCursorAnchor-x"]=x
+    f["smartNavigationCustomCursorAnchor-y"]=y
+end
+function SmartNavigation_AddJumpNavigationOverride(button,direction,override)
+    if button and direction then button["smartNavigationOverride-"..direction.dirKey]=override end
+end
+function SmartNavigation_AddIgnoreInputNavigationOverride(button,direction)
+    SmartNavigation_AddJumpNavigationOverride(button,direction,true)
+end
+function SmartNavigation_ClearJumpNavigationOverridesInDirection(button,direction)
+    if button and direction then button["smartNavigationOverride-"..direction.dirKey]=nil end
+end
 Constants={}
 C_Traits={GetConfigIDByTreeID=empty,GetNodeInfo=empty}
-C_TradeSkillUI={IsTradeSkillReady=no,GetAllRecipeIDs=none}
+local TRADESKILL_NAMES={
+    [129]="First Aid",[164]="Blacksmithing",[165]="Leatherworking",[171]="Alchemy",
+    [182]="Herbalism",[185]="Cooking",[186]="Mining",[197]="Tailoring",
+    [202]="Engineering",[333]="Enchanting",[356]="Fishing",[393]="Skinning",
+}
+C_TradeSkillUI={
+    IsTradeSkillReady=no,
+    GetAllRecipeIDs=none,
+    GetFilteredRecipeIDs=none,
+    GetTradeSkillDisplayName=function(line) return TRADESKILL_NAMES[line] end,
+    GetRecipeInfo=empty,
+    GetRecipeCooldown=empty,
+    GetTradeSkillLineForRecipe=empty,
+    GetBaseProfessionInfo=empty,
+    IsTradeSkillLinked=function() return false,nil end,
+    IsTradeSkillGuild=no,
+    IsNPCCrafting=no,
+    GetOnlyShowMakeableRecipes=no,
+    GetOnlyShowSkillUpRecipes=no,
+    GetOnlyShowFirstCraftRecipes=no,
+    GetShowLearned=function() return true end,
+    GetRecipeItemNameFilter=function() return "" end,
+    AnyRecipeCategoriesFiltered=no,
+    AreAnyInventorySlotsFiltered=no,
+    IsRecipeSourceTypeFiltered=no,
+    IsAnyRecipeFromSource=no,
+}
 local function one() return 1 end
 C_GameRules={GetForeverExperiencePreset=one,GetCurrentGameModeRecordID=one,IsHardcoreActive=no,GetActiveGameMode=one}
 C_Calendar.OpenCalendar=empty
 C_QuestLine.RequestQuestLinesForMap=empty
-C_SuperTrack.GetHighestPrioritySuperTrackingType=empty
-C_SuperTrack.IsSuperTrackingUserWaypoint=no
-C_SuperTrack.GetSuperTrackedContent=empty
-C_SuperTrack.GetSuperTrackedVignette=empty
-C_Minimap={GetNumTrackingTypes=zero}
+C_Minimap={GetNumTrackingTypes=zero,GetViewRadius=function() return 100 end}
 
 TOOLTIP_UPDATE_TIME=0.2
 
 C_MapExplorationInfo={GetExploredAreaIDsAtPosition=none}
-C_DeathInfo={GetGraveyardsForMap=none}
+C_DeathInfo={GetGraveyardsForMap=none,GetCorpseMapPosition=empty}
 C_NamePlate={GetNamePlates=none,GetNamePlateForUnit=empty}
-C_CurrencyInfo={GetCurrencyListSize=zero,GetCurrencyInfo=empty}
+C_CurrencyInfo={
+    GetCurrencyListSize=zero,
+    GetCurrencyInfo=empty,
+    GetCoinTextureString=function(amount) return GetMoneyString(amount) end,
+}
 C_AddOns={}
 C_Texture={}
-C_Sound={}
+C_Sound={IsPlaying=no}
 C_GamePad={GetDeviceMappedState=function() return {buttons={}} end,ButtonIndexToBinding=empty,IsEnabled=InputUtil.IsGamepadUIEnabled,GetActiveDeviceID=function() return 1 end}
 local maps=...
 C_Map={GetMapArtID=empty,GetUserWaypoint=empty}
@@ -235,7 +522,7 @@ function C_Map.GetMapInfoAtPosition(id,x,y)
 end
 function C_Map.GetMapWorldSize(id)
     local m=maps[id]
-    if m and m.instance then return m.left-m.right,m.top-m.bottom end
+    if m and m.instance then return m.width,m.height end
     return 0,0
 end
 function C_Map.GetMapChildrenInfo(id)
@@ -258,12 +545,79 @@ function C_Map.GetMapRectOnMap(id,parent)
     end
 end
 function C_Map.GetBestMapForUnit(u) if UnitExists(u) then return (PlayerPosition()) end end
+function C_Map.GetFallbackWorldMapID() return 947 end
+function C_Map.GetAreaInfo() return nil end
+function C_Map.GetMapHighlightInfoAtPosition() return nil end
+function C_Map.GetMapPosFromWorldPos(continentID,worldPos,overrideUiMapID)
+    if not worldPos then return nil end
+    local wx,wy=worldPos.x,worldPos.y
+    if overrideUiMapID then
+        local m=maps[overrideUiMapID]
+        if m and m.instance==continentID then
+            local w,h=C_Map.GetMapWorldSize(overrideUiMapID)
+            if w~=0 and h~=0 then
+                return overrideUiMapID,CreateVector2D((m.left-wy)/w,(m.top-wx)/h)
+            end
+        end
+        return nil
+    end
+    for id,m in pairs(maps) do
+        if m.instance==continentID and m.mapType==3 then
+            local w,h=C_Map.GetMapWorldSize(id)
+            if w~=0 and h~=0 then
+                local x,y=(m.left-wy)/w,(m.top-wx)/h
+                if x>=0 and x<=1 and y>=0 and y<=1 then
+                    return id,CreateVector2D(x,y)
+                end
+            end
+        end
+    end
+end
 function C_Map.GetPlayerMapPosition(id,u)
     local map,x,y=PlayerPosition()
     if id==map and UnitExists(u) then return CreateVector2D(x,y) end
 end
-C_QuestLog={GetQuestsOnMap=none,GetNumQuestWatches=zero,GetNumQuestLogEntries=zero,IsQuestFlaggedCompleted=no,GetAllCompletedQuestIDs=function() return {} end}
-C_ChatInfo={RegisterAddonMessagePrefix=function() return true end}
+local quests,completed={},{}
+function AcceptQuestRecord(id,name,goal)
+    quests[id]={name=name,goal=goal,count=0}
+    FIRE("QUEST_ACCEPTED",id)
+    FIRE("QUEST_LOG_UPDATE")
+end
+function ProgressQuest(id,n)
+    quests[id].count=n
+    FIRE("QUEST_LOG_UPDATE")
+end
+function TurnInQuest(id)
+    assert(quests[id].count>=quests[id].goal)
+    quests[id],completed[id]=nil,true
+    FIRE("QUEST_TURNED_IN",id)
+    FIRE("QUEST_LOG_UPDATE")
+end
+C_QuestLog={
+    GetQuestsOnMap=none,GetNumQuestWatches=zero,GetNumQuestLogEntries=zero,
+    IsQuestFlaggedCompleted=function(id) return completed[id]==true end,
+    GetAllCompletedQuestIDs=function()
+        local ids={}
+        for id in pairs(completed) do ids[#ids+1]=id end
+        return ids
+    end,
+    GetInfo=empty,GetLogIndexForQuestID=empty,GetQuestObjectives=none,
+    GetTitleForQuestID=function(id) return quests[id] and quests[id].name end,
+    IsComplete=function(id) local q=quests[id] return q~=nil and q.count>=q.goal end,
+    IsFailed=no,IsOnQuest=function(id) return quests[id]~=nil end,
+    ReadyForTurnIn=no,RequestLoadQuestByID=empty,UnitIsRelatedToActiveQuest=no,
+}
+function GetQuestLink(id)
+    local title=C_QuestLog.GetTitleForQuestID(id)
+    if title then return format("|cffffff00|Hquest:%d:60|h[%s]|h|r",id,title) end
+end
+GetQuestLogQuestText,GetQuestID=function() return "","" end,zero
+IsQuestCompletable=no
+GetNumActiveQuests,GetActiveTitle,GetActiveQuestID=zero,empty,zero
+GetNumAvailableQuests,GetAvailableQuestInfo=zero,empty
+GetNumQuestChoices,GetNumQuestItems,GetNumQuestRewards,GetQuestItemInfo=zero,zero,zero,empty
+GetRewardMoney,GetRewardXP,GetRewardSkillPoints=zero,zero,zero
+C_ChatInfo={RegisterAddonMessagePrefix=function() return true end,InChatMessagingLockdown=no}
 local cvars={uiScale="1",gamePadEnable="1",nameplateMaxDistance="45",Sound_EnableAllSound="1"}
 function GetCVar(k) return cvars[k] end
 function GetCVarBool(k) return cvars[k]=="1" end
@@ -277,7 +631,6 @@ Minimap:SetPoint("TOPRIGHT")
 DEFAULT_CHAT_FRAME={AddMessage=function(_,text) print(text) end}
 SlashCmdList,UIPanelWindows,UISpecialFrames,StaticPopupDialogs,SOUNDKIT={},{},{},{},{}
 NUM_BAG_SLOTS,BACKPACK_CONTAINER,MAX_PARTY_MEMBERS=4,0,4
-STANDARD_TEXT_FONT=[[Fonts\FRIZQT__.TTF]]
 function UnitExists(u) return u=="player" end
 function UnitName(u) if UnitExists(u) then return "Thrall" end end
 UnitFullName=UnitName
@@ -294,8 +647,40 @@ UnitAffectingCombat=InCombatLockdown
 function GetZoneText() local map=maps[PlayerPosition()] return map and map.name or "" end
 GetRealZoneText,GetSubZoneText=GetZoneText,GetZoneText
 function GetInstanceInfo() return "Kalimdor","none",0,"",0,0,false,1 end
-function GetBindingKey() end
-function GetBindingAction() return "" end
+local DIFFICULTIES={
+    [1]={"Normal","party",false,false,false,false,nil,false,1,5,true},
+    [2]={"Heroic","party",true,false,true,false,nil,false,1,5,true},
+    [9]={"40 Player","raid",false,false,false,false,nil,false,1,40,true},
+    [148]={"20 Player","raid",false,false,false,false,nil,false,1,20,true},
+}
+function GetDifficultyInfo(id)
+    local d=DIFFICULTIES[id]
+    if d then return unpack(d,1,11) end
+end
+function GetGameMessageInfo() end
+function GetBindLocation() return "Orgrimmar" end
+function GetMaxPlayerLevel() return 60 end
+IsXPUserDisabled,IsIndoors=no,no
+local keyBindings={}
+function GetCurrentBindingSet() return 1 end
+function SetBinding(key,cmd)
+    if not key then return false end
+    keyBindings[key]=cmd
+    return true
+end
+function SetBindingClick(key,btn,mouseBtn)
+    if not key then return false end
+    keyBindings[key]=btn and ("CLICK "..btn..":"..(mouseBtn or "LeftButton")) or nil
+    return true
+end
+function SaveBindings() end
+function GetBindingKey(cmd)
+    for k,v in pairs(keyBindings) do if v==cmd then return k end end
+end
+function GetBindingAction(key) return keyBindings[key] or "" end
+function SetOverrideBinding() end
+function IsKeyDown() return false end
+function IsModifiedClick() return false end
 GetNumGroupMembers,GetNumSubgroupMembers=zero,zero
 GetNumFactions,GetNumSkillLines,GetNumQuestLogEntries,GetNumSpellTabs,GetNumBindings=zero,zero,zero,zero,zero
 local shift,ctrl,alt=false,false,false
@@ -305,7 +690,52 @@ function IsControlKeyDown() return ctrl end
 function IsAltKeyDown() return alt end
 function IsModifierKeyDown() return shift or ctrl or alt end
 function GetMouseFoci() return {GetMouseFocus()} end
-IsInGroup,IsInRaid,IsInInstance,IsLoggedIn,IsInGuild,IsPlayerMoving=no,no,no,no,no,no
-UnitIsDeadOrGhost,UnitIsDead,UnitIsGhost,IsMounted,IsFlying,IsSwimming=no,no,no,no,no,no
+IsInGroup,IsInRaid,IsLoggedIn,IsInGuild,IsPlayerMoving=no,no,no,no,no
+function IsInInstance() return false,"none" end
+local dead=false
+function SetDead(value)
+    dead=value
+    FIRE(value and "PLAYER_DEAD" or "PLAYER_ALIVE")
+end
+function UnitIsDead(unit) return unit=="player" and dead end
+UnitIsDeadOrGhost=UnitIsDead
+UnitIsGhost,IsMounted,IsFlying,IsSwimming=no,no,no,no
+function ReloadUI()
+    FIRE("PLAYER_LOGOUT")
+end
+function UnitHealth(u) return UnitExists(u) and 4200 or 0 end
+function UnitHealthMax(u) return UnitExists(u) and 4200 or 0 end
+function UnitPower(u) return UnitExists(u) and 3600 or 0 end
+function UnitPowerMax(u) return UnitExists(u) and 3600 or 0 end
+function UnitPowerType() return 0,"MANA",0,0,1 end
+UnitIsConnected=UnitExists
+function UnitIsUnit(a,b) return a~=nil and a==b and UnitExists(a) end
+function UnitReaction(a,b) if UnitExists(a) and UnitExists(b) then return 5 end end
+function UnitClassification() return "normal" end
+function UnitCreatureType(u) if UnitExists(u) then return "Humanoid",7 end end
+UnitPlayerControlled=UnitExists
+UnitIsTapDenied,UnitInRaid,UnitHasVehicleUI,UnitTargetsVehicleInRaidUI,UnitHasIncomingResurrection=no,no,no,no,no
+function UnitInRange(u) return UnitExists(u),UnitExists(u) end
+UnitThreatSituation,UnitPhaseReason,UnitGetIncomingHeals,UnitGetTotalAbsorbs,UnitGetTotalHealAbsorbs=empty,empty,zero,zero,zero
+function UnitGroupRolesAssigned() return "NONE" end
+CheckInteractDistance=no
+C_FriendList={GetNumFriends=zero,GetFriendInfoByIndex=empty}
+function BNGetNumFriends() return 0,0,0,0 end
+C_BattleNet={GetFriendAccountInfo=empty}
+function GetNumGuildMembers() return 0,0,0 end
+GetGuildRosterInfo,GetChannelName=empty,function() return 0,nil,false end
+RegionalUniqueNamesEnabled,IsActiveBattlefieldArena=no,no
+C_PvP={IsBattleground=no}
+GetActionInfo,GetActionText=empty,function() return "" end
+HasAction=no
+GetMacroInfo,GetMacroBody,GetMacroItem,GetMacroSpell=empty,empty,empty,empty
+function GetMacroIndexByName() return 0 end
+function GetNumMacros() return 0,0 end
+CreateMacro,DeleteMacro,PickupAction,PickupMacro,PlaceAction=zero,empty,empty,empty,empty
+GetShapeshiftForm,GetNumShapeshiftForms,GetShapeshiftFormInfo=zero,zero,empty
+GetFlyoutInfo,GetFlyoutSlotInfo=empty,empty
+function SecureCmdOptionParse(s) return s end
+SpellCanTargetItem=no
+RegisterUnitWatch,SetRaidTargetIconTexture,GetRaidTargetIndex,GetReadyCheckStatus=empty,empty,empty,empty
 issecretvalue,issecrettable=no,no
 PlaySound,PlaySoundFile,StopSound,ClearOverrideBindings,SetOverrideBindingClick=empty,empty,empty,empty,empty

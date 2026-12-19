@@ -1,5 +1,5 @@
 -- The measured combat cases (crates/wowsim-core/src/security.lua, each rule's source beside it)
--- every simulated client runs (tests/lua.rs, tools/test_wowsim.py): set up out of a fight, then
+-- run by tests/lua.rs. Set up out of a fight, then
 -- `cases(fight)` before, in and after one. As in the game a refusal is no Lua error: the call
 -- does nothing (or, for SmartNavigation's hook, the hide still happens), a protected call fires
 -- ADDON_ACTION_BLOCKED, and SmartNavigation's wrapped calls fire nothing. Each refused case has

@@ -1995,9 +1995,13 @@ local function present(slot, keepLive)
 		K.dirty[slot] = true
 		return
 	end
+	local wasDirty = K.dirty[slot]
 	K.dirty[slot] = nil
 	local frame = WC.WindowStore.Built()
-	if slot ~= currentSlot() then return WC.Send("PANEL_SLOTS_CHANGED", frame) end
+	if slot ~= currentSlot() then
+		if not keepLive or wasDirty then WC.Send("PANEL_SLOTS_CHANGED", frame) end
+		return
+	end
 	local ui = K.ui
 	local prior, record = ui and ui.record, activeRecord()
 	local keep = keepLive and prior and record and ui.slot == slot
@@ -2057,7 +2061,10 @@ local function present(slot, keepLive)
 		end
 		K.nav, K.chosen, K.hovered, K.built, K.freeScroll = nil, nil, nil, nil, nil
 	end
-	if not frame or not frame:IsShown() or frame:GetAttribute("tab") ~= frame:GetAttribute("panelTab") then return WC.Send("PANEL_SLOTS_CHANGED", frame) end
+	if not frame or not frame:IsShown() or frame:GetAttribute("tab") ~= frame:GetAttribute("panelTab") then
+		if not keepLive or wasDirty then WC.Send("PANEL_SLOTS_CHANGED", frame) end
+		return
+	end
 	K.drawnLive = live(record)
 	layout({ first = not scroll, follow = follow, live = K.drawnLive })
 	ui = K.ui
@@ -2069,26 +2076,17 @@ local function present(slot, keepLive)
 	end)
 end
 
--- A conversation's panel is one value numbered by its owner, the panel file
--- (src/turn/draft.rs): `rev` orders its revisions, `page` names the page a
--- revision belongs to, `job` the job whose page it is, `writer` the job that wrote
--- the revision (nil for an idle write, which leaves the page its job's). The stream and the
--- inbox's held state carry the same numbers, so a revision no newer than the
--- one saved here was already shown, whichever carrier brings it, before or
--- after a reload. A page's revisions update its history entry in place; a new
--- page is a new entry, opened. Reached only through its two carriers (below).
-local function apply(slot, rev, page, spec, job, writer)
-	slot = slot or currentSlot()
+-- Both carriers bring the same revision. A cancel freezes its writer, even
+-- when an idle edit later updates the same job's page.
+local function apply(msg)
+	local slot, rev, page = msg.slot, msg.rev, msg.page
+	local job = msg.job ~= 0 and msg.job or nil
 	local st = slotState(slot)
-	if type(rev) ~= "number" or rev <= (st.rev or 0) then return end
+	if rev <= (st.rev or 0) then return end
 	st.rev = rev
-	if writer and writer == st.frozen then return end
-	if type(spec) ~= "table" then
-		closePanel(slot)
-		return
-	end
-	local saved = copyData(spec)
-	saved.kind, saved.slot, saved.rev, saved.page, saved.job, saved.writer = nil, nil, nil, nil, nil, nil
+	if msg.writer ~= 0 and msg.writer == st.frozen then return end
+	if not msg.body then return closePanel(slot) end
+	local saved = copyData(msg.body)
 	local top = st.history[#st.history]
 	if top and top.page == page then
 		top.at, top.spec, top.job = time(), saved, job
@@ -2143,25 +2141,21 @@ end
 
 P.Draw = draw
 
--- The panel held in the inbox (src/turn/draft.rs `carry_new`): read at every slot and load
 WC.Link.Handle("panel", function(inbox)
-	apply(inbox.slot, inbox.rev, inbox.page, not inbox.close and inbox or nil, inbox.job ~= 0 and inbox.job or nil,
-		inbox.writer ~= 0 and inbox.writer or nil)
+	apply(inbox)
 	return "panel"
 end)
--- what kept an answer's page from showing (src/agent/spoken.rs)
-WC.Link.Handle("panel_issues", function(inbox)
-	for _, issue in ipairs(inbox.issues or {}) do WC.Send("PANEL_ISSUE", issue) end
-	return "panel declined"
-end)
--- `{ kind = "reload" }`: ReloadUI is protected, so a reload is the player's press of the panel's
--- Reload UI action (K.reload), the agent's own panel kept under it
-WC.Link.Handle("reload", function(inbox)
-	local slot = inbox and inbox.slot or WC.Link.Current() or currentSlot()
+
+function P.Issues(list)
+	for _, issue in ipairs(list) do WC.Send("PANEL_ISSUE", issue) end
+end
+
+-- The player's press of Reload UI keeps the agent's own page underneath.
+function WC.Link.PromptReload()
+	local slot = WC.Link.Current() or currentSlot()
 	K.reload[slot] = true
 	present(slot)
-	return "reload in the panel"
-end)
+end
 
 -- Live value refresh ticker + game events (only while panel is visible on Chat tab).
 if not K.events then
@@ -2187,10 +2181,6 @@ K.events:SetScript("OnUpdate", function(_, dt)
 end)
 
 local mod = WC.Module("AgentPanel")
-mod:On("STREAM_VIEW", function(view)
-	if not view or view.kind ~= 2 or not (view.clear or view.spec) then return end
-	apply(view.slot or "", view.revision, view.page, view.spec, view.job, view.writer)
-end)
 -- a page's job ending (or starting) with no revision of its own: its live state redrawn
 mod:On("JOBS_CHANGED", function()
 	if K.drawnLive ~= nil and K.drawnLive ~= P.IsLive() then present(currentSlot(), true) end

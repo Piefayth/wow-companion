@@ -2,7 +2,7 @@
 
 ## Before updating
 
-The mailbox format and the private Compendium archive (format 20) both changed.
+The mailbox format and the private Compendium archive (format 22) both changed.
 Update the companion, addons, and private `Harvest_Archive` (if used) together
 while WoW is closed. A running companion cannot switch to this version with
 `restart`, and a running WoW client cannot load a recreated startup
@@ -19,7 +19,7 @@ while WoW is closed. A running companion cannot switch to this version with
    Keep your game saves. Keep `inbox.json` and `ledger.json` for account-bound mail.
 3. If you use a private `Harvest_Archive`, rebuild it while WoW is closed from
    the updated source checkout on the PC holding your journal copies:
-   run `python -I tools/guard.py tools/harvest_archive.py` from the checkout root
+   run `wow-companion harvest-archive build` from the checkout root
    and wait for `Built and verified Harvest_Archive`. If verification fails, stop
    before installing. This command leaves your saves and raw journal copies alone.
 4. Unzip this release, run its `wow-companion-setup.exe` and choose **Save and install**
@@ -36,26 +36,31 @@ and `ledger.json` from `%LOCALAPPDATA%\wow-companion` to a backup folder. After
 step 4, log in with the companion stopped, use `/reload` once to save your
 account, then exit WoW normally before step 5.
 
-## Private Harvest archive (format 20)
+## Private Harvest archive (format 22)
 
-Format 20 changes `Harvest_Archive` from `LoadOnDemand: 1` to an eager startup
-addon (`Archive.lua`) and installs it by swapping in a newly created folder.
-Per the measured WoW Forever rule (`docs/game-code-rules.md`, `src/install.rs`,
-`src/dev_load.rs`), WoW reads `.toc` metadata (including `LoadOnDemand`) at game
-startup and cannot load an addon folder created or recreated after launch on
-`/reload`; a full WoW restart is required.
+Format 22 keeps each creature's sightings together and records map sizes so the
+Compendium can read the same grid after a client update. Rebuild the archive
+as described in step 3. WoW discovers its startup folder when the game starts.
 
 The Compendium reads the rebuilt archive during addon loading and folds any
-newer chunks from your save. The archive must match the installed client build.
-Repeat step 3 with WoW closed and relaunch WoW after a client update.
+newer chunks from your save. A client update no longer needs a rebuild: the
+Compendium's checkpoint and the archive stand across client builds.
+
+## Harvest's save stays bounded
+
+Harvest removes a closed journal chunk after the Compendium verifies the
+checkpoint that covers it. With Link installed, Harvest also waits for the
+companion to confirm its copy in `%LOCALAPPDATA%\wow-companion\harvest`.
+Without Link, the checkpoint holds your history. Keep both Harvest and
+Harvest_Checklist saves together when backing up or restoring them.
 
 If you already reloaded or launched WoW with the new addons before rebuilding
 `Harvest_Archive` (or rebuilt it while WoW was running), the Compendium ignores
 older checkpoints and archives, and a running client cannot load the recreated
-startup folder. A complete journal can rebuild in game. If earlier chunks have
-been pruned, you will see a missing-history warning and only the available
+startup folder. A complete journal can rebuild in game. If earlier chunks were
+pruned by an earlier `--prune`, you will see a missing-history warning and only the available
 history, while your old checkpoint stays intact. To recover the full history,
-exit WoW completely, run `python -I tools/guard.py tools/harvest_archive.py`
+exit WoW completely, run `wow-companion harvest-archive build`
 from the updated source checkout until `Built and verified Harvest_Archive`
 prints, then launch WoW again (a `/reload` will not load it).
 

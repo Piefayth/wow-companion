@@ -1,7 +1,8 @@
 use crate::{
     Command,
     addons::{Parsed, Sources},
-    bindings, globals, rules, source,
+    bindings::{self, Analyses},
+    globals, rules, source,
     ui::Names,
 };
 use anyhow::{Context, Result};
@@ -11,6 +12,8 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
+
+mod inbox;
 
 fn compile(path: &Path, bytes: &[u8]) -> Option<String> {
     thread_local! { static VM: mlua::Lua = mlua::Lua::new(); }
@@ -25,8 +28,6 @@ fn compile(path: &Path, bytes: &[u8]) -> Option<String> {
         e => e.to_string(),
     })
 }
-
-pub type Analyses<'a> = BTreeMap<&'a PathBuf, bindings::File<'a>>;
 
 pub fn analyze<'a>(code: &Parsed<'a>) -> Result<Analyses<'a>> {
     code.par_iter()
@@ -51,11 +52,7 @@ pub struct Lua {
 impl Lua {
     pub fn load(cmd: &Command, inventory: &crate::addons::Inventory) -> Result<Self> {
         let paths = cmd.paths();
-        let data = if Path::new("player").is_dir() {
-            PathBuf::from("player")
-        } else {
-            source::checkout()?.join("player")
-        };
+        let data = wow_companion_settings::player_dir().unwrap_or_default();
         let modules = data.join("modules");
         let compile_all = cmd.compile();
         let syntax = matches!(cmd, Command::Luacheck { .. });
@@ -187,6 +184,7 @@ impl Lua {
         let mut targets = self.targets.clone();
         if matches!(cmd, Command::Lint { .. }) {
             targets.retain(|p| self.every.contains(p));
+            inbox::check(code)?;
         }
         let globals_known = std::mem::take(&mut names.globals);
 

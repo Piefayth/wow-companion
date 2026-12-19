@@ -117,7 +117,7 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
         Cmd::Casc { fdid, out } => {
-            let s = wc_nav::casc::Storage::open(None)?;
+            let s = env::storage()?;
             let Some(data) = s.read(fdid)? else {
                 bail!("not in the local storage");
             };
@@ -236,7 +236,7 @@ fn main() -> Result<()> {
             let root = env::checkout_root()?;
             let build_str = match build {
                 Some(b) => b,
-                None => wc_nav::casc::Storage::open(None)?.version,
+                None => env::installed_build()?.version,
             };
             if write {
                 let (d, nbytes) = travel::write(&root, &build_str)?;
@@ -295,7 +295,7 @@ fn main() -> Result<()> {
         Cmd::WalkedpathRegions { build } => {
             let build_str = match build {
                 Some(b) => b,
-                None => wc_nav::casc::Storage::open(None)?.version,
+                None => env::installed_build()?.version,
             };
             let regs = walkedpath::regions(&build_str)?;
             let ordered: BTreeMap<i32, (i32, [f64; 6])> = regs.into_iter().collect();

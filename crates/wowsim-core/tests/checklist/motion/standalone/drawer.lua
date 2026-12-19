@@ -1,0 +1,10 @@
+local win = WC.Window.Built()
+GamepadMode.FrameControlsManager:SetFocus(win)
+tap("Down")
+down("Triangle")
+assert(WC.Drawer.Open(), "Triangle must open neutral WC.Drawer on Compendium without Agent")
+assert(_G.WCConvMenu and _G.WCConvMenu.list and #_G.WCConvMenu.list > 0, "Drawer list empty")
+
+tap("Down")
+down("Back")
+assert(not WC.Drawer.Open(), "Circle must close neutral WC.Drawer")

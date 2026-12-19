@@ -15,7 +15,8 @@ function Resize(size)
     local i,x,y
     if preset then i,x,y=unpack(preset)
     else i=2 x,y=size:match("^(%d+)x(%d+)$") end
-    WowCompanionAgentDB.windowSize=i
+    WowCompanionWindowDB=WowCompanionWindowDB or {}
+    WowCompanionWindowDB.windowSize=i
     w:SetSize(assert(tonumber(x)),assert(tonumber(y)))
     w:ClearAllPoints()
     w:SetPoint("CENTER",UIParent)
@@ -65,19 +66,20 @@ function Navigate(screen,arg)
     if family=="agent" then screen=key end
     local show=WC.Companion.ShowTab
     if screen=="chat" or screen=="panel" or screen=="more" then
-        if screen~="panel" then WC.Panel.Close("") end
-        show("Chat")
+        WC.Panel.Close("")
         if screen=="panel" then
-            -- the panel as the inbox carries it (src/turn/draft.rs `carry`), a new page each
-            -- time: the message, not an addon's function, so the latency gate's base takes it too
-            PANEL_REV = (PANEL_REV or 0) + 1
-            WC.Link.Run({kind="panel", slot="", rev=PANEL_REV, page=PANEL_REV, title="Rugged Leather",lead="Silithus skinning and Horde AH snapshot",sections={
+            -- R2 measures focus paging on a restored page. The saved history
+            -- is the same input for both revisions of the addons under test.
+            local spec={title="Rugged Leather",lead="Silithus skinning and Horde AH snapshot",sections={
                 {kind="chart",item=8170},
                 {kind="facts",label="Market",rows={{label="Lowest buyout",kind="money",copper=1435},{label="Listed now",kind="count",n=2198}}},
-                {kind="list",label="Items and spots",items={{to="item:8170",note="20 in bags"},{to="npc:11737",note="Silithus"}}}
-            }})
+                {kind="list",label="Items and spots",entries={{to="item:8170",note="20 in bags"},{to="npc:11737",note="Silithus"}}}
+            }}
+            WowCompanionPanelsDB.panels[""]={rev=1,open=true,active=1,history={{at=time(),page=1,spec=spec}}}
         end
+        show("Chat")
         refresh()
+        if screen=="panel" then assert(WC.Panel.Frame():IsShown()) end
     elseif screen=="settings" then show("Settings")
     elseif family=="compendium" then
         WC.Panel.Close("")
@@ -99,7 +101,22 @@ function Navigate(screen,arg)
     else error("Unknown screen "..screen) end
     ShowUIPanel(window())
 end
+function VerifyArchive()
+    if not C_AddOns.DoesAddOnExist("Harvest_Archive") then return end
+    local db = HarvestArchiveDB
+    assert(C_AddOns.IsAddOnLoaded("Harvest_Archive") and type(db) == "table",
+        "Harvest_Archive did not load HarvestArchiveDB")
+    local expected = HarvestChecklist and HarvestChecklist.Checkpoint and HarvestChecklist.Checkpoint.FORMAT
+    if expected and db.format ~= expected then
+        error(("Harvest_Archive format %s does not match expected %s"):format(tostring(db.format), expected))
+    end
+end
 local start
+-- The Problems list is kept through reloads (Board.lua), so a save brings the past's: they are not this session's.
+function SavesLoaded()
+    local saved=WowCompanionDB and WowCompanionDB.problems
+    start=saved and saved[1]
+end
 function Diagnostics(clear)
     local problems={}
     local all=WC and WC.Problems() or {}
@@ -118,7 +135,8 @@ function Live()
     local c=tool and tool:Top()
     local counter=WC.Kept("RowOwners").Counter
     local edit=GetCurrentKeyBoardFocus()
-    return {tab=w:GetAttribute("tab"),comp_top=top and top.place.id or "",counter_top=c and (c.title or c.name or c.key) or "",
+    local m=w.usageMeters
+    return {meters=m and {w.modelBadge:IsVisible(),m.context,m.five,m.week},tab=w:GetAttribute("tab"),comp_top=top and top.place.id or "",counter_top=c and (c.title or c.name or c.key) or "",
         counter_id=c and c.id,counter_rows=counter and counter.items and #counter.items or 0,
         panel_open=not not WC.Panel.IsOpen(),panel_focused=not not WC.Panel.Focused(),
         menu_open=not not (WC.Drawer.Open() or _UI_ACTIVE_MENU),tooltip_shown=GameTooltip:IsShown(),

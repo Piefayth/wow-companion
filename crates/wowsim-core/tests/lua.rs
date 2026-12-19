@@ -1,5 +1,7 @@
 #![cfg(feature = "lua")]
 use serde_json::Value as Json;
+#[path = "shared/taint.rs"]
+mod taint;
 use wowsim_core::{
     assets::Assets,
     lua_ffi::Result,
@@ -20,6 +22,22 @@ fn refuses_to_run_under_a_companion_tool() {
     assert!(
         error.contains("tools/harvest_archive.py was run by our Rust and cannot run wowsim"),
         "{out:?}"
+    );
+}
+
+#[test]
+fn host_apis_are_current() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_wowsim"))
+        .env_remove("WOWSIM_ADDONS")
+        .arg("host-apis")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let listed =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/host_apis.txt")).unwrap();
+    assert!(
+        String::from_utf8_lossy(&out.stdout) == listed.replace("\r\n", "\n"),
+        "crates/wowsim-core/host_apis.txt is stale: write `wowsim host-apis` into it"
     );
 }
 
@@ -117,6 +135,49 @@ fn canonical_handles_events_timer_hooks_and_geometry() -> Result<()> {
 }
 
 #[test]
+fn auction_posts_complete_once_per_listing_without_confirmation() -> Result<()> {
+    let mut sim = simulator();
+    sim.exec(
+        r#"
+        SetBag(0, 16, {{id=8170,count=20},{id=14047,count=1}})
+        local f=CreateFrame("Frame")
+        f:RegisterEvent("AUCTION_HOUSE_AUCTION_CREATED")
+        receipts={}
+        f:SetScript("OnEvent", function(_, _, id) table.insert(receipts,id) end)
+        local leather=ItemLocation:CreateFromBagAndSlot(0,1)
+        local cloth=ItemLocation:CreateFromBagAndSlot(0,2)
+        assert(C_AuctionHouse.PostCommodity(leather,1,20,1400)==false)
+        assert(C_AuctionHouse.PostItem(cloth,2,1,100,200)==false)
+        assert(#receipts==0)
+        "#,
+    )?;
+    sim.tick(1. / 60.)?;
+    sim.exec("assert(#receipts==2 and receipts[1]~=receipts[2])")
+}
+
+#[test]
+fn action_button_cooldowns_and_texture_ids() -> Result<()> {
+    simulator().exec(
+        r#"
+        local button=CreateFrame("Button",nil,UIParent,"ActionButtonTemplate")
+        assert(button.cooldown and button.chargeCooldown and button.cooldown~=button.chargeCooldown)
+        for _,cd in ipairs({button.cooldown,button.chargeCooldown}) do
+            assert(cd:IsObjectType("Cooldown") and cd:IsObjectType("Frame"))
+            cd:SetSwipeColor(0,0,0)
+            cd:SetDrawEdge(false)
+            cd:Clear()
+            assert(not cd:IsShown())
+        end
+        local icon=button.icon
+        icon:SetTexture(134256)
+        assert(icon:GetTextureFileID()==134256)
+        icon:SetTexture("Interface/Icons/INV_Gizmo_02")
+        assert(icon:GetTextureFileID()==nil)
+        "#,
+    )
+}
+
+#[test]
 fn combat_and_hardware_boundaries() -> Result<()> {
     let mut sim = simulator();
     sim.exec(
@@ -194,57 +255,18 @@ fn companion_pages_and_real_taint_audit() -> Result<()> {
                 .any(|p| p != [14, 15, 18, 255])
         );
     }
-    // As the audit is used in the game: what a clean boot leaves is its baseline, each line an
-    // addon's write by design (taint_known.txt); a new write into a table one of Blizzard's
-    // globals reached before the first addon is a new line (finding 12: the controls manager was
-    // never walked before).
-    let clean = audit(&mut sim)?;
-    let unknown: Vec<&String> = clean.iter().filter(|h| !known_write(h)).collect();
-    assert!(unknown.is_empty(), "a clean boot's addon writes into Blizzard's tables: {unknown:?}");
+    let clean = taint::clean(&mut sim)?;
     sim.exec("C_Sound.probe=true GamepadMode.FrameControlsManager.probe=true")?;
-    let after = audit(&mut sim)?;
+    let after = taint::writes(&mut sim)?;
     assert_eq!(after.len(), clean.len() + 2, "{after:?}");
     for path in ["C_Sound.probe", "GamepadMode.FrameControlsManager.probe"] {
         assert!(after.iter().any(|h| h.ends_with(&format!("\t{path}"))), "{path}: {after:?}");
     }
-    // A Lua field written on one of Blizzard's frames (game-code-rules.md's first rule). The audit
-    // walks tables and this client's frames are userdata, so the model lists them itself.
-    let frames = |sim: &mut Simulator| -> Result<Vec<String>> {
-        let out = sim.eval_json("return SIM_FRAME_WRITES()", "@frames", &Json::Null)?;
-        Ok(out.as_array().into_iter().flatten().map(|h| h.as_str().unwrap().to_string()).collect())
-    };
-    let clean = frames(&mut sim)?;
-    let unknown: Vec<&String> = clean.iter().filter(|h| !known_write(h)).collect();
-    assert!(unknown.is_empty(), "Lua fields written on Blizzard's frames: {unknown:?}");
     sim.exec("UIParent.probeField = true")?;
-    let after = frames(&mut sim)?;
-    assert_eq!(after.len(), clean.len() + 1, "{after:?}");
+    let after = taint::writes(&mut sim)?;
+    assert_eq!(after.len(), clean.len() + 3, "{after:?}");
     assert!(after.contains(&"Addon\tUIParent.probeField".to_string()), "{after:?}");
     Ok(())
-}
-
-/// One run of the real TaintAudit.lua: its lines, as it sorts them.
-fn audit(sim: &mut Simulator) -> Result<Vec<String>> {
-    sim.exec("WowCompanion_TaintAudit.Start()")?;
-    for _ in 0..8 {
-        sim.tick(0.016)?;
-    }
-    let result = sim.eval_json("return WowCompanion_TaintAudit.result", "@check", &Json::Null)?;
-    assert_eq!(result["done"], Json::Bool(true));
-    let hits: Vec<String> = result["hits"]
-        .as_array()
-        .map(|a| a.iter().map(|h| h.as_str().unwrap().to_string()).collect())
-        .unwrap_or_default();
-    assert_eq!(result["count"], Json::from(hits.len() as u64));
-    Ok(hits)
-}
-
-/// The writes a clean boot of every addon leaves in Blizzard's tables (the simulated clients share
-/// the list, tools/wowsim/client.py `taint_writes`): each one is an addon's by design, with why.
-fn known_write(hit: &str) -> bool {
-    include_str!("taint_known.txt")
-        .lines()
-        .any(|l| !l.starts_with('#') && l.trim_end() == hit)
 }
 
 /// The measured combat cases (docs/taint-model.md, docs/game-code-rules.md), each refused case with
@@ -265,25 +287,14 @@ fn measured_combat_cases() -> Result<()> {
 #[test]
 fn protected_templates_follow_blizzards_xml() {
     use std::collections::{BTreeMap, BTreeSet};
-    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let common = std::process::Command::new("git")
-        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
-        .current_dir(&here)
-        .output()
-        .unwrap();
-    let main = std::path::PathBuf::from(String::from_utf8(common.stdout).unwrap().trim()).join("..");
-    let ui = [here, main]
-        .map(|r| r.join("docs/wow-ui-source/Interface"))
-        .into_iter()
-        .find(|p| p.is_dir())
-        .expect("Blizzard's UI source is not cloned (docs/wow-ui-source in the main checkout)");
+    let ui = wowsim_core::pack::ui::source().unwrap();
     fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
         let at = tag.find(&format!(" {name}=\""))? + name.len() + 3;
         tag[at..].split('"').next()
     }
     let mut templates: BTreeMap<String, (Vec<String>, bool)> = BTreeMap::new();
     // the game's UI only: an addon whose TOC says `## AllowLoad: Glue` is the login screen's
-    let mut dirs: Vec<std::path::PathBuf> = std::fs::read_dir(ui.join("AddOns"))
+    let mut dirs: Vec<std::path::PathBuf> = std::fs::read_dir(ui)
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|addon| {
@@ -317,17 +328,18 @@ fn protected_templates_follow_blizzards_xml() {
             }
         }
     }
-    fn protected(name: &str, all: &BTreeMap<String, (Vec<String>, bool)>, depth: u32) -> bool {
-        depth < 64
-            && all.get(name).is_some_and(|(parents, own)| {
-                *own || parents.iter().any(|p| protected(p, all, depth + 1))
-            })
+    let mut derived = BTreeSet::new();
+    loop {
+        let before = derived.len();
+        for (name, (parents, own)) in &templates {
+            if *own || parents.iter().any(|p| derived.contains(p.as_str())) {
+                derived.insert(name.as_str());
+            }
+        }
+        if derived.len() == before {
+            break;
+        }
     }
-    let derived: BTreeSet<&str> = templates
-        .keys()
-        .filter(|n| protected(n, &templates, 0))
-        .map(String::as_str)
-        .collect();
     let model = include_str!("../src/security.lua");
     let list = model.split("local PROTECTED_TEMPLATES = {}").nth(1).unwrap();
     let list = &list[list.find("[[").unwrap() + 2..list.find("]]").unwrap()];
@@ -833,17 +845,9 @@ fn full_companion_boot_arena_restore_is_byte_exact() -> Result<()> {
         r#"
         assert(PLANTED_LEAK == nil and C_Sound.probe == nil)
         assert(not WowCompanionLog or not WowCompanionLog:IsVisible())
-        WowCompanion_TaintAudit.Start()
     "#,
     )?;
-    for _ in 0..8 {
-        full.tick(0.016)?;
-    }
-    let hits = full.eval_json("return WowCompanion_TaintAudit.result.hits", "@c", &Json::Null)?;
-    for hit in hits.as_array().into_iter().flatten() {
-        assert!(known_write(hit.as_str().unwrap()), "{hit}");
-    }
-
+    taint::clean(&mut full)?;
     // Exact repeatability without running GC on restore.
     let measure = r#"
         collectgarbage("stop")
@@ -1366,4 +1370,50 @@ fn secure_handlers_and_numbered_macros_are_addon_work() -> Result<()> {
         assert_eq!(press(200)? - warm, 400);
     }
     sim.exec("assert(total==20100 and TestSecure:GetAttribute('sum')==total)")
+}
+
+/// The game API stand-in's CBOR is native (a C call in the game, never Lua instructions). cbor.lua
+/// is the same codec for the Lua-only runtimes (tools/luagame.py, crates/wc-nav): byte for byte the
+/// same encoding, and each reads what the other wrote.
+#[test]
+fn native_cbor_matches_the_lua_codec() -> Result<()> {
+    let mut sim = simulator();
+    sim.exec(concat!(
+        "LUA_CBOR=(function()\n",
+        include_str!("../src/cbor.lua"),
+        "\nreturn {serialize=serialize,decode=decode} end)()"
+    ))?;
+    sim.exec(
+        r#"
+ local N,L=C_EncodingUtil,LUA_CBOR
+ local function same(a,b)
+    if type(a)~="table" or type(b)~="table" then return a==b or a~=a and b~=b end
+    for k,v in pairs(a) do if not same(v,b[k]) then return false end end
+    for k in pairs(b) do if a[k]==nil then return false end end
+    return true
+ end
+ local bytes={} for i=0,255 do bytes[#bytes+1]=string.char(i) end
+ local deep={} local t=deep for i=1,40 do t.next={i} t=t.next end
+ local values={0,1,23,24,255,256,65535,65536,4294967295,4294967296,2^53,2^53+2,-1,-24,-25,-256,-257,-2^53,-2^53-2,
+    0.5,-1.5,1e300,-1e-300,4.9e-324,1/0,-1/0,"","abc",table.concat(bytes),true,false,
+    {},{1,2,3},{1.5,"x",false},{a=1},{[0]=1},{[2]=2},{[1]=1,[3]=3},{[2.5]="x"},{1,2,n=2},deep,{{},{{}},{a={b={c={}}}}}}
+ for i,v in ipairs(values) do
+    local n,l=N.SerializeCBOR(v),L.serialize(v)
+    -- a map's order is its table's: one table walked by both gives the same bytes
+    assert(n==l,"value "..i.." encoded differently")
+    assert(same(N.DeserializeCBOR(l),v) and same(L.decode(n),v),"value "..i.." read back differently")
+ end
+ local nan=N.DeserializeCBOR(N.SerializeCBOR(0/0)) assert(nan~=nan and N.SerializeCBOR(0/0)==L.serialize(0/0))
+ assert(N.SerializeCBOR(-0)==L.serialize(-0) and N.SerializeCBOR(print)==L.serialize(print))
+ -- what other writers write: half and single floats, a tag, a simple value, byte strings
+ local function hex(h) return (h:gsub("%x%x",function(x) return string.char(tonumber(x,16)) end)) end
+ for _,h in ipairs({"f93c00","f9c400","f97c00","f9fc00","f90001","fa3fc00000","fa7f800000","fa00000001",
+    "c101","f818","4401020304","9f","f6","f7","1b0020000000000001","3b0020000000000001"}) do
+    local okN,n=pcall(N.DeserializeCBOR,hex(h))
+    local okL,l=pcall(L.decode,hex(h))
+    if okN then assert(okL and same(n,l),h.." read differently") end
+ end
+ assert(not pcall(N.DeserializeCBOR,hex("830102")),"a short array is refused")
+ "#,
+    )
 }

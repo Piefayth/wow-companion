@@ -103,7 +103,7 @@ pub(crate) fn run_from_copy() -> io::Result<Option<io::Result<()>>> {
 /// The mutex callback signals the incumbent. Until this check succeeds,
 /// nothing may announce a handover or replace a recovery file.
 pub(crate) fn acquire(addons: &Path, agents: bool) -> io::Result<wow_companion_settings::platform::Lock> {
-    let local = wow_companion_settings::dir().ok_or_else(|| io::Error::other("no LOCALAPPDATA"))?;
+    let local = wow_companion_settings::resolve_dir()?;
     wow_companion_settings::Settings::read()?;
     wow_companion_settings::blizzard::read()?;
     wow_companion_settings::harvest::read()?;
@@ -139,6 +139,7 @@ fn incompatible_candidate_leaves_the_incumbent_running() {
         fs::write(&path, broken).unwrap();
         let mut candidate = std::process::Command::new(env::current_exe().unwrap())
             .args(["--exact", "restart::candidate", "--ignored"])
+            .env_remove(wow_companion_settings::DATA_DIR)
             .env("LOCALAPPDATA", &root).env("WOW_COMPANION_READY_FILE", &flag)
             .env("WC_TEST_CANDIDATE", &root).stdout(std::process::Stdio::piped()).spawn().unwrap();
         let incumbent = lifecycle::Lifetime::from_identity(None).unwrap();

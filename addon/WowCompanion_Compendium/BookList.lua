@@ -461,11 +461,14 @@ local function layCols(items, W)
 			if lw > g.floor then g.floor = lw end
 		end
 	end
-	function c.to(i)
+	function c.to(i, pace)
 		while c.j < i do step() end
 		local g = c.groups[i]
 		if not g or g.mode then return end
-		while c.g == g and c.j < #items do step() end
+		while c.g == g and c.j < #items do
+			step()
+			if pace then pace() end
+		end
 		if c.g == g and c.j >= #items then
 			close()
 			c.g = nil
@@ -956,7 +959,7 @@ local function layOn(enough,L,pace)
 			it = Row.Display(C.BookStore.read(L.reader or getReader(),List.resolve,it), items, i, L.here)
 			items[i] = it
 		end
-		L.cols.to(i)
+		L.cols.to(i, pace)
 		local s = { item = i, group = L.cols.groups[i] }
 		if it.heading or it.note then
 			close()
@@ -1043,13 +1046,16 @@ local function layout(items, reader)
 end
 -- Prepare a private layout. A newer query or page can discard it at
 -- any yield without affecting the current cursor, slots or buttons.
-function Rows.stage(specs,pace,reader)
-	local items = Row.Slots(specs,pace)
+local function stage(specs,pace,reader)
 	if not (st.content and host and host.isPageVisible()) then return end
+	local items = Row.Slots(specs,pace)
 	local L = layout(items, reader or C.BookStore.reader())
 	local hi = Rows.viewH()+1
 	layOn(function() return L.y>hi and L.tileCol==0 end,L,pace)
-	Rows.kept[specs] = L
+	return L
+end
+function Rows.stage(specs,pace,reader)
+	Rows.kept[specs] = stage(specs,pace,reader)
 end
 function Rows.layRows(specs)
 	if specs then
@@ -1064,12 +1070,64 @@ function Rows.layRows(specs)
 	Rows.paint()
 end
 
-function Rows.show(specs, ent)
+local function kept(specs, ent)
+	local k = Rows.kept[specs]
+	if k and k.W == st.content:GetWidth() and k.fonts == fonts() and k.combat == WC.InCombat() and k.here == ent.place.id then
+		return k
+	end
+end
+
+-- Find the same record after a reorder. A mouse list starts unselected.
+local function selection(L, ent, pace)
+	local mouse = WC.Mouse()
+	if mouse and not ent.cursor or ent.row == 0 then return 0 end
+	local want = max(1, ent.row or 1)
+	layOn(function() return #L.stops >= want end, L, pace)
+	if #L.stops == 0 then return 0 end
+	want = min(want, #L.stops)
+	if ent.cursor and S.Ident(L.items,L.stops[want]) ~= ent.cursor then
+		local i = 1
+		while true do
+			if i > #L.stops then
+				if L.done then
+					if mouse then return 0 end
+					break
+				end
+				layOn(function() return #L.stops >= i end,L,pace)
+			elseif S.Ident(L.items,L.stops[i]) == ent.cursor then
+				want = i
+				break
+			else
+				i = i + 1
+				if pace then pace() end
+			end
+		end
+	end
+	if not ent.cursor and not visibleSlot(L.slotOf[want], st.restoreScroll or st.vscroll)
+		or mouse and Row.PointerLit(L.items[L.stops[want]]) then return 0 end
+	return want
+end
+
+function Rows.prepare(specs, ent, reader, pace)
+	local L = kept(specs, ent)
+	if not L then L = stage(specs, pace, reader) end
+	if not L then return end
+	-- A layout already on screen belongs to input. Never suspend while changing it.
+	if L == st.rowsLaid then return L.items, Rows.shownItem(), nil, #L.stops>0 end
+	Rows.kept[specs] = nil
+	local hi = (st.restoreScroll or st.vscroll) + Rows.viewH() + 1
+	layOn(function() return L.y>hi and L.tileCol==0 end,L,pace)
+	local stop = selection(L, ent, pace)
+	Rows.kept[specs] = L
+	return L.items, L.items[L.stops[stop]], stop, #L.stops>0
+end
+
+function Rows.show(specs, ent, prepared, stop)
 	local moved = st.wordsAt
 	st.wordsAt = nil
 	st.lastSpecs = specs
-	local k = Rows.kept[specs]
-	if k and k.W == st.content:GetWidth() and k.fonts == fonts() and k.combat == WC.InCombat() and k.here == ent.place.id then
+	local k = kept(specs, ent)
+	if k then
 		k.reader = nil
 		if k == st.rowsLaid and st.items == k.items and not moved and st.mouse == WC.Mouse()
 			and st.paintedTop == st.vscroll and st.paintedHeight == Rows.viewH() then
@@ -1086,32 +1144,8 @@ function Rows.show(specs, ent)
 	else
 		Rows.layRows(specs)
 	end
-	-- Restore the same record in either mode. A new mouse list starts unselected.
-	local mouse = WC.Mouse()
-	st.sel = 0
-	if ent.cursor or not mouse then Rows.layStop(max(1, ent.row or 1)) end
-	if (ent.cursor or not mouse) and #st.stops > 0 and ent.row ~= 0 then
-		local want = max(1, min(ent.row or 1, #st.stops))
-		if ent.cursor then
-			-- (its thing where it stood, else among the stops laid, else laid on to it)
-			local at = Rows.ident(want) == ent.cursor and want or nil
-			local i = 1
-			while not at do
-				if i > #st.stops then
-					if st.rowsLaid.done then break end
-					Rows.layStop(i)
-				elseif Rows.ident(i) == ent.cursor then at = i
-				else i = i + 1 end
-			end
-			if at then want = at elseif mouse then want = nil end
-		end
-		-- the mouse's selection is never a door, tile or command the cursor stood on
-		if want and (ent.cursor or visibleSlot(st.slotOf[want], st.restoreScroll or st.vscroll))
-			and not (mouse and Row.PointerLit(st.items[st.stops[want]])) then
-			st.sel = want
-			ent.row, ent.cursor = want, Rows.ident(want)
-		end
-	end
+	st.sel = prepared == st.items and stop or selection(st.rowsLaid, ent)
+	if st.sel > 0 then ent.row, ent.cursor = st.sel, Rows.ident(st.sel) end
 	local pointed = Rows.pointerRow()
 	st.hoverAt = pointed and pointed.stop
 	local lit = Rows.shownStop()
@@ -1120,7 +1154,7 @@ function Rows.show(specs, ent)
 		Rows.setScroll(st.restoreScroll)
 		st.restoreScroll = nil
 	end
-	if st.sel > 0 and not mouse and not visibleSlot(st.slotOf[st.sel], st.vscroll) then inView(st.sel) end
+	if st.sel > 0 and not WC.Mouse() and not visibleSlot(st.slotOf[st.sel], st.vscroll) then inView(st.sel) end
 end
 -- Include tooltip-only rows in pointer lookup, never in the stop list.
 function Rows.pointerRow()

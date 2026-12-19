@@ -36,6 +36,9 @@ const PRIORITY_CLASS: u32 = 0x20;
 const PROCESS_MEMORY: u32 = 0x100;
 const JOB_MEMORY: u32 = 0x200;
 const KILL_ON_CLOSE: u32 = 0x2000;
+/// Lets a child started with CREATE_BREAKAWAY_FROM_JOB leave: only the shared services (the
+/// ticket broker, the compiler cache server) do, so they outlive the build that started them.
+const BREAKAWAY_OK: u32 = 0x0800;
 pub const EXTENDED_LIMITS: u32 = 9;
 
 #[link(name = "kernel32")]
@@ -53,7 +56,7 @@ pub fn check(ok: i32) -> io::Result<()> {
 pub fn create(each: usize, total: Option<usize>) -> io::Result<OwnedHandle> {
     let limits = Extended {
         basic: Basic {
-            flags: PROCESS_MEMORY | PRIORITY_CLASS | KILL_ON_CLOSE | if total.is_some() { JOB_MEMORY } else { 0 },
+            flags: PROCESS_MEMORY | PRIORITY_CLASS | KILL_ON_CLOSE | BREAKAWAY_OK | if total.is_some() { JOB_MEMORY } else { 0 },
             priority: BELOW_NORMAL,
             ..Basic::default()
         },
@@ -83,10 +86,9 @@ pub fn assign(job: &OwnedHandle, process: RawHandle) -> io::Result<()> {
     check(unsafe { AssignProcessToJobObject(job.as_raw_handle(), process) })
 }
 
-pub fn join() -> io::Result<()> {
-    let job = create(EACH, Some(TOTAL))?;
-    // SAFETY: both handles are valid for the call. Keep the kill-on-close handle
-    // until process teardown so sibling steps share one aggregate limit.
+pub fn join(total: Option<usize>) -> io::Result<()> {
+    let job = create(EACH, total)?;
+    // SAFETY: both handles are valid for the call. Keep the kill-on-close handle until exit.
     assign(&job, unsafe { GetCurrentProcess() })?;
     let _ = job.into_raw_handle();
     Ok(())

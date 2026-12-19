@@ -19,40 +19,9 @@ from wowsim.world import (
     WorldState,
 )
 
-_STORYBOARD_EXPORTS = frozenset({
-    "FILMSTRIP_SCENARIOS",
-    "STORYBOARD_ORDER",
-    "CaptureEntry",
-    "DiffEntry",
-    "DiffReport",
-    "FilmstripFrame",
-    "FilmstripReport",
-    "FilmstripStep",
-    "StoryboardReport",
-    "compare_images",
-    "diff_storyboards",
-    "generate_storyboard",
-    "record_filmstrip",
-    "run_filmstrip",
-})
-
-
-def __getattr__(name: str):
-    if name in _STORYBOARD_EXPORTS:
-        from wowsim import storyboard
-        return getattr(storyboard, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
 __all__ = [
     "AddonSpec",
     "AuctionListing",
-    "CaptureEntry",
-    "DiffEntry",
-    "DiffReport",
-    "FILMSTRIP_SCENARIOS",
-    "FilmstripFrame",
-    "FilmstripReport",
-    "FilmstripStep",
     "ItemDef",
     "LUA51_CONST_LIMIT",
     "LinkBridge",
@@ -61,16 +30,9 @@ __all__ = [
     "MerchantEntry",
     "QuestEntry",
     "QuestObjective",
-    "STORYBOARD_ORDER",
-    "StoryboardReport",
     "WoWSim",
     "WorldState",
-    "compare_images",
     "count_lua51_constants",
-    "diff_storyboards",
     "discover_companion_addons",
-    "generate_storyboard",
     "parse_toc",
-    "record_filmstrip",
-    "run_filmstrip",
 ]

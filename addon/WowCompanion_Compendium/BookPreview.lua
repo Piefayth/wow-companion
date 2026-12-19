@@ -35,7 +35,7 @@ local function presentation(e, map, placed)
 	return placed, opts
 end
 local function factLines(it, subject)
-	local out = {}
+	local out, where = {}
 	local e = subject and subject.e or it and it.e
 	local map, placed = subject and subject.map, subject and subject.placed
 	local pmap, px, py = player()
@@ -91,8 +91,8 @@ local function factLines(it, subject)
 	if about ~= "" then out[#out + 1] = about end
 	if it.why then out[#out + 1] = it.why end
 	if map and map == pmap then
-		st.previewWhere = not subject.pending and whereWords(placed, px, py, true, true) or nil
-		out[#out + 1] = subject.pending and "Finding where it stands" or st.previewWhere
+		where = not subject.pending and whereWords(placed, px, py, true, true) or nil
+		out[#out + 1] = subject.pending and "Finding where it stands" or where
 	elseif map then
 		out[#out + 1] = ("In %s"):format(zoneName(map))
 	else
@@ -117,7 +117,7 @@ local function factLines(it, subject)
 	if not it.todoWords then
 		for _, g in ipairs(gapsOf(e)) do out[#out + 1] = ("? %s"):format(g.words) end
 	end
-	return out
+	return out, where
 end
 -- the item the preview is about: the Chart's, the row's (an item row), else the page's (an item's)
 local function previewItem(it, top)
@@ -375,7 +375,80 @@ local function chartFilters(ent)
 	if not separate then st.chartHouse:SetLabel("Filters") end
 end
 
-local function previewContents()
+local function mapFacts(it,items,ent,model,target,linked,pageThing,hasStops,pace)
+	local habitat = pageThing and it and it.zone and pageThing.maps[it.zone]
+	-- A specific point (e.g. a flight stop) owns its map even if it links to an NPC.
+	-- Otherwise resolve the selected record once for both the map and its captions.
+	local sub, rowSubject
+	local reader = getReader()
+	if it and not it.e and it.map and it.placed then
+		-- a place of no thing (where a quest's objective ticked): its spots, marked with the row's art
+		sub = { map = it.map, placed = it.placed, atlas = it.atlas, set = items }
+	elseif linked or (it and it.e and it.map) then
+		sub = Store.read(reader,P.subject,it.e or Store.entryOf(target), it.map, it.placed, it.service)
+		if not sub then
+			local linkedEntry = it.e or Store.entryOf(target)
+			return { item = it, missing = linkedEntry and Fmt.context(linkedEntry) or Store.known() and "Location unknown" or "Finding location" }
+		end
+		sub.set = items
+		rowSubject = sub
+	elseif it and it.zone then
+		sub = habitat and Store.read(reader,P.subject,pageThing, it.zone) or { map = it.zone, whole = true }
+	elseif ent.place.kind == "thing" then
+		sub = Store.read(reader,P.subject,pageThing)
+		if not pageThing then
+			for _, x in ipairs(items) do
+				if pace then pace() end
+				if x.e and x.map then
+					local placed = x.placed or placeOf(x.e,x.map,reader)
+					if B.Place(placed) then
+						sub = { e = x.e, map = x.map, placed = placed, set = items }
+						break
+					end
+					sub = sub or { e = x.e, map = x.map, set = items }
+				end
+			end
+		end
+	end
+	if not sub and ent.place.kind == "list" and ent.place.set == "zone" and type(ent.place.arg) == "number"
+		and not (model and model.waiting and not hasStops) then
+		sub = { map = ent.place.arg, whole = true, set = items }
+	end
+	if not sub and (ent.place.kind == "home" or (ent.place.set == "nearby" and not (model and model.waiting and not hasStops))) then
+		sub = { map = player(), set = items, overview = true }
+	end
+	local lines, thingRows, zoneRows, where
+	local rowHasOwn = rowSubject or it and (it.e or it.tile or it.zone or it.why or (it.whyLines and #it.whyLines > 0))
+	if sub and sub.placed and sub.placed.reference then
+		lines = { C.Claims.LEGEND }
+	elseif ent.place.kind == "home" and not rowSubject then
+		-- Home's picture names what it shows (the place), never the row's own words ("Find anything")
+		lines = { ("|cffffd100%s|r"):format(zoneName(sub.map) or "") }
+		zoneRows = zoneFactRows(sub.map)
+	elseif pageThing and (not rowHasOwn or it.e == pageThing or habitat) then
+		-- Keep the headline facts when selecting a habitat.
+		local subject = sub or { e = pageThing }
+		thingRows, where = Entity.thingFactRows(subject, presentation(pageThing, subject.map, subject.placed))
+		lines = {}
+	else
+		lines, where = factLines(it, rowSubject)
+		if not sub and #lines == 0 and ent.place.kind == "thing" then
+			lines[1] = (Store.known() and not (host and host.isWaiting())) and "Location unknown" or Fmt.PENDING
+		end
+	end
+	return { item=it, subject=sub, lines=lines, thingRows=thingRows, zoneRows=zoneRows, where=where }
+end
+
+function Preview.prepare(ent, model, items, it, hasStops, pace)
+	if not items or not model or model.pendingModel or ent.place.set == "spells" or it and it.link or previewItem(it,ent) then return end
+	local target = it and it.dest and it.dest.place.key
+	if target and (target:match("^spell:") or target:match("^recipe:")) then return end
+	local linked = target and (target:match("^npc:") or target:match("^object:"))
+	local pageThing = ent.place.kind == "thing" and P.thingOf(ent.place.key) or nil
+	return mapFacts(it,items,ent,model,target,linked,pageThing,hasStops,pace)
+end
+
+local function previewContents(prepared)
 	st.previewSubject, st.previewWhere = nil, nil
 	if st.previewRule then st.previewRule:Hide() end
 	hidePeek()
@@ -502,68 +575,17 @@ local function previewContents()
 		if #extra > 0 then captions(extra, -(WELL_PAD + tipH + S.CLEAR)) end
 		return
 	end
-	local habitat = pageThing and it and it.zone and pageThing.maps[it.zone]
-	-- A specific point (e.g. a flight stop) owns its map even if it links to an NPC.
-	-- Otherwise resolve the selected record once for both the map and its captions.
-	local sub, rowSubject
-	local reader = getReader()
-	if it and not it.e and it.map and it.placed then
-		-- a place of no thing (where a quest's objective ticked): its spots, marked with the row's art
-		sub = { map = it.map, placed = it.placed, atlas = it.atlas, set = items }
-	elseif linked or (it and it.e and it.map) then
-		sub = Store.read(reader,P.subject,it.e or Store.entryOf(target), it.map, it.placed, it.service)
-		if not sub then
-			Map.noMap()
-			Preview.clear()
-			local linkedEntry = it.e or Store.entryOf(target)
-			captions({ linkedEntry and Fmt.context(linkedEntry) or Store.known() and "Location unknown" or "Finding location" }, -WELL_PAD)
-			return
-		end
-		sub.set = items
-		rowSubject = sub
-	elseif it and it.zone then
-		sub = habitat and Store.read(reader,P.subject,pageThing, it.zone) or { map = it.zone, whole = true }
-	elseif ent.place.kind == "thing" then
-		sub = Store.read(reader,P.subject,pageThing)
-		if not pageThing then
-			for _, x in ipairs(items) do
-				if x.e and x.map then
-					local placed = x.placed or placeOf(x.e,x.map,reader)
-					if B.Place(placed) then
-						sub = { e = x.e, map = x.map, placed = placed, set = items }
-						break
-					end
-					sub = sub or { e = x.e, map = x.map, set = items }
-				end
-			end
-		end
+	local facts = prepared
+	if not facts or facts.item ~= it then
+		facts = mapFacts(it,items,ent,model,target,linked,pageThing,#Rows.stops()>0)
 	end
-	if not sub and ent.place.kind == "list" and ent.place.set == "zone" and type(ent.place.arg) == "number" then
-		sub = { map = ent.place.arg, whole = true, set = items }
+	if facts.missing then
+		Map.noMap()
+		Preview.clear()
+		return captions({ facts.missing }, -WELL_PAD)
 	end
-	if not sub and (ent.place.kind == "home" or ent.place.set == "nearby") then
-		sub = { map = player(), set = items, overview = true }
-	end
-	st.previewSubject = sub
-	local lines, thingRows, zoneRows
-	local rowHasOwn = rowSubject or it and (it.e or it.tile or it.zone or it.why or (it.whyLines and #it.whyLines > 0))
-	if sub and sub.placed and sub.placed.reference then
-		lines = { C.Claims.LEGEND }
-	elseif ent.place.kind == "home" and not rowSubject then
-		-- Home's picture names what it shows (the place), never the row's own words ("Find anything")
-		lines = { ("|cffffd100%s|r"):format(zoneName(sub.map) or "") }
-		zoneRows = zoneFactRows(sub.map)
-	elseif pageThing and (not rowHasOwn or it.e == pageThing or habitat) then
-		-- Keep the headline facts when selecting a habitat.
-		local subject = sub or { e = pageThing }
-		thingRows, st.previewWhere = Entity.thingFactRows(subject, presentation(pageThing, subject.map, subject.placed))
-		lines = {}
-	else
-		lines = factLines(it, rowSubject)
-		if not sub and #lines == 0 and ent.place.kind == "thing" then
-			lines[1] = (Store.known() and not (host and host.isWaiting())) and "Location unknown" or Fmt.PENDING
-		end
-	end
+	local sub, lines, thingRows, zoneRows = facts.subject, facts.lines, facts.thingRows, facts.zoneRows
+	st.previewSubject, st.previewWhere = sub, facts.where
 	local width = Map.width()
 	Map.setHeight(math.max(1, math.floor(st.baseMapH)))
 	if not sub or ent.place.kind == "home" and not (host and host.hasHomeRoom()) then Map.noMap() else Map.drawMap(sub) end

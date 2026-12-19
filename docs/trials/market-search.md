@@ -10,7 +10,7 @@ Both calls returned full commodity results with status `ok`.
 | `WC.Market.Search({2318, 4306})` | Light Leather (2318) | 39 | 18,102 |
 | Same batch | Silk Cloth (4306) | 196 | 10,177 |
 
-The house log (`tools/houselog.py`) showed one `SendSearchQuery` per item.
+The house log (`wow-companion houselog`) showed one `SendSearchQuery` per item.
 Answers arrived in 0.15–0.65 s and `THROTTLED_READY` in 0.67–1.13 s.
 `C_AuctionHouse.IsThrottledMessageSystemReady()` was true after every search.
 After a reload, a search with the house closed returned `closed` without a send.
@@ -49,7 +49,7 @@ submissions get `busy`. The measurement covers these commodity searches only.
 
 Both values must be true. The agent callback cannot attest to readiness
 because the queue excludes agent code. If the baseline never clears, stop.
-For an audit, run `python -I tools/guard.py tools/taint_audit.py` now.
+For an audit, run `wow-companion taint-audit` now.
 
 ## Measure one known commodity first
 
@@ -64,7 +64,7 @@ For an audit, run `python -I tools/guard.py tools/taint_audit.py` now.
 3. Compare the optional audit in this same session before reloading.
    Close the trial panel and house. Use `/reload` or logout to flush
    `Logs\taint.log` and Market's house log. Save the log and the output
-   of `python -I tools/guard.py tools/houselog.py 1` before another visit.
+   of `wow-companion houselog 1` before another visit.
 4. Check the recorded visit, including owned and bids. Require an actual
    `SendSearchQuery 2589 ready` or `RefreshCommoditySearchResults 2589 ready`
    with a matching `answer: COMMODITY_SEARCH_RESULTS_UPDATED 2589` or
@@ -93,7 +93,7 @@ close. Delivery waits out combat and restrictions.
 
 If readiness stays false, stop without retrying, browsing or shopping.
 Capture the affected visit as above. Inspect
-`python -I tools/guard.py tools/houselog.py --unanswered` as well. A persistent
+`wow-companion houselog --unanswered` as well. A persistent
 wedge requires a **full client quit and relaunch**. A UI reload alone did
 not clear the earlier wedge. Verify a fresh baseline before any future
 measurement.

@@ -34,8 +34,11 @@ install writes.
 
 1. Let all requests finish and check that the replies are in chat. Exit WoW normally
    so it saves them. Quit the old companion from its tray icon or run `wow-companion stop`.
-2. Unzip the new release. In its `wow-companion-setup.exe`, choose **Save and install**
-   and wait for success.
+2. Unzip the new release into a fresh folder. In its `wow-companion-setup.exe`, choose
+   **Save and install** and wait for success. Your settings, `player/` data, and models
+   live outside the program folder in your data home (`%LOCALAPPDATA%\wow-companion` by
+   default, or moved off `C:` with `wow-companion data-home <folder>`), so updates leave
+   them untouched.
    If you moved to a new folder and use **Start with Windows**, turn it off
    and back on in the new Setup. Check that the path shown points to the new folder.
 3. Choose **Start now** (or run `wow-companion start`) to start the watcher, then
@@ -58,8 +61,7 @@ one `/reload` to bind it to your account.
   * Whisper: More accurate, uses GPU, slower, doesn't begin until you stop talking
   * Streaming: Less accurate, uses CPU, faster, begins when you start talking
 * **Agent** sets the default Claude model. Off keeps dictation and local Compendium browsing.
-* Python: Checks Python for the agents' tools and installs the packages they use
-  (lupa, Pillow) into the companion's own folder, with pip
+* **Python** checks Python and uses pip to install Pillow into the companion's own folder.
 * Auction data (optional): a free Blizzard API client of your own (create one at
   [develop.battle.net](https://develop.battle.net/access/clients)), its ID and secret,
   and your realm's type; the region is read from the game. Test fetches one snapshot

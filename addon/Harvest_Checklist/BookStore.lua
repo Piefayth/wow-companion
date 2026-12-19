@@ -300,7 +300,7 @@ local function savePlaceAnswer(key, p)
 	answers["place:npc:" .. key] = { facts = facts, rev = rev, value = compactPlace(p) }
 end
 
-local KEPT = {base=1,tiers=2,extent=1,heat=2,passes=1}
+local KEPT = {base=1,tiers=2,extent=1,heat=2,passes=1,regions=1,looks=1,runs=1}
 Store.checkpoint = KEPT
 -- whether a creature that moves has no walking ground yet (Places' T.Tiers being made, none carried)
 function Store.walksUnknown(p) return p.moved and p.tiers == nil and p.weak == nil end
@@ -351,6 +351,10 @@ local function groundAt(map, x, y)
 	end
 end
 T.Floor(groundAt)
+T.Fetch(function(t,key,pause) return C.Checkpoint.Fetch(t,key,pause) end,
+	function(t,key) C.Checkpoint.Missing(t,key) end)
+T.LooksKept(function(map,m,pause) return Store.checkpoint.readLooks(map,m,pause) end,
+	function(map,m,final,cells) Store.checkpoint.keepLooks(map,m,final,cells) end)
 T.Packed(function(npc,map,facts)
 	return C.Fused.PackedThrough(C.Fused.Header(npc,map),facts)
 end)
@@ -392,6 +396,11 @@ local function retire(j)
 	jobs[j.key] = nil
 	for name in pairs(j.askers) do owners[name].keys[j.key] = nil end
 end
+-- place solves waiting for their inputs (enqueue, resumePlaces): attach leaves them parked
+local parkedPlaces = Store.parkedPlaces or {}
+Store.parkedPlaces = parkedPlaces
+-- An asker's tier for a job (a nil name: an anonymous demand), then the job run at the best tier wanted,
+-- or cancelled when nothing wants it.
 local function attach(name,j,tier)
 	if name == nil then
 		if tier and (not j.demand or tier < j.demand) then j.demand = tier end
@@ -406,17 +415,23 @@ local function attach(name,j,tier)
 	end
 	if best then
 		j.combat = best==0
-		WC.Schedule(j,best)
+		if not parkedPlaces[j] then WC.Schedule(j,best) end
 	else
 		stats.cancelled = stats.cancelled+1
-		retire(j)
+		parkedPlaces[j] = nil
+		WC.Schedule(j,nil)
+		jobs[j.key] = nil
 	end
 end
 function Store.asking(name,subject)
 	local o = owner(name)
 	if subject and o.subject == subject then return end
 	o.epoch, o.subject = o.epoch+1,subject
-	for key in pairs(o.keys) do attach(name,jobs[key],nil) end
+	for key in pairs(o.keys) do
+		local j = jobs[key]
+		o.keys[key], j.askers[name] = nil, nil
+		attach(nil,j,nil)
+	end
 	if o.hold and o.tier<=1 then for _,b in pairs(o.hold) do pin(b,-1) end end
 	o.hold,o.list,o.wanted,o.products = nil,nil,nil,nil
 end
@@ -462,9 +477,7 @@ local function advance(stop,j)
 	if jobs[j.key] ~= j then return true end
 	retire(j)
 	if not ok then
-		local label = j.label or j.key
-		C.NoteJobError(label .. ": " .. tostring(publish))
-		WC.Problem("Compendium calculation failed (" .. label .. "): " .. tostring(publish))
+		C.Failed(j.label or j.key, j.co, publish)
 		if j.place then
 			local subject = j.key:sub(7)
 			stale[subject] = nil
@@ -664,6 +677,14 @@ local claimRev = Store.claimRev
 local function claimVersion(e)
 	return claimRev[keyOf(e)] or 0
 end
+-- the parked solves run once the journal is read (C.OnSeen), never polled
+local function resumePlaces()
+	if not (next(parkedPlaces) and C.Ready()) then return end
+	for j in pairs(parkedPlaces) do
+		parkedPlaces[j] = nil
+		if jobs[j.key] == j then attach(nil, j, nil) end
+	end
+end
 local function enqueue(e,map,key,asker,kind,facts)
 	local slot = "place:" .. key
 	facts = facts or C.Facts()
@@ -689,21 +710,30 @@ local function enqueue(e,map,key,asker,kind,facts)
 					Store.dirty("place",keyOf(e))
 				end
 			end
-			if KEPT.read(e,map,key) ~= nil and not stale[key] then
+			if KEPT.read(e,map,key,pace) ~= nil and not stale[key] then
 				return function() Store.dirty("place",keyOf(e)) end
 			end
-			local p = T.Places(facts,map,m,e.npc,pace)
+			local p = T.Places(facts,map,m,e.npc,pace,KEPT.readParts(key,"regions",pace))
 			p.revision = rev
 			prepare(p,pace)
 			return function()
 				stale[key] = rev ~= T.EvidenceRev(facts,e.npc,map) or nil
 				store({key=key,e=e,map=map},p)
+				KEPT.keepRegions(key,p.regions)
 			end
 		end,e,facts,function() return facts == C.Facts() and not C.JournalRejected() end)
 	end
 	j.place = true
 	j.live = j.live or C.Ready() and tier==0 and stale[key] or nil
 	if asker then owner(asker).lastPlace = slot end
+	-- A place is solved from the journal's facts and the thing's own claims (read by its ID, never
+	-- changed by the bulk pass: Store.entry). Until the journal is read its solve would work on facts
+	-- about to change, and as the open page's work it would take every frame from that read. It waits,
+	-- parked, and runs when the journal is in (resumePlaces).
+	if not C.Ready() then
+		parkedPlaces[j] = true
+		WC.Schedule(j, nil)
+	end
 	return j
 end
 local function heatOf(hk)
@@ -918,7 +948,7 @@ do
 			if generation~=C.Claims.Generation() then retry.running=nil; arm(); return true end
 			stop = deadline
 			local ok, err = coroutine.resume(job)
-			if not ok then retry.running=nil; error(err) end
+			if not ok then retry.running=nil; error(WC.Stacked(job, err), 0) end
 			if coroutine.status(job) ~= "dead" then return false end
 			retry.running=nil; arm()
 			if published or Store.claimsPlaced() then Store.dirty("list"); Store.wake() end
@@ -1129,8 +1159,9 @@ local function makePacked(live, header, patrol, movement, e, m, rank)
 	for _,p in ipairs(spots) do p.r, p.support = header.meta.radius, header.meta.support end
 	return makePins(live,header,patrol,movement,spots,rank,header.meta.origin,header.source=="shipped" and e.unseen)
 end
--- Resolve only after the personal solve has published; keep prior solved places
--- visible while a stale background refresh runs (stale-while-revalidate).
+-- A thing's place on a map: place, pending, stale. Pending only while nothing has answered yet;
+-- an answer whose inputs (facts, evidence, claims) have since changed is still the place, stale,
+-- while its refresh runs (stale-while-revalidate): a place once known stays known.
 local function resolvePlace(e,map,asker,wantGeom,queue,facts,gen)
 	local m = map and C.Map(map)
 	if rawget(e,"referenceOnly") then
@@ -1154,8 +1185,7 @@ local function resolvePlace(e,map,asker,wantGeom,queue,facts,gen)
 	if rev > 0 then
 		local key = e.npc .. ":" .. map
 		local ansRec = answers["place:npc:" .. key]
-		local hasAns = ansRec ~= nil and ansRec.facts == facts
-		local isStale = stale[key] or not (hasAns and ansRec.rev == rev)
+		local isStale = stale[key] or not (ansRec and ansRec.facts == facts and ansRec.rev == rev)
 		if wantGeom then
 			local geom = places[key]
 			if geom == nil then
@@ -1167,7 +1197,7 @@ local function resolvePlace(e,map,asker,wantGeom,queue,facts,gen)
 			live = geom
 			if isStale then request(e,map,key,asker,nil,queue,facts); staleResult = true end
 		else
-			if not hasAns then
+			if not ansRec then
 				request(e,map,key,asker,nil,queue,facts)
 				return nil,true
 			end
@@ -1183,26 +1213,26 @@ local function resolvePlace(e,map,asker,wantGeom,queue,facts,gen)
 	if first and first.direct and not motion then
 		local windows = {}
 		for _,p in ipairs(live.spots) do if p.direct then windows[#windows+1] = p end end
-		return makePins(live,header,patrol,movement,windows,1,"direct_window"), staleResult
+		return makePins(live,header,patrol,movement,windows,1,"direct_window"), nil, staleResult
 	end
 	local still = header and header.stationary and header.pins[1] and not motion
-	if still and header.meta.origin == "station" then return makePacked(live,header,patrol,movement,e,m,1), staleResult end
+	if still and header.meta.origin == "station" then return makePacked(live,header,patrol,movement,e,m,1), nil, staleResult end
 	local claim, pending, cStale
 	local pts = not motion and windows(e, map)
 	if pts then
 		claim,pending,cStale = made("claim",e,map,asker,wantGeom,queue,facts,gen,pts)
-		return claim, pending or cStale or staleResult
+		return claim, pending, cStale or staleResult
 	end
 	if observations(e, map) then
 		claim,pending,cStale = made("habitat",e,map,asker,wantGeom,queue,facts,gen)
 		if pending then return nil,true end
 		if cStale then staleResult = true end
 	end
-	if first and not motion then return makePins(live,header,patrol,movement,live.spots,3,"range"), staleResult end
-	if still and not (live and live.measured_motion) then return makePacked(live,header,patrol,movement,e,m,3), staleResult end
+	if first and not motion then return makePins(live,header,patrol,movement,live.spots,3,"range"), nil, staleResult end
+	if still and not (live and live.measured_motion) then return makePacked(live,header,patrol,movement,e,m,3), nil, staleResult end
 	if live and live.moved and first then
 		live.rank, live.source = first.direct and 1 or 3, first.source
-		return live, staleResult
+		return live, nil, staleResult
 	end
 	if header then
 		local ground, waiting, pStale = made("packed",e,map,asker,wantGeom,queue,facts,gen)
@@ -1213,24 +1243,24 @@ local function resolvePlace(e,map,asker,wantGeom,queue,facts,gen)
 			if patrol and header.stationary and header.pins[1] then
 				local sibling = makePacked(live,header,patrol,movement,e,m,3)
 				sibling.areas, sibling.packed = ground.areas, true
-				return sibling, staleResult
+				return sibling, nil, staleResult
 			end
 			return {
 				spots = ground.spots, areas = ground.areas, rank = ground.rank,
 				source = ground.source, packed = true,
 				measured_motion = motion or movement=="tick" or live and live.measured_motion,
 				conflict = header.meta.conflict or live and live.conflict,
-			}, staleResult
+			}, nil, staleResult
 		end
 	end
 	if live and (live.moved or live.areas[1]) then
 		live.rank, live.source = 4, live.measured_motion and "measured_motion" or live.conflict and "conflict" or "range"
-		return live, staleResult
+		return live, nil, staleResult
 	end
-	if claim then return claim, staleResult end
+	if claim then return claim, nil, staleResult end
 	local ref = C.Claims.Baseline(e)
-	if ref then return Store.reference(map,ref.points[map]), staleResult end
-	return nil, staleResult
+	if ref then return Store.reference(map,ref.points[map]), nil, staleResult end
+	return nil, nil, staleResult
 end
 
 function Store.placeOf(e,map,asker)
@@ -1534,15 +1564,11 @@ L.reader("journal", { words = "Reading your journal",
 	forPlace = ofBook,
 	pending = function(ent) return not C.Ready() and ofBook(ent) end,
 	progress = function() return C.ReadProgress() end })
+local CLAIMS_SET = { nearby = true, zone = true, zones = true, pick = true, profession = true, services = true }
 local function needsClaims(ent)
 	local p = ent and ent.place
 	if not p then return false end
-	if p.kind == "home" then return true end
-	if p.kind == "list" then
-		local s = p.set
-		return s == "nearby" or s == "zone" or s == "zones" or s == "pick" or s == "services" or B.TASKS[s] ~= nil
-	end
-	return false
+	return p.kind == "home" or (p.kind == "list" and (CLAIMS_SET[p.set] or B.TASKS[p.set] ~= nil))
 end
 L.reader("claims", { words = "Checking map coverage",
 	forPlace = needsClaims,
@@ -1787,13 +1813,20 @@ local function layers(key)
 	end
 	return type(k.places[key])=="table" and k.places[key] or {},k.places
 end
+local function looksTag(m)
+	return ("%d:%.17g:%.17g:%.17g:%.17g"):format(KEPT.looks,m.w,m.h,G.SHAPE,G.REACH)
+end
 local function version(key,layer,p)
+	if layer=="looks" then return looksTag(p) end
 	local id,map = key:match("^(%d+):(%d+)$")
 	id,map = tonumber(id),tonumber(map)
 	local m,f = C.Map(map),C.Facts()
 	if not m then return end
 	local tag = ("%d:%d:%.17g:%.17g:%s"):format(KEPT[layer],KEPT.base,m.w,m.h,tostring(R.MapArtID(map)))
+	-- Passes, regions and runs validate their own journal coverage.
 	if layer=="passes" then return tag end
+	if layer=="regions" then return tag..":"..G.SHAPE..":"..G.STEP end
+	if layer=="runs" then return ("%s:%.17g:%.17g:%.17g:%.17g"):format(tag,G.SHAPE,G.REACH,G.SETTING,T.PLATE) end
 	tag = tag..":"..T.EvidenceRev(f,id,map)
 	if layer=="base" then return tag end
 	if layer~="tiers" then tag=tag..":"..tostring(p.tiers) end
@@ -1808,29 +1841,31 @@ end
 function Store.setHeat(key,p,v)
 	if p then p.heat,p.heatTag = v,version(key,"heat",p) end
 end
-local function readLayer(row,key,layer,p)
+-- Only the caller knows whether this read runs in a scheduled coroutine.
+local function readLayer(row,key,layer,pause,p)
 	local blob = row[layer]
 	if not blob then return end
-	local ok,answer,_,cut = pcall(K.Decode,layer,key,blob)
+	local ok,answer,_,cut = K.TryDecode(layer,key,blob,pause)
+	if row[layer] ~= blob then return end
 	local before = C.JournalCut()
+	-- one generation's prefix through cut never changes (layers() keeps one generation's)
 	if ok and type(answer)=="table" and cut and before and cut<=before
-		and answer.root and answer.root==C.JournalRoot(cut)
 		and answer.tag==version(key,layer,p) then return answer.value end
 	row[layer] = nil
 end
 local function encodeLayer(layer,key,tag,value)
-	local cut, root = C.JournalCut()
-	local blob = K.Encode(layer,key,{root=root,tag=tag,value=value},cut,0,pace)
+	local cut = C.JournalCut()
+	local blob = K.Encode(layer,key,{tag=tag,value=value},cut,0,pace)
 	return function()
 		local row,all = layers(key)
 		row[layer],all[key] = blob,row
 	end
 end
-function KEPT.resume(key,base,facts,count)
+function KEPT.resume(key,base,facts,count,pause)
 	if not (count and C.Ready() and C.ReadRestored()) then return end
-	local delta = readLayer(layers(key),key,"passes")
-	if delta and delta.cursor<=count and delta.pack==C.Fused.PassVersion(base,facts,pace) then
-		return C.Fused.Resume(base,delta,pace)
+	local delta = readLayer(layers(key),key,"passes",pause)
+	if delta and delta.cursor<=count and delta.pack==C.Fused.PassVersion(base,facts,pause) then
+		return C.Fused.Resume(base,delta,pause)
 	end
 end
 function KEPT.passesFor(key,base,view,facts,map)
@@ -1845,19 +1880,54 @@ function KEPT.passesFor(key,base,view,facts,map)
 		return encodeLayer("passes",key,tag,delta)
 	end,base,view.cursor,function() return C.Facts()==facts and tag==version(key,"passes") end)
 end
-function KEPT.read(e,map,key)
+-- A sighting can invalidate the final place while leaving other lives and stretches intact.
+function KEPT.readParts(key,layer,pause)
+	if not (C.Ready() and C.ReadRestored()) then return end
+	return readLayer(layers(key),key,layer,pause)
+end
+function KEPT.keepParts(key,layer,parts)
+	local _,root = C.JournalCut()
+	local facts,tag = C.Facts(),root and version(key,layer)
+	if not tag then return end
+	Store.want("keep","keep:"..layer..":"..key,Store.RANK.keep,function()
+		return encodeLayer(layer,key,tag,parts)
+	end,parts,tag,function() return facts==C.Facts() and tag==version(key,layer) end)
+end
+function KEPT.keepRegions(key,regions)
+	local kept,cut = {},C.JournalCut()
+	for life,r in pairs(regions) do
+		if r.seq and cut and r.seq<=cut then kept[life] = r end
+	end
+	if next(kept) then KEPT.keepParts(key,"regions",kept) end
+end
+-- A map's look counts (Places' looksAt): the journal's points 1..final counted, tagged with what they
+-- were counted under (the map's size, the squares and the reach) and the journal cut they came from.
+function KEPT.readLooks(map,m,pause)
+	if not (C.Ready() and C.ReadRestored()) then return end
+	local key = "looks:"..map
+	return readLayer(layers(key),key,"looks",pause,m)
+end
+function KEPT.keepLooks(map,m,final,cells)
+	local _,root = C.JournalCut()
+	if not root then return end
+	local key,tag = "looks:"..map,looksTag(m)
+	Store.want("keep","keep:looks:"..map,Store.RANK.keep,function()
+		return encodeLayer("looks",key,tag,{final=final,cells=cells})
+	end,cells,final)
+end
+function KEPT.read(e,map,key,pause)
 	local p = places[key]
 	if p~=nil or not (C.Ready() and C.ReadRestored()) then return p end
 	local row = layers(key)
-	p = readLayer(row,key,"base")
+	p = readLayer(row,key,"base",pause)
 	if p then
 		if p.moved then
-			local t = readLayer(row,key,"tiers",p)
+			local t = readLayer(row,key,"tiers",pause,p)
 			if t then p.tiers,p.sure,p.weak,p.tierTag = t.tiers,t.sure,t.weak,version(key,"tiers",p) end
 		end
-		p.extent = readLayer(row,key,"extent",p)
-		Store.setHeat(key,p,readLayer(row,key,"heat",p))
-		prepare(p,pace)
+		p.extent = readLayer(row,key,"extent",pause,p)
+		Store.setHeat(key,p,readLayer(row,key,"heat",pause,p))
+		prepare(p,pause)
 	end
 	if p~=nil and (not p or p.revision==T.EvidenceRev(C.Facts(),e.npc,map)) then
 		places[key],stale[key] = p,nil
@@ -2048,9 +2118,8 @@ function Store.claimWork()
 	local ok, done = coroutine.resume(c.run)
 	C.LoadLog.claimsMS = (C.LoadLog.claimsMS or 0) + debugprofilestop() - start
 	if not ok then
+		C.Failed("claims", c.run, done)
 		c.run, c.failed = nil, true
-		C.NoteJobError("claims: " .. tostring(done))
-		WC.Problem("Compendium calculation failed (claims): " .. tostring(done))
 		Store.dirty("list")
 		return false
 	end
@@ -2188,8 +2257,9 @@ function Store.searchWork(s)
 	current = previous
 	Fmt.setWants(wants)
 	if not ok then
+		local co = j.run
 		j.run = nil
-		error(done, 0)
+		error(WC.Stacked(co, done), 0)
 	end
 	return done
 end
@@ -2327,13 +2397,15 @@ function Store.tiersFor(e, map, placed, asker)
 		local movers = placed.movers
 		if not movers then
 			movers = {}
-			for _,id in ipairs(f.livesOf[e.npc] or {}) do
-				local life = f.lives[id]
+			for i=1,T.LifeCount(f,e.npc) do
+				local life = T.LifeAt(f,e.npc,i,pace)
 				if life and life.map==map and life.moving then movers[#movers+1]=life end
 				pace()
 			end
 		end
-		local t = m and T.Tiers(f, map, m, e.npc, movers, pace, function(done, total) job.parts = { done, total + 2 } end)
+		local function progress(done, total) job.parts = { done, total + 2 } end
+		local function readRuns() return KEPT.readParts(key,"runs",pace) end
+		local t = m and T.Tiers(f, map, m, e.npc, movers, pace, progress, C.JournalCut(), readRuns)
 		for k, s in ipairs({ t and t.sure or false, t and t.weak or false }) do
 			if s and places[key] == placed then G.Fill(s, pace) end
 			if job.parts then job.parts[1] = job.parts[2] - 2 + k end
@@ -2345,6 +2417,7 @@ function Store.tiersFor(e, map, placed, asker)
 				live.tiers, live.tierTag = t ~= nil, tag
 				Store.keep(key, "tiers")
 			end
+			if t and t.runs then KEPT.keepParts(key,"runs",t.runs) end
 			local rec = answers["place:npc:" .. key]
 			local ans = rec and rec.facts == f and rec.value
 			if ans and ans.revision == placed.revision then
@@ -2512,9 +2585,10 @@ do
 		local key = keyOf(e)
 		local row = d and d.rows[key]
 		if not row or row.e~=e or row.claim~=e.claims or row.rev~=e.positionRev then
-			local p,pending = resolvePlace(e,map,current,false,true)
+			local p,pending,stale = resolvePlace(e,map,current,false,true)
 			if pending and d then resolvePlace(e,map,"zone",true,true) end
-			if d and not pending then
+			-- only a fresh answer is kept for the zone; a stale one is shown and asked again
+			if d and not (pending or stale) then
 				row = cacheRow(d, e, map, p, x, y)
 			else
 				row = {key=key,e=e,map=map,claim=e.claims,rev=e.positionRev,name=nameOf(e),placed=p,pending=pending,
@@ -2532,8 +2606,8 @@ do
 		local o, waited = owner("zone"), {}
 		while Store.during == d and Store.warmedMap == map and C.Ready() and Store.mapsReady() do
 			o.lastPlace = nil
-			local _, pending = resolvePlace(e, map, "zone", true, true)
-			if not pending then
+			local _, pending, stale = resolvePlace(e, map, "zone", true, true)
+			if not (pending or stale) then
 				cacheRow(d, e, map, resolvePlace(e, map, nil, false, false))
 				return
 			end
@@ -2648,9 +2722,11 @@ do
 		Store.listening = true
 		C.OnSeen(function()
 			if not C.Ready() then return end
+			resumePlaces()
 			local root = FX.root()
 			if Store.published ~= root then
 				Store.published = root
+				T.JournalPublished(C.Facts())
 				B.TouchGen()
 				FX.resetPostings()
 				Store.dirty("list")

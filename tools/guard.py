@@ -13,7 +13,7 @@ _limits = {}
 
 def _say_limit(kind, value, tb):
     if kind is MemoryError or kind.__name__.endswith("MemoryError"):
-        sys.stderr.write("memory limit: this process reached its %s GB (tools/guard.py) and stopped alone: %s\n"
+        sys.stderr.write("allocation failed (process memory limit %s GB, system commit may also be exhausted): %s\n"
                          % (_limits.get("process_gb", PROCESS_GB), value))
     _excepthook(kind, value, tb)
 
@@ -158,14 +158,30 @@ def produce(path):
                 os.unlink(stage.name)
 
 
-def build_release(crate, *args):
-    """Build a standalone tool under this checkout's wc-dev limits."""
+def wc_dev(*args, **kw):
+    """Run wc-dev from this checkout root, falling back to the main checkout's binary in linked worktrees."""
     from pathlib import Path
     import subprocess
     root = Path(__file__).resolve().parents[1]
-    dev = root / "crates/wc-dev/target/release" / ("wc-dev.exe" if os.name == "nt" else "wc-dev")
-    subprocess.run([dev, "cargo", "build", "--quiet", "--locked", "--release",
-                    "--manifest-path", crate / "Cargo.toml", *args], cwd=root, check=True)
+    name = "wc-dev.exe" if os.name == "nt" else "wc-dev"
+    dev = root / "crates/wc-dev/target/bin" / name
+    if not dev.is_file():
+        dotgit = root / ".git"
+        if dotgit.is_file():
+            line = dotgit.read_text(encoding="utf-8", errors="ignore").strip()
+            if line.startswith("gitdir:"):
+                gdir = (root / line.split(":", 1)[1].strip()).resolve()
+                # <main>/.git/worktrees/<name> -> <main>
+                if gdir.parent.name == "worktrees" and gdir.parent.parent.name == ".git":
+                    main_dev = gdir.parent.parent.parent / "crates/wc-dev/target/bin" / name
+                    if main_dev.is_file():
+                        dev = main_dev
+    return subprocess.run([dev, *args], cwd=root, check=True, **kw)
+
+
+def build_release(crate, *args):
+    """Build a standalone tool under this checkout's wc-dev limits."""
+    wc_dev("cargo", "build", "--quiet", "--locked", "--release", "--manifest-path", crate / "Cargo.toml", *args)
 
 
 def workers(default=4):
@@ -173,8 +189,29 @@ def workers(default=4):
     return max(1, min(int(os.environ.get("WC_TEST_WORKERS", str(default))), os.cpu_count() or 2))
 
 
+def data_home():
+    """The companion's update-safe data home: WOW_COMPANION_DATA, else the path in
+    %LOCALAPPDATA%\\wow-companion\\data-home.txt, else %LOCALAPPDATA%\\wow-companion."""
+    override = os.environ.get("WOW_COMPANION_DATA", "").strip()
+    if override:
+        if not os.path.isabs(override):
+            raise ValueError(f"WOW_COMPANION_DATA must be an absolute path: {override!r}")
+        return override
+    default = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion")
+    pointer = os.path.join(default, "data-home.txt")
+    try:
+        text = open(pointer, encoding="utf-8-sig").read().strip()
+    except FileNotFoundError:
+        return default
+    if not text:
+        return default
+    if "\n" in text or "\r" in text or not os.path.isabs(text):
+        raise ValueError(f"{pointer}: data home must be a single absolute path")
+    return text
+
+
 def packages():
-    return os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "python", "%d.%d" % sys.version_info[:2])
+    return os.path.join(data_home(), "python", "%d.%d" % sys.version_info[:2])
 
 
 def child():
@@ -190,7 +227,8 @@ def _companion_exe():
     if exe and os.path.isfile(exe):
         return exe
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    folder = os.path.join(root, "target", "debug") if os.path.exists(os.path.join(root, ".git")) else root
+    # the player's companion (`wc-dev companion`): conversations run from the checkout that holds it
+    folder = os.path.join(root, "target", "companion") if os.path.exists(os.path.join(root, ".git")) else root
     candidate = os.path.join(folder, "wow-companion.exe")
     return candidate if os.path.isfile(candidate) else None
 
@@ -249,15 +287,15 @@ def _enforce_player_guardrail(args):
 
 def run():
     import runpy
+    # Parallelism belongs to the gate and its workers. OpenBLAS pools in NumPy and SciPy
+    # alone committed 1,500 MB per worker on the player's PC, versus 24 MB single-threaded.
+    os.environ["OPENBLAS_NUM_THREADS"] = "1"
     sys.excepthook = _say_limit
     # The companion decodes redirected tool output as UTF-8 on every Windows locale.
     for stream in (sys.stdout, sys.stderr):
         if stream and not stream.isatty():
             stream.reconfigure(encoding="utf-8")
     sys.path.append(packages())
-    if os.environ.get("WC_INPUTS"):
-        import inputs
-        inputs.distributions()
     args = sys.argv[1:]
     _enforce_player_guardrail(args)
     if args[:1] == ["-m"]:
@@ -277,6 +315,3 @@ if __name__ == "__main__":
         sys.exit("usage: python -I tools/guard.py <script.py> [args]")
     _enforce_player_guardrail(sys.argv[1:])
     sys.exit(subprocess.call(child() + sys.argv[1:]))
-elif os.environ.get("WC_INPUTS"):
-    import inputs
-    inputs.record(os.environ["WC_INPUTS"])

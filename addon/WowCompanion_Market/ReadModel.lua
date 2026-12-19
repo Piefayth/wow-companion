@@ -159,14 +159,19 @@ function R.New(g)
 			if not ok then g.fail(err) end
 		end
 	end
-	-- Only live callers mask completeness. A timed-out send still owns its reply.
+	-- Readers share the incomplete view until the last caller settles. A
+	-- timed-out send still owns its reply, but no longer masks the saved list.
+	local pendingLists = {}
+	local function mask(h, read)
+		pendingLists[h] = read and { at = read.at, rows = read.rows, full = false }
+	end
 	local function bidsPending()
 		local o = queue.Waiting("bids") or queue.Out("bids")
 		return o and not o.ended
 	end
 	local function endBids(q, why)
-		-- Uncover the saved list without processing its rows as another answer.
 		if why and not bidsPending() then
+			pendingLists[q.house] = nil
 			local read = g.bids(q.house).read
 			if read and read.full then g.send("AH_BIDS") end
 		end
@@ -264,6 +269,7 @@ function R.New(g)
 
 	-- A batch contains only replies to its own requests, never saved observations.
 	function m.Read(ids, onDone)
+		if agents() then return onDone("LOOK refused: " .. AGENT, true) end
 		local lines, left = {}, #ids
 		if left == 0 then return onDone("") end
 		for i, id in ipairs(ids) do
@@ -283,8 +289,9 @@ function R.New(g)
 	end
 	-- Coalesce unsent bids reads. A request made after dispatch needs a new answer.
 	function m.Bids(ids, onDone)
-		if agents() or not g.house() then
-			if onDone then onDone(agents() and AGENT or "the auction house is closed") end
+		local agent, h = agents(), g.house()
+		if agent or not h then
+			if onDone then onDone(agent and AGENT or "the auction house is closed") end
 			return
 		end
 		local nextBids = queue.Waiting("bids")
@@ -293,16 +300,15 @@ function R.New(g)
 			if onDone then table.insert(nextBids.bids.onDone, onDone) end
 			return
 		end
-		local b = { house = g.house(), ids = ids, onDone = { onDone } }
+		local b = { house = h, ids = ids, onDone = { onDone } }
+		mask(h, g.bids(h).read)
 		nextBids = { bids = b }
 		wait(nextBids, "Bids query not sent")
 		ask("bids", nextBids, function(ah) ah.QueryBids({}, b.ids) end)
 	end
 	function m.BidsRead(house)
 		local h = house or g.house() or g.home()
-		local read = g.bids(h).read
-		if not read or h ~= g.house() or not bidsPending() then return read end
-		return { at = read.at, rows = read.rows, full = false }
+		return pendingLists[h] or g.bids(h).read
 	end
 	local function readBids(o)
 		local rows, me = {}, g.me()
@@ -315,7 +321,9 @@ function R.New(g)
 			end
 		end
 		local list = { at = g.now(), rows = rows, full = n == #rows and g.ah.HasFullBidResults() and true or false }
-		g.bids(g.house()).read = list
+		local h = g.house()
+		g.bids(h).read = list
+		mask(h, bidsPending() and list or nil)
 		if g.bidsUpdate then g.bidsUpdate(list) end
 		g.send("AH_BIDS")
 		if o and not o.ended then

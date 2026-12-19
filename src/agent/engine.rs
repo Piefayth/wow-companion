@@ -194,15 +194,6 @@ pub(super) struct Answer {
     pub(super) context: Option<(u64, u64)>,
 }
 
-/// What the answer leaves the panel as: its `panel`, else its last panel step
-/// (a page, or closed); none when it says nothing of the panel.
-fn final_panel(answer: &Value) -> Option<Option<Value>> {
-    if !answer["panel"].is_null() { return Some(Some(answer["panel"].clone())) }
-    answer["steps"].as_array()?.iter().rev()
-        .find(|step| step.get("kind").and_then(Value::as_str) == Some("panel"))
-        .map(|step| if step.get("close").and_then(Value::as_bool) == Some(true) { None } else { Some(step["panel"].clone()) })
-}
-
 fn read_stream(
     mut reader: Round,
     panel: Option<(draft::PanelStore, draft::Source)>,
@@ -220,18 +211,10 @@ fn read_stream(
     })? else { return Ok(None) };
     let (spoken, thread, context) = match end(reader, ending)? {
         Ended::Answered { answer, thread, context } => {
-            let spoken = super::spoken(&answer)?;
-            // the answer's panel is its turn's last write; an invalid one is
-            // reported (spoken's panel_issues) and leaves the panel as it was
-            if let Some((store, source)) = panel
-                && let Some(page) = final_panel(&answer)
-                && let Err(err) = store.replace(source, page) {
-                eprintln!("the answer's panel was not kept: {err}");
-            }
-            (spoken, thread, context)
+            (super::spoken(&answer, panel)?, thread, context)
         }
         Ended::OutOfSteps { thread, context } => (
-            Spoken { followups: None, say: String::new(), inbox: None, look: false, fresh: false, modules: Vec::new(), out_of_steps: true },
+            Spoken { followups: None, say: String::new(), steps: Default::default(), look: false, fresh: false, out_of_steps: true },
             thread, context,
         ),
     };
@@ -453,10 +436,10 @@ pub(super) fn complete(run: &Run, progress: impl FnMut(Progress), leave: impl Fn
         Phase::Thinking { .. } => None,
         Phase::Turn(state) => state.thread.as_deref(),
     };
-    // the answer's end, after every position of its round's output
-    let panel = run.attempt().and_then(|attempt| draft::panel_store(&run.slot).ok().map(|store| {
-        (store, draft::Source::Turn { job: run.job, attempt, at: Some((run.round, u32::MAX)) })
-    }));
+    let panel = run.attempt().map(|attempt| {
+        let source = draft::Source::Turn { job: run.job, attempt, at: Some((run.round, u32::MAX)) };
+        draft::panel_store(&run.slot).map(|store| (store, source))
+    }).transpose()?;
     let answer = read_stream(
         engine.reader(resumed), panel,
         |line| crate::runs::follow(run, leave, line),
@@ -552,7 +535,7 @@ mod tests {
         assert!(panels[2..].iter().all(|(page, _)| *page == two));
         assert_eq!(chat, "Ready");
         assert_eq!(reply.say, chat);
-        assert!(reply.inbox.is_none(), "the panel is the slot's value, not a message");
+        assert!(reply.steps.preview().unwrap().is_none(), "the panel is the slot's value, not a message");
     }
 
     #[test]
@@ -570,6 +553,67 @@ mod tests {
     }
 
     #[test]
+    fn refused_final_panel_preserves_the_reply_and_reaches_the_next_request() {
+        use super::{Ended, Followed, read_stream};
+        use crate::{message::Line, turn::draft::{PanelStore, Source}, wire};
+        use serde_json::json;
+        let dir = crate::stream::fixtures();
+        let store = || PanelStore::in_dir(&dir.0, "l1").unwrap();
+        let page = |n| json!({"to":"item:1","title":"x".repeat(n)});
+        let job = 7;
+        let room = wire::PANEL - wire::panel("l1", wire::UINT, wire::UINT, job, job, &page(0)).unwrap().1.len();
+        let finish = |round, n| {
+            let source = Source::Turn { job, attempt: 1, at: Some((round, u32::MAX)) };
+            let answer = json!({"say":"Ready","steps":[{"kind":"chat","text":"Hello"}],"panel":page(n)});
+            read_stream(super::DEFAULT.reader(Some("t")), Some((store(), source)),
+                |_| Ok(Followed::Ended(Default::default())),
+                |_, _| Ok(Ended::Answered { thread: "t".into(), answer, context: None }), |_| {}).unwrap().unwrap()
+        };
+        assert_eq!(finish(0, room).spoken.steps.preview().unwrap().unwrap(), r#"{ { kind = "chat", text = "Hello" } }"#);
+        let before = store().latest().unwrap();
+        assert_eq!(before.body, page(room));
+        let answer = finish(1, room + 1);
+        assert_eq!(answer.thread, "t");
+        assert_eq!(before, store().latest().unwrap());
+        let mut book = crate::ledger::Book::default();
+        let line = book.number(Line::new("l1", "claude", &answer.spoken.say));
+        let reply = book.reply(line, answer.spoken.steps).unwrap();
+
+        let lua = mlua::Lua::new();
+        lua.load(r#"
+            local function noop() end
+            function CreateFrame() return {RegisterEvent=noop, SetScript=noop} end
+            time, date = os.time, os.date
+            local events, db = {}, {runs={}}
+            handlers = {}
+            WC = {Style={PANEL_PAD=0}, Chords={}, Row={}, Saved=noop, Kept=function() return {} end,
+                RowOwner=noop, RowCross=noop, ChildFrame=CreateFrame, Problem=error,
+                Link={Handle=function(k,f) handlers[k]=f end, Question=noop, Current=function() return "l1" end},
+                AgentStore={Get=function(k) return db[k] end, Table=function(k) return db[k] end},
+                Module=function() return {On=function(_,k,f) events[k]=f end} end,
+                Send=function(k,...) if events[k] then events[k](...) end end}
+            WC.Chat = {Line=function(text) delivered=text end}
+        "#).exec().unwrap();
+        for file in ["WowCompanion_Panels/Panel", "WowCompanion_Agent/Sandbox", "WowCompanion_Agent/Steps", "WowCompanion_Agent/Export"] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("addon/{file}.lua"));
+            lua.load(path.as_path()).exec().unwrap();
+        }
+        lua.load(format!("reply = {}; act = {}", reply.line.msg().lua(), reply.act.unwrap().lua())).exec().unwrap();
+        let export: String = lua.load(r#"
+            assert(reply.text == "Ready")
+            handlers.act(act)
+            assert(delivered == "Hello")
+            return WowCompanion_ExportText("steps run")
+        "#).eval().unwrap();
+        let mut session = Session::resumed_slot("l1");
+        session.command = Some(crate::runs::Workspace { id: job, dir: dir.0.clone() });
+        let prompt = session.message("next", Some(export), super::DEFAULT.name(), &mut Default::default()).unwrap();
+        assert!(prompt.contains("steps run"));
+        let context = std::fs::read_to_string(session.file("character", "txt").unwrap()).unwrap();
+        assert!(context.contains(&format!("panel: panel exceeds {} wire bytes", wire::PANEL)), "{context}");
+    }
+
+    #[test]
     fn a_turn_s_end_carries_its_last_panel_before_its_reply_is_queued() {
         // review F1: the reply is queued once `complete` returns, so the turn's last
         // panel is in the sender queue ahead of it only if it was carried by then
@@ -581,11 +625,11 @@ mod tests {
         draft::carrier(dir.0.clone(), |_, _, rev, _| HELD.lock().unwrap().push(rev)).unwrap();
         let answer: Value = serde_json::from_str(&format!("{PANEL_FIRST}{PANEL_REST}")).unwrap();
         let source = draft::Source::Turn { job: 7, attempt: 1, at: Some((0, u32::MAX)) };
-        read_stream(super::DEFAULT.reader(Some("t")), Some((draft::PanelStore::in_dir(&dir.0, "l1"), source)), |emit| {
+        read_stream(super::DEFAULT.reader(Some("t")), Some((draft::PanelStore::in_dir(&dir.0, "l1").unwrap(), source)), |emit| {
             emit(Output::Line(&json!({"type":"result","session_id":"t","structured_output":answer}).to_string()));
             Ok(Followed::Ended(Default::default()))
         }, |reader, ending| reader.end(ending, ""), |_| {}).unwrap().unwrap();
-        let written = draft::PanelStore::in_dir(&dir.0, "l1").latest().unwrap();
+        let written = draft::PanelStore::in_dir(&dir.0, "l1").unwrap().latest().unwrap();
         assert_eq!(written.body, answer["panel"]);
         assert_eq!(*HELD.lock().unwrap(), [written.rev], "the answer's panel was not carried before the turn ended");
     }
@@ -772,7 +816,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         let submit = |words| ledger::submit(ledger::Submission::Automatic, "r1", Sender::Player, words).unwrap();
         let lead = submit("start");
         ledger::begin("r1").unwrap().unwrap();
-        let edit = crate::message::dev_load(&[], "test", 30).text("slot", "r1").launch(lead, 1);
+        let edit = crate::wire::ask(crate::wire::Ask::Lease { owner: "test".into(), release: false }, "test", 30, Some(("r1", lead, 1))).unwrap();
         let settings = wow_companion_settings::made_dir().unwrap().join("settings.toml");
         std::fs::write(&settings, "dev_load_r1 = \"on\"\n").unwrap();
         assert!(crate::strip::authorized(&edit));
@@ -798,7 +842,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         assert_eq!(outputs.iter().filter(|text| text.contains("change one") && text.contains("change two")).count(), 1);
         assert!(!String::from_utf8(tool().wait_with_output().unwrap().stdout).unwrap().contains("RECEIVED"));
         let late = submit("too late");
-        for id in [first, ticket] { assert_eq!(ledger::state("r1", id)[0].2, State::Queued); }
+        for id in [first, ticket] { assert_eq!(ledger::state("r1", id).unwrap(), State::Queued); }
         let receipt = outputs.iter().find_map(|text| text.split_once("set \"followups\" to \""))
             .and_then(|(_, rest)| rest.split('"').next()).unwrap();
         assert_eq!(receipt, format!("{lead}:1:{ticket}"));
@@ -808,10 +852,10 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         let ids = followups::acknowledged(lead, 1, Some(receipt)).unwrap();
         assert_eq!(ids, [first, ticket]);
         ledger::accept_fixture(Line::new("r1", "claude", "combined"), lead, &ids).unwrap().unwrap();
-        for id in [lead, first, ticket] { assert_eq!(ledger::state("r1", id)[0].2, State::Answered); }
-        assert_eq!(ledger::state("r1", late)[0].2, State::Queued);
+        for id in [lead, first, ticket] { assert_eq!(ledger::state("r1", id).unwrap(), State::Answered); }
+        assert_eq!(ledger::state("r1", late).unwrap(), State::Queued);
         assert!(!crate::strip::authorized(&edit));
-        assert!(matches!(ledger::begin("r1").unwrap(), Some(ledger::Work::Launch { jobs, .. }) if jobs == [late]));
+        assert!(matches!(ledger::begin("r1").unwrap(), Some(ledger::Work::Launch { lead, .. }) if lead == late));
         println!("joined once");
     }
 
@@ -895,8 +939,9 @@ if (resume < 0) {
             let &[(lead, State::Running), (ticket, State::Queued)] = jobs.as_slice() else { panic!("{jobs:?}") };
             let delivered = std::cell::Cell::new(0);
             execution::begin(&wow_companion_settings::made_dir().unwrap(), &mut session, |reply| {
-                assert_eq!(reply.text, "combined");
-                assert_eq!(reply.ended, [lead, ticket].map(|id| (id, slot.into(), State::Answered)));
+                assert_eq!(reply.line.text, "combined");
+                assert_eq!(reply.line.job, Some(lead));
+                for id in [lead, ticket] { assert_eq!(ledger::state(slot, id), Some(State::Answered)); }
                 delivered.set(delivered.get() + 1);
             }).unwrap();
             assert_eq!(delivered.get(), 1);
@@ -927,11 +972,13 @@ if (resume < 0) {
         std::fs::remove_dir(&file).unwrap();
         assert_eq!(super::selected("").unwrap(), super::DEFAULT.name());
         std::fs::write(&file, saved).unwrap();
-        let refusal = crate::settings_page::set("feedback", "invalid").unwrap();
-        assert!(refusal.has("set") && refusal.lua().contains("feedback cannot be"));
+        let refusal = crate::settings_page::set("feedback", "invalid").err().unwrap();
+        assert!(refusal.contains("feedback cannot be"));
         assert_eq!(std::fs::read_to_string(file).unwrap(), saved);
     }
 
+    /// Every measurement is printed (shown with `--nocapture`, or on failure) and every
+    /// broken cap is listed, so one run says all a change costs.
     #[test]
     fn first_turn_payloads() {
         let (out, own) = in_own_companion(
@@ -939,12 +986,8 @@ if (resume < 0) {
             &[("claude.cmd", ""), ("agy.cmd", "")],
         );
         std::fs::remove_dir_all(own.root).unwrap();
-        assert!(
-            out.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
+        print!("{}", String::from_utf8_lossy(&out.stdout));
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     }
 
     #[test]
@@ -955,7 +998,7 @@ if (resume < 0) {
         use wow_companion_settings::{Settings, home, made_dir};
         assert!(std::env::var_os(OWN).is_some());
         let player = crate::data::dir();
-        fs::create_dir(&player).unwrap();
+        fs::create_dir_all(&player).unwrap();
         for file in ["profile.md", "findings.md", "notes-main.md"] {
             fs::write(player.join(file), "Fixture\n").unwrap();
         }
@@ -966,6 +1009,8 @@ if (resume < 0) {
         let tools_bytes = serde_json::to_vec(tools["tools"].as_array().unwrap())
             .unwrap()
             .len();
+        let mut broken = Vec::new();
+        println!("engine mode     part    actual    limit    delta");
         for (name, caps) in [
             ("claude", [(22828, 81788), (4175, 63201), (24042, 83002)]),
             ("codex", [(23026, 89870), (4373, 71283), (24240, 91084)]),
@@ -1067,7 +1112,9 @@ if (resume < 0) {
                     }
                     _ => unreachable!(),
                 };
-                assert_eq!(has_dev_mcp, mode == "dev-load", "{name} {mode} dev MCP mismatch");
+                if has_dev_mcp != (mode == "dev-load") {
+                    broken.push(format!("{name} {mode}: dev MCP attached {has_dev_mcp}"));
+                }
                 assert!(schema.is_object());
                 let reply_bytes = serde_json::to_vec(&schema).unwrap().len();
                 let total_bytes = prompt_bytes + reply_bytes + tools_bytes;
@@ -1081,14 +1128,18 @@ if (resume < 0) {
                     ("tools", tools_bytes, 41254),
                     ("total", total_bytes, total_cap),
                 ] {
-                    assert!(
-                        actual > 0 && actual <= limit,
-                        "{name} {mode} {part} bytes: actual {actual}, limit {limit}, delta {:+}",
+                    let line = format!(
+                        "{name:6} {mode:8} {part:6} {actual:8} {limit:8} {:+8}",
                         actual as isize - limit as isize
                     );
+                    println!("{line}");
+                    if actual == 0 || actual > limit {
+                        broken.push(line);
+                    }
                 }
             }
         }
+        assert!(broken.is_empty(), "broken caps:\n{}", broken.join("\n"));
     }
 
     #[test]
@@ -1098,6 +1149,7 @@ if (resume < 0) {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     }
 
+    #[cfg(windows)]
     #[test]
     #[ignore = "run by only_an_enabled_conversation_receives_the_live_edit_topic with isolated settings"]
     fn assemble_gated_requests() {
@@ -1115,11 +1167,9 @@ if (resume < 0) {
         };
         // Every topic and reference document supplied to agents in the release.
         let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        for line in include_str!("../../docs/shipping.md").lines() {
-            if let Some(path) = line.strip_prefix("- ") {
-                if ["agent/", "docs/", "integrations/"].iter().any(|dir| path.starts_with(dir)) && path != format!("agent/{DEV_LOAD_TOPIC}") {
-                    hidden(&fs::read_to_string(source.join(path)).unwrap());
-                }
+        for path in crate::install::shipped_files(source) {
+            if ["agent/", "docs/", "integrations/"].iter().any(|dir| path.starts_with(dir)) && path != format!("agent/{DEV_LOAD_TOPIC}") {
+                hidden(&fs::read_to_string(source.join(&path)).unwrap());
             }
         }
         let mut session = Session::resumed_slot("");

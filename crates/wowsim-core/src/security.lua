@@ -12,18 +12,13 @@
 --    macro never).
 -- Each refusal is also kept in SIM_REFUSED, so a test sees what the player's game would refuse.
 --
--- A client loads it over its widget method table (with its own IsProtected), a function listing
--- the frames it made explicitly protected, its way to protect one, and (where frames are userdata
--- keeping their Lua fields in their environment table, as the native client's) a function listing
--- every frame; IsHardwareEvent is the client's. The returned `guard` wraps the Blizzard stand-ins defined so far (call it once they
--- all exist), `arm` takes the taint snapshot just before the first addon, and `combat`
--- re-evaluates the state drivers when a fight starts or ends. Secure execution is SECURE_EXEC:
--- set while Blizzard's side runs (SIM_SECURE: a secure snippet, a state driver, a template's own
--- handler, a call SecureHelper invokes).
+-- Install on a client's widget methods, guard its Blizzard APIs once they exist, and arm
+-- the snapshot before the first addon loads. Combat transitions re-evaluate state drivers.
 local M, explicitFrames, protect, allFrames = ...
 
-local function insecure() return SECURE_EXEC ~= true end
-function issecure() return SECURE_EXEC == true end
+local secure = false
+local function insecure() return not secure end
+function issecure() return secure end
 local function fighting() return InCombatLockdown() and insecure() end
 -- SecureHelper's test (Blizzard_GamepadSmartNavigation/SecureHelper.lua:26)
 local function restricted()
@@ -37,20 +32,20 @@ local watch
 -- before `arm`, a hook is set as any write
 function SIM_HOOK(t, k, v) rawset(t, k, v) end
 local function finish(was, on, before, ok, ...)
-	SECURE_EXEC = was
+	secure = was
 	if before then before(on) end
 	if not ok then error((...), 0) end
 	return ...
 end
 function SIM_SECURE(fn, on, ...)
-	local was = SECURE_EXEC
-	SECURE_EXEC = true
+	local was = secure
+	secure = true
 	return finish(was, on, not was and watch and watch(on), pcall(fn, on, ...))
 end
 -- run an addon's handler from Blizzard's side, insecure as the game runs it (a frame's own script)
 function SIM_INSECURE(fn, ...)
-	local was = SECURE_EXEC
-	SECURE_EXEC = false
+	local was = secure
+	secure = false
 	return finish(was, nil, nil, pcall(fn, ...))
 end
 
@@ -58,11 +53,13 @@ SIM_REFUSED = {}
 -- the addon whose code made the call: the nearest addon chunk on the stack, as the client names
 -- its files (`@<Addon>/<file>.lua`, `@Interface/AddOns/<Addon>/<file>.lua`)
 local function caller()
-	for level = 3, 30 do
+	local level = 3
+	while true do
 		local info = debug.getinfo(level, "S")
 		if not info then return end
 		local addon = info.source:gsub("^@Interface/AddOns/", "@"):match("^@([%w_]+)/[^\n]+%.lua$")
 		if addon then return addon end
+		level = level + 1
 	end
 end
 local function blocked(what)
@@ -150,15 +147,12 @@ local managed = setmetatable({}, { __mode = "k" })
 
 -- A protected frame's layout, visibility and attributes, from insecure code in a fight (M: taint
 -- model, "What fails": SetPoint/SetSize/Show on protected frames). Both clients route Show and
--- Hide through SetShown and Enable and Disable through SetEnabled. The originals stay the clients'
--- and this model's secure path.
-local original = {}
+-- Hide through SetShown and Enable and Disable through SetEnabled.
 for _, k in ipairs({ "SetShown", "SetPoint", "SetAllPoints", "ClearAllPoints", "SetSize", "SetWidth",
 	"SetHeight", "SetScale", "SetParent", "SetAttribute", "SetEnabled", "StartMoving", "StartSizing",
 	"StopMovingOrSizing" }) do
 	local fn = M[k]
 	if fn then
-		original[k] = fn
 		M[k] = function(f, ...)
 			if fighting() and protected(f) then
 				return blocked(tostring(f:GetName() or f:GetObjectType()) .. ":" .. k .. "()")
@@ -232,9 +226,9 @@ local function update(f, state, expr)
 	local value = conditional(expr)
 	value = tonumber(value) or value
 	if state == "visibility" then
-		if value == "show" or value == "hide" then SIM_SECURE(original.SetShown, f, value == "show") end
+		if value == "show" or value == "hide" then SIM_SECURE(M.SetShown, f, value == "show") end
 	elseif f:GetAttribute("state-" .. state) ~= value then
-		SIM_SECURE(original.SetAttribute, f, "state-" .. state, value)
+		SIM_SECURE(M.SetAttribute, f, "state-" .. state, value)
 	end
 end
 function RegisterStateDriver(f, state, expr)
@@ -254,20 +248,13 @@ local function combat()
 	end
 end
 
--- Calls the game refuses to insecure code, wrapped where the client defines them. Each purpose
--- wraps a function once, and wraps compose: remembering a managed window and refusing the call
--- are two layers of one stand-in.
-local done = setmetatable({}, { __mode = "k" })
-local function wrap(t, k, purpose, make)
+-- Install the management hooks first so refused calls never reach them.
+local function wrap(t, k, make)
 	local fn = type(t) == "table" and rawget(t, k)
-	if type(fn) ~= "function" then return end
-	done[t] = done[t] or {}
-	if done[t][k .. "\0" .. purpose] then return end
-	done[t][k .. "\0" .. purpose] = true
-	t[k] = make(fn)
+	if type(fn) == "function" then t[k] = make(fn) end
 end
 local function refuse(t, k, when, report)
-	wrap(t, k, "refuse", function(fn)
+	wrap(t, k, function(fn)
 		return function(...)
 			if when() then return report(k .. "()") end
 			return fn(...)
@@ -279,7 +266,7 @@ end
 -- InvokeFunction); in the restriction it is refused with "Interface action failed" and no event
 -- (M: FrameHidden and MarkFrame*, game-code-rules.md)
 local function secureHelper(t, k)
-	wrap(t, k, "refuse", function(fn)
+	wrap(t, k, function(fn)
 		return function(...)
 			if restricted() then return failed(k .. "()") end
 			return SIM_SECURE(fn, ...)
@@ -287,7 +274,7 @@ local function secureHelper(t, k)
 	end)
 end
 local function remember(t, k)
-	wrap(t, k, "remember", function(fn)
+	wrap(t, k, function(fn)
 		return function(a, b, ...)
 			managed[a == t and b or a] = true
 			return fn(a, b, ...)
@@ -414,5 +401,4 @@ local function arm(engine)
 		return false, "Addon"
 	end
 end
--- `driven(frame)`: the frame's state drivers, for a test
-return { guard = guard, arm = arm, combat = combat, driven = function(f) return drivers[f] end }
+return { guard = guard, arm = arm, combat = combat, driven = function(f) return drivers[f] ~= nil end }

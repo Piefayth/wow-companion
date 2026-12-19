@@ -8,6 +8,10 @@ local function numbered(t)
 end
 numbered(db.chunks)
 numbered(m.roots)
+-- the roots from the first one still needed on (Journal.lua's H.Covered drops the rest)
+local base = db.seq > 0 and db.seq or 1
+for n in pairs(m.roots) do base = math.min(base, n) end
+for n = base, db.seq do assert(m.roots[n], "manifest root missing at "..n) end
 local prefix = {install=db.install, generation=m.generation, roots={}, bytes=0, cut=0}
 local out = {install=db.install, seq=cut, chunks={}, manifest=prefix}
 local function header(line, carried)
@@ -32,7 +36,7 @@ for n=1,db.seq do
 	header(text:match("^[^\n]+"))
 	assert(text:match("\n%d+ count[^\n]*$") and not text:find("\n%d+ session ") and not text:find("\n%d+ count[^\n]*\n"), "invalid closed chunk "..n)
 	M.Commit(chain,n,#text,M.Digest(text))
-	assert(chain.root == m.roots[n], "journal digest mismatch at chunk "..n)
+	assert(n < base or chain.root == m.roots[n], "journal digest mismatch at chunk "..n)
 	if n <= cut then
 		out.chunks[n] = text
 		prefix.roots[n],prefix.root,prefix.bytes,prefix.cut = chain.root,chain.root,chain.bytes,n

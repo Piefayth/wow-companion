@@ -1,0 +1,5 @@
+assert(start(1,1)) calibrated()
+play(true) play(true) drain(1)
+play(true) play(true) drain(2)
+assert(#views==3 and views[2].kind=="draft" and #views[2].text==6000)
+assert(views[3].kind=="draft" and views[3].text==expected and WC.Stream.State().armed)

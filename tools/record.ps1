@@ -64,7 +64,17 @@ if ($Do -eq 'restore') {
 	exit
 }
 
-$state = Join-Path $env:LOCALAPPDATA 'wow-companion\recording.txt'
+$dataHome = $env:WOW_COMPANION_DATA
+if (-not $dataHome) {
+	$defaultHome = Join-Path $env:LOCALAPPDATA 'wow-companion'
+	$pointer = Join-Path $defaultHome 'data-home.txt'
+	if (Test-Path -LiteralPath $pointer) {
+		$configured = (Get-Content -Raw -Encoding UTF8 -LiteralPath $pointer).Trim()
+		if ($configured) { $dataHome = $configured }
+	}
+	if (-not $dataHome) { $dataHome = $defaultHome }
+}
+$state = Join-Path $dataHome 'recording.txt'
 $folder = 'S:\Videos\WoW'
 
 if ($Do -eq 'start') {
