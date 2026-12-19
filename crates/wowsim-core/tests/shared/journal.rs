@@ -39,8 +39,10 @@ impl Journal {
             return Ok(false);
         }
         let mut lua = load_headless(Default::default()).map_err(|e| io::Error::other(e.to_string()))?;
-        lua.exec(include_str!("../../../../addon/Harvest/Model.lua"))
-            .unwrap();
+        let model = wowsim_core::record::read_addon_string(
+            &wowsim_core::offline::addon().join("Harvest/Model.lua"),
+        )?;
+        lua.exec(&model).unwrap();
         lua.exec(&source).map_err(io::Error::other)?;
         let verified = lua
             .eval_json(

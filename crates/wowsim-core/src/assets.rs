@@ -142,8 +142,7 @@ impl Assets {
         asset
             .decoded
             .get_or_init(|| {
-                crate::record::file(&asset.path);
-                Self::parse(&std::fs::read(&asset.path).ok()?).ok()
+                Self::parse(&crate::record::read_addon(&asset.path).ok()?).ok()
             })
             .as_ref()
     }
