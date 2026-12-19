@@ -1,11 +1,11 @@
 //! Git as the jobs use it: reusable worktree slots, syncing a branch with base, and landing.
-use crate::{machine::DiffStat, store::WorktreeChanges};
+use crate::machine::{DiffStat, WorktreeChanges};
 use anyhow::{Context, Result, bail};
 use std::{
-    fs::{self, File},
-    io::Read,
+    fs,
     path::{Path, PathBuf},
     process::Command,
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
@@ -36,15 +36,57 @@ pub fn rev(dir: &Path, what: &str) -> Result<String> {
 
 /// Read-only git command that never touches `.git/index.lock`, safe while an agent runs in `dir`.
 fn git_ro(dir: &Path, args: &[&str]) -> Result<String> {
-    let mut full = Vec::with_capacity(args.len() + 1);
-    full.push("--no-optional-locks");
-    full.extend_from_slice(args);
-    git(dir, &full)
+    git_ro_with_index(dir, None, args)
+}
+
+fn git_ro_with_index(dir: &Path, index: Option<&Path>, args: &[&str]) -> Result<String> {
+    let mut cmd = Command::new("git");
+    cmd.arg("--no-optional-locks").args(args).current_dir(dir);
+    if let Some(idx) = index {
+        cmd.env("GIT_INDEX_FILE", idx);
+    }
+    let out = cmd.output().with_context(|| format!("running git {} in {}", args.join(" "), dir.display()))?;
+    if !out.status.success() {
+        bail!(
+            "git {} failed in {}:\n{}{}",
+            args.join(" "),
+            dir.display(),
+            String::from_utf8_lossy(&out.stdout).trim(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+struct TempIndex(PathBuf);
+
+impl Drop for TempIndex {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// Copy `dir`'s git index to a private temp file and mark untracked non-ignored files with
+/// `git add -N -A`, so git itself owns binary sniffing, ignore rules, and line counting without
+/// touching or locking the worktree's real index.
+fn temp_index_with_untracked(dir: &Path) -> Result<TempIndex> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let real_index = dir.join(git_ro(dir, &["rev-parse", "--git-path", "index"])?);
+    let tmp = std::env::temp_dir().join(format!(
+        "wc-orch-index-{}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::copy(&real_index, &tmp)
+        .with_context(|| format!("copying git index {} to {}", real_index.display(), tmp.display()))?;
+    let guard = TempIndex(tmp);
+    git_ro_with_index(dir, Some(&guard.0), &["add", "-N", "-A"])?;
+    Ok(guard)
 }
 
 /// Committed file-change summary of `head` relative to its merge-base with `base` (`base...head`).
 pub fn diff_stat(dir: &Path, base: &str, head: &str) -> Result<DiffStat> {
-    Ok(parse_numstat(&git_ro(dir, &["diff", "--numstat", &format!("{base}...{head}")])?))
+    parse_numstat(&git_ro(dir, &["diff", "--numstat", &format!("{base}...{head}")])?)
 }
 
 /// Live file-change summary for a worktree on a card's branch: commits ahead of `base`, total
@@ -56,93 +98,39 @@ pub fn worktree_changes(dir: &Path, base: &str) -> Result<WorktreeChanges> {
     let commits = if head == merge_base {
         0
     } else {
-        git_ro(dir, &["rev-list", "--count", &format!("{base}..HEAD")])?.parse().unwrap_or(0)
+        let raw = git_ro(dir, &["rev-list", "--count", &format!("{base}..HEAD")])?;
+        raw.parse::<u32>()
+            .with_context(|| format!("parsing commit count {raw:?} beyond {base}"))?
     };
-    let untracked = untracked_stat(dir);
-    let mut total = parse_numstat(&git_ro(dir, &["diff", "--numstat", &merge_base])?);
-    total.add(untracked);
+    let index = temp_index_with_untracked(dir)?;
+    let total = parse_numstat(&git_ro_with_index(dir, Some(&index.0), &["diff", "--numstat", &merge_base])?)?;
     let uncommitted = if head == merge_base {
         total
     } else {
-        let mut d = parse_numstat(&git_ro(dir, &["diff", "--numstat", "HEAD"])?);
-        d.add(untracked);
-        d
+        parse_numstat(&git_ro_with_index(dir, Some(&index.0), &["diff", "--numstat", "HEAD"])?)?
     };
     Ok(WorktreeChanges { commits, total, uncommitted })
 }
 
-fn parse_numstat(out: &str) -> DiffStat {
+fn parse_numstat_count(field: &str) -> Result<u64> {
+    if field == "-" {
+        return Ok(0);
+    }
+    field.parse::<u64>().with_context(|| format!("parsing git diff --numstat count {field:?}"))
+}
+
+fn parse_numstat(out: &str) -> Result<DiffStat> {
     let mut stat = DiffStat::default();
-    for line in out.lines() {
+    for line in out.lines().filter(|l| !l.trim().is_empty()) {
         let mut parts = line.splitn(3, '\t');
         let (Some(a), Some(r), Some(_)) = (parts.next(), parts.next(), parts.next()) else {
-            continue;
+            bail!("unexpected git diff --numstat line: {line:?}");
         };
         stat.files = stat.files.saturating_add(1);
-        stat.added = stat.added.saturating_add(a.parse::<u64>().unwrap_or(0));
-        stat.removed = stat.removed.saturating_add(r.parse::<u64>().unwrap_or(0));
+        stat.added = stat.added.saturating_add(parse_numstat_count(a)?);
+        stat.removed = stat.removed.saturating_add(parse_numstat_count(r)?);
     }
-    stat
-}
-
-/// Count untracked, non-ignored regular files and their added lines (matching git's binary check).
-fn untracked_stat(dir: &Path) -> DiffStat {
-    let Ok(out) = Command::new("git")
-        .args(["--no-optional-locks", "ls-files", "--others", "--exclude-standard", "-z"])
-        .current_dir(dir)
-        .output()
-    else {
-        return DiffStat::default();
-    };
-    if !out.status.success() || out.stdout.is_empty() {
-        return DiffStat::default();
-    }
-    let mut stat = DiffStat::default();
-    for raw in out.stdout.split(|&b| b == 0).filter(|s| !s.is_empty()) {
-        let Ok(rel) = std::str::from_utf8(raw) else {
-            stat.files = stat.files.saturating_add(1);
-            continue;
-        };
-        let path = dir.join(rel);
-        let Ok(meta) = fs::symlink_metadata(&path) else { continue };
-        if !meta.is_file() {
-            continue;
-        }
-        stat.files = stat.files.saturating_add(1);
-        if meta.len() <= 8 * 1024 * 1024 {
-            stat.added = stat.added.saturating_add(count_text_lines(&path));
-        }
-    }
-    stat
-}
-
-fn count_text_lines(path: &Path) -> u64 {
-    let Ok(mut f) = File::open(path) else { return 0 };
-    let mut buf = [0u8; 8192];
-    let mut first = true;
-    let mut lines = 0u64;
-    let mut total = 0usize;
-    let mut last = 0u8;
-    loop {
-        let Ok(n) = f.read(&mut buf) else { return 0 };
-        if n == 0 {
-            break;
-        }
-        let chunk = &buf[..n];
-        if first {
-            first = false;
-            if chunk[..n.min(8000)].contains(&0) {
-                return 0;
-            }
-        }
-        lines += chunk.iter().filter(|&&b| b == b'\n').count() as u64;
-        total += n;
-        last = chunk[n - 1];
-    }
-    if total > 0 && last != b'\n' {
-        lines += 1;
-    }
-    lines
+    Ok(stat)
 }
 
 /// A clean worktree at `pool/slot`, on `branch` (created from `base` when new), or detached at
@@ -357,6 +345,11 @@ mod tests {
         assert_eq!(mixed.commits, 1);
         assert_eq!(mixed.total, DiffStat { files: 5, added: 7, removed: 1 });
         assert_eq!(mixed.uncommitted, DiffStat { files: 2, added: 3, removed: 0 });
+
+        // Real git index is untouched (untracked `extra.txt` stays untracked, not intent-to-add).
+        assert_eq!(git(&repo, &["ls-files", "--others", "--exclude-standard"]).unwrap(), "extra.txt");
+        // Errors (e.g. missing base ref) surface instead of returning empty stats.
+        assert!(worktree_changes(&repo, "no-such-branch").is_err());
 
         let _ = fs::remove_dir_all(&repo);
     }

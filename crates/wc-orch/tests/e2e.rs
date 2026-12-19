@@ -1315,8 +1315,7 @@ fn player_ok_flag_gates_both_code_changes_and_outputs_before_finishing() {
 fn in_flight_work_reports_live_file_changes_before_and_after_commit() {
     use wc_orch::{
         agent::Line,
-        machine::DiffStat,
-        store::WorktreeChanges,
+        machine::{DiffStat, WorktreeChanges},
     };
     let w = world("live-file-changes", vec![card("c1", "P1")], |_| {});
     let store_path = w.store.root.clone();

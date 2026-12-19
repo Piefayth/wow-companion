@@ -8,7 +8,7 @@
 //! - `outputs/<id>/<job>/*`: one Work job's output files, seeded from the card's previous Work
 //!   job and frozen when the job ends.
 use crate::{
-    machine::{DiffStat, Event, Rules, TaskState},
+    machine::{Event, Rules, TaskState, WorktreeChanges},
     model::{Policy, QueueFile, Task},
 };
 use anyhow::{Context, Result, bail};
@@ -95,27 +95,6 @@ pub struct FeedLine {
     pub job: Option<String>,
     pub kind: String,
     pub msg: String,
-}
-
-/// Live code-change snapshot of a running Work job's worktree against `base_branch`,
-/// covering committed branch changes and uncommitted working-tree edits (including untracked files).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorktreeChanges {
-    /// Commits on `HEAD` ahead of `base_branch` right now.
-    #[serde(default)]
-    pub commits: u32,
-    /// Net diff from `merge-base(base_branch, HEAD)` to the working tree (committed + uncommitted).
-    #[serde(default)]
-    pub total: DiffStat,
-    /// Uncommitted edits relative to `HEAD` (staged, unstaged, and untracked non-ignored files).
-    #[serde(default)]
-    pub uncommitted: DiffStat,
-}
-
-impl WorktreeChanges {
-    pub fn is_empty(&self) -> bool {
-        self.commits == 0 && self.total.is_empty() && self.uncommitted.is_empty()
-    }
 }
 
 /// The job running in a slot, written only by that job's process.
@@ -763,7 +742,7 @@ mod tests {
                 session: None,
                 head: "h".into(),
                 ahead: 1,
-                diff: DiffStat::default(),
+                diff: crate::machine::DiffStat::default(),
                 summary: String::new(),
                 attachments: vec![],
                 outputs: vec![],

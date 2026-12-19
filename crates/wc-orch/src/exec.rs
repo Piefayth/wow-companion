@@ -147,9 +147,10 @@ fn attachment_names(card: &JobCard) -> Vec<String> {
 }
 
 fn sample_worktree_changes(dir: &Path, base: &str, live: &mut SlotLive) {
-    if let Ok(changes) = git::worktree_changes(dir, base) {
-        live.changes = (!changes.is_empty()).then_some(changes);
-    }
+    live.changes = match git::worktree_changes(dir, base) {
+        Ok(changes) => (!changes.is_empty()).then_some(changes),
+        Err(_) => None,
+    };
 }
 
 fn work(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) -> Result<(Outcome, u64)> {
@@ -629,4 +630,24 @@ pub fn main(store: &Store, job_path: &Path) -> Result<()> {
         bail!("job {} has no cards", job.id);
     }
     run(store, &job, &agent::Cli)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::machine::WorktreeChanges;
+
+    #[test]
+    fn sample_worktree_changes_clears_stale_snapshot_on_git_error() {
+        let mut live = SlotLive {
+            changes: Some(WorktreeChanges {
+                commits: 1,
+                total: DiffStat { files: 2, added: 10, removed: 1 },
+                uncommitted: DiffStat::default(),
+            }),
+            ..Default::default()
+        };
+        sample_worktree_changes(Path::new("nonexistent-worktree-dir"), "main", &mut live);
+        assert!(live.changes.is_none());
+    }
 }

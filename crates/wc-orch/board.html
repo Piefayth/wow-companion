@@ -1334,6 +1334,15 @@ function cardChanges(c) {
   const dirty = hasDiff(uncommitted);
   return { commits, total: hasDiff(total) ? total : null, uncommitted: dirty ? uncommitted : null, dirty };
 }
+function cardChangeLabel(ch) {
+  const d = ch.total || ch.uncommitted;
+  const f = d.files;
+  const u = ch.uncommitted ? ch.uncommitted.files : 0;
+  if (!ch.dirty) return f === 1 ? 'file changed' : 'files changed';
+  if (!ch.commits) return f === 1 ? 'file uncommitted' : 'files uncommitted';
+  if (!ch.total) return u === 1 ? 'file reverted' : 'files reverted';
+  return `${f === 1 ? 'file' : 'files'} · ${u === f ? 'uncommitted' : `${u} uncommitted`}`;
+}
 // Live worktree changes (before and after commits) and what the current revision produced, one row per kind.
 function outputsHtml(c) {
   const s = c.state, r = currentRev(s);
@@ -1346,15 +1355,8 @@ function outputsHtml(c) {
   }
   if (ch.total || ch.uncommitted) {
     const d = ch.total || ch.uncommitted;
-    const f = d.files;
-    const u = ch.uncommitted ? ch.uncommitted.files : 0;
     const changeTint = ch.dirty ? 'var(--amber-t)' : tint;
-    let label;
-    if (!ch.dirty) label = f === 1 ? 'file changed' : 'files changed';
-    else if (!ch.commits) label = f === 1 ? 'file uncommitted' : 'files uncommitted';
-    else if (!ch.total) label = u === 1 ? 'file reverted' : 'files reverted';
-    else label = `${f === 1 ? 'file' : 'files'} · ${u === f ? 'uncommitted' : `${u} uncommitted`}`;
-    rows.push(`<div class="o">${outIcon('changes', changeTint)}<b>${f}</b><span>${label}</span>${diffDeltaHtml(d)}</div>`);
+    rows.push(`<div class="o">${outIcon('changes', changeTint)}<b>${d.files}</b><span>${cardChangeLabel(ch)}</span>${diffDeltaHtml(d)}</div>`);
   }
   if (r && r.outputs && r.outputs.length) {
     const n = r.outputs.length;
@@ -1535,9 +1537,8 @@ function nowHtml(c, byId) {
     const ch = cardChanges(c);
     if (ch.total || ch.uncommitted) {
       const d = ch.total || ch.uncommitted;
-      const tag = !ch.dirty ? ' changed' : !ch.commits ? ' uncommitted' : !ch.total ? ' reverted' : ' · uncommitted';
       const delta = diffDeltaHtml(d);
-      facts.push(`<span>${plural(d.files, 'file')}${tag}${delta ? ` ${delta}` : ''}</span>`);
+      facts.push(`<span><b>${d.files}</b> ${cardChangeLabel(ch)}${delta ? ` ${delta}` : ''}</span>`);
     }
   } else facts.push(`<span>for <b>${fmtDur(now() - c.since)}</b></span>`);
   facts.push(`<span>${plural(s.remaining, 'try', 'tries')} left</span>`);

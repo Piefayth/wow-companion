@@ -191,11 +191,26 @@ impl DiffStat {
     pub fn is_empty(&self) -> bool {
         self.files == 0 && self.added == 0 && self.removed == 0
     }
+}
 
-    pub fn add(&mut self, other: Self) {
-        self.files = self.files.saturating_add(other.files);
-        self.added = self.added.saturating_add(other.added);
-        self.removed = self.removed.saturating_add(other.removed);
+/// Live code-change snapshot of a running Work job's worktree against `base_branch`,
+/// covering committed branch changes and uncommitted working-tree edits (including untracked files).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeChanges {
+    /// Commits on `HEAD` ahead of `base_branch` right now.
+    #[serde(default)]
+    pub commits: u32,
+    /// Net diff from `merge-base(base_branch, HEAD)` to the working tree (committed + uncommitted).
+    #[serde(default)]
+    pub total: DiffStat,
+    /// Uncommitted edits relative to `HEAD` (staged, unstaged, and untracked non-ignored files).
+    #[serde(default)]
+    pub uncommitted: DiffStat,
+}
+
+impl WorktreeChanges {
+    pub fn is_empty(&self) -> bool {
+        self.commits == 0 && self.total.is_empty() && self.uncommitted.is_empty()
     }
 }
 
