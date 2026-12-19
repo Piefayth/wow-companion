@@ -10,7 +10,8 @@ Args (JSON passed to run_workflow Args):
   - critic_model (str, default "inherit"): model tier for the 3 Adversarial Critics
 """
 import json
-import shlex
+
+WOWSIM = "wc-dev cargo run --manifest-path crates/wowsim-core/Cargo.toml --release --locked --bin wowsim --"
 
 design_id = args["design_id"]
 goal = args["goal"]
@@ -47,7 +48,7 @@ DESIGNER_SCHEMA = {
 phase("Anchor Packet")
 packet_out = await call_tool(
     "run_command",
-    CommandLine=f'python -I tools/guard.py tools/ui_design/cli.py packet --screens {screens_arg} --out "{out_dir}" --goal {json.dumps(goal)}',
+    CommandLine=f'{WOWSIM} design packet --screens {screens_arg} --out "{out_dir}" --goal {json.dumps(goal)}',
     WaitMsBeforeAsync=10000,
     toolSummary="Build UI Design Anchor Packet",
 )
@@ -61,7 +62,7 @@ Rules:
 2. Every pixel must earn its space with actionable player information (zero filler panels, zero blank placeholders).
 3. Never combine press-to-navigate with hold-to-action; preserve single cursor and gamepad/mouse parity.
 4. After editing, run:
-   `python -I tools/guard.py tools/ui_design/cli.py compare --before "{out_dir}/before" --screens {screens_arg} --out "{out_dir}" --id {design_id} --purity <edited_lua_files>`
+   `{WOWSIM} design compare --before "{out_dir}/before" --screens {screens_arg} --out "{out_dir}" --id {design_id} --purity <edited_lua_files>`
    and visually inspect the generated diff sheet and After PNGs with `read_file`. Do NOT call `finish` until `mechanical_passed` is true.""",
     role="UI Designer",
     type_name="self",
@@ -85,7 +86,7 @@ for round_idx in range(1, max_rounds + 1):
             f"Design and implement the goal:\n{goal}\n\n"
             f"Target screens: {screens_arg}\n"
             f"Anchor packet: `{out_dir}/DESIGN_PACKET.md`\n"
-            f"Run `cli.py compare` and visually verify your renders before calling `finish`."
+            f"Run `wowsim design compare` and visually verify your renders before calling `finish`."
         )
     else:
         defect_lines = []
@@ -96,7 +97,7 @@ for round_idx in range(1, max_rounds + 1):
         d_prompt = (
             "The independent Adversarial Critic Panel found blocking defects:\n"
             + "\n".join(defect_lines)
-            + f"\n\nFix EVERY blocking defect cleanly from first principles, re-run `cli.py compare` to `{out_dir}` "
+            + f"\n\nFix EVERY blocking defect cleanly from first principles, re-run `wowsim design compare` to `{out_dir}` "
             f"(passing `--purity` on all edited Lua files), visually verify the updated PNGs, and call `finish`."
         )
 
@@ -109,7 +110,7 @@ for round_idx in range(1, max_rounds + 1):
         role_key, role_title = item
         rubric = await call_tool(
             "run_command",
-            CommandLine=f"python -I tools/guard.py tools/ui_design/cli.py rubric --role {role_key} --screens {screens_arg}",
+            CommandLine=f"{WOWSIM} design rubric --role {role_key} --screens {screens_arg}",
             WaitMsBeforeAsync=5000,
             toolSummary=f"Load {role_key} rubric",
         )

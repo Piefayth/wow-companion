@@ -894,7 +894,6 @@ fn cargo_suite_digest(name: &str, env: &Environment, hasher: &FileHasher) -> Opt
         SIM_UI | WORKBENCH | GUIDES | STREAM | WOWSIM_UI | LATENCY => {
             files.extend(hasher.ui_files(env)?);
             collect_dir_files(Path::new("addon"), &[], hasher, &mut files)?;
-            collect_dir_files(Path::new("tools/wowsim"), &[], hasher, &mut files)?;
             collect_dir_files(Path::new("docs/trials"), &[], hasher, &mut files)?;
             for f in ["docs/api-1.60.1-signatures.txt", "docs/ui-taste.json"] {
                 files.push(PathBuf::from(f));

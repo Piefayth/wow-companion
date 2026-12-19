@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) struct Options<'a> {
+pub(crate) struct Options<'a> {
     pub size: &'a str,
     pub mode: &'a str,
     pub screens: Option<&'a str>,

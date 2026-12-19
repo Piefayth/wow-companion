@@ -1,121 +1,97 @@
 use super::*;
-use regex::Regex;
+use crate::design::{
+    boot_populated,
+    invariants::{check_screen_invariants, check_style_purity, crawl_screen_input},
+    packet::{build_design_packet, build_review_pack},
+    taste::{TasteLedger, VerdictInput, utc_date_from_unix_secs},
+};
 use storyboard::loading;
-fn ledger() -> V {
-    serde_json::from_slice(&fs::read(root().join("../docs/ui-taste.json")).unwrap()).unwrap()
-}
-fn brief(data: &V, screens: &[&str], critic: Option<&str>) -> String {
-    let mut out = format!("# {}\n", screens.join(", "));
-    for p in data["design_principles"].as_array().unwrap() {
-        if critic.is_none_or(|c| p["category"] == c) {
-            out.push_str(&format!(
-                "- {} — {}\n",
-                p["id"].as_str().unwrap(),
-                p["rule"].as_str().unwrap()
-            ));
-        }
-    }
-    if let Some(c) = critic {
-        out.push_str(&format!("## {c}\n"));
-        for rule in data["critic_rubrics"][c].as_array().unwrap() {
-            out.push_str(&format!("- {}\n", rule.as_str().unwrap()));
-        }
-    }
-    out
-}
-fn reject(data: &mut V, verdict: V) {
-    data["rejected_antipatterns"].as_array_mut().unwrap().push(json!({
-        "id":format!("rejected-{}",verdict["design_id"].as_str().unwrap()),
-        "screens":verdict["screens"],"description":verdict["feedback"],"root_causes":verdict["root_causes"]
-    }));
-    for critic in verdict["missed_by_critics"].as_array().unwrap() {
-        let lesson = &verdict["critic_lesson"];
-        data["critic_misses"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"critic":critic,"lesson":lesson,"design_id":verdict["design_id"]}));
-        data["critic_rubrics"][critic.as_str().unwrap()]
-            .as_array_mut()
-            .unwrap()
-            .push(lesson.clone());
-    }
-    data["verdict_history"]
-        .as_array_mut()
-        .unwrap()
-        .push(verdict);
-}
-fn style_violations(paths: &[&Path]) -> Vec<(PathBuf, &'static str)> {
-    let mut violations = vec![];
-    for (rule, pattern) in [
-        ("style.no_raw_color_texture", r":SetColorTexture\s*\("),
-        ("style.no_raw_font_object", r"\bCreateFont\s*\("),
-        ("style.no_raw_set_font", r":SetFont\s*\("),
-    ] {
-        let re = Regex::new(pattern).unwrap();
-        for path in paths {
-            for line in fs::read_to_string(path).unwrap().lines() {
-                if re.is_match(line.split("--").next().unwrap()) {
-                    violations.push((path.to_path_buf(), rule));
-                }
-            }
-        }
-    }
-    violations
-}
+
 #[test]
 fn taste_and_style() {
+    assert_eq!(utc_date_from_unix_secs(0), "1970-01-01");
+    assert_eq!(utc_date_from_unix_secs(951_782_400), "2000-02-29");
+    assert_eq!(utc_date_from_unix_secs(1_709_164_800), "2024-02-29");
+    assert_eq!(utc_date_from_unix_secs(1_797_638_400), "2026-12-19");
+
     let tmp = Temp::new("taste");
     let dir = &tmp.0;
     let bad = dir.join("BadPage.lua");
     let good = dir.join("GoodPage.lua");
+    let prim = dir.join("Style.lua");
     fs::write(
-            &bad,
-            "local t = frame:CreateTexture()\nt:SetColorTexture(0.1, 0.2, 0.3, 1)\nlocal f = CreateFont('AdHocFont')\n",
-        ).unwrap();
+        &bad,
+        "local t = frame:CreateTexture()\nt:SetColorTexture(0.1, 0.2, 0.3, 1)\nlocal f = CreateFont('AdHocFont')\n",
+    )
+    .unwrap();
     fs::write(
-            &good,
-            "local well = WC.Style.Well(p, 'claude')\n-- comment mentioning :SetColorTexture(1,1,1) is ignored\n",
-        ).unwrap();
+        &good,
+        "local well = WC.Style.Well(p, 'claude')\n-- comment mentioning :SetColorTexture(1,1,1) is ignored\n",
+    )
+    .unwrap();
+    fs::write(&prim, "t:SetColorTexture(0.1, 0.2, 0.3, 1)\n").unwrap();
 
+    let viols = check_style_purity(&[bad.clone(), good, prim], dir).unwrap();
+    let got: Vec<(&str, &str, &str)> = viols
+        .iter()
+        .map(|v| (v.screen.as_str(), v.rule.as_str(), v.severity.as_str()))
+        .collect();
     assert_eq!(
-        style_violations(&[&bad, &good]),
+        got,
         [
-            (bad.clone(), "style.no_raw_color_texture"),
-            (bad, "style.no_raw_font_object")
+            ("BadPage.lua", "style.no_raw_color_texture", "error"),
+            ("BadPage.lua", "style.no_raw_font_object", "error"),
         ]
     );
-    let mut data = ledger();
-    let designer = brief(&data, &["compendium:home", "counter:sell"], None);
+
+    let ledger_copy = dir.join("ui-taste.json");
+    fs::copy(root().join("../docs/ui-taste.json"), &ledger_copy).unwrap();
+    let mut ledger = TasteLedger::load(&ledger_copy).unwrap();
+    let screens = vec!["compendium:home".into(), "counter:sell".into()];
+    let designer = ledger.format_designer_brief(Some(&screens));
     for k in ["no-press-and-hold-collision", "every-pixel-earns-space"] {
-        assert!(designer.contains(k))
+        assert!(designer.contains(k), "{k}");
     }
-    for k in ["style_craft", "info_value", "nav_flow"] {
-        assert!(brief(&data, &["compendium:home"], Some(k)).contains(k));
+    for role in ["style_craft", "info_value", "nav_flow"] {
+        let brief = ledger
+            .format_critic_brief(role, Some(&["compendium:home".into()]))
+            .unwrap();
+        assert!(brief.contains(role), "{role}");
     }
-    reject(
-        &mut data,
-        json!({"verdict":"rejected","screens":["compendium:zone"],"feedback":"Filter bar wrapped onto two awkward rows","design_id":"filter-trial-1","root_causes":["Too many fixed chips on narrow width"],"promoted_invariants":["layout.single_row_filter"],"missed_by_critics":["nav_flow","style_craft"],"critic_lesson":"Check filter controls at small/narrow window widths for wrapping."}),
-    );
-    let path = dir.join("ui-taste.json");
-    fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
-    let updated: V = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-    assert_eq!(updated["verdict_history"].as_array().unwrap().len(), 1);
-    assert_eq!(updated["critic_misses"].as_array().unwrap().len(), 2);
+    ledger
+        .record_verdict(VerdictInput {
+            design_id: "filter-trial-1",
+            verdict: "rejected",
+            screens: &["compendium:zone".into()],
+            feedback: "Filter bar wrapped onto two awkward rows",
+            root_causes: &["Too many fixed chips on narrow width".into()],
+            promoted_invariants: &["layout.single_row_filter".into()],
+            missed_by_critics: &["nav_flow".into(), "style_craft".into()],
+            critic_lesson: Some("Check filter controls at small/narrow window widths for wrapping."),
+            screenshot_path: None,
+            model: None,
+        })
+        .unwrap();
+
+    let updated = TasteLedger::load(&ledger_copy).unwrap();
+    assert_eq!(updated.data["verdict_history"].as_array().unwrap().len(), 1);
+    assert_eq!(updated.data["critic_misses"].as_array().unwrap().len(), 2);
     assert!(
-        updated["rejected_antipatterns"]
+        updated.data["rejected_antipatterns"]
             .as_array()
             .unwrap()
             .iter()
             .any(|a| a["id"].as_str().unwrap().contains("filter-trial-1"))
     );
     assert!(
-        updated["critic_rubrics"]["nav_flow"]
+        updated.data["critic_rubrics"]["nav_flow"]
             .as_array()
             .unwrap()
             .iter()
             .any(|a| a.as_str().unwrap().contains("wrapping"))
     );
 }
+
 #[test]
 fn loading_telemetry() {
     let check = |frames: V, home| loading::rules(frames.as_array().unwrap(), home);
@@ -145,7 +121,9 @@ fn loading_telemetry() {
     ] {
         assert!(r.contains(&format!("loading.{name}").as_str()), "{r:?}");
     }
-    assert!(check(json!([
+    assert!(
+        check(
+            json!([
             {
                 "bar_shown": true,
                 "bar_text": "Loading 50%",
@@ -159,7 +137,11 @@ fn loading_telemetry() {
                 "ui_waiting": false,
                 "placeholder_texts": [],
                 "row_ys": [{"i": 3, "y": -125.0, "name": "Drops from Mushgog"}],
-                "visible_texts": ["Home > Black Lotus", "Silithus", "Cenarion Circle", "Home", "More"]},]),false).is_empty());
+                "visible_texts": ["Home > Black Lotus", "Silithus", "Cenarion Circle", "Home", "More"]},]),
+            false
+        )
+        .is_empty()
+    );
     assert!(
         check(
             json!([{"bar_shown":true,"bar_text":"100%","ui_waiting":false}]),
@@ -175,11 +157,18 @@ fn loading_telemetry() {
         ["loading.no_settled_loading_leak"]
     );
 }
+
 #[test]
 fn filmstrip_suite_and_cli() {
     let tmp = Temp::new("loading");
     let before = tmp.0.join("before.json");
-    let rows=[("01_cold_home","loading.no_settled_loading_leak","stuck"),("03_cold_item_cache","loading.no_cross_frame_row_jump","jump")].map(|(name,rule,m)|json!({"name":name,"violations":[{"rule":rule,"screen":name,"severity":"error","message":m}]}));
+    let rows = [
+        ("01_cold_home", "loading.no_settled_loading_leak", "stuck"),
+        ("03_cold_item_cache", "loading.no_cross_frame_row_jump", "jump"),
+    ]
+    .map(|(name, rule, m)| {
+        json!({"name":name,"violations":[{"rule":rule,"screen":name,"severity":"error","message":m}]})
+    });
     fs::write(
         &before,
         json!({"suite":"compendium_loading","scenarios":rows}).to_string(),
@@ -221,131 +210,85 @@ fn filmstrip_suite_and_cli() {
     }
 }
 
-fn inspect_counter(s: &mut Session) -> V {
-    s.lua(include_str!("counter.lua"))
-}
-fn crawl(s: &mut Session) {
-    s.do_op(json!({"op":"mode","mode":"controller"}));
-    s.tick(0.05, 2).unwrap();
-    let mut stops = std::collections::BTreeSet::new();
-    let step = |s: &mut Session, button: &str, n| {
-        s.do_op(json!({"op":"pad","button":button,"action":"press"}));
-        s.tick(0.05, n).unwrap();
-        inspect_counter(s)
-    };
-    let mut current = inspect_counter(s);
-    for _ in 0..3 {
-        stops.insert(current["chosen"].as_str().unwrap().to_owned());
-        current = step(s, "DOWN", 1);
-    }
-    stops.insert(current["chosen"].as_str().unwrap().to_owned());
-    assert!(stops.len() >= 2);
-    for _ in 0..3 {
-        current = step(s, "UP", 1);
-    }
-    if current["door"] == true {
-        let inside = step(s, "CROSS", 3);
-        if inside["depth"].as_u64() > current["depth"].as_u64() {
-            let back = step(s, "CIRCLE", 3);
-            for k in ["depth", "chosen"] {
-                assert_eq!(back[k], current[k])
-            }
-        }
-    }
-    s.do_op(json!({"op":"mode","mode":"mouse"}));
-    s.tick(0.05, 2).unwrap();
-    let info = inspect_counter(s);
-    assert_eq!(info["legend"], false);
-    for fraction in [0.25, 0.4, 0.55, 0.7] {
-        let y = s.height as f64 - info["top"].as_f64().unwrap()
-            + fraction * info["height"].as_f64().unwrap();
-        s.do_op(json!({"op":"mouse","action":"move","x":info["x"],"y":y}));
-        s.tick(0.05, 1).unwrap();
-    }
-    s.do_op(json!({"op":"mode","mode":"controller"}));
-    s.clean();
-}
 #[test]
 fn live_invariants_and_review() {
     session(&root(), &[], |s| {
-        s.do_op(json!({"op":"boot","fixtures":s.pack.fixtures()}));
-        s.do_op(json!({"op":"size","size":"medium"}));
-        s.frames(120);
+        boot_populated(s, "medium").unwrap();
         s.do_op(json!({"op":"snapshot"}));
-        let go = |s: &mut Session| {
+        let check_clean = |s: &mut Session| {
             s.do_op(json!({"op":"goto","screen":"counter:front"}));
             s.tick(0.05, 4).unwrap();
-            let r = s.render(1, Some(40.), None).unwrap().0;
+            let res = check_screen_invariants(s, "counter:front", "populated", None, None).unwrap();
             assert!(
-                r["non_blank_coverage"].as_f64().unwrap() >= 0.05
-                    && r["pixel_std"].as_f64().unwrap() >= 3.
+                !res.violations.iter().any(|v| v.severity == "error"),
+                "{:?}",
+                res.violations
             );
-            let audit = s.do_op(json!({"op":"audit"}));
-            assert_eq!(audit["overlap_count"], 0);
-            assert_eq!(audit["overflow_count"], 0);
-            let info = inspect_counter(s);
-            assert_eq!(info["dual"], false);
-            assert_eq!(info["side"], true);
-            s.clean();
+            assert_eq!(res.metrics["has_side_panel"], true);
+            assert_eq!(res.audit["overlap_count"], 0);
+            assert_eq!(res.audit["overflow_count"], 0);
         };
         s.do_op(json!({"op":"restore"}));
         s.lua("FIRE('AUCTION_HOUSE_SHOW'); AddBagItem(2318,10)");
         s.tick(0.05, 4).unwrap();
-        go(s);
-        crawl(s);
+        check_clean(s);
+        let crawl = crawl_screen_input(s, "counter:front", 4, true).unwrap();
+        assert!(crawl.passed, "{:?}", crawl.violations);
+        assert!(crawl.pad_unique_stops.len() >= 2);
+        assert_eq!(crawl.mouse_legend_hidden, Some(true));
+        assert!(crawl.mouse_hovers > 0);
+
         s.lua(r#"local items=WC.Kept("RowOwners").Counter.items
             items[#items+1]={kind="door",key="bad_dual",ident="bad_dual",name="Bad Dual Row",go={kind="sell"},press={words="Sell",hold=0.8,fn=function() end}}"#);
-        assert_eq!(inspect_counter(s)["dual"], true);
+        let broken = check_screen_invariants(s, "counter:front", "populated", None, None).unwrap();
+        assert!(
+            broken
+                .violations
+                .iter()
+                .any(|v| v.rule == "input.no_press_and_hold"),
+            "{:?}",
+            broken.violations
+        );
         s.do_op(json!({"op":"restore"}));
-        go(s);
+        check_clean(s);
     });
+
     let tmp = Temp::new("review");
     let dir = &tmp.0;
-    let before = dir.join("before");
-    let after = dir.join("after");
-    let brief_path = dir.join("brief.md");
-    fs::write(&brief_path, brief(&ledger(), &["counter:front"], None)).unwrap();
-    assert!(brief_path.is_file());
-    for path in [&before, &after] {
-        let report = storyboard::command(
-            "storyboard",
-            vec![
-                "--out".into(),
-                path.display().to_string(),
-                "--screens".into(),
-                "counter:front:populated".into(),
-            ],
-            Some(&root()),
-        )
-        .unwrap();
-        assert_eq!(report["ok"], true, "{report}");
-        assert!(Path::new(report["contact_sheet"].as_str().unwrap()).is_file());
-    }
-    let diff = storyboard::command(
-        "diff",
-        vec![
-            "--out".into(),
-            dir.display().to_string(),
-            "--before".into(),
-            before.display().to_string(),
-            "--after".into(),
-            after.display().to_string(),
-            "--include-identical".into(),
-        ],
-        None,
+    let addon_root = root();
+    let repo_root = addon_root.parent().unwrap();
+    let screens = vec!["counter:front".into()];
+    let states = vec!["populated".into()];
+
+    let pkt = build_design_packet(
+        &addon_root,
+        repo_root,
+        &screens,
+        dir,
+        "smoke-check",
+        false,
+        &states,
+        "medium",
     )
     .unwrap();
-    assert_eq!(diff["ok"], true, "{diff}");
-    let sheet = diff["diff_sheet"].as_str().unwrap();
-    assert!(Path::new(sheet).is_file());
-    let review = dir.join("review.md");
-    fs::write(
-        &review,
-        format!(
-            "# smoke-check\n\n{} identical captures\n\n![Counter]({sheet})\n",
-            diff["identical"]
-        ),
+    assert!(Path::new(pkt["brief_path"].as_str().unwrap()).is_file());
+    assert!(
+        Path::new(pkt["before_manifest"]["sheet_path"].as_str().unwrap()).is_file()
+    );
+
+    let review = build_review_pack(
+        &addon_root,
+        repo_root,
+        Path::new(pkt["before_dir"].as_str().unwrap()),
+        &screens,
+        dir,
+        "smoke-check",
+        &states,
+        &[],
+        "medium",
     )
     .unwrap();
-    assert!(review.is_file());
+    assert_eq!(review["mechanical_passed"], true, "{review}");
+    assert!(Path::new(review["diff_sheet_path"].as_str().unwrap()).is_file());
+    assert!(Path::new(review["review_md"].as_str().unwrap()).is_file());
 }

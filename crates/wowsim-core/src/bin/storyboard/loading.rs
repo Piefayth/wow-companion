@@ -154,7 +154,7 @@ fn capture(s: &mut Session, name: &str, out: &Path) -> Result<V> {
         .collect::<Vec<_>>();
     Ok(json!({"name":name,"frames":frames,"filmstrip_png":path,"violations":violations}))
 }
-pub(super) fn run(
+pub(crate) fn run(
     root: &Path,
     out: &Path,
     opts: &capture::Options,

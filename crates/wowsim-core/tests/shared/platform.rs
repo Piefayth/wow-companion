@@ -7,9 +7,6 @@ use std::{
 };
 use wowsim_core::{pack, vm::Simulator};
 
-fn root() -> PathBuf {
-    wowsim_core::offline::addon().to_owned()
-}
 pub fn text(path: &Path) -> String {
     let bytes = fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     String::from_utf8_lossy(&bytes)
@@ -25,12 +22,8 @@ static DATA: LazyLock<V> = LazyLock::new(|| {
     let enums = data(cache.join("enums.json"));
     let strings = data(cache.join("global_strings.json"));
     let atlases = data(cache.join("atlases.json"));
-    let engine = data(
-        root()
-            .parent()
-            .unwrap()
-            .join("tools/wowsim/forever_1601_engine_data.json"),
-    );
+    let engine: V =
+        serde_json::from_str(include_str!("../../src/pack/forever_1601_engine_data.json")).unwrap();
     let signatures = include_str!("../../../../docs/api-1.60.1-signatures.txt");
     let methods: BTreeSet<_> = signatures
         .lines()
@@ -50,28 +43,22 @@ pub fn platform() -> Simulator {
         "@luagame_ui",
     )
     .unwrap();
-    sim.exec_host(
-        include_str!("../../../../tools/wowsim/xml_helpers.lua"),
-        "@xml_helpers",
-    )
-    .unwrap();
+    sim.exec_host(include_str!("xml_helpers.lua"), "@xml_helpers")
+        .unwrap();
     sim.exec_host(include_str!("../sim/framexml.lua"), "@framexml")
         .unwrap();
     sim.exec_host(
         &format!(
             "local function setup(...)\n{}\nend setup(Host)",
-            include_str!("../../../../tools/wowsim/sim_base.lua")
+            include_str!("sim_base.lua")
         ),
         "@sim_base",
     )
     .unwrap();
-    sim.exec_host(
-        include_str!("../../../../tools/wowsim/pre_shared.lua"),
-        "@pre_shared",
-    )
-    .unwrap();
+    sim.exec_host(include_str!("pre_shared.lua"), "@pre_shared")
+        .unwrap();
     let bliz = &*UI;
-    for file in include_str!("../../../../tools/wowsim/shared_core.txt").lines() {
+    for file in include_str!("shared_core.txt").lines() {
         let path = bliz.join(file);
         if path.is_file() {
             let owner = file.split('/').next().unwrap();
