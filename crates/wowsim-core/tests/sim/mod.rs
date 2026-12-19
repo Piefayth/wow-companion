@@ -5,6 +5,7 @@ mod book;
 mod canvas;
 mod chat;
 mod stability;
+mod standalone;
 mod stream;
 mod thirdparty;
 #[path = "../shared/platform.rs"]
