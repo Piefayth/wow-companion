@@ -236,8 +236,8 @@ def ui(**kw):
     """A fresh client with the shared combat model installed over its widget methods."""
     lua = runtime(**kw)
     strict(lua)
-    security = lua.compile((WOWSIM / "src/security.lua").read_bytes(), name="@security.lua")
-    execute_file(lua, Path(HERE, "luagame_ui.lua"), "luagame_ui.lua", security)
+    lua.globals().SIM_INSTALL_SECURITY = lua.compile((WOWSIM / "src/security.lua").read_bytes(), name="@security.lua")
+    execute_file(lua, Path(HERE, "luagame_ui.lua"), "luagame_ui.lua")
     return lua
 
 

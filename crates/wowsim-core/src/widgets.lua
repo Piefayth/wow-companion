@@ -1,4 +1,4 @@
-local M, secureHandlers, security, explicitFrames, allWidgets = ...
+local M, secureHandlers, explicitFrames, allWidgets = ...
 -- The engine's own state for a frame lives off the frame's Lua fields, as the game keeps it in C:
 -- a Lua field on a frame is an addon's write (or Blizzard's), never the engine's.
 local state=setmetatable({},{__mode="k"})
@@ -617,6 +617,6 @@ local function keyboard(key,text)
     end
 end
 
-model=security(M,explicitFrames,take("Protect"),allWidgets)
+model=SIM_INSTALL_SECURITY(M,explicitFrames,take("Protect"),allWidgets)
 return {tick=tick,resetTime=resetTime,event=event,trigger=trigger,click=click,mouse=mouse,keyboard=keyboard,
     guard=model.guard,secure=model.arm,combat=model.combat}

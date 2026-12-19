@@ -62,7 +62,7 @@ impl Game {
     fn ui() -> Self {
         let mut g = Self::new();
         g.exec("function Known(k) return UIParent[k]~=nil end");
-        g.exec(include!("../shared/ui.rs"));
+        g.exec(include_str!("../../../../tools/luagame_ui.lua"));
         g.exec(
             "UIParent._pw,UIParent._ph=1280,800
             C_AddOns.LoadAddOn=function() return false,'MISSING' end

@@ -46,7 +46,7 @@ pub fn platform() -> Simulator {
     sim.exec_host(include_str!("../addons/load_all/client.lua"), "@client")
         .unwrap();
     sim.exec_host(
-        include!("../shared/ui.rs"),
+        include_str!("../../../../tools/luagame_ui.lua"),
         "@luagame_ui",
     )
     .unwrap();

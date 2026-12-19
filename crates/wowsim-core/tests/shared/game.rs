@@ -130,7 +130,7 @@ impl Game {
     }
     pub fn ui() -> Self {
         let mut g = Self::new();
-        g.run(include!("../shared/ui.rs"));
+        g.run(include_str!("../../../../tools/luagame_ui.lua"));
         g.run("UIParent._pw,UIParent._ph=1280,800");
         g
     }

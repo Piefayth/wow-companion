@@ -1712,8 +1712,7 @@ function GameTooltip:SetOwner(owner) self.owner, self.link, self.points = owner,
 function GameTooltip:IsOwned(f) return self.owner == f end
 function GameTooltip:SetHyperlink(link) self.link, self.sets = link, (self.sets or 0) + 1 end
 
-local security = ...
-SIM_SECURITY = security(methods, function()
+SIM_SECURITY = SIM_INSTALL_SECURITY(methods, function()
 	local out = {}
 	for i = 1, #FRAMES do
 		if FRAMES[i].isProtected then out[#out + 1] = FRAMES[i] end
