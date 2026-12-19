@@ -1,13 +1,14 @@
 //! A card's lifecycle: a pure fold over its journal, and the one job it needs next.
 //!
-//! One unified model:
-//! - **Deliverables** (`change | outputs | action`, plus `player` OK flag) say what the player wants.
-//! - **Revisions** are immutable Work outcomes identified by their job id; each Work job creates one
-//!   and verifies the content each deliverable requires (`ahead > 0`, output files, action plan).
-//! - **Gates** (`checks`, `review`, `player`), derived from deliverables through policy in fixed
-//!   cost order, cast votes naming the revision they judged. A new revision starts with no votes.
-//! - **Effects** (`merge`, after-merge commands when owed, then `apply`), run once every gate has
-//!   passed, finishing in `Done`.
+//! One unified model derived from what each run produced:
+//! - **Revisions** are immutable Work outcomes identified by their job id; each Work job produces
+//!   commits (`ahead > 0`), player-facing files in `$WC_ORCH_OUTPUTS`, and/or an `apply.ps1` plan
+//!   (an empty run or incomplete `apply.ps1` spends a try back to Work).
+//! - **Gates** (`checks`, `review`, `player`), derived from the revision (plus `rules.has_reviewer`
+//!   and `rules.player`) in fixed cost order, cast votes naming the revision they judged. A new
+//!   revision starts with no votes; an `apply.ps1` plan always requires `Gate::Player`.
+//! - **Effects** (`merge` when `ahead > 0`, after-merge commands when owed, then `apply` when
+//!   `plan` is present), run once every gate has passed, finishing in `Done`.
 //!
 //! Termination is structural. Every move that hands the card back to an agent, and every job that
 //! dies, spends one try from the card's budget (a failed or lost `Apply` goes straight to `Decide`
@@ -15,13 +16,13 @@
 //! strictly advance the card (see `tests::every_machine_move_terminates_or_strictly_decreases`), so
 //! without a human the card reaches `Done`, `Gate(Player)`, `BaseBroken`, or `Decide` after a
 //! bounded number of jobs.
-use crate::model::{Deliverable, Deliverables, Gate};
+use crate::model::Gate;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub type JobId = String;
 
-/// Filename inside `$WC_ORCH_OUTPUTS` holding an `action` deliverable's executable script.
+/// Filename inside `$WC_ORCH_OUTPUTS` holding an action plan's executable script.
 pub const APPLY_SCRIPT: &str = "apply.ps1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -197,15 +198,47 @@ pub struct Revision {
     pub plan: Option<ActionPlan>,
 }
 
+/// What a revision produced, derived once from the revision so the engine, panel, and board share
+/// one owner.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Produced {
+    pub change: bool,
+    pub outputs: bool,
+    pub action: bool,
+}
+
+impl Produced {
+    pub fn any(self) -> bool {
+        self.change || self.outputs || self.action
+    }
+
+    /// Gates required for what was produced, in fixed cost order (`Checks < Review < Player`).
+    /// Single owner of gate derivation:
+    /// - commits (`change`) → `Checks`, plus `Review` when `rules.has_reviewer`;
+    /// - `apply.ps1` plan (`action`) or `rules.player` → `Player`.
+    pub fn gates(self, rules: &Rules) -> BTreeSet<Gate> {
+        let mut out = BTreeSet::new();
+        if self.change {
+            out.insert(Gate::Checks);
+            if rules.has_reviewer {
+                out.insert(Gate::Review);
+            }
+        }
+        if self.action || rules.player {
+            out.insert(Gate::Player);
+        }
+        out
+    }
+}
+
 impl Revision {
-    /// Whether this revision satisfies the `outputs` deliverable. When `action` is also
-    /// requested, `apply.ps1` alone does not satisfy `outputs`.
-    pub fn has_player_outputs(&self, deliverables: &Deliverables) -> bool {
-        if deliverables.has(Deliverable::Action) {
-            let script = self.plan.as_ref().map_or(APPLY_SCRIPT, |p| p.script.as_str());
-            self.outputs.iter().any(|f| f != script && f != APPLY_SCRIPT)
-        } else {
-            !self.outputs.is_empty()
+    /// Derive what this revision produced (the single owner used by the engine, panel, and board).
+    pub fn produced(&self) -> Produced {
+        let script = self.plan.as_ref().map_or(APPLY_SCRIPT, |p| p.script.as_str());
+        Produced {
+            change: self.ahead > 0,
+            outputs: self.outputs.iter().any(|f| f != script && f != APPLY_SCRIPT),
+            action: self.plan.is_some(),
         }
     }
 }
@@ -516,9 +549,10 @@ pub struct TaskState {
 pub struct Rules {
     pub tries: u32,
     pub max_batch: usize,
-    pub deliverables: Deliverables,
-    /// Gates a revision must pass, in fixed cost order (derived from deliverables through policy).
-    pub gates: BTreeSet<Gate>,
+    /// Card has a reviewer assigned (adds `Gate::Review` when a revision has commits).
+    pub has_reviewer: bool,
+    /// Player asked to OK the card before running effects or finishing (`task.player`).
+    pub player: bool,
 }
 
 impl TaskState {
@@ -553,6 +587,16 @@ impl TaskState {
     /// The current revision in this cycle, if a Work job has completed since start / reopen.
     pub fn current_revision(&self) -> Option<&RevisionState> {
         self.revisions.last()
+    }
+
+    /// What the current revision produced (all false before any revision completes).
+    pub fn produced(&self) -> Produced {
+        self.current_revision().map_or(Produced::default(), |r| r.revision.produced())
+    }
+
+    /// Resolved gates for this card, derived through the single owner `Produced::gates`.
+    pub fn gates(&self, rules: &Rules) -> Vec<Gate> {
+        self.produced().gates(rules).into_iter().collect()
     }
 
     /// The `(base, head)` pair judged by the current revision's passing checks vote.
@@ -811,22 +855,20 @@ impl TaskState {
                     outputs: outputs.clone(),
                     plan: plan.clone(),
                 };
-                let mut missing = Vec::new();
-                if rules.deliverables.has(Deliverable::Change) && rev.ahead == 0 {
-                    missing.push("You made no commits beyond base for the requested code change.");
-                }
-                if rules.deliverables.has(Deliverable::Outputs) && !rev.has_player_outputs(&rules.deliverables) {
-                    missing.push("You delivered nothing in $WC_ORCH_OUTPUTS.");
-                }
-                if rules.deliverables.has(Deliverable::Action) && rev.plan.is_none() {
-                    missing.push("You did not write an action plan (`apply.ps1` in $WC_ORCH_OUTPUTS plus a plain-language description of what it will do).");
-                }
+                let produced = rev.produced();
+                let incomplete_action = rev.outputs.iter().any(|f| f == APPLY_SCRIPT) && !produced.action;
+                let missing = if incomplete_action {
+                    Some("You wrote `apply.ps1` in $WC_ORCH_OUTPUTS, but either the script is empty or your closing message had no plain-language description of what it will do.")
+                } else if !produced.any() {
+                    Some("You produced nothing: no commits beyond base, no files in $WC_ORCH_OUTPUTS, and no `apply.ps1` plan.")
+                } else {
+                    None
+                };
                 // Pushing a fresh RevisionState guarantees empty votes and empty effects by construction.
                 self.revisions.push(RevisionState::new(rev));
-                if !missing.is_empty() {
-                    let msg = missing.join("\n");
+                if let Some(msg) = missing {
                     self.work_reason = WorkReason::Retry;
-                    self.feedback.push(msg.clone());
+                    self.feedback.push(msg.into());
                     self.spend(Stage::Work, format!("{msg}\nNo tries are left."));
                     return;
                 }
@@ -956,7 +998,8 @@ impl TaskState {
             self.stage = Stage::Work;
             return;
         };
-        for &gate in &rules.gates {
+        let produced = rev.revision.produced();
+        for gate in produced.gates(rules) {
             if !rev.has_pass(gate) {
                 if gate == Gate::Player {
                     self.slot = None;
@@ -966,7 +1009,7 @@ impl TaskState {
             }
         }
         self.slot = None;
-        if rules.deliverables.has(Deliverable::Change) && rev.effects.landed.is_none() {
+        if produced.change && rev.effects.landed.is_none() {
             self.batch_limit = rules.max_batch.max(1);
             self.stage = Stage::Effect { effect: EffectKind::Merge };
             return;
@@ -975,7 +1018,7 @@ impl TaskState {
             self.stage = Stage::Effect { effect: EffectKind::AfterMerge };
             return;
         }
-        if rules.deliverables.has(Deliverable::Action) && rev.effects.applied.is_none() {
+        if produced.action && rev.effects.applied.is_none() {
             self.stage = Stage::Effect { effect: EffectKind::Apply };
             return;
         }
@@ -1036,35 +1079,41 @@ impl TaskState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Policy;
 
-    fn rules_for(items: &[Deliverable], player: bool, review: bool) -> Rules {
-        let deliverables = Deliverables::new(items.iter().copied(), player).unwrap();
-        let gates = Policy::default().gates_for(&deliverables, review);
-        Rules { tries: 3, max_batch: 4, deliverables, gates }
+    fn rules_for(player: bool, has_reviewer: bool) -> Rules {
+        Rules { tries: 3, max_batch: 4, has_reviewer, player }
     }
 
-    fn all_valid_rules() -> Vec<Rules> {
-        use Deliverable::*;
-        let combos: &[(&[Deliverable], bool)] = &[
-            (&[Change], false),
-            (&[Change], true),
-            (&[Outputs], false),
-            (&[Outputs], true),
-            (&[Change, Outputs], false),
-            (&[Change, Outputs], true),
-            (&[Action], true),
-            (&[Change, Action], true),
-            (&[Outputs, Action], true),
-            (&[Change, Outputs, Action], true),
-        ];
+    fn all_rules() -> Vec<Rules> {
         let mut out = Vec::new();
-        for &(items, player) in combos {
-            for review in [false, true] {
-                out.push(rules_for(items, player, review));
+        for player in [false, true] {
+            for has_reviewer in [false, true] {
+                out.push(rules_for(player, has_reviewer));
             }
         }
         out
+    }
+
+    /// Every non-empty combination of `(has_change, has_outputs, has_action)` a Work run can produce.
+    const PRODUCED_COMBOS: &[(bool, bool, bool)] = &[
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+        (true, true, false),
+        (true, false, true),
+        (false, true, true),
+        (true, true, true),
+    ];
+
+    fn produced_outcome(change: bool, outputs: bool, action: bool) -> Outcome {
+        let mut files = Vec::new();
+        if outputs {
+            files.push("report.md".into());
+        }
+        if action {
+            files.push(APPLY_SCRIPT.into());
+        }
+        rev_outcome(u32::from(change), files, action.then(sample_plan))
     }
 
     /// Lexicographic termination rank: `(tries_left, position_in_cost_order_and_effects, batch_limit, not_running)`.
@@ -1109,6 +1158,7 @@ mod tests {
         match kind {
             JobKind::Work => vec![
                 rev_outcome(0, vec![], None),
+                rev_outcome(0, vec![APPLY_SCRIPT.into()], None),
                 rev_outcome(1, vec![], None),
                 rev_outcome(0, vec!["report.md".into()], None),
                 rev_outcome(0, vec![APPLY_SCRIPT.into()], Some(sample_plan())),
@@ -1199,33 +1249,32 @@ mod tests {
             outputs: vec!["report.md".into(), APPLY_SCRIPT.into()],
             plan: Some(sample_plan()),
         });
+        let gates = r.revision.produced().gates(rules);
         let pass = || GateVote::Machine(Verdict::Pass { judged: Judged { base: "b".into(), head: "h1".into() }, summary: String::new(), backlog: vec![] });
         match stage {
             Stage::Gate { gate: Gate::Checks } => {}
             Stage::Gate { gate: Gate::Review } => {
-                if rules.gates.contains(&Gate::Checks) {
+                if gates.contains(&Gate::Checks) {
                     r.votes.insert(Gate::Checks, pass());
                 }
             }
             Stage::Effect { effect: EffectKind::Merge } => {
-                for &g in &rules.gates {
+                for &g in &gates {
                     r.votes.insert(g, if g == Gate::Player { GateVote::PlayerApproved } else { pass() });
                 }
             }
             Stage::Effect { effect: EffectKind::AfterMerge } => {
-                for &g in &rules.gates {
+                for &g in &gates {
                     r.votes.insert(g, if g == Gate::Player { GateVote::PlayerApproved } else { pass() });
                 }
                 r.effects.landed = Some("c".into());
                 r.effects.after_merge_owed = true;
             }
             Stage::Effect { effect: EffectKind::Apply } => {
-                for &g in &rules.gates {
+                for &g in &gates {
                     r.votes.insert(g, if g == Gate::Player { GateVote::PlayerApproved } else { pass() });
                 }
-                if rules.deliverables.has(Deliverable::Change) {
-                    r.effects.landed = Some("c".into());
-                }
+                r.effects.landed = Some("c".into());
             }
             _ => {}
         }
@@ -1233,19 +1282,15 @@ mod tests {
     }
 
     fn all_states(rules: &Rules) -> Vec<TaskState> {
-        let mut stages = vec![Stage::Work];
-        if rules.gates.contains(&Gate::Checks) {
-            stages.push(Stage::Gate { gate: Gate::Checks });
-        }
-        if rules.gates.contains(&Gate::Review) {
+        let mut stages = vec![
+            Stage::Work,
+            Stage::Gate { gate: Gate::Checks },
+            Stage::Effect { effect: EffectKind::Merge },
+            Stage::Effect { effect: EffectKind::AfterMerge },
+            Stage::Effect { effect: EffectKind::Apply },
+        ];
+        if rules.has_reviewer {
             stages.push(Stage::Gate { gate: Gate::Review });
-        }
-        if rules.deliverables.has(Deliverable::Change) {
-            stages.push(Stage::Effect { effect: EffectKind::Merge });
-            stages.push(Stage::Effect { effect: EffectKind::AfterMerge });
-        }
-        if rules.deliverables.has(Deliverable::Action) {
-            stages.push(Stage::Effect { effect: EffectKind::Apply });
         }
         let mut out = Vec::new();
         for stage in stages {
@@ -1293,7 +1338,7 @@ mod tests {
     #[test]
     fn every_machine_move_terminates_or_strictly_decreases() {
         let mut moves = 0;
-        for rules in all_valid_rules() {
+        for rules in all_rules() {
             for s in all_states(&rules) {
                 let before = rank(&s).unwrap();
                 for e in machine_events(&s) {
@@ -1316,7 +1361,7 @@ mod tests {
 
     #[test]
     fn results_for_other_jobs_change_nothing() {
-        let rules = rules_for(&[Deliverable::Change, Deliverable::Action], true, true);
+        let rules = rules_for(true, true);
         for s in all_states(&rules) {
             for e in [
                 Event::Finished { job: "other".into(), outcome: Outcome::Merged { commit: "c".into(), after_merge: false }, tokens: 0 },
@@ -1331,7 +1376,7 @@ mod tests {
 
     #[test]
     fn a_job_is_launched_only_for_what_the_card_needs() {
-        let rules = rules_for(&[Deliverable::Change, Deliverable::Action], true, true);
+        let rules = rules_for(true, true);
         for s in all_states(&rules).into_iter().filter(|s| s.running.is_none()) {
             for kind in [JobKind::Work, JobKind::Check, JobKind::Review, JobKind::Merge, JobKind::AfterMerge, JobKind::Apply] {
                 let mut t = s.clone();
@@ -1342,13 +1387,20 @@ mod tests {
     }
 
     #[test]
-    fn every_deliverable_combination_runs_a_bounded_number_of_jobs() {
-        type Key = (u8, u32, usize);
+    fn every_rule_combination_runs_a_bounded_number_of_jobs() {
+        type Key = (u8, u32, usize, bool, bool);
         fn walk(rules: &Rules, s: &TaskState, memo: &mut std::collections::HashMap<Key, u32>) -> u32 {
             let Some(kind) = s.next_job() else {
                 return 0;
             };
-            let k = (rank(s).map_or(0, |r| r.1), s.remaining, s.batch_limit);
+            let produced = s.produced();
+            let k = (
+                rank(s).map_or(0, |r| r.1),
+                s.remaining,
+                s.batch_limit,
+                produced.change,
+                produced.action,
+            );
             if let Some(&w) = memo.get(&k) {
                 return w;
             }
@@ -1369,7 +1421,7 @@ mod tests {
             memo.insert(k, worst);
             worst
         }
-        for rules in all_valid_rules() {
+        for rules in all_rules() {
             let worst = walk(&rules, &TaskState::new(&rules), &mut std::collections::HashMap::new());
             let per_try = 5 + rules.max_batch.ilog2() + 1;
             assert!(worst <= rules.tries * per_try, "{rules:?}: worst={worst}");
@@ -1378,99 +1430,89 @@ mod tests {
     }
 
     #[test]
-    fn every_deliverable_combination_reaches_done_on_its_happy_path() {
-        for rules in all_valid_rules() {
-            for after_merge in [false, true] {
-                let mut s = TaskState::new(&rules);
-                let mut seq = 0u32;
-                loop {
-                    match s.stage.clone() {
-                        Stage::Done { landed, applied } => {
-                            assert_eq!(landed.is_some(), rules.deliverables.has(Deliverable::Change), "{rules:?}");
-                            assert_eq!(applied.is_some(), rules.deliverables.has(Deliverable::Action), "{rules:?}");
-                            assert!(!s.holds_slot());
-                            break;
+    fn every_produced_combination_reaches_done_on_its_happy_path() {
+        for rules in all_rules() {
+            for &(change, outputs, action) in PRODUCED_COMBOS {
+                for after_merge in [false, true] {
+                    let mut s = TaskState::new(&rules);
+                    let mut seq = 0u32;
+                    let mut saw_player_gate = false;
+                    loop {
+                        match s.stage.clone() {
+                            Stage::Done { landed, applied } => {
+                                assert_eq!(landed.is_some(), change, "{rules:?} ({change},{outputs},{action})");
+                                assert_eq!(applied.is_some(), action, "{rules:?} ({change},{outputs},{action})");
+                                assert_eq!(saw_player_gate, action || rules.player, "{rules:?} ({change},{outputs},{action})");
+                                assert!(!s.holds_slot());
+                                break;
+                            }
+                            Stage::Gate { gate: Gate::Player } => {
+                                saw_player_gate = true;
+                                assert!(!s.holds_slot(), "player gate releases worktree slot");
+                                let rev = s.current_revision().unwrap().revision.id.clone();
+                                s.apply(&rules, &Event::Approved { revision: rev });
+                            }
+                            _ => {
+                                seq += 1;
+                                let job = format!("j{seq}");
+                                let kind = s.next_job().expect("expected job");
+                                s.apply(&rules, &Event::Launched { job: job.clone(), kind, slot: "slot-1".into() });
+                                let rev_id = s.current_revision().map_or(job.as_str(), |r| r.revision.id.as_str()).to_string();
+                                let outcome = match kind {
+                                    JobKind::Work => produced_outcome(change, outputs, action),
+                                    JobKind::Check => Outcome::Vote {
+                                        gate: Gate::Checks,
+                                        revision: rev_id,
+                                        verdict: Verdict::Pass { judged: Judged { base: "b0".into(), head: "h1".into() }, summary: String::new(), backlog: vec![] },
+                                        session: None,
+                                        attachments: vec![],
+                                    },
+                                    JobKind::Review => Outcome::Vote {
+                                        gate: Gate::Review,
+                                        revision: rev_id,
+                                        verdict: Verdict::Pass { judged: Judged { base: "b0".into(), head: "h1".into() }, summary: "good".into(), backlog: vec![] },
+                                        session: None,
+                                        attachments: vec![],
+                                    },
+                                    JobKind::Merge => Outcome::Merged { commit: "m1".into(), after_merge },
+                                    JobKind::AfterMerge => Outcome::AfterMerged { ok: true, output: "ok".into(), log: "l".into() },
+                                    JobKind::Apply => Outcome::Applied(ApplyResult { revision: rev_id, at: "m1".into(), ok: true, output: "applied".into(), log: "l".into() }),
+                                };
+                                s.apply(&rules, &Event::Finished { job, outcome, tokens: 0 });
+                            }
                         }
-                        Stage::Gate { gate: Gate::Player } => {
-                            assert!(!s.holds_slot(), "player gate releases worktree slot");
-                            let rev = s.current_revision().unwrap().revision.id.clone();
-                            s.apply(&rules, &Event::Approved { revision: rev });
-                        }
-                        _ => {
-                            seq += 1;
-                            let job = format!("j{seq}");
-                            let kind = s.next_job().expect("expected job");
-                            s.apply(&rules, &Event::Launched { job: job.clone(), kind, slot: "slot-1".into() });
-                            let rev_id = s.current_revision().map_or(job.as_str(), |r| r.revision.id.as_str()).to_string();
-                            let outcome = match kind {
-                                JobKind::Work => rev_outcome(1, vec!["report.md".into(), APPLY_SCRIPT.into()], Some(sample_plan())),
-                                JobKind::Check => Outcome::Vote {
-                                    gate: Gate::Checks,
-                                    revision: rev_id,
-                                    verdict: Verdict::Pass { judged: Judged { base: "b0".into(), head: "h1".into() }, summary: String::new(), backlog: vec![] },
-                                    session: None,
-                                    attachments: vec![],
-                                },
-                                JobKind::Review => Outcome::Vote {
-                                    gate: Gate::Review,
-                                    revision: rev_id,
-                                    verdict: Verdict::Pass { judged: Judged { base: "b0".into(), head: "h1".into() }, summary: "good".into(), backlog: vec![] },
-                                    session: None,
-                                    attachments: vec![],
-                                },
-                                JobKind::Merge => Outcome::Merged { commit: "m1".into(), after_merge },
-                                JobKind::AfterMerge => Outcome::AfterMerged { ok: true, output: "ok".into(), log: "l".into() },
-                                JobKind::Apply => Outcome::Applied(ApplyResult { revision: rev_id, at: "m1".into(), ok: true, output: "applied".into(), log: "l".into() }),
-                            };
-                            s.apply(&rules, &Event::Finished { job, outcome, tokens: 0 });
-                        }
+                        assert!(seq < 10, "looped on {rules:?}");
                     }
-                    assert!(seq < 10, "looped on {rules:?}");
                 }
             }
         }
     }
 
     #[test]
-    fn missing_content_spends_a_try_for_each_deliverable() {
-        // change requires ahead > 0
-        let r = rules_for(&[Deliverable::Change], false, false);
+    fn empty_revision_and_incomplete_action_plan_spend_a_try() {
+        let r = rules_for(false, false);
+
+        // Producing nothing spends a try and returns to Work.
         let mut s = TaskState::new(&r);
         let before = s.remaining;
         s.apply(&r, &Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() });
         s.apply(&r, &Event::Finished { job: "j1".into(), outcome: rev_outcome(0, vec![], None), tokens: 0 });
         assert_eq!(s.stage, Stage::Work);
         assert_eq!(s.remaining, before - 1);
-        assert!(s.feedback[0].contains("no commits beyond base"));
+        assert!(s.feedback[0].contains("produced nothing"), "{:?}", s.feedback);
 
-        // outputs requires output files
-        let r = rules_for(&[Deliverable::Outputs], false, false);
-        let mut s = TaskState::new(&r);
-        s.apply(&r, &Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() });
-        s.apply(&r, &Event::Finished { job: "j1".into(), outcome: rev_outcome(1, vec![], None), tokens: 0 });
-        assert_eq!(s.stage, Stage::Work);
-        assert!(s.feedback[0].contains("$WC_ORCH_OUTPUTS"));
-
-        // action requires plan
-        let r = rules_for(&[Deliverable::Action], true, false);
-        let mut s = TaskState::new(&r);
-        s.apply(&r, &Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() });
-        s.apply(&r, &Event::Finished { job: "j1".into(), outcome: rev_outcome(0, vec!["notes.md".into()], None), tokens: 0 });
-        assert_eq!(s.stage, Stage::Work);
-        assert!(s.feedback[0].contains("apply.ps1"));
-
-        // outputs + action requires BOTH a plan AND non-script output files
-        let r = rules_for(&[Deliverable::Outputs, Deliverable::Action], true, false);
-        let mut s = TaskState::new(&r);
-        s.apply(&r, &Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() });
-        s.apply(&r, &Event::Finished { job: "j1".into(), outcome: rev_outcome(0, vec![APPLY_SCRIPT.into()], Some(sample_plan())), tokens: 0 });
-        assert_eq!(s.stage, Stage::Work);
-        assert!(s.feedback[0].contains("$WC_ORCH_OUTPUTS"));
+        // Writing apply.ps1 without a valid plan (empty script or missing description) spends a try.
+        let mut s2 = TaskState::new(&r);
+        s2.apply(&r, &Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() });
+        s2.apply(&r, &Event::Finished { job: "j1".into(), outcome: rev_outcome(0, vec![APPLY_SCRIPT.into()], None), tokens: 0 });
+        assert_eq!(s2.stage, Stage::Work);
+        assert_eq!(s2.remaining, before - 1);
+        assert!(s2.feedback[0].contains("apply.ps1"), "{:?}", s2.feedback);
     }
 
     #[test]
     fn stale_player_ok_is_ignored_and_new_revision_clears_votes() {
-        let r = rules_for(&[Deliverable::Change], true, true);
+        let r = rules_for(true, true);
         let mut s = TaskState::new(&r);
         s.apply(&r, &Event::Launched { job: "rev1".into(), kind: JobKind::Work, slot: "slot-1".into() });
         s.apply(&r, &Event::Finished { job: "rev1".into(), outcome: rev_outcome(1, vec![], None), tokens: 0 });
@@ -1549,7 +1591,7 @@ mod tests {
 
     #[test]
     fn failed_or_lost_apply_goes_to_decide_never_back_to_worker() {
-        let r = rules_for(&[Deliverable::Action], true, false);
+        let r = rules_for(false, false);
         let mut s = TaskState::new(&r);
         s.apply(&r, &Event::Launched { job: "rev1".into(), kind: JobKind::Work, slot: "slot-1".into() });
         s.apply(&r, &Event::Finished { job: "rev1".into(), outcome: rev_outcome(0, vec![APPLY_SCRIPT.into()], Some(sample_plan())), tokens: 0 });
@@ -1577,7 +1619,7 @@ mod tests {
 
     #[test]
     fn after_merge_effect_runs_between_merge_and_apply_and_failure_goes_to_decide() {
-        let r = rules_for(&[Deliverable::Change, Deliverable::Action], true, false);
+        let r = rules_for(false, false);
         let mut s = TaskState::new(&r);
         s.apply(&r, &Event::Launched { job: "rev1".into(), kind: JobKind::Work, slot: "slot-1".into() });
         s.apply(&r, &Event::Finished { job: "rev1".into(), outcome: rev_outcome(1, vec![APPLY_SCRIPT.into()], Some(sample_plan())), tokens: 0 });
@@ -1624,7 +1666,7 @@ mod tests {
 
     #[test]
     fn reopening_done_requires_answer_and_clears_prior_cycle() {
-        let r = rules_for(&[Deliverable::Change], false, true);
+        let r = rules_for(false, true);
         let w_sess = Some(Session { worker: "codex".into(), id: "w1".into() });
         let r_sess = Some(Session { worker: "claude".into(), id: "r1".into() });
         let mut s = TaskState::fold(
@@ -1688,16 +1730,18 @@ mod tests {
     }
 
     #[test]
-    fn action_without_player_is_unrepresentable() {
-        assert!(Deliverables::new([Deliverable::Action], false).is_err());
-        assert!(Deliverables::new([Deliverable::Change, Deliverable::Action], false).is_err());
-        assert!(Deliverables::new([Deliverable::Outputs, Deliverable::Action], false).is_err());
-        assert!(Deliverables::new([Deliverable::Change, Deliverable::Outputs, Deliverable::Action], false).is_err());
+    fn action_plan_always_requires_player_ok_even_when_card_player_flag_is_false() {
+        let r = rules_for(false, false);
+        let mut s = TaskState::new(&r);
+        s.apply(&r, &Event::Launched { job: "rev1".into(), kind: JobKind::Work, slot: "slot-1".into() });
+        s.apply(&r, &Event::Finished { job: "rev1".into(), outcome: rev_outcome(0, vec![APPLY_SCRIPT.into()], Some(sample_plan())), tokens: 0 });
+        assert_eq!(s.stage, Stage::Gate { gate: Gate::Player });
+        assert_eq!(s.gates(&r), vec![Gate::Player]);
     }
 
     #[test]
     fn a_base_break_frees_the_slot_and_a_grant_rechecks_or_hands_the_answer_to_the_worker() {
-        let r = rules_for(&[Deliverable::Change], false, false);
+        let r = rules_for(false, false);
         let mut s = TaskState::new(&r);
         for e in [
             Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() },
@@ -1717,7 +1761,7 @@ mod tests {
 
     #[test]
     fn a_failed_batch_shrinks_until_the_card_merges_alone_and_release_spends_nothing() {
-        let r = rules_for(&[Deliverable::Change], false, false);
+        let r = rules_for(false, false);
         let mut s = TaskState::new(&r);
         s.stage = Stage::Effect { effect: EffectKind::Merge };
         s.apply(&r, &Event::Launched { job: "m".into(), kind: JobKind::Merge, slot: "merge".into() });
@@ -1739,7 +1783,7 @@ mod tests {
 
     #[test]
     fn stop_parks_from_anywhere_but_done_and_ignores_late_results() {
-        let r = rules_for(&[Deliverable::Change], false, false);
+        let r = rules_for(false, false);
         let mut s = TaskState::new(&r);
         s.apply(&r, &Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() });
         s.apply(&r, &Event::Stopped { tokens: 0 });

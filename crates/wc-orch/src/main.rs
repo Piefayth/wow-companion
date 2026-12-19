@@ -7,7 +7,7 @@ use wc_orch::{
     commands, exec,
     machine::{EffectKind, Stage},
     migrate,
-    model::{Deliverable, Gate},
+    model::Gate,
     os, panel, runner, serve, shot,
     stack::{self, Options},
     store::Store,
@@ -111,10 +111,7 @@ enum Cmd {
         /// Add the card parked so it will not auto-launch until granted.
         #[arg(long)]
         parked: bool,
-        /// What the card delivers (repeatable: change, outputs, action). Defaults to policy default.
-        #[arg(long = "deliverable", value_enum)]
-        deliverables: Vec<Deliverable>,
-        /// Wait for your OK before finishing or running effects (required for `action`).
+        /// Wait for your OK before finishing or running effects.
         #[arg(long)]
         player: bool,
     },
@@ -297,11 +294,9 @@ fn main() -> Result<()> {
         Cmd::Stop { id } => commands::stop(&store, &id)?,
         Cmd::Archive { id } => commands::archive(&store, &id)?,
         Cmd::Delete { id } => commands::delete(&store, &id)?,
-        Cmd::Enqueue { title, priority, notes, attach, depends_on, parked, deliverables, player } => {
-            let items = (!deliverables.is_empty()).then_some(deliverables.as_slice());
-            let player_opt = player.then_some(true);
+        Cmd::Enqueue { title, priority, notes, attach, depends_on, parked, player } => {
             let staged = commands::stage_files(&store, &attach)?;
-            let id = commands::enqueue(&store, &title, &priority, notes, &staged, &depends_on, parked, items, player_opt)
+            let id = commands::enqueue(&store, &title, &priority, notes, &staged, &depends_on, parked, player)
                 .inspect_err(|_| staged.iter().for_each(|n| store.discard_staged(n)))?;
             println!("{id}");
         }
