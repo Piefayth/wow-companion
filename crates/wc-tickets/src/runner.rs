@@ -375,7 +375,6 @@ pub fn run_tests(name: &str, max: u32, program: OsString, args: &[OsString], sta
         }
     };
 
-    let measured_count = matched.benchmarks;
     let (runnable, ignored_count) = if !parsed.ignored && !parsed.include_ignored && !matched.tests.is_empty() {
         match probe_list(&program, &parsed.list_args, Some("--ignored"))? {
             ProbeResult::Listed(ign) => {
@@ -404,7 +403,7 @@ pub fn run_tests(name: &str, max: u32, program: OsString, args: &[OsString], sta
         match probe_list(&program, &[], None)? {
             ProbeResult::Listed(all) => {
                 let total_in_bin = all.tests.len() + all.benchmarks;
-                total_in_bin.saturating_sub(runnable.len() + ignored_count + measured_count)
+                total_in_bin.saturating_sub(runnable.len() + ignored_count + matched.benchmarks)
             }
             ProbeResult::Overtime => {
                 drop(first_ticket);
@@ -416,7 +415,7 @@ pub fn run_tests(name: &str, max: u32, program: OsString, args: &[OsString], sta
         0
     };
 
-    run_dynamic(source, first_ticket, max_cap, program, &parsed, runnable, ignored_count, measured_count, filtered_out)
+    run_dynamic(source, first_ticket, max_cap, program, &parsed, runnable, ignored_count, filtered_out)
 }
 
 struct WorkerOutcome {
@@ -526,7 +525,6 @@ fn run_dynamic<F: Fn() -> io::Result<()>>(
     parsed: &ParsedArgs,
     runnable: Vec<String>,
     ignored_count: usize,
-    measured_count: usize,
     filtered_out: usize,
 ) -> io::Result<i32> {
     let started = Instant::now();
@@ -709,7 +707,7 @@ fn run_dynamic<F: Fn() -> io::Result<()>>(
     }
     let verdict = if failed == 0 { "ok" } else { "FAILED" };
     println!(
-        "\ntest result: {verdict}. {passed} passed; {failed} failed; {ignored_count} ignored; {measured_count} measured; {filtered_out} filtered out; finished in {:.2}s\n",
+        "\ntest result: {verdict}. {passed} passed; {failed} failed; {ignored_count} ignored; 0 measured; {filtered_out} filtered out; finished in {:.2}s\n",
         started.elapsed().as_secs_f64()
     );
     Ok(if failed == 0 { 0 } else { 101 })
