@@ -5,10 +5,11 @@ use crate::{
     machine::{Event, JobKind, Stage, TaskState},
     model::{DEFAULT_WORKER, PRIORITIES, Roles, Task},
     runner::View,
-    store::{Entry, FeedLine, SlotLive, Store},
+    store::{Attachment, Entry, FeedLine, MAX_ATTACHMENT_BYTES, SlotLive, Store, attachment_mimes},
 };
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use serde::Serialize;
+use std::path::Path;
 
 /// Reopen a card that waits on the player (decide, base broken, parked, or archived) with a fresh budget.
 pub fn grant(store: &Store, id: &str, answer: Option<String>) -> Result<()> {
@@ -82,10 +83,18 @@ pub fn stop(store: &Store, id: &str) -> Result<()> {
     })
 }
 
-pub fn enqueue(store: &Store, title: &str, priority: &str, notes: Option<String>) -> Result<String> {
+/// Create a new card and atomically adopt any images staged in `tmp/`.
+/// Rolls back moved attachments if writing `queue.toml` fails.
+pub fn enqueue(
+    store: &Store,
+    title: &str,
+    priority: &str,
+    notes: Option<String>,
+    staged: &[String],
+) -> Result<String> {
     check_priority(priority)?;
-    let mut id = String::new();
-    store.edit_queue(|q| {
+    store.locked(|| {
+        let mut q = store.queue()?;
         let stem: String = title
             .to_lowercase()
             .chars()
@@ -96,12 +105,97 @@ pub fn enqueue(store: &Store, title: &str, priority: &str, notes: Option<String>
             .take(6)
             .collect::<Vec<_>>()
             .join("-");
-        id = (1..).map(|n| if n == 1 { stem.clone() } else { format!("{stem}-{n}") }).find(|c| q.tasks.iter().all(|t| &t.id != c)).unwrap_or_default();
+        let id = (1..).map(|n| if n == 1 { stem.clone() } else { format!("{stem}-{n}") }).find(|c| q.tasks.iter().all(|t| &t.id != c)).unwrap_or_default();
+        // Move staged attachments while holding `.lock` before `queue.toml` is updated, so the
+        // runner can never launch the new card before its images are on disk.
+        let committed = store.commit_staged_holding_lock(&id, staged)?;
         let roles = q.policy.new_cards.clone();
         q.tasks.push(Task { id: id.clone(), title: title.into(), priority: priority.into(), notes, roles, ..Default::default() });
-        Ok(())
-    })?;
-    Ok(id)
+        if let Err(e) = store.write_queue_holding_lock(&q) {
+            committed.rollback();
+            return Err(e);
+        }
+        Ok(id)
+    })
+}
+
+/// Stage local image files into `tmp/` for `enqueue`, discarding partial stages on error.
+pub fn stage_files(store: &Store, paths: &[std::path::PathBuf]) -> Result<Vec<String>> {
+    let mut staged = Vec::with_capacity(paths.len());
+    for path in paths {
+        let res = read_image_file(path).and_then(|(name, bytes)| store.stage_attachment(&name, &bytes));
+        match res {
+            Ok(att) => staged.push(att.name),
+            Err(e) => {
+                for name in &staged {
+                    store.discard_staged(name);
+                }
+                return Err(e);
+            }
+        }
+    }
+    Ok(staged)
+}
+
+/// Whether attachments may be added or removed on a card right now: only while idle and guaranteed
+/// to reach its worker on its next run (queued, decide, parked, or archived).
+pub fn can_attach(state: &TaskState) -> Result<()> {
+    if state.running.is_some() {
+        bail!("card is running; stop it first to change attachments");
+    }
+    match state.stage {
+        Stage::Work | Stage::Decide { .. } | Stage::Parked | Stage::Archived => Ok(()),
+        Stage::Check | Stage::Review | Stage::Ready => {
+            bail!("card has already finished work; stop it first to change attachments")
+        }
+        Stage::BaseBroken { .. } => {
+            bail!("card is waiting for base to be fixed (re-check skips the worker); stop it first to change attachments")
+        }
+        Stage::Landed { .. } => bail!("card has already landed"),
+    }
+}
+
+/// Read an image file from disk, enforcing the size cap before reading.
+fn read_image_file(path: &Path) -> Result<(String, Vec<u8>)> {
+    let meta = std::fs::metadata(path).with_context(|| format!("reading {}", path.display()))?;
+    if meta.len() > MAX_ATTACHMENT_BYTES as u64 {
+        bail!("{} exceeds {} MiB limit", path.display(), MAX_ATTACHMENT_BYTES / (1024 * 1024));
+    }
+    let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "image".into());
+    Ok((name, bytes))
+}
+
+/// Attach an image to an existing card whose next run will hand it to the worker.
+pub fn attach(store: &Store, id: &str, filename: &str, bytes: &[u8]) -> Result<Attachment> {
+    store.locked(|| {
+        let (_, state) = card_of(store, id)?;
+        can_attach(&state)?;
+        Ok(store.add_attachments_holding_lock(id, &[(filename, bytes)])?.pop().unwrap())
+    })
+}
+
+/// Atomically validate and attach one or more image files from disk to an existing card.
+pub fn attach_files(store: &Store, id: &str, paths: &[std::path::PathBuf]) -> Result<Vec<Attachment>> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let loaded: Vec<(String, Vec<u8>)> = paths.iter().map(|p| read_image_file(p)).collect::<Result<_>>()?;
+    let refs: Vec<(&str, &[u8])> = loaded.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
+    store.locked(|| {
+        let (_, state) = card_of(store, id)?;
+        can_attach(&state)?;
+        store.add_attachments_holding_lock(id, &refs)
+    })
+}
+
+/// Remove an attachment from an existing card whose next run will hand it to the worker.
+pub fn detach(store: &Store, id: &str, name: &str) -> Result<()> {
+    store.locked(|| {
+        let (_, state) = card_of(store, id)?;
+        can_attach(&state)?;
+        store.remove_attachment_holding_lock(id, name)
+    })
 }
 
 pub fn set_priority(store: &Store, id: &str, priority: &str) -> Result<()> {
@@ -169,6 +263,8 @@ pub struct Status {
     pub default_worker: &'static str,
     /// A card's priorities, most urgent first.
     pub priorities: [&'static str; 4],
+    /// Accepted attachment MIME types (`store::attachment_mimes`).
+    pub attachment_mimes: Vec<&'static str>,
     /// Who works and reviews the cards the player adds.
     pub new_cards: Roles,
     pub hold: Option<String>,
@@ -213,6 +309,8 @@ pub struct CardStatus {
     pub live: Option<SlotLive>,
     /// The running job's own latest `said` message, if any.
     pub said: Option<String>,
+    /// Number of images attached to the card.
+    pub attachments: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -290,6 +388,7 @@ pub fn status(store: &Store, hold: Option<String>) -> Result<Status> {
                 waiting: plan.waiting.remove(&task.id),
                 live: state.running.as_ref().and_then(|r| store.slot_live(&r.slot).filter(|l| l.job == r.job)),
                 said: state.running.as_ref().and_then(|r| store.latest_said(&task.id, &r.job)),
+                attachments: store.attachments(&task.id).len(),
                 task,
                 state,
             }
@@ -298,7 +397,7 @@ pub fn status(store: &Store, hold: Option<String>) -> Result<Status> {
     let tickets = wc_tickets::status(&wc_tickets::pipe_name())
         .ok()
         .map(|t| Tickets { held: t.held, budget: t.budget, waiting: t.waiting, admit: t.admit });
-    Ok(Status { agents: agents(), default_worker: DEFAULT_WORKER, priorities: PRIORITIES, new_cards: view.queue.policy.new_cards, slots: view.queue.policy.max_wip, archive_days: view.queue.policy.archive_days, base_branch: view.queue.policy.base_branch, paused, hold, tickets, cards })
+    Ok(Status { agents: agents(), default_worker: DEFAULT_WORKER, priorities: PRIORITIES, attachment_mimes: attachment_mimes(), new_cards: view.queue.policy.new_cards, slots: view.queue.policy.max_wip, archive_days: view.queue.policy.archive_days, base_branch: view.queue.policy.base_branch, paused, hold, tickets, cards })
 }
 
 /// Read-only view of the card's branch against base right now (empty before the first commit or
@@ -335,6 +434,9 @@ pub struct CardDetail {
     /// Every lifecycle event, oldest first.
     pub journal: Vec<crate::store::Entry>,
     pub feed: Vec<FeedLine>,
+    pub attachments: Vec<Attachment>,
+    /// Whether attachments may be added or removed right now (`can_attach`).
+    pub can_attach: bool,
 }
 
 pub fn card(store: &Store, id: &str) -> Result<CardDetail> {
@@ -348,6 +450,8 @@ pub fn card(store: &Store, id: &str) -> Result<CardDetail> {
         spec: store.spec(&task),
         journal: store.journal(id)?,
         feed: store.feed_tail(id, 200),
+        attachments: store.attachments(id),
+        can_attach: can_attach(&state).is_ok(),
         task,
         state,
         branch,
@@ -366,7 +470,7 @@ mod tests {
         let launched = |job: &str, kind| Event::Launched { job: job.into(), kind, slot: "slot-1".into() };
         let journal = [
             at(10, launched("1", JobKind::Work)),
-            at(70, Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new() } }),
+            at(70, Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![] } }),
             at(80, launched("2", JobKind::Check)),
             at(100, Event::Lost { job: "2".into() }),
             at(110, Event::Granted { answer: None }),
@@ -443,6 +547,8 @@ mod tests {
             .unwrap();
         std::fs::write(store.root.join("specs").join("blast.md"), "spec").unwrap();
         store.feed("blast", None, "info", "note");
+        let att = attach(&store, "blast", "screen.png", b"\x89PNG\r\n\x1a\nfake").unwrap();
+        assert_eq!(card(&store, "blast").unwrap().attachments, vec![att]);
 
         // Dependent card blocks archive & delete of `dep`.
         assert!(archive(&store, "dep").is_err());
@@ -459,13 +565,55 @@ mod tests {
         assert_eq!(sweep_archived(&store, archived_at + 14 * 86_400).unwrap(), vec!["old".to_string()]);
         assert!(!git::git_ok(&repo, &["rev-parse", "--verify", "--quiet", "refs/heads/orch/old"]));
 
-        // Manual delete removes queue entry, spec/feed/journal, and branch.
+        // Manual delete removes queue entry, spec/feed/journal/attachments, and branch.
         delete(&store, "blast").unwrap();
         assert!(card_of(&store, "blast").is_err());
         assert!(!store.root.join("specs").join("blast.md").exists());
         assert!(!store.root.join("feeds").join("blast.jsonl").exists());
+        assert!(!store.attachments_dir("blast").exists());
         assert!(!git::git_ok(&repo, &["rev-parse", "--verify", "--quiet", "refs/heads/orch/blast"]));
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn can_attach_allows_only_idle_stages_whose_next_run_reaches_the_worker() {
+        use crate::machine::{Rules, Running};
+        let mut s = TaskState::new(Rules { tries: 3, max_batch: 4, review: true });
+        for ok in [Stage::Work, Stage::Decide { reason: "x".into() }, Stage::Parked, Stage::Archived] {
+            s.stage = ok;
+            s.running = None;
+            assert!(can_attach(&s).is_ok(), "{:?}", s.stage);
+        }
+        // Running work refuses.
+        s.stage = Stage::Work;
+        s.running = Some(Running { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() });
+        assert!(can_attach(&s).is_err());
+        s.running = None;
+        for blocked in [
+            Stage::Check,
+            Stage::Review,
+            Stage::Ready,
+            Stage::BaseBroken { base: "b".into(), report: "r".into() },
+            Stage::Landed { commit: "c".into() },
+        ] {
+            s.stage = blocked;
+            assert!(can_attach(&s).is_err(), "{:?}", s.stage);
+        }
+    }
+
+    #[test]
+    fn enqueue_rolls_back_staged_attachments_if_writing_queue_fails() {
+        let root = std::env::temp_dir().join(format!("wc-orch-enqueue-rollback-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Store::open(root.clone()).unwrap();
+        let staged = store.stage_attachment("bug.png", b"\x89PNG\r\n\x1a\nfake").unwrap();
+        // Make the atomic temp file path a directory so write_queue_holding_lock fails after commit_staged.
+        let tmp_blocker = store.root.join(format!("queue.tmp{}", std::process::id()));
+        std::fs::create_dir_all(&tmp_blocker).unwrap();
+        assert!(enqueue(&store, "Card One", "P1", None, std::slice::from_ref(&staged.name)).is_err());
+        assert!(!store.attachments_dir("card-one").exists(), "rolled back attachments dir so next card never inherits orphan files");
+        assert!(store.root.join("tmp").join(&staged.name).is_file(), "staged file restored to tmp/");
         let _ = std::fs::remove_dir_all(&root);
     }
 }
