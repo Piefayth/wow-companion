@@ -69,12 +69,12 @@ pub fn run(store: &Store) -> Result<Report> {
                 let commit = s(t, "commit").unwrap_or_else(|| "unknown".into());
                 let head = || commit.clone();
                 record(Event::Launched { job: job(1), kind: JobKind::Work, slot: "import".into() })?;
-                record(Event::Finished { job: job(1), outcome: Outcome::Worked { session: None, head: head(), summary: String::new() } })?;
+                record(Event::Finished { job: job(1), outcome: Outcome::Worked { session: None, head: head(), summary: String::new(), attachments: vec![] } })?;
                 record(Event::Launched { job: job(2), kind: JobKind::Check, slot: "import".into() })?;
                 record(Event::Finished { job: job(2), outcome: Outcome::Passed { base: head(), head: head() } })?;
                 if task.roles.reviewer.is_some() {
                     record(Event::Launched { job: job(3), kind: JobKind::Review, slot: "import".into() })?;
-                    record(Event::Finished { job: job(3), outcome: Outcome::Approved { summary: String::new(), backlog: vec![] } })?;
+                    record(Event::Finished { job: job(3), outcome: Outcome::Approved { session: None, summary: String::new(), backlog: vec![], attachments: vec![] } })?;
                 }
                 record(Event::Launched { job: job(4), kind: JobKind::Merge, slot: "merge".into() })?;
                 record(Event::Finished { job: job(4), outcome: Outcome::Landed { commit: commit.clone() } })?;

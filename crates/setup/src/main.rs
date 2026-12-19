@@ -1100,7 +1100,10 @@ impl Setup {
             });
             if let Some(command) = &self.autostart { ui.label(command); }
             if self.watcher.as_deref() == Some("gave-up") {
-                ui.colored_label(look::BAD, "It stopped 3 times in 10 minutes. Restart WoW to try again; companion.log and crash.log in %LOCALAPPDATA%\\wow-companion have why.");
+                let logs = wow_companion_settings::dir()
+                    .map(|dir| dir.display().to_string())
+                    .unwrap_or_else(|| r"%LOCALAPPDATA%\wow-companion".into());
+                ui.colored_label(look::BAD, format!("It stopped 3 times in 10 minutes. Restart WoW to try again; companion.log and crash.log in {logs} have why."));
             }
         });
     }
@@ -1569,13 +1572,14 @@ fn pad_label(vid: u16, name: &str) -> String {
     }
 }
 
-/// Whisper model files in the usual places: the companion's folder's models, and
-/// %LOCALAPPDATA%\wow-companion\models.
+/// Whisper model files in the companion's data home (`<data_home>\models`), plus
+/// any legacy models left in the program folder's `models\`.
 fn find_models() -> Vec<String> {
-    let mut dirs = vec![home().join("models")];
+    let mut dirs = Vec::new();
     if let Some(base) = wow_companion_settings::dir() {
         dirs.push(base.join("models"));
     }
+    dirs.push(home().join("models"));
     let mut found = Vec::new();
     for dir in dirs {
         for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {

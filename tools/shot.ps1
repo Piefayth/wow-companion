@@ -1,9 +1,22 @@
 # Capture only WoW's client, even when the agent runs on a hidden desktop.
 param(
-    [string]$OutFile = (Join-Path $env:LOCALAPPDATA "wow-companion\shots\now.png"),
+    [string]$OutFile,
     [ValidatePattern('^(?:[0-9]+,){5}[0-9]+$')][string]$Crop
 )
 $ErrorActionPreference = "Stop"
+if (-not $OutFile) {
+    $dataHome = $env:WOW_COMPANION_DATA
+    if (-not $dataHome) {
+        $defaultHome = Join-Path $env:LOCALAPPDATA "wow-companion"
+        $pointer = Join-Path $defaultHome "data-home.txt"
+        if (Test-Path -LiteralPath $pointer) {
+            $configured = (Get-Content -Raw -Encoding UTF8 -LiteralPath $pointer).Trim()
+            if ($configured) { $dataHome = $configured }
+        }
+        if (-not $dataHome) { $dataHome = $defaultHome }
+    }
+    $OutFile = Join-Path $dataHome "shots\now.png"
+}
 Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @"
 using System;
 using System.Diagnostics;

@@ -3,12 +3,12 @@ mod bytecode;
 mod probes;
 mod report;
 
-use crate::{contain, source};
+use crate::contain;
 use anyhow::{Result, ensure};
 use std::{
     fs,
     os::windows::fs::OpenOptionsExt,
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::Command,
 };
 
@@ -22,11 +22,8 @@ pub enum Action {
     Report,
 }
 fn player_addons() -> Result<PathBuf> {
-    let base = if Path::new("player").is_dir() {
-        PathBuf::from("player")
-    } else {
-        source::checkout()?.join("player")
-    };
+    let base = wow_companion_settings::player_dir()
+        .ok_or_else(|| anyhow::anyhow!("companion data home unavailable"))?;
     Ok(base.join("addons"))
 }
 

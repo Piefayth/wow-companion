@@ -21,6 +21,8 @@ pub struct Request<'a> {
     pub dir: &'a Path,
     pub prompt: &'a str,
     pub resume: Option<&'a str>,
+    /// Image files attached to this turn.
+    pub attachments: &'a [PathBuf],
     /// Put first on the agent's PATH (the branch's own tools).
     pub path_first: Option<PathBuf>,
     /// Per-job TEMP/TMP off `C:`.
@@ -90,64 +92,91 @@ pub trait Agents: Sync {
 
 pub struct Cli;
 
+fn attachment_dirs(attachments: &[PathBuf]) -> Vec<&Path> {
+    let mut dirs: Vec<&Path> = Vec::new();
+    for path in attachments {
+        if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty())
+            && !dirs.contains(&dir)
+        {
+            dirs.push(dir);
+        }
+    }
+    dirs
+}
+
+fn build_command(req: &Request) -> Result<Command> {
+    let mut cmd = match req.worker {
+        "codex" => {
+            let mut c = Command::new("cmd");
+            c.args(["/C", "codex", "exec"]);
+            if req.resume.is_some() {
+                c.arg("resume");
+            }
+            // Place --image before --json so clap never swallows the session id or `-` prompt marker.
+            for img in req.attachments {
+                c.arg("--image").arg(img);
+            }
+            c.args(["--json", "--dangerously-bypass-approvals-and-sandbox", "-o"]).arg(req.last_message);
+            if let Some(m) = req.model {
+                c.args(["-m", m]);
+            }
+            if let Some(id) = req.resume {
+                c.arg(id);
+            }
+            c.arg("-");
+            c
+        }
+        "claude" => {
+            let mut c = Command::new("claude");
+            for dir in attachment_dirs(req.attachments) {
+                c.arg("--add-dir").arg(dir);
+            }
+            c.args([
+                "-p",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--strict-mcp-config",
+                "--dangerously-skip-permissions",
+                "--effort",
+                "medium",
+            ]);
+            if let Some(m) = req.model {
+                c.args(["--model", m]);
+            }
+            if let Some(id) = req.resume {
+                c.args(["--resume", id]);
+            }
+            c
+        }
+        "agy" => {
+            // The first --add-dir is agy's working directory; it reads its prompt only as a
+            // stream-json line (plain stdin gives no output; measured in src/agent/engine/agy.rs).
+            let mut c = Command::new("agy");
+            c.args(["--input-format", "stream-json", "--output-format", "stream-json", "--add-dir"])
+                .arg(req.dir);
+            for dir in attachment_dirs(req.attachments) {
+                c.arg("--add-dir").arg(dir);
+            }
+            c.args(["--dangerously-skip-permissions", "--disable-slash-commands"]);
+            if let Some(m) = req.model {
+                c.args(["--model", m]);
+            }
+            if let Some(id) = req.resume {
+                c.args(["--conversation", id]);
+            }
+            c
+        }
+        other => anyhow::bail!("unknown agent {other:?}; agents are {:?}", agents()),
+    };
+    cmd.current_dir(req.dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    Ok(cmd)
+}
+
 impl Agents for Cli {
     fn run(&self, req: &Request, progress: &mut dyn FnMut(&Progress)) -> Result<Report> {
         let last_path = req.last_message;
-        let mut cmd = match req.worker {
-            "codex" => {
-                let mut c = Command::new("cmd");
-                c.args(["/C", "codex", "exec"]);
-                if req.resume.is_some() {
-                    c.arg("resume");
-                }
-                c.args(["--json", "--dangerously-bypass-approvals-and-sandbox", "-o"]).arg(last_path);
-                if let Some(m) = req.model {
-                    c.args(["-m", m]);
-                }
-                if let Some(id) = req.resume {
-                    c.arg(id);
-                }
-                c.arg("-");
-                c
-            }
-            "claude" => {
-                let mut c = Command::new("claude");
-                c.args([
-                    "-p",
-                    "--output-format",
-                    "stream-json",
-                    "--verbose",
-                    "--strict-mcp-config",
-                    "--dangerously-skip-permissions",
-                    "--effort",
-                    "medium",
-                ]);
-                if let Some(m) = req.model {
-                    c.args(["--model", m]);
-                }
-                if let Some(id) = req.resume {
-                    c.args(["--resume", id]);
-                }
-                c
-            }
-            "agy" => {
-                // The first --add-dir is agy's working directory; it reads its prompt only as a
-                // stream-json line (plain stdin gives no output; measured in src/agent/engine/agy.rs).
-                let mut c = Command::new("agy");
-                c.args(["--input-format", "stream-json", "--output-format", "stream-json", "--add-dir"])
-                    .arg(req.dir)
-                    .args(["--dangerously-skip-permissions", "--disable-slash-commands"]);
-                if let Some(m) = req.model {
-                    c.args(["--model", m]);
-                }
-                if let Some(id) = req.resume {
-                    c.args(["--conversation", id]);
-                }
-                c
-            }
-            other => anyhow::bail!("unknown agent {other:?}; agents are {:?}", agents()),
-        };
-        cmd.current_dir(req.dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut cmd = build_command(req)?;
         if let Some(first) = &req.path_first {
             let mut paths = vec![first.clone()];
             paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
@@ -813,6 +842,7 @@ mod tests {
                 dir: &dir,
                 prompt,
                 resume,
+                attachments: &[],
                 path_first: None,
                 temp_dir: None,
                 last_message: &dir.join("last-message.txt"),
@@ -839,5 +869,55 @@ mod tests {
     fn clipping_respects_characters() {
         assert_eq!(clip("ééééé", 3), "éé…");
         assert_eq!(clip("abc", 3), "abc");
+    }
+
+    #[test]
+    fn build_command_wires_attachments_for_each_agent() {
+        let dir = Path::new(r"S:\wc-pool\slot-1");
+        let last = Path::new(r"S:\wc-orch\jobs\j1.last-message.txt");
+        let imgs = [
+            PathBuf::from(r"S:\wc-orch\attachments\c1\01-a.png"),
+            PathBuf::from(r"S:\wc-orch\attachments\c1\02-b.jpg"),
+        ];
+        let args = |worker: &str, resume: Option<&str>, attachments: &[PathBuf]| -> Vec<String> {
+            let req = Request {
+                worker,
+                model: None,
+                dir,
+                prompt: "hi",
+                resume,
+                attachments,
+                path_first: None,
+                temp_dir: None,
+                last_message: last,
+            };
+            build_command(&req).unwrap().get_args().map(|a| a.to_string_lossy().into_owned()).collect()
+        };
+
+        // Codex gets --image for every file, before --json, on both fresh and resumed turns.
+        let codex = args("codex", None, &imgs);
+        let json_pos = codex.iter().position(|a| a == "--json").unwrap();
+        assert_eq!(&codex[3..json_pos], ["--image", r"S:\wc-orch\attachments\c1\01-a.png", "--image", r"S:\wc-orch\attachments\c1\02-b.jpg"]);
+        assert_eq!(codex.last().map(String::as_str), Some("-"));
+
+        let codex_resume = args("codex", Some("sess-1"), &imgs[..1]);
+        let r_json = codex_resume.iter().position(|a| a == "--json").unwrap();
+        assert_eq!(&codex_resume[3..r_json], ["resume", "--image", r"S:\wc-orch\attachments\c1\01-a.png"]);
+        assert_eq!(&codex_resume[codex_resume.len() - 2..], ["sess-1", "-"]);
+
+        // Claude gets one deduplicated --add-dir for the attachments directory.
+        let claude = args("claude", None, &imgs);
+        assert_eq!(claude.iter().filter(|a| *a == "--add-dir").count(), 1);
+        let idx = claude.iter().position(|a| a == "--add-dir").unwrap();
+        assert_eq!(claude[idx + 1], r"S:\wc-orch\attachments\c1");
+        assert!(!args("claude", None, &[]).contains(&"--add-dir".to_string()));
+
+        // Agy keeps req.dir as the first --add-dir and appends the attachments dir second.
+        let agy = args("agy", None, &imgs);
+        let add_dirs: Vec<&str> = agy
+            .windows(2)
+            .filter_map(|w| (w[0] == "--add-dir").then_some(w[1].as_str()))
+            .collect();
+        assert_eq!(add_dirs, vec![r"S:\wc-pool\slot-1", r"S:\wc-orch\attachments\c1"]);
     }
 }

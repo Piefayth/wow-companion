@@ -189,8 +189,29 @@ def workers(default=4):
     return max(1, min(int(os.environ.get("WC_TEST_WORKERS", str(default))), os.cpu_count() or 2))
 
 
+def data_home():
+    """The companion's update-safe data home: WOW_COMPANION_DATA, else the path in
+    %LOCALAPPDATA%\\wow-companion\\data-home.txt, else %LOCALAPPDATA%\\wow-companion."""
+    override = os.environ.get("WOW_COMPANION_DATA", "").strip()
+    if override:
+        if not os.path.isabs(override):
+            raise ValueError(f"WOW_COMPANION_DATA must be an absolute path: {override!r}")
+        return override
+    default = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion")
+    pointer = os.path.join(default, "data-home.txt")
+    try:
+        text = open(pointer, encoding="utf-8-sig").read().strip()
+    except FileNotFoundError:
+        return default
+    if not text:
+        return default
+    if "\n" in text or "\r" in text or not os.path.isabs(text):
+        raise ValueError(f"{pointer}: data home must be a single absolute path")
+    return text
+
+
 def packages():
-    return os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "python", "%d.%d" % sys.version_info[:2])
+    return os.path.join(data_home(), "python", "%d.%d" % sys.version_info[:2])
 
 
 def child():

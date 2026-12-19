@@ -54,6 +54,9 @@ const COMMANDS: &[Command] = &[
         [] | [_] => Some(addons(a.first()).and_then(|addons| doctor::run(&addons))),
         _ => None,
     }),
+    command("data-home", "[<folder> | --default]", "show or move the unified player data home (outside the program folder, off C: when configured)", |a| {
+        crate::data::command(a)
+    }),
     command("mcp", "", "serve game, research and live draft tools over stdio", |a| a.is_empty().then(crate::mcp::serve)),
     command("mcp", "--dev", "serve developer engineering tools over stdio (dev conversations and repo agents only)", |a| {
         matches!(a, [flag] if flag == "--dev").then(crate::mcp::serve_dev)

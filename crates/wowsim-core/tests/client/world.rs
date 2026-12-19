@@ -149,8 +149,13 @@ fn cold_warm_reload() {
             s.tick(0.05, 6).unwrap();
             s.lua(r#"WowCompanionDB = WowCompanionDB or {}
 WowCompanionDB.simSentinel = { msg = "persisted", count = 7 }
+WowCompanionWindowDB = WowCompanionWindowDB or {}
+WowCompanionWindowDB.windowSize = 3
 WowCompanionAgentDB = WowCompanionAgentDB or {}
-WowCompanionAgentDB.windowSize = 3
+WowCompanionAgentDB.panels = { [""] = { rev = 99 } }
+WowCompanionBagsDB = WowCompanionBagsDB or {}
+WowCompanionBagsDB.auction = { length = 2 }
+WowCompanionBagsDB.marks = { [6948] = "keep" }
 WowCompanionNavBind = { zone = "Orgrimmar", x = 50.5 }
 assert(WC.Errands.Add({text="Gather Rugged Leather",place={map=1454,x=0.52,y=0.58},done={have={item=8170,count=40}}}))
 WC.Link.Dispatch({kind="panel",slot="",rev=1,page=1,job=0,writer=0,body={title="Orgrimmar Prep",lead="Saved across /reload",sections={{kind="facts",label="Status",rows={{label="Bags",kind="count",n=4}}}}}}, "Mail.state","panel")
@@ -163,7 +168,8 @@ WowCompanionDB._e2eSetting="warm-verified""#);
             s.track();
             s.tick(0.05, 4).unwrap();
             s.tracked();
-            s.lua(r#"assert(WowCompanionDB.simSentinel.msg=='persisted' and WowCompanionDB.simSentinel.count==7 and WowCompanionAgentDB.windowSize==3 and WowCompanionNavBind.zone=='Orgrimmar')
+            s.lua(r#"assert(WowCompanionDB.simSentinel.msg=='persisted' and WowCompanionDB.simSentinel.count==7 and WowCompanionWindowDB.windowSize==3 and WowCompanionNavBind.zone=='Orgrimmar')
+assert(WowCompanionAgentDB.panels==nil and WowCompanionBagsDB.auction==nil and WowCompanionBagsDB.marks and WowCompanionBagsDB.marks[6948]=='keep')
 local found=false
 for _,e in ipairs(WC.Errands.List()) do if e.text=="Gather Rugged Leather" then found=true end end
 assert(found and WowCompanionPanelsDB.panels[""].open and WowCompanionDB._e2eSetting=="warm-verified")

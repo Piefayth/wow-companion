@@ -18,6 +18,7 @@ fn item_tables() {
             .arg("items")
             .args(args)
             .env("LOCALAPPDATA", &root.0)
+            .env_remove("WOW_COMPANION_DATA")
             .output()
             .unwrap()
     };
@@ -46,6 +47,7 @@ fn item_tables() {
         let out = Command::new(&exe)
             .args(["items", "table-path", name, "--build", "1.2.3.456"])
             .env("LOCALAPPDATA", &root.0)
+            .env_remove("WOW_COMPANION_DATA")
             .env_remove("WOW_COMPANION_TOOL")
             .env(
                 "WC_GAMEDATA_ALLOWED",

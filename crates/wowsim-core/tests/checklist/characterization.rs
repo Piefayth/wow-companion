@@ -300,10 +300,9 @@ fn characterization_cache_dir() -> std::path::PathBuf {
 #[test]
 fn personal() {
     use sha2::{Digest, Sha256};
-    let Some(base) = std::env::var_os("LOCALAPPDATA") else {
+    let Some(home) = wow_companion_settings::dir() else {
         return;
     };
-    let home = Path::new(&base).join("wow-companion");
     let settings = home.join("settings.toml");
     if !settings.try_exists().unwrap() {
         return;

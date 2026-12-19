@@ -417,7 +417,7 @@ fn ready(w: &World, ids: &[&str]) {
         git(&dir, &["checkout", "-q", "--detach"]).unwrap();
         for e in [
             Event::Launched { job: format!("w-{id}"), kind: JobKind::Work, slot: "slot-1".into() },
-            Event::Finished { job: format!("w-{id}"), outcome: Outcome::Worked { session: None, head: head.clone(), summary: String::new() } },
+            Event::Finished { job: format!("w-{id}"), outcome: Outcome::Worked { session: None, head: head.clone(), summary: String::new(), attachments: vec![] } },
             Event::Launched { job: format!("c-{id}"), kind: JobKind::Check, slot: "slot-1".into() },
             Event::Finished { job: format!("c-{id}"), outcome: Outcome::Passed { base: "an older base".into(), head } },
         ] {
@@ -575,5 +575,123 @@ fn typed_agent_progress_writes_distinct_feed_kinds_with_job_id() {
             ("edited", "src/a.rs", true),
         ]
     );
+    let _ = fs::remove_dir_all(&w.root);
+}
+
+#[test]
+fn attached_images_reach_worker_resumed_worker_and_reviewer() {
+    let mut t = card("img", "P1");
+    t.roles.reviewer = Some("claude".into());
+    let w = world("attachments", vec![t], |_| {});
+    let png1 = b"\x89PNG\r\n\x1a\nfirst-image";
+    let png2 = b"\x89PNG\r\n\x1a\nsecond-image";
+    let att1 = commands::attach(&w.store, "img", "before.png", png1).unwrap();
+
+    // Record (is_review, resumed, attachment file names, prompt) for each agent call.
+    let seen: Mutex<Vec<(bool, bool, Vec<String>, String)>> = Mutex::new(Vec::new());
+    struct Recorder<'a> {
+        seen: &'a Mutex<Vec<(bool, bool, Vec<String>, String)>>,
+    }
+    impl Agents for Recorder<'_> {
+        fn run(&self, req: &Request, _: &mut dyn FnMut(&Progress)) -> anyhow::Result<Report> {
+            let is_review = req.prompt.starts_with("You review");
+            let names: Vec<String> = req
+                .attachments
+                .iter()
+                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+                .collect();
+            let mut log = self.seen.lock().unwrap();
+            let call_idx = log.len();
+            log.push((is_review, req.resume.is_some(), names, req.prompt.to_string()));
+            drop(log);
+            if is_review {
+                return Ok(Report { last_message: r#"{"verdict":"approve"}"#.into(), ..Default::default() });
+            }
+            if call_idx == 0 {
+                // First work run leaves BUG so checks fail and force a resumed work run.
+                write_commit(req.dir, "img.txt", "v1\n");
+                fs::write(req.dir.join("BUG"), "").unwrap();
+            } else {
+                let _ = fs::remove_file(req.dir.join("BUG"));
+                write_commit(req.dir, "img.txt", &format!("v{call_idx}\n"));
+            }
+            Ok(worked("img"))
+        }
+    }
+    let rec = Recorder { seen: &seen };
+    let mut l = Inline { agents: &rec, crash: vec![], jobs: vec![] };
+
+    // Tick 1: work run 1 (fresh session) gets att1.
+    runner::tick(&w.store, &mut l, None).unwrap();
+    // Tick 2: check fails -> stage returns to Work.
+    runner::tick(&w.store, &mut l, None).unwrap();
+    // Tick 3: work run 2 (resumed, no new image) gets NO attachments.
+    runner::tick(&w.store, &mut l, None).unwrap();
+    // Stop card, attach a second image, grant, and settle to Landed.
+    commands::stop(&w.store, "img").unwrap();
+    let att2 = commands::attach(&w.store, "img", "after.png", png2).unwrap();
+    commands::grant(&w.store, "img", Some("check the new screenshot".into())).unwrap();
+    let v = settle(&w, &mut l);
+    assert!(matches!(stage(&v, "img"), Stage::Landed { .. }), "{:?}", stage(&v, "img"));
+
+    let calls = seen.lock().unwrap();
+    assert_eq!(calls.len(), 4, "3 work runs + 1 review: {calls:?}");
+    // Work 1 (fresh): gets att1.
+    assert_eq!((calls[0].0, calls[0].1, calls[0].2.as_slice()), (false, false, &[att1.name.clone()][..]));
+    assert!(calls[0].3.contains(&att1.name));
+    // Work 2 (resumed, unchanged): gets nothing redundant.
+    assert_eq!((calls[1].0, calls[1].1, calls[1].2.as_slice()), (false, true, &[][..]));
+    assert!(!calls[1].3.contains(&att1.name));
+    // Work 3 (resumed, after att2 added): gets ONLY att2.
+    assert_eq!((calls[2].0, calls[2].1, calls[2].2.as_slice()), (false, true, &[att2.name.clone()][..]));
+    assert!(calls[2].3.contains(&att2.name) && !calls[2].3.contains(&att1.name));
+    // Review (fresh): gets BOTH att1 and att2.
+    assert_eq!((calls[3].0, calls[3].1, calls[3].2.as_slice()), (true, false, &[att1.name.clone(), att2.name.clone()][..]));
+    assert!(calls[3].3.contains(&att1.name) && calls[3].3.contains(&att2.name));
+    let _ = fs::remove_dir_all(&w.root);
+}
+
+/// Follow-up reviews resume the reviewer's own session in the same slot, inspect only the
+/// incremental diff since the last reviewed commit, and carry prior `must_fix` and `backlog` items.
+#[test]
+fn follow_up_review_resumes_reviewer_session_with_prior_context() {
+    let mut t = card("revpersist", "P1");
+    t.roles.reviewer = Some("claude".into());
+    let w = world("review-persist", vec![t], |_| {});
+    let review_calls: Mutex<Vec<(Option<String>, String)>> = Mutex::new(Vec::new());
+    struct RevAgents<'a> {
+        reviews: &'a Mutex<Vec<(Option<String>, String)>>,
+    }
+    impl Agents for RevAgents<'_> {
+        fn run(&self, req: &Request, _: &mut dyn FnMut(&Progress)) -> anyhow::Result<Report> {
+            if req.prompt.starts_with("You review") {
+                let mut log = self.reviews.lock().unwrap();
+                let round = log.len();
+                log.push((req.resume.map(String::from), req.prompt.to_string()));
+                drop(log);
+                let msg = if round == 0 {
+                    r#"{"verdict":"must_fix","summary":"needs fix","must_fix":["remove duplicate constant"],"backlog":["later cleanup"]}"#
+                } else {
+                    r#"{"verdict":"approve","summary":"clean now"}"#
+                };
+                return Ok(Report { session: Some("sess-rev".into()), last_message: msg.into(), ..Default::default() });
+            }
+            let name = if req.resume.is_some() { "v2.txt" } else { "v1.txt" };
+            write_commit(req.dir, name, "ok\n");
+            Ok(worked("revpersist"))
+        }
+    }
+    let agents = RevAgents { reviews: &review_calls };
+    let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
+    let v = settle(&w, &mut l);
+    assert!(matches!(stage(&v, "revpersist"), Stage::Landed { .. }), "{:?}", stage(&v, "revpersist"));
+
+    let calls = review_calls.lock().unwrap();
+    assert_eq!(calls.len(), 2, "expected 2 review rounds: {calls:?}");
+    assert_eq!(calls[0].0, None, "first review starts fresh");
+    assert_eq!(calls[1].0.as_deref(), Some("sess-rev"), "second review resumes the same reviewer session");
+    assert!(calls[1].1.contains("remove duplicate constant"), "carries prior must_fix");
+    assert!(calls[1].1.contains("later cleanup"), "carries prior backlog");
+    assert!(calls[1].1.contains("..HEAD") && !calls[1].1.contains("main...HEAD"), "uses incremental diff range: {}", calls[1].1);
     let _ = fs::remove_dir_all(&w.root);
 }

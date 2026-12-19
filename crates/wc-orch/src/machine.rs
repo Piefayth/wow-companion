@@ -33,13 +33,15 @@ pub struct Session {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum Outcome {
-    /// The worker ended its turn; everything it wrote is committed at `head`, and `summary`
-    /// keeps its closing message.
+    /// The worker ended its turn; everything it wrote is committed at `head`, `summary` keeps its
+    /// closing message, and `attachments` lists the attachment filenames given to that turn.
     Worked {
         session: Option<Session>,
         head: String,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         summary: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<String>,
     },
     /// The agent exited badly (a crash, a refusal for quota, a bad flag).
     AgentFailed { session: Option<Session>, reason: String },
@@ -50,20 +52,34 @@ pub enum Outcome {
     /// change) fails too, or base cannot build its tools: `report` is base's failure.
     BaseBroken { base: String, report: String, log: String },
     Approved {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<Session>,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         summary: String,
         #[serde(default)]
         backlog: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<String>,
     },
     MustFix {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<Session>,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         summary: String,
         items: Vec<String>,
         #[serde(default)]
         backlog: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<String>,
     },
     /// The reviewer ended without a readable verdict.
-    NoVerdict { text: String },
+    NoVerdict {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<Session>,
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<String>,
+    },
     Landed { commit: String },
     /// The merge of a batch of `size` cards failed to merge, check or land.
     MergeFailed { size: usize, report: String, log: String },
@@ -135,6 +151,53 @@ pub struct Tally {
     pub grants: u32,
 }
 
+/// One agent role's session memory on a card (shared by worker and reviewer): which session lives
+/// in which slot, how many player answers it has heard, and which attachments it has seen.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct SessionMemory {
+    pub session: Option<(Session, String)>,
+    pub told: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seen_attachments: Vec<String>,
+}
+
+impl SessionMemory {
+    fn remember(&mut self, session: &Option<Session>, slot: &Option<String>) {
+        if let (Some(s), Some(slot)) = (session, slot) {
+            if self.session.as_ref().is_some_and(|(old, _)| old != s) {
+                self.seen_attachments.clear();
+            }
+            self.session = Some((s.clone(), slot.clone()));
+        }
+    }
+
+    fn record_turn(&mut self, session: &Option<Session>, slot: &Option<String>, told: usize, attachments: &[String]) {
+        self.told = told;
+        self.remember(session, slot);
+        for name in attachments {
+            if !self.seen_attachments.contains(name) {
+                self.seen_attachments.push(name.clone());
+            }
+        }
+    }
+
+    fn answers_for<'a>(&self, answers: &'a [String], resumed: bool) -> &'a [String] {
+        &answers[if resumed { self.told } else { 0 }..]
+    }
+
+    fn attachments_for<'a>(&self, current: &'a [String], resumed: bool) -> Vec<&'a str> {
+        current
+            .iter()
+            .filter(|name| !resumed || !self.seen_attachments.contains(name))
+            .map(String::as_str)
+            .collect()
+    }
+
+    fn resumable(&self, agent: &str) -> Option<(&str, &str)> {
+        self.session.as_ref().filter(|(s, _)| s.worker == agent).map(|(s, slot)| (s.id.as_str(), slot.as_str()))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TaskState {
     #[serde(flatten)]
@@ -145,18 +208,24 @@ pub struct TaskState {
     /// The slot whose worktree the card is using while in Work, Check or Review; any free slot
     /// serves when it is none.
     pub slot: Option<String>,
-    /// The worker's agent session and the slot it lives in (see `resumable`).
-    pub session: Option<(Session, String)>,
+    /// The worker's session memory (flattened to preserve the JSON shape).
+    #[serde(flatten)]
+    pub worker_session: SessionMemory,
+    /// The reviewer's session memory, so follow-up reviews resume the same reviewer session.
+    pub review_session: SessionMemory,
     /// What the next work job must tell the worker, oldest first.
     pub feedback: Vec<String>,
     /// Every answer the player gave this card, oldest first: binding on its worker and reviewer.
     pub answers: Vec<String>,
-    /// How many of `answers` the worker's session has read, in a turn that ended.
-    pub told: usize,
     /// Base and head of the last passing check.
     pub passed: Option<(String, String)>,
     /// Head the reviewer last approved.
     pub approved: Option<String>,
+    /// Head the reviewer last reviewed (approved or must_fix), so follow-up reviews inspect only
+    /// what changed since then.
+    pub reviewed_head: Option<String>,
+    /// `must_fix` items from the most recent `MustFix` review (cleared once approved).
+    pub last_must_fix: Vec<String>,
     /// Most cards this card may be merged with; halves on each failed batch.
     pub batch_limit: usize,
     pub backlog: Vec<String>,
@@ -179,12 +248,14 @@ impl TaskState {
             remaining: rules.tries.max(1) - 1,
             running: None,
             slot: None,
-            session: None,
+            worker_session: SessionMemory::default(),
+            review_session: SessionMemory::default(),
             feedback: Vec::new(),
             answers: Vec::new(),
-            told: 0,
             passed: None,
             approved: None,
+            reviewed_head: None,
+            last_must_fix: Vec::new(),
             batch_limit: rules.max_batch.max(1),
             backlog: Vec::new(),
             tally: Tally::default(),
@@ -310,18 +381,19 @@ impl TaskState {
 
     fn finish(&mut self, rules: Rules, outcome: &Outcome) {
         match outcome {
-            Outcome::Worked { session, .. } => {
+            Outcome::Worked { session, attachments, .. } => {
                 // Only a turn that ended surely read its prompt; a lost or failed one hears the
-                // answers again.
-                self.told = self.answers.len();
-                self.remember_session(session);
+                // answers and sees the attachments again.
+                self.worker_session.record_turn(session, &self.slot, self.answers.len(), attachments);
                 self.stage = Stage::Check;
             }
             Outcome::AgentFailed { session, reason } => {
                 let stage = self.stage.clone();
                 if stage == Stage::Work {
-                    self.remember_session(session);
+                    self.worker_session.remember(session, &self.slot);
                     self.feedback.push(format!("Your previous run ended early: {reason}"));
+                } else if stage == Stage::Review {
+                    self.review_session.remember(session, &self.slot);
                 }
                 self.spend(stage, format!("The agent run ended early: {reason}"));
             }
@@ -345,18 +417,26 @@ impl TaskState {
                 self.slot = None;
                 self.stage = Stage::BaseBroken { base: base.clone(), report: format!("{report}\n(full output: {log})") };
             }
-            Outcome::Approved { backlog, .. } => {
-                self.approved = self.passed.as_ref().map(|(_, head)| head.clone());
+            Outcome::Approved { session, backlog, attachments, .. } => {
+                self.review_session.record_turn(session, &self.slot, self.answers.len(), attachments);
+                let head = self.passed.as_ref().map(|(_, head)| head.clone());
+                self.approved = head.clone();
+                self.reviewed_head = head;
+                self.last_must_fix.clear();
                 self.backlog.extend(backlog.iter().cloned());
                 self.ready(rules);
             }
-            Outcome::MustFix { items, backlog, .. } => {
+            Outcome::MustFix { session, items, backlog, attachments, .. } => {
+                self.review_session.record_turn(session, &self.slot, self.answers.len(), attachments);
+                self.reviewed_head = self.passed.as_ref().map(|(_, head)| head.clone());
+                self.last_must_fix = items.clone();
                 self.backlog.extend(backlog.iter().cloned());
                 let list = items.iter().map(|i| format!("- {i}")).collect::<Vec<_>>().join("\n");
                 self.feedback.push(format!("The reviewer requires these fixes:\n{list}"));
                 self.spend(Stage::Work, format!("The reviewer requires fixes and no tries are left:\n{list}"));
             }
-            Outcome::NoVerdict { .. } => {
+            Outcome::NoVerdict { session, attachments, .. } => {
+                self.review_session.record_turn(session, &self.slot, self.answers.len(), attachments);
                 self.spend(Stage::Review, "The reviewer gave no verdict and no tries are left.".into());
             }
             Outcome::Landed { commit } => {
@@ -382,22 +462,37 @@ impl TaskState {
         self.stage = Stage::Ready;
     }
 
-    fn remember_session(&mut self, session: &Option<Session>) {
-        if let (Some(s), Some(slot)) = (session, &self.slot) {
-            self.session = Some((s.clone(), slot.clone()));
-        }
-    }
-
     /// The answers a work job tells its worker: all of them in a new session, the ones it has
     /// not heard in a resumed one.
     pub fn answers_for(&self, resumed: bool) -> &[String] {
-        &self.answers[if resumed { self.told } else { 0 }..]
+        self.worker_session.answers_for(&self.answers, resumed)
+    }
+
+    /// The attachments a work job gives its worker: all of them in a new session, only the ones
+    /// it has not seen yet in a resumed one.
+    pub fn attachments_for<'a>(&self, current: &'a [String], resumed: bool) -> Vec<&'a str> {
+        self.worker_session.attachments_for(current, resumed)
     }
 
     /// The session `worker` can resume and the slot it lives in. A card handed to another
     /// worker starts that worker fresh.
     pub fn resumable(&self, worker: &str) -> Option<(&str, &str)> {
-        self.session.as_ref().filter(|(s, _)| s.worker == worker).map(|(s, slot)| (s.id.as_str(), slot.as_str()))
+        self.worker_session.resumable(worker)
+    }
+
+    /// The answers a review job tells its reviewer: all in a new session, unheard ones in a resumed one.
+    pub fn review_answers_for(&self, resumed: bool) -> &[String] {
+        self.review_session.answers_for(&self.answers, resumed)
+    }
+
+    /// The attachments a review job gives its reviewer: all in a new session, unseen ones in a resumed one.
+    pub fn review_attachments_for<'a>(&self, current: &'a [String], resumed: bool) -> Vec<&'a str> {
+        self.review_session.attachments_for(current, resumed)
+    }
+
+    /// The reviewer session `reviewer` can resume and the slot it lives in.
+    pub fn review_resumable(&self, reviewer: &str) -> Option<(&str, &str)> {
+        self.review_session.resumable(reviewer)
     }
 
     /// Move to `stage` at the cost of one try, or to `Decide` with `reason` when none is left.
@@ -436,7 +531,7 @@ mod tests {
         let s = || Some(Session { worker: "codex".into(), id: "sess".into() });
         match kind {
             JobKind::Work => vec![
-                Outcome::Worked { session: s(), head: "h1".into(), summary: String::new() },
+                Outcome::Worked { session: s(), head: "h1".into(), summary: String::new(), attachments: vec![] },
                 Outcome::AgentFailed { session: s(), reason: "quota".into() },
             ],
             JobKind::Check => vec![
@@ -445,9 +540,9 @@ mod tests {
                 Outcome::BaseBroken { base: "b".into(), report: "x".into(), log: "l".into() },
             ],
             JobKind::Review => vec![
-                Outcome::Approved { summary: String::new(), backlog: vec![] },
-                Outcome::MustFix { summary: String::new(), items: vec!["fix".into()], backlog: vec![] },
-                Outcome::NoVerdict { text: "?".into() },
+                Outcome::Approved { session: s(), summary: String::new(), backlog: vec![], attachments: vec![] },
+                Outcome::MustFix { session: s(), summary: String::new(), items: vec!["fix".into()], backlog: vec![], attachments: vec![] },
+                Outcome::NoVerdict { session: s(), text: "?".into(), attachments: vec![] },
                 Outcome::AgentFailed { session: None, reason: "crash".into() },
             ],
             JobKind::Merge => {
@@ -590,7 +685,7 @@ mod tests {
         let r = Rules { tries: 1, max_batch: 4, review: true };
         let ev = [
             Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-2".into() },
-            Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: Some(Session { worker: "agy".into(), id: "s".into() }), head: "h".into(), summary: String::new() } },
+            Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: Some(Session { worker: "agy".into(), id: "s".into() }), head: "h".into(), summary: String::new(), attachments: vec![] } },
             Event::Launched { job: "2".into(), kind: JobKind::Check, slot: "slot-2".into() },
             Event::Finished { job: "2".into(), outcome: Outcome::Passed { base: "b".into(), head: "h".into() } },
         ];
@@ -601,7 +696,7 @@ mod tests {
         assert_eq!(s.resumable("codex"), None, "a session is its own worker's");
         for e in [
             Event::Launched { job: "3".into(), kind: JobKind::Review, slot: "slot-2".into() },
-            Event::Finished { job: "3".into(), outcome: Outcome::Approved { summary: String::new(), backlog: vec!["later".into()] } },
+            Event::Finished { job: "3".into(), outcome: Outcome::Approved { session: None, summary: String::new(), backlog: vec!["later".into()], attachments: vec![] } },
             Event::Launched { job: "4".into(), kind: JobKind::Merge, slot: "merge".into() },
             Event::Finished { job: "4".into(), outcome: Outcome::Landed { commit: "c".into() } },
         ] {
@@ -618,7 +713,7 @@ mod tests {
         let mut s = TaskState::new(r);
         for e in [
             Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() },
-            Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new() } },
+            Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![] } },
             Event::Launched { job: "2".into(), kind: JobKind::Check, slot: "slot-1".into() },
             Event::Finished { job: "2".into(), outcome: Outcome::Failed { report: "boom".into(), log: "L".into() } },
         ] {
@@ -641,7 +736,7 @@ mod tests {
         s.apply(r, &Event::Granted { answer: Some("ignored while working".into()) });
         s.apply(r, &Event::Launched { job: "4".into(), kind: JobKind::Work, slot: "slot-1".into() });
         assert_eq!(s.answers_for(true), ["use the cache"], "until a turn ends, the answer is still unheard");
-        s.apply(r, &Event::Finished { job: "4".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new() } });
+        s.apply(r, &Event::Finished { job: "4".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![] } });
         assert!(s.answers_for(true).is_empty(), "a resumed worker hears an answer once");
         assert_eq!(s.answers_for(false), ["use the cache"], "a new session hears every answer");
     }
@@ -652,7 +747,7 @@ mod tests {
         let mut s = TaskState::new(r);
         for e in [
             Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() },
-            Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new() } },
+            Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![] } },
             Event::Launched { job: "2".into(), kind: JobKind::Check, slot: "slot-1".into() },
             Event::Finished { job: "2".into(), outcome: Outcome::BaseBroken { base: "b".into(), report: "x".into(), log: "l".into() } },
         ] {
@@ -702,7 +797,7 @@ mod tests {
         s.apply(RULES, &Event::Stopped);
         assert_eq!(s.stage, Stage::Parked);
         let parked = s.clone();
-        s.apply(RULES, &Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new() } });
+        s.apply(RULES, &Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![] } });
         assert_eq!(s, parked);
         s.apply(RULES, &Event::Granted { answer: None });
         assert_eq!(s.stage, Stage::Work);
@@ -711,10 +806,50 @@ mod tests {
     #[test]
     fn older_journal_outcomes_without_summary_still_deserialize() {
         let worked: Outcome = serde_json::from_str(r#"{"outcome":"worked","session":null,"head":"abc"}"#).unwrap();
-        assert_eq!(worked, Outcome::Worked { session: None, head: "abc".into(), summary: String::new() });
+        assert_eq!(worked, Outcome::Worked { session: None, head: "abc".into(), summary: String::new(), attachments: vec![] });
         let approved: Outcome = serde_json::from_str(r#"{"outcome":"approved","backlog":[]}"#).unwrap();
-        assert_eq!(approved, Outcome::Approved { summary: String::new(), backlog: vec![] });
+        assert_eq!(approved, Outcome::Approved { session: None, summary: String::new(), backlog: vec![], attachments: vec![] });
         let must_fix: Outcome = serde_json::from_str(r#"{"outcome":"must_fix","items":["x"]}"#).unwrap();
-        assert_eq!(must_fix, Outcome::MustFix { summary: String::new(), items: vec!["x".into()], backlog: vec![] });
+        assert_eq!(must_fix, Outcome::MustFix { session: None, summary: String::new(), items: vec!["x".into()], backlog: vec![], attachments: vec![] });
+    }
+
+    #[test]
+    fn attachments_reach_a_session_once_and_reset_when_the_session_changes() {
+        let r = Rules { tries: 3, max_batch: 4, review: false };
+        let mut s = TaskState::new(r);
+        let first = vec!["01-a.png".to_string()];
+        assert_eq!(s.attachments_for(&first, false), vec!["01-a.png"]);
+        s.apply(r, &Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() });
+        s.apply(
+            r,
+            &Event::Finished {
+                job: "1".into(),
+                outcome: Outcome::Worked {
+                    session: Some(Session { worker: "codex".into(), id: "s1".into() }),
+                    head: "h1".into(),
+                    summary: String::new(),
+                    attachments: first.clone(),
+                },
+            },
+        );
+        assert!(s.attachments_for(&first, true).is_empty(), "resumed session does not re-send seen images");
+        let two = vec!["01-a.png".to_string(), "02-b.png".to_string()];
+        assert_eq!(s.attachments_for(&two, true), vec!["02-b.png"], "resumed session sees newly added images");
+        assert_eq!(s.attachments_for(&two, false), vec!["01-a.png", "02-b.png"], "a fresh session sees all images");
+        // Switching to a new session that fails mid-turn clears the old session's seen list.
+        s.apply(r, &Event::Launched { job: "2".into(), kind: JobKind::Check, slot: "slot-1".into() });
+        s.apply(r, &Event::Finished { job: "2".into(), outcome: Outcome::Failed { report: "x".into(), log: "l".into() } });
+        s.apply(r, &Event::Launched { job: "3".into(), kind: JobKind::Work, slot: "slot-1".into() });
+        s.apply(
+            r,
+            &Event::Finished {
+                job: "3".into(),
+                outcome: Outcome::AgentFailed {
+                    session: Some(Session { worker: "claude".into(), id: "s2".into() }),
+                    reason: "interrupted".into(),
+                },
+            },
+        );
+        assert_eq!(s.attachments_for(&two, true), vec!["01-a.png", "02-b.png"]);
     }
 }

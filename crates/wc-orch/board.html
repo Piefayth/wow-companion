@@ -101,6 +101,34 @@
   .add-bar select { width: auto; flex: none; }
   .add-bar input { flex: 1 1 200px; }
   .add-bar .actions { display: flex; gap: 8px; margin-left: auto; }
+  .att-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; }
+  .att-hint, .att-note { font-size: 12px; color: var(--faint); }
+  @media (pointer: coarse) { .att-hint { display: none; } }
+  .thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
+  .thumb {
+    position: relative; width: 72px; height: 72px; border-radius: 8px; overflow: hidden;
+    border: 1px solid var(--line); background: var(--sunk); flex: none;
+  }
+  .add-bar .thumb { width: 56px; height: 56px; }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; cursor: pointer; }
+  .thumb .rm {
+    position: absolute; top: 4px; right: 4px; min-height: 22px; min-width: 22px; padding: 0;
+    border-radius: 6px; font-size: 12px; line-height: 1;
+    background: rgba(11, 14, 19, .85); border-color: var(--line); color: var(--text);
+  }
+  .sec-head { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; }
+  .sec-head h3 {
+    display: flex; align-items: baseline; gap: 8px; margin: 0; flex: 1;
+    font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--muted);
+  }
+  .sec-head button { min-height: 28px; padding: 0 10px; font-size: 12px; }
+  .drop-on { outline: 2px dashed var(--blue); outline-offset: -4px; }
+  dialog.lightbox { max-width: 96vw; width: auto; max-height: 94vh; background: var(--sunk); }
+  .lb-img { display: block; max-width: 92vw; max-height: calc(90vh - 64px); object-fit: contain; margin: 0 auto; }
+  @media (max-width: 680px) {
+    dialog.lightbox { width: 100vw; max-width: none; height: 100dvh; max-height: none; }
+    .lb-img { max-width: 100vw; max-height: calc(100dvh - 72px); }
+  }
 
   /* ---- Board ---- */
   .board {
@@ -143,6 +171,7 @@
   .row .title { font-size: 14px; font-weight: 500; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .meta { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin-top: 4px; font-size: 12px; color: var(--muted); }
   .meta .id { font-family: var(--mono); font-size: 11px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .meta .att-cnt { flex: none; white-space: nowrap; font-size: 11px; color: var(--blue-t); }
   .meta .state { margin-left: auto; flex: none; font-weight: 600; }
   .pri { flex: none; font-size: 11px; font-weight: 700; letter-spacing: .02em; }
   .p0 { color: var(--red-t); } .p1 { color: var(--amber-t); } .p2 { color: var(--blue-t); }
@@ -380,6 +409,12 @@
   <select id="addPriority" aria-label="Priority"></select>
   <input id="addTitle" placeholder="Card title" enterkeyhint="next" />
   <textarea id="addNotes" rows="2" placeholder="Notes (optional)"></textarea>
+  <div class="att-bar">
+    <input id="addFiles" type="file" multiple hidden onchange="stageAddFiles(this.files); this.value=''" />
+    <button type="button" onclick="document.getElementById('addFiles').click()">+ Image</button>
+    <span class="att-hint">or paste / drop screenshots</span>
+    <div id="addThumbs" class="thumbs"></div>
+  </div>
   <div class="actions">
     <button onclick="toggleAdd()">Cancel</button>
     <button class="ok" onclick="submitAdd(this)">Add card</button>
@@ -400,6 +435,14 @@
   </div>
   <div id="sheetBody"></div>
 </dialog>
+<input id="cardFiles" type="file" multiple hidden onchange="uploadCardFiles(this.files); this.value=''" />
+<dialog id="lightbox" class="lightbox" onclick="if (event.target === this) this.close()">
+  <div class="sh-head">
+    <strong id="lbTitle">Image</strong>
+    <button class="icon" aria-label="Close" onclick="document.getElementById('lightbox').close()">✕</button>
+  </div>
+  <img id="lbImg" class="lb-img" alt="" />
+</dialog>
 <div id="toast" role="alert"></div>
 
 <script>
@@ -417,6 +460,9 @@ const DOING = { work: 'Working', check: 'Checking', review: 'Reviewing', merge: 
 let STATE = null;
 // Set once the player picks a tab; until then the phone opens on whatever needs them.
 let pickedTab = null;
+let openCardId = null;
+let openCardCanAttach = false;
+let stagedAdd = [];
 
 const now = () => Math.floor(Date.now() / 1000);
 function esc(s) {
@@ -432,6 +478,11 @@ function fmtDur(secs) {
   if (d) return `${d}d ${h}h`;
   if (h) return `${h}h ${m}m`;
   return m ? `${m}m ${String(s).padStart(2, '0')}s` : `${s}s`;
+}
+function fmtBytes(n) {
+  if (!n) return '';
+  if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' MB';
+  return Math.max(1, Math.round(n / 1024)) + ' KB';
 }
 function fmtTokens(n) {
   if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
@@ -903,6 +954,10 @@ function render(st) {
   document.getElementById('holdText').textContent = st.hold ? `Holding: ${st.hold}. Nothing new launches until it clears.` : '';
   document.getElementById('slotsBusy').textContent = slotsBusy(st);
   document.getElementById('slotsMax').textContent = st.slots;
+  if (st.attachment_mimes) {
+    const accept = st.attachment_mimes.join(',');
+    for (const id of ['addFiles', 'cardFiles']) document.getElementById(id).accept = accept;
+  }
 
   for (const key of COLUMNS) {
     document.getElementById('cnt-' + key).textContent = cols[key].length;
@@ -959,7 +1014,8 @@ function stateOf(c) {
 }
 function metaHtml(c) {
   const [word, tone] = stateOf(c);
-  return `<div class="meta">${priHtml(c.task.priority)}<span class="id">${esc(c.task.id)}</span>${word ? `<span class="state ${tone}">${word}</span>` : ''}</div>`;
+  const att = c.attachments ? `<span class="att-cnt">${c.attachments === 1 ? '1 image' : `${c.attachments} images`}</span>` : '';
+  return `<div class="meta">${priHtml(c.task.priority)}<span class="id">${esc(c.task.id)}</span>${att}${word ? `<span class="state ${tone}">${word}</span>` : ''}</div>`;
 }
 function renderCard(c, graph) {
   const t = c.task, s = c.state;
@@ -991,12 +1047,37 @@ function onCardClick(ev, id) {
   openCard(id);
 }
 
-function showSheet(title, html) {
+function showSheet(title, html, keepScroll) {
+  const modal = document.getElementById('sheet');
+  const prevTop = keepScroll ? modal.scrollTop : 0;
   document.getElementById('sheetTitle').textContent = title;
   document.getElementById('sheetBody').innerHTML = html;
-  const modal = document.getElementById('sheet');
   if (!modal.open) modal.showModal();
-  modal.scrollTop = 0;
+  modal.scrollTop = prevTop;
+}
+document.getElementById('sheet').addEventListener('close', () => {
+  openCardId = null;
+  openCardCanAttach = false;
+});
+function openLightbox(src, name, bytes) {
+  const size = bytes ? ` · ${fmtBytes(bytes)}` : '';
+  document.getElementById('lbTitle').textContent = `${name}${size}`;
+  const img = document.getElementById('lbImg');
+  img.src = src;
+  img.alt = name;
+  document.getElementById('lightbox').showModal();
+}
+function attachmentsHtml(id, list, canAttach, landed) {
+  if (!canAttach && !list.length) return '';
+  const thumbs = list.length ? `<div class="thumbs">${list.map(a => {
+    const src = `/api/attachment/${encodeURIComponent(id)}/${encodeURIComponent(a.name)}`;
+    const rm = canAttach ? `<button type="button" class="rm" aria-label="Remove ${esc(a.name)}" data-id="${esc(id)}" data-name="${esc(a.name)}" onclick="detachCardImage(this.dataset.id, this.dataset.name, this)">✕</button>` : '';
+    return `<div class="thumb"><img src="${src}" alt="${esc(a.name)}" loading="lazy" data-name="${esc(a.name)}" data-bytes="${Number(a.bytes) || 0}" onclick="openLightbox(this.src, this.dataset.name, Number(this.dataset.bytes))" />${rm}</div>`;
+  }).join('')}</div>` : '';
+  const right = canAttach
+    ? `<span class="att-hint">paste or drop</span><button type="button" onclick="document.getElementById('cardFiles').click()">+ Add image</button>`
+    : (landed ? '' : '<span class="att-note">stop card to edit</span>');
+  return `<section class="sec" id="cardImages"><div class="sec-head"><h3>Images${list.length ? `<small>${list.length}</small>` : ''}</h3>${right}</div>${thumbs}</section>`;
 }
 
 function archiveExpiry(c, days) {
@@ -1036,6 +1117,8 @@ function openSummary() {
     ).join('')}</div></section>`;
   }
   html += `<section class="sec"><h3>New cards</h3>${rolesForm(st.new_cards, '/api/defaults', 'Who works and reviews each card you add from now on.')}</section>`;
+  openCardId = null;
+  openCardCanAttach = false;
   showSheet('Summary', html);
 }
 
@@ -1067,7 +1150,9 @@ function nowHtml(c) {
   return `<div class="status"><div class="status-head">${word}</div>${stepsHtml(c)}${liveHtml(c)}<div class="facts-line">${facts.join('')}</div></div>`;
 }
 
-async function openCard(id) {
+async function openCard(id, keepDraft) {
+  const modal = document.getElementById('sheet');
+  const draft = keepDraft && openCardId === id ? modal.querySelector('.grant textarea')?.value ?? null : null;
   const res = await fetch('/api/card/' + encodeURIComponent(id));
   if (res.status === 401) { location.reload(); return; }
   if (!res.ok) { toast(`Could not load ${id} (${res.status})`); return; }
@@ -1080,6 +1165,7 @@ async function openCard(id) {
 
   let html = `<div class="meta sh-meta">${priHtml(t.priority)}<span class="id">${eid}</span></div>`;
   html += nowHtml(c);
+  html += attachmentsHtml(t.id, data.attachments || [], Boolean(data.can_attach), s.stage === 'landed');
   html += standingsHtml(data, c);
   if (s.feedback.length) {
     html += `<section class="sec"><h3>For the worker's next turn</h3>${s.feedback.map(f => `<div class="callout warn">${md(f)}</div>`).join('')}</section>`;
@@ -1136,7 +1222,13 @@ async function openCard(id) {
     const parkBtn = s.stage !== 'parked' ? `<button onclick="postAction('/api/stop/${eid}', null, this)">Park</button>` : '';
     html += `<div class="stop-zone"><p>${archNote}</p>${parkBtn}<button onclick="postAction('/api/archive/${eid}', null, this)">Archive</button><button class="danger" onclick="deleteCard('${eid}', '${br}', this)">Delete…</button></div>`;
   }
-  showSheet(t.title, html);
+  openCardId = t.id;
+  openCardCanAttach = Boolean(data.can_attach);
+  showSheet(t.title, html, Boolean(keepDraft));
+  if (draft !== null) {
+    const ta = document.getElementById('sheetBody').querySelector('.grant textarea');
+    if (ta) ta.value = draft;
+  }
 }
 
 // One form for a set of roles (model.rs Roles): a card's (/api/assign) or new cards' (/api/defaults).
@@ -1207,24 +1299,139 @@ async function setSlots(delta, btn) {
   if (slots < 1) return;
   await postAction('/api/slots', { slots }, btn);
 }
+async function errText(res) {
+  const txt = await res.text();
+  try { return JSON.parse(txt).error || txt; } catch { return txt; }
+}
 function toggleAdd() {
   const bar = document.getElementById('addBar');
   const pick = document.getElementById('addPriority');
   if (!pick.options.length) pick.innerHTML = STATE.priorities.map(p => `<option${p === 'P1' ? ' selected' : ''}>${esc(p)}</option>`).join('');
   bar.classList.toggle('open');
   if (bar.classList.contains('open')) document.getElementById('addTitle').focus();
+  else clearStagedAdd();
+}
+function stageAddFiles(files) {
+  for (const file of files || []) {
+    stagedAdd.push({ file, url: URL.createObjectURL(file) });
+  }
+  renderStagedAdd();
+}
+function removeStagedAdd(idx) {
+  const [item] = stagedAdd.splice(idx, 1);
+  if (item) URL.revokeObjectURL(item.url);
+  renderStagedAdd();
+}
+function clearStagedAdd() {
+  for (const item of stagedAdd) URL.revokeObjectURL(item.url);
+  stagedAdd = [];
+  renderStagedAdd();
+}
+function renderStagedAdd() {
+  const host = document.getElementById('addThumbs');
+  if (!host) return;
+  host.innerHTML = stagedAdd.map((it, i) => {
+    const name = it.file.name || 'image';
+    return `<div class="thumb"><img src="${it.url}" alt="${esc(name)}" data-name="${esc(name)}" data-bytes="${it.file.size}" onclick="openLightbox(this.src, this.dataset.name, Number(this.dataset.bytes))" /><button type="button" class="rm" aria-label="Remove" onclick="removeStagedAdd(${i})">✕</button></div>`;
+  }).join('');
+}
+// One raw-binary upload path for both staged new-card uploads (/api/attach) and existing cards (/api/attach/<id>).
+async function uploadImage(url, file) {
+  const name = file.name || 'image';
+  const res = await fetch(`${url}?name=${encodeURIComponent(name)}`, { method: 'POST', body: file });
+  if (res.status === 401) { location.reload(); return null; }
+  if (!res.ok) throw new Error(`${name}: ${await errText(res)}`);
+  return (await res.json()).attachment;
 }
 async function submitAdd(btn) {
   const priority = document.getElementById('addPriority').value;
   const title = document.getElementById('addTitle').value.trim();
   const notes = document.getElementById('addNotes').value.trim();
   if (!title) { document.getElementById('addTitle').focus(); return; }
-  const ok = await postAction('/api/enqueue', { title, priority, notes }, btn);
+  const staged = [];
+  if (stagedAdd.length) {
+    if (btn) btn.disabled = true;
+    try {
+      for (const it of stagedAdd) {
+        const att = await uploadImage('/api/attach', it.file);
+        if (!att) return;
+        staged.push(att.name);
+      }
+    } catch (e) {
+      toast(e.message);
+      if (btn) btn.disabled = false;
+      return;
+    }
+  }
+  const ok = await postAction('/api/enqueue', staged.length ? { title, priority, notes, staged } : { title, priority, notes }, btn);
   if (!ok) return;
   document.getElementById('addTitle').value = '';
   document.getElementById('addNotes').value = '';
+  clearStagedAdd();
   document.getElementById('addBar').classList.remove('open');
 }
+async function uploadCardFiles(files) {
+  const id = openCardId;
+  if (!id || !openCardCanAttach) return;
+  let uploaded = 0;
+  for (const file of files || []) {
+    try {
+      const att = await uploadImage(`/api/attach/${encodeURIComponent(id)}`, file);
+      if (!att) return;
+      uploaded++;
+    } catch (e) {
+      toast(e.message);
+    }
+  }
+  if (uploaded) {
+    await refresh();
+    if (openCardId === id) await openCard(id, true);
+  }
+}
+async function detachCardImage(id, name, btn) {
+  if (!confirm(`Remove ${name}?`)) return;
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch(`/api/detach/${encodeURIComponent(id)}/${encodeURIComponent(name)}`, { method: 'POST' });
+    if (res.status === 401) { location.reload(); return; }
+    if (!res.ok) { toast(await errText(res)); return; }
+    await refresh();
+    if (openCardId === id) await openCard(id, true);
+  } catch (e) {
+    toast(`Remove failed: ${e.message}`);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+function bindDropZone(el, canDrop, onFiles) {
+  el.addEventListener('dragover', ev => {
+    if (!canDrop() || !ev.dataTransfer?.types?.includes('Files')) return;
+    ev.preventDefault();
+    el.classList.add('drop-on');
+  });
+  el.addEventListener('dragleave', ev => {
+    if (!el.contains(ev.relatedTarget)) el.classList.remove('drop-on');
+  });
+  el.addEventListener('drop', ev => {
+    el.classList.remove('drop-on');
+    if (!canDrop() || !ev.dataTransfer?.files?.length) return;
+    ev.preventDefault();
+    onFiles(ev.dataTransfer.files);
+  });
+}
+bindDropZone(document.getElementById('addBar'), () => document.getElementById('addBar').classList.contains('open'), stageAddFiles);
+bindDropZone(document.getElementById('sheet'), () => Boolean(openCardId && openCardCanAttach), uploadCardFiles);
+document.addEventListener('paste', ev => {
+  const files = [...(ev.clipboardData?.items || [])].filter(it => it.kind === 'file').map(it => it.getAsFile()).filter(Boolean);
+  if (!files.length) return;
+  if (document.getElementById('sheet').open && openCardId && openCardCanAttach) {
+    ev.preventDefault();
+    uploadCardFiles(files);
+  } else if (document.getElementById('addBar').classList.contains('open')) {
+    ev.preventDefault();
+    stageAddFiles(files);
+  }
+});
 async function refresh() {
   const res = await fetch('/api/state');
   if (res.status === 401) { location.reload(); return; }
