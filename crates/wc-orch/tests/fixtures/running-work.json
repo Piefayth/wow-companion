@@ -51,10 +51,10 @@
         "total": null,
         "last_line": "$ wc-dev lint"
       },
-      "said": "Fixed the missing index entry fallback to return `Option` cleanly and added a regression test. Running the full `wowsim-core` test suite and lint now.",
+      "said": "Fixed the missing index entry fallback to return `Option` cleanly and added a regression test. Running the full `wc-orch` test suite and lint now.",
       "branch": {
-        "commits": [["9a4c11e", "Add initial Rust CASC index parser"]],
-        "diffstat": " crates/wowsim-core/src/casc.rs | 142 ++++++++++++++++++++++\n 1 file changed, 142 insertions(+)"
+        "commits": [["9a4c11e", "Add typed agent progress lines"]],
+        "diffstat": " crates/wc-orch/src/agent.rs | 142 ++++++++++++++++++++++\n 1 file changed, 142 insertions(+)"
       },
       "spec": "# Rust CASC archive reader for wowsim-core\n\nParse index entries without panicking on missing keys.",
       "journal": [
@@ -69,14 +69,14 @@
       "feed": [
         { "ts": 1797639502, "job": "j-rev-1", "kind": "info", "msg": "Reviewer verdict: must_fix — handle missing index entry instead of unwrap() (3 turns, 14000 tokens)" },
         { "ts": 1797643001, "job": "j-work-2", "kind": "phase", "msg": "codex, resumed session" },
-        { "ts": 1797643010, "job": "j-work-2", "kind": "said", "msg": "Reading `crates/wowsim-core/src/casc.rs` to trace why the missing index entry panicked in round 1." },
-        { "ts": 1797643015, "job": "j-work-2", "kind": "ran", "msg": "rg 'fn read_index' crates/wowsim-core" },
-        { "ts": 1797643020, "job": "j-work-2", "kind": "ran", "msg": "git diff probe-windows-findings -- crates/wowsim-core/src/casc.rs" },
-        { "ts": 1797643030, "job": "j-work-2", "kind": "ran", "msg": "wc-dev cargo test --manifest-path crates/wowsim-core/Cargo.toml casc" },
-        { "ts": 1797643045, "job": "j-work-2", "kind": "edited", "msg": "crates/wowsim-core/src/casc.rs" },
-        { "ts": 1797643050, "job": "j-work-2", "kind": "edited", "msg": "crates/wowsim-core/src/casc_tests.rs" },
-        { "ts": 1797643060, "job": "j-work-2", "kind": "said", "msg": "Fixed the missing index entry fallback to return `Option` cleanly and added a regression test. Running the full `wowsim-core` test suite and lint now." },
-        { "ts": 1797643065, "job": "j-work-2", "kind": "ran", "msg": "wc-dev cargo test --manifest-path crates/wowsim-core/Cargo.toml" },
+        { "ts": 1797643010, "job": "j-work-2", "kind": "said", "msg": "Reading `crates/wc-orch/src/agent.rs` to trace why the missing entry panicked in round 1." },
+        { "ts": 1797643015, "job": "j-work-2", "kind": "ran", "msg": "rg 'fn parse' crates/wc-orch" },
+        { "ts": 1797643020, "job": "j-work-2", "kind": "ran", "msg": "git diff probe-windows-findings -- crates/wc-orch/src/agent.rs" },
+        { "ts": 1797643030, "job": "j-work-2", "kind": "ran", "msg": "wc-dev cargo test --manifest-path crates/wc-orch/Cargo.toml" },
+        { "ts": 1797643045, "job": "j-work-2", "kind": "edited", "msg": "crates/wc-orch/src/agent.rs" },
+        { "ts": 1797643050, "job": "j-work-2", "kind": "edited", "msg": "crates/wc-orch/src/exec.rs" },
+        { "ts": 1797643060, "job": "j-work-2", "kind": "said", "msg": "Fixed the missing index entry fallback to return `Option` cleanly and added a regression test. Running the full `wc-orch` test suite and lint now." },
+        { "ts": 1797643065, "job": "j-work-2", "kind": "ran", "msg": "wc-dev cargo test --manifest-path crates/wc-orch/Cargo.toml" },
         { "ts": 1797643080, "job": "j-work-2", "kind": "ran", "msg": "wc-dev lint" }
       ]
     },
