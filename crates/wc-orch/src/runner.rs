@@ -85,7 +85,7 @@ impl View {
     }
 }
 
-/// Open cards (neither landed nor archived) that list `id` in `depends_on`.
+/// Open cards (neither done nor archived) that list `id` in `depends_on`.
 pub(crate) fn open_dependents(store: &Store, queue: &QueueFile, id: &str) -> Result<Vec<String>> {
     let mut waiting = Vec::new();
     for other in &queue.tasks {
@@ -93,7 +93,7 @@ pub(crate) fn open_dependents(store: &Store, queue: &QueueFile, id: &str) -> Res
             continue;
         }
         let st = store.state(other, &queue.policy)?;
-        if !matches!(st.stage, Stage::Landed { .. } | Stage::Archived) {
+        if !matches!(st.stage, Stage::Done { .. } | Stage::Archived) {
             waiting.push(other.id.clone());
         }
     }
@@ -249,7 +249,7 @@ fn describe(store: &Store, view: &View, launch: &schedule::Launch) -> Result<Job
             let resume = match launch.kind {
                 JobKind::Work => state.resumable(&worker),
                 JobKind::Review => state.review_resumable(&worker),
-                JobKind::Check | JobKind::Merge => None,
+                JobKind::Check | JobKind::Merge | JobKind::AfterMerge | JobKind::Apply => None,
             }
             .filter(|(_, slot)| *slot == launch.slot)
             .map(|(id, _)| id.to_string());
@@ -259,15 +259,16 @@ fn describe(store: &Store, view: &View, launch: &schedule::Launch) -> Result<Job
             let attachments: Vec<PathBuf> = match launch.kind {
                 JobKind::Work => state.attachments_for(&all_attachments, resume.is_some()).into_iter().map(|n| att_dir.join(n)).collect(),
                 JobKind::Review => state.review_attachments_for(&all_attachments, resume.is_some()).into_iter().map(|n| att_dir.join(n)).collect(),
-                JobKind::Check | JobKind::Merge => Vec::new(),
+                JobKind::Check | JobKind::Merge | JobKind::AfterMerge | JobKind::Apply => Vec::new(),
             };
             let outputs_dir = store.outputs_dir(&task.id, &job_id);
             let prompt = match launch.kind {
                 JobKind::Work => prompts::work(task, &spec, state, &policy.base_branch, &policy.checks, &attachments, &outputs_dir, resume.is_some()),
                 JobKind::Review => prompts::review(task, &spec, state, &attachments, &policy.base_branch, resume.is_some()),
-                JobKind::Check | JobKind::Merge => String::new(),
+                JobKind::Check | JobKind::Merge | JobKind::AfterMerge | JobKind::Apply => String::new(),
             };
             let seed_outputs_from = (launch.kind == JobKind::Work).then(|| state.last_work_job.clone()).flatten();
+            let cur_rev = state.current_revision();
             JobCard {
                 id: task.id.clone(),
                 title: task.title.clone(),
@@ -278,7 +279,9 @@ fn describe(store: &Store, view: &View, launch: &schedule::Launch) -> Result<Job
                 resume,
                 attachments,
                 seed_outputs_from,
-                passed: state.passed.clone(),
+                revision_id: cur_rev.map(|r| r.revision.id.clone()),
+                judged: state.checks_judged().cloned(),
+                apply_script: cur_rev.and_then(|r| r.revision.plan.as_ref()).map(|p| p.script.clone()),
             }
         })
         .collect();
