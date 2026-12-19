@@ -279,8 +279,10 @@ fn convert_journal(card: &str, text: &str, repo: &Path, base_tip: &str) -> Resul
         }
         _ => None,
     });
+    let imported_unknown = landed_commit == Some("unknown");
     let base_ref = match landed_commit {
         None => base_tip.to_string(),
+        Some("unknown") => "unknown".to_string(),
         Some(commit) => resolve_landed_base(repo, card, commit, landed_head)?,
     };
 
@@ -299,14 +301,19 @@ fn convert_journal(card: &str, text: &str, repo: &Path, base_tip: &str) -> Resul
             OldEvent::Finished { job, outcome, tokens } => {
                 let new_outcome = match outcome {
                     OldOutcome::Worked { session, head, summary, attachments, outputs } => {
-                        if !git::git_ok(repo, &["cat-file", "-e", &format!("{head}^{{commit}}")]) {
-                            bail!("card {card} job {job}: missing git commit {head}");
-                        }
-                        let count = git::git(repo, &["rev-list", "--count", &format!("{base_ref}..{head}")])
-                            .with_context(|| format!("card {card} job {job}: git rev-list {base_ref}..{head}"))?;
-                        let ahead = count
-                            .parse::<u32>()
-                            .with_context(|| format!("card {card} job {job}: invalid rev-list count {count:?}"))?;
+                        let ahead = if imported_unknown && head == "unknown" {
+                            // Pre-v2 imported landed cards recorded synthetic "unknown" SHAs.
+                            1
+                        } else {
+                            if !git::git_ok(repo, &["cat-file", "-e", &format!("{head}^{{commit}}")]) {
+                                bail!("card {card} job {job}: missing git commit {head}");
+                            }
+                            let count = git::git(repo, &["rev-list", "--count", &format!("{base_ref}..{head}")])
+                                .with_context(|| format!("card {card} job {job}: git rev-list {base_ref}..{head}"))?;
+                            count
+                                .parse::<u32>()
+                                .with_context(|| format!("card {card} job {job}: invalid rev-list count {count:?}"))?
+                        };
                         current_rev = Some(job.clone());
                         Outcome::Revision { session, head, ahead, summary, attachments, outputs, plan: None }
                     }
@@ -581,7 +588,7 @@ priority = "P1"
             Some(&Judged { base: base0.clone(), head: c1_work1 })
         );
         assert_eq!(view.states[1].stage, Stage::Gate { gate: Gate::Review });
-        assert_eq!(view.states[1].checks_judged(), Some(&Judged { base: base_now, head: c2_head }));
+        assert_eq!(view.states[1].checks_judged(), Some(&Judged { base: base_now.clone(), head: c2_head }));
 
         // Both cards from the merge batch fold straight to Done with exact ahead counts.
         assert_eq!(view.states[2].revisions[0].revision.ahead, 1, "earlier batched card must not get ahead=0");
@@ -591,6 +598,29 @@ priority = "P1"
 
         // Running migrate a second time refuses.
         assert!(run(&store).is_err());
+
+        // Pre-v2 imported landed cards with synthetic "unknown" SHAs migrate cleanly to Done.
+        let imported = format!(
+            "{}\n{}\n{}\n{}\n{}\n{}\n",
+            serde_json::json!({"ts": 1, "event": "launched", "job": "import-w", "kind": "work", "slot": "import"}),
+            serde_json::json!({"ts": 1, "event": "finished", "job": "import-w", "outcome": {"outcome": "worked", "session": null, "head": "unknown"}}),
+            serde_json::json!({"ts": 1, "event": "launched", "job": "import-c", "kind": "check", "slot": "import"}),
+            serde_json::json!({"ts": 1, "event": "finished", "job": "import-c", "outcome": {"outcome": "passed", "base": "unknown", "head": "unknown"}}),
+            serde_json::json!({"ts": 1, "event": "launched", "job": "import-m", "kind": "merge", "slot": "merge"}),
+            serde_json::json!({"ts": 1, "event": "finished", "job": "import-m", "outcome": {"outcome": "landed", "commit": "unknown"}}),
+        );
+        let converted = convert_journal("imported-card", &imported, &repo, &base_now)?;
+        let rules = crate::machine::Rules {
+            tries: 3,
+            max_batch: 4,
+            deliverables: Deliverables::default(),
+            gates: [Gate::Checks].into_iter().collect(),
+        };
+        let folded = crate::machine::TaskState::fold(
+            &rules,
+            &converted.iter().map(|e| e.event.clone()).collect::<Vec<_>>(),
+        );
+        assert_eq!(folded.stage, Stage::Done { landed: Some("unknown".into()), applied: None });
 
         let _ = fs::remove_dir_all(&root);
         Ok(())
