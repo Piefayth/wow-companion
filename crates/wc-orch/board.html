@@ -1024,7 +1024,7 @@ function stateOf(c) {
   return [s.stage === 'ready' ? 'Ready to merge' : 'Waiting', 's-wait'];
 }
 function metaHtml(c) {
-  const [word, tone] = stateOf(c);
+  const [word, tone] = c.column === 'in_flight' ? ['', ''] : stateOf(c);
   const att = c.attachments ? `<span class="att-cnt">${c.attachments === 1 ? '1 image' : `${c.attachments} images`}</span>` : '';
   return `<div class="meta">${priHtml(c.task.priority)}<span class="id">${esc(c.task.id)}</span>${att}${word ? `<span class="state ${tone}">${word}</span>` : ''}</div>`;
 }
