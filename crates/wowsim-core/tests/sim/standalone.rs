@@ -323,13 +323,79 @@ fn grid_storage() {
     });
 
     // Session 2 (warm): fold chunk 2, resume from saved later.places and merge pass 2.
-    // Revisiting the same cells must increment E and Y counts without adding any keys.
+    // Revisiting the same cells must increment E and Y counts without adding any keys,
+    // and a species starting from base (first=1) on the same map must share the exact
+    // exposure grid produced by a sibling that resumed from cursor 1 (first=2).
     let second = session(&root(), &[], |s| {
         s.sim.eval_json(TRACE, "@trace", &spec["owners"]).unwrap();
         s.pack.boot_installed(s.sim, saves).unwrap();
         s.lua("WaitJournal()");
         s.lua(include_str!("../checklist/spatial.lua"));
+        s.lua(
+            r#"
+            -- Capture cursor-1 saved exposure and one species' passes before Survey updates them.
+            local C, K = HarvestChecklist, HarvestChecklist.Checkpoint
+            local maps = {}
+            for map in C.Checkpoint.Each(C.Facts().passCount) do maps[#maps + 1] = map end
+            table.sort(maps)
+            local map1, map2 = maps[1], maps[2]
+            local later = HarvestChecklistDB.later.places
+            local grid1 = K.Decode("exposure", "shipped:" .. map1, later["shipped:" .. map1].exposure).value
+            local npc1, npc2
+            for key, row in pairs(later) do
+                local id, m = key:match("^(%d+):(%d+)$")
+                if row.passes and tonumber(m) == map1 then
+                    id = tonumber(id)
+                    if not npc1 then npc1 = id else npc2 = id end
+                end
+            end
+            assert(npc1 and npc2 and grid1.cursor == 1)
+            local sp1 = K.Decode("passes", npc1 .. ":" .. map1, later[npc1 .. ":" .. map1].passes).value
+            assert(sp1.cursor == 1)
+            SavedCursor1 = { map1 = map1, map2 = map2, npc1 = npc1, npc2 = npc2, grid1 = grid1, sp1 = sp1 }
+            "#,
+        );
         s.lua("Survey()");
+        s.lua(
+            r#"
+            -- Prove mixed resume (first=2) + base (first=1) on map1 share one exact exposure grid.
+            local C, F, facts = HarvestChecklist, HarvestChecklist.Fused, HarvestChecklist.Facts()
+            local d = SavedCursor1
+            local m1, m2 = C.Map(d.map1), C.Map(d.map2)
+            local b1, b2 = F.Get(d.npc1, d.map1), F.Get(d.npc2, d.map1)
+            local noop = function() end
+
+            -- Flush replays[facts] to map2, then run resumed npc1 (first=2) before base npc2 (first=1).
+            local other = C.Places.Pass(facts, d.map2, 1)[1].npc
+            F.MergeLive(F.Get(other, d.map2), facts, d.map2, m2)
+            local r1 = assert(F.Resume(b1, d.grid1, d.sp1, facts, noop))
+            assert(r1.cursor == 1)
+            local v1 = F.MergeLive(b1, facts, d.map1, m1, nil, r1)
+            local v2 = F.MergeLive(b2, facts, d.map1, m1)
+            assert(v2.E == v1.E, "base sibling did not reuse resumed sibling's exposure grid")
+            local cells = 0
+            for _, row in pairs(v2.E) do
+                for _, count in pairs(row) do
+                    assert(count == 2, "expected exact exposure count 2, got " .. tostring(count))
+                    cells = cells + 1
+                end
+            end
+            assert(cells > 0)
+
+            -- Reverse order: base npc2 (first=1) before resumed npc1 (first=2).
+            F.MergeLive(F.Get(other, d.map2), facts, d.map2, m2)
+            local v2b = F.MergeLive(b2, facts, d.map1, m1)
+            local r1b = assert(F.Resume(b1, d.grid1, d.sp1, facts, noop))
+            local v1b = F.MergeLive(b1, facts, d.map1, m1, nil, r1b)
+            assert(v1b.E == v2b.E, "resumed sibling did not reuse base sibling's exposure grid")
+            for j, row in pairs(v2.Y) do
+                for i, w in pairs(row) do
+                    assert(v2b.Y[j] and v2b.Y[j][i] == w, "sighting weight mismatch across order")
+                end
+            end
+            SavedCursor1 = nil
+            "#,
+        );
         let second = s.lua("return GridSnapshot(2, 4, 2)");
         s.sim.event("PLAYER_LOGOUT", ()).unwrap();
         s.lua("CheckReads()");

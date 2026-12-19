@@ -698,7 +698,9 @@ function F.PassDelta(base,view,facts,pace)
 	end
 	return grid,species
 end
-local resumed = setmetatable({}, {__mode="k"})
+-- A map's pass prefix has one exposure grid. Keep only the last replay or
+-- resumed prefix per journal, so switching species on that map reuses the same rows.
+local replays = setmetatable({}, {__mode="k"})
 function F.Resume(base,grid,species,facts,pace)
 	local pack,entry = passVersion(base,facts,pace)
 	if grid.pack~=pack or species.pack~=pack or species.entry~=entry or grid.cursor~=species.cursor then return end
@@ -717,21 +719,21 @@ function F.Resume(base,grid,species,facts,pace)
 			pace()
 		end
 	end
-	local hit = facts and resumed[facts]
-	if hit and hit.map==base.map and hit.base==base.E and hit.pack==pack and hit.cursor==grid.cursor then
+	local through = F.PackedThrough(base,facts)
+	local hit = facts and replays[facts]
+	if hit and hit.map==base.map and hit.base==base.E and hit.through==through and hit.last==grid.cursor then
 		e.E = hit.E
 	else
 		restore("E",grid.E)
-		if facts then resumed[facts] = {map=base.map,base=base.E,pack=pack,cursor=grid.cursor,E=e.E} end
+		if facts and not (hit and hit.map==base.map and hit.base==base.E and hit.through==through and hit.last>grid.cursor) then
+			replays[facts] = {map=base.map,base=base.E,through=through,last=grid.cursor,E=e.E}
+		end
 	end
 	restore("Y",species.Y)
 	if species.ranked then F.Rebuild(e,pace) end
 	return e
 end
 
--- A map's pass prefix has one exposure grid. Keep only the last replay
--- per journal, so switching species on that map reuses the same rows.
-local replays = setmetatable({}, {__mode="k"})
 local function sighted(s,npc)
 	for _,r in ipairs(s) do if r.npc==npc then return true end end
 end
