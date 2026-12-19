@@ -957,7 +957,14 @@ mod tests {
             assert!(can_block(&s).is_ok(), "{:?}", s.stage);
         }
         // Holding a worktree slot refuses even when no job is running between stages.
-        for slotted in [Stage::Work, Stage::Gate { gate: Gate::Checks }, Stage::Gate { gate: Gate::Review }] {
+        for slotted in [
+            Stage::Work,
+            Stage::Gate { gate: Gate::Checks },
+            Stage::Gate { gate: Gate::Review },
+            Stage::Effect { effect: EffectKind::Merge },
+            Stage::Effect { effect: EffectKind::AfterMerge },
+            Stage::Effect { effect: EffectKind::Apply },
+        ] {
             s.stage = slotted;
             s.slot = Some("slot-1".into());
             s.running = None;

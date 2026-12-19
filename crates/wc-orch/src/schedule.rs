@@ -102,13 +102,13 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -
         }
         let missing = unmet_blockers(c, cards);
         match next {
-            _ if c.state.holds_slot() => out.launches.push(one(next, c.state.slot.as_deref().unwrap_or_default())),
             _ if !missing.is_empty() => {
                 out.waiting.insert(id, format!("waiting on {}", missing.join(", ")));
             }
             JobKind::Merge => ready_merge.push(i),
             JobKind::AfterMerge => ready_after_merge.push(i),
             JobKind::Apply => ready_apply.push(i),
+            _ if c.state.holds_slot() => out.launches.push(one(next, c.state.slot.as_deref().unwrap_or_default())),
             // A card without a worktree (new, reopened, or rechecked after a base break) takes a free one.
             _ => {
                 let lane = c.task.lane.as_deref();
@@ -387,5 +387,29 @@ mod tests {
         let held = super::plan(&cards, &policy(2), false, Some("low RAM"));
         assert!(held.launches.is_empty());
         assert_eq!(held.waiting["a"], "low RAM");
+    }
+
+    #[test]
+    fn a_merging_card_keeps_its_slot_until_done_so_lower_priority_work_cannot_jump_dependents() {
+        let r = default_rules();
+        let blocker = task("a", "P0");
+        let mut dependent = task("b", "P0");
+        dependent.depends_on = vec!["a".into()];
+        let low = task("c", "P3");
+        let tasks = [blocker, dependent, low];
+
+        // While `a` is merging, it still holds `slot-1`: it runs on MERGE_SLOT, `b` waits on `a`,
+        // and `c` does NOT steal `slot-1`.
+        let merging_a = at(Stage::Effect { effect: EffectKind::Merge }, Some("slot-1"));
+        let plan = run(&tasks, &[merging_a, TaskState::new(&r), TaskState::new(&r)], &policy(1));
+        assert_eq!(launched(&plan), vec![(JobKind::Merge, "a".into(), MERGE_SLOT.into())]);
+        assert_eq!(plan.waiting["b"], "waiting on a");
+        assert_eq!(plan.waiting["c"], "all slots busy");
+
+        // The tick `a` finishes and releases `slot-1`, `b` unblocks and wins `slot-1` ahead of `c`.
+        let done_a = at(Stage::Done { landed: Some("abc".into()), applied: None }, None);
+        let plan = run(&tasks, &[done_a, TaskState::new(&r), TaskState::new(&r)], &policy(1));
+        assert_eq!(launched(&plan), vec![(JobKind::Work, "b".into(), "slot-1".into())]);
+        assert_eq!(plan.waiting["c"], "all slots busy");
     }
 }

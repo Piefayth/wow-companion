@@ -173,7 +173,8 @@ fn cards_land_through_failed_checks_reviews_dependencies_and_conflicts() {
     a.roles.reviewer = Some("claude".into());
     let mut c = card("c", "P1");
     c.depends_on = vec!["a".into()];
-    let w = world("flow", vec![a, card("b", "P1"), c, card("x", "P1")], |_| {});
+    // Three slots so `b` and `x` genuinely run in parallel alongside `a` and conflict on shared.txt.
+    let w = world("flow", vec![a, card("b", "P1"), c, card("x", "P1")], |p| p.max_wip = 3);
     let reviews = std::sync::atomic::AtomicUsize::new(0);
     let agents = Scripted {
         calls: Mutex::new(Vec::new()),
@@ -195,8 +196,17 @@ fn cards_land_through_failed_checks_reviews_dependencies_and_conflicts() {
                     let _ = fs::remove_file(dir.join("BUG"));
                     write_commit(dir, "a-why.txt", &format!("run {n}\n"));
                 }
-                // b and x both rewrite shared.txt; whichever lands second conflicts.
-                ("b", 0) | ("x", 0) => write_commit(dir, "shared.txt", &format!("{id}\n")),
+                // b lands shared.txt while x is still fixing its first check failure, so x hits
+                // a sync conflict when it rechecks against the moved base.
+                ("b", 0) => write_commit(dir, "shared.txt", "b\n"),
+                ("x", 0) => {
+                    write_commit(dir, "shared.txt", "x\n");
+                    fs::write(dir.join("BUG"), "").unwrap();
+                }
+                ("x", 1) => {
+                    let _ = fs::remove_file(dir.join("BUG"));
+                    write_commit(dir, "x-clean.txt", "clean\n");
+                }
                 _ => write_commit(dir, &format!("{id}.txt"), &format!("{id} run {n}\n")),
             });
             worked(id)
@@ -413,13 +423,14 @@ fn ready(w: &World, ids: &[&str]) {
         machine::{Event, Judged, Outcome, Verdict},
         model::Gate,
     };
-    for id in ids {
-        let dir = wc_orch::git::prepare(&w.repo, &w.root.join("pool"), "slot-1", "main", Some(&format!("orch/{id}"))).unwrap();
+    for (i, id) in ids.iter().enumerate() {
+        let slot = format!("slot-{}", i + 1);
+        let dir = wc_orch::git::prepare(&w.repo, &w.root.join("pool"), &slot, "main", Some(&format!("orch/{id}"))).unwrap();
         write_commit(&dir, &format!("{id}.txt"), "ok\n");
         let head = git(&dir, &["rev-parse", "HEAD"]).unwrap();
         git(&dir, &["checkout", "-q", "--detach"]).unwrap();
         for e in [
-            Event::Launched { job: format!("w-{id}"), kind: JobKind::Work, slot: "slot-1".into() },
+            Event::Launched { job: format!("w-{id}"), kind: JobKind::Work, slot: slot.clone() },
             Event::Finished {
                 job: format!("w-{id}"),
                 outcome: Outcome::Revision {
@@ -433,7 +444,7 @@ fn ready(w: &World, ids: &[&str]) {
                 },
                 tokens: 0,
             },
-            Event::Launched { job: format!("c-{id}"), kind: JobKind::Check, slot: "slot-1".into() },
+            Event::Launched { job: format!("c-{id}"), kind: JobKind::Check, slot },
             Event::Finished {
                 job: format!("c-{id}"),
                 outcome: Outcome::Vote {
@@ -734,10 +745,14 @@ fn follow_up_review_resumes_reviewer_session_with_prior_context() {
 
 #[test]
 fn player_block_holds_a_ready_card_until_its_blocker_lands_and_unblock_releases_waiting_work() {
-    let w = world("dynamic-block", vec![card("a", "P0"), card("b", "P1"), card("c", "P1")], |_| {});
-    // `a` is already Ready to merge; the player blocks `a` on `b` and `c` on `b`.
+    let mut a = card("a", "P0");
+    a.player = true;
+    let w = world("dynamic-block", vec![a, card("b", "P1"), card("c", "P1")], |_| {});
+    // `a` is waiting for player OK (slot released); the player blocks `a` on `b` and `c` on `b`,
+    // then approves `a` so it enters Merge without holding a slot hostage.
     ready(&w, &["a"]);
     commands::add_blocker(&w.store, "a", "b").unwrap();
+    commands::approve(&w.store, "a", "w-a").unwrap();
     commands::add_blocker(&w.store, "c", "b").unwrap();
 
     // Unblocking `c` lets `c` start right away alongside `b`, while `a` still waits for `b` to land.
