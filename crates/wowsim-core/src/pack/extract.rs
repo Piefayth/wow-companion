@@ -69,6 +69,22 @@ fn zero_sheet_dimensions_identify_the_atlas() {
     }
 }
 
+fn member_dimension(override_size: u16, size: u16, start: u16, end: u16) -> Option<f32> {
+    [override_size, size, end.saturating_sub(start)]
+        .into_iter()
+        .find(|&n| n > 0)
+        .map(f32::from)
+}
+
+#[test]
+fn member_size_uses_overrides_then_dimensions_then_positive_spans() {
+    assert_eq!(member_dimension(24, 32, 10, 74), Some(24.));
+    assert_eq!(member_dimension(0, 32, 10, 74), Some(32.));
+    assert_eq!(member_dimension(0, 0, 10, 74), Some(64.));
+    assert_eq!(member_dimension(0, 0, 10, 10), None);
+    assert_eq!(member_dimension(0, 0, 10, 9), None);
+}
+
 fn atlases(storage: &Storage) -> Result<BTreeMap<String, Atlas>> {
     let mut sheets = BTreeMap::new();
     storage.table(897470, 0x894d3b63, 0x91378408, 20, |r| {
@@ -88,16 +104,23 @@ fn atlases(storage: &Storage) -> Result<BTreeMap<String, Atlas>> {
             return Ok(());
         }
         let (w, h) = sheet_size(name, w, h)?;
+        let [left, right, top, bottom] = [14, 16, 18, 20].map(|offset| r.short(offset));
+        let (Some(width), Some(height)) = (
+            member_dimension(r.short(24), r.short(10), left, right),
+            member_dimension(r.short(26), r.short(12), top, bottom),
+        ) else {
+            return Ok(());
+        };
         names.insert(
             name.to_ascii_lowercase(),
             Atlas {
                 file,
-                width: r.short(10).into(),
-                height: r.short(12).into(),
-                left_tex_coord: f32::from(r.short(14)) / w,
-                right_tex_coord: f32::from(r.short(16)) / w,
-                top_tex_coord: f32::from(r.short(18)) / h,
-                bottom_tex_coord: f32::from(r.short(20)) / h,
+                width,
+                height,
+                left_tex_coord: f32::from(left) / w,
+                right_tex_coord: f32::from(right) / w,
+                top_tex_coord: f32::from(top) / h,
+                bottom_tex_coord: f32::from(bottom) / h,
                 tiles_horizontally: r.bytes[28] & 1 != 0,
                 tiles_vertically: r.bytes[28] & 2 != 0,
             },
