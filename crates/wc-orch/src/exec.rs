@@ -54,33 +54,19 @@ pub fn claim(store: &Store, job: &JobSpec) -> Result<bool> {
     })
 }
 
-/// Guard that creates `store.root/tmp/<job>` and deletes it when the job exits, keeping `link.exe`,
-/// `rustc`, and agent/test scratch off `C:`.
-struct JobTemp(PathBuf);
-
-impl JobTemp {
-    fn new(store: &Store, job: &JobSpec) -> Self {
-        let dir = job_temp_dir(store, job);
-        let _ = std::fs::create_dir_all(&dir);
-        Self(dir)
-    }
-}
-
-impl Drop for JobTemp {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-fn job_temp_dir(store: &Store, job: &JobSpec) -> PathBuf {
-    store.root.join("tmp").join(&job.id)
+/// Permanent off-`C:` temp directory shared by jobs (`store.root/tmp`). Never delete the root
+/// itself: detached daemons like `sccache` or `wc-tickets` inherit `TEMP` and outlive the job
+/// that started them; `runner::sweep_tmp` cleans stale entries inside it instead.
+fn temp_dir(store: &Store) -> PathBuf {
+    let dir = store.root.join("tmp");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
 }
 
 pub fn run(store: &Store, job: &JobSpec, agents: &dyn Agents) -> Result<()> {
     if !claim(store, job)? {
         return Ok(());
     }
-    let _tmp = JobTemp::new(store, job);
     let mut live = SlotLive { job: job.id.clone(), pid: std::process::id(), started_at: now(), ..Default::default() };
     store.set_slot_live(&job.slot, &live);
     let outcome = match job.kind {
@@ -175,7 +161,7 @@ fn run_agent(
 ) -> Result<agent::Report> {
     let card = &job.cards[0];
     let last_message = store.last_message_path(&job.id);
-    let temp_dir = job_temp_dir(store, job);
+    let temp_dir = temp_dir(store);
     let worker = card.worker.as_str();
     let req = Request {
         worker,
@@ -365,8 +351,7 @@ fn run_logged(store: &Store, job: &JobSpec, dir: &Path, command: &[String], mut 
         writeln!(log, "\n$ {shown}")?;
         let (prog, args) = command.split_first().context("empty command")?;
         let mut cmd = Command::new(resolve(prog, tools(job, dir).as_deref()));
-        let temp_dir = job_temp_dir(store, job);
-        let _ = std::fs::create_dir_all(&temp_dir);
+        let temp_dir = temp_dir(store);
         cmd.args(args)
             .current_dir(dir)
             .env("TEMP", &temp_dir)
