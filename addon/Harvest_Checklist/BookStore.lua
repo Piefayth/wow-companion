@@ -300,7 +300,7 @@ local function savePlaceAnswer(key, p)
 	answers["place:npc:" .. key] = { facts = facts, rev = rev, value = compactPlace(p) }
 end
 
-local KEPT = {base=1,tiers=2,extent=1,heat=2,passes=1,exposure=1,regions=1,looks=1}
+local KEPT = {base=1,tiers=2,extent=1,heat=2,passes=2,exposure=1,regions=1,looks=1}
 Store.checkpoint = KEPT
 -- whether a creature that moves has no walking ground yet (Places' T.Tiers being made, none carried)
 function Store.walksUnknown(p) return p.moved and p.tiers == nil and p.weak == nil end
@@ -1798,18 +1798,17 @@ end
 C.Kept("book", Store, "book",resetBook)
 C.OnReset("later", function() HarvestChecklistDB.later = nil end)
 
--- Only personal geometry belongs in base. Claims and packed stations are
--- joined at read time. Optional products never participate in a base hit.
+-- The checkpoint identifies the journal. Each derived layer has its own
+-- version so a change to passes leaves unrelated geometry usable.
 local K = C.Checkpoint
-local LAYER_FORMAT = K.FORMAT..":2"
 local function layers(key)
 	local db = HarvestChecklistDB
 	local _,_,install,manifest = Src.HarvestChunks()
 	local gen = manifest and manifest.generation
 	local k = db.later
-	if type(k)~="table" or k.format~=LAYER_FORMAT or k.install~=install or k.generation~=gen
+	if type(k)~="table" or k.format~=K.FORMAT or k.install~=install or k.generation~=gen
 		or k.build~=R.Build() or type(k.places)~="table" then
-		k = {format=LAYER_FORMAT,install=install,generation=gen,build=R.Build(),places={}}
+		k = {format=K.FORMAT,install=install,generation=gen,build=R.Build(),places={}}
 		db.later = k
 	end
 	return type(k.places[key])=="table" and k.places[key] or {},k.places
