@@ -330,6 +330,16 @@ end
 -- machinery (`engine`) are no game's and are left out.
 local function arm(engine)
 	local roots, snaps = {}, setmetatable({}, { __mode = "k" })
+	-- A reload can seed SavedVariables before boot. Their TOCs identify the addon-owned roots.
+	local saved = {}
+	for i = 1, C_AddOns.GetNumAddOns() do
+		for _, key in ipairs({ "SavedVariables", "SavedVariablesPerCharacter" }) do
+			for name in (C_AddOns.GetAddOnMetadata(i, key) or ""):gmatch("[^,%s]+") do
+				saved[name] = true
+			end
+		end
+	end
+	snaps[_G] = roots
 	-- a frame's Lua fields: the frame itself where frames are tables, its environment table where
 	-- they are userdata (native); Blizzard's frames are those made before the first addon
 	local fields = setmetatable({}, { __mode = "k" })
@@ -344,8 +354,10 @@ local function arm(engine)
 		end
 	end
 	for name, v in next, _G do
-		roots[name] = v
-		snapshot(v)
+		if not saved[name] then
+			roots[name] = v
+			snapshot(v)
+		end
 	end
 	local blizzard = {}
 	for _, f in ipairs(allFrames and allFrames() or {}) do
@@ -372,7 +384,7 @@ local function arm(engine)
 	-- "hooksecurefunc ... the original runs first and stays secure")
 	function SIM_HOOK(t, k, v)
 		rawset(t, k, v)
-		local base = t == _G and roots or snaps[t]
+		local base = snaps[t]
 		if base then base[k] = v end
 	end
 	-- the table's entries now; the returned function marks the keys changed since as Blizzard's
@@ -394,7 +406,7 @@ local function arm(engine)
 	function issecurevariable(t, k)
 		if k == nil then t, k = _G, t end
 		t = of(t)
-		local base = t == _G and roots or snaps[t]
+		local base = snaps[t]
 		if not base then return true end
 		local v = base[k]
 		if v ~= nil and v == rawget(t, k) then return true end

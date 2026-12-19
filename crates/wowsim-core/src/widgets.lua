@@ -1,4 +1,4 @@
-local M, secureHandlers, security, explicitFrames, allFrames = ...
+local M, secureHandlers, security, explicitFrames, allWidgets = ...
 -- The engine's own state for a frame lives off the frame's Lua fields, as the game keeps it in C:
 -- a Lua field on a frame is an addon's write (or Blizzard's), never the engine's.
 local state=setmetatable({},{__mode="k"})
@@ -494,9 +494,12 @@ for _,k in ipairs({"RegisterForClicks","RegisterForDrag","SetClampRectInsets","S
     M[k]=function(f,...) own(f)["_"..k]={...} end
 end
 function M:ClearAlphaGradient() own(self)._SetAlphaGradient=nil end
-function M:SetOwner(f) own(self)._owner,self.link,self.item=f,nil,nil end
-function M:SetItemByID(id) self.item=id end
-function M:SetHyperlink(link) self.link=link end
+function M:SetOwner(f)
+    local s=own(self)
+    s._owner,s.link,s.item=f,nil,nil
+end
+function M:SetItemByID(id) own(self).item=id end
+function M:SetHyperlink(link) own(self).link=link end
 function M:IsOwned(f) return own(self)._owner==f end
 function M:ClearLines() own(self)._lines={} end
 function M:AddLine(v) own(self)._lines=own(self)._lines or {} table.insert(own(self)._lines,v) end
@@ -617,6 +620,6 @@ local function keyboard(key,text)
     end
 end
 
-local model=security(M,explicitFrames,take("Protect"),allFrames)
+local model=security(M,explicitFrames,take("Protect"),allWidgets)
 return {tick=tick,resetTime=resetTime,event=event,trigger=trigger,click=click,mouse=mouse,keyboard=keyboard,
     guard=model.guard,secure=model.arm,combat=model.combat}

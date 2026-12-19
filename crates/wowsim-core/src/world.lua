@@ -423,8 +423,16 @@ function SmartNavigation_MarkFrameIgnored(f,dontPropagate)
     if dontPropagate then f.smartNavigationIgnoredDontPropagate=true
     else f.smartNavigationIgnored=true end
 end
-function SmartNavigation_IsFrameFocusable(f) return f.smartNavigationCanFocus==true end
-function SmartNavigation_IsFrameIgnored(f) return f.smartNavigationIgnored==true or f.smartNavigationIgnoredDontPropagate==true end
+function SmartNavigation_IsFrameFocusable(f) return f and f.smartNavigationCanFocus==true end
+function SmartNavigation_IsFrameIgnored(f)
+    if not f or f.smartNavigationIgnoredDontPropagate then return true end
+    while f do
+        if f.smartNavigationIgnoredDontPropagate then return false end
+        if f.smartNavigationIgnored then return true end
+        f=f:GetParent()
+    end
+    return false
+end
 function SmartNavigation_ClearIgnoreStatus(f)
     if not f then return end
     f.smartNavigationIgnored=nil
