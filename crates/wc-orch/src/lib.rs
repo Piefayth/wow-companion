@@ -1,6 +1,6 @@
-//! WoW Companion's orchestrator: cards in `queue.toml` deliver code changes, player outputs,
-//! and/or player-approved actions through revisions, votes and effects, each card's progress a
-//! pure fold over its own journal.
+//! WoW Companion's orchestrator: cards in `queue.toml` produce code changes, player outputs,
+//! and/or player-approved actions — derived from what each run produced — through revisions, votes
+//! and effects, each card's progress a pure fold over its own journal.
 //!
 //! Layers, each using only those above it:
 //! `model` (what the player writes) → `machine` (revisions, votes, effects) → `schedule` (what starts)

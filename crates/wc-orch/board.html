@@ -91,7 +91,7 @@
     .tab.you.alert::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--red); align-self: center; }
   }
 
-  /* ---- Add Card Bar (user-first: what do you want back?) ---- */
+  /* ---- Add Card Bar ---- */
   .add-bar {
     display: none; background: var(--surface); border-bottom: 1px solid var(--line);
     padding: 12px 16px 16px; gap: 12px; flex-wrap: wrap; align-items: center;
@@ -101,23 +101,9 @@
   .add-bar .dep-pick { flex: 0 1 260px; max-width: 100%; }
   .add-bar input { flex: 1 1 200px; }
   .add-bar .actions { display: flex; gap: 8px; margin-left: auto; }
-  .want-group { width: 100%; display: flex; flex-direction: column; gap: 8px; }
-  .want-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); }
-  .want-pills { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-  @media (max-width: 680px) { .want-pills { grid-template-columns: 1fr; } }
-  .want-pill {
-    display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
-    padding: 8px 12px; border-radius: 10px; text-align: left;
-    background: var(--sunk); border: 1px solid var(--line); color: var(--muted); font-weight: 500;
-  }
-  .want-pill strong { font-size: 13px; font-weight: 600; color: var(--text); }
-  .want-pill small { font-size: 12px; color: var(--faint); font-weight: 400; }
-  .want-pill[aria-pressed=true] { background: #14253b; border-color: #3668a1; color: var(--blue-t); }
-  .want-pill[aria-pressed=true] small { color: var(--blue-t); opacity: .85; }
-  .ok-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--text); }
+  .ok-row { width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--text); }
   .ok-row label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; min-height: var(--tap); }
   .ok-row input[type=checkbox] { width: 16px; height: 16px; min-height: 16px; padding: 0; accent-color: var(--blue); }
-  .ok-row .ok-note { font-size: 12px; color: var(--amber-t); }
   .att-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; }
   .att-hint, .att-note { font-size: 12px; color: var(--faint); }
   @media (pointer: coarse) { .att-hint { display: none; } }
@@ -215,7 +201,7 @@
   .s-merge { color: var(--teal); } .s-ok { color: var(--green-t); } .s-quiet { color: var(--faint); }
   .empty { color: var(--faint); font-size: 13px; padding: 24px 4px; text-align: center; }
 
-  /* Step bar derived from the card's actual gates and deliverables. */
+  /* Step bar derived from the card's actual gates and produced revision. */
   .steps { display: grid; gap: 4px; margin-top: 12px; }
   .step { min-width: 0; overflow: hidden; white-space: nowrap; font-size: 11px; font-weight: 600; color: var(--faint); }
   .step::before { content: ""; display: block; height: 4px; border-radius: 2px; background: var(--line); margin-bottom: 4px; }
@@ -480,28 +466,10 @@
 <div id="addBar" class="add-bar">
   <select id="addPriority" aria-label="Priority"></select>
   <input id="addTitle" placeholder="What should happen?" enterkeyhint="next" />
-  <div class="want-group">
-    <div class="want-label">What do you want back?</div>
-    <div class="want-pills">
-      <button type="button" class="want-pill" data-want="change" aria-pressed="true" onclick="toggleWant('change')">
-        <strong>Change the code</strong>
-        <small>Commits, checks, review and merge</small>
-      </button>
-      <button type="button" class="want-pill" data-want="outputs" aria-pressed="false" onclick="toggleWant('outputs')">
-        <strong>Show me something</strong>
-        <small>A report, a design, a review</small>
-      </button>
-      <button type="button" class="want-pill" data-want="action" aria-pressed="false" onclick="toggleWant('action')">
-        <strong>Do something for me</strong>
-        <small>Run a migration, an install</small>
-      </button>
-    </div>
-    <div class="ok-row">
-      <label><input id="addPlayerOk" type="checkbox" onchange="renderAddWants()" /><span>Wait for my OK before finishing</span></label>
-      <span id="addOkNote" class="ok-note" hidden>Actions always wait for your OK before running</span>
-    </div>
-  </div>
   <textarea id="addNotes" rows="2" placeholder="Details or instructions (optional)"></textarea>
+  <div class="ok-row">
+    <label><input id="addPlayerOk" type="checkbox" /><span>Wait for my OK before finishing</span></label>
+  </div>
   <div id="addDepsBar" class="att-bar" hidden>
     <select id="addBlocker" class="dep-pick" aria-label="Blocked by" onchange="addStagedBlocker(this)"></select>
     <div id="addDeps" class="chips"></div>
@@ -557,8 +525,6 @@ const WORK_STEP = {
   implement: 'Work', fix_checks: 'Fix checks', fix_review: 'Fix review',
   fix_merge: 'Fix merge', retry: 'Retry', answer: 'Feedback',
 };
-const WANT_LABELS = { change: 'code change', outputs: 'files to view', action: 'action to run' };
-
 let STATE = null;
 let pickedTab = null;
 let openCardId = null;
@@ -566,8 +532,6 @@ let openCardCanAttach = false;
 let openCardOutputs = null;
 let stagedAdd = [];
 let stagedBlockers = [];
-let addWants = new Set();
-let addPlayerManual = false;
 
 const now = () => Math.floor(Date.now() / 1000);
 function esc(s) {
@@ -621,17 +585,20 @@ function fieldsHtml(rows) {
 }
 
 // Helpers reading server-provided state directly (never folding journal).
-const hasDeliv = (t, d) => Array.isArray(t.deliverables) && t.deliverables.includes(d);
 const currentRev = s => (s.revisions && s.revisions.length ? s.revisions[s.revisions.length - 1] : null);
+const revHasChange = r => Boolean(r && r.ahead > 0);
+const revHasAction = r => Boolean(r && r.plan);
+const revHasOutputs = r => Boolean(r && Array.isArray(r.outputs) && r.outputs.some(f => !r.plan || f !== r.plan.script));
 const isPlayerGate = s => s.stage === 'gate' && s.gate === 'player';
 const needsYou = c => isPlayerGate(c.state) || c.state.stage === 'decide' || c.state.stage === 'base_broken';
 const spentTotal = c => ['work', 'check', 'review', 'merge', 'after_merge', 'apply'].reduce((sum, k) => sum + ((c.spent && c.spent[k]) || 0), 0);
 
-// Player-first wording for a card waiting for the player's OK.
-function playerAskCopy(t) {
-  const act = hasDeliv(t, 'action');
-  const out = hasDeliv(t, 'outputs');
-  const chg = hasDeliv(t, 'change');
+// Player-first wording for a card waiting for the player's OK, derived from what the revision produced.
+function playerAskCopy(s) {
+  const cur = currentRev(s);
+  const act = revHasAction(cur);
+  const out = revHasOutputs(cur);
+  const chg = revHasChange(cur);
   if (act && chg) return { title: 'Read the plan and OK to merge & run', okBtn: 'OK — merge & run', badge: 'OK to run' };
   if (act) return { title: 'Read the plan and OK it to run', okBtn: 'OK — run it', badge: 'OK to run' };
   if (out && chg) return { title: 'Look over what it made and OK to merge', okBtn: 'OK — merge it', badge: 'Needs your OK' };
@@ -698,22 +665,23 @@ function liveHtml(c) {
   return c.waiting ? `<div class="live wait"><span>${esc(c.waiting)}</span></div>` : '';
 }
 
-// Build the card's step bar directly from server-resolved gates + deliverables.
+// Build the card's step bar directly from server-resolved gates + produced revision.
 function cardSteps(c) {
-  const s = c.state, t = c.task;
+  const s = c.state;
+  const cur = currentRev(s);
   const gates = c.gates || [];
   const steps = [{ id: 'work', label: WORK_STEP[s.work_reason] || 'Work', kind: 'work', tally: 'work', effect: false }];
   if (gates.includes('checks')) steps.push({ id: 'checks', label: 'Checks', kind: 'check', tally: 'checks', effect: false });
   if (gates.includes('review')) steps.push({ id: 'review', label: 'Review', kind: 'review', tally: 'reviews', effect: false });
   if (gates.includes('player')) steps.push({ id: 'player', label: 'Your OK', kind: null, tally: null, effect: false });
-  if (hasDeliv(t, 'change')) {
+  if (revHasChange(cur)) {
     steps.push({ id: 'merge', label: 'Merge', kind: 'merge', tally: 'merges', effect: true });
     const showAfter = (s.stage === 'effect' && s.effect === 'after_merge')
       || (s.running && s.running.kind === 'after_merge')
       || (s.tally && s.tally.after_merges > 0);
     if (showAfter) steps.push({ id: 'after_merge', label: 'Finish up', kind: 'after_merge', tally: 'after_merges', effect: true });
   }
-  if (hasDeliv(t, 'action')) steps.push({ id: 'apply', label: 'Run', kind: 'apply', tally: 'applies', effect: true });
+  if (revHasAction(cur)) steps.push({ id: 'apply', label: 'Run', kind: 'apply', tally: 'applies', effect: true });
   return steps;
 }
 function activeStepId(s) {
@@ -773,16 +741,13 @@ function roleName(c, role) {
 }
 function whoHtml(c) {
   const kind = c.state.running && c.state.running.kind;
+  const cur = currentRev(c.state);
   const work = kind === 'work' ? `<b class="on">${roleName(c, 'work')}</b>` : roleName(c, 'work');
   const bits = [work];
-  if ((c.gates || []).includes('review') && c.task.reviewer) {
+  if (((c.gates || []).includes('review') || !cur) && c.task.reviewer) {
     bits.push(`reviewed by ${kind === 'review' ? `<b class="on">${roleName(c, 'review')}</b>` : roleName(c, 'review')}`);
   }
-  const wants = [];
-  if (hasDeliv(c.task, 'outputs')) wants.push('shows files');
-  if (hasDeliv(c.task, 'action')) wants.push('runs action');
-  if (c.task.player && !hasDeliv(c.task, 'action')) wants.push('waits for your OK');
-  if (wants.length) bits.push(wants.join(' · '));
+  if (c.task.player) bits.push('waits for your OK');
   return `<span>${bits.join(', ')}</span>`;
 }
 
@@ -1098,13 +1063,11 @@ function standingsHtml(data, c) {
 
   // Active / Decide / Parked cards: show current progress directly from current revision + votes.
   const rows = [];
-  if (hasDeliv(t, 'change')) {
-    if (branch.commits.length) {
-      const statLine = (branch.diffstat || '').trim().split('\n').pop() || '';
-      rows.push(['Branch', `${plural(branch.commits.length, 'commit')}${statLine ? ` · ${esc(statLine.trim())}` : ''}`]);
-    } else if (cur && cur.head) {
-      rows.push(['Branch', `At <code>${esc(String(cur.head).slice(0, 9))}</code>`]);
-    }
+  if (branch.commits.length) {
+    const statLine = (branch.diffstat || '').trim().split('\n').pop() || '';
+    rows.push(['Branch', `${plural(branch.commits.length, 'commit')}${statLine ? ` · ${esc(statLine.trim())}` : ''}`]);
+  } else if (revHasChange(cur) && cur.head) {
+    rows.push(['Branch', `At <code>${esc(String(cur.head).slice(0, 9))}</code>`]);
   }
   const runningKind = s.running && s.running.kind;
   const curVotes = (cur && cur.votes) || {};
@@ -1232,9 +1195,9 @@ function blockingHtml(c, data, graph) {
 
 // ---- Player action blocks (user-first callouts and controls) ----
 function youHtml(c, onCardFace) {
-  const s = c.state, t = c.task;
+  const s = c.state;
   if (isPlayerGate(s)) {
-    const copy = playerAskCopy(t);
+    const copy = playerAskCopy(s);
     const cur = currentRev(s);
     let preview = '';
     if (onCardFace && cur) {
@@ -1257,7 +1220,7 @@ function youHtml(c, onCardFace) {
 }
 function playerGateControlsHtml(c) {
   const cur = currentRev(c.state);
-  const copy = playerAskCopy(c.task);
+  const copy = playerAskCopy(c.state);
   const id = esc(c.task.id);
   const revId = cur ? esc(cur.id) : '';
   return `<div class="approve-bar">
@@ -1384,7 +1347,7 @@ function doneTailHtml(s) {
 function stateOf(c) {
   const s = c.state, kind = s.running && s.running.kind;
   if (c.column === 'you') {
-    if (isPlayerGate(s)) return [playerAskCopy(c.task).badge, 's-ok'];
+    if (isPlayerGate(s)) return [playerAskCopy(s).badge, 's-ok'];
     if (s.stage === 'decide') return ['Needs you', 's-ask'];
     if (s.stage === 'base_broken') return ['Base broken', 's-wait'];
     return ['Parked', 's-quiet'];
@@ -1516,7 +1479,7 @@ function nowHtml(c) {
   const s = c.state;
   if (c.column === 'you') {
     if (isPlayerGate(s)) {
-      const copy = playerAskCopy(c.task);
+      const copy = playerAskCopy(s);
       return `<div class="status ok-ask"><div class="status-head">${esc(copy.title)}</div>${grantHtml(c)}</div>`;
     }
     const ask = needsYou(c);
@@ -1608,10 +1571,13 @@ async function openCard(id, keepDraft) {
   }
   // Engine details live only in Details, never on primary surfaces.
   const facts = [];
-  const wantsText = (t.deliverables || []).map(d => WANT_LABELS[d] || d).join(', ') + (t.player ? ' (waits for OK)' : '');
-  facts.push(['Wants', esc(wantsText)]);
   const cur = currentRev(s);
   if (cur) {
+    const produced = [];
+    if (revHasChange(cur)) produced.push('code change');
+    if (revHasOutputs(cur)) produced.push('files');
+    if (revHasAction(cur)) produced.push('action plan');
+    if (produced.length) facts.push(['Produced', esc(produced.join(', '))]);
     facts.push(['Revision', `${esc(cur.id)} (${cur.ahead} ahead)`, true]);
     const voteBits = Object.entries(cur.votes || {}).map(([g, v]) => {
       if (v.vote === 'player_approved') return `${g}: approved`;
@@ -1620,6 +1586,7 @@ async function openCard(id, keepDraft) {
     });
     if (voteBits.length) facts.push(['Votes', esc(voteBits.join(' · ')), true]);
   }
+  if (t.player) facts.push(['Approval', 'Waits for your OK before finishing']);
   if (s.running) facts.push(['Job', `${esc(s.running.kind)} <code>${esc(s.running.job)}</code>`]);
   if (s.running || s.slot) facts.push(['Slot', esc(s.running ? s.running.slot : s.slot), true]);
   if (t.lane) facts.push(['Lane', esc(t.lane), true]);
@@ -1729,57 +1696,17 @@ async function errText(res) {
   try { return JSON.parse(txt).error || txt; } catch { return txt; }
 }
 
-// ---- Add-card form state (prefilled from server-provided policy default) ----
-function resetAddWants() {
-  if (!STATE || !STATE.default_deliverables) return;
-  const def = STATE.default_deliverables;
-  addWants = new Set(def.deliverables);
-  addPlayerManual = Boolean(def.player);
-  const cb = document.getElementById('addPlayerOk');
-  if (cb) cb.checked = addPlayerManual;
-  renderAddWants();
-}
-function toggleWant(kind) {
-  if (addWants.has(kind)) {
-    if (addWants.size <= 1) {
-      toast('Pick at least one thing you want back', 'err');
-      return;
-    }
-    addWants.delete(kind);
-  } else {
-    addWants.add(kind);
-  }
-  renderAddWants();
-}
-function renderAddWants() {
-  for (const btn of document.querySelectorAll('.want-pill')) {
-    btn.setAttribute('aria-pressed', addWants.has(btn.dataset.want) ? 'true' : 'false');
-  }
-  const cb = document.getElementById('addPlayerOk');
-  const note = document.getElementById('addOkNote');
-  const mustOk = addWants.has('action');
-  if (mustOk) {
-    cb.checked = true;
-    cb.disabled = true;
-    note.hidden = false;
-  } else {
-    if (cb.disabled) cb.checked = addPlayerManual;
-    else addPlayerManual = cb.checked;
-    cb.disabled = false;
-    note.hidden = true;
-  }
-}
+// ---- Add-card form state ----
 function toggleAdd() {
   const bar = document.getElementById('addBar');
   const pick = document.getElementById('addPriority');
   if (!pick.options.length) pick.innerHTML = STATE.priorities.map(p => `<option${p === 'P1' ? ' selected' : ''}>${esc(p)}</option>`).join('');
   bar.classList.toggle('open');
+  document.getElementById('addPlayerOk').checked = false;
   if (bar.classList.contains('open')) {
-    resetAddWants();
     renderStagedBlockers(true);
     document.getElementById('addTitle').focus();
   } else {
-    resetAddWants();
     clearStagedAdd();
     clearStagedBlockers();
   }
@@ -1851,8 +1778,7 @@ async function submitAdd(btn, parked = false) {
   const title = document.getElementById('addTitle').value.trim();
   const notes = document.getElementById('addNotes').value.trim();
   if (!title) { document.getElementById('addTitle').focus(); return; }
-  const deliverables = ['change', 'outputs', 'action'].filter(k => addWants.has(k));
-  const player = addWants.has('action') || document.getElementById('addPlayerOk').checked;
+  const player = document.getElementById('addPlayerOk').checked;
   const staged = [];
   if (stagedAdd.length) {
     if (btn) btn.disabled = true;
@@ -1868,7 +1794,8 @@ async function submitAdd(btn, parked = false) {
       return;
     }
   }
-  const body = { title, priority, notes, deliverables, player };
+  const body = { title, priority, notes };
+  if (player) body.player = true;
   if (staged.length) body.staged = staged;
   if (stagedBlockers.length) body.depends_on = stagedBlockers;
   if (parked) body.parked = true;
@@ -1876,7 +1803,7 @@ async function submitAdd(btn, parked = false) {
   if (!ok) return;
   document.getElementById('addTitle').value = '';
   document.getElementById('addNotes').value = '';
-  resetAddWants();
+  document.getElementById('addPlayerOk').checked = false;
   clearStagedAdd();
   clearStagedBlockers();
   document.getElementById('addBar').classList.remove('open');
