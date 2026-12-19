@@ -64,8 +64,7 @@ fn main() {
         "detach-fallback" => {
             let rest: Vec<&str> = a[2..].iter().map(String::as_str).collect();
             match wc_tickets::start_detached_or_in_job(std::path::Path::new(&a[1]), &rest, &[]) {
-                Ok(wc_tickets::Detached::OutsideJob) => println!("outside-job"),
-                Ok(wc_tickets::Detached::InCallerJob) => println!("in-caller-job"),
+                Ok(()) => println!("ok"),
                 Err(e) => println!("io:{e}"),
             }
         }

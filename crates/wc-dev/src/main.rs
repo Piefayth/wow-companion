@@ -353,7 +353,11 @@ fn run() -> Result<bool> {
             eprintln!("{}", serde_json::to_string(&stats)?);
             stats
         }
-        Command::Cargo { args } => contain::run_cargo(&args, None, None)?,
+        Command::Cargo { args } => {
+            let mut cmd = contain::cargo(&args)?;
+            let _run = contain::UiRun::attach(&mut cmd)?;
+            contain::run(&mut cmd)?
+        }
         Command::Companion { args } => contain::run(&mut contain::companion(&args)?)?,
         Command::McpDev => return contain::mcp_dev(),
         Command::Verify(options) => return verify::run(options),

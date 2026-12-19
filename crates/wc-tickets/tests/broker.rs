@@ -526,93 +526,11 @@ fn rustc_metadata_probes_bypass_the_wrapper_and_broker() {
     assert!(wc_tickets::status(&pipe).is_err(), "probes must not even start a broker");
 }
 
-mod win_job {
-    use std::{
-        ffi::c_void,
-        os::windows::{io::AsRawHandle, process::CommandExt},
-        process::{Command, Output},
-        ptr::null,
-    };
-
-    const CREATE_SUSPENDED: u32 = 0x0000_0004;
-    const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: u32 = 9;
-    pub const BREAKAWAY_OK: u32 = 0x0800;
-    pub const KILL_ON_JOB_CLOSE: u32 = 0x2000;
-
-    #[repr(C)]
-    #[derive(Default)]
-    struct Basic {
-        time: [i64; 2],
-        flags: u32,
-        ws: [usize; 2],
-        active: u32,
-        affinity: usize,
-        priority: u32,
-        scheduling: u32,
-    }
-
-    #[repr(C)]
-    #[derive(Default)]
-    struct Extended {
-        basic: Basic,
-        io: [u64; 6],
-        mem: [usize; 4],
-    }
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn CreateJobObjectW(sa: *const c_void, name: *const u16) -> *mut c_void;
-        fn SetInformationJobObject(job: *mut c_void, class: u32, info: *const Extended, size: u32) -> i32;
-        fn AssignProcessToJobObject(job: *mut c_void, process: *mut c_void) -> i32;
-        fn CloseHandle(h: *mut c_void) -> i32;
-    }
-
-    #[link(name = "ntdll")]
-    unsafe extern "system" {
-        fn NtResumeProcess(process: *mut c_void) -> i32;
-    }
-
-    pub struct Job(*mut c_void);
-
-    impl Drop for Job {
-        fn drop(&mut self) {
-            unsafe { CloseHandle(self.0) };
-        }
-    }
-
-    pub fn create(flags: u32) -> Job {
-        let h = unsafe { CreateJobObjectW(null(), null()) };
-        assert!(!h.is_null(), "CreateJobObjectW failed");
-        let job = Job(h);
-        let mut ext = Extended::default();
-        ext.basic.flags = flags;
-        let ok = unsafe { SetInformationJobObject(job.0, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, &ext, size_of::<Extended>() as u32) };
-        assert_ne!(ok, 0, "SetInformationJobObject failed");
-        job
-    }
-
-    /// Run `cmd` assigned to every job in `jobs` (outermost first) before its first instruction.
-    pub fn run_in_jobs(mut cmd: Command, jobs: &[&Job]) -> Output {
-        let child = cmd
-            .creation_flags(CREATE_SUSPENDED)
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-        for job in jobs {
-            let ok = unsafe { AssignProcessToJobObject(job.0, child.as_raw_handle()) };
-            assert_ne!(ok, 0, "AssignProcessToJobObject failed: {}", std::io::Error::last_os_error());
-        }
-        assert!(unsafe { NtResumeProcess(child.as_raw_handle()) } >= 0, "NtResumeProcess failed");
-        child.wait_with_output().unwrap()
-    }
-}
-
 /// `start_detached` refuses to run a child when any containing job forbids breakaway (including
-/// through a nested breakaway-allowing job), while `start_detached_or_in_job` falls back and
-/// reports whether the child left or stayed in the job.
+/// through a nested breakaway-allowing job), while `start_detached_or_in_job` falls back into the
+/// caller's job; missing executables still surface as IO errors rather than `CannotBreakAway`.
 #[test]
-fn start_detached_enforces_breakaway_while_fallback_reports_staying_in_job() {
+fn start_detached_enforces_breakaway_while_fallback_runs_in_job() {
     let dir = std::env::temp_dir().join(format!("wc-tickets-detach-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
@@ -624,46 +542,38 @@ fn start_detached_enforces_breakaway_while_fallback_reports_staying_in_job() {
             std::thread::sleep(Duration::from_millis(10));
         }
     };
-    let run = |mode: &str, prog: &std::path::Path, args: &[&str], jobs: &[&win_job::Job]| {
+    let run = |mode: &str, prog: &std::path::Path, args: &[&str], jobs: &[&wc_tickets::Job]| {
         let mut cmd = fresh(&p);
         cmd.arg(mode).arg(prog).args(args);
-        let out = win_job::run_in_jobs(cmd, jobs);
+        let out = wc_tickets::Job::run_in_jobs(&mut cmd, jobs).unwrap();
         assert!(out.status.success(), "{mode} stderr: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     };
 
-    // Normal (breakaway-allowing) environment: both leave the job.
+    // Direct non-breakaway job: strict refuses and runs nothing; missing exe reports IO error;
+    // fallback succeeds inside the job.
+    let locked = wc_tickets::Job::new(false, true).unwrap();
     let m1 = dir.join("m1");
-    assert_eq!(run("detach-strict", &p, &["touch", m1.to_str().unwrap()], &[]), "ok");
-    wait_file(&m1);
-    let m2 = dir.join("m2");
-    assert_eq!(run("detach-fallback", &p, &["touch", m2.to_str().unwrap()], &[]), "outside-job");
-    wait_file(&m2);
-
-    // Direct non-breakaway job: strict refuses and runs nothing; fallback stays in the job;
-    // missing executables still surface as IO errors rather than CannotBreakAway.
-    let locked = win_job::create(win_job::KILL_ON_JOB_CLOSE);
-    let m3 = dir.join("m3");
-    assert_eq!(run("detach-strict", &p, &["touch", m3.to_str().unwrap()], &[&locked]), "cannot-break-away");
-    assert!(!m3.exists(), "strict detach must never run the child when breakaway is forbidden");
+    assert_eq!(run("detach-strict", &p, &["touch", m1.to_str().unwrap()], &[&locked]), "cannot-break-away");
+    assert!(!m1.exists(), "strict detach must never run the child when breakaway is forbidden");
     let missing = std::path::Path::new(r"C:\no-such-program-wc-tickets-test.exe");
     let missing_out = run("detach-strict", missing, &[], &[&locked]);
     assert!(missing_out.starts_with("io:"), "missing exe must report io error, got {missing_out}");
-    let m4 = dir.join("m4");
-    assert_eq!(run("detach-fallback", &p, &["touch", m4.to_str().unwrap()], &[&locked]), "in-caller-job");
-    wait_file(&m4);
+    let m2 = dir.join("m2");
+    assert_eq!(run("detach-fallback", &p, &["touch", m2.to_str().unwrap()], &[&locked]), "ok");
+    wait_file(&m2);
     drop(locked);
 
     // Nested breakaway-ok job inside an outer non-breakaway job (e.g. wc-dev inside an agent job):
-    // strict still refuses and runs nothing; fallback stays in the outer job and reports InCallerJob.
-    let outer = win_job::create(win_job::KILL_ON_JOB_CLOSE);
-    let inner = win_job::create(win_job::BREAKAWAY_OK);
-    let m5 = dir.join("m5");
-    assert_eq!(run("detach-strict", &p, &["touch", m5.to_str().unwrap()], &[&outer, &inner]), "cannot-break-away");
-    assert!(!m5.exists(), "nested strict detach must terminate suspended child before it runs");
-    let m6 = dir.join("m6");
-    assert_eq!(run("detach-fallback", &p, &["touch", m6.to_str().unwrap()], &[&outer, &inner]), "in-caller-job");
-    wait_file(&m6);
+    // strict still refuses and runs nothing; fallback succeeds inside the outer job.
+    let outer = wc_tickets::Job::new(false, true).unwrap();
+    let inner = wc_tickets::Job::new(true, false).unwrap();
+    let m3 = dir.join("m3");
+    assert_eq!(run("detach-strict", &p, &["touch", m3.to_str().unwrap()], &[&outer, &inner]), "cannot-break-away");
+    assert!(!m3.exists(), "nested strict detach must terminate suspended child before it runs");
+    let m4 = dir.join("m4");
+    assert_eq!(run("detach-fallback", &p, &["touch", m4.to_str().unwrap()], &[&outer, &inner]), "ok");
+    wait_file(&m4);
     drop(inner);
     drop(outer);
 

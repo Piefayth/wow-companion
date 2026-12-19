@@ -14,7 +14,7 @@ pub mod pool;
 mod win;
 
 pub use pool::Want;
-pub use win::{DetachError, Detached};
+pub use win::{DetachError, Job};
 use pool::{Id, Pool};
 use std::{
     collections::HashMap,
@@ -368,7 +368,7 @@ pub fn start_detached(program: &std::path::Path, args: &[&str], envs: &[(&str, &
 /// Start `program args` detached and holding none of the caller's handles, leaving the caller's
 /// job when allowed and falling back to running inside it otherwise. Only for restartable helpers
 /// (the ticket broker, sccache) that are fine dying if a non-breakaway caller job ends.
-pub fn start_detached_or_in_job(program: &std::path::Path, args: &[&str], envs: &[(&str, &std::ffi::OsStr)]) -> io::Result<Detached> {
+pub fn start_detached_or_in_job(program: &std::path::Path, args: &[&str], envs: &[(&str, &std::ffi::OsStr)]) -> io::Result<()> {
     win::spawn_detached_or_in_job(program, args, envs)
 }
 
@@ -527,7 +527,7 @@ pub fn cli() -> ! {
     let name = pipe_name();
     let exe = std::env::current_exe().expect("own path");
     // The ticket broker is restarted on demand by the next build, so staying in a non-breakaway caller job is fine.
-    let start = || start_detached_or_in_job(&exe, &["serve"], &[]).map(|_| ());
+    let start = || start_detached_or_in_job(&exe, &["serve"], &[]);
     let max = |env: &str, default: u32| std::env::var(env).ok().and_then(|m| m.parse().ok()).unwrap_or(default);
     let result = match args.first().and_then(|a| a.to_str()) {
         Some("serve") => {

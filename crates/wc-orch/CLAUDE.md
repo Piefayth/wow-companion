@@ -34,7 +34,7 @@ The orchestrator: cards in `S:\wc-orch\queue.toml` deliver any non-empty combina
 - `schedule`: worktree slot and main-checkout effect scheduling;
 - `migrate`: all-or-nothing migration on real-shaped journals;
 - `crates/wc-orch/tests/e2e.rs`: real runner, executors, git, reopen, combined deliverables, apply & merge fast path;
-- `crates/wc-orch/tests/stack.rs`: real processes, breakaway refusal inside a non-breakaway job, and the build hand-over;
+- `crates/wc-orch/examples/stack_test.rs`: real processes, breakaway refusal inside a non-breakaway job, and the build hand-over (built with `wc-dev cargo build --release --locked --manifest-path crates/wc-orch/Cargo.toml --bin wc-orch --example stack_test` and run outside Cargo's no-breakaway job via `wc-dev verify` or `wc-dev queue -- crates/wc-orch/target/release/examples/stack_test.exe`);
 - `serve`: the board's HTTP API, approve/grant validation, and CSP output sandbox.
 
 `agent::tests::real_agy_answers_and_resumes` spends real quota and is opt-in (`-- --ignored`).
