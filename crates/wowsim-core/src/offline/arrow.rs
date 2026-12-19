@@ -4,7 +4,7 @@ use crate::{
     vm::Simulator,
 };
 use serde_json::{Value, json};
-use std::{ffi::c_int, fs, sync::OnceLock};
+use std::{ffi::c_int, sync::OnceLock};
 
 pub const MASTERS: &[u32] = &[
     10, 11, 13, 17, 18, 20, 21, 22, 23, 25, 29, 30, 38, 40, 42, 44, 48, 53, 55, 56, 58, 61, 69, 70,
@@ -24,7 +24,8 @@ unsafe extern "C-unwind" fn load_map(l: *mut lua_State) -> c_int {
                 "Map.lua"
             };
             let rel = format!("{name}/{file}");
-            let bytes = fs::read(addon().join(&rel)).map_err(|e| format!("{rel}: {e}"))?;
+            let bytes = crate::record::read_addon(&addon().join(&rel))
+                .map_err(|e| format!("{rel}: {e}"))?;
             ffi::load_chunk(l, &bytes, &format!("@{rel}"))
                 .and_then(|()| ffi::pcall(l, 0, 0))
                 .map_err(|e| e.0)?;

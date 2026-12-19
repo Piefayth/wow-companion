@@ -12,7 +12,6 @@ use serde_json::Value as JsonValue;
 use std::{
     collections::BTreeMap,
     ffi::{CStr, CString, c_int, c_void},
-    fs,
     path::Path,
     rc::Rc,
     time::Instant,
@@ -663,8 +662,7 @@ impl Simulator {
     }
 
     pub fn exec_file_named(&mut self, path: &Path, name: &str) -> Result<()> {
-        crate::record::file(path);
-        let bytes = fs::read(path)?;
+        let bytes = crate::record::read_addon(path)?;
         let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
         unsafe {
             ffi::protect(self.l, |l| {

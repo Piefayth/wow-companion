@@ -1,9 +1,9 @@
 use serde_json::{Value, json};
-use std::{fs, path::Path, sync::OnceLock};
-use wowsim_core::{pack::load_headless, vm::Simulator};
+use std::{path::Path, sync::OnceLock};
+use wowsim_core::{pack::load_headless, record, vm::Simulator};
 pub const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../");
 pub fn read(path: &str) -> String {
-    fs::read_to_string(Path::new(ROOT).join(path))
+    record::read_addon_string(&Path::new(ROOT).join(path))
         .unwrap_or_else(|e| panic!("{path}: {e}"))
         .replace('\r', "")
 }

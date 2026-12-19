@@ -18,7 +18,8 @@ fn catalog() -> Result<Value> {
         let files = entry["files"].as_array_mut().unwrap();
         files.retain(|f| !matches!(f.as_str().unwrap(), "Build.lua" | "Modules.lua"));
         for file in files {
-            let source = fs::read_to_string(addon().join(&name).join(file.as_str().unwrap()))?;
+            let source =
+                wowsim_core::record::read_addon_string(&addon().join(&name).join(file.as_str().unwrap()))?;
             *file = json!({"name": file, "source": source.trim_start_matches('\u{feff}')});
         }
         specs[name] = entry;

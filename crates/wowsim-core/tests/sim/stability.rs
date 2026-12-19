@@ -89,7 +89,7 @@ fn forced_yields() {
         let target = temp.0.join(folder);
         if !target.exists() {
             mirror(&root().join(folder), &target, |a, b| {
-                fs::copy(a, b).unwrap();
+                fs::write(b, wowsim_core::record::read_addon(a).unwrap()).unwrap();
             });
         }
         let path = temp.0.join(file);

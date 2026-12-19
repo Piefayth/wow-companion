@@ -132,7 +132,7 @@ fn harvest_keys() -> Reads {
         if p.extension().is_none_or(|x| x != "lua") {
             continue;
         }
-        let s = fs::read_to_string(p).unwrap();
+        let s = wowsim_core::record::read_addon_string(&p).unwrap();
         for m in kind.captures_iter(&s) {
             let mut depth = 0;
             let body = &s[m.get(0).unwrap().start() + 1..];

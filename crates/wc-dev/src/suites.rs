@@ -60,8 +60,6 @@ pub const WOWSIM_PREFIX: &str = release_test!("wowsim-core");
 pub const WOWSIM_UNIT: &str = release_test!("wowsim-core", "--lib --test engine --test lua");
 pub const GUIDES: &str = release_test!("wowsim-core", "--bin wowsim -- navigation::");
 pub const ADDONS: &str = release_test!("wowsim-core", "--test addons");
-pub const ADDONS_LOAD: &str = release_test!("wowsim-core", "--test addons -- addon_load::");
-pub const ADDONS_ARROW: &str = release_test!("wowsim-core", "--test addons -- arrow::");
 pub const MARKET: &str = release_test!("wowsim-core", "--test market");
 pub const MARKET_TOOLS: &str = release_test!("wowsim-core", "--test market -- tools::");
 pub const CHECKLIST: &str =
@@ -208,8 +206,27 @@ fn addon_workspace_suites(changed: &Set, cargo: &mut Vec<&'static str>) {
     }
 }
 
+/// Does any edited `addon/` path hit a target's recorded loaded-file list?
+/// A `.toc` edit counts as an edit to every file of that addon.
+fn addon_matches(addon_edits: &[&str], loaded: &Set) -> bool {
+    addon_edits.iter().any(|&edit| {
+        if edit.ends_with(".toc")
+            && let Some((dir, _)) = edit.rsplit_once('/')
+        {
+            let prefix = format!("{dir}/");
+            return loaded.iter().any(|f| f.starts_with(&prefix));
+        }
+        loaded.contains(edit)
+    })
+}
+
 /// Select exact `wowsim-core` test suites for edits in crates it compiles or `addon/`.
-fn wowsim_suites(changed: &Set, wowsim: &[String], cargo: &mut Vec<&'static str>) {
+fn wowsim_suites(
+    changed: &Set,
+    wowsim: &[String],
+    cargo: &mut Vec<&'static str>,
+    loaded: &impl Fn(&'static str) -> Option<Set>,
+) {
     let any = |pred: fn(&str) -> bool| changed.iter().any(|p| pred(p.as_str()));
     let core_rust = changed.iter().any(|p| {
         let p = p.as_str();
@@ -233,16 +250,16 @@ fn wowsim_suites(changed: &Set, wowsim: &[String], cargo: &mut Vec<&'static str>
         }
         return;
     }
-    let has_non_walk_addon =
-        any(|p| p.starts_with("addon/") && !p.starts_with("addon/WowCompanion_Walk"));
-    if has_non_walk_addon {
-        for s in WOWSIM_ADDON_SUITES {
-            push_unique(cargo, s);
-        }
-    } else if any(|p| p.starts_with("addon/WowCompanion_Walk")) {
-        // Walk tile packs are LoadOnDemand and read only by load_all, arrow, guides, and source_ownership.
-        for s in [ADDONS_LOAD, ADDONS_ARROW, GUIDES, MARKET_TOOLS] {
-            push_unique(cargo, s);
+    let addon_edits: Vec<&str> = changed
+        .iter()
+        .map(String::as_str)
+        .filter(|p| p.starts_with("addon/"))
+        .collect();
+    if !addon_edits.is_empty() {
+        for suite in WOWSIM_ADDON_SUITES {
+            if loaded(suite).is_none_or(|files| addon_matches(&addon_edits, &files)) {
+                push_unique(cargo, suite);
+            }
         }
     }
     if any(|p| p.starts_with("crates/wowsim-core/tests/addons/")) {
@@ -274,8 +291,12 @@ fn wowsim_suites(changed: &Set, wowsim: &[String], cargo: &mut Vec<&'static str>
     }
 }
 
-/// Select Cargo tests by their source and runtime inputs.
-pub fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
+/// Select Cargo tests by their source and runtime inputs, using `loaded` for each WoWSim addon
+/// target's recorded loaded-file list (`None` means missing or stale, so run that target).
+pub fn affected_cargo_suites(
+    changed: &Set,
+    loaded: impl Fn(&'static str) -> Option<Set>,
+) -> Vec<&'static str> {
     if changed.is_empty() {
         return Vec::new();
     }
@@ -365,7 +386,7 @@ pub fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
         push_unique(&mut cargo, SETUP);
     }
     if within(&wowsim) || any(|p| p.starts_with("addon/")) {
-        wowsim_suites(changed, &wowsim, &mut cargo);
+        wowsim_suites(changed, &wowsim, &mut cargo, &loaded);
     }
     if any(|p| {
         p.starts_with("tools/channel_traces/")
