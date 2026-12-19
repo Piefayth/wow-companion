@@ -551,8 +551,8 @@ fn crate_sources_include_native_and_build_inputs() -> Result<()> {
     };
 
     let wowsim = collect(&repo.join("crates/wowsim-core"), false);
-    assert!(wowsim.iter().any(|p| p.ends_with("/crates/wowsim-core/src/blocks.h")));
-    assert!(wowsim.iter().any(|p| p.ends_with("/crates/wowsim-core/src/count.h")));
+    assert!(wowsim.iter().any(|p| p.ends_with("/crates/wowsim-core/lua/src/blocks.h")));
+    assert!(wowsim.iter().any(|p| p.ends_with("/crates/wowsim-core/lua/src/count.h")));
     assert!(!wowsim.iter().any(|p| p.contains("/crates/wowsim-core/target/")));
 
     let nav = collect(&repo.join("crates/wc-nav"), false);

@@ -86,10 +86,10 @@ pub fn gamedata(build: &str) -> Result<PathBuf> {
         .join(build))
 }
 
-pub(crate) fn table<T: serde::de::DeserializeOwned>(
+pub fn table<T: serde::de::DeserializeOwned>(
     dir: &Path,
     name: &str,
-) -> Result<impl Iterator<Item = csv::Result<T>>> {
+) -> Result<impl Iterator<Item = csv::Result<T>> + use<T>> {
     let path = dir.join(format!("{name}.csv"));
     crate::record::file(&path);
     Ok(csv::Reader::from_path(path)?.into_deserialize())

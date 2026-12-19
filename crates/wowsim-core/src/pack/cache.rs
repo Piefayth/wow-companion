@@ -73,10 +73,7 @@ impl Inputs {
 
     fn docs_key(&self) -> Result<String> {
         fingerprint(
-            &[
-                self.ui.root.as_os_str().as_encoded_bytes(),
-                ui::ENGINE.as_bytes(),
-            ],
+            &[self.ui.root.as_os_str().as_encoded_bytes()],
             self.ui.files().cloned(),
         )
     }

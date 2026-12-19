@@ -100,6 +100,28 @@ pub fn player_data_dir(root: &Path) -> PathBuf {
     main_checkout_root(root).join("player")
 }
 
+#[test]
+fn worktree_player_data() -> std::io::Result<()> {
+    use std::fs;
+    let root = std::env::temp_dir().join(format!("wc-nav-worktree-{}", std::process::id()));
+    fs::create_dir(&root)?;
+    let git = root.join(".git/worktrees/w");
+    let wt = root.join("worktrees/w");
+    fs::create_dir_all(&git)?;
+    fs::create_dir_all(&wt)?;
+    fs::write(git.join("commondir"), "../..\n")?;
+    fs::write(wt.join(".git"), "gitdir: ../../.git/worktrees/w\n")?;
+    let data = root.join("player");
+    fs::create_dir(&data)?;
+    fs::write(data.join("profile.md"), "terms")?;
+    assert_eq!(player_data_dir(&root), data);
+    assert_eq!(player_data_dir(&wt).canonicalize()?, data.canonicalize()?);
+    assert_eq!(fs::read(player_data_dir(&wt).join("profile.md"))?, b"terms");
+    fs::create_dir(wt.join("player"))?;
+    assert_eq!(player_data_dir(&wt), wt.join("player"));
+    fs::remove_dir_all(root)
+}
+
 /// Set process priority to BELOW_NORMAL_PRIORITY_CLASS so background bakes never starve WoW.
 pub fn set_below_normal_priority() {
     #[cfg(windows)]

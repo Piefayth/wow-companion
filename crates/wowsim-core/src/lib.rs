@@ -19,7 +19,7 @@ pub mod inspect;
 pub mod installation;
 mod layout;
 #[cfg(feature = "lua")]
-pub mod lua_ffi;
+pub use wowsim_lua as lua_ffi;
 #[cfg(feature = "lua")]
 pub mod pack;
 pub mod record;

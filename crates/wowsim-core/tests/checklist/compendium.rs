@@ -1,5 +1,12 @@
 use super::*;
 
+fn db2(build: &str, name: &str) -> impl Iterator<Item = std::collections::HashMap<String, String>> {
+    let dir = wowsim_core::installation::gamedata(build).unwrap();
+    wowsim_core::installation::table(&dir, name)
+        .unwrap()
+        .map(Result::unwrap)
+}
+
 fn planted() -> PooledGame {
     PooledGame::take(Preset::Planted)
 }

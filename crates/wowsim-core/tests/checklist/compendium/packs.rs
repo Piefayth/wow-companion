@@ -90,11 +90,13 @@ fn spell_catalog() {
         .filter(|s| s.ends_with(".lua"))
     {
         let source = addon(&format!("Compendium_Spells/{file}"));
-        let constants = g.0.eval_json(
-            include_str!("spell_chunk.lua"),
-            &format!("@{file}"),
-            &json!(source),
-        ).unwrap();
+        let constants =
+            g.0.eval_json(
+                include_str!("spell_chunk.lua"),
+                &format!("@{file}"),
+                &json!(source),
+            )
+            .unwrap();
         assert!(constants.as_u64().unwrap() < 262143, "{file}: {constants}");
     }
     g.exec("local p=CompendiumSpells.shipped assert(p.schema==1 and p.build and p.counts.total>0)");
@@ -216,27 +218,20 @@ fn catalog_db2() {
     let mut g = Game::new();
     g.toc("Compendium_Spells");
     let build = g.eval("return CompendiumSpells.shipped.build");
-    let table = |name| wc_nav::gamedata::load_table(build.as_str().unwrap(), name).unwrap();
-    let names = table("SpellName");
-    let id = names.col("ID").unwrap();
-    let name = names.col("Name_lang").unwrap();
+    let build = build.as_str().unwrap();
     let mut rows = json!({});
-    for row in &names.rows {
-        rows[&row[id]] = json!([row[name].trim(), 0, false, 0]);
+    for row in db2(build, "SpellName") {
+        rows[&row["ID"]] = json!([row["Name_lang"].trim(), 0, false, 0]);
     }
-    for (file, keys) in [
+    for (file, [a, b]) in [
         ("SpellMisc", ["SchoolMask", "Attributes_0"]),
         ("SpellCooldowns", ["RecoveryTime", "CategoryRecoveryTime"]),
     ] {
-        let t = table(file);
-        let id = t.col("SpellID").unwrap();
-        let difficulty = t.col("DifficultyID").unwrap();
-        let [a, b] = keys.map(|name| t.col(name).unwrap());
-        for row in &t.rows {
-            if row[difficulty] != "0" {
+        for row in db2(build, file) {
+            if row["DifficultyID"] != "0" {
                 continue;
             }
-            let Some(entry) = rows.get_mut(&row[id]) else {
+            let Some(entry) = rows.get_mut(&row["SpellID"]) else {
                 continue;
             };
             let a = row[a].parse::<i64>().unwrap();
