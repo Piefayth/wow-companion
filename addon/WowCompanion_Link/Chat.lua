@@ -255,27 +255,32 @@ WC.Link.Handle("dictation", function(inbox)
 	contexts[inbox.job] = nil
 	local line = channel .. " " .. text
 	local focused = GetCurrentKeyBoardFocus()
-	if SimpleControllerKeyboard and focused and focused ~= activeEditBox() and focused.IsObjectType and focused:IsObjectType("EditBox")
-		and focused:IsVisible() then
-		if SimpleControllerKeyboard.IsAuctionBox(focused) then
-			SimpleControllerKeyboard.Search(text)
-			return "on the keyboard: the auction search"
-		end
-		-- only into a box known safe for addon text (Simple Controller: Keyboard's rule)
-		if not SimpleControllerKeyboard.Writable(focused) then
+	if SimpleControllerKeyboard and focused and focused ~= activeEditBox() then
+		if focused.IsForbidden and focused:IsForbidden() then
 			WC.Say(SimpleControllerKeyboard.REFUSED .. " Said: " .. text)
 			return "refused: not a box addons may write to"
 		end
-		local had = focused:GetText() or ""
-		local want = had == "" and text or (had .. " " .. text)
-		focused:SetText(want)
-		if focused:GetText() ~= want then
-			-- Blizzard locks some boxes against addon text (SetSecurityDisableSetText:
-			-- the Group Finder listing's title and description); only typing fills them
-			WC.Say(SimpleControllerKeyboard.REFUSED .. " Said: " .. text)
-			return "refused by a locked box"
+		if focused.IsObjectType and focused:IsObjectType("EditBox") and focused:IsVisible() then
+			if SimpleControllerKeyboard.IsAuctionBox(focused) then
+				SimpleControllerKeyboard.Search(text)
+				return "on the keyboard: the auction search"
+			end
+			-- only into a box known safe for addon text (Simple Controller: Keyboard's rule)
+			if not SimpleControllerKeyboard.Writable(focused) then
+				WC.Say(SimpleControllerKeyboard.REFUSED .. " Said: " .. text)
+				return "refused: not a box addons may write to"
+			end
+			local had = focused:GetText() or ""
+			local want = had == "" and text or (had .. " " .. text)
+			focused:SetText(want)
+			if focused:GetText() ~= want then
+				-- Blizzard locks some boxes against addon text (SetSecurityDisableSetText:
+				-- the Group Finder listing's title and description); only typing fills them
+				WC.Say(SimpleControllerKeyboard.REFUSED .. " Said: " .. text)
+				return "refused by a locked box"
+			end
+			return ("%s holds %q"):format(tostring(focused:GetName() or "a text box"), want)
 		end
-		return ("%s holds %q"):format(tostring(focused:GetName() or "a text box"), want)
 	end
 	return chatLine(line, text)
 end)

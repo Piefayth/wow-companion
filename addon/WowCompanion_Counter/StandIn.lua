@@ -39,7 +39,7 @@ local hold
 local function pointerSeen() if hold then hold:Stop() end end
 local function pointerUnseen()
 	local p = SmartNavigation and SmartNavigation.Pointer
-	if not p or InCombatLockdown() or WC.Mouse() then return end
+	if not p or (p.IsForbidden and p:IsForbidden()) or InCombatLockdown() or WC.Mouse() then return end
 	if not hold then
 		-- a shown frame of ours owns it (a hidden one's animations never play)
 		hold = CreateFrame("Frame"):CreateAnimationGroup()

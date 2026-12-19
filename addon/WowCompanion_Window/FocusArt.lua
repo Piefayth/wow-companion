@@ -109,10 +109,15 @@ end
 local POINTER = ART:format("Focus-Pointer")
 local SIZE = 24 / 0.8 -- 24 units on screen; the cursor texture is drawn at 0.8
 
+local function forbidden(obj)
+	return obj ~= nil and obj.IsForbidden and obj:IsForbidden() == true
+end
+
 local function root(button)
 	local f = button
 	while f do
 		if K.pointers[f] ~= nil then return f end
+		if forbidden(f) then return false end
 		f = f.GetParent and f:GetParent()
 	end
 	return false
@@ -125,7 +130,9 @@ end
 
 local function paintPointer()
 	local tex, nav = cursor()
-	if not tex then return end
+	-- SmartNavigation and its cursor become forbidden while anchored to a forbidden button
+	-- (e.g. TradeFrame's money input); leave any saved art intact until it moves away.
+	if not tex or forbidden(tex) or forbidden(nav) then return end
 	local owner = root(nav.currentButton)
 	if owner then
 		if not K.saved then

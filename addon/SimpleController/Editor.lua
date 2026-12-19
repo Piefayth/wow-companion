@@ -402,11 +402,12 @@ end
 -- instead, through the manager call Blizzard wraps for addons (FrameHidden), had its
 -- binding update reach SetPreferredGamepadInteractTarget tainted: A and B blocked
 -- (taint.log, 2026-11-24).
-local hiders
+local hiders = {}
 local function hidePlay(on)
-	if not hiders then
-		hiders = {}
-		for _, target in ipairs({ GamepadMainActionBarFrame, SmartNavigation.Pointer }) do
+	local targets = { GamepadMainActionBarFrame, SmartNavigation and SmartNavigation.Pointer }
+	for i = 1, 2 do
+		local target = targets[i]
+		if target and not hiders[target] and not (target.IsForbidden and target:IsForbidden()) then
 			local group = screen:CreateAnimationGroup()
 			group:SetLooping("REPEAT")
 			local hold = group:CreateAnimation("Alpha")
@@ -414,10 +415,10 @@ local function hidePlay(on)
 			hold:SetFromAlpha(0)
 			hold:SetToAlpha(0)
 			hold:SetDuration(1)
-			hiders[#hiders + 1] = group
+			hiders[target] = group
 		end
 	end
-	for _, group in ipairs(hiders) do
+	for _, group in pairs(hiders) do
 		if on then group:Play() else group:Stop() end
 	end
 	for _, fn in ipairs(onEditor) do fn(on) end

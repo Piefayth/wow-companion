@@ -270,7 +270,7 @@ do
 	-- scroll or under another frame is not
 	function WC.Pointed(frames)
 		local f = WC.Mouse() and GetMouseFoci()[1]
-		while f do
+		while f and not (f.IsForbidden and f:IsForbidden()) do
 			for _, fr in pairs(frames) do if fr == f then return f end end
 			f = f:GetParent()
 		end

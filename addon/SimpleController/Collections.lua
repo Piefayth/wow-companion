@@ -16,7 +16,7 @@ local function focused()
 	if not m or not m.isUIFocused or m.focusedFrame ~= CollectionsJournal or m:IsFrameSuspended()
 		or GetCurrentKeyBoardFocus() or GetCursorInfo() then return end
 	local button = SmartNavigation:GetCurrentButton()
-	if not button or not button:IsVisible() then return end
+	if not button or (button.IsForbidden and button:IsForbidden()) or not button:IsVisible() then return end
 	if MountJournal and RegionUtil.IsDescendantOf(button, MountJournal.ScrollBox) then
 		local row = button.DragButton and button or button:GetParent()
 		if not row.mountID or not row.index then return end
