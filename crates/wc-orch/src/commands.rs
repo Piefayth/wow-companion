@@ -3,13 +3,13 @@ use crate::{
     agent::kill_tree,
     git,
     machine::{Event, JobKind, Stage, TaskState},
-    model::{DEFAULT_WORKER, PRIORITIES, Roles, Task},
+    model::{DEFAULT_WORKER, PRIORITIES, QueueFile, Roles, Task},
     runner::View,
     store::{Attachment, Entry, FeedLine, MAX_ATTACHMENT_BYTES, SlotLive, Store, attachment_mimes},
 };
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 /// Reopen a card that waits on the player (decide, base broken, parked, or archived) with a fresh budget.
 pub fn grant(store: &Store, id: &str, answer: Option<String>) -> Result<()> {
@@ -91,11 +91,20 @@ pub fn enqueue(
     priority: &str,
     notes: Option<String>,
     staged: &[String],
+    depends_on: &[String],
     parked: bool,
 ) -> Result<String> {
     check_priority(priority)?;
     store.locked(|| {
         let mut q = store.queue()?;
+        let mut deps = Vec::new();
+        for dep in depends_on {
+            let dep = dep.trim();
+            check_blocker(store, &q, dep)?;
+            if !deps.iter().any(|existing| existing == dep) {
+                deps.push(dep.to_string());
+            }
+        }
         let stem: String = title
             .to_lowercase()
             .chars()
@@ -111,7 +120,7 @@ pub fn enqueue(
         // runner can never launch the new card before its images are on disk.
         let committed = store.commit_staged_holding_lock(&id, staged)?;
         let roles = q.policy.new_cards.clone();
-        q.tasks.push(Task { id: id.clone(), title: title.into(), priority: priority.into(), notes, roles, ..Default::default() });
+        q.tasks.push(Task { id: id.clone(), title: title.into(), priority: priority.into(), depends_on: deps, notes, roles, ..Default::default() });
         if let Err(e) = store.write_queue_holding_lock(&q) {
             committed.rollback();
             return Err(e);
@@ -121,6 +130,104 @@ pub fn enqueue(
             store.record_holding_lock(&id, Event::Stopped)?;
         }
         Ok(id)
+    })
+}
+
+fn require_open(label: &str, state: &TaskState) -> Result<()> {
+    if state.is_landed() {
+        bail!("{label} has already landed");
+    }
+    if state.stage == Stage::Archived {
+        bail!("{label} is archived; restore it first");
+    }
+    Ok(())
+}
+
+/// Whether new blockers may be added to a card right now: open (neither landed nor archived),
+/// and neither running nor holding a worktree slot (otherwise it would ignore the blocker or
+/// hold a slot hostage waiting on it).
+pub fn can_block(state: &TaskState) -> Result<()> {
+    require_open("card", state)?;
+    if state.running.is_some() || state.holds_slot() {
+        bail!("card is in flight; stop it first to add a blocker");
+    }
+    Ok(())
+}
+
+fn check_blocker(store: &Store, queue: &QueueFile, blocker: &str) -> Result<()> {
+    let Some(task) = queue.tasks.iter().find(|t| t.id == blocker) else {
+        bail!("no card {blocker}");
+    };
+    require_open(blocker, &store.state(task, &queue.policy)?)
+}
+
+fn depends_on_reaches(tasks: &[Task], start: &str, target: &str) -> bool {
+    let mut stack = vec![start];
+    let mut seen = BTreeSet::new();
+    while let Some(cur) = stack.pop() {
+        if cur == target {
+            return true;
+        }
+        if !seen.insert(cur) {
+            continue;
+        }
+        if let Some(task) = tasks.iter().find(|t| t.id == cur) {
+            stack.extend(task.depends_on.iter().map(String::as_str));
+        }
+    }
+    false
+}
+
+fn validate_link(tasks: &[Task], id_pos: usize, id_state: &TaskState, blocker_pos: usize, blocker_state: &TaskState) -> Result<()> {
+    let (id, blocker) = (&tasks[id_pos].id, &tasks[blocker_pos].id);
+    can_block(id_state)?;
+    if id_pos == blocker_pos {
+        bail!("{id} cannot block itself");
+    }
+    require_open(blocker, blocker_state)?;
+    if depends_on_reaches(tasks, blocker, id) {
+        bail!("cycle: {blocker} already depends on {id}");
+    }
+    Ok(())
+}
+
+/// Make `id` wait for `blocker` to land before proceeding.
+pub fn add_blocker(store: &Store, id: &str, blocker: &str) -> Result<()> {
+    let blocker = blocker.trim();
+    store.locked(|| {
+        let mut q = store.queue()?;
+        let Some(pos) = q.tasks.iter().position(|t| t.id == id) else {
+            bail!("no card {id}");
+        };
+        let Some(blocker_pos) = q.tasks.iter().position(|t| t.id == blocker) else {
+            bail!("no card {blocker}");
+        };
+        let state = store.state(&q.tasks[pos], &q.policy)?;
+        let blocker_state = store.state(&q.tasks[blocker_pos], &q.policy)?;
+        validate_link(&q.tasks, pos, &state, blocker_pos, &blocker_state)?;
+        if !q.tasks[pos].depends_on.iter().any(|d| d == blocker) {
+            q.tasks[pos].depends_on.push(blocker.to_string());
+            store.write_queue_holding_lock(&q)?;
+        }
+        Ok(())
+    })
+}
+
+/// Remove `blocker` from `id`'s `depends_on`.
+pub fn remove_blocker(store: &Store, id: &str, blocker: &str) -> Result<()> {
+    let blocker = blocker.trim();
+    store.locked(|| {
+        let mut q = store.queue()?;
+        let Some(pos) = q.tasks.iter().position(|t| t.id == id) else {
+            bail!("no card {id}");
+        };
+        require_open(id, &store.state(&q.tasks[pos], &q.policy)?)?;
+        let before = q.tasks[pos].depends_on.len();
+        q.tasks[pos].depends_on.retain(|d| d != blocker);
+        if q.tasks[pos].depends_on.len() == before {
+            bail!("{id} does not depend on {blocker}");
+        }
+        store.write_queue_holding_lock(&q)
     })
 }
 
@@ -275,6 +382,8 @@ pub struct Status {
     pub hold: Option<String>,
     /// The machine's CPU tickets now; none while no broker runs (nothing is computing).
     pub tickets: Option<Tickets>,
+    /// Card IDs valid as `depends_on` blockers when adding a new card.
+    pub valid_blockers: Vec<String>,
     pub cards: Vec<CardStatus>,
 }
 
@@ -379,6 +488,14 @@ pub fn status(store: &Store, hold: Option<String>) -> Result<Status> {
     let view = View::read(store)?;
     let paused = store.paused();
     let mut plan = view.plan(paused, hold.as_deref());
+    let valid_blockers: Vec<String> = view
+        .queue
+        .tasks
+        .iter()
+        .zip(&view.states)
+        .filter(|(task, state)| require_open(&task.id, state).is_ok())
+        .map(|(task, _)| task.id.clone())
+        .collect();
     let cards = view
         .queue
         .tasks
@@ -402,7 +519,7 @@ pub fn status(store: &Store, hold: Option<String>) -> Result<Status> {
     let tickets = wc_tickets::status(&wc_tickets::pipe_name())
         .ok()
         .map(|t| Tickets { held: t.held, budget: t.budget, waiting: t.waiting, admit: t.admit });
-    Ok(Status { agents: agents(), default_worker: DEFAULT_WORKER, priorities: PRIORITIES, attachment_mimes: attachment_mimes(), new_cards: view.queue.policy.new_cards, slots: view.queue.policy.max_wip, archive_days: view.queue.policy.archive_days, base_branch: view.queue.policy.base_branch, paused, hold, tickets, cards })
+    Ok(Status { agents: agents(), default_worker: DEFAULT_WORKER, priorities: PRIORITIES, attachment_mimes: attachment_mimes(), new_cards: view.queue.policy.new_cards, slots: view.queue.policy.max_wip, archive_days: view.queue.policy.archive_days, base_branch: view.queue.policy.base_branch, paused, hold, tickets, valid_blockers, cards })
 }
 
 /// Read-only view of the card's branch against base right now (empty before the first commit or
@@ -442,23 +559,55 @@ pub struct CardDetail {
     pub attachments: Vec<Attachment>,
     /// Whether attachments may be added or removed right now (`can_attach`).
     pub can_attach: bool,
+    /// Whether new blockers may be added to this card right now (`can_block`).
+    pub can_block: bool,
+    /// Card IDs that may be added as blockers of this card right now.
+    pub valid_blockers: Vec<String>,
+    /// Card IDs that this card may be added as a blocker of right now.
+    pub valid_dependents: Vec<String>,
 }
 
 pub fn card(store: &Store, id: &str) -> Result<CardDetail> {
-    let q = store.queue()?;
-    let Some(task) = q.tasks.iter().find(|t| t.id == id).cloned() else {
+    let view = View::read(store)?;
+    let Some(pos) = view.queue.tasks.iter().position(|t| t.id == id) else {
         bail!("no card {id}");
     };
-    let state = store.state(&task, &q.policy)?;
-    let branch = branch_now(std::path::Path::new(&q.policy.repo), &q.policy.base_branch, &task.branch_name());
+    let task = &view.queue.tasks[pos];
+    let state = &view.states[pos];
+    let valid_blockers: Vec<String> = view
+        .queue
+        .tasks
+        .iter()
+        .enumerate()
+        .filter(|&(j, other)| {
+            !task.depends_on.iter().any(|d| d == &other.id)
+                && validate_link(&view.queue.tasks, pos, state, j, &view.states[j]).is_ok()
+        })
+        .map(|(_, other)| other.id.clone())
+        .collect();
+    let valid_dependents: Vec<String> = view
+        .queue
+        .tasks
+        .iter()
+        .enumerate()
+        .filter(|&(j, other)| {
+            !other.depends_on.iter().any(|d| d == id)
+                && validate_link(&view.queue.tasks, j, &view.states[j], pos, state).is_ok()
+        })
+        .map(|(_, other)| other.id.clone())
+        .collect();
+    let branch = branch_now(std::path::Path::new(&view.queue.policy.repo), &view.queue.policy.base_branch, &task.branch_name());
     Ok(CardDetail {
-        spec: store.spec(&task),
+        spec: store.spec(task),
         journal: store.journal(id)?,
         feed: store.feed_tail(id, 200),
         attachments: store.attachments(id),
-        can_attach: can_attach(&state).is_ok(),
-        task,
-        state,
+        can_attach: can_attach(state).is_ok(),
+        can_block: can_block(state).is_ok(),
+        valid_blockers,
+        valid_dependents,
+        task: task.clone(),
+        state: state.clone(),
         branch,
     })
 }
@@ -616,9 +765,116 @@ mod tests {
         // Make the atomic temp file path a directory so write_queue_holding_lock fails after commit_staged.
         let tmp_blocker = store.root.join(format!("queue.tmp{}", std::process::id()));
         std::fs::create_dir_all(&tmp_blocker).unwrap();
-        assert!(enqueue(&store, "Card One", "P1", None, std::slice::from_ref(&staged.name), false).is_err());
+        assert!(enqueue(&store, "Card One", "P1", None, std::slice::from_ref(&staged.name), &[], false).is_err());
         assert!(!store.attachments_dir("card-one").exists(), "rolled back attachments dir so next card never inherits orphan files");
         assert!(store.root.join("tmp").join(&staged.name).is_file(), "staged file restored to tmp/");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn can_block_allows_non_slotted_open_cards_and_refuses_in_flight_archived_and_landed() {
+        use crate::machine::{Rules, Running};
+        let mut s = TaskState::new(Rules { tries: 3, max_batch: 4, review: true });
+        for ok in [
+            Stage::Work,
+            Stage::Decide { reason: "x".into() },
+            Stage::BaseBroken { base: "b".into(), report: "r".into() },
+            Stage::Parked,
+            Stage::Ready,
+        ] {
+            s.stage = ok;
+            s.slot = None;
+            s.running = None;
+            assert!(can_block(&s).is_ok(), "{:?}", s.stage);
+        }
+        // Holding a worktree slot refuses even when no job is running between stages.
+        for slotted in [Stage::Work, Stage::Check, Stage::Review] {
+            s.stage = slotted;
+            s.slot = Some("slot-1".into());
+            s.running = None;
+            assert!(can_block(&s).is_err(), "{:?}", s.stage);
+        }
+        // Running merge refuses.
+        s.stage = Stage::Ready;
+        s.slot = None;
+        s.running = Some(Running { job: "m1".into(), kind: JobKind::Merge, slot: "merge".into() });
+        assert!(can_block(&s).is_err());
+        // Landed and archived refuse.
+        s.running = None;
+        for frozen in [Stage::Landed { commit: "c".into() }, Stage::Archived] {
+            s.stage = frozen;
+            assert!(can_block(&s).is_err(), "{:?}", s.stage);
+        }
+    }
+
+    #[test]
+    fn blockers_validate_cycles_stages_and_enqueue_dependencies() {
+        let root = std::env::temp_dir().join(format!("wc-orch-blockers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Store::open(root.clone()).unwrap();
+        let a = enqueue(&store, "Card A", "P1", None, &[], &[], false).unwrap();
+        let b = enqueue(&store, "Card B", "P1", None, &[], std::slice::from_ref(&a), false).unwrap();
+        assert_eq!(store.queue().unwrap().tasks.iter().find(|t| t.id == b).unwrap().depends_on, vec![a.clone()]);
+
+        // Duplicate enqueue deps deduplicate; nonexistent deps fail without committing staged attachments.
+        let c = enqueue(&store, "Card C", "P1", None, &[], &[b.clone(), b.clone()], false).unwrap();
+        assert_eq!(store.queue().unwrap().tasks.iter().find(|t| t.id == c).unwrap().depends_on, vec![b.clone()]);
+        let staged = store.stage_attachment("shot.png", b"\x89PNG\r\n\x1a\nfake").unwrap();
+        assert!(enqueue(&store, "Bad Dep", "P1", None, std::slice::from_ref(&staged.name), &["nope".into()], false).is_err());
+        assert!(store.root.join("tmp").join(&staged.name).is_file(), "invalid dep never consumes staged file");
+
+        // Self-block, direct cycle, and transitive cycle are rejected.
+        assert!(add_blocker(&store, &a, &a).is_err());
+        assert!(add_blocker(&store, &a, &b).is_err());
+        assert!(add_blocker(&store, &a, &c).is_err());
+
+        // Adding an already-present blocker is idempotent; removing works and missing fails.
+        add_blocker(&store, &c, &b).unwrap();
+        assert_eq!(store.queue().unwrap().tasks.iter().find(|t| t.id == c).unwrap().depends_on, vec![b.clone()]);
+        remove_blocker(&store, &c, &b).unwrap();
+        assert!(store.queue().unwrap().tasks.iter().find(|t| t.id == c).unwrap().depends_on.is_empty());
+        assert!(remove_blocker(&store, &c, &b).is_err());
+
+        // Once c no longer depends on b, a can depend on c (no cycle now).
+        add_blocker(&store, &a, &c).unwrap();
+        assert_eq!(store.queue().unwrap().tasks.iter().find(|t| t.id == a).unwrap().depends_on, vec![c.clone()]);
+
+        // Archived and landed cards cannot be added as blockers or edited.
+        let arch = enqueue(&store, "Archived Card", "P2", None, &[], &[], false).unwrap();
+        archive(&store, &arch).unwrap();
+        assert!(add_blocker(&store, &c, &arch).is_err());
+        assert!(add_blocker(&store, &arch, &c).is_err());
+
+        let done = enqueue(&store, "Done Card", "P2", None, &[], &[], false).unwrap();
+        store.record(&done, Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() }).unwrap();
+        store.record(&done, Event::Finished { job: "j1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![] } }).unwrap();
+        store.record(&done, Event::Launched { job: "j2".into(), kind: JobKind::Check, slot: "slot-1".into() }).unwrap();
+        store.record(&done, Event::Finished { job: "j2".into(), outcome: Outcome::Passed { base: "b".into(), head: "h".into() } }).unwrap();
+        store.record(&done, Event::Launched { job: "j3".into(), kind: JobKind::Merge, slot: "merge".into() }).unwrap();
+        store.record(&done, Event::Finished { job: "j3".into(), outcome: Outcome::Landed { commit: "abc".into() } }).unwrap();
+        assert!(add_blocker(&store, &c, &done).is_err());
+        assert!(add_blocker(&store, &done, &c).is_err());
+
+        // In-flight card cannot accept new blockers, but CAN block another card.
+        store.record(&c, Event::Launched { job: "jc".into(), kind: JobKind::Work, slot: "slot-1".into() }).unwrap();
+        let d = enqueue(&store, "Card D", "P1", None, &[], &[], false).unwrap();
+        assert!(add_blocker(&store, &c, &d).is_err());
+        add_blocker(&store, &d, &c).unwrap();
+        assert_eq!(store.queue().unwrap().tasks.iter().find(|t| t.id == d).unwrap().depends_on, vec![c.clone()]);
+
+        // Server-computed valid_blockers / valid_dependents enforce the exact same rules:
+        // open cards are a, b (depends on a), c (in flight), d (depends on c); a depends on c.
+        let st = status(&store, None).unwrap();
+        assert_eq!(st.valid_blockers, vec![a.clone(), b.clone(), c.clone(), d.clone()]);
+        let det_c = card(&store, &c).unwrap();
+        assert!(!det_c.can_block);
+        assert!(det_c.valid_blockers.is_empty(), "in-flight card has no valid blockers");
+        assert_eq!(det_c.valid_dependents, vec![b.clone()], "a and d already depend on c; arch/done are closed");
+        let det_b = card(&store, &b).unwrap();
+        assert!(det_b.can_block);
+        assert_eq!(det_b.valid_blockers, vec![c.clone(), d.clone()], "a already blocks b; arch/done excluded");
+        assert_eq!(det_b.valid_dependents, vec![d.clone()], "a would cycle through b->a; c is in flight");
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }

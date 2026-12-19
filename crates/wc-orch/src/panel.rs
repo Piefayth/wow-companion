@@ -257,6 +257,7 @@ mod tests {
             paused: false,
             hold: None,
             tickets: Some(commands::Tickets { held: 3, budget: 20, waiting: 0, admit: true }),
+            valid_blockers: vec![],
             cards: vec![
                 card("decide", Stage::Decide { reason: "checks failed".into() }, None, 1),
                 card("parked", Stage::Parked, None, 1),
@@ -293,6 +294,7 @@ mod tests {
                 paused: false,
                 hold: None,
                 tickets: Some(commands::Tickets { held, budget: 5, waiting: 0, admit: true }),
+                valid_blockers: vec![],
                 cards: vec![c],
             }
         };

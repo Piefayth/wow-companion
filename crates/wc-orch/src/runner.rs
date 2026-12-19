@@ -76,9 +76,12 @@ impl View {
         Ok(Self { queue, states })
     }
 
+    pub fn cards(&self) -> Vec<Card<'_>> {
+        self.queue.tasks.iter().zip(&self.states).map(|(task, state)| Card { task, state }).collect()
+    }
+
     pub fn plan(&self, paused: bool, hold: Option<&str>) -> Plan {
-        let cards: Vec<Card> = self.queue.tasks.iter().zip(&self.states).map(|(task, state)| Card { task, state }).collect();
-        schedule::plan(&cards, &self.queue.policy, paused, hold)
+        schedule::plan(&self.cards(), &self.queue.policy, paused, hold)
     }
 }
 
@@ -204,17 +207,22 @@ pub fn tick(store: &Store, launcher: &mut dyn Launcher, hold: Option<&str>) -> R
     for launch in plan.launches {
         let job = describe(store, &view, &launch)?;
         std::fs::write(store.job_path(&job.id), serde_json::to_vec_pretty(&job)?)?;
-        // All of the job's cards or none, under the lock: a card the player stopped since the
-        // read above takes its batch's launch with it, and `stop` sees every card or none running.
+        // All of the job's cards or none, under the lock: a card the player stopped or blocked
+        // since the read above takes its batch's launch with it, and `stop` / `add_blocker` see
+        // every card or none running.
         let launched = store.locked(|| {
-            let tasks: Vec<&Task> = launch.tasks.iter().filter_map(|id| view.queue.tasks.iter().find(|t| &t.id == id)).collect();
-            for task in &tasks {
-                if store.state(task, &view.queue.policy)?.next_job() != Some(launch.kind) {
+            let now = View::read(store)?;
+            let cards = now.cards();
+            for id in &launch.tasks {
+                let Some(card) = cards.iter().find(|c| &c.task.id == id) else {
+                    return Ok(false);
+                };
+                if card.state.next_job() != Some(launch.kind) || !schedule::unmet_blockers(card, &cards).is_empty() {
                     return Ok(false);
                 }
             }
-            for task in &tasks {
-                store.record_holding_lock(&task.id, Event::Launched { job: job.id.clone(), kind: launch.kind, slot: launch.slot.clone() })?;
+            for id in &launch.tasks {
+                store.record_holding_lock(id, Event::Launched { job: job.id.clone(), kind: launch.kind, slot: launch.slot.clone() })?;
             }
             Ok(true)
         })?;
