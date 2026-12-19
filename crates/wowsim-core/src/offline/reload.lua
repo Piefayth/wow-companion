@@ -95,6 +95,7 @@ fire("SPELLS_CHANGED")
 fire("BAG_UPDATE_DELAYED")
 fire("ZONE_CHANGED_NEW_AREA")
 COUNTING=true
+SAMPLING=options.heat and true or false
 collectgarbage("stop")
 local gc={runs=0,total=0,peak=0}
 local live=collectgarbage("count")
@@ -154,6 +155,7 @@ for i=1,frames do
     end
 end
 COUNTING=false
+SAMPLING=false
 collectgarbage("restart")
 for key,c in pairs(LONGEST) do
     metrics["peak "..key]=c.ticks

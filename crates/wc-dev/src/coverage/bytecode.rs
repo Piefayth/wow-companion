@@ -96,24 +96,29 @@ fn tag(bytes: &mut [u8], next: &mut u32) -> Result<Vec<Function>> {
 
 pub(super) type Catalog = BTreeMap<String, Vec<Function>>;
 
-pub(super) fn prepare(root: &Path, player: &Path) -> Result<u32> {
-    let lua = mlua::Lua::new();
-    let mut catalog = Catalog::new();
-    let mut next = 0;
-    for dir in [Path::new("addon"), player] {
-        for path in source::files(dir, "lua")? {
+pub(super) fn prepare(root: &Path) -> Result<u32> {
+    use rayon::prelude::*;
+    let dir = Path::new("addon");
+    let mut paths = source::files(dir, "lua")?;
+    paths.sort();
+    // Compile all repo addon Lua files in parallel, then assign deterministic line IDs in path order.
+    let compiled: Vec<(String, Vec<u8>)> = paths
+        .par_iter()
+        .map(|path| -> Result<(String, Vec<u8>)> {
             let rel = source::slash(path.strip_prefix(dir)?);
-            let code = source::read(&path)?;
+            let code = source::read(path)?;
             let code = code.trim_start_matches('\u{feff}');
             let instrumented = super::probes::instrument(&rel, code)?;
-            let mut bytes = lua
+            let lua = mlua::Lua::new();
+            let bytes = lua
                 .load(&instrumented)
                 .set_name(format!("@{rel}"))
                 .into_function()
                 .map_err(|e| anyhow::anyhow!("{rel}: {e}"))?
                 .dump(false);
-            let functions = tag(&mut bytes, &mut next)?;
             if instrumented != code {
+                let mut probe_check = bytes.clone();
+                let functions = tag(&mut probe_check, &mut 0)?;
                 let mut original = lua.load(code).into_function().unwrap().dump(false);
                 let unmodified = tag(&mut original, &mut 0)?;
                 ensure!(
@@ -126,11 +131,19 @@ pub(super) fn prepare(root: &Path, player: &Path) -> Result<u32> {
                     "probe changed line table in {rel}"
                 );
             }
-            ensure!(
-                catalog.insert(rel.clone(), functions).is_none(),
-                "duplicate addon path {rel}"
-            );
-            let file = root.join("chunks").join(rel);
+            Ok((rel, bytes))
+        })
+        .collect::<Result<_>>()?;
+    let mut catalog = Catalog::new();
+    let mut next = 0;
+    for (rel, mut bytes) in compiled {
+        let functions = tag(&mut bytes, &mut next)?;
+        ensure!(
+            catalog.insert(rel.clone(), functions).is_none(),
+            "duplicate addon path {rel}"
+        );
+        let file = root.join("chunks").join(&rel);
+        if fs::read(&file).ok().as_deref() != Some(bytes.as_slice()) {
             fs::create_dir_all(file.parent().unwrap())?;
             fs::write(file, bytes)?;
         }
