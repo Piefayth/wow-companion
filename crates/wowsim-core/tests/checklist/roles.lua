@@ -65,7 +65,7 @@ local svcIds = {
     {"npc", 7011}, {"npc", 7012}, {"npc", 7013}, {"npc", 7014}, {"npc", 7015},
     {"npc", 7016}, {"npc", 7017}, {"npc", 7018}, {"npc", 7019}, {"object", 656399},
     {"npc", 7020}, {"npc", 7021}, {"npc", 7022}, {"npc", 7023}, {"npc", 7024},
-    {"npc", 7025}, {"npc", 54}, {"npc", 228}, {"npc", 1}, {"npc", 467}, {"npc", 1776},
+    {"npc", 7025}, {"npc", 7026}, {"npc", 54}, {"npc", 228}, {"npc", 1}, {"npc", 467}, {"npc", 1776},
 }
 local function serviceRowNames(e)
     local out = {}

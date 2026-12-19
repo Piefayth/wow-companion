@@ -119,7 +119,7 @@ local function egObj(id, name, wins, map, x, y)
     CompendiumEGLink.object[id] = table.concat({ name, "3", wins or "", pts, "", "", "1", "3" }, "\t")
 end
 
--- Entities covering EVERY ONE of the 15 FX.PICKS + 8 extra services + bank variants
+-- Entities covering EVERY ONE of the 16 FX.PICKS + 7 extra services + bank variants
 egNpc(7001, "Verna Plainvendor", "Weaponsmith", "A", "merchant", 1431, 710, 440, "", "", "A5")
 CompendiumEGLink.vendor[7001] = "i5004,100,1,-1,////\t1\t3"
 
@@ -162,6 +162,8 @@ CompendiumEGLink.vendor[7018] = "i5002,20,1,-1,////\t1\t3"
 
 egNpc(7019, "Freda Food", "Food & Drink", "A", "merchant", 1431, 754, 440, "", "", "A5")
 CompendiumEGLink.vendor[7019] = "i5003,10,5,-1,////\t1\t3"
+
+egNpc(7026, "Bart Battlemaster", "Warsong Gulch Battlemaster", "A", "battleMaster", 1431, 770, 440, "", "", "A5")
 
 -- Extra services: guildBanker (Guild Vault object:656399!), barber, blackMarketAuctioneer, transmogrifier, itemUpgrade, voidStorage, arcaneReforger
 egObj(656399, "Guild Vault", "guildBanker", 1431, 756, 440)
