@@ -84,15 +84,6 @@ fn local_tm(secs: i64) -> libc::tm {
     tm
 }
 
-pub(crate) fn utc_day(secs: i64) -> String {
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    #[cfg(windows)]
-    unsafe { libc::gmtime_s(&mut tm, &secs); }
-    #[cfg(unix)]
-    unsafe { libc::gmtime_r(&secs, &mut tm); }
-    format!("{:04}-{:02}-{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday)
-}
-
 pub(crate) fn local_ymd(secs: i64) -> String {
     let tm = local_tm(secs);
     format!("{:04}-{:02}-{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday)
@@ -857,28 +848,6 @@ fn read_history(
 
 fn predecessors(kept: &[(i64, PathBuf)]) -> HashMap<i64, i64> {
     kept.windows(2).map(|w| (w[1].0, w[0].0)).collect()
-}
-
-pub(crate) fn witnesses(base: &Path, mut add: impl FnMut(u32, i64, &str)) -> io::Result<(usize, usize)> {
-    let games = market::game_listings(base, &mut BTreeSet::new(), |_, id, at| add(id, at, "Auction listing"))?;
-    let mut histories = 0;
-    let dir = api_dir(base).join("hist");
-    if dir.try_exists()? {
-        for entry in fs::read_dir(dir)? {
-            let Ok(house) = entry?.file_name().to_string_lossy().parse::<u32>() else {
-                continue;
-            };
-            let why = format!("Auction listing (house {house})");
-            let previous = predecessors(&snaps(base, house));
-            for (first, path) in history_files(base, house)? {
-                read_history(&path, first, previous.get(&first).copied(), |id, at, _| {
-                    if let Some(at) = at { add(id, at, &why) }
-                })?;
-                histories += 1;
-            }
-        }
-    }
-    Ok((games, histories))
 }
 
 #[derive(Default, serde::Deserialize, serde::Serialize)]

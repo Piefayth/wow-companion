@@ -351,8 +351,18 @@ pub(crate) fn availability_path() -> PathBuf {
     settings::home().join("addon").join("WowCompanion_Items").join("Availability.lua")
 }
 
-/// Decode `Availability.lua` into `(rows_by_item_id, timestamp)`.
-pub(crate) fn decode_availability(text: &str) -> io::Result<(HashMap<u32, BTreeMap<String, String>>, String)> {
+pub(crate) fn availability_label(fields: &BTreeMap<String, String>) -> &'static str {
+    if fields.keys().any(|key| key.starts_with("observed:")) {
+        "Recorded by EG Link players"
+    } else if fields.contains_key("defined:eglink-quest") {
+        "EG Link quest data"
+    } else {
+        "Game data only"
+    }
+}
+
+/// Check the entire batch before the publisher replaces Availability.lua.
+pub(crate) fn decode_availability(text: &str) -> io::Result<super::Availability> {
     let text = text.replace("\r\n", "\n");
     const SEP: &str = "\nWowCompanionItems.evidence = [==[\n\n";
     const TAIL: &str = "\n]==]\n";
@@ -370,28 +380,46 @@ pub(crate) fn decode_availability(text: &str) -> io::Result<(HashMap<u32, BTreeM
     let mut rows = HashMap::new();
     for line in body.lines() {
         let mut parts = line.split('\t');
-        let Some(id_str) = parts.next() else {
-            continue;
-        };
-        let Ok(id) = id_str.parse::<u32>() else {
-            continue;
-        };
-        let _summary = parts.next();
+        let invalid = || io::Error::new(io::ErrorKind::InvalidData, "Invalid availability row");
+        let id = parts.next().and_then(|s| s.parse::<u32>().ok()).ok_or_else(invalid)?;
+        let summary = parts.next().ok_or_else(invalid)?;
         let mut fields = BTreeMap::new();
         for field in parts {
-            if let Some((k, v)) = field.split_once('=') {
-                fields.insert(k.to_owned(), v.to_owned());
+            let (key, value) = field.split_once('=').ok_or_else(invalid)?;
+            if !matches!(
+                key,
+                "defined:recipe" | "defined:eglink-quest" | "observed:eglink-loot" | "observed:eglink-use" | "observed:eglink-vendor"
+            ) {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, format!("Unapproved source for item {id}: {key}")));
+            }
+            if value.is_empty() || value.contains("]==]") || value.contains('\r')
+                || fields.insert(key.to_owned(), value.to_owned()).is_some()
+            {
+                return Err(invalid());
             }
         }
-        rows.insert(id, fields);
+        if fields.is_empty() || summary != availability_label(&fields) || rows.insert(id, fields).is_some() {
+            return Err(invalid());
+        }
     }
     Ok((rows, stamp.to_owned()))
 }
 
-pub(crate) fn read_availability_file(path: &Path) -> io::Result<(HashMap<u32, BTreeMap<String, String>>, String)> {
+pub(crate) fn read_availability_file(path: &Path) -> io::Result<super::Availability> {
     match fs::read_to_string(path) {
         Ok(text) => decode_availability(&text),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok((HashMap::new(), "not baked".to_owned())),
         Err(e) => Err(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shipped_item_evidence_is_public() {
+        let pack = include_str!("../../addon/WowCompanion_Items/Availability.lua");
+        assert!(!decode_availability(pack).unwrap().0.is_empty());
     }
 }
