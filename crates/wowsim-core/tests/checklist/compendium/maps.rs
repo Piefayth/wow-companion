@@ -1,5 +1,5 @@
 use super::*;
-pub(super) fn bookmap() -> Game {
+pub(super) fn bookmap() -> PooledGame {
     let mut g = planted();
     g.fixture("spatial");
     g.fixture("compendium/bookmap");

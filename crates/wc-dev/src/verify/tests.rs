@@ -31,9 +31,16 @@ fn native_plans() -> Result<()> {
     let prep_kinds: Vec<PrepKind> = full.prepare.iter().map(|(k, _)| *k).collect();
     assert_eq!(
         prep_kinds,
-        [PrepKind::Dev, PrepKind::Companion, PrepKind::Wowsim, PrepKind::Nav]
+        [
+            PrepKind::Dev,
+            PrepKind::DevTests,
+            PrepKind::Companion,
+            PrepKind::Wowsim,
+            PrepKind::Nav
+        ]
     );
-    assert_eq!(full.prepare[1].1, WORKSPACE_BUILD);
+    assert_eq!(full.prepare[2].1, WORKSPACE_BUILD);
+    assert!(full.prepare[1].1.contains("--no-run") && full.prepare[1].1.contains("--test shipping"));
     let mut expected = vec![TESTS, SHIPPING, CLI, REPOSITORY];
     expected.extend(NAV_ALL);
     expected.push(SETUP);

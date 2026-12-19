@@ -2,9 +2,11 @@ use super::*;
 use rayon::prelude::*;
 #[test]
 fn startup() {
+    let mut g = Game::setup(Input::Planted, true);
+    g.fixture("startup");
+    let snap = g.0.snapshot();
     for test in ["hidden", "idle", "cold"] {
-        let mut g = Game::setup(Input::Planted, true);
-        g.fixture("startup");
+        g.0.restore(&snap);
         g.exec(&format!("{test}()"))
     }
 }
@@ -118,21 +120,37 @@ fn worlds() {
     seeds.extend([
         601491366, 775365019, 661718012, 258380279, 1045363872, 788754710, seeds[1],
     ]);
-    let results = seeds
-        .par_iter()
-        .enumerate()
-        .map(|(i, &seed)| {
-            let input = if i == 0 {
-                Input::Planted
-            } else {
-                Input::Random(seed)
-            };
-            let mut g = Game::setup(input, false);
-            g.fixture("aim_provider");
-            g.0.eval_json(include_str!("book.lua"), "@book.lua", &Value::Null)
-                .unwrap_or_else(|e| panic!("world {i} seed {seed}: {e}"))
-        })
-        .collect::<Vec<_>>();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(test_threads())
+        .build()
+        .unwrap();
+    let results = pool.install(|| {
+        seeds
+            .par_iter()
+            .enumerate()
+            .map_init(
+                || {
+                    let g = Game::journal_world_base();
+                    let snap = g.0.snapshot();
+                    (g, snap)
+                },
+                |(g, snap), (i, &seed)| {
+                    g.0.restore(snap);
+                    let input = if i == 0 {
+                        Input::Planted
+                    } else {
+                        Input::Random(seed)
+                    };
+                    g.init_journal(&input);
+                    g.checklist();
+                    g.window();
+                    g.fixture("aim_provider");
+                    g.0.eval_json(include_str!("book.lua"), "@book.lua", &Value::Null)
+                        .unwrap_or_else(|e| panic!("world {i} seed {seed}: {e}"))
+                },
+            )
+            .collect::<Vec<_>>()
+    });
     for key in ["words", "count"] {
         assert_eq!(results[1][key], results.last().unwrap()[key])
     }

@@ -286,6 +286,17 @@ fn checkpoint(home: &Path, harvest: &[u8], dir: &Path) -> Vec<u8> {
     bytes.to_vec()
 }
 
+fn characterization_cache_dir() -> std::path::PathBuf {
+    let system_drive = std::env::var("SYSTEMDRIVE").unwrap_or_else(|_| "C:".into());
+    if let Some(drive) = Path::new(ROOT).to_str().and_then(|s| s.get(..2))
+        && drive.as_bytes()[1] == b':'
+        && !drive.eq_ignore_ascii_case(system_drive.trim())
+    {
+        return std::path::PathBuf::from(format!("{drive}\\wc-cache\\compendium-characterization"));
+    }
+    std::env::temp_dir().join("compendium-characterization")
+}
+
 #[test]
 fn personal() {
     use sha2::{Digest, Sha256};
@@ -326,7 +337,7 @@ fn personal() {
         }
     }
     let id = format!("{:x}", hash.finalize());
-    let dir = std::env::temp_dir().join("compendium-characterization");
+    let dir = characterization_cache_dir();
     let path = dir.join(format!("saves-golden-v1-{}.json", &id[..24]));
     fs::create_dir_all(&dir).unwrap();
     let cp = checkpoint(&home, &harvest, &dir);

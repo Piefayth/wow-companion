@@ -1,21 +1,23 @@
 use super::*;
 
-fn planted() -> Game {
-    Game::setup(Input::Planted, false)
+fn planted() -> PooledGame {
+    PooledGame::take(Preset::Planted)
 }
-fn claimed() -> Game {
-    Game::setup(Input::Planted, true)
+fn claimed() -> PooledGame {
+    PooledGame::take(Preset::Claimed)
 }
-fn empty() -> Game {
-    Game::setup(Input::Journal(json!([]), 17), false)
+fn empty() -> PooledGame {
+    PooledGame::take(Preset::Empty)
 }
-fn headless(input: Input) -> Game {
-    let mut g = Game::journal_world(&input, "");
-    g.checklist();
-    g
+fn headless(input: Input) -> PooledGame {
+    match input {
+        Input::Planted => PooledGame::take(Preset::HeadlessPlanted),
+        Input::Checkpoint => PooledGame::take(Preset::Blank),
+        _ => unreachable!("unexpected headless preset"),
+    }
 }
-fn blank() -> Game {
-    headless(Input::Checkpoint)
+fn blank() -> PooledGame {
+    PooledGame::take(Preset::Blank)
 }
 fn closed(count: usize, packs: bool) -> Game {
     let mut g = Game::journal_world(&Input::Planted, "");
