@@ -11,14 +11,74 @@
   "default_worker": "codex",
   "priorities": ["P0-PRE", "P0", "P1", "P2", "P3", "P4"],
   "new_cards": { "worker": null, "model": null, "reviewer": "claude", "review_model": "opus" },
+  "default_deliverables": { "deliverables": ["change"], "player": false },
   "hold": null,
   "tickets": { "held": 4, "budget": 20, "waiting": 0, "admit": true },
+  "valid_blockers": ["wowsim-rust-casc", "migrate-settings-v2"],
   "cards": [
+    {
+      "task": {
+        "id": "migrate-settings-v2",
+        "title": "Migrate local companion settings to v2 schema",
+        "priority": "P0",
+        "deliverables": ["action"],
+        "player": true,
+        "worker": "agy",
+        "model": "gemini-4-neon-high",
+        "depends_on": []
+      },
+      "gates": ["player"],
+      "state": {
+        "stage": "gate",
+        "gate": "player",
+        "slot": null,
+        "running": null,
+        "remaining": 5,
+        "revisions": [
+          {
+            "id": "j-mig-1",
+            "head": "7f3a120",
+            "ahead": 0,
+            "summary": "1. Back up `%LOCALAPPDATA%\\wow-companion\\settings.toml` to `settings.toml.bak`.\n2. Rename legacy `panel_slots` keys to `panels`.\n3. Verify the migrated file parses cleanly with `wow-companion data-home`.",
+            "outputs": ["apply.ps1"],
+            "plan": {
+              "script": "apply.ps1",
+              "description": "1. Back up `%LOCALAPPDATA%\\wow-companion\\settings.toml` to `settings.toml.bak`.\n2. Rename legacy `panel_slots` keys to `panels`.\n3. Verify the migrated file parses cleanly with `wow-companion data-home`."
+            },
+            "votes": {},
+            "effects": {}
+          }
+        ],
+        "tally": { "work": 1, "checks": 0, "reviews": 0, "merges": 0, "after_merges": 0, "applies": 0, "lost": 0 },
+        "feedback": [],
+        "answers": [],
+        "backlog": []
+      },
+      "column": "you",
+      "since": 1797643100,
+      "waiting": null,
+      "spent": { "work": 92, "check": 0, "review": 0, "merge": 0, "after_merge": 0, "apply": 0, "tokens": 64000 },
+      "live": null,
+      "said": null,
+      "attachments": 0,
+      "branch": { "commits": [], "diffstat": "" },
+      "output_revisions": [
+        { "job": "j-mig-1", "ts": 1797643100, "files": ["apply.ps1"] }
+      ],
+      "spec": "# Migrate local companion settings to v2 schema\n\nWrite a safe, idempotent PowerShell migration script.",
+      "journal": [
+        { "ts": 1797643008, "event": "launched", "job": "j-mig-1", "kind": "work", "slot": "slot-2" },
+        { "ts": 1797643100, "event": "finished", "job": "j-mig-1", "outcome": { "outcome": "revision", "head": "7f3a120", "ahead": 0, "summary": "Backs up settings.toml and migrates keys.", "outputs": ["apply.ps1"], "plan": { "script": "apply.ps1", "description": "Backs up settings.toml and migrates keys." } } }
+      ],
+      "feed": []
+    },
     {
       "task": {
         "id": "wowsim-rust-casc",
         "title": "Rust CASC archive reader for wowsim-core",
         "priority": "P1",
+        "deliverables": ["change"],
+        "player": false,
         "branch": "orch/wowsim-rust-casc",
         "worker": "codex",
         "model": "gpt-6.3-astra",
@@ -26,12 +86,27 @@
         "review_model": "opus",
         "depends_on": []
       },
+      "gates": ["checks", "review"],
       "state": {
         "stage": "work",
         "slot": "slot-1",
         "running": { "job": "j-work-2", "kind": "work", "slot": "slot-1" },
         "remaining": 4,
-        "tally": { "work": 2, "checks": 1, "reviews": 1, "merges": 0, "lost": 0 },
+        "work_reason": "fix_review",
+        "revisions": [
+          {
+            "id": "j-work-1",
+            "head": "9a4c11e000",
+            "ahead": 1,
+            "summary": "Added initial CASC reader.",
+            "votes": {
+              "checks": { "vote": "machine", "verdict": "pass", "judged": { "base": "14d786d2c", "head": "9a4c11e000" } },
+              "review": { "vote": "machine", "verdict": "fail", "judged": { "base": "14d786d2c", "head": "9a4c11e000" }, "summary": "Handle missing index entry instead of unwrap().", "items": ["Return Option instead of unwrap() in read_index"] }
+            },
+            "effects": {}
+          }
+        ],
+        "tally": { "work": 2, "checks": 1, "reviews": 1, "merges": 0, "after_merges": 0, "applies": 0, "lost": 0 },
         "feedback": [],
         "answers": [],
         "backlog": []
@@ -39,7 +114,7 @@
       "column": "in_flight",
       "since": 1797640000,
       "waiting": null,
-      "spent": { "work": 310, "check": 95, "review": 82, "merge": 0 },
+      "spent": { "work": 310, "check": 95, "review": 82, "merge": 0, "after_merge": 0, "apply": 0, "tokens": 112000 },
       "live": {
         "job": "j-work-2",
         "pid": 12345,
@@ -52,18 +127,20 @@
         "last_line": "$ wc-dev lint"
       },
       "said": "Fixed the missing index entry fallback to return `Option` cleanly and added a regression test. Running the full `wc-orch` test suite and lint now.",
+      "attachments": 0,
       "branch": {
         "commits": [["9a4c11e", "Add typed agent progress lines"]],
         "diffstat": " crates/wc-orch/src/agent.rs | 142 ++++++++++++++++++++++\n 1 file changed, 142 insertions(+)"
       },
+      "output_revisions": [],
       "spec": "# Rust CASC archive reader for wowsim-core\n\nParse index entries without panicking on missing keys.",
       "journal": [
         { "ts": 1797639000, "event": "launched", "job": "j-work-1", "kind": "work", "slot": "slot-1" },
-        { "ts": 1797639310, "event": "finished", "job": "j-work-1", "outcome": { "outcome": "worked", "head": "9a4c11e000", "summary": "Added initial CASC reader." } },
+        { "ts": 1797639310, "event": "finished", "job": "j-work-1", "outcome": { "outcome": "revision", "head": "9a4c11e000", "ahead": 1, "summary": "Added initial CASC reader." } },
         { "ts": 1797639320, "event": "launched", "job": "j-check-1", "kind": "check", "slot": "slot-1" },
-        { "ts": 1797639415, "event": "finished", "job": "j-check-1", "outcome": { "outcome": "passed", "base": "14d786d2c", "head": "9a4c11e000" } },
+        { "ts": 1797639415, "event": "finished", "job": "j-check-1", "outcome": { "outcome": "vote", "gate": "checks", "revision": "j-work-1", "verdict": { "verdict": "pass", "judged": { "base": "14d786d2c", "head": "9a4c11e000" } } } },
         { "ts": 1797639420, "event": "launched", "job": "j-rev-1", "kind": "review", "slot": "slot-1" },
-        { "ts": 1797639502, "event": "finished", "job": "j-rev-1", "outcome": { "outcome": "must_fix", "summary": "Reviewer: handle missing index entry instead of unwrap().", "items": ["Return Option instead of unwrap() in read_index"] } },
+        { "ts": 1797639502, "event": "finished", "job": "j-rev-1", "outcome": { "outcome": "vote", "gate": "review", "revision": "j-work-1", "verdict": { "verdict": "fail", "judged": { "base": "14d786d2c", "head": "9a4c11e000" }, "summary": "Handle missing index entry instead of unwrap().", "items": ["Return Option instead of unwrap() in read_index"] } } },
         { "ts": 1797643000, "event": "launched", "job": "j-work-2", "kind": "work", "slot": "slot-1" }
       ],
       "feed": [
@@ -71,66 +148,60 @@
         { "ts": 1797643001, "job": "j-work-2", "kind": "phase", "msg": "codex, resumed session" },
         { "ts": 1797643010, "job": "j-work-2", "kind": "said", "msg": "Reading `crates/wc-orch/src/agent.rs` to trace why the missing entry panicked in round 1." },
         { "ts": 1797643015, "job": "j-work-2", "kind": "ran", "msg": "rg 'fn parse' crates/wc-orch" },
-        { "ts": 1797643020, "job": "j-work-2", "kind": "ran", "msg": "git diff probe-windows-findings -- crates/wc-orch/src/agent.rs" },
-        { "ts": 1797643030, "job": "j-work-2", "kind": "ran", "msg": "wc-dev cargo test --manifest-path crates/wc-orch/Cargo.toml" },
         { "ts": 1797643045, "job": "j-work-2", "kind": "edited", "msg": "crates/wc-orch/src/agent.rs" },
-        { "ts": 1797643050, "job": "j-work-2", "kind": "edited", "msg": "crates/wc-orch/src/exec.rs" },
-        { "ts": 1797643060, "job": "j-work-2", "kind": "said", "msg": "Fixed the missing index entry fallback to return `Option` cleanly and added a regression test. Running the full `wc-orch` test suite and lint now." },
-        { "ts": 1797643065, "job": "j-work-2", "kind": "ran", "msg": "wc-dev cargo test --manifest-path crates/wc-orch/Cargo.toml" },
-        { "ts": 1797643080, "job": "j-work-2", "kind": "ran", "msg": "wc-dev lint" }
+        { "ts": 1797643060, "job": "j-work-2", "kind": "said", "msg": "Fixed the missing index entry fallback to return `Option` cleanly and added a regression test. Running the full `wc-orch` test suite and lint now." }
       ]
     },
     {
       "task": {
-        "id": "fresh-round-no-said",
-        "title": "Fresh work round before worker speaks",
+        "id": "panel-layout-concept",
+        "title": "Design concept for compact combat panel layout",
         "priority": "P2",
-        "branch": "orch/fresh-round-no-said",
-        "worker": "codex",
-        "model": "gpt-6.3-astra",
-        "reviewer": "claude",
-        "review_model": "opus",
+        "deliverables": ["outputs"],
+        "player": false,
+        "worker": "agy",
+        "model": "gemini-4-neon-high",
         "depends_on": []
       },
+      "gates": [],
       "state": {
-        "stage": "work",
-        "slot": "slot-2",
-        "running": { "job": "j-work-fresh", "kind": "work", "slot": "slot-2" },
-        "remaining": 4,
-        "tally": { "work": 2, "checks": 1, "reviews": 1, "merges": 0, "lost": 0 },
+        "stage": "done",
+        "slot": null,
+        "running": null,
+        "remaining": 5,
+        "revisions": [
+          {
+            "id": "j-concept-1",
+            "head": "14d786d2c",
+            "ahead": 0,
+            "summary": "Delivered an interactive mockup and spacing breakdown in `concept.html` and `notes.md`.",
+            "outputs": ["notes.md", "concept.html"],
+            "votes": {},
+            "effects": {}
+          }
+        ],
+        "tally": { "work": 1, "checks": 0, "reviews": 0, "merges": 0, "after_merges": 0, "applies": 0, "lost": 0 },
         "feedback": [],
         "answers": [],
         "backlog": []
       },
-      "column": "in_flight",
-      "since": 1797643000,
+      "column": "done",
+      "since": 1797642800,
       "waiting": null,
-      "spent": { "work": 120, "check": 40, "review": 50, "merge": 0 },
-      "live": {
-        "job": "j-work-fresh",
-        "pid": 12346,
-        "started_at": 1797643050,
-        "model": "gpt-6.3-astra",
-        "turns": 1,
-        "tokens": 4100,
-        "done": null,
-        "total": null,
-        "last_line": "$ git status"
-      },
+      "spent": { "work": 145, "check": 0, "review": 0, "merge": 0, "after_merge": 0, "apply": 0, "tokens": 88500 },
+      "live": null,
       "said": null,
+      "attachments": 0,
       "branch": { "commits": [], "diffstat": "" },
-      "spec": "# Fresh round",
-      "journal": [
-        { "ts": 1797642000, "event": "launched", "job": "j-rev-old", "kind": "review", "slot": "slot-2" },
-        { "ts": 1797642050, "event": "finished", "job": "j-rev-old", "outcome": { "outcome": "must_fix", "summary": "Prior reviewer verdict must not appear on row.", "items": ["Fix typo"] } },
-        { "ts": 1797643050, "event": "launched", "job": "j-work-fresh", "kind": "work", "slot": "slot-2" }
+      "output_revisions": [
+        { "job": "j-concept-1", "ts": 1797642800, "files": ["notes.md", "concept.html"] }
       ],
-      "feed": [
-        { "ts": 1797642050, "job": "j-rev-old", "kind": "info", "msg": "Prior reviewer verdict must not appear on row (2 turns, 8000 tokens)" },
-        { "ts": 1797642050, "job": "j-rev-old", "kind": "said", "msg": "Prior reviewer said must not appear on row" },
-        { "ts": 1797643051, "job": "j-work-fresh", "kind": "phase", "msg": "codex, resumed session" },
-        { "ts": 1797643055, "job": "j-work-fresh", "kind": "ran", "msg": "git status" }
-      ]
+      "spec": "# Design concept for compact combat panel layout",
+      "journal": [
+        { "ts": 1797642655, "event": "launched", "job": "j-concept-1", "kind": "work", "slot": "slot-2" },
+        { "ts": 1797642800, "event": "finished", "job": "j-concept-1", "outcome": { "outcome": "revision", "head": "14d786d2c", "ahead": 0, "summary": "Delivered an interactive mockup and spacing breakdown.", "outputs": ["notes.md", "concept.html"] } }
+      ],
+      "feed": []
     }
   ]
 }

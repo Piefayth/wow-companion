@@ -3,7 +3,8 @@
 //! companion.
 use crate::{
     commands::{self, CardStatus, Column, Status},
-    machine::Stage,
+    machine::{EffectKind, Stage},
+    model::{Deliverable, Gate},
     store::Store,
 };
 use anyhow::{Context, Result, bail};
@@ -119,7 +120,7 @@ fn send(repo: &Path, slot: &str, payload: &Value) -> Result<()> {
 
 pub fn payload(st: &Status) -> Value {
     let of = |c: Column| st.cards.iter().filter(|x| x.column == c).collect::<Vec<_>>();
-    let (you, flight, queued, mut landed) = (of(Column::You), of(Column::InFlight), of(Column::Queued), of(Column::Landed));
+    let (you, flight, queued, mut done) = (of(Column::You), of(Column::InFlight), of(Column::Queued), of(Column::Done));
     let mode = if st.paused {
         "PAUSED"
     } else if st.hold.is_some() {
@@ -137,7 +138,7 @@ pub fn payload(st: &Status) -> Value {
             {"id": "k-active", "label": "In Flight", "value": flight.len().to_string()},
             {"id": "k-you", "label": "Waiting on You", "value": you.len().to_string(), "tone": if you.is_empty() { "good" } else { "bad" }},
             {"id": "k-queued", "label": "Queued", "value": queued.len().to_string()},
-            {"id": "k-landed", "label": "Landed", "value": landed.len().to_string()},
+            {"id": "k-done", "label": "Done", "value": done.len().to_string()},
             {"id": "k-cpu", "label": "CPU", "value": tickets}
         ]
     })];
@@ -150,6 +151,15 @@ pub fn payload(st: &Status) -> Value {
             .take(5)
             .map(|c| {
                 let why = match &c.state.stage {
+                    Stage::Gate { gate: Gate::Player } => {
+                        if c.task.deliverables.has(Deliverable::Action) {
+                            "Read plan and OK to run"
+                        } else if c.task.deliverables.has(Deliverable::Outputs) {
+                            "Review delivery and OK"
+                        } else {
+                            "Review and OK to merge"
+                        }
+                    }
                     Stage::Decide { reason } => reason.as_str(),
                     Stage::BaseBroken { report, .. } => report.as_str(),
                     _ => "parked",
@@ -179,21 +189,23 @@ pub fn payload(st: &Status) -> Value {
             .collect();
         sections.push(table("orch-queued", format!("Queued ({})", queued.len()), &["Card", "Pri", "Title", "State"], rows));
     }
-    if !landed.is_empty() {
-        landed.sort_by_key(|c| std::cmp::Reverse(c.since));
-        let lines: Vec<String> = landed
+    if !done.is_empty() {
+        done.sort_by_key(|c| std::cmp::Reverse(c.since));
+        let lines: Vec<String> = done
             .iter()
             .take(3)
             .map(|c| {
-                let commit = match &c.state.stage {
-                    Stage::Landed { commit } => commit.as_str(),
-                    Stage::Delivered => "delivered",
-                    _ => "",
+                let tag = match &c.state.stage {
+                    Stage::Done { landed: Some(commit), applied: Some(_) } => format!("{commit} + applied"),
+                    Stage::Done { landed: Some(commit), applied: None } => commit.clone(),
+                    Stage::Done { landed: None, applied: Some(_) } => "applied".into(),
+                    Stage::Done { landed: None, applied: None } => "delivered".into(),
+                    _ => String::new(),
                 };
-                format!("- {} ({commit}): {}", c.task.id, clip(&c.task.title, 55))
+                format!("- {} ({tag}): {}", c.task.id, clip(&c.task.title, 55))
             })
             .collect();
-        sections.push(json!({"kind": "text", "id": "orch-landed", "label": "Recently Landed", "body": lines.join("\n")}));
+        sections.push(json!({"kind": "text", "id": "orch-done", "label": "Recently Done", "body": lines.join("\n")}));
     }
     json!({"title": "WC Orch", "lead": st.base_branch, "sections": sections})
 }
@@ -201,9 +213,12 @@ pub fn payload(st: &Status) -> Value {
 fn stage_name(c: &CardStatus) -> String {
     match c.state.stage {
         Stage::Work => "work",
-        Stage::Check => "check",
-        Stage::Review => "review",
-        Stage::Ready => "ready to merge",
+        Stage::Gate { gate: Gate::Checks } => "checks",
+        Stage::Gate { gate: Gate::Review } => "review",
+        Stage::Gate { gate: Gate::Player } => "your OK",
+        Stage::Effect { effect: EffectKind::Merge } => "ready to merge",
+        Stage::Effect { effect: EffectKind::AfterMerge } => "finishing up",
+        Stage::Effect { effect: EffectKind::Apply } => "ready to run",
         _ => "",
     }
     .to_string()
@@ -228,11 +243,15 @@ mod tests {
     };
 
     fn card(id: &str, stage: Stage, slot: Option<&str>, since: u64) -> CardStatus {
-        let mut state = TaskState::new(Rules { tries: 3, max_batch: 4, review: false, deliver: crate::model::Deliver::Base });
+        let d = crate::model::Deliverables::default();
+        let gates = std::collections::BTreeSet::from([Gate::Checks]);
+        let r = Rules { tries: 3, max_batch: 4, deliverables: d, gates };
+        let mut state = TaskState::new(&r);
         state.stage = stage;
         state.slot = slot.map(String::from);
         CardStatus {
             task: Task { id: id.into(), title: format!("Title of {id}"), priority: "P1".into(), ..Default::default() },
+            gates: vec![Gate::Checks],
             column: commands::column(&state),
             state,
             since,
@@ -255,6 +274,7 @@ mod tests {
             priorities: crate::model::PRIORITIES,
             attachment_mimes: crate::store::attachment_mimes(),
             new_cards: Default::default(),
+            default_deliverables: Default::default(),
             paused: false,
             hold: None,
             tickets: Some(commands::Tickets { held: 3, budget: 20, waiting: 0, admit: true }),
@@ -264,8 +284,8 @@ mod tests {
                 card("parked", Stage::Parked, None, 1),
                 card("working", Stage::Work, Some("slot-1"), 1),
                 card("queued", Stage::Work, None, 1),
-                card("old", Stage::Landed { commit: "aaa".into() }, None, 10),
-                card("new", Stage::Landed { commit: "bbb".into() }, None, 20),
+                card("old", Stage::Done { landed: Some("aaa".into()), applied: None }, None, 10),
+                card("new", Stage::Done { landed: Some("bbb".into()), applied: None }, None, 20),
             ],
         };
         let p = payload(&st);
@@ -274,8 +294,8 @@ mod tests {
         assert_eq!(items[1]["value"], "1");
         assert_eq!(items[3]["value"], "1");
         assert_eq!(items[5]["value"], "3 of 20");
-        let landed = p["sections"].as_array().unwrap().iter().find(|s| s["id"] == "orch-landed").unwrap();
-        assert!(landed["body"].as_str().unwrap().starts_with("- new (bbb)"), "most recent first");
+        let done = p["sections"].as_array().unwrap().iter().find(|s| s["id"] == "orch-done").unwrap();
+        assert!(done["body"].as_str().unwrap().starts_with("- new (bbb)"), "most recent first");
     }
 
     #[test]
@@ -292,6 +312,7 @@ mod tests {
                 priorities: crate::model::PRIORITIES,
                 attachment_mimes: crate::store::attachment_mimes(),
                 new_cards: Default::default(),
+                default_deliverables: Default::default(),
                 paused: false,
                 hold: None,
                 tickets: Some(commands::Tickets { held, budget: 5, waiting: 0, admit: true }),
@@ -311,7 +332,7 @@ mod tests {
         assert!(should_push(Some(&s1), &s_chatter, Duration::from_secs(30)));
 
         // Stage change is structural: pushes after STRUCTURAL_MIN.
-        let s_stage = snapshot(&make(5, "$ cargo test", Stage::Check));
+        let s_stage = snapshot(&make(5, "$ cargo test", Stage::Gate { gate: Gate::Checks }));
         assert_ne!(s1.structural, s_stage.structural);
         assert!(!should_push(Some(&s1), &s_stage, Duration::from_secs(1)));
         assert!(should_push(Some(&s1), &s_stage, Duration::from_secs(2)));
