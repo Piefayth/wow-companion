@@ -63,3 +63,27 @@ local newer = F.PassDelta(base,cooled,f,pace)
 assert(not F.Resume(base,newer,species,f,pace), "mixed pass cursors")
 base.journal.A=2
 assert(not F.Resume(base,grid,species,f,pace), "restored a different pack prefix")
+
+-- The first species never appears. Its sibling needs the empty samples
+-- on both sides of a sighting to decide which disk won each cell.
+f=T.Facts()
+session(1)
+local absent,seen = F.Get(888,7),F.Get(123,7)
+absent.journal,seen.journal = {},{}
+sample(202,0)
+sample(206,1)
+sample(210,0)
+add({kind="layer"})
+sample(410,0)
+add({kind="layer"})
+sample(610,0)
+local empty=F.MergeLive(absent,f,7,m)
+local shared=F.MergeLive(seen,f,7,m)
+assert(shared.E==empty.E and not next(empty.Y))
+assert(not shared.Y[50][50] and shared.Y[50][51]>0 and not shared.Y[50][52])
+assert(shared.E[50][102]==1 and shared.open.n==empty.open.n)
+sample(610,1)
+local nextSeen=F.MergeLive(seen,f,7,m,nil,shared)
+local nextEmpty=F.MergeLive(absent,f,7,m,nil,empty)
+assert(nextSeen.E==nextEmpty.E and nextSeen.E~=shared.E and not next(nextEmpty.Y))
+assert(not nextSeen.Y[50][152] and nextSeen.Y[50][51]==shared.Y[50][51])

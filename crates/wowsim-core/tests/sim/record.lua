@@ -1,6 +1,5 @@
 -- Counts from 1,587 chunks of play on 2026-12-16. Spread each kind's
 -- cumulative total over three ticks per chunk, with kills before loot.
-local chunks = ...
 debug.counter(false)
 local H, M = Harvest, Harvest.Model
 local tick = debug.getregistry().dispatch.tick
@@ -96,7 +95,7 @@ function write.loot(i)
     assert(repeats == 0)
 end
 local order = {"life","edge","soft","at","unit","craft","speed","kill","loot"}
-for step = 1, chunks*steps do
+local function advance(step)
     if step > 1 then
         tick(900/steps)
         while H.HeightBusy() do tick(1/60) end
@@ -113,6 +112,9 @@ for step = 1, chunks*steps do
         for i = 1, due do write[kind](i) end
     end
 end
-FIRE("PLAYER_LOGOUT")
-assert(H.Chunks() == chunks, ("closed %d of %d chunks"):format(H.Chunks(), chunks))
-return math.floor(rates.kill * chunks * steps / duration)
+local recorded = 0
+function Record(chunks)
+    for step = recorded+1, chunks*steps do advance(step) end
+    recorded = chunks*steps
+    return math.floor(rates.kill * recorded / duration)
+end

@@ -31,17 +31,28 @@ fn save(s: &mut Session, names: &V) -> Vec<u8> {
     text.into_bytes()
 }
 
-fn journal(chunks: usize, names: &V) -> (Vec<u8>, V) {
+// One week, the original journal and thirteen weeks at the same rate.
+const SIZES: [usize; 3] = [540, 1587, 7021];
+
+fn journals(names: &V) -> [(usize, Vec<u8>, V); SIZES.len()] {
     session(&root(), &[], |s| {
         s.sim.manage_addons(&root(), &[], Saves::new()).unwrap();
         s.sim.load_addon("Harvest").unwrap();
         s.sim.event("PLAYER_ENTERING_WORLD", true).unwrap();
-        let kills = s
-            .sim
-            .eval_json(include_str!("record.lua"), "@journal", &json!(chunks))
-            .unwrap();
-        s.clean();
-        (save(s, names), kills)
+        s.lua(include_str!("record.lua"));
+        SIZES.map(|chunks| {
+            let kills = s.lua(&format!("return Record({chunks})"));
+            // Fork at each logout so the longer journals keep recording uninterrupted.
+            let live = (chunks != SIZES[SIZES.len() - 1]).then(|| s.sim.snapshot());
+            s.sim.event("PLAYER_LOGOUT", ()).unwrap();
+            s.lua(&format!("assert(Harvest.Chunks() == {chunks})"));
+            s.clean();
+            let data = save(s, names);
+            if let Some(live) = live {
+                s.sim.restore(&live);
+            }
+            (chunks, data, kills)
+        })
     })
 }
 
@@ -75,11 +86,8 @@ fn bounded_standalone_saves() {
         .collect();
     eager.sort();
     let mut footprint = None;
-    // One week, the original 1,587-chunk journal, and thirteen weeks at its rate.
-    for chunks in [540, 1587, 7021] {
+    for (chunks, data, kills) in journals(&installed["Harvest"]["account"]) {
         let mut saves: Saves = installed.keys().map(|k| (k.clone(), vec![])).collect();
-        let (data, kills) = journal(chunks, &installed["Harvest"]["account"]);
-        println!("{chunks} chunks recorded, {} bytes", data.len());
         saves.insert("Harvest".into(), data);
         for (phase, restored) in [("cold", 0), ("warm", chunks), ("patched", chunks + 1)] {
             saves = session(&root(), &[], |s| {

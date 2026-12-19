@@ -1869,6 +1869,9 @@ function KEPT.resume(key,base,facts,map,count,pause)
 		if grid then return C.Fused.Resume(base,grid,species,facts,pause) end
 	end
 end
+-- The immutable exposure rows identify the map replay. Reuse its encoded
+-- block while sibling views still hold those rows.
+local encoded = setmetatable({}, {__mode="k"})
 function KEPT.passesFor(key,base,view,facts,map)
 	if not C.Ready() or not view or view.cursor==0 then return end
 	local seq = T.Pass(facts,map,view.cursor).seq
@@ -1878,9 +1881,16 @@ function KEPT.passesFor(key,base,view,facts,map)
 	Store.want("keep","passes:"..key,Store.RANK.keep,function()
 		local address = base.source..":"..map
 		local grid,species = C.Fused.PassDelta(base,view,facts,pace)
-		local exposure = encodeLayer("exposure",address,version(address,"exposure"),grid)
+		local stamp = version(address,"exposure")
+		local exposure = encoded[view.E]
+		if not exposure or exposure.address~=address or exposure.tag~=stamp
+			or exposure.cursor~=grid.cursor or exposure.pack~=grid.pack then
+			exposure = {address=address,tag=stamp,cursor=grid.cursor,pack=grid.pack,
+				write=encodeLayer("exposure",address,stamp,grid)}
+			encoded[view.E] = exposure
+		end
 		local sightings = encodeLayer("passes",key,tag,species)
-		return function() exposure() sightings() end
+		return function() exposure.write() sightings() end
 	end,base,view.cursor,function() return C.Facts()==facts and tag==version(key,"passes") end)
 end
 -- Each life's region the last solve found (Places' T.Places known): a creature seen again keeps

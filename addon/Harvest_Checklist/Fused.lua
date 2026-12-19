@@ -437,7 +437,7 @@ local function change(grid, base, i, j, delta)
 	put(grid,i,j,value>0 and value or nil)
 end
 
-local function apply(e, base, s, m, through, pace, dirty, cells)
+local function apply(e, base, s, m, through, pace, dirty, cells, counts)
 	local x,y = s.x*m.w/1000,s.y*m.h/1000
 	local nx,ny = e.map.nx,e.map.ny
 	local n, pos = 0, 1
@@ -482,7 +482,7 @@ local function apply(e, base, s, m, through, pace, dirty, cells)
 		while prev and pos <= prev.n and prev[pos].key < c.key do pos = pos+1 end
 		local prior = prev and pos <= prev.n and prev[pos].key == c.key and prev[pos]
 		local old = prior and prior.w or 0
-		if not prior then change(e.E,base.E,i,j,1) end
+		if counts and not prior then change(counts,base.E,i,j,1) end
 		if prior and prior.d <= c.d then
 			c.d,c.w = prior.d,old
 		else
@@ -721,6 +721,16 @@ function F.Resume(base,grid,species,facts,pace)
 	if species.ranked then F.Rebuild(e,pace) end
 	return e
 end
+
+-- A map's pass prefix has one exposure grid. Keep only the last replay
+-- per journal, so switching species on that map reuses the same rows.
+local replays = setmetatable({}, {__mode="k"})
+local function sighted(s,npc)
+	for _,r in ipairs(s) do if r.npc==npc then return true end end
+end
+local function unpacked(s,through)
+	return not through or not s.seq or s.seq>through
+end
 function F.MergeLive(base, facts, ui, m, pace, previous)
 	if not facts then return base end
 	pace = pace or noop
@@ -735,25 +745,52 @@ function F.MergeLive(base, facts, ui, m, pace, previous)
 		e.merged = true
 	end
 	e.rev = rev
-	local dirty, cells = {}, {}
-	for k=(prior.cursor or 0)+1,last do
+	local first = (prior.cursor or 0)+1
+	local shared = replays[facts]
+	if shared and (shared.map~=base.map or shared.ui~=ui or shared.w~=m.w or shared.h~=m.h
+		or shared.through~=through or shared.start~=prior.E or shared.first~=first or shared.last~=last) then
+		shared = nil
+	end
+	local dirty, cells, counts = {}, {}
+	local epoch, pending, active, final
+	for k=first,last do
 		local s = C.Places.Pass(facts,ui,k)
-		if not through or not s.seq or s.seq>through then
-			if e.E == prior.E then
-				e.E,e.Y = copy(prior.E),copy(prior.Y)
+		if unpacked(s,through) then
+			if not final then
+				if not shared then counts = copy(prior.E) end
+				e.E,e.Y = counts or shared.E,copy(prior.Y)
 				e.art = e.art or e.map.art
+				if e.protocol ~= "mixed" then
+					e.protocol = e.protocol == "historical" and "mixed" or "synchronous"
+				end
+				e.merged = true
 			end
-			cells = apply(e,prior,s,m,through,pace,dirty,cells)
-			if e.protocol ~= "mixed" then
-				e.protocol = e.protocol == "historical" and "mixed" or "synchronous"
+			-- A break closes every disk. Within an epoch even an empty
+			-- sample can displace a sighting, so replay the whole epoch if
+			-- it touches this species, the incoming disk or the final disk.
+			if not final or epoch~=s.epoch then
+				epoch,pending,active = s.epoch,k,not final and prior.open
 			end
-			e.merged = true
+			final = k
+			if not shared or active or k==shared.final or sighted(s,e.npc) then
+				for i=pending,k do
+					local sample = i==k and s or C.Places.Pass(facts,ui,i)
+					if unpacked(sample,through) then
+						cells = apply(e,prior,sample,m,through,pace,dirty,cells,counts)
+					end
+				end
+				pending,active = k+1,true
+			end
 		end
 		if k%128==0 then pace() end
 	end
 	e.cursor = last
+	if counts then
+		replays[facts] = {map=base.map,ui=ui,w=m.w,h=m.h,through=through,start=prior.E,
+			first=first,last=last,final=final,E=counts}
+	end
 	if next(dirty) then
-		F.Rebuild(e,pace,dirty)
+		F.Rebuild(e,pace,not shared and dirty)
 		if sameRows(e.rows,prior.rows,pace) then e.rows = prior.rows end
 	end
 	-- The paint key excludes the cursor, open disk and exact counters.

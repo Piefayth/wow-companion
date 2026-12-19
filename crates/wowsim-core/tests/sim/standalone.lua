@@ -51,26 +51,34 @@ function Survey()
     local facts, jobs = C.Facts(), C.BookStore.jobs
     local pack = {schema=4, step=4, maps={}, entries={}}
     local entry = ENTRY("",0,0)
+    local species = {}
     for map, n in C.Checkpoint.Each(facts.passCount) do
         local m = C.Map(map)
         pack.maps[map] = {nx=math.ceil(m.w/4), ny=math.ceil(m.h/4), exposure="", protocol="none"}
+        species[map] = {}
         for i=1,n do
             for _, row in ipairs(C.Places.Pass(facts,map,i)) do
-                pack.entries[row.npc..":"..map] = entry
+                local key = row.npc..":"..map
+                species[map][row.npc], pack.entries[key] = key, entry
             end
         end
     end
     CompendiumPlaces = {shipped=pack}
     -- These jobs run to completion without a frame deadline.
     debug.counter(false)
-    for key in pairs(pack.entries) do
-        local id, map = key:match("^(%d+):(%d+)$")
-        map = tonumber(map)
-        C.BookLayers.resolveFused({npc=tonumber(id),maps={[map]=1}}, map, "map")
-        for _, slot in ipairs({"fused:"..key, "passes:"..key}) do
-            while jobs[slot] do WC.Step(jobs[slot], math.huge) end
+    for map, npcs in pairs(species) do
+        local exposure
+        for id, key in pairs(npcs) do
+            local e = {npc=id,maps={[map]=1}}
+            C.BookLayers.resolveFused(e, map, "map")
+            for _, slot in ipairs({"fused:"..key, "passes:"..key}) do
+                while jobs[slot] do WC.Step(jobs[slot], math.huge) end
+            end
+            assert(not C.LoadLog.jobError, C.LoadLog.jobError)
+            local grid = assert(C.BookLayers.peekFused(e,map)).E
+            assert(not exposure or grid == exposure, key)
+            exposure = grid
         end
-        assert(not C.LoadLog.jobError, C.LoadLog.jobError)
     end
     debug.counter()
 end
