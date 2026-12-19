@@ -175,6 +175,26 @@ pub fn wait_pipe(name: &str, ms: u32) -> bool {
     unsafe { WaitNamedPipeW(wide(&pipe_path(name)).as_ptr(), ms) != 0 }
 }
 
+/// Open the client end of a named pipe in overlapped mode so reads can be cancelled.
+pub fn open_pipe_overlapped(name: &str) -> io::Result<Owned> {
+    use std::os::windows::{fs::OpenOptionsExt, io::IntoRawHandle};
+    let path = pipe_path(name);
+    loop {
+        match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(FILE_FLAG_OVERLAPPED)
+            .open(&path)
+        {
+            Ok(f) => return Ok(Owned(f.into_raw_handle())),
+            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
+                wait_pipe(name, 5000);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 /// A named semaphore holding `tokens`, as a jobserver for one child process tree.
 pub fn semaphore(name: &str, tokens: u32) -> io::Result<Owned> {
     // SAFETY: a new named semaphore; max is at least 1 as Windows requires.
@@ -194,6 +214,11 @@ pub fn open_semaphore(name: &str) -> io::Result<Owned> {
 pub fn take(sem: &Owned, wait: bool) -> bool {
     // SAFETY: a live semaphore handle.
     unsafe { WaitForMultipleObjects(1, &sem.0, 0, if wait { INFINITE } else { 0 }) == WAIT_OBJECT_0 }
+}
+
+/// Wait for one semaphore token or `cancel`; returns true if a token was taken.
+pub fn take_or_cancel(sem: &Owned, cancel: &Owned) -> bool {
+    wait_any(&[sem.0, cancel.0]) == 0
 }
 
 pub fn give(sem: &Owned, n: u32) {
@@ -515,6 +540,24 @@ pub fn job() -> io::Result<Owned> {
     // SAFETY: no attributes, no name.
     let h = unsafe { CreateJobObjectW(null(), null()) };
     if h.is_null() { Err(io::Error::last_os_error()) } else { Ok(Owned(h)) }
+}
+
+/// A job object that kills every member if the runner dies, while still allowing intentional
+/// breakaway (shared daemons, breakaway tests).
+pub fn job_kill_on_close() -> io::Result<Owned> {
+    let owned = job()?;
+    let mut limits = ExtendedLimitInformation::default();
+    limits.basic.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+    // SAFETY: `owned` is a live job handle; `limits` matches class 9.
+    let ok = unsafe {
+        SetInformationJobObject(
+            owned.0,
+            JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+            &limits,
+            size_of::<ExtendedLimitInformation>() as u32,
+        )
+    };
+    if ok == 0 { Err(io::Error::last_os_error()) } else { Ok(owned) }
 }
 
 /// Put a process started suspended into `job`, then let it run: nothing it starts escapes.

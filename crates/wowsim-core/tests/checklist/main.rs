@@ -299,21 +299,6 @@ impl Drop for PooledGame {
     }
 }
 
-/// Respect `RUST_TEST_THREADS` (set by `wc-tickets`) for inner Rayon pools so a single test
-/// never oversubscribes 24 VMs and blows RAM when the ticket budget is smaller.
-fn test_threads() -> usize {
-    std::env::var("RUST_TEST_THREADS")
-        .ok()
-        .and_then(|s| s.parse::<usize>().ok())
-        .filter(|&n| n > 0)
-        .unwrap_or_else(|| {
-            std::thread::available_parallelism()
-                .map(usize::from)
-                .unwrap_or(4)
-        })
-        .clamp(1, 8)
-}
-
 #[path = "../shared/temp.rs"]
 mod temp;
 mod cache;

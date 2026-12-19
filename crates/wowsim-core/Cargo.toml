@@ -51,5 +51,5 @@ opt-level = 3
 
 [dev-dependencies]
 freetype-rs = "0.36"
-rayon = "1"
 sha2 = "0.10"
+wc-tickets = { path = "../wc-tickets" }

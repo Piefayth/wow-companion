@@ -1,7 +1,6 @@
 //! The player's private trading terminology must never appear in a release.
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::{Decompress, FlushDecompress, Status};
-use rayon::prelude::*;
 use regex::Regex;
 use std::{fs, path::Path, process::Command};
 
@@ -39,7 +38,8 @@ fn private_trading_terms_stay_out_of_shipped_text() {
     assert!(!files.is_empty());
     let word = Regex::new(r"(?i)\bfunds?\b").unwrap();
     let literal = Regex::new(r#""([A-Za-z0-9+/=]+)""#).unwrap();
-    files.par_lines().for_each(|path| {
+    let paths: Vec<&str> = files.lines().collect();
+    wc_tickets::par_for_each(&paths, usize::MAX, |&path| {
         // Client item names and recorded quest text are the game's own words.
         if path == "addon/WowCompanion_Items/Data.lua" || path.starts_with("addon/Compendium_EGLink/Data_questText_") {
             return;

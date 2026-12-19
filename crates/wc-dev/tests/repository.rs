@@ -1,5 +1,4 @@
 use fancy_regex::Regex as Pattern;
-use rayon::prelude::*;
 use regex::Regex;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -415,7 +414,10 @@ fn parts() {
     }
     assert!(!found.is_empty());
     let found: Vec<String> = found.into_iter().collect();
-    let mut missing: Vec<String> = found.par_iter().flat_map(|part| check_part(part)).collect();
+    let mut missing: Vec<String> = wc_tickets::par_map_init(&found, usize::MAX, || (), |_, _, part| check_part(part))
+        .into_iter()
+        .flatten()
+        .collect();
     missing.sort();
     assert!(missing.is_empty(), "parts missing entry-file header:\n{}", missing.join("\n"));
 }
@@ -491,30 +493,30 @@ fn plants() {
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
     assert!(!patches.is_empty());
-    let stale = patches
-        .par_iter()
-        .filter_map(|patch| {
-            let out = git().args(["apply", "--numstat", "-z"]).arg(patch).output().unwrap();
-            assert!(out.status.success());
-            let mut records = out.stdout.strip_suffix(&[0]).unwrap().split(|b| *b == 0);
-            while let Some(record) = records.next() {
-                let path = record.splitn(3, |b| *b == b'\t').nth(2).unwrap();
-                let targets = if path.is_empty() {
-                    vec![records.next().unwrap(), records.next().unwrap()]
-                } else {
-                    vec![path]
-                };
-                for target in targets {
-                    let p = root().join(std::str::from_utf8(target).unwrap());
-                    if p.is_file() {
-                        fs::read(p).unwrap();
-                    }
+    let stale: Vec<String> = wc_tickets::par_map_init(&patches, usize::MAX, || (), |_, _, patch| {
+        let out = git().args(["apply", "--numstat", "-z"]).arg(patch).output().unwrap();
+        assert!(out.status.success());
+        let mut records = out.stdout.strip_suffix(&[0]).unwrap().split(|b| *b == 0);
+        while let Some(record) = records.next() {
+            let path = record.splitn(3, |b| *b == b'\t').nth(2).unwrap();
+            let targets = if path.is_empty() {
+                vec![records.next().unwrap(), records.next().unwrap()]
+            } else {
+                vec![path]
+            };
+            for target in targets {
+                let p = root().join(std::str::from_utf8(target).unwrap());
+                if p.is_file() {
+                    fs::read(p).unwrap();
                 }
             }
-            let check = git().args(["apply", "--check"]).arg(patch).output().unwrap();
-            (!check.status.success()).then(|| format!("{} {}", patch.display(), String::from_utf8_lossy(&check.stderr)))
-        })
-        .collect::<Vec<_>>();
+        }
+        let check = git().args(["apply", "--check"]).arg(patch).output().unwrap();
+        (!check.status.success()).then(|| format!("{} {}", patch.display(), String::from_utf8_lossy(&check.stderr)))
+    })
+    .into_iter()
+    .flatten()
+    .collect();
     assert!(stale.is_empty(), "{}", stale.join("\n"));
 }
 

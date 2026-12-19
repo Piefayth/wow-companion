@@ -233,10 +233,14 @@ fn addon_runtime_inputs() {
         affected_cargo_suites(&set("crates/wc-orch/src/machine.rs")),
         [REPOSITORY, ORCH, ORCH_STACK]
     );
-    assert_eq!(
-        affected_cargo_suites(&set("crates/wc-tickets/src/lib.rs")),
-        [REPOSITORY, TESTS, CLI, TICKETS, ORCH, ORCH_STACK]
-    );
+    {
+        let mut expected = vec![REPOSITORY, TESTS, CLI, TICKETS, ORCH, ORCH_STACK];
+        expected.extend(WOWSIM_ALL);
+        assert_eq!(
+            affected_cargo_suites(&set("crates/wc-tickets/src/lib.rs")),
+            expected
+        );
+    }
     assert_eq!(
         affected_cargo_suites(&set("crates/agent-catalog/src/lib.rs")),
         [

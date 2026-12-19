@@ -1,5 +1,4 @@
 use super::*;
-use rayon::prelude::*;
 
 pub(super) fn rules() -> Game {
     let mut g = Game::model();
@@ -105,15 +104,19 @@ fn ground() {
             "n":n, "qx":qx, "qy":qy, "seen":seen, "want":want
         }));
     }
-    maps.par_chunks(maps.len().div_ceil(rayon::current_num_threads()))
-        .for_each(|batch| {
+    wc_tickets::par_for_each_init(
+        &maps,
+        usize::MAX,
+        || {
             let mut g = rules();
             g.fixture("grid");
-            for q in batch {
-                g.0.call_chunk_json("grid(...)", "@ground", q)
-                    .unwrap_or_else(|e| panic!("run {}: {e}", q["run"]));
-            }
-        })
+            g
+        },
+        |g, _, q| {
+            g.0.call_chunk_json("grid(...)", "@ground", q)
+                .unwrap_or_else(|e| panic!("run {}: {e}", q["run"]));
+        },
+    );
 }
 #[test]
 fn journal() {
@@ -171,12 +174,12 @@ fn plate_samples() {
 fn live_read() {
     let mut rng = Random::new(71346);
     let seeds: [u32; 6] = std::array::from_fn(|_| rng.below(1 << 30));
-    seeds.into_par_iter().for_each(|seed| {
+    wc_tickets::par_for_each(&seeds, usize::MAX, |&seed| {
         let answers = |live| {
             fold(&format!("SEED={seed} INTERLEAVE={live}"), "sessions", "").eval("return answers()")
         };
         assert_eq!(answers(true), answers(false), "seed {seed}");
-    })
+    });
 }
 #[test]
 fn inside() {
