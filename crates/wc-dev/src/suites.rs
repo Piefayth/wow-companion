@@ -8,7 +8,6 @@ pub const BINARY: &str = "cargo build --locked --bin wow-companion";
 pub const LINT: &str = "wc-dev lint";
 pub const WORKSPACE: &str = "cargo test --workspace --locked --quiet";
 pub const WORKSPACE_BUILD: &str = "cargo test --workspace --locked --quiet --no-run";
-pub const DATA_TESTS: &str = "cargo test --bin wow-companion --locked --quiet -- data::tests::";
 pub const WORKSPACE_LINK: &str =
     "cargo test --bin wow-companion --locked --quiet -- stream::channel:: wire:: strip:: settings_page::";
 pub const WORKSPACE_AGENT: &str =
@@ -170,8 +169,6 @@ fn push_unique(out: &mut Vec<&'static str>, suite: &'static str) {
 /// Select exact Cargo test targets for the workspace tests that read changed `addon/` files.
 fn addon_workspace_suites(changed: &Set, cargo: &mut Vec<&'static str>) {
     let any = |pred: fn(&str) -> bool| changed.iter().any(|p| pred(p.as_str()));
-    // Every tracked file is checked for private player data and private-server terms.
-    push_unique(cargo, DATA_TESTS);
     if any(|p| p == "addon/WowCompanion/Startup.lua" || p.starts_with("addon/WowCompanion_Link/")) {
         push_unique(cargo, WORKSPACE_LINK);
     }

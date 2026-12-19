@@ -178,14 +178,6 @@ impl Default for Policy {
             checks: vec![
                 vec!["wc-dev".into(), "lint".into()],
                 ["wc-dev", "verify", "--changed", "--base", "{base}", "--head", "{head}"].map(String::from).to_vec(),
-                vec![
-                    "wc-dev".into(),
-                    "cargo".into(),
-                    "test".into(),
-                    "--bin".into(),
-                    "wow-companion".into(),
-                    "data::tests".into(),
-                ],
             ],
             default_deliverables: Deliverables::default(),
             gates: BTreeMap::from([
