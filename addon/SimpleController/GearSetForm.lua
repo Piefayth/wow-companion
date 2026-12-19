@@ -25,6 +25,8 @@
 --    bags' destroy prompt does) and given back as the form closes.
 -- Nothing of Blizzard's is written but those sanctioned marks.
 
+local _, SC = ...
+
 local form = GearManagerPopupFrame
 local pane = PaperDollFrame and PaperDollFrame.EquipmentManagerPane
 if not (form and pane and form.BorderBox and SmartNavigation and SmartNavigation_MarkFrameSubSection
@@ -173,8 +175,7 @@ if PaperDollEquipmentManagerPane_Update then hooksecurefunc("PaperDollEquipmentM
 local dimmed = {}
 local dim = CreateFrame("Frame", nil, pane)
 dim:SetScript("OnUpdate", function()
-	local onNew = newSet and padUI() and SmartNavigation.GetCurrentButton
-		and SmartNavigation:GetCurrentButton() == newSet
+	local onNew = newSet and padUI() and SC.SmartNavButton() == newSet
 	for _, row in ipairs(pane.ScrollBox:GetFrames()) do
 		local bar = row.SelectedBar
 		if bar then

@@ -942,7 +942,7 @@ end
 
 -- the text box the keyboard would serve now
 local function focusedBox()
-	local box = GetCurrentKeyBoardFocus()
+	local box = SimpleController.KeyFocus()
 	if box and box.IsObjectType and box:IsObjectType("EditBox") and box:IsVisible() then
 		return box
 	end
@@ -995,7 +995,11 @@ SimpleControllerKeyboard = {
 local chatOwner, chatKey = CreateFrame("Frame"), nil
 chatOwner:SetScript("OnUpdate", function()
 	if InCombatLockdown() then return end
-	local key = not (SmartNavigation and SmartNavigation:IsShown()) and GetBindingKey("SIMPLECONTROLLER_KEYBOARD") or nil
+	local nav = SimpleController.SmartNav()
+	-- SmartNavigation becomes forbidden while anchored to a forbidden button (e.g.
+	-- TradeFrame's money input): keep OPENCHAT unbound rather than calling :IsShown().
+	local active = (SmartNavigation ~= nil and nav == nil) or (nav ~= nil and nav:IsShown())
+	local key = not active and GetBindingKey("SIMPLECONTROLLER_KEYBOARD") or nil
 	if key == chatKey then return end
 	ClearOverrideBindings(chatOwner)
 	if key then SetOverrideBinding(chatOwner, false, key, "OPENCHAT") end
@@ -1004,8 +1008,9 @@ end)
 
 -- the text box the controller's cursor is on, unfocused: the key focuses it
 local function cursorBox()
-	if focusedBox() or not (SmartNavigation and SmartNavigation:IsShown()) then return end
-	local b = SmartNavigation:GetCurrentButton()
+	local nav = SimpleController.SmartNav()
+	if focusedBox() or not (nav and nav:IsShown()) then return end
+	local b = SimpleController.SmartNavButton()
 	if b and b.IsObjectType and b:IsObjectType("EditBox") and b:IsVisible() then return b end
 end
 
