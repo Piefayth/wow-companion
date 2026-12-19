@@ -391,10 +391,10 @@ fn queued_jobs_run_on_tickets_and_the_next_waits_for_one() {
 #[test]
 fn a_killed_queued_job_returns_its_ticket() {
     let t = tickets("killed", 1);
-    let (child, mut out) = holder(&t);
+    let (mut child, mut out) = holder(&t);
     assert_eq!(line(&mut out), "enter");
-    let killed = Command::new("taskkill").args(["/F", "/T", "/PID", &child.id().to_string()]).output().unwrap();
-    assert!(killed.status.success(), "{killed:?}");
+    child.kill().unwrap();
+    let _ = child.wait();
     let next = t.cmd().args(["queue", "--", "python", "-I", "-c", "print('next')"]).output().unwrap();
     assert!(next.status.success(), "{next:?}");
     assert_eq!(String::from_utf8(next.stdout).unwrap().trim(), "next");
