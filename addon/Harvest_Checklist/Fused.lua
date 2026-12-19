@@ -659,55 +659,66 @@ function F.Ground(npc,ui,facts,m,pace)
 	return locations(base,facts,ui,m,pace).outline
 end
 
--- Persist only cells that differ from this pack. The open disk's distance
--- and winner are needed even when a pass did not change the painted ranks.
-function F.PassVersion(base,facts,pace)
+-- Exposure and the open disk's distances depend only on the map and pass
+-- prefix. Only sightings and the winners' weights depend on the species.
+local function passVersion(base,facts,pace)
 	local map = base.map
 	local hash = C.Sources.Digest
-	local sum = hash(base.data,nil,pace)
-	sum = hash(map.exposure,sum,pace)
+	local sum = hash(map.exposure,nil,pace)
 	sum = hash(map.open or "",sum,pace)
-	return table.concat({sum,map.nx,map.ny,map.art or "-",map.protocol or "-",F.PackedThrough(base,facts) or "-"},":")
+	return table.concat({sum,map.nx,map.ny,map.art or "-",map.protocol or "-",F.PackedThrough(base,facts) or "-"},":"),
+		hash(base.data,nil,pace)
 end
-function F.PassDelta(base,view,pace)
-	local out = {cursor=view.cursor,epoch=view.epoch,art=view.art,protocol=view.protocol,ranked=view.ranks~=nil}
-	for _,field in ipairs({"E","Y"}) do
-		local rows = {}
-		out[field] = rows
-		for j,row in pairs(view[field]) do
-			local before = base[field][j]
-			if row~=before then
-				local cells = {}
-				for i,v in pairs(row) do if not before or before[i]~=v then cells[i]=v end end
-				for i in pairs(before or {}) do if not row[i] then cells[i]=0 end end
-				if next(cells) then rows[j]=cells end
-			end
-			pace()
+local function difference(base,view,pace)
+	local rows = {}
+	for j,row in pairs(view) do
+		local before = base[j]
+		if row~=before then
+			local cells = {}
+			for i,v in pairs(row) do if not before or before[i]~=v then cells[i]=v end end
+			for i in pairs(before or {}) do if not row[i] then cells[i]=0 end end
+			if next(cells) then rows[j]=cells end
 		end
+		pace()
 	end
+	return rows
+end
+function F.PassDelta(base,view,facts,pace)
+	local pack,entry = passVersion(base,facts,pace)
+	local grid = {pack=pack,cursor=view.cursor,epoch=view.epoch,art=view.art,protocol=view.protocol,
+		E=difference(base.E,view.E,pace)}
+	local species = {pack=pack,entry=entry,cursor=view.cursor,ranked=view.ranks~=nil,Y=difference(base.Y,view.Y,pace)}
 	if view.open and view.open~=base.open then
-		out.open = {}
+		grid.open,species.weights = {},{}
 		for k=1,view.open.n do
 			local c=view.open[k]
-			out.open[k]={key=c.key,d=c.d,w=c.w}
+			grid.open[k]={key=c.key,d=c.d}
+			if c.w~=0 then species.weights[k]=c.w end
 		end
 	end
-	return out
+	return grid,species
 end
-function F.Resume(base,delta,pace)
+function F.Resume(base,grid,species,facts,pace)
+	local pack,entry = passVersion(base,facts,pace)
+	if grid.pack~=pack or species.pack~=pack or species.entry~=entry or grid.cursor~=species.cursor then return end
 	local e = copy(base)
-	e.cursor,e.epoch,e.art,e.protocol = delta.cursor,delta.epoch,delta.art,delta.protocol
-	if delta.open then e.open=delta.open e.open.n=#e.open end
-	for _,field in ipairs({"E","Y"}) do
+	e.cursor,e.epoch,e.art,e.protocol = grid.cursor,grid.epoch,grid.art,grid.protocol
+	if grid.open then
+		e.open={n=#grid.open}
+		for k,c in ipairs(grid.open) do e.open[k]={key=c.key,d=c.d,w=species.weights[k] or 0} end
+	end
+	local function restore(field,delta)
 		e[field] = copy(base[field])
-		for j,cells in pairs(delta[field]) do
+		for j,cells in pairs(delta) do
 			local row=copy(base[field][j] or {})
 			for i,v in pairs(cells) do row[i]=v>0 and v or nil end
 			e[field][j]=row
 			pace()
 		end
 	end
-	if delta.ranked then F.Rebuild(e,pace) end
+	restore("E",grid.E)
+	restore("Y",species.Y)
+	if species.ranked then F.Rebuild(e,pace) end
 	return e
 end
 function F.MergeLive(base, facts, ui, m, pace, previous)

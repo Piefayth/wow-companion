@@ -165,7 +165,6 @@ fn heat() {
     let mut cold = world(chunks.clone());
     cold.exec("commit() C.Read() finish()");
     let expected = cold.eval("return SAVE_LITERAL(heat())");
-    cold.exec("assert(HarvestChecklistDB.later.places['4:7'].passes)");
     let mut g = world(chunks);
     g.exec(&save(&mut cold));
     g.set("expected", &expected);

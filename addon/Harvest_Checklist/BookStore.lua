@@ -300,7 +300,7 @@ local function savePlaceAnswer(key, p)
 	answers["place:npc:" .. key] = { facts = facts, rev = rev, value = compactPlace(p) }
 end
 
-local KEPT = {base=1,tiers=2,extent=1,heat=2,passes=1,regions=1,looks=1}
+local KEPT = {base=1,tiers=2,extent=1,heat=2,passes=1,exposure=1,regions=1,looks=1}
 Store.checkpoint = KEPT
 -- whether a creature that moves has no walking ground yet (Places' T.Tiers being made, none carried)
 function Store.walksUnknown(p) return p.moved and p.tiers == nil and p.weak == nil end
@@ -1801,27 +1801,27 @@ C.OnReset("later", function() HarvestChecklistDB.later = nil end)
 -- Only personal geometry belongs in base. Claims and packed stations are
 -- joined at read time. Optional products never participate in a base hit.
 local K = C.Checkpoint
+local LAYER_FORMAT = K.FORMAT..":2"
 local function layers(key)
 	local db = HarvestChecklistDB
 	local _,_,install,manifest = Src.HarvestChunks()
 	local gen = manifest and manifest.generation
 	local k = db.later
-	if type(k)~="table" or k.format~=K.FORMAT or k.install~=install or k.generation~=gen
+	if type(k)~="table" or k.format~=LAYER_FORMAT or k.install~=install or k.generation~=gen
 		or k.build~=R.Build() or type(k.places)~="table" then
-		k = {format=K.FORMAT,install=install,generation=gen,build=R.Build(),places={}}
+		k = {format=LAYER_FORMAT,install=install,generation=gen,build=R.Build(),places={}}
 		db.later = k
 	end
 	return type(k.places[key])=="table" and k.places[key] or {},k.places
 end
 local function version(key,layer,p)
-	local id,map = key:match("^(%d+):(%d+)$")
+	local id,map = key:match("^(%w+):(%d+)$")
 	id,map = tonumber(id),tonumber(map)
 	local m,f = C.Map(map),C.Facts()
 	if not m then return end
 	local tag = ("%d:%d:%.17g:%.17g:%s"):format(KEPT[layer],KEPT.base,m.w,m.h,tostring(R.MapArtID(map)))
-	-- a pass and a life's region say for themselves what they cover: a cursor, a count of bounds; a
-	-- region's shapes are drawn at the solver's squares and its search's step
-	if layer=="passes" then return tag end
+	-- Passes carry their cursor and regions their count of bounds.
+	if layer=="passes" or layer=="exposure" then return tag end
 	if layer=="regions" then return tag..":"..G.SHAPE..":"..G.STEP end
 	tag = tag..":"..T.EvidenceRev(f,id,map)
 	if layer=="base" then return tag end
@@ -1855,11 +1855,13 @@ local function encodeLayer(layer,key,tag,value)
 		row[layer],all[key] = blob,row
 	end
 end
-function KEPT.resume(key,base,facts,count)
+function KEPT.resume(key,base,facts,map,count)
 	if not (count and C.Ready() and C.ReadRestored()) then return end
-	local delta = readLayer(layers(key),key,"passes")
-	if delta and delta.cursor<=count and delta.pack==C.Fused.PassVersion(base,facts,pace) then
-		return C.Fused.Resume(base,delta,pace)
+	local species = readLayer(layers(key),key,"passes")
+	if species and species.cursor<=count then
+		local address = base.source..":"..map
+		local grid = readLayer(layers(address),address,"exposure")
+		if grid then return C.Fused.Resume(base,grid,species,facts,pace) end
 	end
 end
 function KEPT.passesFor(key,base,view,facts,map)
@@ -1869,9 +1871,11 @@ function KEPT.passesFor(key,base,view,facts,map)
 	if not seq or not before or seq>before then return end
 	local tag = version(key,"passes")
 	Store.want("keep","passes:"..key,Store.RANK.keep,function()
-		local delta = C.Fused.PassDelta(base,view,pace)
-		delta.pack = C.Fused.PassVersion(base,facts,pace)
-		return encodeLayer("passes",key,tag,delta)
+		local address = base.source..":"..map
+		local grid,species = C.Fused.PassDelta(base,view,facts,pace)
+		local exposure = encodeLayer("exposure",address,version(address,"exposure"),grid)
+		local sightings = encodeLayer("passes",key,tag,species)
+		return function() exposure() sightings() end
 	end,base,view.cursor,function() return C.Facts()==facts and tag==version(key,"passes") end)
 end
 -- Each life's region the last solve found (Places' T.Places known): a creature seen again keeps
