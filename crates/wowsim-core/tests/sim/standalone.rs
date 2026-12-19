@@ -119,7 +119,7 @@ fn standalone_lifecycle() {
                 "cold" => {
                     original_build = build.clone();
                     s.lua(include_str!("../checklist/spatial.lua"));
-                    s.lua("Survey(true)");
+                    s.lua("Survey()");
                     s.lua(&format!(
                         "assert(HarvestChecklistDB.later.build == {build:?} and next(HarvestChecklistDB.later.places))"
                     ));
@@ -129,6 +129,8 @@ fn standalone_lifecycle() {
                     s.lua(&format!(
                         "assert(HarvestChecklistDB.later.build == {build:?} and next(HarvestChecklistDB.later.places))"
                     ));
+                    s.lua(include_str!("../checklist/spatial.lua"));
+                    s.lua("Survey()");
                 }
                 "patched" => {
                     assert_ne!(build, original_build);
@@ -138,7 +140,7 @@ fn standalone_lifecycle() {
                     s.lua(&format!(
                         "assert(HarvestChecklistDB.later.build == {original_build:?})"
                     ));
-                    s.lua("Survey(true)");
+                    s.lua("Survey()");
                     s.lua(&format!(
                         "local k = HarvestChecklistDB.later assert(k.build == {build:?} and next(k.places))"
                     ));
@@ -261,7 +263,13 @@ fn harvest_pruning() {
     );
 }
 
-fn check_revisit(label: &str, before: &V, after: &V, want_entries: usize, exact_step: Option<u64>) {
+fn check_revisit(
+    label: &str,
+    before: &V,
+    after: &V,
+    want_entries: usize,
+    expected: impl Fn(u64) -> u64,
+) {
     let b = before.as_object().unwrap();
     let a = after.as_object().unwrap();
     assert_eq!(b.len(), want_entries, "{label} entry count");
@@ -282,11 +290,7 @@ fn check_revisit(label: &str, before: &V, after: &V, want_entries: usize, exact_
                 .unwrap_or_else(|| panic!("{label} {key} missing cell {cell}"))
                 .as_u64()
                 .unwrap();
-            if let Some(step) = exact_step {
-                assert_eq!(n2, n1 + step, "{label} {key} cell {cell}: {n1} -> {n2}");
-            } else {
-                assert!(n2 > n1, "{label} {key} cell {cell} did not increment: {n1} -> {n2}");
-            }
+            assert_eq!(n2, expected(n1), "{label} {key} cell {cell}: {n1} -> {n2}");
         }
     }
 }
@@ -309,7 +313,7 @@ fn grid_storage() {
         s.pack.boot_installed(s.sim, saves).unwrap();
         s.lua("WaitJournal()");
         s.lua(include_str!("../checklist/spatial.lua"));
-        s.lua("Survey(true)");
+        s.lua("Survey()");
         let first = s.lua("return GridSnapshot(2, 4, 1)");
         s.lua("RecordPass(2, 2, false)");
         s.sim.event("PLAYER_LOGOUT", ()).unwrap();
@@ -325,7 +329,7 @@ fn grid_storage() {
         s.pack.boot_installed(s.sim, saves).unwrap();
         s.lua("WaitJournal()");
         s.lua(include_str!("../checklist/spatial.lua"));
-        s.lua("Survey(false)");
+        s.lua("Survey()");
         let second = s.lua("return GridSnapshot(2, 4, 2)");
         s.sim.event("PLAYER_LOGOUT", ()).unwrap();
         s.lua("CheckReads()");
@@ -333,6 +337,7 @@ fn grid_storage() {
         second
     });
 
-    check_revisit("exposure", &first["exposures"], &second["exposures"], 2, Some(1));
-    check_revisit("passes", &first["passes"], &second["passes"], 4, None);
+    // Exposure E counts visits (+1); sighting weights Y (UNIT = 2^32 per pass) double on an identical revisit.
+    check_revisit("exposure", &first["exposures"], &second["exposures"], 2, |n| n + 1);
+    check_revisit("passes", &first["passes"], &second["passes"], 4, |n| n * 2);
 }

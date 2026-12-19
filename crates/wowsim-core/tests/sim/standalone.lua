@@ -113,41 +113,42 @@ function CheckJournal(n, restored, kills)
     assert((HarvestChecklist.ReadRestored() or 0) == restored)
     local C, total = HarvestChecklist, 0
     for _, row in C.Checkpoint.Each(C.Journal("book").npcs) do total = total + (row.kills or 0) end
-    assert(total == kills, total .. " kills, expected " .. kills)
+    assert(total == kills, total.." kills, expected "..kills)
 end
 
--- Supply the shipped place index for the recorded population and resolve each
--- species so HarvestChecklistDB.later.places stores exposure and passes.
-function Survey(checkShared)
+-- Supply the shipped place index for the recorded population. Request each
+-- map overlay so the logout file includes every species' matched passes.
+function Survey()
     local C = HarvestChecklist
     local facts, jobs = C.Facts(), C.BookStore.jobs
-    local pack = { schema = 4, step = 4, maps = {}, entries = {} }
-    local entry = ENTRY("", 0, 0)
+    local pack = {schema=4, step=4, maps={}, entries={}}
+    local entry = ENTRY("",0,0)
     local species = {}
     for map, n in C.Checkpoint.Each(facts.passCount) do
         local m = C.Map(map)
-        pack.maps[map] = { nx = math.ceil(m.w / 4), ny = math.ceil(m.h / 4), exposure = "", protocol = "none" }
+        pack.maps[map] = {nx=math.ceil(m.w/4), ny=math.ceil(m.h/4), exposure="", protocol="none"}
         species[map] = {}
-        for i = 1, n do
-            for _, row in ipairs(C.Places.Pass(facts, map, i)) do
-                local key = row.npc .. ":" .. map
+        for i=1,n do
+            for _, row in ipairs(C.Places.Pass(facts,map,i)) do
+                local key = row.npc..":"..map
                 species[map][row.npc], pack.entries[key] = key, entry
             end
         end
     end
-    CompendiumPlaces = { shipped = pack }
+    CompendiumPlaces = {shipped=pack}
+    -- These jobs run to completion without a frame deadline.
     debug.counter(false)
     for map, npcs in pairs(species) do
         local exposure
         for id, key in pairs(npcs) do
-            local e = { npc = id, maps = { [map] = 1 } }
+            local e = {npc=id,maps={[map]=1}}
             C.BookLayers.resolveFused(e, map, "map")
-            for _, slot in ipairs({ "fused:" .. key, "passes:" .. key }) do
+            for _, slot in ipairs({"fused:"..key, "passes:"..key}) do
                 while jobs[slot] do WC.Step(jobs[slot], math.huge) end
             end
             assert(not C.LoadLog.jobError, C.LoadLog.jobError)
-            local grid = assert(C.BookLayers.peekFused(e, map)).E
-            if checkShared then assert(not exposure or grid == exposure, key) end
+            local grid = assert(C.BookLayers.peekFused(e,map)).E
+            assert(not exposure or grid == exposure, key)
             exposure = grid
         end
     end
@@ -203,7 +204,7 @@ function WaitJournal()
         if r.ended then return end
         assert(last ~= r.work, "journal stalled")
         last = r.work
-        for _ = 1, 60 do tick(1 / 60) end
+        for _ = 1, 60 do tick(1/60) end
     end
 end
 
@@ -215,10 +216,10 @@ function Page()
 end
 
 function Standalone()
-    local absent = { WowCompanion_Agent = true, WowCompanion_Link = true, WowCompanion_Mailbox = true, Harvest_Archive = true }
+    local absent = {WowCompanion_Agent=true, WowCompanion_Link=true, WowCompanion_Mailbox=true, Harvest_Archive=true}
     local function available(name)
         if absent[name] or not A.DoesAddOnExist(name) then return false end
-        for _, dep in ipairs({ A.GetAddOnDependencies(name) }) do
+        for _, dep in ipairs({A.GetAddOnDependencies(name)}) do
             if not available(dep) then return false end
         end
         return true
@@ -227,7 +228,7 @@ function Standalone()
     local function variables(name, scope)
         local names = {}
         for var in (A.GetAddOnMetadata(name, scope) or ""):gmatch("[%w_]+") do
-            names[#names + 1] = var
+            names[#names+1] = var
         end
         return names
     end
@@ -239,8 +240,8 @@ function Standalone()
             character = variables(name, "SavedVariablesPerCharacter"),
             eager = not A.IsAddOnLoadOnDemand(name),
         }
-        for _, dep in ipairs({ A.GetAddOnDependencies(name) }) do include(dep) end
-        for _, dep in ipairs({ A.GetAddOnOptionalDependencies(name) }) do
+        for _, dep in ipairs({A.GetAddOnDependencies(name)}) do include(dep) end
+        for _, dep in ipairs({A.GetAddOnOptionalDependencies(name)}) do
             if A.GetAddOnMetadata(dep, "Group") == "WowCompanion" and available(dep) then
                 include(dep)
             end
@@ -249,6 +250,6 @@ function Standalone()
     include("WowCompanion_Compendium")
     assert(installed.Harvest and installed.Harvest_Checklist)
     assert(defined["WC.Companion"] == "WowCompanion_Agent")
-    return { installed = installed, owners = defined }
+    return {installed=installed, owners=defined}
 end
 watch(_G, "")

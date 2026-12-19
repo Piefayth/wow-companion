@@ -698,6 +698,7 @@ function F.PassDelta(base,view,facts,pace)
 	end
 	return grid,species
 end
+local resumed = setmetatable({}, {__mode="k"})
 function F.Resume(base,grid,species,facts,pace)
 	local pack,entry = passVersion(base,facts,pace)
 	if grid.pack~=pack or species.pack~=pack or species.entry~=entry or grid.cursor~=species.cursor then return end
@@ -716,7 +717,13 @@ function F.Resume(base,grid,species,facts,pace)
 			pace()
 		end
 	end
-	restore("E",grid.E)
+	local hit = facts and resumed[facts]
+	if hit and hit.map==base.map and hit.base==base.E and hit.pack==pack and hit.cursor==grid.cursor then
+		e.E = hit.E
+	else
+		restore("E",grid.E)
+		if facts then resumed[facts] = {map=base.map,base=base.E,pack=pack,cursor=grid.cursor,E=e.E} end
+	end
 	restore("Y",species.Y)
 	if species.ranked then F.Rebuild(e,pace) end
 	return e
@@ -747,8 +754,8 @@ function F.MergeLive(base, facts, ui, m, pace, previous)
 	e.rev = rev
 	local first = (prior.cursor or 0)+1
 	local shared = replays[facts]
-	if shared and (shared.map~=base.map or shared.ui~=ui or shared.w~=m.w or shared.h~=m.h
-		or shared.through~=through or shared.start~=prior.E or shared.first~=first or shared.last~=last) then
+	if shared and (shared.map~=base.map or shared.base~=base.E or shared.ui~=ui or shared.w~=m.w or shared.h~=m.h
+		or shared.through~=through or shared.last~=last) then
 		shared = nil
 	end
 	local dirty, cells, counts = {}, {}
@@ -786,8 +793,8 @@ function F.MergeLive(base, facts, ui, m, pace, previous)
 	end
 	e.cursor = last
 	if counts then
-		replays[facts] = {map=base.map,ui=ui,w=m.w,h=m.h,through=through,start=prior.E,
-			first=first,last=last,final=final,E=counts}
+		replays[facts] = {map=base.map,base=base.E,ui=ui,w=m.w,h=m.h,through=through,
+			last=last,final=final,E=counts}
 	end
 	if next(dirty) then
 		F.Rebuild(e,pace,not shared and dirty)
