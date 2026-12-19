@@ -813,7 +813,7 @@ end
 function FX.searching() return next(FX.searches)~=nil end
 function FX.asked(s) return FX.searches[s or FX]~=nil end
 
-local HONOR_CURRENCY = Constants and Constants.CurrencyConsts and Constants.CurrencyConsts.HONOR_CURRENCY_ID
+local HONOR_CURRENCY = Constants.CurrencyConsts.HONOR_CURRENCY_ID
 
 -- The quick picks: a need, and what answers it: a service, a vendor ware class or currency cost, or
 -- a fact of a kind of thing (Book's B.FACTS: a vendor that repairs; a trainer of a kind the game
@@ -883,10 +883,10 @@ local function itemMatchesSells(id, kind)
 	return false
 end
 local function rowCostsCurrency(r, currencyID)
-	if type(r) ~= "table" or not currencyID then return false end
-	if r.currencies and r.currencies ~= "" then
+	if type(r) ~= "table" then return false end
+	if r.currencies then
 		for _, c in ipairs(Fmt.costsOf(r.currencies)) do
-			if c[1] == currencyID and (c[2] or 0) > 0 then return true end
+			if c[1] == currencyID and c[2] > 0 then return true end
 		end
 	end
 	if r.costs then
