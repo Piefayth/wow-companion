@@ -5,10 +5,11 @@ use crate::{
     machine::{Event, JobKind, Stage, TaskState},
     model::{DEFAULT_WORKER, PRIORITIES, Roles, Task},
     runner::View,
-    store::{Entry, FeedLine, SlotLive, Store},
+    store::{Attachment, Entry, FeedLine, MAX_ATTACHMENT_BYTES, SlotLive, Store, sniff_image},
 };
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use serde::Serialize;
+use std::path::Path;
 
 /// Reopen a card that waits on the player (decide, base broken, parked, or archived) with a fresh budget.
 pub fn grant(store: &Store, id: &str, answer: Option<String>) -> Result<()> {
@@ -82,8 +83,23 @@ pub fn stop(store: &Store, id: &str) -> Result<()> {
     })
 }
 
-pub fn enqueue(store: &Store, title: &str, priority: &str, notes: Option<String>) -> Result<String> {
+pub fn enqueue(
+    store: &Store,
+    title: &str,
+    priority: &str,
+    notes: Option<String>,
+    attachments: &[(String, Vec<u8>)],
+) -> Result<String> {
     check_priority(priority)?;
+    for (_, bytes) in attachments {
+        if bytes.is_empty() {
+            bail!("attachment is empty");
+        }
+        if bytes.len() > MAX_ATTACHMENT_BYTES {
+            bail!("attachment exceeds {} MiB limit", MAX_ATTACHMENT_BYTES / (1024 * 1024));
+        }
+        sniff_image(bytes)?;
+    }
     let mut id = String::new();
     store.edit_queue(|q| {
         let stem: String = title
@@ -97,11 +113,51 @@ pub fn enqueue(store: &Store, title: &str, priority: &str, notes: Option<String>
             .collect::<Vec<_>>()
             .join("-");
         id = (1..).map(|n| if n == 1 { stem.clone() } else { format!("{stem}-{n}") }).find(|c| q.tasks.iter().all(|t| &t.id != c)).unwrap_or_default();
+        // Write attachments while holding `.lock` before `queue.toml` is updated, so the runner
+        // can never launch the new card before its images are on disk.
+        for (name, bytes) in attachments {
+            store.add_attachment_holding_lock(&id, name, bytes)?;
+        }
         let roles = q.policy.new_cards.clone();
         q.tasks.push(Task { id: id.clone(), title: title.into(), priority: priority.into(), notes, roles, ..Default::default() });
         Ok(())
     })?;
     Ok(id)
+}
+
+/// Read an image file from disk for `attach` / `enqueue`, enforcing the size cap before reading.
+pub fn read_image_file(path: &Path) -> Result<(String, Vec<u8>)> {
+    let meta = std::fs::metadata(path).with_context(|| format!("reading {}", path.display()))?;
+    if meta.len() > MAX_ATTACHMENT_BYTES as u64 {
+        bail!("{} exceeds {} MiB limit", path.display(), MAX_ATTACHMENT_BYTES / (1024 * 1024));
+    }
+    let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "image".into());
+    Ok((name, bytes))
+}
+
+/// Attach an image to an existing non-landed card.
+pub fn attach(store: &Store, id: &str, filename: &str, bytes: &[u8]) -> Result<Attachment> {
+    let (_, state) = card_of(store, id)?;
+    if state.is_landed() {
+        bail!("{id} has already landed");
+    }
+    store.add_attachment(id, filename, bytes)
+}
+
+/// Attach an image file from disk to an existing non-landed card.
+pub fn attach_file(store: &Store, id: &str, path: &Path) -> Result<Attachment> {
+    let (name, bytes) = read_image_file(path)?;
+    attach(store, id, &name, &bytes)
+}
+
+/// Remove an attachment from an existing non-landed card.
+pub fn detach(store: &Store, id: &str, name: &str) -> Result<()> {
+    let (_, state) = card_of(store, id)?;
+    if state.is_landed() {
+        bail!("{id} has already landed");
+    }
+    store.remove_attachment(id, name)
 }
 
 pub fn set_priority(store: &Store, id: &str, priority: &str) -> Result<()> {
@@ -213,6 +269,8 @@ pub struct CardStatus {
     pub live: Option<SlotLive>,
     /// The running job's own latest `said` message, if any.
     pub said: Option<String>,
+    /// Number of images attached to the card.
+    pub attachments: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -290,6 +348,7 @@ pub fn status(store: &Store, hold: Option<String>) -> Result<Status> {
                 waiting: plan.waiting.remove(&task.id),
                 live: state.running.as_ref().and_then(|r| store.slot_live(&r.slot).filter(|l| l.job == r.job)),
                 said: state.running.as_ref().and_then(|r| store.latest_said(&task.id, &r.job)),
+                attachments: store.attachments(&task.id).len(),
                 task,
                 state,
             }
@@ -335,6 +394,7 @@ pub struct CardDetail {
     /// Every lifecycle event, oldest first.
     pub journal: Vec<crate::store::Entry>,
     pub feed: Vec<FeedLine>,
+    pub attachments: Vec<Attachment>,
 }
 
 pub fn card(store: &Store, id: &str) -> Result<CardDetail> {
@@ -348,6 +408,7 @@ pub fn card(store: &Store, id: &str) -> Result<CardDetail> {
         spec: store.spec(&task),
         journal: store.journal(id)?,
         feed: store.feed_tail(id, 200),
+        attachments: store.attachments(id),
         task,
         state,
         branch,
@@ -366,7 +427,7 @@ mod tests {
         let launched = |job: &str, kind| Event::Launched { job: job.into(), kind, slot: "slot-1".into() };
         let journal = [
             at(10, launched("1", JobKind::Work)),
-            at(70, Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new() } }),
+            at(70, Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![] } }),
             at(80, launched("2", JobKind::Check)),
             at(100, Event::Lost { job: "2".into() }),
             at(110, Event::Granted { answer: None }),
@@ -443,6 +504,8 @@ mod tests {
             .unwrap();
         std::fs::write(store.root.join("specs").join("blast.md"), "spec").unwrap();
         store.feed("blast", None, "info", "note");
+        let att = attach(&store, "blast", "screen.png", b"\x89PNG\r\n\x1a\nfake").unwrap();
+        assert_eq!(card(&store, "blast").unwrap().attachments, vec![att]);
 
         // Dependent card blocks archive & delete of `dep`.
         assert!(archive(&store, "dep").is_err());
@@ -459,11 +522,12 @@ mod tests {
         assert_eq!(sweep_archived(&store, archived_at + 14 * 86_400).unwrap(), vec!["old".to_string()]);
         assert!(!git::git_ok(&repo, &["rev-parse", "--verify", "--quiet", "refs/heads/orch/old"]));
 
-        // Manual delete removes queue entry, spec/feed/journal, and branch.
+        // Manual delete removes queue entry, spec/feed/journal/attachments, and branch.
         delete(&store, "blast").unwrap();
         assert!(card_of(&store, "blast").is_err());
         assert!(!store.root.join("specs").join("blast.md").exists());
         assert!(!store.root.join("feeds").join("blast.jsonl").exists());
+        assert!(!store.attachments_dir("blast").exists());
         assert!(!git::git_ok(&repo, &["rev-parse", "--verify", "--quiet", "refs/heads/orch/blast"]));
 
         let _ = std::fs::remove_dir_all(&root);

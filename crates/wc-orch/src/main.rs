@@ -57,7 +57,20 @@ enum Cmd {
         n: usize,
     },
     /// Reopen a card waiting on you (decide or parked) with a fresh budget.
-    Grant { id: String, answer: Vec<String> },
+    Grant {
+        id: String,
+        #[arg(long)]
+        attach: Vec<PathBuf>,
+        answer: Vec<String>,
+    },
+    /// Attach one or more image files to a card for the agent to see.
+    Attach {
+        id: String,
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+    },
+    /// Remove an attached image from a card.
+    Detach { id: String, name: String },
     /// Park a card and kill its job.
     Stop { id: String },
     /// Archive a non-running card (hides it from the board; auto-deletes after policy.archive_days).
@@ -70,6 +83,8 @@ enum Cmd {
         priority: String,
         #[arg(long)]
         notes: Option<String>,
+        #[arg(long)]
+        attach: Vec<PathBuf>,
     },
     Priority { id: String, priority: String },
     /// Which agents and models work and review a card.
@@ -209,11 +224,26 @@ fn main() -> Result<()> {
                 println!("[{}] ({}) {}", l.ts, l.kind, l.msg);
             }
         }
-        Cmd::Grant { id, answer } => commands::grant(&store, &id, Some(answer.join(" ")).filter(|a| !a.trim().is_empty()))?,
+        Cmd::Grant { id, attach, answer } => {
+            for path in &attach {
+                commands::attach_file(&store, &id, path)?;
+            }
+            commands::grant(&store, &id, Some(answer.join(" ")).filter(|a| !a.trim().is_empty()))?;
+        }
+        Cmd::Attach { id, files } => {
+            for path in &files {
+                let att = commands::attach_file(&store, &id, path)?;
+                println!("{}", att.name);
+            }
+        }
+        Cmd::Detach { id, name } => commands::detach(&store, &id, &name)?,
         Cmd::Stop { id } => commands::stop(&store, &id)?,
         Cmd::Archive { id } => commands::archive(&store, &id)?,
         Cmd::Delete { id } => commands::delete(&store, &id)?,
-        Cmd::Enqueue { title, priority, notes } => println!("{}", commands::enqueue(&store, &title, &priority, notes)?),
+        Cmd::Enqueue { title, priority, notes, attach } => {
+            let images: Vec<(String, Vec<u8>)> = attach.iter().map(|p| commands::read_image_file(p)).collect::<Result<_>>()?;
+            println!("{}", commands::enqueue(&store, &title, &priority, notes, &images)?);
+        }
         Cmd::Priority { id, priority } => commands::set_priority(&store, &id, &priority)?,
         Cmd::Assign { id, roles } => commands::assign(&store, &id, &roles.into())?,
         Cmd::Defaults { roles } => commands::set_defaults(&store, &roles.into())?,

@@ -239,6 +239,7 @@ mod tests {
             spent: commands::Spent::default(),
             live: None,
             said: None,
+            attachments: 0,
         }
     }
 

@@ -21,6 +21,8 @@ use std::{
 /// The board page, read from the checkout on every request so an edit shows on the next refresh.
 pub const BOARD_HTML: &str = "crates/wc-orch/board.html";
 const COOKIE_NAME: &str = "wc_orch_auth";
+/// Maximum HTTP request body accepted by the board (fits multiple screenshots on `/api/enqueue`).
+const MAX_REQUEST_BODY: usize = 32 << 20;
 const LOGIN_HTML: &str = r#"<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>WC Orch — Sign In</title>
@@ -156,15 +158,21 @@ struct Request {
     https: bool,
 }
 
-fn read_request(stream: &TcpStream) -> Result<Option<Request>> {
+enum ReadRequest {
+    Eof,
+    TooLarge,
+    Ok(Request),
+}
+
+fn read_request(stream: &TcpStream) -> Result<ReadRequest> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut line = String::new();
     if reader.read_line(&mut line)? == 0 {
-        return Ok(None);
+        return Ok(ReadRequest::Eof);
     }
     let mut parts = line.split_whitespace();
     let (Some(method), Some(target)) = (parts.next(), parts.next()) else {
-        return Ok(None);
+        return Ok(ReadRequest::Eof);
     };
     let (path, query) = match target.split_once('?') {
         Some((p, q)) => (p.to_string(), Some(q.to_string())),
@@ -179,7 +187,7 @@ fn read_request(stream: &TcpStream) -> Result<Option<Request>> {
         if let Some((k, v)) = header.split_once(':') {
             let (k, v) = (k.trim(), v.trim());
             if k.eq_ignore_ascii_case("content-length") {
-                length = v.parse().unwrap_or(0).min(1 << 20);
+                length = v.parse().unwrap_or(0);
             } else if k.eq_ignore_ascii_case("cookie") {
                 cookie = v.to_string();
             } else if k.eq_ignore_ascii_case("x-forwarded-proto") {
@@ -187,15 +195,40 @@ fn read_request(stream: &TcpStream) -> Result<Option<Request>> {
             }
         }
     }
+    if length > MAX_REQUEST_BODY {
+        return Ok(ReadRequest::TooLarge);
+    }
     let mut body = vec![0; length];
     reader.read_exact(&mut body)?;
-    Ok(Some(Request { method: method.to_string(), path, query, body, cookie, https }))
+    Ok(ReadRequest::Ok(Request { method: method.to_string(), path, query, body, cookie, https }))
+}
+
+fn decode_enqueue_attachments(v: &serde_json::Value) -> Result<Vec<(String, Vec<u8>)>> {
+    let Some(arr) = v.get("attachments") else {
+        return Ok(Vec::new());
+    };
+    let Some(items) = arr.as_array() else {
+        anyhow::bail!("attachments must be a list");
+    };
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let name = item["name"].as_str().unwrap_or("image").to_string();
+        let raw = item["data"].as_str().context("attachment missing base64 data")?;
+        let b64 = raw.split_once(";base64,").map_or(raw, |(_, rest)| rest);
+        let bytes = crate::store::b64_decode(b64).context("invalid base64 attachment")?;
+        out.push((name, bytes));
+    }
+    Ok(out)
 }
 
 fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let Some(req) = read_request(&stream)? else {
-        return respond(&mut stream, "400 Bad Request", "text/plain", b"bad request");
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+    let req = match read_request(&stream)? {
+        ReadRequest::Eof => return respond(&mut stream, "400 Bad Request", "text/plain", b"bad request"),
+        ReadRequest::TooLarge => {
+            return respond(&mut stream, "413 Payload Too Large", "application/json", br#"{"error":"request body too large"}"#);
+        }
+        ReadRequest::Ok(req) => req,
     };
     let page = req.method == "GET" && (req.path == "/" || req.path == "/index.html");
     // A one-tap link (/?token=…) or the login form sets the cookie.
@@ -218,12 +251,26 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
         };
     }
     let id = |prefix: &str| req.path.strip_prefix(prefix).map(percent_decode);
-    let json: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
+    let pair = |prefix: &str| {
+        req.path
+            .strip_prefix(prefix)
+            .and_then(|rest| rest.split_once('/'))
+            .map(|(a, b)| (percent_decode(a), percent_decode(b)))
+    };
+    // Raw binary image uploads do not carry JSON.
+    let json: serde_json::Value = if req.method == "POST" && !req.path.starts_with("/api/attach/") {
+        serde_json::from_slice(&req.body).unwrap_or_default()
+    } else {
+        serde_json::Value::Null
+    };
     let roles = || Ok::<_, anyhow::Error>(serde_json::from_value::<crate::model::Roles>(json.clone())?);
     let text = |key: &str| json[key].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    let err_json = |stream: &mut TcpStream, e: anyhow::Error| {
+        respond(stream, "400 Bad Request", "application/json", serde_json::json!({ "error": format!("{e:#}") }).to_string().as_bytes())
+    };
     let done = |stream: &mut TcpStream, r: Result<()>| match r {
         Ok(()) => respond(stream, "200 OK", "application/json", br#"{"ok":true}"#),
-        Err(e) => respond(stream, "400 Bad Request", "application/json", serde_json::json!({ "error": format!("{e:#}") }).to_string().as_bytes()),
+        Err(e) => err_json(stream, e),
     };
     match req.method.as_str() {
         "GET" if page => match std::fs::read(board.repo.join(BOARD_HTML)) {
@@ -236,6 +283,13 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
             Some(card) => respond(&mut stream, "200 OK", "application/json", &card),
             None => respond(&mut stream, "404 Not Found", "application/json", br#"{"error":"not found"}"#),
         },
+        "GET" if pair("/api/attachment/").is_some() => {
+            let (card_id, name) = pair("/api/attachment/").unwrap_or_default();
+            match board.store().and_then(|s| s.read_attachment(&card_id, &name)) {
+                Ok((bytes, mime)) => respond_with(&mut stream, "200 OK", mime, "private, max-age=3600", &bytes),
+                Err(_) => respond(&mut stream, "404 Not Found", "application/json", br#"{"error":"not found"}"#),
+            }
+        }
         "POST" if board.fixture.is_some() => respond(&mut stream, "409 Conflict", "application/json", br#"{"error":"fixture is read-only"}"#),
         "POST" if req.path == "/api/pause" => done(&mut stream, board.store().and_then(|s| s.set_paused(true))),
         "POST" if req.path == "/api/resume" => done(&mut stream, board.store().and_then(|s| s.set_paused(false))),
@@ -245,6 +299,18 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
         "POST" if id("/api/stop/").is_some() => done(&mut stream, board.store().and_then(|s| commands::stop(&s, &id("/api/stop/").unwrap_or_default()))),
         "POST" if id("/api/archive/").is_some() => done(&mut stream, board.store().and_then(|s| commands::archive(&s, &id("/api/archive/").unwrap_or_default()))),
         "POST" if id("/api/delete/").is_some() => done(&mut stream, board.store().and_then(|s| commands::delete(&s, &id("/api/delete/").unwrap_or_default()))),
+        "POST" if id("/api/attach/").is_some() => {
+            let card_id = id("/api/attach/").unwrap_or_default();
+            let name = req.query.as_deref().and_then(|q| form_field(q, "name")).unwrap_or_else(|| "image".into());
+            match board.store().and_then(|s| commands::attach(&s, &card_id, &name, &req.body)) {
+                Ok(att) => respond(&mut stream, "200 OK", "application/json", serde_json::json!({ "ok": true, "attachment": att }).to_string().as_bytes()),
+                Err(e) => err_json(&mut stream, e),
+            }
+        }
+        "POST" if pair("/api/detach/").is_some() => {
+            let (card_id, name) = pair("/api/detach/").unwrap_or_default();
+            done(&mut stream, board.store().and_then(|s| commands::detach(&s, &card_id, &name)))
+        }
         "POST" if id("/api/priority/").is_some() => done(
             &mut stream,
             board.store().and_then(|s| commands::set_priority(&s, &id("/api/priority/").unwrap_or_default(), &text("priority").unwrap_or_default())),
@@ -261,8 +327,15 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
         "POST" if req.path == "/api/enqueue" => match text("title") {
             None => respond(&mut stream, "400 Bad Request", "application/json", br#"{"error":"missing title"}"#),
             Some(title) => {
-                let id = board.store().and_then(|s| commands::enqueue(&s, &title, &text("priority").unwrap_or_else(|| "P1".into()), text("notes")))?;
-                respond(&mut stream, "200 OK", "application/json", serde_json::json!({ "ok": true, "id": id }).to_string().as_bytes())
+                let res = decode_enqueue_attachments(&json).and_then(|atts| {
+                    board
+                        .store()
+                        .and_then(|s| commands::enqueue(&s, &title, &text("priority").unwrap_or_else(|| "P1".into()), text("notes"), &atts))
+                });
+                match res {
+                    Ok(id) => respond(&mut stream, "200 OK", "application/json", serde_json::json!({ "ok": true, "id": id }).to_string().as_bytes()),
+                    Err(e) => err_json(&mut stream, e),
+                }
             }
         },
         _ => respond(&mut stream, "404 Not Found", "text/plain", b"not found"),
@@ -314,9 +387,16 @@ fn redirect(stream: &mut TcpStream, location: &str) -> Result<()> {
 }
 
 fn respond(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]) -> Result<()> {
+    respond_with(stream, status, content_type, "no-store", body)
+}
+
+fn respond_with(stream: &mut TcpStream, status: &str, content_type: &str, cache: &str, body: &[u8]) -> Result<()> {
     stream.write_all(
-        format!("HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", body.len())
-            .as_bytes(),
+        format!(
+            "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: {cache}\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .as_bytes(),
     )?;
     stream.write_all(body)?;
     stream.flush()?;
@@ -500,6 +580,85 @@ mod tests {
         let card: serde_json::Value = serde_json::from_str(card.split("\r\n\r\n").nth(1).unwrap()).unwrap();
         let kinds: Vec<&str> = card["feed"].as_array().unwrap().iter().filter_map(|l| l["kind"].as_str()).collect();
         assert!(kinds.contains(&"said") && kinds.contains(&"ran") && kinds.contains(&"edited"), "{kinds:?}");
+    }
+
+    fn post_bytes(port: u16, path: &str, body: &[u8], cookie: &str) -> Vec<u8> {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let head = format!("POST {path} HTTP/1.1\r\nCookie: {cookie}\r\nContent-Length: {}\r\n\r\n", body.len());
+        s.write_all(head.as_bytes()).unwrap();
+        s.write_all(body).unwrap();
+        let mut out = Vec::new();
+        s.read_to_end(&mut out).unwrap();
+        out
+    }
+
+    fn get_bytes(port: u16, request: &str) -> Vec<u8> {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.write_all(request.as_bytes()).unwrap();
+        let mut out = Vec::new();
+        s.read_to_end(&mut out).unwrap();
+        out
+    }
+
+    #[test]
+    fn attachments_upload_enqueue_serve_and_detach_over_http() {
+        let (store, port) = board("attachments", None);
+        let png = b"\x89PNG\r\n\x1a\nfake-png-bytes";
+        let jpg = b"\xFF\xD8\xFF\xE0fake-jpg-bytes";
+
+        // Enqueue with a base64 image saves card + image atomically.
+        let b64 = crate::store::b64_encode(png);
+        let enq_body = serde_json::json!({
+            "title": "Visual bug",
+            "priority": "P0",
+            "attachments": [{ "name": "screen.png", "data": format!("data:image/png;base64,{b64}") }]
+        })
+        .to_string();
+        let enq = post(port, "/api/enqueue", &enq_body, "");
+        assert!(enq.starts_with("HTTP/1.1 200") && enq.contains("visual-bug"), "{enq}");
+
+        // State reports attachment count; card detail lists it.
+        let state_raw = get(port, "GET /api/state HTTP/1.1\r\n\r\n");
+        let state: serde_json::Value = serde_json::from_str(state_raw.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        let vb = state["cards"].as_array().unwrap().iter().find(|c| c["task"]["id"] == "visual-bug").unwrap();
+        assert_eq!(vb["attachments"], 1);
+
+        let card_raw = get(port, "GET /api/card/visual-bug HTTP/1.1\r\n\r\n");
+        let card: serde_json::Value = serde_json::from_str(card_raw.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        let att_name = card["attachments"][0]["name"].as_str().unwrap().to_string();
+        assert!(att_name.starts_with("01-screen-") && att_name.ends_with(".png"));
+
+        // GET /api/attachment returns raw bytes with image/png and nosniff.
+        let img_resp = get_bytes(port, &format!("GET /api/attachment/visual-bug/{att_name} HTTP/1.1\r\n\r\n"));
+        let sep = img_resp.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let hdr = String::from_utf8_lossy(&img_resp[..sep]);
+        assert!(hdr.starts_with("HTTP/1.1 200"), "{hdr}");
+        assert!(hdr.contains("Content-Type: image/png"), "{hdr}");
+        assert!(hdr.contains("X-Content-Type-Options: nosniff"), "{hdr}");
+        assert_eq!(&img_resp[sep + 4..], png);
+
+        // Raw binary upload to an existing card works; non-image is rejected.
+        let up = String::from_utf8_lossy(&post_bytes(port, "/api/attach/c1?name=photo.jpg", jpg, "")).into_owned();
+        assert!(up.starts_with("HTTP/1.1 200") && up.contains("\"mime\":\"image/jpeg\""), "{up}");
+        let bad = String::from_utf8_lossy(&post_bytes(port, "/api/attach/c1?name=bad.html", b"<html>", "")).into_owned();
+        assert!(bad.starts_with("HTTP/1.1 400"), "{bad}");
+        let bad_enq = post(
+            port,
+            "/api/enqueue",
+            r#"{"title":"Should Not Exist","attachments":[{"name":"x.txt","data":"aGVsbG8="}]}"#,
+            "",
+        );
+        assert!(bad_enq.starts_with("HTTP/1.1 400"), "{bad_enq}");
+        assert!(store.queue().unwrap().tasks.iter().all(|t| t.id != "should-not-exist"), "invalid attachment must not enqueue card");
+
+        // Detach removes the image; subsequent GET returns 404; traversal returns 404.
+        assert!(post(port, &format!("/api/detach/visual-bug/{att_name}"), "", "").contains("\"ok\":true"));
+        assert!(get(port, &format!("GET /api/attachment/visual-bug/{att_name} HTTP/1.1\r\n\r\n")).starts_with("HTTP/1.1 404"));
+        assert!(get(port, "GET /api/attachment/visual-bug/..%2Fsecret.png HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 404"));
+
+        // Oversized Content-Length gets explicit 413 instead of silent truncation.
+        let too_big = get(port, "POST /api/attach/c1 HTTP/1.1\r\nContent-Length: 999999999\r\n\r\n");
+        assert!(too_big.starts_with("HTTP/1.1 413"), "{too_big}");
     }
 
     #[test]

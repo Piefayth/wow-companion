@@ -38,6 +38,9 @@ pub struct JobCard {
     pub model: Option<String>,
     pub prompt: String,
     pub resume: Option<String>,
+    /// Image files attached to this job's turn.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<PathBuf>,
     /// Base and head of the card's last passing check.
     pub passed: Option<(String, String)>,
 }
@@ -134,8 +137,13 @@ fn work(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) 
     git::commit_all(&dir, &format!("WIP: {} (committed by the orchestrator after the agent's turn)", card.id))?;
     let head = git::rev(&dir, "HEAD")?;
     let session = report.session.map(|id| Session { worker: card.worker.clone(), id });
+    let attachments: Vec<String> = card
+        .attachments
+        .iter()
+        .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .collect();
     Ok(match report.failure {
-        None => Outcome::Worked { session, head, summary: clip(report.last_message.trim(), 2000) },
+        None => Outcome::Worked { session, head, summary: clip(report.last_message.trim(), 2000), attachments },
         Some(reason) => Outcome::AgentFailed { session, reason },
     })
 }
@@ -169,6 +177,7 @@ fn run_agent(
         dir,
         prompt,
         resume,
+        attachments: &card.attachments,
         path_first: tools(job, dir),
         temp_dir: Some(&temp_dir),
         last_message: &last_message,

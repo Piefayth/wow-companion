@@ -1,5 +1,5 @@
 //! The orchestration directory. Each file has one writer:
-//! - `queue.toml`, `specs/<id>.md`: the player (and the board's player commands).
+//! - `queue.toml`, `specs/<id>.md`, `attachments/<id>/*`: the player (and the board's player commands).
 //! - `journal/<id>.jsonl`: a card's lifecycle events, the only record of its progress.
 //! - `feeds/<id>.jsonl`: what a card's jobs are doing, for people to read; never read for decisions.
 //! - `jobs/<job>.json`: the runner, describing one job for the process that runs it.
@@ -9,14 +9,25 @@ use crate::{
     machine::{Event, Rules, TaskState},
     model::{Policy, QueueFile, Task},
 };
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
+use sha1::{Digest, Sha1};
 use std::{
     fs::{self, File, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
+
+/// Maximum size of one uploaded image attachment (10 MiB).
+pub const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attachment {
+    pub name: String,
+    pub mime: String,
+    pub bytes: u64,
+}
 
 pub struct Store {
     pub root: PathBuf,
@@ -69,7 +80,7 @@ pub fn rules(task: &Task, policy: &Policy) -> Rules {
 
 impl Store {
     pub fn open(root: PathBuf) -> Result<Self> {
-        for d in ["journal", "feeds", "jobs", "slots", "logs", "specs"] {
+        for d in ["journal", "feeds", "jobs", "slots", "logs", "specs", "attachments"] {
             fs::create_dir_all(root.join(d)).with_context(|| format!("creating {}", root.join(d).display()))?;
         }
         Ok(Self { root })
@@ -237,7 +248,101 @@ impl Store {
         ] {
             let _ = fs::remove_file(p);
         }
+        let _ = fs::remove_dir_all(self.attachments_dir(id));
         Ok(())
+    }
+
+    pub fn attachments_dir(&self, id: &str) -> PathBuf {
+        self.root.join("attachments").join(id)
+    }
+
+    /// Every valid image attached to card `id`, sorted by filename (upload order).
+    pub fn attachments(&self, id: &str) -> Vec<Attachment> {
+        if !safe_segment(id) {
+            return Vec::new();
+        }
+        let Ok(entries) = fs::read_dir(self.attachments_dir(id)) else {
+            return Vec::new();
+        };
+        let mut out: Vec<Attachment> = entries
+            .flatten()
+            .filter_map(|e| {
+                let meta = e.metadata().ok()?;
+                if !meta.is_file() {
+                    return None;
+                }
+                let name = e.file_name().to_str()?.to_string();
+                let mime = mime_for_name(&name)?;
+                Some(Attachment { name, mime: mime.into(), bytes: meta.len() })
+            })
+            .collect();
+        out.sort_by(|a, b| a.name.cmp(&b.name));
+        out
+    }
+
+    /// Save one image under `attachments/<id>/`, sniffing format from magic bytes.
+    pub fn add_attachment(&self, id: &str, filename: &str, bytes: &[u8]) -> Result<Attachment> {
+        self.locked(|| self.add_attachment_holding_lock(id, filename, bytes))
+    }
+
+    /// Caller holds `.lock`.
+    pub fn add_attachment_holding_lock(&self, id: &str, filename: &str, bytes: &[u8]) -> Result<Attachment> {
+        if !safe_segment(id) {
+            bail!("invalid card id {id:?}");
+        }
+        if bytes.is_empty() {
+            bail!("attachment is empty");
+        }
+        if bytes.len() > MAX_ATTACHMENT_BYTES {
+            bail!("attachment exceeds {} MiB limit", MAX_ATTACHMENT_BYTES / (1024 * 1024));
+        }
+        let (ext, mime) = sniff_image(bytes)?;
+        let dir = self.attachments_dir(id);
+        fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+        let next = fs::read_dir(&dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.file_name().to_str()?.split('-').next()?.parse::<u32>().ok())
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let stem = clean_stem(filename);
+        let hash = short_hash(bytes);
+        let name = format!("{next:02}-{stem}-{hash}.{ext}");
+        write_atomic(&dir.join(&name), bytes)?;
+        Ok(Attachment { name, mime: mime.into(), bytes: bytes.len() as u64 })
+    }
+
+    /// Read an attached image's bytes and MIME type; rejects any path traversal or non-image name.
+    pub fn read_attachment(&self, id: &str, name: &str) -> Result<(Vec<u8>, &'static str)> {
+        let (path, mime) = self.checked_attachment_path(id, name)?;
+        let bytes = fs::read(&path).with_context(|| format!("reading attachment {id}/{name}"))?;
+        Ok((bytes, mime))
+    }
+
+    /// Remove an attached image from `attachments/<id>/`.
+    pub fn remove_attachment(&self, id: &str, name: &str) -> Result<()> {
+        let (path, _) = self.checked_attachment_path(id, name)?;
+        self.locked(|| {
+            fs::remove_file(&path).with_context(|| format!("removing attachment {id}/{name}"))?;
+            let dir = self.attachments_dir(id);
+            if fs::read_dir(&dir).ok().is_some_and(|mut it| it.next().is_none()) {
+                let _ = fs::remove_dir(dir);
+            }
+            Ok(())
+        })
+    }
+
+    fn checked_attachment_path(&self, id: &str, name: &str) -> Result<(PathBuf, &'static str)> {
+        if !safe_segment(id) || !safe_segment(name) {
+            bail!("invalid attachment path");
+        }
+        let Some(mime) = mime_for_name(name) else {
+            bail!("unsupported image filename {name:?}");
+        };
+        Ok((self.attachments_dir(id).join(name), mime))
     }
 
     /// Where a Codex job writes its last message.
@@ -287,6 +392,99 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+fn safe_segment(s: &str) -> bool {
+    !s.is_empty() && !s.starts_with('.') && !s.contains(['/', '\\', ':', '\0']) && !s.contains("..")
+}
+
+fn mime_for_name(name: &str) -> Option<&'static str> {
+    let ext = Path::new(name).extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "webp" => Some("image/webp"),
+        "gif" => Some("image/gif"),
+        _ => None,
+    }
+}
+
+/// Sniff image format from magic bytes so non-image payloads can never be stored or served.
+pub fn sniff_image(bytes: &[u8]) -> Result<(&'static str, &'static str)> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Ok(("png", "image/png"))
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Ok(("jpg", "image/jpeg"))
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Ok(("gif", "image/gif"))
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Ok(("webp", "image/webp"))
+    } else {
+        bail!("unsupported image format (expected PNG, JPEG, WebP, or GIF)")
+    }
+}
+
+fn clean_stem(filename: &str) -> String {
+    let base = filename.rsplit(['/', '\\']).next().unwrap_or(filename);
+    let stem = base.rsplit_once('.').map_or(base, |(s, _)| s);
+    let cleaned: String = stem
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .split('-')
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    let trimmed: String = cleaned.chars().take(40).collect();
+    let trimmed = trimmed.trim_matches('-');
+    if trimmed.is_empty() { "image".into() } else { trimmed.into() }
+}
+
+fn short_hash(bytes: &[u8]) -> String {
+    let digest = Sha1::digest(bytes);
+    format!("{:02x}{:02x}{:02x}", digest[0], digest[1], digest[2])
+}
+
+pub(crate) fn b64_encode(input: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(T[((n >> 18) & 63) as usize] as char);
+        out.push(T[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { T[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { T[(n & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
+pub(crate) fn b64_decode(input: &str) -> Result<Vec<u8>> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    for b in input.bytes() {
+        let v = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' | b'\r' | b'\n' | b' ' | b'\t' => continue,
+            _ => bail!("invalid base64 byte {b}"),
+        };
+        buf = (buf << 6) | (v as u32);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buf >> bits) as u8);
+            buf &= (1u32 << bits) - 1;
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,7 +502,7 @@ mod tests {
         let task = Task { id: "a".into(), title: "A".into(), ..Default::default() };
         let policy = Policy::default();
         store.record("a", Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() })?;
-        store.record("a", Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new() } })?;
+        store.record("a", Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![] } })?;
         assert_eq!(store.state(&task, &policy)?.stage, Stage::Check);
         assert_eq!(store.journal("a")?.len(), 2);
         assert!(store.journal("missing")?.is_empty());
@@ -348,5 +546,54 @@ mod tests {
         assert_eq!(store.latest_said("c", "j3"), None, "another job's said never leaks");
         assert_eq!(store.latest_said("missing", "j2"), None);
         Ok(())
+    }
+
+    #[test]
+    fn attachments_sniff_sanitize_order_and_guard_paths() -> Result<()> {
+        let store = Store::open(temp("attachments"))?;
+        let png = b"\x89PNG\r\n\x1a\nfake-png";
+        let jpg = b"\xFF\xD8\xFF\xE0fake-jpg";
+        let webp = b"RIFF\x00\x00\x00\x00WEBPvp8 ";
+        let gif = b"GIF89afake-gif";
+
+        let a1 = store.add_attachment("c1", r"C:\Users\me\My Screenshot (1).PNG", png)?;
+        assert!(a1.name.starts_with("01-my-screenshot-1-") && a1.name.ends_with(".png"), "{}", a1.name);
+        assert_eq!(a1.mime, "image/png");
+        let a2 = store.add_attachment("c1", "photo.jpeg", jpg)?;
+        assert!(a2.name.starts_with("02-photo-") && a2.name.ends_with(".jpg"), "{}", a2.name);
+        let a3 = store.add_attachment("c1", "", webp)?;
+        assert!(a3.name.starts_with("03-image-") && a3.name.ends_with(".webp"), "{}", a3.name);
+        let a4 = store.add_attachment("c1", "anim.gif", gif)?;
+        assert!(a4.name.starts_with("04-anim-") && a4.name.ends_with(".gif"), "{}", a4.name);
+
+        let list = store.attachments("c1");
+        assert_eq!(list.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), vec![a1.name.as_str(), a2.name.as_str(), a3.name.as_str(), a4.name.as_str()]);
+        let (read_bytes, read_mime) = store.read_attachment("c1", &a1.name)?;
+        assert_eq!((read_bytes.as_slice(), read_mime), (png.as_slice(), "image/png"));
+
+        // Reject non-image payloads, empty payloads, and path traversal.
+        assert!(store.add_attachment("c1", "evil.html", b"<script>alert(1)</script>").is_err());
+        assert!(store.add_attachment("c1", "empty.png", b"").is_err());
+        assert!(store.read_attachment("..", &a1.name).is_err());
+        assert!(store.read_attachment("c1", "../secret.png").is_err());
+        assert!(store.read_attachment("c1", "evil.html").is_err());
+
+        // Removing all attachments cleans up the empty directory; re-uploading different bytes gets a new hash.
+        for a in &list {
+            store.remove_attachment("c1", &a.name)?;
+        }
+        assert!(store.attachments("c1").is_empty());
+        assert!(!store.attachments_dir("c1").exists());
+        let a_new = store.add_attachment("c1", "My Screenshot (1).PNG", b"\x89PNG\r\n\x1a\ndifferent")?;
+        assert_ne!(a_new.name, a1.name, "different content produces a distinct filename");
+        Ok(())
+    }
+
+    #[test]
+    fn base64_roundtrip_matches_rfc_vectors() {
+        assert_eq!(b64_encode(b"hello world"), "aGVsbG8gd29ybGQ=");
+        assert_eq!(b64_decode("aGVsbG8gd29ybGQ=").unwrap(), b"hello world");
+        assert_eq!(b64_encode(b"a"), "YQ==");
+        assert_eq!(b64_decode("YQ==").unwrap(), b"a");
     }
 }

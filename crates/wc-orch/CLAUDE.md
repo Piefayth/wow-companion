@@ -13,7 +13,7 @@ The orchestrator: cards in `S:\wc-orch\queue.toml` become merged branches throug
 
 ## Running it
 - `wc-orch up` runs the board, the runner, the in-game panel and the tunnel from a copy under `S:\wc-orch\bin`, so the build output is never locked. A new build hands over to a new copy; jobs are their own processes and keep going. `wc-orch down` stops the stack, not the jobs.
-- Player commands: `wc-orch status | logs | grant <id> [answer] | stop <id> | enqueue | priority | assign <id> | defaults | slots <n> | pause | resume`. The board (`serve.rs`) calls the same `commands` functions.
+- Player commands: `wc-orch status | logs | grant <id> [answer] | stop <id> | enqueue | attach <id> <files...> | detach <id> <name> | priority | assign <id> | defaults | slots <n> | pause | resume`. The board (`serve.rs`) calls the same `commands` functions.
 - The board page is `board.html`, read from the checkout on every request. `wc-orch serve --fixture <status.json>` serves it read-only for UI work, and `wc-orch shot` screenshots it.
 
 ## Tests
