@@ -9,7 +9,7 @@
     { "cli": "agy", "label": "Gemini", "models": [["", "Default"], ["gemini-4-neon-high", "Neon High"]] }
   ],
   "default_worker": "codex",
-  "priorities": ["P0-PRE", "P0", "P1", "P2"],
+  "priorities": ["P0-PRE", "P0", "P1", "P2", "P3", "P4"],
   "new_cards": { "worker": null, "model": null, "reviewer": "claude", "review_model": "opus" },
   "hold": null,
   "tickets": { "held": 4, "budget": 20, "waiting": 0, "admit": true },

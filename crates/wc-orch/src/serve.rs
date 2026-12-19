@@ -534,6 +534,7 @@ mod tests {
         let (store, port) = board("actions", None);
         let state = get(port, "GET /api/state HTTP/1.1\r\n\r\n");
         let body: serde_json::Value = serde_json::from_str(state.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(body["priorities"], serde_json::json!(["P0-PRE", "P0", "P1", "P2", "P3", "P4"]));
         assert_eq!(body["cards"][0]["task"]["id"], "c1");
         assert_eq!(body["cards"][0]["state"]["stage"], "work");
         assert!(get(port, "GET /api/card/c1 HTTP/1.1\r\n\r\n").contains("\"journal\""));
@@ -543,7 +544,12 @@ mod tests {
         assert_eq!(crate::runner::View::read(&store).unwrap().states[0].stage, crate::machine::Stage::Parked);
         assert!(post(port, "/api/grant/c1", r#"{"answer":"go on"}"#, "").contains("\"ok\":true"));
         assert!(post(port, "/api/grant/c1", "", "").starts_with("HTTP/1.1 400"), "not waiting on you any more");
+        assert!(post(port, "/api/priority/c1", r#"{"priority":"P3"}"#, "").contains("\"ok\":true"));
+        assert_eq!(store.queue().unwrap().tasks[0].priority, "P3");
+        assert!(post(port, "/api/priority/c1", r#"{"priority":"P4"}"#, "").contains("\"ok\":true"));
+        assert_eq!(store.queue().unwrap().tasks[0].priority, "P4");
         assert!(post(port, "/api/priority/c1", r#"{"priority":"P0"}"#, "").contains("\"ok\":true"));
+        assert!(post(port, "/api/priority/c1", r#"{"priority":"P5"}"#, "").starts_with("HTTP/1.1 400"));
         assert!(post(port, "/api/priority/c1", r#"{"priority":"P9"}"#, "").starts_with("HTTP/1.1 400"));
         assert_eq!(store.queue().unwrap().tasks[0].priority, "P0");
         let assign = r#"{"worker":"agy","model":"gemini-4-neon-high","reviewer":"claude","review_model":"opus"}"#;
@@ -559,7 +565,10 @@ mod tests {
         assert!(post(port, "/api/slots", r#"{"slots":3}"#, "").contains("\"ok\":true"));
         assert_eq!(store.queue().unwrap().policy.max_wip, 3);
         assert!(post(port, "/api/enqueue", r#"{"title":"Fix the thing","priority":"P2"}"#, "").contains("fix-the-thing"));
-        assert!(post(port, "/api/enqueue", r#"{"title":"Someday idea","priority":"P2","parked":true}"#, "").contains("someday-idea"));
+        assert!(post(port, "/api/enqueue", r#"{"title":"Nice to have","priority":"P3"}"#, "").contains("nice-to-have"));
+        assert_eq!(store.queue().unwrap().tasks.iter().find(|t| t.id == "nice-to-have").unwrap().priority, "P3");
+        assert!(post(port, "/api/enqueue", r#"{"title":"Someday idea","priority":"P4","parked":true}"#, "").contains("someday-idea"));
+        assert_eq!(store.queue().unwrap().tasks.iter().find(|t| t.id == "someday-idea").unwrap().priority, "P4");
         let st = commands::status(&store, None).unwrap();
         assert_eq!(st.cards.iter().find(|c| c.task.id == "someday-idea").unwrap().state.stage, crate::machine::Stage::Parked);
         assert!(post(port, "/api/enqueue", r#"{"title":"After fix","depends_on":["fix-the-thing"]}"#, "").contains("after-fix"));
