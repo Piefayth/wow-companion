@@ -808,13 +808,12 @@ function roundsHtml(journal, running) {
   return `<ol class="rounds">${rounds.map((rs, i) => `<li><span class="rn">#${i + 1}</span>${rs.map(chip).join('')}</li>`).join('')}</ol>`;
 }
 
-// Where the card stands right now: git branch state, check/review status against current HEAD,
-// and the latest worker closing message — all derived from git + journal with zero LLM calls.
+// Landed cards show Outcome (approval summary + changed files); active cards show Where it stands.
 function standingsHtml(data, c) {
   const journal = data.journal || [];
   const branch = data.branch || { commits: [], diffstat: '' };
   const s = data.state, t = data.task;
-  if (!journal.length && !branch.commits.length) return '';
+  if (!journal.length && !branch.commits.length && !branch.diffstat) return '';
 
   let lastWork = null, lastWorkIdx = -1;
   let lastCheck = null, lastCheckIdx = -1;
@@ -827,10 +826,25 @@ function standingsHtml(data, c) {
     else if (o.outcome === 'approved' || o.outcome === 'must_fix' || o.outcome === 'no_verdict') { lastReview = o; lastReviewIdx = idx; }
   });
 
-  const rows = [];
   if (s.stage === 'landed') {
-    rows.push(['Branch', `<span class="s-ok">Landed at <code>${esc(s.commit)}</code></span>`]);
-  } else if (branch.commits.length) {
+    const summary = (lastReview && lastReview.outcome === 'approved' && lastReview.summary)
+      ? lastReview.summary
+      : (lastWork && lastWork.summary ? lastWork.summary : '');
+    let out = '';
+    if (summary) out += `<div class="summary-box">${md(summary)}</div>`;
+    if (branch.diffstat || branch.commits.length) {
+      const statLine = (branch.diffstat || '').trim().split('\n').pop() || plural(branch.commits.length, 'commit');
+      const list = branch.commits.length
+        ? `<ul class="commits">${branch.commits.map(([h, sub]) => `<li><code>${esc(h)}</code><span>${esc(sub)}</span></li>`).join('')}</ul>`
+        : '';
+      const stat = branch.diffstat ? `<pre>${esc(branch.diffstat)}</pre>` : '';
+      out += `<details class="fold" open><summary><em><b>Changed files</b></em><span>${esc(statLine.trim())}</span></summary>${stat}${list}</details>`;
+    }
+    return out ? `<section class="sec"><h3>Outcome</h3><div class="stand">${out}</div></section>` : '';
+  }
+
+  const rows = [];
+  if (branch.commits.length) {
     const statLine = (branch.diffstat || '').trim().split('\n').pop() || '';
     rows.push(['Branch', `${plural(branch.commits.length, 'commit')}${statLine ? ` · ${esc(statLine.trim())}` : ''}`]);
   } else if (lastWork) {

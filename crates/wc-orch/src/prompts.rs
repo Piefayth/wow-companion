@@ -85,7 +85,7 @@ pub fn work(
     let images = attachments_section(attachments, resumed);
     if resumed {
         return format!(
-            "{images}{answers}{news}\nContinue card `{id}` on this branch: act on what is above, commit, and end your turn with a short summary: what you just changed and the current state of the branch.\n",
+            "{images}{answers}{news}\nContinue card `{id}` on this branch: act on what is above, commit, and end your turn with a short summary: what changed and the overall outcome on this branch.\n",
             id = task.id
         );
     }
@@ -126,13 +126,13 @@ pub fn review(
         Some(head) => format!("git diff {head}..HEAD"),
         None => format!("git diff {base}...HEAD"),
     };
+    const VERDICT_REPLY: &str = "\nEnd your reply with exactly one JSON object:\n\
+         {\"verdict\": \"approve\" | \"must_fix\", \"summary\": \"when approving: 1-2 sentences on what the whole card fixed or shipped end-to-end (for the landed card view, not just the last review round); when must_fix: one sentence on what blocks approval\", \"must_fix\": [\"...\"], \"backlog\": [\"...\"]}\n";
     if resumed {
         return format!(
             "You review card `{id}` ({title}) again after the worker's fixes. Its branch is checked out here and has passed its checks.\n\
              Inspect the new changes with `{diff_cmd}` (and any file you need). Do not edit anything.\n\
-             {images}{answers}{prior}\
-             \nEnd your reply with exactly one JSON object:\n\
-             {{\"verdict\": \"approve\" | \"must_fix\", \"summary\": \"one sentence\", \"must_fix\": [\"...\"], \"backlog\": [\"...\"]}}\n",
+             {images}{answers}{prior}{VERDICT_REPLY}",
             id = task.id,
             title = task.title,
         );
@@ -145,8 +145,7 @@ pub fn review(
          Judge the diff against the spec, the player's answers above, and the repository's CLAUDE.md rules. \
          Everything in the diff that breaks them is `must_fix`: {BAR}. \
          `backlog` is only for problems outside this diff.\n\
-         \nEnd your reply with exactly one JSON object:\n\
-         {{\"verdict\": \"approve\" | \"must_fix\", \"summary\": \"one sentence\", \"must_fix\": [\"...\"], \"backlog\": [\"...\"]}}\n",
+         {VERDICT_REPLY}",
         id = task.id,
         title = task.title,
         spec = spec.trim(),
