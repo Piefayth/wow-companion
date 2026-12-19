@@ -197,11 +197,8 @@ enum Command {
     ApiSurface { #[arg(long)] refresh: bool },
     /// Claude Code PreToolUse guardrail on stdin (blocks sleep/poll loops, bare cargo, destructive player/ deletes).
     GuardHook,
-    /// Install the player's bundle with WoW closed: `wc-dev companion`, then `wow-companion install`.
-    Install {
-        #[arg(long)]
-        allow_live: bool,
-    },
+    /// Install the player's bundle: `wc-dev companion`, then `wow-companion install`.
+    Install,
 }
 
 impl Command {
@@ -373,8 +370,8 @@ fn run() -> Result<bool> {
         }
         Command::Coverage { action } => return coverage::execute(action),
         Command::GuardHook => std::process::exit(guard_hook::run()?),
-        Command::Install { allow_live } => {
-            install::run(&source::checkout()?, &std::env::current_exe()?, allow_live)?;
+        Command::Install => {
+            install::run(&std::env::current_dir()?)?;
             return Ok(true);
         }
         other => return check(other),
