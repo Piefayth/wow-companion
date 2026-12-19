@@ -1089,6 +1089,15 @@ fn failed_apply_goes_to_decide_without_retrying_and_merge_fast_path_uses_judged_
     assert!(matches!(stage(&v3, "fp"), Stage::Done { landed: Some(_), .. }));
     let runs = fs::read_to_string(&marker).unwrap().lines().count();
     assert_eq!(runs, 1, "check ran once during Check and was skipped by Merge fast path");
+    // Adding policy.after_merge later must never pull an already-landed card out of Done.
+    w2.store
+        .edit_queue(|q| {
+            q.policy.after_merge = vec![vec!["cmd".into(), "/C".into(), "echo late".into()]];
+            Ok(())
+        })
+        .unwrap();
+    let v_after = View::read(&w2.store).unwrap();
+    assert!(matches!(stage(&v_after, "fp"), Stage::Done { landed: Some(_), .. }));
     let _ = fs::remove_file(&marker);
     let _ = fs::remove_dir_all(&w2.root);
 }

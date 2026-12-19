@@ -301,7 +301,7 @@ mod tests {
 
     fn state(feedback: &[&str], answers: &[&str]) -> TaskState {
         let d = Deliverables::default();
-        let r = Rules { tries: 1, max_batch: 1, gates: Policy::default().gates_for(&d, false), deliverables: d, has_after_merge: false };
+        let r = Rules { tries: 1, max_batch: 1, gates: Policy::default().gates_for(&d, false), deliverables: d };
         let mut s = TaskState::new(&r);
         s.feedback = feedback.iter().map(|f| f.to_string()).collect();
         s.answers = answers.iter().map(|a| a.to_string()).collect();

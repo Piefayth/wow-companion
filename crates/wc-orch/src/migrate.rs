@@ -8,7 +8,6 @@ use crate::{
     git,
     machine::{Event, JobKind, Judged, Outcome, Session, Verdict},
     model::{Deliverable, Deliverables, Gate, QueueFile},
-    schedule::AFTER_MERGE_SLOT,
     store::{Entry, Store},
 };
 use anyhow::{Context, Result, bail};
@@ -152,13 +151,12 @@ pub fn run(store: &Store) -> Result<Report> {
         files.sort();
 
         // Phase 1: parse, verify, and convert every journal completely in memory.
-        let has_after_merge = !queue.policy.after_merge.is_empty();
         let mut planned: Vec<(PathBuf, String, usize)> = Vec::with_capacity(files.len());
         let mut total_events = 0usize;
         for path in files {
             let card = path.file_stem().and_then(|s| s.to_str()).unwrap_or("unknown").to_string();
             let text = fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
-            let converted = convert_journal(&card, &text, &repo, &base_tip, has_after_merge)?;
+            let converted = convert_journal(&card, &text, &repo, &base_tip)?;
             let count = converted.len();
             let mut body = String::new();
             for entry in &converted {
@@ -245,7 +243,7 @@ fn resolve_landed_base(repo: &Path, card: &str, landed_commit: &str, landed_head
     }
 }
 
-fn convert_journal(card: &str, text: &str, repo: &Path, base_tip: &str, has_after_merge: bool) -> Result<Vec<Entry>> {
+fn convert_journal(card: &str, text: &str, repo: &Path, base_tip: &str) -> Result<Vec<Entry>> {
     let mut old_entries: Vec<OldEntry> = Vec::new();
     for (line_no, raw) in text.lines().enumerate() {
         let line = raw.trim();
@@ -299,7 +297,6 @@ fn convert_journal(card: &str, text: &str, repo: &Path, base_tip: &str, has_afte
             OldEvent::Lost { job, tokens } => out.push(Entry { ts, event: Event::Lost { job, tokens } }),
             OldEvent::Released { job } => out.push(Entry { ts, event: Event::Released { job } }),
             OldEvent::Finished { job, outcome, tokens } => {
-                let landed_job = matches!(outcome, OldOutcome::Landed { .. }).then(|| job.clone());
                 let new_outcome = match outcome {
                     OldOutcome::Worked { session, head, summary, attachments, outputs } => {
                         if !git::git_ok(repo, &["cat-file", "-e", &format!("{head}^{{commit}}")]) {
@@ -386,29 +383,10 @@ fn convert_journal(card: &str, text: &str, repo: &Path, base_tip: &str, has_afte
                         }
                     }
                     OldOutcome::NoVerdict { session, text, attachments } => Outcome::NoVerdict { session, text, attachments },
-                    OldOutcome::Landed { commit } => Outcome::Merged { commit },
+                    OldOutcome::Landed { commit } => Outcome::Merged { commit, after_merge: false },
                     OldOutcome::MergeFailed { size, report, log } => Outcome::MergeFailed { size, report, log },
                 };
                 out.push(Entry { ts, event: Event::Finished { job, outcome: new_outcome, tokens } });
-                // Historical landed cards already ran after_land before cutover; record their
-                // AfterMerge effect as completed so they fold straight to Done when `after_merge` is configured.
-                if let Some(mjob) = landed_job
-                    && has_after_merge
-                {
-                    let am_job = format!("{mjob}-after-merge");
-                    out.push(Entry {
-                        ts,
-                        event: Event::Launched { job: am_job.clone(), kind: JobKind::AfterMerge, slot: AFTER_MERGE_SLOT.into() },
-                    });
-                    out.push(Entry {
-                        ts,
-                        event: Event::Finished {
-                            job: am_job,
-                            outcome: Outcome::AfterMerged { ok: true, output: String::new(), log: String::new() },
-                            tokens: 0,
-                        },
-                    });
-                }
             }
         }
     }
@@ -587,9 +565,10 @@ priority = "P1"
         }
         fs::remove_file(&bad_path)?;
 
-        // Now run succeeds and folds every card cleanly into the new model.
+        // Now run succeeds: pure event-for-event rewrite (18 + 4 + 6 + 6 = 34 events), and every
+        // landed card folds straight to Done even though `policy.after_merge` is non-empty.
         let report = run(&store)?;
-        assert_eq!((report.journals, report.queue_updated), (4, true));
+        assert_eq!((report.journals, report.events, report.queue_updated), (4, 34, true));
 
         let view = View::read(&store)?;
         assert_eq!(view.queue.policy.after_merge, vec![vec!["echo".to_string(), "after-land-ran".to_string()]]);

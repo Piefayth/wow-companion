@@ -355,8 +355,16 @@ fn merge(store: &Store, job: &JobSpec, live: &mut SlotLive) -> Result<Option<Out
         if let Err(e) = git::land(&repo, base, &from, &to) {
             return Ok(Err(Some(Outcome::MergeFailed { size, report: format!("Landing failed: {e:#}"), log: log.clone() })));
         }
+        let after_merge = !job.policy.after_merge.is_empty();
         for c in &job.cards {
-            store.record_holding_lock(&c.id, Event::Finished { job: job.id.clone(), outcome: Outcome::Merged { commit: short.clone() }, tokens: 0 })?;
+            store.record_holding_lock(
+                &c.id,
+                Event::Finished {
+                    job: job.id.clone(),
+                    outcome: Outcome::Merged { commit: short.clone(), after_merge },
+                    tokens: 0,
+                },
+            )?;
         }
         Ok(Ok(()))
     })?;

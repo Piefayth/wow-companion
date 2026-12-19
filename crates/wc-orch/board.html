@@ -547,8 +547,8 @@
 // A card's `column`, `gates`, current revision (`state.revisions`), and `output_revisions` come
 // straight from the server; the board never folds the journal to re-derive state.
 const COLUMNS = ['you', 'in_flight', 'queued', 'done'];
-const DOING = { work: 'Working', check: 'Checking', review: 'Reviewing', merge: 'Merging', after_merge: 'Running after-merge', apply: 'Running action' };
-const JOB_NAME = { work: 'Work', check: 'Checks', review: 'Review', merge: 'Merge', after_merge: 'After-merge', apply: 'Run action' };
+const DOING = { work: 'Working', check: 'Checking', review: 'Reviewing', merge: 'Merging', after_merge: 'Finishing up after landing', apply: 'Running action' };
+const JOB_NAME = { work: 'Work', check: 'Checks', review: 'Review', merge: 'Merge', after_merge: 'Finish up', apply: 'Run action' };
 const WORK_DOING = {
   implement: 'Working', fix_checks: 'Fixing checks', fix_review: 'Fixing review',
   fix_merge: 'Fixing merge', retry: 'Retrying', answer: 'Applying your feedback',
@@ -711,7 +711,7 @@ function cardSteps(c) {
     const showAfter = (s.stage === 'effect' && s.effect === 'after_merge')
       || (s.running && s.running.kind === 'after_merge')
       || (s.tally && s.tally.after_merges > 0);
-    if (showAfter) steps.push({ id: 'after_merge', label: 'After-merge', kind: 'after_merge', tally: 'after_merges', effect: true });
+    if (showAfter) steps.push({ id: 'after_merge', label: 'Finish up', kind: 'after_merge', tally: 'after_merges', effect: true });
   }
   if (hasDeliv(t, 'action')) steps.push({ id: 'apply', label: 'Run', kind: 'apply', tally: 'applies', effect: true });
   return steps;
@@ -1394,7 +1394,7 @@ function stateOf(c) {
   if (kind === 'work') return [WORK_DOING[s.work_reason] || 'Working', s.work_reason === 'fix_merge' ? 's-merge' : 's-run'];
   if (kind) return [DOING[kind], kind === 'merge' || kind === 'after_merge' || kind === 'apply' ? 's-merge' : 's-run'];
   if (s.stage === 'work' && s.work_reason && s.work_reason !== 'implement') return [WORK_STEP[s.work_reason] || 'Waiting', 's-wait'];
-  if (s.stage === 'effect') return [s.effect === 'apply' ? 'Ready to run' : s.effect === 'after_merge' ? 'After-merge pending' : 'Ready to merge', 's-wait'];
+  if (s.stage === 'effect') return [s.effect === 'apply' ? 'Ready to run' : s.effect === 'after_merge' ? 'Finishing up after landing' : 'Ready to merge', 's-wait'];
   return ['Waiting', 's-wait'];
 }
 function metaHtml(c) {

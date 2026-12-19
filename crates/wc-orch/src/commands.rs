@@ -889,7 +889,7 @@ mod tests {
     fn can_attach_allows_only_idle_stages_whose_next_run_reaches_the_worker() {
         use crate::machine::{EffectKind, Rules, Running};
         let d = Deliverables::default();
-        let r = Rules { tries: 3, max_batch: 4, gates: BTreeSet::from([Gate::Checks, Gate::Review]), deliverables: d, has_after_merge: false };
+        let r = Rules { tries: 3, max_batch: 4, gates: BTreeSet::from([Gate::Checks, Gate::Review]), deliverables: d };
         let mut s = TaskState::new(&r);
         for ok in [
             Stage::Work,
@@ -940,7 +940,7 @@ mod tests {
     fn can_block_allows_non_slotted_open_cards_and_refuses_in_flight_archived_and_done() {
         use crate::machine::{EffectKind, Rules, Running};
         let d = Deliverables::default();
-        let r = Rules { tries: 3, max_batch: 4, gates: BTreeSet::from([Gate::Checks, Gate::Review]), deliverables: d, has_after_merge: false };
+        let r = Rules { tries: 3, max_batch: 4, gates: BTreeSet::from([Gate::Checks, Gate::Review]), deliverables: d };
         let mut s = TaskState::new(&r);
         for ok in [
             Stage::Work,
@@ -1030,9 +1030,7 @@ mod tests {
             tokens: 0,
         }).unwrap();
         store.record(&done, Event::Launched { job: "j3".into(), kind: JobKind::Merge, slot: "merge".into() }).unwrap();
-        store.record(&done, Event::Finished { job: "j3".into(), outcome: Outcome::Merged { commit: "abc".into() }, tokens: 0 }).unwrap();
-        store.record(&done, Event::Launched { job: "j4".into(), kind: JobKind::AfterMerge, slot: "after-merge".into() }).unwrap();
-        store.record(&done, Event::Finished { job: "j4".into(), outcome: Outcome::AfterMerged { ok: true, output: String::new(), log: String::new() }, tokens: 0 }).unwrap();
+        store.record(&done, Event::Finished { job: "j3".into(), outcome: Outcome::Merged { commit: "abc".into(), after_merge: false }, tokens: 0 }).unwrap();
         assert!(add_blocker(&store, &c, &done).is_err());
         assert!(add_blocker(&store, &done, &c).is_err());
 
@@ -1081,9 +1079,7 @@ mod tests {
             tokens: 0,
         }).unwrap();
         store.record(&id, Event::Launched { job: "j3".into(), kind: JobKind::Merge, slot: "merge".into() }).unwrap();
-        store.record(&id, Event::Finished { job: "j3".into(), outcome: Outcome::Merged { commit: "abc1234".into() }, tokens: 0 }).unwrap();
-        store.record(&id, Event::Launched { job: "j4".into(), kind: JobKind::AfterMerge, slot: "after-merge".into() }).unwrap();
-        store.record(&id, Event::Finished { job: "j4".into(), outcome: Outcome::AfterMerged { ok: true, output: String::new(), log: String::new() }, tokens: 0 }).unwrap();
+        store.record(&id, Event::Finished { job: "j3".into(), outcome: Outcome::Merged { commit: "abc1234".into(), after_merge: false }, tokens: 0 }).unwrap();
         assert_eq!(column(&card_of(&store, &id).unwrap().1), Column::Done);
 
         // Done cards cannot be archived (which would bypass the feedback-required reopen rule).

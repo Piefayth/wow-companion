@@ -153,10 +153,10 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -
         let tasks = ready_after_merge.iter().map(|&i| cards[i].task.id.clone()).collect();
         out.launches.push(Launch { kind: JobKind::AfterMerge, tasks, slot: AFTER_MERGE_SLOT.into() });
         for &i in &ready_apply {
-            out.waiting.insert(cards[i].task.id.clone(), "waiting for after-merge".into());
+            out.waiting.insert(cards[i].task.id.clone(), "waiting for post-land setup".into());
         }
         for &i in &ready_merge {
-            out.waiting.insert(cards[i].task.id.clone(), "waiting for after-merge".into());
+            out.waiting.insert(cards[i].task.id.clone(), "waiting for post-land setup".into());
         }
     } else if !ready_apply.is_empty() {
         let first = ready_apply[0];
@@ -202,7 +202,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     fn default_rules() -> Rules {
-        Rules { tries: 4, max_batch: 4, deliverables: Deliverables::default(), gates: BTreeSet::from([Gate::Checks]), has_after_merge: false }
+        Rules { tries: 4, max_batch: 4, deliverables: Deliverables::default(), gates: BTreeSet::from([Gate::Checks]) }
     }
 
     fn task(id: &str, prio: &str) -> Task {
@@ -360,8 +360,8 @@ mod tests {
         // AfterMerge batches all pending cards and runs before Apply and new Merges.
         let plan = run(&tasks, &[m(), am(), a(), am()], &policy(4));
         assert_eq!(launched(&plan), vec![(JobKind::AfterMerge, "b+d".into(), AFTER_MERGE_SLOT.into())]);
-        assert_eq!(plan.waiting["a"], "waiting for after-merge");
-        assert_eq!(plan.waiting["c"], "waiting for after-merge");
+        assert_eq!(plan.waiting["a"], "waiting for post-land setup");
+        assert_eq!(plan.waiting["c"], "waiting for post-land setup");
 
         // Apply takes priority over starting a new Merge and runs one at a time.
         let plan = run(&tasks[..2], &[m(), a()], &policy(4));
