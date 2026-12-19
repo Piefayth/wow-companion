@@ -650,3 +650,48 @@ fn attached_images_reach_worker_resumed_worker_and_reviewer() {
     assert!(calls[3].3.contains(&att1.name) && calls[3].3.contains(&att2.name));
     let _ = fs::remove_dir_all(&w.root);
 }
+
+/// Follow-up reviews resume the reviewer's own session in the same slot, inspect only the
+/// incremental diff since the last reviewed commit, and carry prior `must_fix` and `backlog` items.
+#[test]
+fn follow_up_review_resumes_reviewer_session_with_prior_context() {
+    let mut t = card("revpersist", "P1");
+    t.roles.reviewer = Some("claude".into());
+    let w = world("review-persist", vec![t], |_| {});
+    let review_calls: Mutex<Vec<(Option<String>, String)>> = Mutex::new(Vec::new());
+    struct RevAgents<'a> {
+        reviews: &'a Mutex<Vec<(Option<String>, String)>>,
+    }
+    impl Agents for RevAgents<'_> {
+        fn run(&self, req: &Request, _: &mut dyn FnMut(&Progress)) -> anyhow::Result<Report> {
+            if req.prompt.starts_with("You review") {
+                let mut log = self.reviews.lock().unwrap();
+                let round = log.len();
+                log.push((req.resume.map(String::from), req.prompt.to_string()));
+                drop(log);
+                let msg = if round == 0 {
+                    r#"{"verdict":"must_fix","summary":"needs fix","must_fix":["remove duplicate constant"],"backlog":["later cleanup"]}"#
+                } else {
+                    r#"{"verdict":"approve","summary":"clean now"}"#
+                };
+                return Ok(Report { session: Some("sess-rev".into()), last_message: msg.into(), ..Default::default() });
+            }
+            let name = if req.resume.is_some() { "v2.txt" } else { "v1.txt" };
+            write_commit(req.dir, name, "ok\n");
+            Ok(worked("revpersist"))
+        }
+    }
+    let agents = RevAgents { reviews: &review_calls };
+    let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
+    let v = settle(&w, &mut l);
+    assert!(matches!(stage(&v, "revpersist"), Stage::Landed { .. }), "{:?}", stage(&v, "revpersist"));
+
+    let calls = review_calls.lock().unwrap();
+    assert_eq!(calls.len(), 2, "expected 2 review rounds: {calls:?}");
+    assert_eq!(calls[0].0, None, "first review starts fresh");
+    assert_eq!(calls[1].0.as_deref(), Some("sess-rev"), "second review resumes the same reviewer session");
+    assert!(calls[1].1.contains("remove duplicate constant"), "carries prior must_fix");
+    assert!(calls[1].1.contains("later cleanup"), "carries prior backlog");
+    assert!(calls[1].1.contains("..HEAD") && !calls[1].1.contains("main...HEAD"), "uses incremental diff range: {}", calls[1].1);
+    let _ = fs::remove_dir_all(&w.root);
+}
