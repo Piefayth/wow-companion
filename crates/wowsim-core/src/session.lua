@@ -129,15 +129,11 @@ function Diagnostics(clear)
 end
 local dispatch=debug.getregistry().dispatch
 local settle=debug.getregistry().settle
-function SessionPending(dt)
-    return settle.pending(dt, dispatch and dispatch.dueTimer)
-end
 function WaitSettled(dt, limit)
     return settle.run({
         dt = dt,
         limit = limit,
         step = function(_, d) dispatch.tick(d) end,
-        pendingTimer = dispatch and dispatch.dueTimer,
         extraState = ScreenFingerprint,
     })
 end

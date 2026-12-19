@@ -1,5 +1,22 @@
 -- Single owner of run-until-settled across Session, offline reload, and checklist tests.
-local function pending(dt, pendingTimer)
+local function pendingTimer()
+	local dispatch = debug.getregistry().dispatch
+	local list = (dispatch and dispatch.timers and dispatch.timers()) or rawget(_G, "TIMERS")
+	if not list then return nil end
+	local label = rawget(_G, "HandlerLabel")
+	for _, t in ipairs(list) do
+		if not t.cancelled and t.n == 1 then
+			local fn = t.src or t.fn
+			if label and fn then return "pending timer " .. label(t, fn) end
+			local info = type(fn) == "function" and debug.getinfo(fn, "S")
+			local where = info and (info.source .. ":" .. info.linedefined)
+			return "pending timer" .. (where and (" (" .. where .. ")") or "")
+		end
+	end
+	return nil
+end
+
+local function pending()
 	local fight = InCombatLockdown and InCombatLockdown() == true
 	local bg = WC and WC.Kept and WC.Kept("Background")
 	if bg then
@@ -49,11 +66,7 @@ local function pending(dt, pendingTimer)
 			return "BookUI waiting"
 		end
 	end
-	if pendingTimer then
-		local why = pendingTimer(dt)
-		if why then return why end
-	end
-	return nil
+	return pendingTimer()
 end
 
 local function snapshot(extra)
@@ -79,7 +92,7 @@ local function run(opts)
 	for frame = 1, limit do
 		opts.step(frame, dt)
 		if frame >= minFrame then
-			local why = pending(dt, opts.pendingTimer)
+			local why = pending()
 			if why then
 				prev, lastWhy = nil, why
 			else

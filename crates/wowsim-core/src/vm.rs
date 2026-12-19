@@ -430,6 +430,9 @@ impl Simulator {
                 )?;
                 ffi::pcall(l, 0, 0)?;
                 install_encoding(l)?;
+                ffi::load_host_chunk(l, include_bytes!("settle.lua"), "@settle.lua")?;
+                ffi::pcall(l, 0, 1)?;
+                ffi::lua_setfield(l, LUA_REGISTRYINDEX, c"settle".as_ptr());
                 Ok(())
             })?;
         }
@@ -554,11 +557,6 @@ impl Simulator {
                 ffi::lua_getfield(l, LUA_GLOBALSINDEX, c"C_Texture".as_ptr());
                 ffi::set_field_cfunc(l, -1, c"GetAtlasInfo", get_atlas_info);
                 ffi::lua_pop(l, 1);
-
-                // settle.lua (host test harness helper, stored in registry like dispatch)
-                ffi::load_host_chunk(l, include_bytes!("settle.lua"), "@settle.lua")?;
-                ffi::pcall(l, 0, 1)?;
-                ffi::lua_setfield(l, LUA_REGISTRYINDEX, c"settle".as_ptr());
 
                 Ok(())
             })?;

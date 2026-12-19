@@ -74,7 +74,6 @@ impl Session<'_> {
         self.lua(r#"Listings({10,8170,1,230000,280000},{11,14047,1,33000,38000},{20,14047,1,40000,45000,UnitName("player")})
 OpenHouse()
 WC.Pages.ShowTab("Counter")"#);
-        self.frames(4);
         self.input(false);
     }
     fn input(&mut self, mouse: bool) {
@@ -82,10 +81,9 @@ WC.Pages.ShowTab("Counter")"#);
         self.settle()
     }
     fn settle(&mut self) {
-        self.wait_until(1. / 60., 240, "return not SessionPending(1/60)")
-            .unwrap();
+        self.run_until_settled(1. / 60., 600).unwrap();
     }
-    fn counter(&mut self, kind: &str) {
+    fn open_counter(&mut self, kind: &str) {
         self.sim
             .call_chunk_json(
                 r#"WC.Companion.Open("counter", {kind=..., arg=8170})
@@ -95,6 +93,9 @@ function row() return t:InputRow() end"#,
                 &json!(kind),
             )
             .unwrap();
+    }
+    fn counter(&mut self, kind: &str) {
+        self.open_counter(kind);
         self.settle();
         self.lua("assert(t:PadActive())");
         self.clean();
@@ -110,7 +111,8 @@ function row() return t:InputRow() end"#,
     }
     fn disabled(&mut self, reason: &str, label: &str) {
         self.lua("before=row().ident");
-        self.input(true);
+        self.sim.call_global_bool("Mode", true).unwrap();
+        self.sim.tick(1. / 60.).unwrap();
         self.hardware(&format!(
             r#"local ident, why, label = before,{reason:?},{label:?}
 click(t:FieldRow(ident))
@@ -121,7 +123,8 @@ assert(not b.surface or not b.surface:IsVisible())
 click(b)
 assert(t.chosen == ident and not t.confirming)"#
         ));
-        self.input(false);
+        self.sim.call_global_bool("Mode", false).unwrap();
+        self.sim.tick(1. / 60.).unwrap();
         self.lua("assert(row().ident==before)");
     }
     fn posted(&mut self) {
@@ -235,7 +238,11 @@ fn sell() {
         s.lua("bag,slot=AddBagItem(8170)");
         s.house();
         s.lua("DeferSearches()");
-        s.counter("sell");
+        // DeferSearches intentionally holds the auction lookup open with its 30 s answer timeout active.
+        s.open_counter("sell");
+        s.wait_until(1. / 60., 120, "return t:PadActive() and row().e.checking")
+            .unwrap();
+        s.clean();
         s.lua("assert(row().e.checking)");
         let position = s.lua(
             r#"function cursor()
@@ -266,7 +273,9 @@ return {cursor()}"#,
             assert_eq!(s.lua("return {cursor()}"), position);
         }
         s.repeat_cross(true);
-        s.settle();
+        // Posting keeps an animated wait bar running until AUCTION_HOUSE_AUCTION_CREATED arrives in posted().
+        s.wait_until(1. / 60., 120, "return not debug.getregistry().settle.pending()")
+            .unwrap();
         s.lua("assert(row().right=='Posting')");
         s.tap("Cross");
         s.calls(&["post:8170:1:250000"]);
@@ -322,7 +331,7 @@ fn delete_requires_reviewed_letter() {
         s.open_mailbox();
         s.lua("ReceiveMail('Trader','Receipt') function inbox() local a={} for i=1,GetInboxNumItems() do a[i]=select(4,GetInboxHeaderInfo(i)) end return table.concat(a,',') end");
         s.lua("WC.Pages.ShowTab('Counter')");
-        s.frames(4);
+        s.settle();
         s.counter("inbox");
         s.input(true);
         s.hardware(

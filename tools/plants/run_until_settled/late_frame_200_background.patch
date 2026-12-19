@@ -1,0 +1,21 @@
+late_frame_200_background: a background job that runs 199 frames and raises an error on frame 200
+Caught by addon_load::load_all and by the shared settle.run path (e.g. lua::companion_pages_and_real_taint_audit).
+
+Expect: planted late background failure at frame 200
+
+diff --git a/addon/WowCompanion_Errands/Errands.lua b/addon/WowCompanion_Errands/Errands.lua
+index 1111111..2222222 100644
+--- a/addon/WowCompanion_Errands/Errands.lua
++++ b/addon/WowCompanion_Errands/Errands.lua
+@@ -1264,3 +1264,11 @@ if WC.Export and WC.Export.Section then
+ 		end
+ 	end)
+ end
++do
++	local n = 0
++	WC.Background(function()
++		n = n + 1
++		if n >= 200 then error("planted late background failure at frame 200") end
++		return false
++	end, "planted-late-200")
++end

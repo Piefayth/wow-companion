@@ -317,7 +317,12 @@ reads = WC.ReadModel.New({
 		db.looks[h] = db.looks[h] or {}
 		return db.looks[h]
 	end,
-	now = time, after = C_Timer.After, name = name, coins = money, send = WC.Send,
+	now = time,
+	after = function(s, fn)
+		if C_Timer.NewTimer then return C_Timer.NewTimer(s, fn) end
+		C_Timer.After(s, fn)
+	end,
+	name = name, coins = money, send = WC.Send,
 	plainName = function(id) return (C_Item.GetItemInfo(id)) end,
 	loaded = loaded,
 	fail = function(err) geterrorhandler()(err) end,
@@ -975,13 +980,19 @@ local function advance()
 		if job.index > #job.ids then return finish(job) end
 		C_Timer.After(0, function() if batch == job then advance() end end)
 	end
+	local admitted, waitTimer
+	local function stopWait()
+		if waitTimer and waitTimer.Cancel then waitTimer:Cancel() end
+		waitTimer = nil
+	end
 	local function preparationFailed(why, reason)
+		stopWait()
 		if not current() then return end
 		reads.FailItem(id, why)
 		done(nil, why, reason)
 	end
-	local admitted
 	local function grant()
+		stopWait()
 		if not current() then return end
 		if job.wanted then
 			local ok, wanted = pcall(job.wanted, id, job.visit.house)
@@ -997,7 +1008,8 @@ local function advance()
 		end)
 		if not ok then preparationFailed(tostring(err)) end
 	end
-	C_Timer.After(WC.ReadModel.WAIT, function()
+	waitTimer = (C_Timer.NewTimer or C_Timer.After)(WC.ReadModel.WAIT, function()
+		waitTimer = nil
 		if not admitted then preparationFailed("Search not dispatched", "unsent") end
 	end)
 	local ok, err = pcall(loaded, id, function(exists)

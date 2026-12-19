@@ -348,10 +348,6 @@ pub fn run(
         )?;
     }
     crate::boot::setup_coverage(&mut sim)?;
-    sim.exec_host(
-        &format!("debug.getregistry().settle=(function()\n{}\nend)()", crate::SETTLE_LUA),
-        "@settle.lua",
-    )?;
     let metrics = sim.eval_json(include_str!("reload.lua"), "@reload", config)?;
     Ok((sim, metrics))
 }

@@ -156,13 +156,6 @@ local function stepFrame(i, dt)
         live=collectgarbage("count")
     end
 end
-local function pendingTimer()
-    for _, t in ipairs(TIMERS) do
-        if not t.cancelled and not t.every then
-            return "pending timer " .. HandlerLabel(t, t.fn)
-        end
-    end
-end
 local function extraState()
     local active = 0
     for _, f in ipairs(UPDATERS) do
@@ -177,7 +170,6 @@ if settle then
         limit = settle,
         minFrame = minFrame,
         step = stepFrame,
-        pendingTimer = pendingTimer,
         extraState = extraState,
     })
 else
