@@ -1367,7 +1367,7 @@ function renderCard(c) {
     return `<article class="row" ${open}><div class="title">${esc(t.title)}</div>${metaHtml(c)}${why}</article>`;
   }
   const [word, tone] = faceStage(c);
-  const secs = c.live ? now() - c.live.started_at : c.column === 'done' ? spentTotal(c) : c.since ? now() - c.since : 0;
+  const secs = spentTotal(c) + (c.live ? now() - c.live.started_at : 0);
   const tokens = ((c.spent && c.spent.tokens) || 0) + ((c.live && c.live.tokens) || 0);
   const cls = asks ? (isPlayerGate(s) ? 'card ok-ask' : 'card alert') : 'card';
   return `<article class="${cls}" ${open}>
