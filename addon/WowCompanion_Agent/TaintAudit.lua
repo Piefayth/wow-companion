@@ -53,7 +53,8 @@ function WowCompanion_TaintAudit.Start()
 	local audit = { hits = {}, count = 0, tables = 0, entries = 0,
 		started = debugprofilestop(), done = false }
 	WowCompanion_TaintAudit.result = audit
-	local seen, queue, head = { [_G] = true }, {}, 1
+	-- both ends are counted: with its taken front nil, Lua 5.1's #queue may name that front
+	local seen, queue, head, tail = { [_G] = true }, {}, 1, 0
 
 	local function hit(path, by)
 		audit.count = audit.count + 1
@@ -63,7 +64,8 @@ function WowCompanion_TaintAudit.Start()
 		-- a secret value (a fight's) cannot key a table, nor be walked
 		if type(t) ~= "table" or issecretvalue(t) or seen[t] then return end
 		seen[t] = true
-		queue[#queue + 1] = { t = t, path = path }
+		tail = tail + 1
+		queue[tail] = { t = t, path = path }
 	end
 
 	-- the roots: every global Blizzard wrote that holds a table

@@ -66,6 +66,22 @@ enum Cmd {
     },
     /// Remove an attached image from a card.
     Detach { id: String, name: String },
+    /// Make a card wait for another card to land first.
+    Block {
+        /// The card that will wait.
+        id: String,
+        /// The card that must land first.
+        #[arg(long = "on")]
+        on: String,
+    },
+    /// Remove a blocking relationship from a card.
+    Unblock {
+        /// The waiting card.
+        id: String,
+        /// The blocker card to remove.
+        #[arg(long = "on")]
+        on: String,
+    },
     /// Park a card and kill its job.
     Stop { id: String },
     /// Archive a non-running card (hides it from the board; auto-deletes after policy.archive_days).
@@ -80,6 +96,9 @@ enum Cmd {
         notes: Option<String>,
         #[arg(long)]
         attach: Vec<PathBuf>,
+        /// Card(s) that must land before this card can start.
+        #[arg(long = "depends-on")]
+        depends_on: Vec<String>,
         /// Add the card parked so it will not auto-launch until granted.
         #[arg(long)]
         parked: bool,
@@ -234,12 +253,14 @@ fn main() -> Result<()> {
             }
         }
         Cmd::Detach { id, name } => commands::detach(&store, &id, &name)?,
+        Cmd::Block { id, on } => commands::add_blocker(&store, &id, &on)?,
+        Cmd::Unblock { id, on } => commands::remove_blocker(&store, &id, &on)?,
         Cmd::Stop { id } => commands::stop(&store, &id)?,
         Cmd::Archive { id } => commands::archive(&store, &id)?,
         Cmd::Delete { id } => commands::delete(&store, &id)?,
-        Cmd::Enqueue { title, priority, notes, attach, parked } => {
+        Cmd::Enqueue { title, priority, notes, attach, depends_on, parked } => {
             let staged = commands::stage_files(&store, &attach)?;
-            let id = commands::enqueue(&store, &title, &priority, notes, &staged, parked)
+            let id = commands::enqueue(&store, &title, &priority, notes, &staged, &depends_on, parked)
                 .inspect_err(|_| staged.iter().for_each(|n| store.discard_staged(n)))?;
             println!("{id}");
         }

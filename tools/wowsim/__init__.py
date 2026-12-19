@@ -8,7 +8,6 @@ from wowsim.boot import (
 )
 from wowsim.client import WoWSim
 from wowsim.link import LinkBridge
-from wowsim.security import SecurityEnforcer, TaintReport
 from wowsim.world import (
     AuctionListing,
     ItemDef,
@@ -31,8 +30,6 @@ __all__ = [
     "MerchantEntry",
     "QuestEntry",
     "QuestObjective",
-    "SecurityEnforcer",
-    "TaintReport",
     "WoWSim",
     "WorldState",
     "count_lua51_constants",

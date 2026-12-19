@@ -6,6 +6,8 @@ mod canvas;
 mod chat;
 mod stability;
 mod standalone;
+#[path = "../shared/taint.rs"]
+mod taint;
 mod stream;
 mod thirdparty;
 #[path = "../shared/platform.rs"]
@@ -104,7 +106,12 @@ impl Session<'_> {
     fn frames(&mut self, n: u64) {
         self.tick(1. / 60., n).unwrap()
     }
+    fn audit_client(&mut self) {
+        taint::clean(self.sim).unwrap();
+        self.clean()
+    }
     pub(crate) fn clean(&mut self) {
+        self.lua("assert(not SIM_REFUSED[1], SIM_REFUSED[1])");
         self.lua("local d=Diagnostics() assert(not d.errors[1],d.errors[1]) assert(not d.problems[1],d.problems[1])");
     }
 }

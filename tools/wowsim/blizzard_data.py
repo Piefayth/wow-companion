@@ -27,7 +27,7 @@ def font_globals():
 # Globals owned by luagame_ui.lua's deterministic test harness that GlobalStrings must not overwrite
 _HARNESS_RESERVED_GLOBALS = frozenset({
     "UPDATE", "TICK", "FIRE", "TRIGGER", "FRAMES", "SHOWN", "LEAKS",
-    "RUN_TIMERS", "MADEAT", "LOCKDOWN", "SECURE_EXEC", "CPU_MS", "ENCODING_MS",
+    "RUN_TIMERS", "MADEAT", "LOCKDOWN", "CPU_MS", "ENCODING_MS",
 })
 
 _ENGINE_DATA_JSON = Path(__file__).resolve().parent / "forever_1601_engine_data.json"
