@@ -1,3 +1,4 @@
+//! `wc-nav`: CLI for the walking-map pipeline (`wc_nav`), from CASC geometry through baked addon packs.
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand};
 use std::collections::BTreeMap;

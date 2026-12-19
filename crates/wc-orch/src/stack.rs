@@ -1,21 +1,26 @@
 //! `wc-orch up | down | startup`: keep the board, the runner, the in-game panel and the tunnel
 //! running. The supervisor and its children run from a copy of this exe under `<dir>\bin`, so the
-//! build output is never locked and a rebuild can always land; the supervisor watches the build
-//! and hands over to a fresh copy of it. Jobs are their own processes: no restart touches them.
+//! build output is never locked and a rebuild can always land; the supervisor pre-flights every
+//! new build against the live store before handing over and refuses any build that fails, keeping
+//! the working stack up. Jobs are their own processes: no restart touches them.
 use crate::{os::{kill, pid_alive}, store::{Store, now}};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::{
-    fs,
+    fs::{self, OpenOptions},
+    io::{Read as _, Write as _},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::atomic::{AtomicU64, Ordering},
     thread,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 const STARTUP_NAME: &str = "WC-Orch";
 const IDLE_NUDGE_DAYS: u64 = 7;
+const PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_LOG_BYTES: u64 = 512 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Options {
@@ -35,25 +40,94 @@ fn state_path(store: &Store) -> PathBuf {
     store.root.join("stack.json")
 }
 
-fn modified(path: &Path) -> Option<SystemTime> {
-    fs::metadata(path).and_then(|m| m.modified()).ok()
+fn build_stamp(path: &Path) -> Option<(SystemTime, u64)> {
+    let m = fs::metadata(path).ok()?;
+    Some((m.modified().ok()?, m.len()))
 }
 
-/// Copy the build at `build` into `<dir>\bin` and start the supervisor from the copy.
-pub fn up(store: &Store, build: &Path, opts: &Options) -> Result<()> {
+fn log_path(store: &Store, name: &str) -> PathBuf {
+    store.root.join("logs").join(name)
+}
+
+fn open_log(store: &Store, name: &str) -> Option<fs::File> {
+    let path = log_path(store, name);
+    let _ = fs::create_dir_all(path.parent()?);
+    let truncate = fs::metadata(&path).is_ok_and(|m| m.len() >= MAX_LOG_BYTES);
+    OpenOptions::new().create(true).write(true).append(!truncate).truncate(truncate).open(path).ok()
+}
+
+fn log_line(store: &Store, msg: &str) {
+    if let Some(mut f) = open_log(store, "stack.log") {
+        let _ = writeln!(f, "[{} pid={}] {msg}", now(), std::process::id());
+    }
+}
+
+/// Copy `build` into a unique path under `<dir>\bin` so running jobs can never block it (`os error 32`),
+/// while opportunistically sweeping retired copies that no process holds anymore.
+fn stage_copy(store: &Store, build: &Path) -> Result<PathBuf> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     let bin = store.root.join("bin");
     fs::create_dir_all(&bin)?;
-    // Copies retired by earlier hand-overs go once nothing runs them.
+    let me = std::env::current_exe().ok();
     for e in fs::read_dir(&bin)?.flatten() {
-        let _ = fs::remove_file(e.path());
+        let p = e.path();
+        if me.as_ref().is_none_or(|cur| cur != &p) {
+            let _ = fs::remove_file(&p);
+        }
     }
-    let stamp = modified(build).and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
-    let copy = bin.join(format!("wc-orch-{stamp:x}.exe"));
+    let stamp = build_stamp(build).and_then(|(t, _)| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+    let copy = bin.join(format!("wc-orch-{stamp:x}-{}-{}.exe", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
     fs::copy(build, &copy).with_context(|| format!("copying {} to {}", build.display(), copy.display()))?;
+    Ok(copy)
+}
+
+/// Prove `candidate` can load the live store (`--dir <dir> status`) before replacing a running stack.
+fn preflight(candidate: &Path, store: &Store) -> Result<()> {
+    let mut cmd = Command::new(candidate);
+    cmd.args(["--dir"]).arg(&store.root).arg("status").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    crate::exec::detach(&mut cmd);
+    let mut child = cmd.spawn().with_context(|| format!("spawning preflight for {}", candidate.display()))?;
+    let mut stderr = child.stderr.take();
+    let deadline = Instant::now() + PREFLIGHT_TIMEOUT;
+    loop {
+        match child.try_wait().context("polling preflight")? {
+            Some(status) if status.success() => return Ok(()),
+            Some(status) => {
+                let mut err = String::new();
+                if let Some(mut s) = stderr.take() {
+                    let _ = s.read_to_string(&mut err);
+                }
+                let tail = err.trim();
+                bail!("preflight exited with {status}{}", if tail.is_empty() { String::new() } else { format!(": {tail}") });
+            }
+            None if Instant::now() >= deadline => {
+                kill(child.id());
+                let _ = child.wait();
+                bail!("preflight timed out after {}s", PREFLIGHT_TIMEOUT.as_secs());
+            }
+            None => thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
+fn launch_supervisor(store: &Store, copy: &Path, build: &Path, opts: &Options) -> Result<()> {
     let dir = store.root.to_string_lossy().into_owned();
     let (port, build_arg) = (opts.port.to_string(), build.to_string_lossy().into_owned());
-    wc_tickets::start_detached(&copy, &["--dir", &dir, "supervise", "--from", &build_arg, "--port", &port, "--slot", &opts.slot], &[])?;
-    println!("wc-orch stack starting from {} (board on port {port})", copy.display());
+    wc_tickets::start_detached(copy, &["--dir", &dir, "supervise", "--from", &build_arg, "--port", &port, "--slot", &opts.slot], &[])?;
+    Ok(())
+}
+
+/// Copy the build at `build` into `<dir>\bin`, pre-flight it against the store, and start the
+/// supervisor from the copy.
+pub fn up(store: &Store, build: &Path, opts: &Options) -> Result<()> {
+    let copy = stage_copy(store, build)?;
+    if let Err(e) = preflight(&copy, store) {
+        let _ = fs::remove_file(&copy);
+        log_line(store, &format!("up refused {}: {e:#}", build.display()));
+        return Err(e);
+    }
+    launch_supervisor(store, &copy, build, opts)?;
+    println!("wc-orch stack starting from {} (board on port {})", copy.display(), opts.port);
     Ok(())
 }
 
@@ -72,31 +146,65 @@ pub fn supervise(store: &Store, build: &Path, opts: &Options) -> Result<()> {
         let args = vec!["--config".into(), tunnel_config.to_string_lossy().into_owned(), "tunnel".into(), "run".into(), "wc-orch".into()];
         specs.push(("tunnel", cloudflared, args));
     }
-    let mut children: Vec<(&str, Option<Child>)> = specs.iter().map(|(name, prog, args)| (*name, spawn(prog, args).ok())).collect();
-    write_state(store, &children)?;
-    let started_build = modified(build);
+    log_line(store, &format!("supervisor starting from {} (watching {})", me.display(), build.display()));
+    let mut children: Vec<(&str, Option<Child>)> = specs.iter().map(|(name, prog, args)| (*name, spawn(store, name, prog, args).ok())).collect();
+    if let Err(e) = write_state(store, &children) {
+        log_line(store, &format!("initial write_state failed: {e:#}"));
+    }
+    let started_build = build_stamp(build);
+    let mut rejected_build: Option<(SystemTime, u64)> = None;
     let mut nudged = SystemTime::UNIX_EPOCH;
     loop {
         thread::sleep(Duration::from_secs(3));
-        // A new build: a fresh supervisor from a fresh copy takes over (and stops this one).
-        if modified(build).is_some_and(|t| Some(t) != started_build) {
-            for (_, child) in &mut children {
-                if let Some(c) = child {
-                    kill(c.id());
+        // A new build: stage and pre-flight BEFORE touching any running child. A broken or
+        // unmigrated build is refused so the working stack stays up.
+        if let Some(t) = build_stamp(build)
+            && Some(t) != started_build
+            && rejected_build != Some(t)
+        {
+            match stage_copy(store, build) {
+                Err(e) => {
+                    // Build may still be linking; retry on the next tick without rejecting `t`.
+                    log_line(store, &format!("handover stage retry ({}): {e:#}", build.display()));
                 }
+                Ok(copy) => match preflight(&copy, store) {
+                    Err(e) => {
+                        let _ = fs::remove_file(&copy);
+                        rejected_build = Some(t);
+                        log_line(store, &format!("handover REFUSED (keeping current stack alive): {e:#}"));
+                    }
+                    Ok(()) => {
+                        for (_, child) in &mut children {
+                            if let Some(c) = child.take() {
+                                kill(c.id());
+                            }
+                        }
+                        let _ = fs::remove_file(state_path(store));
+                        match launch_supervisor(store, &copy, build, opts) {
+                            Ok(()) => {
+                                log_line(store, &format!("handover succeeded to {}", copy.display()));
+                                return Ok(());
+                            }
+                            Err(e) => {
+                                let _ = fs::remove_file(&copy);
+                                rejected_build = Some(t);
+                                log_line(store, &format!("handover launch failed (respawning current stack): {e:#}"));
+                            }
+                        }
+                    }
+                },
             }
-            let _ = fs::remove_file(state_path(store));
-            return up(store, build, opts);
         }
         let mut changed = false;
-        for ((_, prog, args), (_, child)) in specs.iter().zip(&mut children) {
+        for ((name, prog, args), (_, child)) in specs.iter().zip(&mut children) {
             if child.as_mut().is_none_or(|c| !matches!(c.try_wait(), Ok(None))) {
-                *child = spawn(prog, args).ok();
+                log_line(store, &format!("respawning {name}"));
+                *child = spawn(store, name, prog, args).ok();
                 changed = true;
             }
         }
-        if changed {
-            write_state(store, &children)?;
+        if changed && let Err(e) = write_state(store, &children) {
+            log_line(store, &format!("write_state failed: {e:#}"));
         }
         if nudged.elapsed().map_or(true, |e| e >= Duration::from_secs(6 * 3600)) {
             nudged = SystemTime::now();
@@ -105,9 +213,10 @@ pub fn supervise(store: &Store, build: &Path, opts: &Options) -> Result<()> {
     }
 }
 
-fn spawn(prog: &Path, args: &[String]) -> Result<Child> {
+fn spawn(store: &Store, name: &str, prog: &Path, args: &[String]) -> Result<Child> {
     let mut cmd = Command::new(prog);
-    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let stderr = open_log(store, &format!("stack-{name}.log")).map_or_else(Stdio::null, Stdio::from);
+    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(stderr);
     crate::exec::detach(&mut cmd);
     cmd.spawn().with_context(|| format!("starting {}", prog.display()))
 }
@@ -118,7 +227,10 @@ fn write_state(store: &Store, children: &[(&str, Option<Child>)]) -> Result<()> 
         started_at: now(),
         children: children.iter().filter_map(|(n, c)| c.as_ref().map(|c| ((*n).to_string(), c.id()))).collect(),
     };
-    fs::write(state_path(store), serde_json::to_vec_pretty(&state)?)?;
+    let path = state_path(store);
+    let tmp = path.with_extension(format!("json.tmp{}", std::process::id()));
+    fs::write(&tmp, serde_json::to_vec_pretty(&state)?)?;
+    fs::rename(&tmp, &path)?;
     Ok(())
 }
 
