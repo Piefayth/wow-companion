@@ -15,7 +15,7 @@ local function focused()
 	local m = GamepadMode and GamepadMode.FrameControlsManager
 	if not m or not m.isUIFocused or m.focusedFrame ~= CollectionsJournal or m:IsFrameSuspended()
 		or GetCurrentKeyBoardFocus() or GetCursorInfo() then return end
-	local button = SmartNavigation:GetCurrentButton()
+	local button = SC.SmartNavButton()
 	if not button or not button:IsVisible() then return end
 	if MountJournal and RegionUtil.IsDescendantOf(button, MountJournal.ScrollBox) then
 		local row = button.DragButton and button or button:GetParent()

@@ -91,6 +91,7 @@ pub fn enqueue(
     priority: &str,
     notes: Option<String>,
     staged: &[String],
+    parked: bool,
 ) -> Result<String> {
     check_priority(priority)?;
     store.locked(|| {
@@ -114,6 +115,10 @@ pub fn enqueue(
         if let Err(e) = store.write_queue_holding_lock(&q) {
             committed.rollback();
             return Err(e);
+        }
+        if parked {
+            // Record `Stopped` while still holding `.lock` so the runner never launches it.
+            store.record_holding_lock(&id, Event::Stopped)?;
         }
         Ok(id)
     })
@@ -611,7 +616,7 @@ mod tests {
         // Make the atomic temp file path a directory so write_queue_holding_lock fails after commit_staged.
         let tmp_blocker = store.root.join(format!("queue.tmp{}", std::process::id()));
         std::fs::create_dir_all(&tmp_blocker).unwrap();
-        assert!(enqueue(&store, "Card One", "P1", None, std::slice::from_ref(&staged.name)).is_err());
+        assert!(enqueue(&store, "Card One", "P1", None, std::slice::from_ref(&staged.name), false).is_err());
         assert!(!store.attachments_dir("card-one").exists(), "rolled back attachments dir so next card never inherits orphan files");
         assert!(store.root.join("tmp").join(&staged.name).is_file(), "staged file restored to tmp/");
         let _ = std::fs::remove_dir_all(&root);

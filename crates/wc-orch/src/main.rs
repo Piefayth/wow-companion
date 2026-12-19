@@ -80,6 +80,9 @@ enum Cmd {
         notes: Option<String>,
         #[arg(long)]
         attach: Vec<PathBuf>,
+        /// Add the card parked so it will not auto-launch until granted.
+        #[arg(long)]
+        parked: bool,
     },
     Priority { id: String, priority: String },
     /// Which agents and models work and review a card.
@@ -203,7 +206,12 @@ fn main() -> Result<()> {
                     Stage::Decide { reason } => format!("DECIDE: {}", clip(first_line(reason), 70)),
                     Stage::BaseBroken { base, report } => format!("BASE BROKEN at {base:.8}: {}", clip(first_line(report), 60)),
                     other => {
-                        let name = format!("{other:?}").to_lowercase();
+                        let name = match other {
+                            Stage::Work if c.state.work_reason != wc_orch::machine::WorkReason::Implement => {
+                                format!("work ({})", c.state.work_reason.label())
+                            }
+                            _ => format!("{other:?}").to_lowercase(),
+                        };
                         match (&c.state.running, &c.waiting) {
                             (Some(r), _) => format!("{name} running in {}", r.slot),
                             (None, Some(w)) => format!("{name} (waiting: {w})"),
@@ -229,9 +237,9 @@ fn main() -> Result<()> {
         Cmd::Stop { id } => commands::stop(&store, &id)?,
         Cmd::Archive { id } => commands::archive(&store, &id)?,
         Cmd::Delete { id } => commands::delete(&store, &id)?,
-        Cmd::Enqueue { title, priority, notes, attach } => {
+        Cmd::Enqueue { title, priority, notes, attach, parked } => {
             let staged = commands::stage_files(&store, &attach)?;
-            let id = commands::enqueue(&store, &title, &priority, notes, &staged)
+            let id = commands::enqueue(&store, &title, &priority, notes, &staged, parked)
                 .inspect_err(|_| staged.iter().for_each(|n| store.discard_staged(n)))?;
             println!("{id}");
         }

@@ -417,7 +417,8 @@
   </div>
   <div class="actions">
     <button onclick="toggleAdd()">Cancel</button>
-    <button class="ok" onclick="submitAdd(this)">Add card</button>
+    <button onclick="submitAdd(this, true)">Add parked</button>
+    <button class="ok" onclick="submitAdd(this, false)">Add card</button>
   </div>
 </div>
 
@@ -457,6 +458,14 @@ const STEPS = ['Work', 'Check', 'Review', 'Merge'];
 const STEP_KINDS = ['work', 'check', 'review', 'merge'];
 const STEP_AT = { work: 0, check: 1, review: 2, ready: 3, merge: 3 };
 const DOING = { work: 'Working', check: 'Checking', review: 'Reviewing', merge: 'Merging' };
+const WORK_DOING = {
+  implement: 'Working', fix_checks: 'Fixing checks', fix_review: 'Fixing review',
+  fix_merge: 'Fixing merge', retry: 'Retrying', answer: 'Applying answer',
+};
+const WORK_STEP = {
+  implement: 'Work', fix_checks: 'Fix checks', fix_review: 'Fix review',
+  fix_merge: 'Fix merge', retry: 'Retry', answer: 'Answer',
+};
 let STATE = null;
 // Set once the player picks a tab; until then the phone opens on whatever needs them.
 let pickedTab = null;
@@ -564,7 +573,8 @@ function stepsHtml(c) {
     const kind = STEP_KINDS[i];
     const secs = c.spent[kind] + (s.running && s.running.kind === kind && c.live ? now() - c.live.started_at : 0);
     const time = secs ? `<i>${fmtDur(secs)}</i>` : '';
-    return `<span class="step ${cls}${i === 3 ? ' merge' : ''}${counted ? ' counted' : ''}"${counted ? fill : ''}>${name}${time}</span>`;
+    const label = i === 0 && at === 0 ? (WORK_STEP[s.work_reason] || name) : name;
+    return `<span class="step ${cls}${i === 3 ? ' merge' : ''}${counted ? ' counted' : ''}"${counted ? fill : ''}>${label}${time}</span>`;
   }).join('')}</div>`;
 }
 // What the card went around for (machine.rs Tally). Repeats are what cost time, so its face names only those.
@@ -1009,11 +1019,13 @@ function stateOf(c) {
   if (c.column === 'archived') return ['Archived', 's-quiet'];
   if (c.column === 'landed') return [`<code>${esc(String(s.commit).slice(0, 9))}</code>`, 's-quiet'];
   if (c.column === 'queued') return c.waiting ? ['', ''] : ['Launching', 's-ok'];
+  if (kind === 'work') return [WORK_DOING[s.work_reason] || 'Working', s.work_reason === 'fix_merge' ? 's-merge' : 's-run'];
   if (kind) return [DOING[kind], kind === 'merge' ? 's-merge' : 's-run'];
+  if (s.stage === 'work' && s.work_reason && s.work_reason !== 'implement') return [WORK_STEP[s.work_reason] || 'Waiting', 's-wait'];
   return [s.stage === 'ready' ? 'Ready to merge' : 'Waiting', 's-wait'];
 }
 function metaHtml(c) {
-  const [word, tone] = stateOf(c);
+  const [word, tone] = c.column === 'in_flight' ? ['', ''] : stateOf(c);
   const att = c.attachments ? `<span class="att-cnt">${c.attachments === 1 ? '1 image' : `${c.attachments} images`}</span>` : '';
   return `<div class="meta">${priHtml(c.task.priority)}<span class="id">${esc(c.task.id)}</span>${att}${word ? `<span class="state ${tone}">${word}</span>` : ''}</div>`;
 }
@@ -1343,7 +1355,7 @@ async function uploadImage(url, file) {
   if (!res.ok) throw new Error(`${name}: ${await errText(res)}`);
   return (await res.json()).attachment;
 }
-async function submitAdd(btn) {
+async function submitAdd(btn, parked = false) {
   const priority = document.getElementById('addPriority').value;
   const title = document.getElementById('addTitle').value.trim();
   const notes = document.getElementById('addNotes').value.trim();
@@ -1363,12 +1375,16 @@ async function submitAdd(btn) {
       return;
     }
   }
-  const ok = await postAction('/api/enqueue', staged.length ? { title, priority, notes, staged } : { title, priority, notes }, btn);
+  const body = { title, priority, notes };
+  if (staged.length) body.staged = staged;
+  if (parked) body.parked = true;
+  const ok = await postAction('/api/enqueue', body, btn);
   if (!ok) return;
   document.getElementById('addTitle').value = '';
   document.getElementById('addNotes').value = '';
   clearStagedAdd();
   document.getElementById('addBar').classList.remove('open');
+  toast(parked ? `Added parked: ${title}` : `Queued: ${title}`);
 }
 async function uploadCardFiles(files) {
   const id = openCardId;

@@ -242,9 +242,16 @@ function warm()
     local base=HarvestChecklistDB.later.places["7:7"].base
     assert(p.moved and not p.movers and p.tiers==nil)
     S.tiersFor(S.entry("npc",7),7,p,"map")
-    untilDone(function() return p.tiers~=nil and not S.pending("keep:tiers:7:7") end)
+    untilDone(function() return p.tiers~=nil and not S.pending("keep:tiers:7:7") and not S.pending("keep:runs:7:7") end)
     local row=HarvestChecklistDB.later.places["7:7"]
     assert(row.tiers and row.base==base and S.places["7:7"]==p and not S.stale["7:7"])
+    local runs=K.Decode("runs","7:7",row.runs).value
+    local count=0
+    for _,run in pairs(runs) do
+        assert(run.n==2 and run.v==2 and #run.cells>0)
+        count=count+1
+    end
+    assert(count==2)
     S.extentFor({e=S.entry("npc",7),map=7},p,"map")
     untilDone(function() return row.extent end)
     assert(row.base==base)

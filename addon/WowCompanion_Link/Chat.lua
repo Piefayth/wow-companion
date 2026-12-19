@@ -255,8 +255,9 @@ WC.Link.Handle("dictation", function(inbox)
 	contexts[inbox.job] = nil
 	local line = channel .. " " .. text
 	local focused = GetCurrentKeyBoardFocus()
-	if SimpleControllerKeyboard and focused and focused ~= activeEditBox() and focused.IsObjectType and focused:IsObjectType("EditBox")
-		and focused:IsVisible() then
+	local readable = WC.KeyFocus()
+	if SimpleControllerKeyboard and focused and focused ~= activeEditBox()
+		and (not readable or (readable.IsObjectType and readable:IsObjectType("EditBox") and readable:IsVisible())) then
 		if SimpleControllerKeyboard.IsAuctionBox(focused) then
 			SimpleControllerKeyboard.Search(text)
 			return "on the keyboard: the auction search"

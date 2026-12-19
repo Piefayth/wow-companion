@@ -139,6 +139,33 @@ pub struct Running {
     pub slot: String,
 }
 
+/// Why a card is in (or next enters) `Stage::Work`: derived strictly from the journal event that
+/// sent it there, so the API, CLI and board distinguish initial work from check/review/merge fixes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkReason {
+    #[default]
+    Implement,
+    FixChecks,
+    FixReview,
+    FixMerge,
+    Retry,
+    Answer,
+}
+
+impl WorkReason {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Implement => "implementing",
+            Self::FixChecks => "fixing checks",
+            Self::FixReview => "fixing review",
+            Self::FixMerge => "fixing merge",
+            Self::Retry => "retrying",
+            Self::Answer => "applying answer",
+        }
+    }
+}
+
 /// Counts of everything the card has done, for the board.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Tally {
@@ -226,6 +253,8 @@ pub struct TaskState {
     pub reviewed_head: Option<String>,
     /// `must_fix` items from the most recent `MustFix` review (cleared once approved).
     pub last_must_fix: Vec<String>,
+    /// Why the card is in (or last entered) `Stage::Work`.
+    pub work_reason: WorkReason,
     /// Most cards this card may be merged with; halves on each failed batch.
     pub batch_limit: usize,
     pub backlog: Vec<String>,
@@ -256,6 +285,7 @@ impl TaskState {
             approved: None,
             reviewed_head: None,
             last_must_fix: Vec::new(),
+            work_reason: WorkReason::Implement,
             batch_limit: rules.max_batch.max(1),
             backlog: Vec::new(),
             tally: Tally::default(),
@@ -304,6 +334,9 @@ impl TaskState {
                 self.batch_limit = rules.max_batch.max(1);
                 let answered = answer.as_deref().map(str::trim).filter(|a| !a.is_empty());
                 self.answers.extend(answered.map(String::from));
+                if answered.is_some() {
+                    self.work_reason = WorkReason::Answer;
+                }
                 // A base break was never the worker's fault: the card goes straight back to its
                 // checks, unless the player told the worker something.
                 let recheck = matches!(self.stage, Stage::BaseBroken { .. }) && answered.is_none();
@@ -351,6 +384,7 @@ impl TaskState {
                 let stage = self.stage.clone();
                 self.spend(stage, format!("The {kind:?} job died without a result."));
                 if kind == JobKind::Work {
+                    self.work_reason = WorkReason::Retry;
                     self.feedback.push("Your previous run was lost before it finished; continue the task.".into());
                 }
             }
@@ -391,6 +425,7 @@ impl TaskState {
                 let stage = self.stage.clone();
                 if stage == Stage::Work {
                     self.worker_session.remember(session, &self.slot);
+                    self.work_reason = WorkReason::Retry;
                     self.feedback.push(format!("Your previous run ended early: {reason}"));
                 } else if stage == Stage::Review {
                     self.review_session.remember(session, &self.slot);
@@ -409,6 +444,7 @@ impl TaskState {
             }
             Outcome::Failed { report, log } => {
                 self.tally.failed_checks += 1;
+                self.work_reason = WorkReason::FixChecks;
                 self.feedback.push(format!("The checks failed (full output: {log}):\n{report}"));
                 self.spend(Stage::Work, format!("Checks failed and no tries are left:\n{report}"));
             }
@@ -431,6 +467,7 @@ impl TaskState {
                 self.reviewed_head = self.passed.as_ref().map(|(_, head)| head.clone());
                 self.last_must_fix = items.clone();
                 self.backlog.extend(backlog.iter().cloned());
+                self.work_reason = WorkReason::FixReview;
                 let list = items.iter().map(|i| format!("- {i}")).collect::<Vec<_>>().join("\n");
                 self.feedback.push(format!("The reviewer requires these fixes:\n{list}"));
                 self.spend(Stage::Work, format!("The reviewer requires fixes and no tries are left:\n{list}"));
@@ -448,6 +485,7 @@ impl TaskState {
                     self.batch_limit = (size / 2).clamp(1, self.batch_limit - 1);
                     return;
                 }
+                self.work_reason = WorkReason::FixMerge;
                 self.feedback.push(format!(
                     "Merging your branch onto base failed (full output: {log}); merge the latest base into your branch and fix:\n{report}"
                 ));
@@ -851,5 +889,47 @@ mod tests {
             },
         );
         assert_eq!(s.attachments_for(&two, true), vec!["01-a.png", "02-b.png"]);
+    }
+
+    #[test]
+    fn work_reason_tracks_every_transition_into_work() {
+        let r = Rules { tries: 6, max_batch: 1, review: true };
+        let mut s = TaskState::new(r);
+        assert_eq!(s.work_reason, WorkReason::Implement);
+
+        // Lost work -> Retry
+        s.apply(r, &Event::Launched { job: "w1".into(), kind: JobKind::Work, slot: "slot-1".into() });
+        s.apply(r, &Event::Lost { job: "w1".into() });
+        assert_eq!(s.work_reason, WorkReason::Retry);
+
+        // Failed check -> FixChecks
+        s.apply(r, &Event::Launched { job: "w2".into(), kind: JobKind::Work, slot: "slot-1".into() });
+        s.apply(r, &Event::Finished { job: "w2".into(), outcome: Outcome::Worked { session: None, head: "h1".into(), summary: String::new(), attachments: vec![] } });
+        s.apply(r, &Event::Launched { job: "c1".into(), kind: JobKind::Check, slot: "slot-1".into() });
+        s.apply(r, &Event::Finished { job: "c1".into(), outcome: Outcome::Failed { report: "fail".into(), log: "l".into() } });
+        assert_eq!(s.work_reason, WorkReason::FixChecks);
+
+        // MustFix review -> FixReview
+        s.apply(r, &Event::Launched { job: "w3".into(), kind: JobKind::Work, slot: "slot-1".into() });
+        s.apply(r, &Event::Finished { job: "w3".into(), outcome: Outcome::Worked { session: None, head: "h2".into(), summary: String::new(), attachments: vec![] } });
+        s.apply(r, &Event::Launched { job: "c2".into(), kind: JobKind::Check, slot: "slot-1".into() });
+        s.apply(r, &Event::Finished { job: "c2".into(), outcome: Outcome::Passed { base: "b".into(), head: "h2".into() } });
+        s.apply(r, &Event::Launched { job: "r1".into(), kind: JobKind::Review, slot: "slot-1".into() });
+        s.apply(r, &Event::Finished { job: "r1".into(), outcome: Outcome::MustFix { session: None, summary: String::new(), items: vec!["fix".into()], backlog: vec![], attachments: vec![] } });
+        assert_eq!(s.work_reason, WorkReason::FixReview);
+
+        // Plain grant after stop preserves prior reason; answered grant sets Answer.
+        s.apply(r, &Event::Stopped);
+        s.apply(r, &Event::Granted { answer: None });
+        assert_eq!(s.work_reason, WorkReason::FixReview);
+        s.apply(r, &Event::Stopped);
+        s.apply(r, &Event::Granted { answer: Some("do x".into()) });
+        assert_eq!(s.work_reason, WorkReason::Answer);
+
+        // Solo merge failure -> FixMerge
+        s.stage = Stage::Ready;
+        s.apply(r, &Event::Launched { job: "m1".into(), kind: JobKind::Merge, slot: "merge".into() });
+        s.apply(r, &Event::Finished { job: "m1".into(), outcome: Outcome::MergeFailed { size: 1, report: "conflict".into(), log: "l".into() } });
+        assert_eq!(s.work_reason, WorkReason::FixMerge);
     }
 }
