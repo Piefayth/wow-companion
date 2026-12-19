@@ -46,7 +46,23 @@ fn main() -> io::Result<()> {
     if !status.success() {
         std::process::exit(status.code().unwrap_or(1));
     }
-    install()
+    install()?;
+    install_hooks()
+}
+
+fn install_hooks() -> io::Result<()> {
+    // Only the main checkout installs repository-wide git hooks: linked worktrees (where `.git`
+    // is a pointer file) share `<common-dir>/hooks/` and must not mutate it from unmerged branches.
+    if !Path::new(".git").is_dir() {
+        return Ok(());
+    }
+    let status = std::process::Command::new(Path::new(LIVE).join("wc-dev.exe"))
+        .arg("install-hooks")
+        .status()?;
+    if !status.success() {
+        std::process::exit(status.code().unwrap_or(1));
+    }
+    Ok(())
 }
 
 fn install() -> io::Result<()> {
