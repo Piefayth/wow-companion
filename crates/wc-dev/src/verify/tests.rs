@@ -11,10 +11,10 @@ use crate::{
     suites::{
         self, ADDONS, AGENT, AGENT_PERM, BINARY, CHECKLIST, CLI, CLIENT, COMPENDIUM_INT, DEV,
         GUIDES, LATENCY, LINT, MARKET, MARKET_TOOLS, MCP_INT, NAV_ALL, NAV_TRAVEL, NAV_WALK,
-        NAVIGATION, ORCH, REPOSITORY, SETUP, SHIPPING, STREAM, TESTS, THIRDPARTY, TICKETS,
-        WORKBENCH, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_BUILD, WORKSPACE_HARVEST, WORKSPACE_ITEMS,
-        WORKSPACE_LINK, WORKSPACE_MARKET, WOWSIM_ADDON_SUITES, WOWSIM_ALL, WOWSIM_UI, WOWSIM_UNIT,
-        affected_cargo_suites as affected_cargo_suites_with,
+        NAVIGATION, ORCH, ORCH_STACK, REPOSITORY, SETUP, SHIPPING, STREAM, TESTS, THIRDPARTY,
+        TICKETS, WORKBENCH, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_BUILD, WORKSPACE_HARVEST,
+        WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET, WOWSIM_ADDON_SUITES, WOWSIM_ALL,
+        WOWSIM_UI, WOWSIM_UNIT, affected_cargo_suites as affected_cargo_suites_with,
     },
 };
 use anyhow::Result;
@@ -38,7 +38,8 @@ fn native_plans() -> Result<()> {
             PrepKind::DevTests,
             PrepKind::Companion,
             PrepKind::Wowsim,
-            PrepKind::Nav
+            PrepKind::Nav,
+            PrepKind::OrchStack
         ]
     );
     assert_eq!(full.prepare[2].1, WORKSPACE_BUILD);
@@ -47,7 +48,7 @@ fn native_plans() -> Result<()> {
     expected.extend(NAV_ALL);
     expected.push(SETUP);
     expected.extend(WOWSIM_ALL);
-    expected.extend([TICKETS, ORCH, LINT]);
+    expected.extend([TICKETS, ORCH, ORCH_STACK, LINT]);
     assert!(full.checks.contains(&WORKSPACE));
     for check in expected {
         assert!(full.checks.contains(&check), "missing {check}");
@@ -232,11 +233,11 @@ fn addon_runtime_inputs() {
     }
     assert_eq!(
         affected_cargo_suites(&set("crates/wc-orch/src/machine.rs")),
-        [REPOSITORY, ORCH]
+        [REPOSITORY, ORCH, ORCH_STACK]
     );
     assert_eq!(
         affected_cargo_suites(&set("crates/wc-tickets/src/lib.rs")),
-        [REPOSITORY, TESTS, CLI, TICKETS, ORCH]
+        [REPOSITORY, TESTS, CLI, TICKETS, ORCH, ORCH_STACK]
     );
     assert_eq!(
         affected_cargo_suites(&set("crates/agent-catalog/src/lib.rs")),
@@ -245,13 +246,14 @@ fn addon_runtime_inputs() {
             WORKSPACE,
             SHIPPING,
             ORCH,
+            ORCH_STACK,
             STREAM,
             MARKET_TOOLS,
             AGENT_PERM
         ]
     );
     for input in ["crates/settings/src/platform.rs", "crates/settings/src/lib.rs"] {
-        let mut expected = vec![REPOSITORY, WORKSPACE, TESTS, SHIPPING, CLI, ORCH];
+        let mut expected = vec![REPOSITORY, WORKSPACE, TESTS, SHIPPING, CLI, ORCH, ORCH_STACK];
         expected.extend(NAV_ALL);
         expected.push(SETUP);
         expected.extend(WOWSIM_ALL);

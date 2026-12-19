@@ -113,20 +113,25 @@ fn preflight(candidate: &Path, store: &Store) -> Result<()> {
 fn launch_supervisor(store: &Store, copy: &Path, build: &Path, opts: &Options) -> Result<()> {
     let dir = store.root.to_string_lossy().into_owned();
     let (port, build_arg) = (opts.port.to_string(), build.to_string_lossy().into_owned());
-    wc_tickets::start_detached(copy, &["--dir", &dir, "supervise", "--from", &build_arg, "--port", &port, "--slot", &opts.slot], &[])?;
-    Ok(())
+    wc_tickets::start_detached(copy, &["--dir", &dir, "supervise", "--from", &build_arg, "--port", &port, "--slot", &opts.slot], &[])
+        .map_err(|e| match e {
+            wc_tickets::DetachError::CannotBreakAway => anyhow::anyhow!(
+                "cannot start wc-orch: the supervisor could not leave this shell's job object \
+                 (run wc-orch up from a normal shell, or sign in again: the Run entry starts it)"
+            ),
+            wc_tickets::DetachError::Io(e) => anyhow::Error::new(e).context("starting supervisor"),
+        })
 }
 
 /// Copy the build at `build` into `<dir>\bin`, pre-flight it against the store, and start the
 /// supervisor from the copy.
 pub fn up(store: &Store, build: &Path, opts: &Options) -> Result<()> {
     let copy = stage_copy(store, build)?;
-    if let Err(e) = preflight(&copy, store) {
+    if let Err(e) = preflight(&copy, store).and_then(|()| launch_supervisor(store, &copy, build, opts)) {
         let _ = fs::remove_file(&copy);
         log_line(store, &format!("up refused {}: {e:#}", build.display()));
         return Err(e);
     }
-    launch_supervisor(store, &copy, build, opts)?;
     println!("wc-orch stack starting from {} (board on port {})", copy.display(), opts.port);
     Ok(())
 }
