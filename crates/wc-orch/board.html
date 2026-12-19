@@ -46,49 +46,43 @@
   /* iOS zooms into any focused field under 16px. */
   @media (pointer: coarse) { input, select, textarea { font-size: 16px; } }
 
-  /* ---- Header ---- */
+  /* ---- Header: one row, the phone's column tabs then settings and new. ---- */
   header {
     position: sticky; top: 0; z-index: 10; background: var(--surface); border-bottom: 1px solid var(--line);
-    padding: calc(8px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) 8px calc(16px + env(safe-area-inset-left));
+    padding: env(safe-area-inset-top) calc(8px + env(safe-area-inset-right)) 0 calc(8px + env(safe-area-inset-left));
   }
   body.paused header { border-bottom-color: #6b5220; }
-  .bar { display: flex; gap: 8px; align-items: center; }
-  .brand { display: flex; align-items: center; gap: 8px; min-width: 0; margin-right: auto; font-size: 13px; font-weight: 600; color: var(--green-t); }
-  .brand .name { color: var(--text); font-size: 15px; font-weight: 700; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); flex: none; }
-  body.paused .brand { color: var(--amber-t); }
-  body.paused .dot { background: var(--amber); }
-  body.offline .brand { color: var(--red-t); }
-  body.offline .dot { background: var(--red); }
-  @media (max-width: 420px) { .brand .name { display: none; } }
-  .slots { display: flex; align-items: center; border: 1px solid var(--line); border-radius: 8px; background: var(--sunk); }
+  .bar { display: flex; align-items: stretch; min-height: 48px; }
+  .acts { margin-left: auto; display: flex; align-items: center; gap: 6px; padding: 0 4px 0 8px; }
+  .gear { position: relative; color: var(--muted); }
+  body.paused .gear::after, body.offline .gear::after {
+    content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--amber);
+  }
+  body.offline .gear::after { background: var(--red); }
+  .slots { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 8px; background: var(--sunk); }
   .slots button { border: 0; background: none; min-width: var(--tap); padding: 0; font-size: 16px; font-weight: 400; color: var(--muted); }
   .slots span { font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
   .slots b { color: var(--text); font-weight: 600; }
   .banner {
-    margin-top: 8px; padding: 4px 4px 4px 12px; border-radius: 8px; font-size: 13px;
+    margin: 0 0 8px; padding: 4px 4px 4px 12px; border-radius: 8px; font-size: 13px;
     background: #2a2111; border: 1px solid #5c4720; color: #ffe0a3;
     display: flex; align-items: center; gap: 12px; min-height: calc(var(--tap) + 8px);
   }
   .banner[hidden] { display: none; }
   .banner span { flex: 1; }
 
-  /* Phone: one column at a time behind a segmented control. */
+  /* Phone: one column at a time behind underlined tabs. */
   .tabs { display: none; }
   @media (max-width: 680px) {
-    .tabs {
-      display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 8px; padding: 2px; gap: 2px;
-      background: var(--sunk); border: 1px solid var(--line); border-radius: 10px;
-    }
+    .tabs { display: flex; flex: 1 1 auto; min-width: 0; }
     .tab {
-      border: 0; border-radius: 8px; background: none; min-height: 40px; padding: 0 4px;
-      display: flex; align-items: baseline; justify-content: center; gap: 6px;
-      font-size: 12px; font-weight: 600; color: var(--muted); line-height: 40px;
+      flex: 1 1 0; min-width: 0; border: 0; border-radius: 0; background: none; min-height: 48px; padding: 0 2px;
+      display: flex; align-items: center; justify-content: center; gap: 5px;
+      font-size: 13px; font-weight: 600; color: var(--muted); box-shadow: inset 0 -2px 0 transparent;
     }
-    .tab b { font-size: 14px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
-    .tab[aria-selected=true] { background: var(--raised); box-shadow: 0 0 0 1px var(--line); color: var(--text); }
+    .tab b { font-weight: 600; font-variant-numeric: tabular-nums; }
+    .tab[aria-selected=true] { color: var(--text); box-shadow: inset 0 -2px 0 var(--blue); }
     .tab.you.alert b { color: var(--red-t); }
-    .tab.you.alert::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--red); align-self: center; }
   }
 
   /* ---- Add Card Bar ---- */
@@ -230,6 +224,7 @@
   .track { display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); column-gap: 6px; margin-top: 8px; }
   .tk { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; color: var(--muted); }
   .tk::before { content: ""; display: block; height: 4px; border-radius: 2px; background: #2a3240; margin-bottom: 6px; }
+  .tk i { display: block; font-style: normal; font-weight: 400; font-family: var(--mono); font-size: 11px; color: var(--muted); }
   .tk.done { color: var(--green-t); } .tk.done::before { background: var(--green); }
   .tk.now { color: var(--blue-t); font-weight: 600; } .tk.now::before { background: var(--blue); }
   .tk.fail { color: var(--red-t); font-weight: 600; } .tk.fail::before { background: var(--red); }
@@ -319,6 +314,7 @@
   .status .facts-line { margin-top: 12px; font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 16px; }
   .status .facts-line b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
   .sec { margin-top: 32px; }
+  #sheetBody > .sec:first-child { margin-top: 8px; }
   .sec > h3, .sec > summary {
     display: flex; align-items: baseline; gap: 8px; margin: 0 0 12px;
     font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--muted);
@@ -438,30 +434,22 @@
 <body data-tab="in_flight">
 <header>
   <div class="bar">
-    <div class="brand">
-      <span class="dot"></span>
-      <span class="name">WC Orch</span>
-      <span id="runState">Running</span>
+    <nav class="tabs" role="tablist">
+      <button class="tab you" role="tab" data-col="you" onclick="selectTab('you')">You<b id="tab-you">0</b></button>
+      <button class="tab in_flight" role="tab" data-col="in_flight" onclick="selectTab('in_flight')">Flight<b id="tab-in_flight">0</b></button>
+      <button class="tab queued" role="tab" data-col="queued" onclick="selectTab('queued')">Queued<b id="tab-queued">0</b></button>
+      <button class="tab done" role="tab" data-col="done" onclick="selectTab('done')">Done<b id="tab-done">0</b></button>
+    </nav>
+    <div class="acts">
+      <button class="icon gear" aria-label="Settings" onclick="openSettings()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg></button>
+      <button class="primary icon" aria-label="Add card" onclick="toggleAdd()">+</button>
     </div>
-    <div class="slots" title="Cards that may work at once">
-      <button aria-label="Fewer slots" onclick="setSlots(-1, this)">−</button>
-      <span><b id="slotsBusy">0</b> of <b id="slotsMax">0</b> slots</span>
-      <button aria-label="More slots" onclick="setSlots(1, this)">+</button>
-    </div>
-    <button onclick="openSummary()">Summary</button>
-    <button class="primary icon" aria-label="Add card" onclick="toggleAdd()">+</button>
   </div>
   <div id="pausedBanner" class="banner" hidden>
     <span id="pausedText"></span>
     <button class="ok" onclick="postAction('/api/resume', null, this)">Resume</button>
   </div>
   <div id="holdBanner" class="banner" hidden><span id="holdText"></span></div>
-  <nav class="tabs" role="tablist">
-    <button class="tab you" role="tab" data-col="you" onclick="selectTab('you')"><b id="tab-you">0</b>You</button>
-    <button class="tab in_flight" role="tab" data-col="in_flight" onclick="selectTab('in_flight')"><b id="tab-in_flight">0</b>Flight</button>
-    <button class="tab queued" role="tab" data-col="queued" onclick="selectTab('queued')"><b id="tab-queued">0</b>Queued</button>
-    <button class="tab done" role="tab" data-col="done" onclick="selectTab('done')"><b id="tab-done">0</b>Done</button>
-  </nav>
 </header>
 
 <div id="addBar" class="add-bar">
@@ -706,7 +694,13 @@ function stepStates(c) {
 }
 function trackHtml(c) {
   const steps = stepStates(c);
-  return `<div class="track" style="--n:${Math.max(4, steps.length)}">${steps.map(st => `<span class="tk ${st.st}">${esc(st.label)}</span>`).join('')}</div>`;
+  const s = c.state;
+  return `<div class="track" style="--n:${Math.max(4, steps.length)}">${steps.map(st => {
+    const secs = st.kind ? ((c.spent && c.spent[st.kind]) || 0) + (s.running && s.running.kind === st.kind && c.live ? now() - c.live.started_at : 0) : 0;
+    const runs = st.tally && s.tally ? s.tally[st.tally] : 0;
+    const meta = secs || runs > 1 ? `<i>${secs ? fmtDur(secs) : ''}${runs > 1 ? ` ×${runs}` : ''}</i>` : '';
+    return `<span class="tk ${st.st}">${esc(st.label)}${meta}</span>`;
+  }).join('')}</div>`;
 }
 
 const agentOf = cli => STATE.agents.find(a => a.cli === cli);
@@ -720,7 +714,6 @@ function modelOptions(cli, pick) {
   if (pick && !models.some(([id]) => id === pick)) models.push([pick, `${pick} (not in the catalog)`]);
   return models.map(([id, label]) => `<option value="${esc(id)}"${id === (pick || '') ? ' selected' : ''}>${esc(label)}</option>`).join('');
 }
-const AGENT_JOBS = ['work', 'review'];
 function roleAgent(c, role) {
   return role === 'work' ? c.task.worker || STATE.default_worker : c.task.reviewer;
 }
@@ -1244,14 +1237,11 @@ function render(st) {
 
   document.body.classList.toggle('paused', st.paused);
   document.body.classList.remove('offline');
-  document.getElementById('runState').textContent = st.paused ? 'Paused' : 'Running';
   document.getElementById('pausedBanner').hidden = !st.paused;
-  const flying = cols.in_flight.length;
-  document.getElementById('pausedText').textContent = `Nothing new launches.${flying ? ` ${flying} in flight keep running.` : ''}`;
+  document.getElementById('pausedText').textContent = 'Paused';
   document.getElementById('holdBanner').hidden = !st.hold;
-  document.getElementById('holdText').textContent = st.hold ? `Holding: ${st.hold}. Nothing new launches until it clears.` : '';
-  document.getElementById('slotsBusy').textContent = slotsBusy(st);
-  document.getElementById('slotsMax').textContent = st.slots;
+  document.getElementById('holdText').textContent = st.hold ? `Hold: ${st.hold}` : '';
+  if (settingsOpen) openSettings(true);
   if (st.attachment_mimes) {
     const accept = st.attachment_mimes.join(',');
     for (const id of ['addFiles', 'cardFiles']) document.getElementById(id).accept = accept;
@@ -1378,10 +1368,11 @@ function renderCard(c) {
   }
   const [word, tone] = faceStage(c);
   const secs = c.live ? now() - c.live.started_at : c.column === 'done' ? spentTotal(c) : c.since ? now() - c.since : 0;
+  const tokens = ((c.spent && c.spent.tokens) || 0) + ((c.live && c.live.tokens) || 0);
   const cls = asks ? (isPlayerGate(s) ? 'card ok-ask' : 'card alert') : 'card';
   return `<article class="${cls}" ${open}>
     <div class="c-head">
-      <div class="c-top">${priHtml(t.priority)}<span class="st ${tone}">${esc(word)}</span><span class="t">${secs ? fmtDur(secs) : ''}</span></div>
+      <div class="c-top">${priHtml(t.priority)}<span class="st ${tone}">${esc(word)}</span><span class="t">${[secs ? fmtDur(secs) : '', tokens ? `${fmtTokens(tokens)} tokens` : ''].filter(Boolean).join(' · ')}</span></div>
       <div class="title">${esc(t.title)}</div>
       <div class="c-id">${esc(t.id)}</div>
       ${trackHtml(c)}
@@ -1407,6 +1398,7 @@ function showSheet(title, html, keepScroll) {
   modal.scrollTop = prevTop;
 }
 document.getElementById('sheet').addEventListener('close', () => {
+  settingsOpen = false;
   openCardId = null;
   openCardCanAttach = false;
   openCardOutputs = null;
@@ -1438,39 +1430,32 @@ function archiveExpiry(c, days) {
   return left <= 0 ? 'Expires on next tick' : `Deletes in ${fmtDur(left)}`;
 }
 
-function openSummary() {
+let settingsOpen = false;
+function openSettings(keepScroll) {
   const st = STATE;
-  const flying = st.cards.filter(c => c.column === 'in_flight');
-  const running = st.cards.filter(c => c.state.running);
   const archived = st.cards.filter(c => c.column === 'archived').sort((a, b) => b.since - a.since);
   const tk = st.tickets;
-  let html = `<div class="status"><div class="status-head">${st.paused ? 'Paused' : 'Running'}${st.paused
-      ? `<button class="ok" onclick="postAction('/api/resume', null, this)">Resume</button>`
-      : `<button onclick="postAction('/api/pause', null, this)">Pause launching</button>`}</div>
-    <div class="facts-line"><span>${st.paused ? 'Nothing new launches; cards in flight keep running.' : 'New jobs launch as slots and tickets free up.'}</span></div></div>`;
   const rows = [
-    ['Slots', `<b>${slotsBusy(st)}</b> of ${st.slots} busy`],
-    ['Jobs', `${running.length} running, ${flying.length - flying.filter(c => c.state.running).length} waiting`],
-    ['CPU', tk ? `${tk.held} of ${tk.budget} tickets held, ${tk.waiting} waiting${tk.admit ? '' : '; memory is short, nothing new starts'}` : 'Idle: no broker running'],
+    ['Launching', st.paused
+      ? `<button class="ok" onclick="postAction('/api/resume', null, this)">Resume</button>`
+      : `<button onclick="postAction('/api/pause', null, this)">Pause</button>`],
+    ['Slots', `<div class="slots"><button aria-label="Fewer slots" onclick="setSlots(-1, this)">−</button><span><b>${slotsBusy(st)}</b> / <b>${st.slots}</b></span><button aria-label="More slots" onclick="setSlots(1, this)">+</button></div>`],
+    ['CPU', tk ? `<b>${tk.held}</b> / ${tk.budget}${tk.admit ? '' : ' · low memory'}` : '–'],
     ['Base', esc(st.base_branch), true],
   ];
   if (st.hold) rows.push(['Hold', esc(st.hold)]);
-  html += `<section class="sec"><h3>Capacity</h3>${fieldsHtml(rows)}</section>`;
-  html += `<section class="sec"><h3>Running now <small>${running.length}</small></h3>${running.length ? `<div class="jobs">${running.map(c => {
-    const kind = c.state.running.kind;
-    return `<div class="row" onclick="openCard('${esc(c.task.id)}')"><div class="title">${esc(c.task.title)}</div>
-      <div class="meta">${priHtml(c.task.priority)}<span class="id">${esc(c.task.id)}</span><span class="state ${kind === 'merge' || kind === 'after_merge' || kind === 'apply' ? 's-merge' : 's-run'}">${DOING[kind]}${AGENT_JOBS.includes(kind) ? ` · ${roleName(c, kind)}` : ''}</span></div></div>`;
-  }).join('')}</div>` : '<div class="empty">Nothing</div>'}</section>`;
+  let html = `<section class="sec"><h3>Run</h3>${fieldsHtml(rows)}</section>`;
   if (archived.length) {
     html += `<section class="sec"><h3>Archived <small>${archived.length}</small></h3><div class="jobs">${archived.map(c =>
       `<div class="row" onclick="openCard('${esc(c.task.id)}')"><div class="title">${esc(c.task.title)}</div>
         <div class="meta">${priHtml(c.task.priority)}<span class="id">${esc(c.task.id)}</span><span class="state s-quiet">${esc(archiveExpiry(c, st.archive_days))}</span></div></div>`
     ).join('')}</div></section>`;
   }
-  html += `<section class="sec"><h3>New cards</h3>${rolesForm(st.new_cards, '/api/defaults', 'Who works and reviews each card you add from now on.')}</section>`;
+  html += `<section class="sec"><h3>New cards</h3>${rolesForm(st.new_cards, '/api/defaults')}</section>`;
   openCardId = null;
   openCardCanAttach = false;
-  showSheet('Summary', html);
+  settingsOpen = true;
+  showSheet('Settings', html, keepScroll);
 }
 
 function nowHtml(c) {
@@ -1563,7 +1548,7 @@ async function openCard(id, keepDraft) {
     settings += `<div class="fields"><label>Priority</label><div class="seg">${STATE.priorities.map(p => p === t.priority
       ? `<button class="on ${priClass(p)}" disabled>${p}</button>`
       : `<button onclick="postAction('/api/priority/${eid}', { priority: '${p}' }, this)">${p}</button>`).join('')}</div></div>`;
-    settings += `<div class="sub">Agents</div>${rolesForm(t, `/api/assign/${encodeURIComponent(t.id)}`, "Takes effect from the card's next job. A new worker starts a fresh session.")}`;
+    settings += `<div class="sub">Agents</div>${rolesForm(t, `/api/assign/${encodeURIComponent(t.id)}`)}`;
   } else {
     settings += fieldsHtml([['Worker', roleName(c, 'work')], ['Reviewer', t.reviewer ? roleName(c, 'review') : 'None']]);
   }
@@ -1609,6 +1594,7 @@ async function openCard(id, keepDraft) {
     const parkBtn = s.stage !== 'parked' ? `<button onclick="postAction('/api/stop/${eid}', null, this)">Park</button>` : '';
     html += `<div class="stop-zone"><p>${archNote}</p>${parkBtn}<button onclick="postAction('/api/archive/${eid}', null, this)">Archive</button><button class="danger" onclick="deleteCard('${eid}', '${br}', this)">Delete…</button></div>`;
   }
+  settingsOpen = false;
   openCardId = t.id;
   openCardCanAttach = Boolean(data.can_attach);
   showSheet(t.title, html, Boolean(keepDraft));
@@ -1619,7 +1605,7 @@ async function openCard(id, keepDraft) {
   }
 }
 
-function rolesForm(r, url, note) {
+function rolesForm(r, url) {
   const agents = (pick, none) => [`<option value=""${pick ? '' : ' selected'}>${esc(none)}</option>`]
     .concat(STATE.agents.map(a => `<option value="${esc(a.cli)}"${a.cli === pick ? ' selected' : ''}>${esc(a.label)}</option>`)).join('');
   return `<form class="fields" onsubmit="saveRoles(event, '${esc(url)}')">
@@ -1628,7 +1614,7 @@ function rolesForm(r, url, note) {
     <div class="sep"></div>
     <label>Reviewer</label><select name="reviewer" onchange="pickAgent(this, 'review_model')">${agents(r.reviewer, 'No review')}</select>
     <label>Model</label><select name="review_model"${r.reviewer ? '' : ' disabled'}>${modelOptions(r.reviewer, r.review_model)}</select>
-    <div class="full"><p>${note}</p><button class="primary">Save</button></div>
+    <div class="full"><button class="primary">Save</button></div>
   </form>`;
 }
 function pickAgent(sel, field) {
@@ -1898,7 +1884,6 @@ function connectSSE() {
   };
   es.onerror = () => {
     document.body.classList.add('offline');
-    document.getElementById('runState').textContent = 'Offline';
     es.close();
     setTimeout(connectSSE, 2000);
   };
@@ -1907,7 +1892,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) refr
 const LINK = new URLSearchParams(location.hash.slice(1));
 if (LINK.get('tab')) pickedTab = LINK.get('tab');
 refresh().then(() => {
-  if (LINK.has('summary')) openSummary();
+  if (LINK.has('settings')) openSettings();
   else if (LINK.get('open')) openCard(LINK.get('open'));
 });
 connectSSE();
