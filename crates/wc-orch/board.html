@@ -417,7 +417,8 @@
   </div>
   <div class="actions">
     <button onclick="toggleAdd()">Cancel</button>
-    <button class="ok" onclick="submitAdd(this)">Add card</button>
+    <button onclick="submitAdd(this, true)">Add parked</button>
+    <button class="ok" onclick="submitAdd(this, false)">Add card</button>
   </div>
 </div>
 
@@ -1354,7 +1355,7 @@ async function uploadImage(url, file) {
   if (!res.ok) throw new Error(`${name}: ${await errText(res)}`);
   return (await res.json()).attachment;
 }
-async function submitAdd(btn) {
+async function submitAdd(btn, parked = false) {
   const priority = document.getElementById('addPriority').value;
   const title = document.getElementById('addTitle').value.trim();
   const notes = document.getElementById('addNotes').value.trim();
@@ -1374,12 +1375,16 @@ async function submitAdd(btn) {
       return;
     }
   }
-  const ok = await postAction('/api/enqueue', staged.length ? { title, priority, notes, staged } : { title, priority, notes }, btn);
+  const body = { title, priority, notes };
+  if (staged.length) body.staged = staged;
+  if (parked) body.parked = true;
+  const ok = await postAction('/api/enqueue', body, btn);
   if (!ok) return;
   document.getElementById('addTitle').value = '';
   document.getElementById('addNotes').value = '';
   clearStagedAdd();
   document.getElementById('addBar').classList.remove('open');
+  toast(parked ? `Added parked: ${title}` : `Queued: ${title}`);
 }
 async function uploadCardFiles(files) {
   const id = openCardId;

@@ -59,16 +59,53 @@ local probe=function(T, f, m, movers)
         return coroutine.status(co), asked, most, unpaced
     end
 
-local sameTiers=function(a, b)
-                    local function rows(s)
-                        if not s then return "" end
-                        local o = {}
-                        for j = s.j0, s.j1 do o[#o + 1] = j .. ":" .. table.concat(s.rows[j] or {}, ",") end
-                        return table.concat(o, ";")
-                    end
-                    if not a or not b then return a == b end
-                    return rows(a.sure) == rows(b.sure) and rows(a.weak) == rows(b.weak)
-                end
+local function sameTiers(a,b)
+    if not a or not b then return a==b end
+    return same(a.sure,b.sure) and same(a.weak,b.weak)
+end
+
+-- Replay a life across a layer change and a chunk boundary. The first progress
+-- increment counts a whole stretch on a hit and one sighting on a fresh solve.
+do
+    local function solve(known,extra,cut)
+        local f,header=T.Facts(),trusted()
+        header.seq=1
+        add(f,header)
+        local function see(x,t,v)
+            local r=edge("near",x,500,t*1000,15)
+            r.speed=v
+            add(f,r,t)
+        end
+        see(500,1,2)
+        see(505,4,2)
+        add(f,{kind="layer"},5)
+        see(600,6,2)
+        see(605,9,2)
+        if extra then
+            header.seq,header.start=2,"chunk"
+            add(f,header,10)
+            see(610,12,extra)
+        end
+        local first
+        local function progress(n) if n>0 and not first then first=n end end
+        local p=T.Places(f,7,m,9)
+        local t=T.Tiers(f,7,m,9,p.movers,noop,progress,cut,function() return known end)
+        return t,first
+    end
+    local cold=solve(nil,nil,1)
+    local warm,step=solve(cold.runs,nil,1)
+    assert(step==2 and not warm.runs and sameTiers(warm,cold))
+    for _,v in ipairs({2,8}) do
+        local fresh=solve(nil,v,2)
+        local kept,first=solve(cold.runs,v,2)
+        assert(first==(v==2 and 2 or 1) and sameTiers(kept,fresh))
+        equal(kept.runs,fresh.runs,"changed count or speed")
+        local live=solve(nil,v,1)
+        assert(sameTiers(live,fresh))
+        local key,run=next(live.runs)
+        assert(run.n==2 and not next(live.runs,key),"saved a stretch with live sightings")
+    end
+end
 
 local kill={kind="kill",k=1,npc=9,group=0,map=7,x=500,y=500}
 SPOTS={}
