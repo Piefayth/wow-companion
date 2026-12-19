@@ -5,6 +5,7 @@ mod book;
 mod canvas;
 mod chat;
 mod stability;
+mod standalone;
 #[path = "../shared/taint.rs"]
 mod taint;
 mod stream;

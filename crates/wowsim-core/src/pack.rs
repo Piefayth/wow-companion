@@ -146,6 +146,26 @@ impl Pack {
     ) -> Result<Vec<String>> {
         Ok(sim.boot_catalog(self.addons.clone(), frames, fixture)?)
     }
+
+    /// Boot the group's installed subset. Each save runs after its addon's files
+    /// and before ADDON_LOADED. An empty file means a fresh install.
+    pub fn boot_installed(
+        &self,
+        sim: &mut Simulator,
+        installed: BTreeMap<String, Vec<u8>>,
+    ) -> Result<Vec<String>> {
+        let mut addons = BTreeMap::new();
+        for (name, save) in installed {
+            let mut addon = self
+                .addons
+                .get(&name)
+                .ok_or_else(|| format!("unknown addon {name}"))?
+                .clone();
+            addon.saved = (!save.is_empty()).then_some(save);
+            addons.insert(name, addon);
+        }
+        Ok(sim.boot_catalog(Rc::new(addons), 0, None)?)
+    }
 }
 
 /// The simulator a `wowsim` session runs: the host, the art pack's map answers, a silent print.

@@ -3,7 +3,7 @@ mod slice;
 use super::*;
 use std::sync::LazyLock;
 
-const PER_MS: i64 = 1 << 17;
+pub(super) const PER_MS: i64 = 1 << 17;
 #[cfg(test)]
 const BUDGET: i64 = 1000 * PER_MS / 60;
 const REFERENCE: usize = 60;

@@ -126,7 +126,7 @@ function budget()
         end
     end
     count(HarvestChecklistDB)
-    assert(constants<131072 and bytes<32000000)
+    assert(constants<131072 and bytes<LUA_FILE_BYTES)
     return constants,bytes
 end
 
@@ -746,14 +746,13 @@ function passes()
     return table.concat(lines,"\n")
 end
 
-function heat()
-    CompendiumPlaces={mine={schema=4,step=4,journal={},maps={[7]=PACK_MAP},
-            entries={["4:7"]=ENTRY("",0,0)}}}
+local function heatFor(id)
     local f=C.Facts()
     assert(f.passCount[7]==129 and f.walked["7:0"])
-    local e=S.entry("npc",4) or {npc=4,maps={[7]=1}}
+    local e=S.entry("npc",id) or {npc=id,maps={[7]=1}}
+    local key=id..":7"
     C.BookLayers.resolveFused(e,7,"map")
-    untilDone(function() return not S.pending("fused:4:7") and not S.pending("passes:4:7") end)
+    untilDone(function() return not S.pending("fused:"..key) and not S.pending("passes:"..key) end)
     local v=C.BookLayers.peekFused(e,7)
     assert(v and v.cursor==129 and v.open.n>0)
     local t={E=v.E,Y=v.Y,rows=v.rows,peak=v.peak,outline=v.outline and v.outline.rows,open={}}
@@ -762,6 +761,22 @@ function heat()
         t.open[i]={c.key,c.w,c.d}
     end
     return t
+end
+function heat()
+    CompendiumPlaces={mine={schema=4,step=4,journal={},maps={[7]=PACK_MAP},
+            entries={["4:7"]=ENTRY("",0,0),["5:7"]=ENTRY("",0,0)}}}
+    local seen,absent=heatFor(4),heatFor(5)
+    same(seen.E,absent.E,"shared exposure")
+    assert(next(seen.Y) and not next(absent.Y))
+    local rows=HarvestChecklistDB.later.places
+    local grid=K.Decode("exposure","mine:7",rows["mine:7"].exposure).value
+    same(grid.E,seen.E,"saved exposure")
+    assert(grid.open and not grid.Y)
+    for _,key in ipairs({"4:7","5:7"}) do
+        local species=K.Decode("passes",key,rows[key].passes).value
+        assert(not species.E and not species.open and species.cursor==grid.cursor)
+    end
+    return {seen,absent}
 end
 
 function yielding()

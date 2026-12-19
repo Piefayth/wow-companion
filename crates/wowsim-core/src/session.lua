@@ -1,7 +1,7 @@
--- Scene navigation calls the same public page entry points as live links.
+-- Navigate through the window and page APIs available in standalone installs.
 local manager=GamepadMode.FrameControlsManager
 local function window()
-    return assert(WC.Companion.window())
+    return assert(WC.Window.Get())
 end
 local function refresh()
     local w=window()
@@ -15,8 +15,7 @@ function Resize(size)
     local i,x,y
     if preset then i,x,y=unpack(preset)
     else i=2 x,y=size:match("^(%d+)x(%d+)$") end
-    WowCompanionWindowDB=WowCompanionWindowDB or {}
-    WowCompanionWindowDB.windowSize=i
+    WC.WindowStore.Set("windowSize",i)
     w:SetSize(assert(tonumber(x)),assert(tonumber(y)))
     w:ClearAllPoints()
     w:SetPoint("CENTER",UIParent)
@@ -41,8 +40,8 @@ local function book(key,arg)
     local names={browse="Browse",services="Services",recipes="Professions",spells="Spells"}
     local things={item=8170,npc=11737,spell=8921,quest=8318,recipe=10621}
     if key=="professions" then key="recipes" end
-    local function open(place) WC.Companion.Open("compendium",place) end
-    if things[key] then WC.Companion.Open("thing",key..":"..(arg or things[key]))
+    local function open(place) WC.Pages.Open("compendium",place) end
+    if things[key] then WC.Pages.Open("thing",key..":"..(arg or things[key]))
     elseif names[key] then open(P.list(key,nil,names[key]))
     elseif key=="home" then open(P.home())
     elseif key=="nearby" then open(P.list("here",1454,"Nearby"))
@@ -64,7 +63,7 @@ function Navigate(screen,arg)
     if editor then editor:ClearFocus() end
     local family,key=screen:match("^([^:]+):(.+)$")
     if family=="agent" then screen=key end
-    local show=WC.Companion.ShowTab
+    local show=WC.Pages.ShowTab
     if screen=="chat" or screen=="panel" or screen=="more" then
         WC.Panel.Close("")
         if screen=="panel" then
@@ -82,13 +81,13 @@ function Navigate(screen,arg)
         if screen=="panel" then assert(WC.Panel.Frame():IsShown()) end
     elseif screen=="settings" then show("Settings")
     elseif family=="compendium" then
-        WC.Panel.Close("")
+        if WC.Panel then WC.Panel.Close("") end
         show("Compendium")
         book(key,arg)
     elseif family=="counter" or family=="mailbox" then
         show("Counter")
         if key=="buy_item" then arg=arg or 8170 end
-        WC.Companion.Open("counter",{kind=key:match("^buy_") and "buy" or key,arg=arg})
+        WC.Pages.Open("counter",{kind=key:match("^buy_") and "buy" or key,arg=arg})
         if key=="buy_shelf" then
             local tool=WC.AuctionBuying.Tool()
             for _,item in ipairs(tool.items) do
@@ -97,7 +96,7 @@ function Navigate(screen,arg)
         end
     elseif family=="errands" then
         show("Errands")
-        WC.Companion.Open("errands",{kind=key,arg=key=="plan" and "Orgrimmar Prep" or nil})
+        WC.Pages.Open("errands",{kind=key,arg=key=="plan" and "Orgrimmar Prep" or nil})
     else error("Unknown screen "..screen) end
     ShowUIPanel(window())
 end
