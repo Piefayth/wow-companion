@@ -2,11 +2,16 @@
 
 ## Before updating
 
-The mailbox format and the private Compendium archive (format 22) both changed.
+The mailbox format and the private Compendium archive (format 23) both changed.
 Update the companion, addons, and private `Harvest_Archive` (if used) together
 while WoW is closed. A running companion cannot switch to this version with
 `restart`, and a running WoW client cannot load a recreated startup
 `Harvest_Archive` folder on `/reload`.
+
+If you ran a standalone development build that removed chunks after writing
+a format 22 checkpoint, back up both saves before updating. Format 23 needs
+the original journal or verified copies to rebuild that history. If the old
+checkpoint is your only copy, keep that build and its saves together.
 
 1. Wait for all requests to finish and check that every reply appears in chat.
    Exit WoW normally to save your conversations and `Harvest.lua`, then choose
@@ -36,10 +41,11 @@ and `ledger.json` from `%LOCALAPPDATA%\wow-companion` to a backup folder. After
 step 4, log in with the companion stopped, use `/reload` once to save your
 account, then exit WoW normally before step 5.
 
-## Private Harvest archive (format 22)
+## Private Harvest archive (format 23)
 
-Format 22 keeps each creature's sightings together and records map sizes so the
-Compendium can read the same grid after a client update. Rebuild the archive
+Format 23 checks each block's address, journal position and contents with Zlib
+before the Compendium uses a save or archive. It keeps each creature's sightings
+together and records map sizes across client updates. Rebuild the archive
 as described in step 3. WoW discovers its startup folder when the game starts.
 
 The Compendium reads the rebuilt archive during addon loading and folds any

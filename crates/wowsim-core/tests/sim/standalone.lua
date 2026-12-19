@@ -36,7 +36,7 @@ end
 function CheckJournal(n, restored, kills)
     local cut, chunks, _, m = Harvest.Chunks()
     local cp = HarvestChecklistDB.checkpoint
-    assert(cut == n and cp.format == 22 and cp.cut == n and cp.root == m.roots[n])
+    assert(cut == n and cp.format == HarvestChecklist.Checkpoint.FORMAT and cp.cut == n and cp.root == m.roots[n])
     assert(not next(chunks) and next(m.roots) == n and not next(m.roots, n))
     assert((HarvestChecklist.ReadRestored() or 0) == restored)
     local C, total = HarvestChecklist, 0
@@ -110,7 +110,8 @@ function WaitJournal()
     local last
     while true do
         local r = assert(HarvestChecklist.LoadLog.read)
-        assert(not (r.error or r.missing or r.kept and r.kept.error))
+        assert(not (r.error or r.missing or r.kept and r.kept.error),
+            r.error or HarvestChecklist.LoadLog.checkpointError or r.kept and r.kept.error or r.missing)
         if r.ended then return end
         assert(last ~= r.work, "journal stalled")
         last = r.work

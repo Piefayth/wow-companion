@@ -224,9 +224,7 @@ end
 -- nearly every shard, and the cache over them ever again: 477 MB at one login, 2026-12-17)
 local LIFE_PAGE = 64
 local function pageName(npc, i) return npc .. ":" .. math.floor((i - 1) / LIFE_PAGE) end
--- fetch(t, key, pause): t[key], a block it holds not yet read decoded over pause's frames; missing(t, key):
--- a block an index names is not there. Set by the Compendium (Checkpoint's K.Fetch, K.Missing: a damaged
--- checkpoint rejected); a plain read and nothing without
+-- The Compendium paces cold reads and rejects a page missing an indexed life.
 local fetch = function(t, key) return t[key] end
 local missing = function() end
 function T.Fetch(fn, gone) fetch, missing = fn, gone or missing end
@@ -248,8 +246,7 @@ function T.LifeCount(f, npc)
 	local index = f.lifeAt[npc]
 	return index and index.n or 0
 end
--- creature npc's i-th life in the order they began; with pause, a page not read yet is decoded over
--- the reader's frames. Read in a numeric loop: an iterator cannot pause
+-- Read in a numeric loop so the reader can pause before decoding a page.
 function T.LifeAt(f, npc, i, pause)
 	return lifeIn(f, fetch(f.lives, pageName(npc, i), pause), npc, i)
 end

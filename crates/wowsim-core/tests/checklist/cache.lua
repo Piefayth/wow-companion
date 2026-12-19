@@ -67,31 +67,47 @@ function copy(v)
     for k,x in pairs(v) do out[k]=copy(x) end
     return out
 end
--- Each damage keeps the block's digest and still unpacks: only its hash rejects it.
+-- Change a valid stream but retain the original Zlib checksum.
+local function altered(blob,change)
+    local raw=C.Game.InflateBlock(blob)
+    local old=C_EncodingUtil.DecodeBase64(blob:match(":(.+)$"))
+    local new=C_EncodingUtil.CompressString(change(raw),Enum.CompressionMethod.Zlib)
+    assert(new:sub(-4)~=old:sub(-4))
+    return #new..":"..C_EncodingUtil.EncodeBase64(new:sub(1,-5)..old:sub(-4))
+end
 DAMAGES={
     swapped=function(rows,key)
         local other
         for k in pairs(rows) do if k~=key and rows[k]~=rows[key] then other=k break end end
         rows[key],rows[other]=rows[other],rows[key]
     end,
-    payload=function(rows,key,name)
-        local value,_,seq,line=K.Decode(name,key,rows[key])
-        value.damaged=true
-        rows[key]=rows[key]:match("^(%d+):")..":"..seq..":"..line..":"..C.Game.Pack(value)
+    payload=function(rows,key)
+        rows[key]=altered(rows[key],function(raw)
+            local header,data=raw:match("^(.-%z)(.+)$")
+            local value=C.Game.Unpack(data)
+            value.damaged=true
+            return header..C_EncodingUtil.SerializeCBOR(value)
+        end)
     end,
     seq=function(rows,key)
-        local digest,seq,rest=rows[key]:match("^(%d+):(%d+):(.+)$")
-        assert(tonumber(seq)>0)
-        rows[key]=digest..":"..(seq-1)..":"..rest
+        rows[key]=altered(rows[key],function(raw)
+            local seq,rest=raw:match("^(%d+):(.+)$")
+            assert(tonumber(seq)>0)
+            return (seq-1)..":"..rest
+        end)
     end,
 }
 function rejected(name)
+    local published=0
+    C.OnSeen(function()
+        assert(not C.ReadRestored(),"published damaged "..name)
+        published=published+1
+    end)
     C.Read()
     local first=C.LoadLog.read
-    untilDone(function() return C.LoadLog.read~=first and C.Ready() and C.LoadLog.read.ended end)
-    assert(first.restored and not first.ended)
+    finish()
+    assert(C.Ready() and C.LoadLog.read==first and published==1)
     assert(C.LoadLog.checkpointError=="Rejected "..name and not C.LoadLog.read.restored)
-    return first
 end
 
 function commit()
@@ -184,14 +200,14 @@ function traversal()
     exercise(saved)
     unpacked=0
     exercise()
-    local ticks=0
-    local function pause() ticks=ticks+1 end
     local parts={}
     for i=1,5000 do parts[i]=tostring(i) end
     local data=table.concat(parts,",")
-    local blob=K.Encode("v",1,data,1,1,pause)
-    local encoded=ticks
-    assert(encoded>1 and K.Decode("v",1,blob,pause)==data and ticks==2*encoded)
+    local blob=K.Encode("v",1,data,1,1)
+    assert(K.Decode("v",1,blob)==data)
+    assert(not pcall(K.Decode,"other",1,blob))
+    assert(not pcall(K.Decode,"v","1",blob))
+    assert(not pcall(K.Decode,"v",1,blob:sub(1,-5)))
 end
 
 function restore()
@@ -331,8 +347,8 @@ end
 function corruptNpc()
     local rows=HarvestChecklistDB.checkpoint.blocks["book.npcs"]
     rows[7]=rows[7]:sub(1,-2).."!"
-    local first=rejected("book.npcs")
-    assert(first.phases["checkpoint verify"] and S.book.npcs[7])
+    rejected("book.npcs")
+    assert(S.book.npcs[7])
     compare(HarvestChecklistDB.checkpoint)
 end
 
@@ -345,14 +361,43 @@ function corruptStretch()
     compare(HarvestChecklistDB.checkpoint)
 end
 
+function prunedDamage()
+    local saved=HarvestChecklistDB.checkpoint
+    HarvestArchiveDB=copy(saved)
+    HarvestDB.chunks={}
+    -- Force a Lua 5.1 yield between streams, including when there is no journal to release.
+    local scan=coroutine.wrap(function()
+        local db=HarvestDB
+        local _,base=K.Source(db.seq,db.chunks,db.install,db.manifest,saved,coroutine.yield,{})
+        return base
+    end)
+    for _,blocks in pairs(saved.blocks) do
+        for _ in pairs(blocks) do assert(scan()==nil) end
+    end
+    assert(scan()==saved)
+    local name="places.lives"
+    local rows=saved.blocks[name]
+    local key=assert(next(rows))
+    DAMAGES.payload(rows,key)
+    local published=0
+    C.OnSeen(function()
+        assert(C.LoadLog.read.restoredFrom=="archive")
+        published=published+1
+    end)
+    C.Read()
+    finish()
+    assert(published==1 and C.LoadLog.checkpointError=="Rejected "..name)
+    assert(not C.LoadLog.read.missing and HarvestChecklistDB.checkpoint==HarvestArchiveDB)
+    compare(HarvestArchiveDB)
+end
+
 function rehash()
     local f=C.Facts()
     local k=K.Keys(f.stretches)()
     assert(k, "expected a sharded stretch key")
     local first=f.stretches[k]
     assert(type(first)=="table")
-    -- Force eviction + GC so bucket[k] == POPPED path re-decodes cleanly,
-    -- and the block hashed at its first decode is never hashed again.
+    -- Eviction must not reintroduce a Lua payload hash.
     local digest,hashed=C.Sources.Digest,0
     C.Sources.Digest=function(text,sum,pause)
         if sum then hashed=hashed+1 end
@@ -396,8 +441,8 @@ end
 
 function archiveDamage(...)
     HarvestArchiveDB=copy(ORIGINAL)
-    DAMAGES[...](HarvestArchiveDB.blocks["book.npcs"],7,"book.npcs")
-    assert(rejected("book.npcs").restoredFrom=="archive")
+    DAMAGES[...](HarvestArchiveDB.blocks["book.npcs"],7)
+    rejected("book.npcs")
     compare(ORIGINAL)
 end
 
@@ -422,7 +467,7 @@ function lifeDamage(...)
     HarvestDB.manifest=nil
     commit()
     local damaged_key=K.ShardOf(name,scope..":"..life)
-    DAMAGES[kind](rows,damaged_key,name)
+    DAMAGES[kind](rows,damaged_key)
     local problems={}
     WC.Problem=function(t) problems[#problems+1]=t end
     C.Read()
