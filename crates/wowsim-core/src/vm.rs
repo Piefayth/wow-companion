@@ -1185,7 +1185,7 @@ mod tests {
     #[test]
     fn snapshot_restore_matches_fresh_vm_across_all_state() {
         use crate::tree::{Kind, Map};
-        use std::{env, path::PathBuf};
+        use std::{env, fs, path::PathBuf};
 
         struct TempDir(PathBuf);
         impl Drop for TempDir {
@@ -1227,10 +1227,11 @@ mod tests {
         fs::write(lazy_dir.join("LazyMod.lua"), "LAZY_FILE_RAN = true").unwrap();
 
         let make_sim = || {
-            let bytes = include_bytes!(
-                "../../../addon/WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf"
-            );
-            let font = ab_glyph::FontArc::try_from_slice(bytes).unwrap();
+            let bytes = crate::record::read_addon(
+                &crate::offline::addon().join("WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf"),
+            )
+            .unwrap();
+            let font = ab_glyph::FontArc::try_from_vec(bytes).unwrap();
             let mut tree = Tree::new(1280, 800, Fonts::new(font));
             tree.world.maps.insert(
                 1454,
