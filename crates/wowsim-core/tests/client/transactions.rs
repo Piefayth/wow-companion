@@ -82,7 +82,8 @@ WC.Pages.ShowTab("Counter")"#);
         self.settle()
     }
     fn settle(&mut self) {
-        self.tick(0.05, 6).unwrap();
+        self.wait_until(1. / 60., 240, "return not SessionState(1/60).pending")
+            .unwrap();
     }
     fn counter(&mut self, kind: &str) {
         self.sim
@@ -94,7 +95,12 @@ function row() return t:InputRow() end"#,
                 &json!(kind),
             )
             .unwrap();
-        self.settle();
+        self.wait_until(
+            1. / 60.,
+            240,
+            "return t:PadActive() and not SessionState(1/60).pending",
+        )
+        .unwrap();
         self.lua("assert(t:PadActive())");
         self.clean();
     }

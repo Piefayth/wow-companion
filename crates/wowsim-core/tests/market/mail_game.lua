@@ -149,6 +149,27 @@ function TICK(n)
 		lateCloses()
 	end
 end
+function UNTIL(cond, limit, what)
+	for _ = 1, limit or 400 do
+		TICK(1)
+		if cond() then return end
+	end
+	error("mailbox timed out waiting for " .. (what or "condition"))
+end
+function SETTLE(limit)
+	local prev
+	for _ = 1, limit or 400 do
+		TICK(1)
+		if not PENDING and #LATE == 0 and WC.Mail.Taking() == nil then
+			local sig = table.concat({ #INBOX, MONEY, #CALLS, #SAID }, ":")
+			if sig == prev then return end
+			prev = sig
+		else
+			prev = nil
+		end
+	end
+	error("mailbox did not settle within " .. tostring(limit or 400) .. " frames")
+end
 function EVENTS()
 	for _, f in ipairs(FRAMES) do
 		if f.events.PLAYER_INTERACTION_MANAGER_FRAME_SHOW and f.scripts.OnEvent then return f end

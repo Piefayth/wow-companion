@@ -26,15 +26,20 @@ local function tick(dt)
     ARROW_FRAME:OnUpdate(dt or 1/60)
     RunJobs()
 end
+local function waitUntil(cond, what, dt)
+    for _ = 1, 60 do
+        tick(dt)
+        if cond() then return end
+    end
+    error("recovery_and_paint timed out waiting for " .. what)
+end
 PROVIDED.aim(3000, 0, 0, "Rec")
-for i = 1, 4 do tick() end
 local a; for i = 1, 60 do local k, v = debug.getupvalue(WC.Arrow.Display, i); if k == "aim" then a = v; break end end
-assert(a.none == "no way" and plans == 1)
+waitUntil(function() return a.none == "no way" and plans == 1 and #Jobs == 0 end, "initial no way")
 -- 1. Moving onto another sample without stopping retries after rate-limit cooldown
 allowWay = true
 p.north = 2
-for i = 1, 4 do tick(0.5) end
-assert(plans == 2 and a.way and a.way.hx == 50, "moving 'no way' did not recover without stopping")
+waitUntil(function() return plans == 2 and a.way and a.way.hx == 50 and #Jobs == 0 end, "moving recovery", 0.5)
 -- Withdraw the invalid line and republish it on rejoining.
 assert(a.way.line and a.way.line.from == true)
 p.west = 5 -- step off the corridor so target() returns nil
@@ -73,6 +78,5 @@ ARROW_FRAME:OnEvent("PLAYER_LEAVING_WORLD")
 tick()
 assert(not a.way)
 ARROW_FRAME:OnEvent("PLAYER_ENTERING_WORLD")
-for i = 1, 4 do tick() end
-assert(plans > pBefore and a.way, "PLAYER_ENTERING_WORLD left loading latched true")
+waitUntil(function() return plans > pBefore and a.way and #Jobs == 0 end, "PLAYER_ENTERING_WORLD recovery")
 PROVIDED.release()

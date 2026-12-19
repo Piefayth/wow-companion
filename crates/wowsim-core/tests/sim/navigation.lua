@@ -1,5 +1,5 @@
 WC.Pages.ShowTab('Chat')
-for i=1,4 do TICK(1/60) end
+WaitSettled(1/60, 600)
 clean()
 do
 local P, attempts = WC.Panel, 0

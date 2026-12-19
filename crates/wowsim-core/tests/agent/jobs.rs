@@ -293,6 +293,17 @@ impl Schedule<'_> {
             self.now = step;
             self.g.run(&format!("now={step} m:Tick()"));
             self.commands();
+            if self.events.is_empty()
+                && self
+                    .jobs
+                    .iter()
+                    .all(|j| !matches!(j.state, "hearing" | "running" | "queued"))
+                && self.g.eval(
+                    "for _, j in pairs(m.jobs) do if (j.sending and not j.sending.received) or j.cancel then return false end end return true",
+                ) == true
+            {
+                break;
+            }
         }
         assert!(
             self.jobs

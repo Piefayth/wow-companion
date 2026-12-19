@@ -33,13 +33,18 @@ local r = LM.nearestAll().inn
 assert(r.finding and r.near.e.npc == 15174 and not r.best)
 collectgarbage("collect")
 redraw()
-for i=1,20 do
-    TICK(1/60,true)
-    redraw()
-    if i==10 then
-        assert(LM.nearestAll().inn.best.e == inn)
-        inn.positionRev = 2
-        collectgarbage("collect")
+local function waitNearest(cond, what)
+    for i = 1, 120 do
+        TICK(1/60, true)
+        redraw()
+        if cond() then return end
     end
+    error(what .. " did not settle")
 end
-assert(S.answers["claim:npc:999999:" .. map].rev == 2)
+waitNearest(function() return LM.nearestAll().inn.best and LM.nearestAll().inn.best.e == inn end, "initial nearest inn solve")
+inn.positionRev = 2
+collectgarbage("collect")
+waitNearest(function()
+    local a = S.answers["claim:npc:999999:" .. map]
+    return a and a.rev == 2
+end, "positionRev 2 re-solve")

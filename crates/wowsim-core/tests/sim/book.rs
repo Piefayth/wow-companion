@@ -116,7 +116,7 @@ fn back_in_combat() {
         U.push(P.thing("npc:15174"));settled()
         coroutine.yield("combat")
         assert(W.BookNav:Top().place.id=="thing:npc:15174")
-        frames(6)
+        WaitSettled(0.05, 120)
         assert(W.BookNav:Depth()==2 and pad().circle~=nil and WC.Mouse()==false)
         guide()
         step("Down","ref:Starts:quest:8307")

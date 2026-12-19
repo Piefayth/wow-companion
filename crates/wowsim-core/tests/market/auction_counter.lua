@@ -1704,7 +1704,15 @@ OPEN = openWas
 local function frame()
 	for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
 end
-local function frames(n) for _ = 1, n do frame() end end
+local function settleBg(limit, what)
+	limit = limit or 600
+	local runner = WC.Kept("Background").runner
+	for _ = 1, limit do
+		frame()
+		if not runner:IsShown() and not tool.wait then return end
+	end
+	error((what or "auction counter") .. " did not settle within " .. limit .. " frames")
+end
 tool:Home()
 tool.chosen = "buying"
 tool:Draw()
@@ -1713,13 +1721,13 @@ tool.chosen = "shelves"
 tool:Draw()
 pad.crossDown()
 -- a list made again (the house opened) is made behind the rows shown, on the frames after
-frames(10)
+settleBg(120, "house classes")
 out.house_classes = rows()
 local classAsked = #BROWSES
 tool.chosen = "shelves:7"
 tool:Draw()
 pad.crossDown()
-frames(10)
+settleBg(120, "house kinds")
 out.house_kinds = rows()
 out.house_class_asked = #BROWSES - classAsked == 1 and ASKED(BROWSES[#BROWSES]) or "none"
 local asked0 = #BROWSES
@@ -1742,7 +1750,7 @@ NAMES[5555] = "Thick Leather"
 BROWSED[5555] = { up = 7, low = 42, at = 1 }
 BROWSED[2318] = { up = 3, low = 99, at = 1 }
 for _, fn in ipairs(BUS.AH_BROWSED or {}) do fn() end
-frames(20)
+settleBg(120, "house browsed")
 tool:Draw()
 out.house_items = rows()
 local said
@@ -1929,7 +1937,7 @@ tool.Draw = draw
 -- calls the keyboard addon to open: a stand-in whose Edit is a problem); its words put their matches
 -- under the field on the same page, no place pushed; letting it go keeps the words; circle clears
 -- them and the front's own rows come back
-local function settle() frames(4) end
+local function settle() settleBg(120, "find settle") end
 local after = C_Timer.After
 C_Timer.After = function(_, fn) fn() end
 SimpleControllerKeyboard = { Edit = function() EDITED = true end }
@@ -2044,7 +2052,7 @@ out.warm_started = building() ~= nil and building().at == SCAN.taken
 frame()
 out.warm_fight = building() and #building().order
 FIGHT = false
-frames(5)
+settleBg(120, "warm catalogue")
 out.warm_done = building() == nil and cat.at == SCAN.taken and cat.done
 -- A whole house read and a full posting plan.
 local function workOf(fn)
@@ -2128,14 +2136,23 @@ for _, mouse in ipairs({ false, true }) do
 		tool:Draw()
 		checkDrawRules(tool)
 		claimed(q)
-		for _ = 1, 50 do
+		local runner = WC.Kept("Background").runner
+		local settled
+		for _ = 1, 120 do
 			drew = false
 			local f0 = WORK_INSTRUCTIONS()
 			frame()
 			typingPeakFrame = math.max(typingPeakFrame, WORK_INSTRUCTIONS() - f0)
 			if drew then checkDrawRules(tool) end
 			claimed(q)
+			if not runner:IsShown() and not tool.wait then
+				if settled then break end
+				settled = true
+			else
+				settled = nil
+			end
 		end
+		assert(settled, "typing search did not settle for " .. q)
 		if q == "bolt of c" then assert(#tool.items == 1 + 7001, "missing cloth results") end
 		if q == "bolt of cloth 1000" then assert(#tool.items == 1 + 100, "missing matching bolts") end
 	end
@@ -2177,7 +2194,7 @@ end
 -- Walk through the categories to the last item of the full shelf.
 tool:Home()
 tool:Push(WC.AuctionBuying.front)
-frames(200)
+settleBg(600, "full shelf front")
 local function into(key)
 	tool.chosen = key
 	tool:Press()
@@ -2348,12 +2365,18 @@ for i = 1, 3 do
 	for _, fn in ipairs(BUS.AH_BROWSED or {}) do fn() end
 	refreshPeak = math.max(refreshPeak, measuredFrames(2))
 end
-local bars, emptied = 0, 0
+local bars, emptied, remadeSettled = 0, 0, false
+local runner = WC.Kept("Background").runner
 for _ = 1, 600 do
 	refreshPeak = math.max(refreshPeak, measuredFrames(1))
 	if tool:Top().progress(tool) then bars = bars + 1 end
 	if #tool.items == 0 then emptied = emptied + 1 end
+	if cat.ordered > ordered0 and not runner:IsShown() and not tool.wait then
+		remadeSettled = true
+		break
+	end
 end
+assert(remadeSettled, "browsed remake did not settle within 600 frames")
 out.remade = ("%d bars, %d empty, sorted again %s, rows %s"):format(bars, emptied, tostring(cat.ordered > ordered0), tostring(#tool.items > 0))
 -- the house's answers joined while the orders are being sorted: the sort begun again on the items as
 -- they are, never finished over items changed under it (an item's cheapest may now be none)
@@ -2381,7 +2404,9 @@ for _ = 1, 300 do
 	if #tool.items == 0 then viewEmpty = viewEmpty + 1 end
 	if tool.items ~= firstRows and #tool.items > 0 then changed = true end
 	refreshPeak = math.max(refreshPeak, measuredFrames(1))
+	if changed and not runner:IsShown() and not tool.wait then break end
 end
+assert(changed, "view switch did not settle within 300 frames")
 out.view_switch = ("%d bars, %d empty, %s"):format(viewBars, viewEmpty, changed and "the new view's rows came" or "the rows never changed")
 -- a scan kept while a list shows its rows: the new read is built and sorted behind them (no bar, never
 -- an empty page), then the list is the new read's (every list emptied for a bar while the new one was
@@ -2501,7 +2526,7 @@ do
 	OPEN = "Horde"
 	tool:Home()
 	tool:Push(WC.AuctionBuying.BuyPlace(6666))
-	frames(2)
+	settleBg(120, "locale buy place")
 	local before = tool:Top().title
 	out.packed_asks_after = (ASKS or 0) - asks0
 	NAMES[6666] = "Gepacktes Fell"

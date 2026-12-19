@@ -70,6 +70,40 @@ impl Session<'_> {
         }
         Ok(())
     }
+    fn run_until_settled(&mut self, dt: f64, limit: u64) -> Result<u64> {
+        let mut prev: Option<String> = None;
+        let mut last_why = String::new();
+        for frame in 1..=limit {
+            self.sim.tick(dt)?;
+            let state = self
+                .sim
+                .eval_json("return SessionState(...)", "@settle", &json!(dt))?;
+            if let Some(why) = state["pending"].as_str() {
+                prev = None;
+                last_why = why.to_owned();
+            } else {
+                let now = state["state"].as_str().unwrap_or_default().to_owned();
+                if prev.as_deref() == Some(now.as_str()) {
+                    return Ok(frame);
+                }
+                last_why = match &prev {
+                    Some(before) => format!("state changed {before} -> {now}"),
+                    None => format!("quiet {now}"),
+                };
+                prev = Some(now);
+            }
+        }
+        Err(format!("session did not settle within {limit} frames: {last_why}").into())
+    }
+    fn wait_until(&mut self, dt: f64, limit: u64, cond: &str) -> Result<u64> {
+        for frame in 1..=limit {
+            self.sim.tick(dt)?;
+            if self.sim.eval_json(cond, "@wait_until", &V::Null)? == true {
+                return Ok(frame);
+            }
+        }
+        Err(format!("condition did not settle within {limit} frames: {cond}").into())
+    }
     fn advance(&mut self, seconds: f64) -> Result<()> {
         if seconds > 0. {
             let n = (seconds * 60.).ceil() as u64;

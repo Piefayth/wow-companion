@@ -351,16 +351,21 @@ fn audit() {
     session(&root(), &[], |s| {
         s.do_op(json!({"op":"boot"}));
         s.do_op(json!({"op":"goto","screen":"compendium:home"}));
+        s.run_until_settled(1. / 60., 600).unwrap();
         s.track();
-        s.frames(10);
-        s.tracked();
         for combat in [true, false] {
             s.sim.combat(combat).unwrap();
-            s.frames(5)
+            s.run_until_settled(1. / 60., 120).unwrap();
         }
+        s.tracked();
         s.audit_client();
         s.lua("C_Sound.probe=1 WowCompanion_TaintAudit.Start()");
-        s.frames(120);
+        s.wait_until(
+            1. / 60.,
+            240,
+            "return WowCompanion_TaintAudit.result and WowCompanion_TaintAudit.result.done",
+        )
+        .unwrap();
         s.lua("local r=WowCompanion_TaintAudit.result assert(r.done and r.count>=1 and table.concat(r.hits):find('C_Sound.probe',1,true))");
         s.track();
         s.lua("CreateFrame('Frame','BadLeak',UIParent) assert(#draws==1 and draws[1]=='BadLeak')");
@@ -556,7 +561,7 @@ fn compendium_interactive() {
         s.do_op(json!({"op":"boot"}));
         s.sim.tree_mut().world.position = (1454, 0.5, 0.55);
         s.lua("AddBagItem(8170,20) FIRE('ZONE_CHANGED_NEW_AREA') Navigate('compendium:home')");
-        s.tick(0.05, 6).unwrap();
+        s.run_until_settled(0.05, 600).unwrap();
         s.track();
         for page in ["home", "item", "npc", "quest", "zone", "map", "home"] {
             s.sim
@@ -566,13 +571,13 @@ fn compendium_interactive() {
                     (page == "npc").then_some(3310),
                 )
                 .unwrap();
-            s.tick(0.05, 3).unwrap();
+            s.run_until_settled(0.05, 600).unwrap();
         }
         s.lua("Mode(true) assert(WC.Mouse()) Mode(false) assert(not WC.Mouse())");
-        s.tick(0.05, 3).unwrap();
+        s.run_until_settled(0.05, 120).unwrap();
         s.sim.tree_mut().world.position = (1451, 0.518, 0.391);
         s.lua("function GetSubZoneText() return 'Cenarion Hold' end FIRE('ZONE_CHANGED_NEW_AREA') Navigate('compendium:home')");
-        s.tick(0.05, 8).unwrap();
+        s.run_until_settled(0.05, 600).unwrap();
         s.lua(r#"assert((function()
             local by = HarvestChecklist.BookListModel.nearestAll()
             local inn = by and by.inn and (by.inn.best or by.inn.near)

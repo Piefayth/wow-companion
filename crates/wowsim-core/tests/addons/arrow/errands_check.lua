@@ -2,7 +2,11 @@ assert(WC.Errands.Route("P"))
 local stale = ROUTE_FRAME()
 stale.OnUpdate(stale, 0.016)
 WC.Aim.Set("Panel", "B", {{map=1,x=90,y=1}}, "New destination")
-for i = 1, 200 do if stale.shown then stale.OnUpdate(stale, 0.016) end end
+for i = 1, 200 do
+    if not stale.shown then break end
+    stale.OnUpdate(stale, 0.016)
+end
+assert(not stale.shown, "stale route frame did not finish")
 assert(#AIMS == 1 and AIMS[1].x == 90 and WC.Aim.Holds("Panel", "B") and not TEST_E[1].step,
        "a superseded route published its result")
 assert(WC.Errands.Route("P"))

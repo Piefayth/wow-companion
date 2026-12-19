@@ -19,13 +19,13 @@ function GetSubZoneText() return "Cenarion Hold" end
 FIRE("ZONE_CHANGED_NEW_AREA")
 Resize("medium")
 WC.Pages.ShowTab("Compendium")
-for i=1,4 do TICK(1/60) end
+WaitSettled(1/60, 600)
 assert(_VERSION == "Lua 5.1")
 C, W = HarvestChecklist, WowCompanionCompendium
 P, U, S, X, R = C.BookPlaces, W.BookUI, C.BookStore, C.BookIndex, W.BookList
 WC.Companion.Open("compendium", P.home())
 
-for i=1,12 do TICK(1/60) end
+WaitSettled(1/60, 600)
 draws={}
 local create=CreateFrame
 function CreateFrame(kind,name,parent,...)

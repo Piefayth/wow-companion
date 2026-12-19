@@ -78,7 +78,10 @@ Harvest={Height=function(cb)
  if tries==1 then return false,'busy' end
  assert(not finish,'second height probe started');finish=cb;return true
 end}
-for i=1,6 do ARROW_FRAME:OnUpdate(1/60) end
+for _ = 1, 60 do
+ ARROW_FRAME:OnUpdate(1/60)
+ if tries == 2 and finish then break end
+end
 assert(tries==2 and finish and a.why=='floors')
 finish(30)
 ARROW_FRAME:OnUpdate(1/60)
@@ -97,7 +100,10 @@ Harvest={Height=function(fn) calls=calls+1; cb=fn; return true end}
 ARROW_FRAME:OnUpdate(1/60)
 assert(calls==1 and cb and a.why=='floors')
 cb(nil) -- interrupted by combat / tracking change
-for i=1,20 do ARROW_FRAME:OnUpdate(1/60) end
+for _ = 1, 120 do
+ ARROW_FRAME:OnUpdate(1/60)
+ if calls == 2 and cb then break end
+end
 assert(calls==2 and cb,'cb(nil) wedged resolveFloor permanently')
 cb(25)
 ARROW_FRAME:OnUpdate(1/60)
@@ -117,7 +123,10 @@ end}
 ARROW_FRAME:OnUpdate(1/60)
 assert(calls==1 and a.why=='floors')
 corpse=false
-for i=1,20 do ARROW_FRAME:OnUpdate(1/60) end
+for _ = 1, 120 do
+ ARROW_FRAME:OnUpdate(1/60)
+ if calls == 2 and cb then break end
+end
 assert(calls==2 and cb,'tracked.Corpse wedged resolveFloor permanently')
 cb(25)
 ARROW_FRAME:OnUpdate(1/60)

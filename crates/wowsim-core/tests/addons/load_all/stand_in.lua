@@ -183,6 +183,7 @@ SmartNavigation.Pointer = frame("Frame")
 UIPanelWindows, UISpecialFrames, StaticPopupDialogs = {}, {}, {}
 -- The offline player has no active bindings, focused edit box or spells.
 function GetBindingAction() return "" end
+function GetBindingText(k) return tostring(k or "") end
 function GetCurrentKeyBoardFocus() return nil end
 function C_SpellBook.GetNumSpellBookSkillLines() return 0 end
 DropdownButtonMixin = { Event = { OnUpdate = "OnUpdate" } }
@@ -231,6 +232,7 @@ tContains = function(t, v) for _, x in pairs(t) do if x == v then return true en
 CopyTable = function(t) local o = {} for k, v in pairs(t) do o[k] = type(v) == "table" and CopyTable(v) or v end return o end
 tInvert = function(t) local o = {} for k, v in pairs(t) do o[v] = k end return o end
 GetLocale = function() return "enUS" end
+TOOLTIP_UPDATE_TIME = 0.2
 InCombatLockdown = function() return false end
 UnitName = function(u) if u == "player" then return PLAYER, REALM end end
 UnitFullName = function(u) if u == "player" then return PLAYER, REALM end end

@@ -121,13 +121,14 @@ fn reload(
     } else {
         catalogue(root)?
     };
-    run(
-        specs,
-        &json!({"root":root,"frames":if window.is_some(){2}else{3600},"window":window,"open":"home",
-        "player":"Kaelor","realm":"Nightslayer","version":"1.60.1","build":"0"}),
-        ui,
-    )
-    .map(|(_, metrics)| metrics)
+    let mut config = json!({"root":root,"window":window,"open":"home",
+        "player":"Kaelor","realm":"Nightslayer","version":"1.60.1","build":"0"});
+    if window.is_some() {
+        config["frames"] = json!(2);
+    } else {
+        config["settle"] = json!(3600);
+    }
+    run(specs, &config, ui).map(|(_, metrics)| metrics)
 }
 
 #[test]
@@ -255,6 +256,7 @@ fn load_all() -> Result<()> {
         "peak_handler",
         "peak_event",
         "frames",
+        "settled_frame",
         "saved fixtures/Harvest",
         "load WowCompanion_Window/Window.lua",
         "PLAYER_ENTERING_WORLD",

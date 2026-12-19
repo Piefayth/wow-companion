@@ -51,7 +51,7 @@ fn boot(mut g: Game, addons: &[&str], absent: &[&str]) -> Game {
         g.0.load_addon(name).unwrap();
     }
     g.case("standalone/login");
-    frames(&mut g, 3);
+    settle(&mut g);
     for name in addons.iter().chain(absent) {
         assert_eq!(
             g.eval(&format!("return C_AddOns.IsAddOnLoaded('{name}')")),
@@ -62,17 +62,15 @@ fn boot(mut g: Game, addons: &[&str], absent: &[&str]) -> Game {
     g
 }
 
-fn frames(g: &mut Game, n: usize) {
-    for _ in 0..n {
-        g.0.tick(1. / 60.).unwrap();
-    }
+fn settle(g: &mut Game) {
+    g.exec("WaitSettled(1/60, 600)");
     g.exec("local d=Diagnostics() assert(not d.errors[1],d.errors[1]) assert(not d.problems[1],d.problems[1])");
 }
 
 fn silithus(g: &mut Game) {
     g.0.tree_mut().world.position = (1451, 0.518, 0.391);
     g.exec("AddBagItem(8170,20) function GetSubZoneText() return 'Cenarion Hold' end FIRE('ZONE_CHANGED_NEW_AREA')");
-    frames(g, 6);
+    settle(g);
 }
 
 #[test]
@@ -84,12 +82,12 @@ fn compendium_without_agent_or_link() {
     );
     silithus(&mut g);
     g.case("standalone/compendium");
-    frames(&mut g, 10);
+    settle(&mut g);
     g.exec("assert(WC.Pages.CanOpen('thing','item:8170')) WC.Pages.Open('thing','item:8170')");
-    frames(&mut g, 10);
+    settle(&mut g);
     g.case("standalone/drawer");
     g.exec("inputMode(true)");
-    frames(&mut g, 4);
+    settle(&mut g);
     g.exec(
         r#"assert(WC.Pages.ShowTab("Settings"))
 assert(WC.Window.Built():GetAttribute("tab") == "Settings")
@@ -97,7 +95,7 @@ assert(WC.Pages.ShowTab("Compendium"))
 assert(WC.Window.Built():GetAttribute("tab") == "Compendium")"#,
     );
     g.exec("inputMode(false)");
-    frames(&mut g, 4);
+    settle(&mut g);
 }
 
 #[test]
@@ -107,9 +105,9 @@ fn compendium_and_counter_without_agent_or_link() {
         &[BAGS, COUNTER, PROFESSIONS, BOOK],
         &[AGENT, LINK],
     );
-    frames(&mut g, 6);
+    settle(&mut g);
     g.case("standalone/tabs");
-    frames(&mut g, 4);
+    settle(&mut g);
 }
 
 #[test]
@@ -130,9 +128,9 @@ FIRE("MAIL_SHOW")
 FIRE("PLAYER_INTERACTION_MANAGER_FRAME_SHOW",Enum.PlayerInteractionType.MailInfo)
 FIRE("MAIL_INBOX_UPDATE")"#,
     );
-    frames(&mut g, 6);
+    settle(&mut g);
     g.case("standalone/counter");
-    frames(&mut g, 6);
+    settle(&mut g);
     g.exec("assert(not WC.Trade.Posting() and WC.Trade.Posted().how == 'created')");
 }
 
@@ -140,9 +138,9 @@ FIRE("MAIL_INBOX_UPDATE")"#,
 fn panels_without_agent() {
     let addons = [WINDOW, LINK, PANELS];
     let mut g = boot(client(), &addons, &[AGENT]);
-    frames(&mut g, 4);
+    settle(&mut g);
     g.case("standalone/panel");
-    frames(&mut g, 4);
+    settle(&mut g);
     g.0.event("PLAYER_LOGOUT", ()).unwrap();
     let mut fresh = client();
     fresh.set(
@@ -162,7 +160,7 @@ fn headless_checklist() {
     );
     silithus(&mut g);
     g.case("standalone/headless");
-    frames(&mut g, 4);
+    settle(&mut g);
 }
 
 #[test]
@@ -180,5 +178,5 @@ fn sandbox() {
         &[],
     );
     g.case("standalone/sandbox");
-    frames(&mut g, 0);
+    g.exec("local d=Diagnostics() assert(not d.errors[1],d.errors[1]) assert(not d.problems[1],d.problems[1])");
 }

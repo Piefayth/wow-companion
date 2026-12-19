@@ -65,7 +65,12 @@ fn pages(s: &mut Session) {
         ("item", "thing:item:8170"),
     ] {
         s.do_op(json!({"op":"goto","screen":format!("compendium:{page}")}));
-        s.frames(60);
+        s.wait_until(
+            1. / 60.,
+            600,
+            "local u=WowCompanionCompendium.BookUI return not (u.waiting or (u.model and u.model.waiting) or HarvestChecklist.BookStore.pending('Compendium paint'))",
+        )
+        .unwrap();
         assert_eq!(s.lua("return Page()"), want);
         s.clean();
     }

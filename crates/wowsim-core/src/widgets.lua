@@ -99,6 +99,13 @@ local function resize(f)
         end
     end
 end
+local function dueTimer(dt)
+    local limit=GetTime()+(dt or 0)+1e-9
+    for _,t in ipairs(timers) do
+        if not t.cancelled and t.n==1 and t.due<=limit then return true end
+    end
+    return false
+end
 local function tick(dt)
     elapsed=elapsed+dt
     local list=listeners.OnUpdate or {}
@@ -618,5 +625,5 @@ local function keyboard(key,text)
 end
 
 model=SIM_INSTALL_SECURITY(M,explicitFrames,take("Protect"),allWidgets)
-return {tick=tick,resetTime=resetTime,event=event,trigger=trigger,click=click,mouse=mouse,keyboard=keyboard,
+return {tick=tick,dueTimer=dueTimer,resetTime=resetTime,event=event,trigger=trigger,click=click,mouse=mouse,keyboard=keyboard,
     guard=model.guard,secure=model.arm,combat=model.combat}

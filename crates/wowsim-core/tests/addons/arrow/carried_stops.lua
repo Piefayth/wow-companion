@@ -6,7 +6,21 @@ STEER_AT, STEER_FN = 2, nil
 local heights = 0
 Harvest = { Height = function(done) heights = heights + 1 done(5) return true end }
 local function settle()
-    for i = 1, 4 do frame:OnUpdate(1/60) RunJobs() end
+    local prev
+    for _ = 1, 60 do
+        frame:OnUpdate(1/60)
+        RunJobs()
+        if #Jobs == 0 then
+            local _, x, y = WC.Arrow.At()
+            local r = ROUTES[#ROUTES]
+            local sig = table.concat({ tostring(x), tostring(y), tostring(r and r.lines ~= false), heights }, ":")
+            if sig == prev then return end
+            prev = sig
+        else
+            prev = nil
+        end
+    end
+    error("carried_stops did not settle within 60 frames")
 end
 local function onWay()
     local _, x, y = WC.Arrow.At()

@@ -3,9 +3,7 @@ local UI, nav, P = WowCompanionCompendium.BookUI, WowCompanionCompendium.BookNav
 MOUSE = false
 page:Show()
 local function frames()
-	for _ = 1, 60 do
-		TICK(0.6)
-	end
+	SETTLE(0.6, 300)
 end
 frames()
 UI.page.host.head.w = 4000 -- room for every crumb: the fold is test_nav's

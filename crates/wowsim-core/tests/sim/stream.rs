@@ -37,7 +37,7 @@ fn combat_stream() {
         s.do_op(json!({"op":"size","size":"medium"}));
         s.do_op(json!({"op":"goto","screen":"chat"}));
         deliver(s)?;
-        s.tick(0.05, 4).unwrap();
+        s.run_until_settled(0.05, 120)?;
         s.lua(
             r#"
             assert(WC.Panel.Title("")=="Live Raid Prep")
@@ -65,20 +65,23 @@ fn combat_stream() {
                 s.lua("local n=debug.instructions() local _,ms=WC.Perf.Used('Link stream') return {n,ms,Delivered()}");
             frame_peak = frame_peak.max(row[0].as_i64().unwrap() - before);
             peak = peak.max((row[1].as_f64().unwrap() * 131072.) as i64);
-            if settled.is_some() {
+            if let Some(at) = settled {
                 assert_eq!(row[2], true);
+                if i >= at + 2 {
+                    break;
+                }
             } else if row[2] == true {
                 settled = Some(i);
             }
         }
-        assert!(settled.unwrap() < 120);
+        assert!(settled.is_some_and(|at| at < 120));
         assert!(
             0 < peak && peak <= frame_peak && frame_peak <= 1000 * 131072 / 60,
             "{peak} {frame_peak}"
         );
         s.lua("assert(WC.Panel.Title('')=='Raid Supplies')");
         s.sim.combat(false).unwrap();
-        s.tick(0.05, 3).unwrap();
+        s.run_until_settled(0.05, 120)?;
         s.clean();
         Ok(s.lua("return WowCompanionPanelsDB"))
     })

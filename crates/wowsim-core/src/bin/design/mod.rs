@@ -116,7 +116,7 @@ enum Command {
 pub(crate) fn boot_populated(s: &mut Session, size: &str) -> Result<()> {
     s.run(&json!({"op": "boot", "fixtures": s.pack.fixtures()}))?;
     s.run(&json!({"op": "size", "size": size}))?;
-    s.tick(1.0 / 60.0, 120)?;
+    s.run_until_settled(1.0 / 60.0, 600)?;
     Ok(())
 }
 

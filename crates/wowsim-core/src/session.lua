@@ -127,6 +127,83 @@ function Diagnostics(clear)
     if clear then start=all[1] LUA_ERRORS={} end
     return {errors=errors,problems=problems}
 end
+local dispatch=debug.getregistry().dispatch
+local function bgPending(bg, fight, missingMaps)
+    if not bg then return nil end
+    for _, job in ipairs(bg.jobs) do
+        local name = bg.names[job]
+        if name ~= "Journal tiles" and (not fight or bg.combat[job]) then
+            return "bg.jobs (" .. tostring(name) .. ")"
+        end
+    end
+    for _, job in ipairs(bg.urgent) do
+        if not fight or bg.combat[job] then
+            return "bg.urgent (" .. tostring(bg.names[job]) .. ")"
+        end
+    end
+    if #bg.first > 0 then return "bg.first (" .. tostring(bg.names[bg.first[1]]) .. ")" end
+    local d = bg.deferred and bg.deferred.head
+    while d do
+        if not fight or d.combat then return "bg.deferred (" .. tostring(d.key) .. ")" end
+        d = d.next
+    end
+    if bg.repeatInput then return "bg.repeatInput" end
+    for tier = 0, 3 do
+        local n = bg.ready and bg.ready[tier] and bg.ready[tier].head
+        while n do
+            if (not fight or n.combat) and not (tier == 0 and n.key == "viewport" and missingMaps) then
+                return "bg.ready[" .. tier .. "] (" .. tostring(n.key) .. ")"
+            end
+            n = n.next
+        end
+    end
+    return nil
+end
+function SessionState(dt)
+    local C=HarvestChecklist
+    local fight=InCombatLockdown()==true
+    local missingMaps=C and C.LoadLog and (C.LoadLog.pendingClaimZones or 0)>0
+    local why=bgPending(WC and WC.Kept and WC.Kept("Background"), fight, missingMaps)
+    if not why and C and not fight then
+        local r=C.LoadLog and C.LoadLog.read
+        if r and not (r.ended or r.error) then why="journal read active"
+        elseif r and r.kept and not (r.kept.ended or r.kept.error) then why="journal kept read active"
+        elseif C.BookStore and next(C.BookStore.jobs)~=nil then why="BookStore job "..tostring((next(C.BookStore.jobs))) end
+    end
+    if not why and not fight and not missingMaps and WowCompanionCompendium and WowCompanionCompendium.BookUI then
+        local u=WowCompanionCompendium.BookUI
+        if u.page and u.page:IsVisible() and (u.waiting or (u.model and u.model.waiting)) then
+            why="BookUI waiting"
+        end
+    end
+    if not why and dispatch and dispatch.dueTimer and dispatch.dueTimer(dt) then
+        why="due timer"
+    end
+    if why then return {pending=why} end
+    local d=Diagnostics()
+    local solves=C and C.BookStore and C.BookStore.solves or 0
+    local built=C and C.BookIndex and C.BookIndex.built and 1 or 0
+    local claims=C and C.BookStore and C.BookStore.claimsDone and 1 or 0
+    local cat=WC and WC.AuctionBuying and WC.AuctionBuying.cat
+    local catVer=cat and ((cat.version or 0).."/"..(cat.ordered or 0)) or ""
+    return {state=table.concat({ScreenFingerprint(),#d.errors,#d.problems,solves,built,claims,catVer},":")}
+end
+function WaitSettled(dt, limit)
+    dt, limit = dt or 1/60, limit or 600
+    local prev, lastWhy
+    for frame = 1, limit do
+        dispatch.tick(dt)
+        local s = SessionState(dt)
+        if s.pending then
+            prev, lastWhy = nil, s.pending
+        else
+            if s.state == prev then return frame end
+            lastWhy = prev and ("state changed " .. prev .. " -> " .. s.state) or ("quiet " .. s.state)
+            prev = s.state
+        end
+    end
+    error("session did not settle within " .. limit .. " frames: " .. tostring(lastWhy), 2)
+end
 function Live()
     local w=window()
     local top=WowCompanionCompendium.BookNav:Top()

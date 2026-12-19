@@ -33,6 +33,9 @@ a, mode = WC.Arrow.Display()
 assert(mode == words and not WC.Arrow.At() and not PROVIDED.arrived(), mode)
 local before = plans
 Player.north = 655
-for _ = 1, 90 do tick() end
+for _ = 1, 120 do
+    tick()
+    if plans > before then break end
+end
 a, mode = WC.Arrow.Display()
 assert(plans > before and mode == words and not PROVIDED.arrived(), "not planned again after a move")
