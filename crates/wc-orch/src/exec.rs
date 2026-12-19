@@ -77,30 +77,32 @@ pub fn run(store: &Store, job: &JobSpec, agents: &dyn Agents) -> Result<()> {
     store.set_slot_live(&job.slot, &live);
     let outcome = match job.kind {
         JobKind::Work => work(store, job, agents, &mut live).map(Some),
-        JobKind::Check => check(store, job, &mut live).map(Some),
+        JobKind::Check => check(store, job, &mut live).map(|o| Some((o, 0))),
         JobKind::Review => review(store, job, agents, &mut live).map(Some),
-        JobKind::Merge => merge(store, job, &mut live),
+        JobKind::Merge => merge(store, job, &mut live).map(|o| o.map(|o| (o, 0))),
     };
     // Between jobs no worktree holds a branch, so a landed branch can always be deleted; a job
     // stopped meanwhile leaves the slot to whoever has it now.
     if owns(store, job)? {
         let _ = git::git_ok(&Path::new(&job.policy.pool).join(&job.slot), &["checkout", "-q", "--detach"]);
     }
-    store.clear_slot_live(&job.slot, &job.id);
+    // Clear `SlotLive` only after `Finished` is recorded, so an error or crash before then still
+    // leaves `SlotLive.tokens` for `runner::tick` to record on `Lost`.
     let outcome = outcome.inspect_err(|e| {
         for c in &job.cards {
             store.feed(&c.id, Some(&job.id), "error", format!("{:?} job failed: {e:#}", job.kind));
         }
     })?;
-    if let Some(outcome) = outcome {
-        finish(store, job, outcome)?;
+    if let Some((outcome, tokens)) = outcome {
+        finish(store, job, outcome, tokens)?;
     }
+    store.clear_slot_live(&job.slot, &job.id);
     Ok(())
 }
 
-fn finish(store: &Store, job: &JobSpec, outcome: Outcome) -> Result<()> {
+fn finish(store: &Store, job: &JobSpec, outcome: Outcome, tokens: u64) -> Result<()> {
     for c in &job.cards {
-        store.record(&c.id, Event::Finished { job: job.id.clone(), outcome: outcome.clone() })?;
+        store.record(&c.id, Event::Finished { job: job.id.clone(), outcome: outcome.clone(), tokens })?;
     }
     Ok(())
 }
@@ -133,7 +135,7 @@ fn attachment_names(card: &JobCard) -> Vec<String> {
     card.attachments.iter().filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).collect()
 }
 
-fn work(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) -> Result<Outcome> {
+fn work(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) -> Result<(Outcome, u64)> {
     let card = &job.cards[0];
     let dir = worktree(job, Some(&card.branch))?;
     // A branch that breaks its own tools still gets its worker, who can fix them.
@@ -147,22 +149,24 @@ fn work(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) 
     let session = report.session.map(|id| Session { worker: card.worker.clone(), id });
     let attachments = attachment_names(card);
     let outputs = store.list_outputs(&card.id, &job.id);
-    Ok(match report.failure {
+    let outcome = match report.failure {
         None => Outcome::Worked { session, head, summary: clip(report.last_message.trim(), 2000), attachments, outputs },
         Some(reason) => Outcome::AgentFailed { session, reason },
-    })
+    };
+    Ok((outcome, report.tokens))
 }
 
-fn review(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) -> Result<Outcome> {
+fn review(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) -> Result<(Outcome, u64)> {
     let card = &job.cards[0];
     let dir = worktree(job, Some(&card.branch))?;
     let report = run_agent(store, job, agents, &dir, &card.prompt, card.resume.as_deref(), None, live)?;
     let session = report.session.map(|id| Session { worker: card.worker.clone(), id });
     let attachments = attachment_names(card);
-    Ok(match report.failure {
+    let outcome = match report.failure {
         None => prompts::verdict(&report.last_message, session, attachments),
         Some(reason) => Outcome::AgentFailed { session, reason },
-    })
+    };
+    Ok((outcome, report.tokens))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -203,6 +207,9 @@ fn run_agent(
         }
         store.set_slot_live(&job.slot, live);
     })?;
+    live.turns = report.turns;
+    live.tokens = report.tokens;
+    store.set_slot_live(&job.slot, live);
     store.feed(
         &card.id, Some(&job.id),
         if report.failure.is_some() { "warn" } else { "info" },
@@ -291,7 +298,7 @@ fn merge(store: &Store, job: &JobSpec, live: &mut SlotLive) -> Result<Option<Out
             return Ok(Err(Some(Outcome::MergeFailed { size, report: format!("Landing failed: {e:#}"), log: log.clone() })));
         }
         for c in &job.cards {
-            store.record_holding_lock(&c.id, Event::Finished { job: job.id.clone(), outcome: Outcome::Landed { commit: short.clone() } })?;
+            store.record_holding_lock(&c.id, Event::Finished { job: job.id.clone(), outcome: Outcome::Landed { commit: short.clone() }, tokens: 0 })?;
         }
         Ok(Ok(()))
     })?;

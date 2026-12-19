@@ -101,20 +101,37 @@ impl Outcome {
     }
 }
 
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
     /// A human opens the card again with a fresh budget, optionally telling the worker something.
     Granted { answer: Option<String> },
     /// A human stops the card; the running job is killed and its result ignored.
-    Stopped,
+    Stopped {
+        #[serde(default, skip_serializing_if = "is_zero")]
+        tokens: u64,
+    },
     /// A human archives the card; hidden off the board and auto-deleted after `archive_days`.
     Archived,
     Launched { job: JobId, kind: JobKind, slot: String },
-    /// Ignored unless `job` names the running job, so a late or duplicate result changes nothing.
-    Finished { job: JobId, outcome: Outcome },
+    /// State transitions apply only when `job` names the running job, so a late or duplicate
+    /// result never moves the card; `Spent` still counts its `tokens`.
+    Finished {
+        job: JobId,
+        outcome: Outcome,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        tokens: u64,
+    },
     /// The running job's process is gone without a result.
-    Lost { job: JobId },
+    Lost {
+        job: JobId,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        tokens: u64,
+    },
     /// The player stopped another card of this card's merge batch, which killed the job: the card
     /// waits for its next merge with nothing spent.
     Released { job: JobId },
@@ -364,7 +381,7 @@ impl TaskState {
                 let recheck = matches!(self.stage, Stage::BaseBroken { .. }) && answered.is_none();
                 self.stage = if recheck { Stage::Check } else { Stage::Work };
             }
-            Event::Stopped => {
+            Event::Stopped { .. } => {
                 if self.is_landed() {
                     return;
                 }
@@ -398,7 +415,7 @@ impl TaskState {
                     JobKind::Merge => self.tally.merges += 1,
                 }
             }
-            Event::Lost { job } => {
+            Event::Lost { job, .. } => {
                 let Some(kind) = self.take_running(job) else {
                     return;
                 };
@@ -413,7 +430,7 @@ impl TaskState {
             Event::Released { job } => {
                 self.take_running(job);
             }
-            Event::Finished { job, outcome } => {
+            Event::Finished { job, outcome, .. } => {
                 let Some(kind) = self.take_running(job) else {
                     return;
                 };
@@ -671,11 +688,11 @@ mod tests {
         match &s.running {
             None => vec![Event::Launched { job: "j".into(), kind: s.next_job().unwrap(), slot: "slot-1".into() }],
             Some(r) => {
-                let mut v = vec![Event::Lost { job: "j".into() }];
+                let mut v = vec![Event::Lost { job: "j".into(), tokens: 0 }];
                 for kind in [JobKind::Work, JobKind::Check, JobKind::Review, JobKind::Merge] {
                     for outcome in outcomes(kind) {
                         let _ = r;
-                        v.push(Event::Finished { job: "j".into(), outcome });
+                        v.push(Event::Finished { job: "j".into(), outcome, tokens: 0 });
                     }
                 }
                 v
@@ -711,8 +728,8 @@ mod tests {
     fn results_for_other_jobs_change_nothing() {
         for s in all_states() {
             for e in [
-                Event::Finished { job: "other".into(), outcome: Outcome::Landed { commit: "c".into() } },
-                Event::Lost { job: "other".into() },
+                Event::Finished { job: "other".into(), outcome: Outcome::Landed { commit: "c".into() }, tokens: 0 },
+                Event::Lost { job: "other".into(), tokens: 0 },
             ] {
                 let mut t = s.clone();
                 t.apply(RULES, &e);
@@ -752,9 +769,9 @@ mod tests {
             launched.apply(rules, &Event::Launched { job: "j".into(), kind, slot: "slot-1".into() });
             let mut ends: Vec<Event> = outcomes(kind)
                 .into_iter()
-                .map(|outcome| Event::Finished { job: "j".into(), outcome })
+                .map(|outcome| Event::Finished { job: "j".into(), outcome, tokens: 0 })
                 .collect();
-            ends.push(Event::Lost { job: "j".into() });
+            ends.push(Event::Lost { job: "j".into(), tokens: 0 });
             let mut worst = 0;
             for e in ends {
                 let mut t = launched.clone();
@@ -778,9 +795,9 @@ mod tests {
         let r = Rules { tries: 1, max_batch: 4, review: true, deliver: Deliver::Base };
         let ev = [
             Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-2".into() },
-            Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: Some(Session { worker: "agy".into(), id: "s".into() }), head: "h".into(), summary: String::new(), attachments: vec![], outputs: vec![] } },
+            Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: Some(Session { worker: "agy".into(), id: "s".into() }), head: "h".into(), summary: String::new(), attachments: vec![], outputs: vec![] }, tokens: 0 },
             Event::Launched { job: "2".into(), kind: JobKind::Check, slot: "slot-2".into() },
-            Event::Finished { job: "2".into(), outcome: Outcome::Passed { base: "b".into(), head: "h".into() } },
+            Event::Finished { job: "2".into(), outcome: Outcome::Passed { base: "b".into(), head: "h".into() }, tokens: 0 },
         ];
         let mut s = TaskState::fold(r, &ev);
         assert_eq!(s.stage, Stage::Review, "a green card reaches review even on its last try");
@@ -789,9 +806,9 @@ mod tests {
         assert_eq!(s.resumable("codex"), None, "a session is its own worker's");
         for e in [
             Event::Launched { job: "3".into(), kind: JobKind::Review, slot: "slot-2".into() },
-            Event::Finished { job: "3".into(), outcome: Outcome::Approved { session: None, summary: String::new(), backlog: vec!["later".into()], attachments: vec![] } },
+            Event::Finished { job: "3".into(), outcome: Outcome::Approved { session: None, summary: String::new(), backlog: vec!["later".into()], attachments: vec![] }, tokens: 0 },
             Event::Launched { job: "4".into(), kind: JobKind::Merge, slot: "merge".into() },
-            Event::Finished { job: "4".into(), outcome: Outcome::Landed { commit: "c".into() } },
+            Event::Finished { job: "4".into(), outcome: Outcome::Landed { commit: "c".into() }, tokens: 0 },
         ] {
             s.apply(r, &e);
         }
@@ -806,9 +823,9 @@ mod tests {
         let mut s = TaskState::new(r);
         for e in [
             Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() },
-            Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![], outputs: vec![] } },
+            Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![], outputs: vec![] }, tokens: 0 },
             Event::Launched { job: "2".into(), kind: JobKind::Check, slot: "slot-1".into() },
-            Event::Finished { job: "2".into(), outcome: Outcome::Failed { report: "boom".into(), log: "L".into() } },
+            Event::Finished { job: "2".into(), outcome: Outcome::Failed { report: "boom".into(), log: "L".into() }, tokens: 0 },
         ] {
             s.apply(r, &e);
         }
@@ -816,7 +833,7 @@ mod tests {
         assert!(s.feedback[0].contains("boom"));
         s.apply(r, &Event::Launched { job: "3".into(), kind: JobKind::Work, slot: "slot-1".into() });
         assert!(s.feedback.is_empty());
-        s.apply(r, &Event::Lost { job: "3".into() });
+        s.apply(r, &Event::Lost { job: "3".into(), tokens: 0 });
         assert!(matches!(s.stage, Stage::Decide { .. }));
         assert!(!s.holds_slot());
 
@@ -829,7 +846,7 @@ mod tests {
         s.apply(r, &Event::Granted { answer: Some("ignored while working".into()) });
         s.apply(r, &Event::Launched { job: "4".into(), kind: JobKind::Work, slot: "slot-1".into() });
         assert_eq!(s.answers_for(true), ["use the cache"], "until a turn ends, the answer is still unheard");
-        s.apply(r, &Event::Finished { job: "4".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![], outputs: vec![] } });
+        s.apply(r, &Event::Finished { job: "4".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![], outputs: vec![] }, tokens: 0 });
         assert!(s.answers_for(true).is_empty(), "a resumed worker hears an answer once");
         assert_eq!(s.answers_for(false), ["use the cache"], "a new session hears every answer");
     }
@@ -840,9 +857,9 @@ mod tests {
         let mut s = TaskState::new(r);
         for e in [
             Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() },
-            Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![], outputs: vec![] } },
+            Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![], outputs: vec![] }, tokens: 0 },
             Event::Launched { job: "2".into(), kind: JobKind::Check, slot: "slot-1".into() },
-            Event::Finished { job: "2".into(), outcome: Outcome::BaseBroken { base: "b".into(), report: "x".into(), log: "l".into() } },
+            Event::Finished { job: "2".into(), outcome: Outcome::BaseBroken { base: "b".into(), report: "x".into(), log: "l".into() }, tokens: 0 },
         ] {
             s.apply(r, &e);
         }
@@ -877,7 +894,7 @@ mod tests {
             s.apply(r, &Event::Launched { job: job.clone(), kind: JobKind::Merge, slot: "merge".into() });
             let size = s.batch_limit;
             sizes.push(size);
-            s.apply(r, &Event::Finished { job, outcome: Outcome::MergeFailed { size, report: "r".into(), log: "l".into() } });
+            s.apply(r, &Event::Finished { job, outcome: Outcome::MergeFailed { size, report: "r".into(), log: "l".into() }, tokens: 0 });
         }
         assert_eq!(sizes, vec![4, 2, 1]);
         assert_eq!(s.stage, Stage::Work);
@@ -887,10 +904,10 @@ mod tests {
     fn stop_parks_from_anywhere_but_landed_and_ignores_the_late_result() {
         let mut s = TaskState::new(RULES);
         s.apply(RULES, &Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() });
-        s.apply(RULES, &Event::Stopped);
+        s.apply(RULES, &Event::Stopped { tokens: 0 });
         assert_eq!(s.stage, Stage::Parked);
         let parked = s.clone();
-        s.apply(RULES, &Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![], outputs: vec![] } });
+        s.apply(RULES, &Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![], outputs: vec![] }, tokens: 0 });
         assert_eq!(s, parked);
         s.apply(RULES, &Event::Granted { answer: None });
         assert_eq!(s.stage, Stage::Work);
@@ -924,6 +941,7 @@ mod tests {
                     attachments: first.clone(),
                     outputs: vec![],
                 },
+                tokens: 0,
             },
         );
         assert!(s.attachments_for(&first, true).is_empty(), "resumed session does not re-send seen images");
@@ -932,7 +950,7 @@ mod tests {
         assert_eq!(s.attachments_for(&two, false), vec!["01-a.png", "02-b.png"], "a fresh session sees all images");
         // Switching to a new session that fails mid-turn clears the old session's seen list.
         s.apply(r, &Event::Launched { job: "2".into(), kind: JobKind::Check, slot: "slot-1".into() });
-        s.apply(r, &Event::Finished { job: "2".into(), outcome: Outcome::Failed { report: "x".into(), log: "l".into() } });
+        s.apply(r, &Event::Finished { job: "2".into(), outcome: Outcome::Failed { report: "x".into(), log: "l".into() }, tokens: 0 });
         s.apply(r, &Event::Launched { job: "3".into(), kind: JobKind::Work, slot: "slot-1".into() });
         s.apply(
             r,
@@ -942,6 +960,7 @@ mod tests {
                     session: Some(Session { worker: "claude".into(), id: "s2".into() }),
                     reason: "interrupted".into(),
                 },
+                tokens: 0,
             },
         );
         assert_eq!(s.attachments_for(&two, true), vec!["01-a.png", "02-b.png"]);
@@ -955,38 +974,60 @@ mod tests {
 
         // Lost work -> Retry
         s.apply(r, &Event::Launched { job: "w1".into(), kind: JobKind::Work, slot: "slot-1".into() });
-        s.apply(r, &Event::Lost { job: "w1".into() });
+        s.apply(r, &Event::Lost { job: "w1".into(), tokens: 0 });
         assert_eq!(s.work_reason, WorkReason::Retry);
 
         // Failed check -> FixChecks
         s.apply(r, &Event::Launched { job: "w2".into(), kind: JobKind::Work, slot: "slot-1".into() });
-        s.apply(r, &Event::Finished { job: "w2".into(), outcome: Outcome::Worked { session: None, head: "h1".into(), summary: String::new(), attachments: vec![], outputs: vec![] } });
+        s.apply(r, &Event::Finished { job: "w2".into(), outcome: Outcome::Worked { session: None, head: "h1".into(), summary: String::new(), attachments: vec![], outputs: vec![] }, tokens: 0 });
         s.apply(r, &Event::Launched { job: "c1".into(), kind: JobKind::Check, slot: "slot-1".into() });
-        s.apply(r, &Event::Finished { job: "c1".into(), outcome: Outcome::Failed { report: "fail".into(), log: "l".into() } });
+        s.apply(r, &Event::Finished { job: "c1".into(), outcome: Outcome::Failed { report: "fail".into(), log: "l".into() }, tokens: 0 });
         assert_eq!(s.work_reason, WorkReason::FixChecks);
 
         // MustFix review -> FixReview
         s.apply(r, &Event::Launched { job: "w3".into(), kind: JobKind::Work, slot: "slot-1".into() });
-        s.apply(r, &Event::Finished { job: "w3".into(), outcome: Outcome::Worked { session: None, head: "h2".into(), summary: String::new(), attachments: vec![], outputs: vec![] } });
+        s.apply(r, &Event::Finished { job: "w3".into(), outcome: Outcome::Worked { session: None, head: "h2".into(), summary: String::new(), attachments: vec![], outputs: vec![] }, tokens: 0 });
         s.apply(r, &Event::Launched { job: "c2".into(), kind: JobKind::Check, slot: "slot-1".into() });
-        s.apply(r, &Event::Finished { job: "c2".into(), outcome: Outcome::Passed { base: "b".into(), head: "h2".into() } });
+        s.apply(r, &Event::Finished { job: "c2".into(), outcome: Outcome::Passed { base: "b".into(), head: "h2".into() }, tokens: 0 });
         s.apply(r, &Event::Launched { job: "r1".into(), kind: JobKind::Review, slot: "slot-1".into() });
-        s.apply(r, &Event::Finished { job: "r1".into(), outcome: Outcome::MustFix { session: None, summary: String::new(), items: vec!["fix".into()], backlog: vec![], attachments: vec![] } });
+        s.apply(r, &Event::Finished { job: "r1".into(), outcome: Outcome::MustFix { session: None, summary: String::new(), items: vec!["fix".into()], backlog: vec![], attachments: vec![] }, tokens: 0 });
         assert_eq!(s.work_reason, WorkReason::FixReview);
 
         // Plain grant after stop preserves prior reason; answered grant sets Answer.
-        s.apply(r, &Event::Stopped);
+        s.apply(r, &Event::Stopped { tokens: 0 });
         s.apply(r, &Event::Granted { answer: None });
         assert_eq!(s.work_reason, WorkReason::FixReview);
-        s.apply(r, &Event::Stopped);
+        s.apply(r, &Event::Stopped { tokens: 0 });
         s.apply(r, &Event::Granted { answer: Some("do x".into()) });
         assert_eq!(s.work_reason, WorkReason::Answer);
 
         // Solo merge failure -> FixMerge
         s.stage = Stage::Ready;
         s.apply(r, &Event::Launched { job: "m1".into(), kind: JobKind::Merge, slot: "merge".into() });
-        s.apply(r, &Event::Finished { job: "m1".into(), outcome: Outcome::MergeFailed { size: 1, report: "conflict".into(), log: "l".into() } });
+        s.apply(r, &Event::Finished { job: "m1".into(), outcome: Outcome::MergeFailed { size: 1, report: "conflict".into(), log: "l".into() }, tokens: 0 });
         assert_eq!(s.work_reason, WorkReason::FixMerge);
+    }
+
+    #[test]
+    fn event_tokens_round_trip_and_older_entries_default_to_zero() {
+        let old_fin: Event = serde_json::from_str(r#"{"event":"finished","job":"1","outcome":{"outcome":"landed","commit":"abc"}}"#).unwrap();
+        assert_eq!(old_fin, Event::Finished { job: "1".into(), outcome: Outcome::Landed { commit: "abc".into() }, tokens: 0 });
+        assert!(!serde_json::to_string(&old_fin).unwrap().contains("tokens"));
+
+        let old_lost: Event = serde_json::from_str(r#"{"event":"lost","job":"1"}"#).unwrap();
+        assert_eq!(old_lost, Event::Lost { job: "1".into(), tokens: 0 });
+        assert!(!serde_json::to_string(&old_lost).unwrap().contains("tokens"));
+
+        let old_stop: Event = serde_json::from_str(r#"{"event":"stopped"}"#).unwrap();
+        assert_eq!(old_stop, Event::Stopped { tokens: 0 });
+        assert!(!serde_json::to_string(&old_stop).unwrap().contains("tokens"));
+
+        let fin = Event::Finished { job: "1".into(), outcome: Outcome::AgentFailed { session: None, reason: "quota".into() }, tokens: 12_500 };
+        assert!(serde_json::to_string(&fin).unwrap().contains(r#""tokens":12500"#));
+        let lost = Event::Lost { job: "2".into(), tokens: 34_000 };
+        assert!(serde_json::to_string(&lost).unwrap().contains(r#""tokens":34000"#));
+        let stop = Event::Stopped { tokens: 56_000 };
+        assert!(serde_json::to_string(&stop).unwrap().contains(r#""tokens":56000"#));
     }
 
     #[test]
@@ -1006,6 +1047,7 @@ mod tests {
                     attachments: vec![],
                     outputs: vec!["report.md".into()],
                 },
+                tokens: 0,
             },
         );
         assert_eq!(s.stage, Stage::Delivered);
@@ -1036,6 +1078,7 @@ mod tests {
                     attachments: vec![],
                     outputs: vec!["report.md".into()],
                 },
+                tokens: 0,
             },
         );
         assert_eq!(s.stage, Stage::Delivered);
@@ -1063,6 +1106,7 @@ mod tests {
                     attachments: vec![],
                     outputs: vec![],
                 },
+                tokens: 0,
             },
         );
         assert_eq!(s.stage, Stage::Work);
@@ -1077,6 +1121,7 @@ mod tests {
             &Event::Finished {
                 job: "j2".into(),
                 outcome: Outcome::Worked { session: None, head: "h1".into(), summary: String::new(), attachments: vec![], outputs: vec![] },
+                tokens: 0,
             },
         );
         assert!(matches!(&s.stage, Stage::Decide { reason } if reason.contains("$WC_ORCH_OUTPUTS")), "{:?}", s.stage);

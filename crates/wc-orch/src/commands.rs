@@ -64,10 +64,15 @@ pub fn stop(store: &Store, id: &str) -> Result<()> {
     let queue = store.queue()?;
     let policy = &queue.policy;
     store.locked(|| {
+        let mut tokens = 0;
         if let Some(r) = store.state(&task, policy)?.running {
             if let Some(pid) = store.claimed_pid(&r.job) {
                 kill_tree(pid);
             }
+            if let Some(live) = store.slot_live(&r.slot).filter(|l| l.job == r.job) {
+                tokens = live.tokens;
+            }
+            store.clear_slot_live(&r.slot, &r.job);
             for other in queue.tasks.iter().filter(|t| t.id != id) {
                 if store.state(other, policy)?.running.is_some_and(|o| o.job == r.job) {
                     store.record_holding_lock(&other.id, Event::Released { job: r.job.clone() })?;
@@ -80,7 +85,7 @@ pub fn stop(store: &Store, id: &str) -> Result<()> {
                 git::commit_all(&dir, &format!("WIP: {id} (stopped by the player)"))?;
             }
         }
-        store.record_holding_lock(id, Event::Stopped)
+        store.record_holding_lock(id, Event::Stopped { tokens })
     })
 }
 
@@ -130,7 +135,7 @@ pub fn enqueue(
         }
         if parked {
             // Record `Stopped` while still holding `.lock` so the runner never launches it.
-            store.record_holding_lock(&id, Event::Stopped)?;
+            store.record_holding_lock(&id, Event::Stopped { tokens: 0 })?;
         }
         Ok(id)
     })
@@ -442,16 +447,27 @@ pub enum Column {
     Archived,
 }
 
-/// Seconds a card's ended jobs took, per kind, from its journal; a running job is not in it yet.
+/// Seconds per kind and total agent tokens spent by a card's ended jobs, from its journal; a
+/// running job is not in it yet.
 #[derive(Debug, Default, Serialize)]
 pub struct Spent {
     pub work: u64,
     pub check: u64,
     pub review: u64,
     pub merge: u64,
+    pub tokens: u64,
 }
 
 impl Spent {
+    fn add_secs(&mut self, kind: JobKind, secs: u64) {
+        *match kind {
+            JobKind::Work => &mut self.work,
+            JobKind::Check => &mut self.check,
+            JobKind::Review => &mut self.review,
+            JobKind::Merge => &mut self.merge,
+        } += secs;
+    }
+
     fn of(journal: &[Entry]) -> Self {
         let mut spent = Self::default();
         let mut launched = std::collections::HashMap::new();
@@ -460,17 +476,24 @@ impl Spent {
                 Event::Launched { job, kind, .. } => {
                     launched.insert(job.as_str(), (*kind, e.ts));
                 }
-                Event::Finished { job, .. } | Event::Lost { job } | Event::Released { job } => {
+                Event::Finished { job, tokens, .. } | Event::Lost { job, tokens } => {
+                    spent.tokens = spent.tokens.saturating_add(*tokens);
                     if let Some((kind, start)) = launched.remove(job.as_str()) {
-                        *match kind {
-                            JobKind::Work => &mut spent.work,
-                            JobKind::Check => &mut spent.check,
-                            JobKind::Review => &mut spent.review,
-                            JobKind::Merge => &mut spent.merge,
-                        } += e.ts.saturating_sub(start);
+                        spent.add_secs(kind, e.ts.saturating_sub(start));
                     }
                 }
-                Event::Granted { .. } | Event::Stopped | Event::Archived => {}
+                Event::Released { job } => {
+                    if let Some((kind, start)) = launched.remove(job.as_str()) {
+                        spent.add_secs(kind, e.ts.saturating_sub(start));
+                    }
+                }
+                Event::Stopped { tokens } => {
+                    spent.tokens = spent.tokens.saturating_add(*tokens);
+                    for (_, (kind, start)) in launched.drain() {
+                        spent.add_secs(kind, e.ts.saturating_sub(start));
+                    }
+                }
+                Event::Granted { .. } | Event::Archived => {}
             }
         }
         spent
@@ -653,14 +676,18 @@ mod tests {
         let launched = |job: &str, kind| Event::Launched { job: job.into(), kind, slot: "slot-1".into() };
         let journal = [
             at(10, launched("1", JobKind::Work)),
-            at(70, Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![], outputs: vec![] } }),
+            at(70, Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![], outputs: vec![] }, tokens: 120_000 }),
             at(80, launched("2", JobKind::Check)),
-            at(100, Event::Lost { job: "2".into() }),
-            at(110, Event::Granted { answer: None }),
-            at(120, launched("3", JobKind::Check)),
+            at(100, Event::Lost { job: "2".into(), tokens: 15_000 }),
+            at(105, launched("2b", JobKind::Work)),
+            at(125, Event::Stopped { tokens: 30_000 }),
+            // Late/unmatched Finished still counts its tokens without adding time.
+            at(126, Event::Finished { job: "stale".into(), outcome: Outcome::AgentFailed { session: None, reason: "late".into() }, tokens: 5_000 }),
+            at(130, Event::Granted { answer: None }),
+            at(140, launched("3", JobKind::Check)),
         ];
         let s = Spent::of(&journal);
-        assert_eq!((s.work, s.check, s.review, s.merge), (60, 20, 0, 0), "the running check is not in it yet");
+        assert_eq!((s.work, s.check, s.review, s.merge, s.tokens), (80, 20, 0, 0, 170_000), "the running check is not in it yet");
     }
 
     #[test]
@@ -894,11 +921,11 @@ mod tests {
 
         let done = enqueue(&store, "Done Card", "P2", None, &[], &[], false, Deliver::Base).unwrap();
         store.record(&done, Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() }).unwrap();
-        store.record(&done, Event::Finished { job: "j1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![], outputs: vec![] } }).unwrap();
+        store.record(&done, Event::Finished { job: "j1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![], outputs: vec![] }, tokens: 0 }).unwrap();
         store.record(&done, Event::Launched { job: "j2".into(), kind: JobKind::Check, slot: "slot-1".into() }).unwrap();
-        store.record(&done, Event::Finished { job: "j2".into(), outcome: Outcome::Passed { base: "b".into(), head: "h".into() } }).unwrap();
+        store.record(&done, Event::Finished { job: "j2".into(), outcome: Outcome::Passed { base: "b".into(), head: "h".into() }, tokens: 0 }).unwrap();
         store.record(&done, Event::Launched { job: "j3".into(), kind: JobKind::Merge, slot: "merge".into() }).unwrap();
-        store.record(&done, Event::Finished { job: "j3".into(), outcome: Outcome::Landed { commit: "abc".into() } }).unwrap();
+        store.record(&done, Event::Finished { job: "j3".into(), outcome: Outcome::Landed { commit: "abc".into() }, tokens: 0 }).unwrap();
         assert!(add_blocker(&store, &c, &done).is_err());
         assert!(add_blocker(&store, &done, &c).is_err());
 
