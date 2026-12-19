@@ -629,10 +629,10 @@ impl TaskState {
         }
     }
 
-    /// True while the card owns its slot's worktree.
+    /// True while the card owns its slot's worktree (including while landing its effects).
     pub fn holds_slot(&self) -> bool {
         self.slot.is_some()
-            && matches!(self.stage, Stage::Work | Stage::Gate { gate: Gate::Checks | Gate::Review })
+            && matches!(self.stage, Stage::Work | Stage::Gate { gate: Gate::Checks | Gate::Review } | Stage::Effect { .. })
     }
 
     pub fn is_done(&self) -> bool {
@@ -1008,7 +1008,6 @@ impl TaskState {
                 return;
             }
         }
-        self.slot = None;
         if produced.change && rev.effects.landed.is_none() {
             self.batch_limit = rules.max_batch.max(1);
             self.stage = Stage::Effect { effect: EffectKind::Merge };
@@ -1022,6 +1021,7 @@ impl TaskState {
             self.stage = Stage::Effect { effect: EffectKind::Apply };
             return;
         }
+        self.slot = None;
         self.stage = Stage::Done {
             landed: rev.effects.landed.clone(),
             applied: rev.effects.applied.clone(),
@@ -1069,7 +1069,7 @@ impl TaskState {
             return;
         }
         self.remaining -= 1;
-        if matches!(stage, Stage::Effect { .. } | Stage::Gate { gate: Gate::Player }) {
+        if matches!(stage, Stage::Gate { gate: Gate::Player }) {
             self.slot = None;
         }
         self.stage = stage;
@@ -1453,6 +1453,9 @@ mod tests {
                                 s.apply(&rules, &Event::Approved { revision: rev });
                             }
                             _ => {
+                                if matches!(s.stage, Stage::Effect { .. }) {
+                                    assert_eq!(s.holds_slot(), !saw_player_gate);
+                                }
                                 seq += 1;
                                 let job = format!("j{seq}");
                                 let kind = s.next_job().expect("expected job");
@@ -1763,11 +1766,13 @@ mod tests {
     fn a_failed_batch_shrinks_until_the_card_merges_alone_and_release_spends_nothing() {
         let r = rules_for(false, false);
         let mut s = TaskState::new(&r);
+        s.slot = Some("slot-1".into());
         s.stage = Stage::Effect { effect: EffectKind::Merge };
         s.apply(&r, &Event::Launched { job: "m".into(), kind: JobKind::Merge, slot: "merge".into() });
         let before = (s.remaining, s.tally.lost);
         s.apply(&r, &Event::Released { job: "m".into() });
         assert_eq!((s.stage.clone(), s.running.clone(), (s.remaining, s.tally.lost)), (Stage::Effect { effect: EffectKind::Merge }, None, before));
+        assert_eq!(s.slot.as_deref(), Some("slot-1"));
 
         let mut sizes = Vec::new();
         for n in 0..3 {
@@ -1779,6 +1784,8 @@ mod tests {
         }
         assert_eq!(sizes, vec![4, 2, 1]);
         assert_eq!(s.stage, Stage::Work);
+        assert_eq!(s.slot.as_deref(), Some("slot-1"));
+        assert!(s.holds_slot());
     }
 
     #[test]

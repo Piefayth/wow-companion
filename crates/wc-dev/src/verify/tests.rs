@@ -233,8 +233,9 @@ fn addon_runtime_inputs() {
         affected_cargo_suites(&set("crates/wc-orch/src/machine.rs")),
         [REPOSITORY, ORCH, ORCH_STACK]
     );
+    // The companion, wc-dev, wc-orch and wowsim-core tests all build wc-tickets.
     {
-        let mut expected = vec![REPOSITORY, TESTS, CLI, TICKETS, ORCH, ORCH_STACK];
+        let mut expected = vec![REPOSITORY, WORKSPACE, TESTS, SHIPPING, CLI, TICKETS, ORCH, ORCH_STACK];
         expected.extend(WOWSIM_ALL);
         assert_eq!(
             affected_cargo_suites(&set("crates/wc-tickets/src/lib.rs")),
