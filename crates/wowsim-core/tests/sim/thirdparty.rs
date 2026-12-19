@@ -115,7 +115,7 @@ fn run(specs: &BTreeMap<String, V>, roots: &[&str], ui: bool, script: &str) {
 fn platform(specs: &BTreeMap<String, V>, roots: &[&str], ui: bool) -> Simulator {
     let mut sim=platform::platform();
     let bliz=&*UI;
-    for file in include_str!("../../../../tools/wowsim/shared_templates.txt").lines() {
+    for file in include_str!("shared_templates.txt").lines() {
         let path = bliz.join(file);
         if path.is_file() {
             sim.call_host_chunk_json("Templates(...)", "@templates", &xml(&path))
@@ -124,12 +124,8 @@ fn platform(specs: &BTreeMap<String, V>, roots: &[&str], ui: bool) -> Simulator 
     }
     sim.exec_host("Inventory()", "@inventory").unwrap();
     if ui {
-        sim.call_host_chunk_json(
-            include_str!("../../../../tools/wowsim/blizzard_ui.lua"),
-            "@blizzard_ui",
-            &json!({}),
-        )
-        .unwrap();
+        sim.call_host_chunk_json(include_str!("blizzard_ui.lua"), "@blizzard_ui", &json!({}))
+            .unwrap();
     }
     sim.call_host_chunk_json(
         &format!(

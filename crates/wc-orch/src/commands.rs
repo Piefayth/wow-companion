@@ -2,10 +2,10 @@
 use crate::{
     agent::kill_tree,
     git,
-    machine::{Event, JobKind, Outcome, Stage, TaskState},
-    model::{DEFAULT_WORKER, Deliverable, Deliverables, Gate, PRIORITIES, QueueFile, Roles, Task},
+    machine::{Event, JobKind, Outcome, Produced, Stage, TaskState},
+    model::{DEFAULT_WORKER, Gate, PRIORITIES, QueueFile, Roles, Task},
     runner::View,
-    store::{Attachment, Entry, FeedLine, MAX_ATTACHMENT_BYTES, SlotLive, Store, attachment_mimes},
+    store::{self, Attachment, Entry, FeedLine, MAX_ATTACHMENT_BYTES, SlotLive, Store, attachment_mimes},
 };
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
@@ -119,13 +119,11 @@ pub fn enqueue(
     staged: &[String],
     depends_on: &[String],
     parked: bool,
-    deliverables: Option<&[Deliverable]>,
-    player: Option<bool>,
+    player: bool,
 ) -> Result<String> {
     check_priority(priority)?;
     store.locked(|| {
         let mut q = store.queue()?;
-        let deliverables = Deliverables::resolve(deliverables, player, &q.policy.default_deliverables)?;
         let mut deps = Vec::new();
         for dep in depends_on {
             let dep = dep.trim();
@@ -149,7 +147,7 @@ pub fn enqueue(
         // runner can never launch the new card before its images are on disk.
         let committed = store.commit_staged_holding_lock(&id, staged)?;
         let roles = q.policy.new_cards.clone();
-        q.tasks.push(Task { id: id.clone(), title: title.into(), priority: priority.into(), deliverables, depends_on: deps, notes, roles, ..Default::default() });
+        q.tasks.push(Task { id: id.clone(), title: title.into(), priority: priority.into(), player, depends_on: deps, notes, roles, ..Default::default() });
         if let Err(e) = store.write_queue_holding_lock(&q) {
             committed.rollback();
             return Err(e);
@@ -412,8 +410,6 @@ pub struct Status {
     pub attachment_mimes: Vec<&'static str>,
     /// Who works and reviews the cards the player adds.
     pub new_cards: Roles,
-    /// Policy default deliverables for new cards.
-    pub default_deliverables: Deliverables,
     pub hold: Option<String>,
     /// The machine's CPU tickets now; none while no broker runs (nothing is computing).
     pub tickets: Option<Tickets>,
@@ -448,7 +444,9 @@ pub struct Tickets {
 pub struct CardStatus {
     pub task: Task,
     pub state: TaskState,
-    /// Resolved gates for this card (from policy + deliverables + reviewer), in fixed cost order.
+    /// What this card's current revision produced (all false before any revision completes).
+    pub produced: Produced,
+    /// Resolved gates for this card's current revision, in fixed cost order.
     pub gates: Vec<Gate>,
     /// Where the card belongs on a board: the one rule every view uses.
     pub column: Column,
@@ -564,7 +562,8 @@ pub fn status(store: &Store, hold: Option<String>) -> Result<Status> {
         .zip(view.states)
         .map(|(task, state)| {
             let journal = store.journal(&task.id).unwrap_or_default();
-            let gates = policy.gates_for(&task.deliverables, task.roles.reviewer.is_some()).into_iter().collect();
+            let produced = state.produced();
+            let gates = state.gates(&store::rules(&task, policy));
             CardStatus {
                 column: column(&state),
                 since: journal.last().map_or(0, |e| e.ts),
@@ -573,6 +572,7 @@ pub fn status(store: &Store, hold: Option<String>) -> Result<Status> {
                 live: state.running.as_ref().and_then(|r| store.slot_live(&r.slot).filter(|l| l.job == r.job)),
                 said: state.running.as_ref().and_then(|r| store.latest_said(&task.id, &r.job)),
                 attachments: store.attachments(&task.id).len(),
+                produced,
                 gates,
                 task,
                 state,
@@ -588,7 +588,6 @@ pub fn status(store: &Store, hold: Option<String>) -> Result<Status> {
         priorities: PRIORITIES,
         attachment_mimes: attachment_mimes(),
         new_cards: view.queue.policy.new_cards,
-        default_deliverables: view.queue.policy.default_deliverables,
         slots: view.queue.policy.max_wip,
         archive_days: view.queue.policy.archive_days,
         base_branch: view.queue.policy.base_branch,
@@ -672,7 +671,9 @@ pub struct CardDetail {
     /// The written spec, or the one built from the card's fields.
     pub spec: String,
     pub state: TaskState,
-    /// Resolved gates for this card (from policy + deliverables + reviewer), in fixed cost order.
+    /// What this card's current revision produced (all false before any revision completes).
+    pub produced: Produced,
+    /// Resolved gates for this card's current revision, in fixed cost order.
     pub gates: Vec<Gate>,
     pub branch: BranchNow,
     /// All revisions across the card's history that wrote files in `$WC_ORCH_OUTPUTS`, oldest first.
@@ -727,9 +728,11 @@ pub fn card(store: &Store, id: &str) -> Result<CardDetail> {
     };
     let journal = store.journal(id)?;
     let output_revisions = output_revisions(&journal);
-    let gates = view.queue.policy.gates_for(&task.deliverables, task.roles.reviewer.is_some()).into_iter().collect();
+    let produced = state.produced();
+    let gates = state.gates(&store::rules(task, &view.queue.policy));
     Ok(CardDetail {
         spec: store.spec(task),
+        produced,
         gates,
         output_revisions,
         journal,
@@ -888,8 +891,7 @@ mod tests {
     #[test]
     fn can_attach_allows_only_idle_stages_whose_next_run_reaches_the_worker() {
         use crate::machine::{EffectKind, Rules, Running};
-        let d = Deliverables::default();
-        let r = Rules { tries: 3, max_batch: 4, gates: BTreeSet::from([Gate::Checks, Gate::Review]), deliverables: d };
+        let r = Rules { tries: 3, max_batch: 4, has_reviewer: true, player: false };
         let mut s = TaskState::new(&r);
         for ok in [
             Stage::Work,
@@ -930,7 +932,7 @@ mod tests {
         let staged = store.stage_attachment("bug.png", b"\x89PNG\r\n\x1a\nfake").unwrap();
         let tmp_blocker = store.root.join(format!("queue.tmp{}", std::process::id()));
         std::fs::create_dir_all(&tmp_blocker).unwrap();
-        assert!(enqueue(&store, "Card One", "P1", None, std::slice::from_ref(&staged.name), &[], false, None, None).is_err());
+        assert!(enqueue(&store, "Card One", "P1", None, std::slice::from_ref(&staged.name), &[], false, false).is_err());
         assert!(!store.attachments_dir("card-one").exists(), "rolled back attachments dir so next card never inherits orphan files");
         assert!(store.root.join("tmp").join(&staged.name).is_file(), "staged file restored to tmp/");
         let _ = std::fs::remove_dir_all(&root);
@@ -939,8 +941,7 @@ mod tests {
     #[test]
     fn can_block_allows_non_slotted_open_cards_and_refuses_in_flight_archived_and_done() {
         use crate::machine::{EffectKind, Rules, Running};
-        let d = Deliverables::default();
-        let r = Rules { tries: 3, max_batch: 4, gates: BTreeSet::from([Gate::Checks, Gate::Review]), deliverables: d };
+        let r = Rules { tries: 3, max_batch: 4, has_reviewer: true, player: false };
         let mut s = TaskState::new(&r);
         for ok in [
             Stage::Work,
@@ -981,15 +982,15 @@ mod tests {
         let root = std::env::temp_dir().join(format!("wc-orch-blockers-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let store = Store::open(root.clone()).unwrap();
-        let a = enqueue(&store, "Card A", "P1", None, &[], &[], false, None, None).unwrap();
-        let b = enqueue(&store, "Card B", "P1", None, &[], std::slice::from_ref(&a), false, None, None).unwrap();
+        let a = enqueue(&store, "Card A", "P1", None, &[], &[], false, false).unwrap();
+        let b = enqueue(&store, "Card B", "P1", None, &[], std::slice::from_ref(&a), false, false).unwrap();
         assert_eq!(store.queue().unwrap().tasks.iter().find(|t| t.id == b).unwrap().depends_on, vec![a.clone()]);
 
         // Duplicate enqueue deps deduplicate; nonexistent deps fail without committing staged attachments.
-        let c = enqueue(&store, "Card C", "P1", None, &[], &[b.clone(), b.clone()], false, None, None).unwrap();
+        let c = enqueue(&store, "Card C", "P1", None, &[], &[b.clone(), b.clone()], false, false).unwrap();
         assert_eq!(store.queue().unwrap().tasks.iter().find(|t| t.id == c).unwrap().depends_on, vec![b.clone()]);
         let staged = store.stage_attachment("shot.png", b"\x89PNG\r\n\x1a\nfake").unwrap();
-        assert!(enqueue(&store, "Bad Dep", "P1", None, std::slice::from_ref(&staged.name), &["nope".into()], false, None, None).is_err());
+        assert!(enqueue(&store, "Bad Dep", "P1", None, std::slice::from_ref(&staged.name), &["nope".into()], false, false).is_err());
         assert!(store.root.join("tmp").join(&staged.name).is_file(), "invalid dep never consumes staged file");
 
         // Self-block, direct cycle, and transitive cycle are rejected.
@@ -1009,12 +1010,12 @@ mod tests {
         assert_eq!(store.queue().unwrap().tasks.iter().find(|t| t.id == a).unwrap().depends_on, vec![c.clone()]);
 
         // Archived and done cards cannot be added as blockers or edited.
-        let arch = enqueue(&store, "Archived Card", "P2", None, &[], &[], false, None, None).unwrap();
+        let arch = enqueue(&store, "Archived Card", "P2", None, &[], &[], false, false).unwrap();
         archive(&store, &arch).unwrap();
         assert!(add_blocker(&store, &c, &arch).is_err());
         assert!(add_blocker(&store, &arch, &c).is_err());
 
-        let done = enqueue(&store, "Done Card", "P2", None, &[], &[], false, None, None).unwrap();
+        let done = enqueue(&store, "Done Card", "P2", None, &[], &[], false, false).unwrap();
         store.record(&done, Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() }).unwrap();
         store.record(&done, Event::Finished { job: "j1".into(), outcome: Outcome::Revision { session: None, head: "h".into(), ahead: 1, summary: String::new(), attachments: vec![], outputs: vec![], plan: None }, tokens: 0 }).unwrap();
         store.record(&done, Event::Launched { job: "j2".into(), kind: JobKind::Check, slot: "slot-1".into() }).unwrap();
@@ -1036,7 +1037,7 @@ mod tests {
 
         // In-flight card cannot accept new blockers, but CAN block another card.
         store.record(&c, Event::Launched { job: "jc".into(), kind: JobKind::Work, slot: "slot-1".into() }).unwrap();
-        let d = enqueue(&store, "Card D", "P1", None, &[], &[], false, None, None).unwrap();
+        let d = enqueue(&store, "Card D", "P1", None, &[], &[], false, false).unwrap();
         assert!(add_blocker(&store, &c, &d).is_err());
         add_blocker(&store, &d, &c).unwrap();
         assert_eq!(store.queue().unwrap().tasks.iter().find(|t| t.id == d).unwrap().depends_on, vec![c.clone()]);
@@ -1063,7 +1064,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("wc-orch-reopen-done-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let store = Store::open(root.clone()).unwrap();
-        let id = enqueue(&store, "Fix crash", "P1", None, &[], &[], false, None, None).unwrap();
+        let id = enqueue(&store, "Fix crash", "P1", None, &[], &[], false, false).unwrap();
         store.record(&id, Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() }).unwrap();
         store.record(&id, Event::Finished { job: "j1".into(), outcome: Outcome::Revision { session: None, head: "h".into(), ahead: 1, summary: String::new(), attachments: vec![], outputs: vec![], plan: None }, tokens: 0 }).unwrap();
         store.record(&id, Event::Launched { job: "j2".into(), kind: JobKind::Check, slot: "slot-1".into() }).unwrap();
@@ -1094,30 +1095,6 @@ mod tests {
         assert_eq!(st.stage, Stage::Work);
         assert_eq!(column(&st), Column::Queued);
         assert_eq!(st.answers, vec!["still crashes when empty".to_string()]);
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn enqueue_and_queue_toml_inherit_policy_default_deliverables() {
-        let root = std::env::temp_dir().join(format!("wc-orch-default-deliv-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let store = Store::open(root.clone()).unwrap();
-        let custom = Deliverables::new([Deliverable::Outputs], true).unwrap();
-        store
-            .edit_queue(|q| {
-                q.policy.default_deliverables = custom.clone();
-                Ok(())
-            })
-            .unwrap();
-        let id = enqueue(&store, "From default", "P1", None, &[], &[], false, None, None).unwrap();
-        assert_eq!(card_of(&store, &id).unwrap().0.deliverables, custom);
-
-        // A raw queue.toml task omitting `deliverables` also inherits `policy.default_deliverables`.
-        let parsed: QueueFile = toml::from_str(
-            "[policy.default_deliverables]\ndeliverables = [\"outputs\"]\nplayer = true\n[[tasks]]\nid = \"raw\"\ntitle = \"Raw\"\n",
-        )
-        .unwrap();
-        assert_eq!(parsed.tasks[0].deliverables, custom);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

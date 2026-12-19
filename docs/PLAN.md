@@ -41,7 +41,7 @@ on one file is how replies got lost.
    including Compendium (`BookStore`/`BookIndex`/`BookTab`), `WowCompanion_Agent`,
    and the neutral `WowCompanion_Window` and standalone `WowCompanion_Counter`
    extractions. Next: split the `Style.lua` monolith into cohesive parts and test
-   each box against its public contract in `tools/wowsim/` so agents can iterate or
+   each box against its public contract in `crates/wowsim-core/` so agents can iterate or
    replace a module in isolation.
 
 2. **rc2 for the friend** once the in-game UI is a little better (the player,

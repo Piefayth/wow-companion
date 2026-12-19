@@ -198,12 +198,12 @@ fn addon_runtime_inputs() {
         ]
     );
     for path in [
-        "tools/wowsim/probe.lua",
-        "tools/wowsim/forever_1601_golden.json",
+        "crates/wowsim-core/tests/client/probe.lua",
+        "crates/wowsim-core/tests/client/forever_1601_golden.json",
     ] {
         assert_eq!(
             affected_cargo_suites(&set(path)),
-            [REPOSITORY, WORKSPACE, CLIENT, MARKET_TOOLS]
+            [REPOSITORY, WOWSIM_UI, THIRDPARTY, STREAM, LATENCY]
         );
     }
     for input in [

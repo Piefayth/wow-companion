@@ -78,7 +78,7 @@ fn ui_isolation() {
 fn snapshot_preserves_nonfinite_numbers() {
     let edits = Game::ui().eval(concat!(
         "local flush = (function(...)\n",
-        include_str!("../../../../tools/wowsim/snapshot.lua"),
+        include_str!("snapshot.lua"),
         r#"
         end)()
         local color = {GetRGBA = function() return 0/0, math.huge, -math.huge, 1 end}

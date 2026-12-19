@@ -131,8 +131,23 @@ pub struct Simulator {
 }
 impl Drop for Simulator {
     fn drop(&mut self) {
-        // Close the Lua state before freeing `self.host` (which releases the arena).
+        // Flush any recorded line-coverage bitmap and close the Lua state before freeing
+        // `self.host` (which releases both the arena and the bitmap).
         unsafe {
+            ffi::wowsim_coverage_set(self.l, std::ptr::null_mut(), 0);
+            if let Some((path, seen)) = (*(&raw mut (*self.host).coverage_hits)).take() {
+                let mut bytes = Vec::new();
+                for (id, &hit) in seen.iter().enumerate().skip(1) {
+                    if hit != 0 {
+                        bytes.extend_from_slice(&(id as u32).to_le_bytes());
+                    }
+                }
+                if !bytes.is_empty()
+                    && let Ok(mut file) = std::fs::File::options().create(true).append(true).open(path)
+                {
+                    let _ = std::io::Write::write_all(&mut file, &bytes);
+                }
+            }
             ffi::lua_close(self.l);
             drop(Box::from_raw(self.host));
         }
@@ -388,6 +403,7 @@ impl Simulator {
             alloc_trace: AllocTrace::default(),
             coverage_chunks: None,
             coverage_file: None,
+            coverage_hits: None,
         }));
         let l = unsafe { ffi::lua_newstate(arena_alloc, host.cast::<c_void>()) };
         if l.is_null() {
@@ -596,6 +612,9 @@ impl Simulator {
             (*(&raw mut (*self.host).tree)).restore(&snap.tree);
             *(&raw mut (*self.host).addons) = snap.addons.clone();
             *(&raw mut (*self.host).alloc_trace) = snap.alloc_trace.clone();
+            if let Some((_, ref mut seen)) = *(&raw mut (*self.host).coverage_hits) {
+                ffi::wowsim_coverage_set(self.l, seen.as_mut_ptr(), seen.len().saturating_sub(1) as u32);
+            }
         }
     }
 

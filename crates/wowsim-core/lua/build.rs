@@ -140,7 +140,7 @@ fn main() {
     edit(
         "lstate.h",
         "typedef struct global_State {",
-        "struct Slice { const char *source, *name; double work; int definitions; };\ntypedef struct global_State {\n  Slice *slices; int nslices;",
+        "struct Slice { const char *source, *name; double work; int definitions; };\ntypedef struct global_State {\n  Slice *slices; int nslices;\n  unsigned char *cov_seen; unsigned int cov_size;",
     );
     edit(
         "lstate.h",
@@ -167,6 +167,7 @@ fn main() {
         "L->tt = LUA_TTHREAD;",
         "L->tt = LUA_TTHREAD; L->hash = g->serial = 0;\n\
          g->slices = NULL; g->nslices = 0;\n\
+         g->cov_seen = NULL; g->cov_size = 0;\n\
          g->counts.active = g->counts.profile = g->counts.clock_on = 0;\n\
          g->counts.clock = g->counts.ours = g->counts.api = g->counts.blocks = 0;",
     );
@@ -186,7 +187,7 @@ fn main() {
     edit(
         "lvm.cpp",
         "const Instruction i = *pc++;",
-        "const Instruction i = *pc++;\n    if (G(L)->counts.clock_on && L->allowhook) G(L)->counts.clock++;\n    if (G(L)->counts.active && L->allowhook && !cl->p->is_host) {\n      (*work)++;\n      if (G(L)->counts.profile) {\n        L->savedpc = pc;\n        wowsim_profile_tick(L);\n        base = L->base;\n      }\n    }",
+        "const Instruction i = *pc++;\n    if (G(L)->counts.clock_on && L->allowhook) G(L)->counts.clock++;\n    if (G(L)->cov_seen && !cl->p->is_host) {\n      int _cov_line = getline(cl->p, pcRel(pc, cl->p));\n      if (_cov_line < 0) {\n        unsigned int _cov_id = (unsigned int)(-_cov_line);\n        if (_cov_id <= G(L)->cov_size) G(L)->cov_seen[_cov_id] = 1;\n      }\n    }\n    if (G(L)->counts.active && L->allowhook && !cl->p->is_host) {\n      (*work)++;\n      if (G(L)->counts.profile) {\n        L->savedpc = pc;\n        wowsim_profile_tick(L);\n        base = L->base;\n      }\n    }",
     );
     edit(
         "ldo.cpp",

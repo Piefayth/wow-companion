@@ -135,9 +135,7 @@ pub(super) fn extract(ui: &Sources, dir: &Path) -> Result<()> {
         ui.root.to_str().ok_or("non-UTF8 UI source path")?,
     )?;
     let mut sim = crate::offline::simulator()?;
-    let engine: V = serde_json::from_str(include_str!(
-        "../../../../tools/wowsim/forever_1601_engine_data.json"
-    ))?;
+    let engine: V = serde_json::from_str(include_str!("forever_1601_engine_data.json"))?;
     sim.call_host_chunk_json(include_str!("documentation.lua"), "@documentation", &engine)?;
     for path in &ui.docs {
         let text = fs::read_to_string(path)?;

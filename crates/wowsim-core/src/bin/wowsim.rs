@@ -2,6 +2,7 @@
 mod archive;
 #[cfg(test)]
 mod background;
+mod design;
 mod image;
 mod latency;
 mod navigation;
@@ -436,6 +437,9 @@ fn main() -> Result<()> {
             | "audit-npc-guides"
     ) {
         return navigation::run(command, args);
+    }
+    if command == "design" {
+        return design::run(args);
     }
     if command == "load-all" {
         return reload::run(args);

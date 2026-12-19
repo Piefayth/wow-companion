@@ -4,7 +4,7 @@
 use crate::{
     commands::{self, CardStatus, Column, Status},
     machine::{EffectKind, Stage},
-    model::{Deliverable, Gate},
+    model::Gate,
     store::Store,
 };
 use anyhow::{Context, Result, bail};
@@ -152,9 +152,10 @@ pub fn payload(st: &Status) -> Value {
             .map(|c| {
                 let why = match &c.state.stage {
                     Stage::Gate { gate: Gate::Player } => {
-                        if c.task.deliverables.has(Deliverable::Action) {
+                        let p = c.produced;
+                        if p.action {
                             "Read plan and OK to run"
-                        } else if c.task.deliverables.has(Deliverable::Outputs) {
+                        } else if p.outputs && !p.change {
                             "Review delivery and OK"
                         } else {
                             "Review and OK to merge"
@@ -243,14 +244,13 @@ mod tests {
     };
 
     fn card(id: &str, stage: Stage, slot: Option<&str>, since: u64) -> CardStatus {
-        let d = crate::model::Deliverables::default();
-        let gates = std::collections::BTreeSet::from([Gate::Checks]);
-        let r = Rules { tries: 3, max_batch: 4, deliverables: d, gates };
+        let r = Rules { tries: 3, max_batch: 4, has_reviewer: false, player: false };
         let mut state = TaskState::new(&r);
         state.stage = stage;
         state.slot = slot.map(String::from);
         CardStatus {
             task: Task { id: id.into(), title: format!("Title of {id}"), priority: "P1".into(), ..Default::default() },
+            produced: state.produced(),
             gates: vec![Gate::Checks],
             column: commands::column(&state),
             state,
@@ -274,7 +274,6 @@ mod tests {
             priorities: crate::model::PRIORITIES,
             attachment_mimes: crate::store::attachment_mimes(),
             new_cards: Default::default(),
-            default_deliverables: Default::default(),
             paused: false,
             hold: None,
             tickets: Some(commands::Tickets { held: 3, budget: 20, waiting: 0, admit: true }),
@@ -312,7 +311,6 @@ mod tests {
                 priorities: crate::model::PRIORITIES,
                 attachment_mimes: crate::store::attachment_mimes(),
                 new_cards: Default::default(),
-                default_deliverables: Default::default(),
                 paused: false,
                 hold: None,
                 tickets: Some(commands::Tickets { held, budget: 5, waiting: 0, admit: true }),

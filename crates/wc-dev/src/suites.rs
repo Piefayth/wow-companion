@@ -403,15 +403,6 @@ pub fn affected_cargo_suites(
         matches!(
             p,
             "tools/luagame_ui.lua"
-                | "tools/wowsim/probe.lua"
-                | "tools/wowsim/forever_1601_golden.json"
-                | "tools/wowsim/forever_1601_engine_data.json"
-                | "tools/wowsim/xml_helpers.lua"
-                | "tools/wowsim/sim_base.lua"
-                | "tools/wowsim/pre_shared.lua"
-                | "tools/wowsim/shared_core.txt"
-                | "tools/wowsim/shared_templates.txt"
-                | "tools/wowsim/blizzard_ui.lua"
                 | "docs/api-1.60.1-signatures.txt"
                 | "docs/trials/market-search-trial.lua"
                 | "docs/trials/market-search.md"
@@ -445,11 +436,6 @@ pub fn affected_cargo_suites(
                         | "docs/ui-style.md"
                         | "tools/luagame_ui.lua"
                         | "docs/api-1.60.1-signatures.txt"
-                        | "tools/wowsim/shared_core.txt"
-                        | "tools/wowsim/sim_base.lua"
-                        | "tools/wowsim/forever_1601_engine_data.json"
-                        | "tools/wowsim/xml_helpers.lua"
-                        | "tools/wowsim/pre_shared.lua"
                 )
         })
     {

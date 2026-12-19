@@ -44,7 +44,7 @@ fn manifest(dir: &Path) -> Result<Vec<Entry>> {
     Ok(m.entries)
 }
 
-pub(super) fn compare(before: &Path, after: &Path, out: &Path, include_identical: bool) -> Result<V> {
+pub(crate) fn compare(before: &Path, after: &Path, out: &Path, include_identical: bool) -> Result<V> {
     let a = manifest(before)?;
     let b = manifest(after)?;
     let mut pairs = Vec::new();

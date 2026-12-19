@@ -33,6 +33,12 @@ extern "C" void wowsim_slices(lua_State *L, Slice *slices, int count) {
     G(L)->nslices = count;
 }
 
+extern "C" void wowsim_coverage_set(lua_State *L, unsigned char *seen, unsigned int size) {
+    global_State *g = G(L);
+    g->cov_seen = seen;
+    g->cov_size = size;
+}
+
 extern "C" double wowsim_frame(lua_State *L) {
     global_State *g = G(L);
     double work = g->counts.ours;

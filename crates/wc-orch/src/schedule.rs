@@ -197,12 +197,11 @@ mod tests {
     use super::*;
     use crate::{
         machine::{EffectKind, Rules, Running, Stage},
-        model::{Deliverables, Gate},
+        model::Gate,
     };
-    use std::collections::BTreeSet;
 
     fn default_rules() -> Rules {
-        Rules { tries: 4, max_batch: 4, deliverables: Deliverables::default(), gates: BTreeSet::from([Gate::Checks]) }
+        Rules { tries: 4, max_batch: 4, has_reviewer: false, player: false }
     }
 
     fn task(id: &str, prio: &str) -> Task {

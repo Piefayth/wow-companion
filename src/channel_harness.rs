@@ -100,7 +100,7 @@ enum Fault {
 }
 
 const ACCOUNT: &str = "Account";
-/// WoWSim's player (tools/wowsim/world.py), so the Lua replay's Link is this owner.
+/// WoWSim's player (`crates/wowsim-core/tests/addons/channel.lua`), so the Lua replay's Link is this owner.
 const OWNER: &str = "Player-5827-00000001";
 
 /// The PC's files, the game's save and process, the bells; and what happened.

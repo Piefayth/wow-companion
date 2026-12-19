@@ -1,6 +1,6 @@
 use super::*;
 pub(super) mod capture;
-mod diff;
+pub(super) mod diff;
 pub(super) mod loading;
 pub(super) mod stream;
 use image::{Image, sheet};

@@ -68,17 +68,10 @@ fn atlas_size_uses_member_metadata_with_and_without_a_packed_image() {
 fn golden() {
     let mut sim = platform(&BTreeMap::new(), &[], false);
     let result = sim
-        .eval_json(
-            include_str!("../../../../tools/wowsim/probe.lua"),
-            "@probe",
-            &V::Null,
-        )
+        .eval_json(include_str!("probe.lua"), "@probe", &V::Null)
         .unwrap();
     let actual: V = serde_json::from_str(result.as_str().unwrap()).unwrap();
-    let expected: V = serde_json::from_str(include_str!(
-        "../../../../tools/wowsim/forever_1601_golden.json"
-    ))
-    .unwrap();
+    let expected: V = serde_json::from_str(include_str!("forever_1601_golden.json")).unwrap();
     assert!(compare("", &expected, &actual) >= 220);
 }
 
