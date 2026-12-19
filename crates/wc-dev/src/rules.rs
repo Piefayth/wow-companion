@@ -35,7 +35,6 @@ pub struct Diagnostic(pub usize, pub &'static str, pub String);
 
 pub fn check(rel: &str, raw: &str, code: &Code, module: bool, reads: bool, names: &Names) -> Vec<Diagnostic> {
     let mut out = Vec::new();
-    let mut accepted = HashSet::new();
     let mut secure = HashSet::new();
     if raw.contains("SecureActionButtonTemplate") {
         secure.extend(
@@ -43,16 +42,6 @@ pub fn check(rel: &str, raw: &str, code: &Code, module: bool, reads: bool, names
                 .captures_iter(raw)
                 .map(|m| m.get(1).unwrap().as_str()),
         );
-    }
-    // A waiver accepts one named rule on its line; a bare one would accept every rule there.
-    for (index, rule) in &code.waivers {
-        if rule.is_empty() {
-            out.push(Diagnostic(
-                index + 1,
-                "waiver",
-                "a waiver names the rule it accepts: -- rules: ok(<rule>) <why>".into(),
-            ));
-        }
     }
     for (index, (line, rawline)) in code.text.split('\n').zip(raw.split('\n')).enumerate() {
         // Every remaining addon rule requires a call or member access.
@@ -64,13 +53,7 @@ pub fn check(rel: &str, raw: &str, code: &Code, module: bool, reads: bool, names
         {
             continue;
         }
-        let mut report = |rule: &'static str, message: String| {
-            if code.waivers.iter().any(|(n, r)| *n == index && r == rule) {
-                accepted.insert((index, rule));
-            } else {
-                out.push(Diagnostic(index + 1, rule, message));
-            }
-        };
+        let mut report = |rule, message| out.push(Diagnostic(index + 1, rule, message));
         if line.contains('(') {
             let pattern = re!(
                 r"\b(ChatFrame_OpenChat|ChatFrameUtil\.OpenChat|ChatFrameUtil\.ActivateChat|ChatEdit_ActivateChat|CloseAllBags|OpenAllBags|ToggleAllBags|ToggleBackpack|ToggleBag|OpenBag|CloseBag|ToggleBackpack_Combined|ToggleCharacter|ToggleSpellBook|ToggleFriendsFrame|ToggleGameMenu|ToggleWorldMap|ToggleQuestLog|ToggleCollectionsJournal)\s*\("
@@ -263,12 +246,16 @@ pub fn check(rel: &str, raw: &str, code: &Code, module: bool, reads: bool, names
         }
     }
     for (index, rule) in &code.waivers {
-        if !rule.is_empty() && !accepted.contains(&(*index, rule.as_str())) {
-            out.push(Diagnostic(
-                index + 1,
-                "waiver",
-                format!("a waiver of {rule}, which finds nothing on this line: remove it"),
-            ));
+        let line = index + 1;
+        let before = out.len();
+        out.retain(|d| d.0 != line || d.1 != rule);
+        if out.len() == before {
+            let message = if rule.is_empty() {
+                "name the waived rule with -- rules: ok(<rule>) <why>".into()
+            } else {
+                format!("remove the waiver for {rule}, which finds nothing on this line")
+            };
+            out.push(Diagnostic(line, "waiver", message));
         }
     }
     out
@@ -357,12 +344,12 @@ mod tests {
         assert_eq!(
             actual,
             [
-                (8, "waiver"),
                 (2, "engine-only"),
                 (6, "game-read"),
                 (7, "macro-edit"),
                 (8, "chat-print"),
-                (7, "waiver")
+                (7, "waiver"),
+                (8, "waiver")
             ]
         );
     }

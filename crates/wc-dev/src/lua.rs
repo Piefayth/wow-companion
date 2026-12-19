@@ -1,7 +1,8 @@
 use crate::{
     Command,
     addons::{Parsed, Sources},
-    bindings, globals, rules, source,
+    bindings::{self, Analyses},
+    globals, rules, source,
     ui::Names,
 };
 use anyhow::{Context, Result};
@@ -27,8 +28,6 @@ fn compile(path: &Path, bytes: &[u8]) -> Option<String> {
         e => e.to_string(),
     })
 }
-
-pub type Analyses<'a> = BTreeMap<&'a PathBuf, bindings::File<'a>>;
 
 pub fn analyze<'a>(code: &Parsed<'a>) -> Result<Analyses<'a>> {
     code.par_iter()
