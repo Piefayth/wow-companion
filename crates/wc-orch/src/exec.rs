@@ -179,8 +179,8 @@ fn run_agent(
         live.tokens = p.tokens;
         live.model.clone_from(&p.model);
         if let Some(line) = &p.line {
-            store.feed(&card.id, Some(&job.id), "tool", line.clone());
-            live.last_line.clone_from(line);
+            store.feed(&card.id, Some(&job.id), line.kind(), line.text());
+            live.last_line = line.live();
         }
         store.set_slot_live(&job.slot, live);
     })?;

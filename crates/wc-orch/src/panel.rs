@@ -65,7 +65,7 @@ fn should_push(last: Option<&Snapshot>, now: &Snapshot, since_push: Duration) ->
 }
 
 pub fn push_once(store: &Store, repo: &Path, slot: &str, dry_run: bool) -> Result<()> {
-    let payload = payload(&commands::status(store, None, 1)?);
+    let payload = payload(&commands::status(store, None)?);
     if dry_run {
         println!("{}", serde_json::to_string_pretty(&payload)?);
         return Ok(());
@@ -79,7 +79,7 @@ pub fn watch(store: &Store, repo: &Path, slot: &str) -> Result<()> {
     let (mut last, mut pushed): (Option<Snapshot>, Instant) = (None, Instant::now() - CHATTER_MIN);
     loop {
         if wow_companion_settings::platform::lock_exists(wow_companion_settings::platform::COMPANION_LOCK)
-            && let Ok(status) = commands::status(store, None, 1)
+            && let Ok(status) = commands::status(store, None)
         {
             let now = snapshot(&status);
             if should_push(last.as_ref(), &now, pushed.elapsed()) {
@@ -238,7 +238,7 @@ mod tests {
             waiting: None,
             spent: commands::Spent::default(),
             live: None,
-            feed: vec![],
+            said: None,
         }
     }
 

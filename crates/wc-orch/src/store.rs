@@ -165,6 +165,16 @@ impl Store {
         lines[lines.len().saturating_sub(n)..].to_vec()
     }
 
+    /// The latest `said` message written by `job` in `id`'s feed.
+    pub fn latest_said(&self, id: &str, job: &str) -> Option<String> {
+        let text = fs::read_to_string(self.root.join("feeds").join(format!("{id}.jsonl"))).ok()?;
+        text.lines()
+            .rev()
+            .filter_map(|l| serde_json::from_str::<FeedLine>(l).ok())
+            .find(|l| l.kind == "said" && l.job.as_deref() == Some(job))
+            .map(|l| l.msg)
+    }
+
     pub fn job_path(&self, job: &str) -> PathBuf {
         self.root.join("jobs").join(format!("{job}.json"))
     }
@@ -321,6 +331,22 @@ mod tests {
         assert!(store.slot_live("slot-1").is_some());
         store.clear_slot_live("slot-1", "a");
         assert!(store.slot_live("slot-1").is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn latest_said_matches_only_the_requested_job_even_behind_many_commands() -> Result<()> {
+        let store = Store::open(temp("latest-said"))?;
+        store.feed("c", Some("j1"), "info", "old reviewer verdict");
+        store.feed("c", Some("j1"), "said", "old job spoke");
+        store.feed("c", Some("j2"), "said", "first narration");
+        store.feed("c", Some("j2"), "said", "latest narration");
+        for i in 0..20 {
+            store.feed("c", Some("j2"), "ran", format!("cmd {i}"));
+        }
+        assert_eq!(store.latest_said("c", "j2").as_deref(), Some("latest narration"));
+        assert_eq!(store.latest_said("c", "j3"), None, "another job's said never leaks");
+        assert_eq!(store.latest_said("missing", "j2"), None);
         Ok(())
     }
 }

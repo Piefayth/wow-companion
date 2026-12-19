@@ -67,7 +67,7 @@ impl Board {
             None => {
                 let store = self.store()?;
                 let hold = crate::os::resource_hold(std::path::Path::new(&store.queue()?.policy.pool));
-                Ok(serde_json::to_vec(&commands::status(&store, hold, 8)?)?)
+                Ok(serde_json::to_vec(&commands::status(&store, hold)?)?)
             }
         }
     }
@@ -460,6 +460,46 @@ mod tests {
         assert!(get(port, "GET /api/state HTTP/1.1\r\n\r\n").contains("\"f1\""));
         assert!(get(port, "GET /api/card/f1 HTTP/1.1\r\n\r\n").contains("\"ready\""));
         assert!(post(port, "/api/pause", "", "").starts_with("HTTP/1.1 409"));
+    }
+
+    #[test]
+    fn state_computes_running_jobs_own_said_and_card_returns_typed_feed() {
+        use crate::machine::{Event, JobKind, Outcome};
+        let (store, port) = board("running-said", None);
+        store
+            .edit_queue(|q| {
+                q.tasks.push(Task { id: "c2".into(), title: "Fresh".into(), priority: "P2".into(), ..Default::default() });
+                Ok(())
+            })
+            .unwrap();
+        // c1: prior review verdict + running work job with `said` behind >8 commands and edits.
+        store.record("c1", Event::Launched { job: "rev-1".into(), kind: JobKind::Review, slot: "slot-1".into() }).unwrap();
+        store.record("c1", Event::Finished { job: "rev-1".into(), outcome: Outcome::MustFix { summary: "fix it".into(), items: vec!["x".into()], backlog: vec![] } }).unwrap();
+        store.feed("c1", Some("rev-1"), "info", "Reviewer verdict: must_fix");
+        store.record("c1", Event::Launched { job: "work-2".into(), kind: JobKind::Work, slot: "slot-1".into() }).unwrap();
+        store.feed("c1", Some("work-2"), "said", "First thought");
+        store.feed("c1", Some("work-2"), "said", "Fixing the bug now");
+        store.feed("c1", Some("work-2"), "edited", "crates/wc-orch/src/agent.rs");
+        for i in 0..10 {
+            store.feed("c1", Some("work-2"), "ran", format!("cmd {i}"));
+        }
+        // c2: prior review verdict + running work job that has not spoken yet.
+        store.record("c2", Event::Launched { job: "rev-old".into(), kind: JobKind::Review, slot: "slot-2".into() }).unwrap();
+        store.record("c2", Event::Finished { job: "rev-old".into(), outcome: Outcome::MustFix { summary: "old".into(), items: vec!["y".into()], backlog: vec![] } }).unwrap();
+        store.feed("c2", Some("rev-old"), "info", "Old reviewer verdict");
+        store.feed("c2", Some("rev-old"), "said", "Old reviewer narration");
+        store.record("c2", Event::Launched { job: "work-fresh".into(), kind: JobKind::Work, slot: "slot-2".into() }).unwrap();
+        store.feed("c2", Some("work-fresh"), "ran", "git status");
+
+        let state = get(port, "GET /api/state HTTP/1.1\r\n\r\n");
+        let state: serde_json::Value = serde_json::from_str(state.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(state["cards"][0]["said"], "Fixing the bug now");
+        assert!(state["cards"][1]["said"].is_null(), "previous reviewer's lines never leak onto a running work job");
+
+        let card = get(port, "GET /api/card/c1 HTTP/1.1\r\n\r\n");
+        let card: serde_json::Value = serde_json::from_str(card.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        let kinds: Vec<&str> = card["feed"].as_array().unwrap().iter().filter_map(|l| l["kind"].as_str()).collect();
+        assert!(kinds.contains(&"said") && kinds.contains(&"ran") && kinds.contains(&"edited"), "{kinds:?}");
     }
 
     #[test]

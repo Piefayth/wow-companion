@@ -180,7 +180,7 @@ fn main() -> Result<()> {
         Cmd::Run => runner::run(&store, std::env::current_exe()?)?,
         Cmd::Exec { job } => exec::main(&store, &job)?,
         Cmd::Status { json } => {
-            let s = commands::status(&store, os::resource_hold(std::path::Path::new(&policy()?.pool)), 1)?;
+            let s = commands::status(&store, os::resource_hold(std::path::Path::new(&policy()?.pool)))?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&s)?);
                 return Ok(());

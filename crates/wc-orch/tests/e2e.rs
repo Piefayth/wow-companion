@@ -293,7 +293,7 @@ fn stop_parks_and_a_paused_directory_launches_nothing() {
     w.store.set_paused(true).unwrap();
     runner::tick(&w.store, &mut l, None).unwrap();
     assert!(l.jobs.is_empty());
-    let s = commands::status(&w.store, None, 5).unwrap();
+    let s = commands::status(&w.store, None).unwrap();
     assert_eq!(s.cards[0].waiting.as_deref(), Some("paused"));
     commands::stop(&w.store, "p").unwrap();
     w.store.set_paused(false).unwrap();
@@ -539,4 +539,41 @@ fn worker_and_reviewer_summaries_are_saved_in_the_journal() {
     });
     assert_eq!(worked, Some("Committed change.\n\n- Added sum.txt\n- Verified locally"));
     assert_eq!(approved, Some("Looks clean and matches the spec."));
+}
+
+#[test]
+fn typed_agent_progress_writes_distinct_feed_kinds_with_job_id() {
+    use wc_orch::agent::Line;
+    struct Talking;
+    impl Agents for Talking {
+        fn run(&self, req: &Request, progress: &mut dyn FnMut(&Progress)) -> anyhow::Result<Report> {
+            for line in [
+                Line::Said("Checking the parser before editing.\nSecond line kept intact.".into()),
+                Line::Ran("git status".into()),
+                Line::Edited("src/a.rs".into()),
+            ] {
+                progress(&Progress { line: Some(line), turns: 1, tokens: 42, model: None });
+            }
+            write_commit(req.dir, "a.txt", "ok\n");
+            Ok(worked("talk"))
+        }
+    }
+    let w = world("typed-feed", vec![card("talk", "P1")], |_| {});
+    let mut l = Inline { agents: &Talking, crash: vec![], jobs: vec![] };
+    runner::tick(&w.store, &mut l, None).unwrap();
+    let feed = w.store.feed_tail("talk", 20);
+    let typed: Vec<(&str, &str, bool)> = feed
+        .iter()
+        .filter(|f| matches!(f.kind.as_str(), "said" | "ran" | "edited"))
+        .map(|f| (f.kind.as_str(), f.msg.as_str(), f.job.is_some()))
+        .collect();
+    assert_eq!(
+        typed,
+        vec![
+            ("said", "Checking the parser before editing.\nSecond line kept intact.", true),
+            ("ran", "git status", true),
+            ("edited", "src/a.rs", true),
+        ]
+    );
+    let _ = fs::remove_dir_all(&w.root);
 }
