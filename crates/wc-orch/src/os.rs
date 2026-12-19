@@ -22,7 +22,6 @@ unsafe extern "system" {
     fn GetDiskFreeSpaceExW(dir: *const u16, avail: *mut u64, total: *mut u64, free: *mut u64) -> i32;
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
     fn GetExitCodeProcess(process: *mut c_void, code: *mut u32) -> i32;
-    fn OpenMutexW(access: u32, inherit: i32, name: *const u16) -> *mut c_void;
     fn CloseHandle(handle: *mut c_void) -> i32;
     fn TerminateProcess(process: *mut c_void, code: u32) -> i32;
 }
@@ -53,21 +52,6 @@ pub fn pid_alive(pid: u32) -> bool {
         let ok = GetExitCodeProcess(h, &mut code);
         CloseHandle(h);
         ok != 0 && code == STILL_ACTIVE
-    }
-}
-
-/// Whether a Windows named mutex currently exists (e.g. `"Local\\WowCompanion"`).
-pub fn mutex_exists(name: &str) -> bool {
-    const SYNCHRONIZE: u32 = 0x0010_0000;
-    let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
-    // SAFETY: `wide` is NUL-terminated; the opened handle is closed before returning.
-    unsafe {
-        let h = OpenMutexW(SYNCHRONIZE, 0, wide.as_ptr());
-        if h.is_null() {
-            return false;
-        }
-        CloseHandle(h);
-        true
     }
 }
 
@@ -108,22 +92,6 @@ mod tests {
         assert!(!super::pid_alive(u32::MAX - 1));
         assert!(super::free_ram_gb().is_some_and(|g| g > 0.0));
         assert!(super::free_disk_gb(&std::env::temp_dir()).is_some());
-    }
-
-    #[test]
-    fn mutex_exists_tracks_named_mutex_lifetime() {
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn CreateMutexW(attrs: *const std::ffi::c_void, initial: i32, name: *const u16) -> *mut std::ffi::c_void;
-        }
-        let name = format!(r"Local\wc-orch-test-mutex-{}", std::process::id());
-        assert!(!super::mutex_exists(&name));
-        let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
-        let h = unsafe { CreateMutexW(std::ptr::null(), 0, wide.as_ptr()) };
-        assert!(!h.is_null());
-        assert!(super::mutex_exists(&name));
-        unsafe { super::CloseHandle(h) };
-        assert!(!super::mutex_exists(&name));
     }
 
     /// The stack stops its runner this way, and the jobs the runner started live on.

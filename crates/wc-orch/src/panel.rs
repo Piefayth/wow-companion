@@ -16,7 +16,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-const COMPANION_LOCK: &str = r"Local\WowCompanion";
 const POLL: Duration = Duration::from_secs(2);
 const STRUCTURAL_MIN: Duration = Duration::from_secs(2);
 const CHATTER_MIN: Duration = Duration::from_secs(30);
@@ -79,7 +78,7 @@ pub fn push_once(store: &Store, repo: &Path, slot: &str, dry_run: bool) -> Resul
 pub fn watch(store: &Store, repo: &Path, slot: &str) -> Result<()> {
     let (mut last, mut pushed): (Option<Snapshot>, Instant) = (None, Instant::now() - CHATTER_MIN);
     loop {
-        if crate::os::mutex_exists(COMPANION_LOCK)
+        if wow_companion_settings::platform::lock_exists(wow_companion_settings::platform::COMPANION_LOCK)
             && let Ok(status) = commands::status(store, None, 1)
         {
             let now = snapshot(&status);

@@ -19,3 +19,4 @@ sha1 = "0.11"
 toml = "0.8"
 which = "8"
 wc-tickets = { path = "../wc-tickets" }
+wow-companion-settings = { path = "../settings" }
