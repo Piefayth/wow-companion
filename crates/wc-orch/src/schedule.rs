@@ -28,8 +28,6 @@ pub struct Plan {
     pub launches: Vec<Launch>,
     /// Why each card that needs a job is not getting one now (other than unmet blockers).
     pub waiting: BTreeMap<String, String>,
-    /// Unmet blockers holding each pending card back.
-    pub blocked: BTreeMap<String, Vec<String>>,
 }
 
 pub fn slot_names(policy: &Policy) -> Vec<String> {
@@ -117,11 +115,10 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -
             out.waiting.insert(id, format!("unknown agent {a:?}; agents are {:?}", agents()));
             continue;
         }
-        let missing = unmet_blockers(c, cards);
+        if !unmet_blockers(c, cards).is_empty() {
+            continue;
+        }
         match next {
-            _ if !missing.is_empty() => {
-                out.blocked.insert(id, missing.into_iter().map(String::from).collect());
-            }
             JobKind::Merge => ready_merge.push(i),
             JobKind::AfterMerge => ready_after_merge.push(i),
             JobKind::Apply => ready_apply.push(i),
@@ -291,7 +288,6 @@ mod tests {
         let states = [TaskState::new(&r), TaskState::new(&r)];
         let plan = run(&tasks, &states, &policy(4));
         assert_eq!(launched(&plan), vec![(JobKind::Work, "p1".into(), "slot-1".into())]);
-        assert_eq!(plan.blocked["a"], vec!["zzz"]);
         assert!(!plan.waiting.contains_key("a"));
     }
 
@@ -304,14 +300,12 @@ mod tests {
         let merge_stage = Stage::Effect { effect: EffectKind::Merge };
         let plan = run(&tasks, &[at(merge_stage.clone(), None), TaskState::new(&r)], &policy(4));
         assert_eq!(launched(&plan), vec![(JobKind::Work, "b".into(), "slot-1".into())]);
-        assert_eq!(plan.blocked["a"], vec!["b"]);
         assert!(!plan.waiting.contains_key("a"));
 
         let done_b = at(Stage::Done { landed: Some("abc".into()), applied: None }, None);
         let plan = run(&tasks, &[at(merge_stage, None), done_b], &policy(4));
         assert_eq!(launched(&plan), vec![(JobKind::Merge, "a".into(), MERGE_SLOT.into())]);
         assert!(plan.waiting.is_empty());
-        assert!(plan.blocked.is_empty());
     }
 
     #[test]
@@ -441,7 +435,6 @@ mod tests {
         let merging_a = at(Stage::Effect { effect: EffectKind::Merge }, Some("slot-1"));
         let plan = run(&tasks, &[merging_a, TaskState::new(&r), TaskState::new(&r)], &policy(1));
         assert_eq!(launched(&plan), vec![(JobKind::Merge, "a".into(), MERGE_SLOT.into())]);
-        assert_eq!(plan.blocked["b"], vec!["a"]);
         assert!(!plan.waiting.contains_key("b"));
         assert_eq!(plan.waiting["c"], "all slots busy");
 
