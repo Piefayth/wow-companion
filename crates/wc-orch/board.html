@@ -371,8 +371,7 @@
   .fields .full p { margin: 0; flex: 1; font-size: 12px; color: var(--faint); }
   .fields .full button { flex: none; }
   .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 2px; gap: 2px; background: var(--sunk); border: 1px solid var(--line); border-radius: 8px; }
-  .seg button { border: 0; background: none; min-height: calc(var(--tap) - 6px); padding: 0 6px; border-radius: 6px; font-size: 12px; white-space: nowrap; }
-  .seg button:not(.on) { color: var(--muted); }
+  .seg button { border: 0; background: none; min-height: calc(var(--tap) - 6px); padding: 0 6px; border-radius: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
   .seg button.on { background: var(--raised); box-shadow: 0 0 0 1px var(--line); cursor: default; opacity: 1; }
   @media (max-width: 520px) { .seg { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   .sep { grid-column: 1 / -1; height: 1px; background: var(--line-soft); margin: 4px 0; }
