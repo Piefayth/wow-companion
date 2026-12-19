@@ -48,6 +48,16 @@ pub fn game_root(addons: &Path) -> Option<&Path> {
     client_dir(addons)?.parent()
 }
 
+/// The AddOns folder chosen in `settings.toml` (`addons = "..."`).
+pub fn addons_dir() -> Option<PathBuf> {
+    Settings::load().get("addons").map(PathBuf::from)
+}
+
+/// The configured product directory containing Wow.exe, Interface and WTF.
+pub fn configured_client_dir() -> Option<PathBuf> {
+    client_dir(&addons_dir()?).map(Path::to_path_buf)
+}
+
 /// Environment override for the companion's data home (settings, `player/`, models, caches, logs).
 pub const DATA_DIR: &str = "WOW_COMPANION_DATA";
 /// Pointer file in `%LOCALAPPDATA%\wow-companion` naming an alternate data home (e.g. off C:).
