@@ -300,8 +300,11 @@ pub fn run(store: &Store, exe: PathBuf) -> Result<()> {
     let _lock = store.runner_lock()?;
     let mut launcher = Processes::new(exe);
     loop {
-        let hold = crate::os::resource_hold(std::path::Path::new(&store.queue()?.policy.pool));
-        if let Err(e) = tick(store, &mut launcher, hold.as_deref()) {
+        let step = store.queue().and_then(|q| {
+            let hold = crate::os::resource_hold(std::path::Path::new(&q.policy.pool));
+            tick(store, &mut launcher, hold.as_deref())
+        });
+        if let Err(e) = step {
             eprintln!("[wc-orch] {e:#}");
         }
         std::thread::sleep(std::time::Duration::from_secs(2));

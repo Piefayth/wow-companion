@@ -248,10 +248,14 @@ pub fn scan() -> Result<(Graph, Set)> {
 /// dependencies, as repo-relative path prefixes (`crates/pad/`). The root package, whose
 /// prefix would be everything, is its callers' to name.
 pub fn compiled_by(manifest: &str) -> Vec<String> {
-    let Ok(top) = source::git(&["rev-parse", "--show-toplevel"]) else { return Vec::new() };
-    let top = Path::new(top.trim());
-    let base = format!("{}/", normalize_rel(top));
-    let Ok(roots) = crate_roots(&top.join(manifest)) else { return Vec::new() };
+    let Some(top) = std::env::current_dir()
+        .ok()
+        .and_then(|d| d.ancestors().find(|a| a.join(".git").exists()).map(Path::to_path_buf))
+    else {
+        return Vec::new();
+    };
+    let base = format!("{}/", normalize_rel(&top));
+    let Ok(roots) = crate_roots_with_dev(&top.join(manifest), true) else { return Vec::new() };
     roots.iter().filter_map(|r| r.strip_prefix(&base)).map(|r| format!("{r}/")).collect()
 }
 

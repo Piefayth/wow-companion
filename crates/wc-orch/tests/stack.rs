@@ -45,12 +45,26 @@ fn up_runs_from_a_copy_and_hands_over_to_each_new_build() {
     let (first, _) = running(&store).unwrap();
     wait("the board answers", || TcpStream::connect(("127.0.0.1", port)).is_ok());
 
-    // A rebuild replaces the build output while the stack runs, and a new supervisor takes over.
+    // Replacing the build with a broken binary must NOT take down the working stack: the
+    // supervisor pre-flights it, refuses the handover, logs why, and keeps serving.
+    fs::write(&build, b"not a valid executable").unwrap();
+    fs::File::options().write(true).open(&build).unwrap().set_modified(std::time::SystemTime::now() + Duration::from_secs(2)).unwrap();
+    wait("handover refusal logged", || {
+        fs::read_to_string(store.root.join("logs/stack.log")).is_ok_and(|s| s.contains("handover REFUSED"))
+    });
+    assert_eq!(running(&store).map(|(s, _)| s), Some(first), "working supervisor must survive a broken build");
+    assert!(TcpStream::connect(("127.0.0.1", port)).is_ok(), "board must stay reachable after refusing a broken build");
+
+    // A valid rebuild replaces the broken build, passes preflight, and hands over cleanly.
     fs::copy(env!("CARGO_BIN_EXE_wc-orch"), &build).expect("the build output is never locked");
-    // A copy keeps the source's time; a real build writes a new one.
-    fs::File::options().write(true).open(&build).unwrap().set_modified(std::time::SystemTime::now()).unwrap();
+    fs::File::options().write(true).open(&build).unwrap().set_modified(std::time::SystemTime::now() + Duration::from_secs(4)).unwrap();
     wait("a new supervisor with all its children", || running(&store).is_some_and(|(s, c)| s != first && c.len() == 3));
     wait("the old supervisor gone", || !pid_alive(first));
+
+    // Calling `up` again on the exact same build mtime must succeed (unique staged copy, no os error 32).
+    let (second, _) = running(&store).unwrap();
+    stack::up(&store, &build, &opts).unwrap();
+    wait("re-up handed over cleanly", || running(&store).is_some_and(|(s, c)| s != second && c.len() == 3));
 
     let (last, children) = running(&store).unwrap();
     assert!(stack::down(&store).unwrap());
