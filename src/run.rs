@@ -102,6 +102,7 @@ pub(crate) fn run(args: &[String]) -> io::Result<()> {
     let mut early = None;
     let take_over = |_: voice::MicOpened| {
         owner = Some(crate::restart::acquire(addons, agents)?);
+        crate::install::ensure_player_data(Some(addons))?;
         let lifetime = match lifecycle::Lifetime::acquire() {
             Ok(life) => life,
             Err(reason) => {

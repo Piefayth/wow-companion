@@ -145,11 +145,11 @@ pub(crate) fn setup(addons: &std::path::Path) -> String {
     let saved = crate::context::saved_variables(addons, "WowCompanion")
         .and_then(|file| file.parent().map(|dir| dir.display().to_string()))
         .unwrap_or_else(|| "(none yet)".to_string());
+    let player = crate::data::path().map(|dir| dir.display().to_string()).unwrap_or_else(|_| "(unavailable)".to_string());
     format!(
-        "game: {}\nAddOns: {}\nsaved variables: {saved}\nplayer data: {}\nthis project: {}\nhelper: {}",
+        "game: {}\nAddOns: {}\nsaved variables: {saved}\nplayer data: {player}\nthis project: {}\nhelper: {}",
         game.display(),
         addons.display(),
-        crate::data::dir().display(),
         wow_companion_settings::home().display(),
         std::env::current_exe().map(|exe| exe.display().to_string()).unwrap_or_default()
     )
@@ -183,16 +183,17 @@ fn appended_prompt(settings: &wow_companion_settings::Settings, session: &Sessio
         crate::typed::named(settings, slot),
         wow_companion_voice::Slot::named(slot)
     ));
+    let player = crate::data::dir()?;
     text.push_str("# The player's profile (player/profile.md)\n\n");
     text.push_str(
-        &std::fs::read_to_string(crate::context::profile())
+        &std::fs::read_to_string(crate::context::profile()?)
             .unwrap_or_else(|_| "(none yet: player/profile.md does not exist)".to_string()),
     );
     // in the prompt itself, as the profile is: a file the rules only point at was not read (the
     // player's Hand of Justice finding, 2026-12-11: one agent of three opened it)
     text.push_str("\n\n# What this player's play taught (player/findings.md)\n\n");
     text.push_str(
-        &std::fs::read_to_string(crate::data::dir().join("findings.md"))
+        &std::fs::read_to_string(player.join("findings.md"))
             .unwrap_or_else(|_| "(none yet: player/findings.md does not exist)".to_string()),
     );
     let dev_load = crate::settings_page::dev_load(&settings, slot);
@@ -201,8 +202,8 @@ fn appended_prompt(settings: &wow_companion_settings::Settings, session: &Sessio
         text.push_str(&std::fs::read_to_string(wow_companion_settings::home().join("agent").join(DEV_LOAD_TOPIC))?);
     }
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(std::path::PathBuf::from);
-    append_work_rules(&mut text, &settings, slot, dev_load, &crate::data::dir(), home.as_deref());
-    let notes = notes_file(slot);
+    append_work_rules(&mut text, &settings, slot, dev_load, &player, home.as_deref());
+    let notes = notes_file(slot)?;
     text.push_str(&format!(
         "\n\n# Your notes ({}; {}; cap {} KB)\n\n",
         notes.display(),

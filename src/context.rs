@@ -253,8 +253,8 @@ fn save_path(addons: &Path, addon: &str) -> io::Result<Option<PathBuf>> {
 /// The player's profile in the unified data home. A release ships only
 /// `packaging/profile.template.md` in the program folder, so updates never touch
 /// the player's profile: it is created from the template the first time it is wanted.
-pub(crate) fn profile() -> PathBuf {
-    let dir = crate::data::dir();
+pub(crate) fn profile() -> io::Result<PathBuf> {
+    let dir = crate::data::dir()?;
     let path = dir.join("profile.md");
     if !path.exists() {
         let template = wow_companion_settings::home().join("packaging").join("profile.template.md");
@@ -263,7 +263,7 @@ pub(crate) fn profile() -> PathBuf {
             let _ = fs::copy(template, &path);
         }
     }
-    path
+    Ok(path)
 }
 
 #[cfg(test)]

@@ -55,6 +55,7 @@ pub(crate) fn start() -> io::Result<()> {
         Err(err) if err.kind() == io::ErrorKind::TimedOut => return Ok(()),
         result => result?,
     };
+    crate::install::ensure_player_data(None)?;
     crate::auctions::start();
     crate::combatlog::start();
     crate::data::start();

@@ -327,7 +327,7 @@ pub(crate) fn triage(args: &[String]) -> io::Result<String> {
     }
     let mut report = scan(dir.as_deref(), sv_only)?;
     if !sv_only {
-        report["daemon"] = daemon(&crate::data::dir())?;
+        report["daemon"] = daemon(&crate::data::dir()?)?;
         if query {
             report["live"] = live()
         }
