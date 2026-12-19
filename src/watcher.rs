@@ -55,11 +55,7 @@ pub(crate) fn start() -> io::Result<()> {
         Err(err) if err.kind() == io::ErrorKind::TimedOut => return Ok(()),
         result => result?,
     };
-    let (dir, migrated) = crate::data::open()?;
-    if migrated > 0 {
-        println!("migrated {migrated} legacy player file(s) into {}", dir.display());
-        crate::install::rebuild_installed_modules()?;
-    }
+    crate::install::ensure_player_data(None)?;
     crate::auctions::start();
     crate::combatlog::start();
     crate::data::start();

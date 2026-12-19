@@ -102,14 +102,7 @@ pub(crate) fn run(args: &[String]) -> io::Result<()> {
     let mut early = None;
     let take_over = |_: voice::MicOpened| {
         owner = Some(crate::restart::acquire(addons, agents)?);
-        let (dir, migrated) = crate::data::open()?;
-        if migrated > 0 {
-            println!("migrated {migrated} legacy player file(s) into {}", dir.display());
-            if agents {
-                let installed = addons.join(crate::context::AGENT).is_dir().then_some(addons);
-                crate::install::rebuild_modules(installed)?;
-            }
-        }
+        crate::install::ensure_player_data(Some(addons))?;
         let lifetime = match lifecycle::Lifetime::acquire() {
             Ok(life) => life,
             Err(reason) => {

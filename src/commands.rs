@@ -57,7 +57,7 @@ const COMMANDS: &[Command] = &[
     command("data-home", "[<folder> | --default]", "show or move the unified player data home (outside the program folder, off C: when configured)", |a| {
         crate::data::command(a).map(|result| {
             if result? {
-                install::rebuild_installed_modules()?;
+                install::rebuild_modules(None)?;
             }
             Ok(())
         })
