@@ -63,9 +63,6 @@ try {
         Copy-Item (Join-Path $root $item.From) $to
     }
     & (Join-Path $PSScriptRoot "index.ps1") -Out (Join-Path $stage "SHIPPING.md")
-    foreach ($dir in "player", "models") {
-        New-Item -ItemType Directory -Force (Join-Path $stage $dir) | Out-Null
-    }
 
     $dest = Join-Path $parent "$Name.zip"
     python -I (Join-Path $root "tools/guard.py") (Join-Path $PSScriptRoot "inventory.py") $stage $dest $Notices $Tools

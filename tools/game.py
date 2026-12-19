@@ -9,8 +9,8 @@ whose house a tool reads unless told another.
     game.need()      # the client folder, or exit saying setup has not run
     game.faction()   # "Horde", "Alliance", or None before the game's first export
     game.house()     # that faction, or exit asking for the house
-    game.DATA        # the player's data, player/: every tool's path to it starts here (from a
-                     # worktree, the main checkout's, read only: a write there is refused loudly)
+    game.DATA        # the player's data, <data_home>/player: every tool's path to it starts here
+                     # (from a linked git worktree, read only: a write there is refused loudly)
     game.companion() # the player's companion a tool runs (`strip --send` reaches the running one through it)
     game.money(31046)     # "3g10s46c": every money value a tool says, its coins named (310 is "3s10c")
     game.copper("3s10c")  # 310: money words read back, the way an agent writes them
@@ -40,9 +40,9 @@ csv.field_size_limit(1 << 30)
 _TOOLS = os.path.dirname(os.path.abspath(__file__))
 if _TOOLS not in sys.path:
     sys.path.insert(0, _TOOLS)
-from guard import packages  # noqa: E402
+from guard import data_home, packages  # noqa: E402
 
-HOME = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion")
+HOME = data_home()
 SETTINGS = os.path.join(HOME, "settings.toml")
 
 
@@ -92,18 +92,16 @@ def rel(path, root):
     return whole
 
 
-# the data folder's name, in a checkout and in the main one
+# the data folder's name inside the companion's data home
 FOLDER = "player"
 
 
 def data_dir(root):
-    """The player's data for a checkout at root: (its player/, False); a worktree with none (player/ is
-    never tracked, it lives in the main checkout) reads the main checkout's: (that one, True), read only."""
-    own = os.path.join(root, FOLDER)
-    main = _checkout(root)
-    if os.path.isdir(own) or os.path.normcase(main) == os.path.normcase(root):
-        return own, False
-    return os.path.join(main, FOLDER), True
+    """The player's data (<data_home>/player): writable from the main checkout or a release;
+    read only from a linked git worktree so worktree tools never mutate live player data."""
+    data = os.path.join(data_home(), FOLDER)
+    worktree = os.path.normcase(_checkout(root)) != os.path.normcase(root)
+    return data, worktree
 
 
 def guard(data):

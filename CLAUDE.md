@@ -5,7 +5,7 @@ This file is the lean root briefing for developers (in-game agents never load it
 
 ## Global non-negotiables
 
-- **Public repo / privacy:** `main` and `probe-windows-findings` push to origin. Releases are tags with `docs/releases/v<version>.md` committed first. Nothing private is ever tracked: `player/` is its own git repo (`data::tests::the_source_holds_none_of_the_players_data`). Worktrees read main's `player/` read-only.
+- **Public repo / privacy:** `main` and `probe-windows-findings` push to origin. Releases are tags with `docs/releases/v<version>.md` committed first. Nothing private is ever tracked: `player/` lives outside the program folder inside the unified update-safe data home (`wow_companion_settings::dir()`, `%LOCALAPPDATA%\wow-companion` by default or off `C:` via `wow-companion data-home` / `WOW_COMPANION_DATA`) as its own git repo (`data::tests::the_source_holds_none_of_the_players_data`). Worktrees read it read-only.
 - **No private-server code or data:** Nothing from TrinityCore, CMaNGOS/MaNGOS, VMaNGOS, AnoCore, AzerothCore, or Polestar databases (`data::tests::the_source_holds_no_private_server_code_or_data`). Sole accepted stopgap: GPL-3.0 `Compendium_Baseline` (QuestieDB-Forever tables, shown as unverified Tier 3 only, pared out as Harvest grows).
 - **Never play for the player / never touch the WoW window:** Casting, targeting, moving, spending, and sending are the player's press. API first (`lua` step / export); screenshots (`take_screenshot`) only to read what our own code draws unless explicitly asked.
 - **A replacement removes what it replaces in the same change:** Delete old paths, bindings, settings, fallbacks, and stale notes.

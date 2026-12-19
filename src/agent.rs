@@ -146,9 +146,10 @@ pub(crate) fn setup(addons: &std::path::Path) -> String {
         .and_then(|file| file.parent().map(|dir| dir.display().to_string()))
         .unwrap_or_else(|| "(none yet)".to_string());
     format!(
-        "game: {}\nAddOns: {}\nsaved variables: {saved}\nthis project: {}\nhelper: {}",
+        "game: {}\nAddOns: {}\nsaved variables: {saved}\nplayer data: {}\nthis project: {}\nhelper: {}",
         game.display(),
         addons.display(),
+        crate::data::dir().display(),
         wow_companion_settings::home().display(),
         std::env::current_exe().map(|exe| exe.display().to_string()).unwrap_or_default()
     )

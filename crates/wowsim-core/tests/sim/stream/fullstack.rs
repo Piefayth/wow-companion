@@ -13,6 +13,7 @@ impl Pipe {
         let mut process = Command::new(&program)
             .args(args)
             .env("LOCALAPPDATA", dir)
+            .env_remove("WOW_COMPANION_DATA")
             .env("WOW_COMPANION_EXE", program)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

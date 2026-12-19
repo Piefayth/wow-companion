@@ -53,7 +53,7 @@ fn auctions_cli_without_a_configured_client() {
     fs::create_dir_all(&root).unwrap();
     for (action, expected) in [("status", "client: none"), ("last", "no client set")] {
         let out = Command::new(env!("CARGO_BIN_EXE_wow-companion"))
-            .env("LOCALAPPDATA", &root)
+            .env("LOCALAPPDATA", &root).env_remove("WOW_COMPANION_DATA")
             .env_remove(wow_companion_settings::TOOL)
             .args(["auctions", action])
             .output().unwrap();
@@ -77,7 +77,7 @@ fn research_commands_report_missing_context_without_python() {
     ] {
         let out = Command::new(env!("CARGO_BIN_EXE_wow-companion"))
             .current_dir(&root)
-            .env("LOCALAPPDATA", &root)
+            .env("LOCALAPPDATA", &root).env_remove("WOW_COMPANION_DATA")
             .env_remove("PATH")
             .env_remove(wow_companion_settings::AGENT_SLOT)
             .env_remove(wow_companion_settings::TOOL)
@@ -233,7 +233,7 @@ fn screenshot_propagates_capture_failures_without_reading_a_players_screen() {
     }
     fs::write(root.join("agent/rules.md"), "").unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
-    cmd.env("LOCALAPPDATA", &root).env("WOW_COMPANION_SOURCE_EXE",root.join("wow-companion.exe"));
+    cmd.env("LOCALAPPDATA", &root).env_remove("WOW_COMPANION_DATA").env("WOW_COMPANION_SOURCE_EXE",root.join("wow-companion.exe"));
     let (mut child, mut call) = start(cmd);
     let script = root.join("tools/shot.ps1");
     for (args, why) in [(json!({}),"WoW is not running"), (json!({"crop":"full","name":"x".repeat(48)}),"WoW is minimized")] {
@@ -317,7 +317,7 @@ fn game_tools_read_offline_fixtures_and_share_one_stdio_stream() {
         )).unwrap();
     }
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
-    cmd.env("LOCALAPPDATA", &root).env_remove("WC_MARKET_AS_OF").env_remove("WOW_COMPANION_LAUNCH")
+    cmd.env("LOCALAPPDATA", &root).env_remove("WOW_COMPANION_DATA").env_remove("WC_MARKET_AS_OF").env_remove("WOW_COMPANION_LAUNCH")
         .env_remove("WOW_COMPANION_SLOT").env_remove("WOW_COMPANION_SOURCE_EXE").env_remove("WOW_COMPANION_WATCH_SOURCE");
     cmd.env_remove("PATH");
     let (mut child, mut call) = start(cmd);
@@ -364,7 +364,7 @@ fn game_tools_read_offline_fixtures_and_share_one_stdio_stream() {
 #[test]
 fn journal_writes_stay_in_the_test_install_and_show_only_previews_scores() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/mcp-journal-{}", std::process::id()));
-    for dir in ["agent","addon/WowCompanion","tools","player","wow-companion/market"] {
+    for dir in ["agent","addon/WowCompanion","tools","wow-companion/player","wow-companion/market"] {
         fs::create_dir_all(root.join(dir)).unwrap();
     }
     fs::write(root.join("agent/rules.md"), "").unwrap();
@@ -374,7 +374,7 @@ fn journal_writes_stay_in_the_test_install_and_show_only_previews_scores() {
     let command = |time: &str| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
         cmd.env("WOW_COMPANION_SOURCE_EXE",root.join("wow-companion.exe"))
-            .env("WOW_COMPANION_SLOT","").env("LOCALAPPDATA",&root).env("WC_MARKET_AS_OF",time)
+            .env("WOW_COMPANION_SLOT","").env("LOCALAPPDATA",&root).env_remove("WOW_COMPANION_DATA").env("WC_MARKET_AS_OF",time)
             .env("WOW_COMPANION_ROUND","turn fixture").env_remove("WOW_COMPANION_LAUNCH");
         cmd
     };
@@ -389,7 +389,7 @@ fn journal_writes_stay_in_the_test_install_and_show_only_previews_scores() {
     }
     drop(call);
     assert!(child.wait().unwrap().success());
-    let path = root.join("player/journal-main.json");
+    let path = root.join("wow-companion/player/journal-main.json");
     let before = fs::read(&path).unwrap();
     let saved: Value = serde_json::from_slice(&before).unwrap();
     assert_eq!(saved["predictions"]["P1"]["author"],"turn fixture");
@@ -414,7 +414,7 @@ fn journal_writes_stay_in_the_test_install_and_show_only_previews_scores() {
         })
     }).collect();
     for writer in writers { writer.join().unwrap(); }
-    let money: Value = serde_json::from_slice(&fs::read(root.join("player/journal-money.json")).unwrap()).unwrap();
+    let money: Value = serde_json::from_slice(&fs::read(root.join("wow-companion/player/journal-money.json")).unwrap()).unwrap();
     assert_eq!(money["questions"].as_object().unwrap().len(), 4);
     assert_eq!(money["next"]["Q"], 5);
     drop(call);
@@ -430,7 +430,7 @@ fn named_journal_predictions_item_only_recipes_snapshot_refusal_and_locale_guard
     let tables = local.join("gamedata/1.2.3.456");
     let revision = include_str!("../src/items/dbd.rs").split("DBD_COMMIT: &str = \"").nth(1).unwrap().split('"').next().unwrap();
     let dbd = local.join("gamedata/dbd").join(revision);
-    for folder in [&tables, &dbd, &local.join("market"), &root.join("agent"), &root.join("addon/WowCompanion"), &root.join("tools"), &root.join("player")] {
+    for folder in [&tables, &dbd, &local.join("market"), &local.join("player"), &root.join("agent"), &root.join("addon/WowCompanion"), &root.join("tools")] {
         fs::create_dir_all(folder).unwrap();
     }
     fs::write(root.join("agent/rules.md"), "").unwrap();
@@ -452,7 +452,7 @@ fn named_journal_predictions_item_only_recipes_snapshot_refusal_and_locale_guard
     // generation (no local CASC install in isolated LOCALAPPDATA) and leave no `.py.json`.
     let snap_out = Command::new(env!("CARGO_BIN_EXE_wow-companion"))
         .args(["items", "snapshot"])
-        .env("LOCALAPPDATA", &root)
+        .env("LOCALAPPDATA", &root).env_remove("WOW_COMPANION_DATA")
         .output()
         .unwrap();
     assert!(!snap_out.status.success(), "unvalidated ensure_snapshot must fail: {snap_out:?}");
@@ -465,7 +465,7 @@ fn named_journal_predictions_item_only_recipes_snapshot_refusal_and_locale_guard
     // 2. Real `wow-companion items table-path` MUST reject locale traversal even with synthetic ItemSparse.csv.
     let loc_out = Command::new(env!("CARGO_BIN_EXE_wow-companion"))
         .args(["items", "table-path", "SpellName", "--locale", "../1.2.3.456/ItemSparse", "--build", "1.2.3.456"])
-        .env("LOCALAPPDATA", &root)
+        .env("LOCALAPPDATA", &root).env_remove("WOW_COMPANION_DATA")
         .output()
         .unwrap();
     assert!(!loc_out.status.success(), "locale traversal must be rejected: {loc_out:?}");
@@ -473,7 +473,7 @@ fn named_journal_predictions_item_only_recipes_snapshot_refusal_and_locale_guard
     // 3. `recipe_lookup` mode="item" succeeds without SpellReagents.csv.
     let mut main_cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
     main_cmd
-        .env("LOCALAPPDATA", &root)
+        .env("LOCALAPPDATA", &root).env_remove("WOW_COMPANION_DATA")
         .env_remove("WC_MARKET_AS_OF")
         .env_remove("WOW_COMPANION_LAUNCH")
         .env_remove("WOW_COMPANION_SLOT")
@@ -493,7 +493,7 @@ fn named_journal_predictions_item_only_recipes_snapshot_refusal_and_locale_guard
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
         cmd.env("WOW_COMPANION_SOURCE_EXE", root.join("wow-companion.exe"))
             .env("WOW_COMPANION_SLOT", "")
-            .env("LOCALAPPDATA", &root)
+            .env("LOCALAPPDATA", &root).env_remove("WOW_COMPANION_DATA")
             .env("WC_MARKET_AS_OF", time)
             .env_remove("WOW_COMPANION_LAUNCH");
         cmd
@@ -505,7 +505,7 @@ fn named_journal_predictions_item_only_recipes_snapshot_refusal_and_locale_guard
     drop(call);
     assert!(child.wait().unwrap().success());
 
-    let jpath = root.join("player/journal-main.json");
+    let jpath = local.join("player/journal-main.json");
     let doc: Value = serde_json::from_slice(&fs::read(&jpath).unwrap()).unwrap();
     assert_eq!(doc["predictions"]["P1"]["item"], 11815, "predict must store resolved item ID: {doc}");
 
@@ -605,7 +605,7 @@ fn corrupt_hotfix_and_malformed_casc_reject_cli_and_mcp() {
     let items_dir = local.join("items");
     let snap_hf = Command::new(env!("CARGO_BIN_EXE_wow-companion"))
         .args(["items", "snapshot"])
-        .env("LOCALAPPDATA", &root)
+        .env("LOCALAPPDATA", &root).env_remove("WOW_COMPANION_DATA")
         .output()
         .unwrap();
     assert!(!snap_hf.status.success(), "corrupt DBCache.bin must fail CLI items snapshot: {snap_hf:?}");
@@ -613,7 +613,7 @@ fn corrupt_hotfix_and_malformed_casc_reject_cli_and_mcp() {
 
     let mcp_cmd = || {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
-        cmd.env("LOCALAPPDATA", &root)
+        cmd.env("LOCALAPPDATA", &root).env_remove("WOW_COMPANION_DATA")
             .env_remove("WC_MARKET_AS_OF")
             .env_remove("WOW_COMPANION_LAUNCH")
             .env_remove("WOW_COMPANION_SLOT")
@@ -642,7 +642,7 @@ fn corrupt_hotfix_and_malformed_casc_reject_cli_and_mcp() {
     storage_fixture::write_storage(&root.join("client"), &storage_fixture::malformed_tables(1));
     let snap_casc = Command::new(env!("CARGO_BIN_EXE_wow-companion"))
         .args(["items", "snapshot"])
-        .env("LOCALAPPDATA", &root)
+        .env("LOCALAPPDATA", &root).env_remove("WOW_COMPANION_DATA")
         .output()
         .unwrap();
     assert!(!snap_casc.status.success(), "14 malformed CASC tables must fail CLI items snapshot: {snap_casc:?}");
@@ -713,7 +713,7 @@ fn harvest_compare_respawns_and_build_switch() {
 
     let command = || {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
-        cmd.env("LOCALAPPDATA", &root).env_remove("PATH")
+        cmd.env("LOCALAPPDATA", &root).env_remove("WOW_COMPANION_DATA").env_remove("PATH")
             .env_remove("WC_MARKET_AS_OF")
             .env_remove("WOW_COMPANION_LAUNCH")
             .env_remove("WOW_COMPANION_SLOT")
@@ -927,7 +927,7 @@ fn drafts_share_claims_and_recheck_the_leader_on_every_call() {
     leader(1);
     let command = || {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
-        cmd.env("LOCALAPPDATA", &root).env("WOW_COMPANION_SLOT","").env("WOW_COMPANION_LAUNCH",":42:1")
+        cmd.env("LOCALAPPDATA", &root).env_remove("WOW_COMPANION_DATA").env("WOW_COMPANION_SLOT","").env("WOW_COMPANION_LAUNCH",":42:1")
             .env_remove("WOW_COMPANION_SOURCE_EXE").env_remove("WOW_COMPANION_WATCH_SOURCE");
         cmd
     };
@@ -1029,7 +1029,7 @@ fn live_calls_recheck_ownership_and_pick_up_only_the_ticketed_prefix() {
     save(1,"queued");
     let command = || {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
-        cmd.env("LOCALAPPDATA",&root).env("WOW_COMPANION_SLOT","").env("WOW_COMPANION_ROUND","turn test")
+        cmd.env("LOCALAPPDATA",&root).env_remove("WOW_COMPANION_DATA").env("WOW_COMPANION_SLOT","").env("WOW_COMPANION_ROUND","turn test")
             .env("WOW_COMPANION_LAUNCH",":42:1");
         cmd
     };

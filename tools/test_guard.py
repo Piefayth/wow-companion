@@ -103,6 +103,7 @@ class Guard(unittest.TestCase):
             script.write_text("import first_import\n")
             clean_env = dict(os.environ, LOCALAPPDATA=scratch)
             clean_env.pop("WOW_COMPANION_SLOT", None)
+            clean_env.pop("WOW_COMPANION_DATA", None)
             probe = subprocess.run(PY + [guard.__file__, str(script)],
                                    env=clean_env, capture_output=True, text=True)
             if probe.returncode or probe.stdout.strip() != "contained first import":
@@ -141,6 +142,7 @@ class Guard(unittest.TestCase):
 
             def run_guard(slot, args, extra_env=None):
                 env = dict(os.environ, LOCALAPPDATA=scratch)
+                env.pop("WOW_COMPANION_DATA", None)
                 if slot is None:
                     env.pop("WOW_COMPANION_SLOT", None)
                 else:

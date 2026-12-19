@@ -213,7 +213,8 @@ def pointer():
 
 # --- the mock: both pasted into the shot at its own pixels ----------------------
 
-SHOT = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "shots", "now.png")
+import guard as _guard
+SHOT = os.path.join(_guard.data_home(), "shots", "now.png")
 RIM_BOX = (14, 104, 1040, 806)  # the rim's outer edge in the shot, right and bottom exclusive
 POINTER_AT = (862, 314)  # where Blizzard's pointer's tip is, by R1
 

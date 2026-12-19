@@ -50,7 +50,7 @@ pub(crate) struct Copied {
 /// Confirm every retained chunk against the PC copy when a save lands.
 pub(crate) fn keep(account: &crate::context::Account) -> Result<Option<Copied>, String> {
     let Some(save) = account.save("Harvest").map_err(|e| e.to_string())? else { return Ok(None) };
-    let base = wow_companion_settings::dir().ok_or("LOCALAPPDATA is not set")?;
+    let base = wow_companion_settings::resolve_dir().map_err(|e| e.to_string())?;
     copy(&save, &base.join("harvest"))
 }
 

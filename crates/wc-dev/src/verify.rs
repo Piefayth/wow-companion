@@ -602,11 +602,7 @@ fn hash_data_test_externals(h: &mut blake3::Hasher, hasher: &FileHasher) -> Opti
 }
 
 fn player_root() -> Option<PathBuf> {
-    if Path::new("player").is_dir() {
-        Some(PathBuf::from("player"))
-    } else {
-        source::checkout().ok().map(|r| r.join("player"))
-    }
+    wow_companion_settings::player_dir()
 }
 
 fn hash_optional_file(h: &mut blake3::Hasher, label: &str, path: &Path, hasher: &FileHasher) -> Option<()> {
@@ -660,9 +656,7 @@ fn hash_checklist_externals(h: &mut blake3::Hasher, hasher: &FileHasher) -> Opti
     let baseline = env::temp_dir().join("tier3-baseline/QuestieDB-Forever/QuestieDB/QuestieDB_Forever.toc");
     hash_optional_file(h, "baseline-toc", &baseline, hasher)?;
 
-    let local = env::var_os("LOCALAPPDATA").map(PathBuf::from);
-    if let Some(base) = local {
-        let home = base.join("wow-companion");
+    if let Some(home) = wow_companion_settings::dir() {
         let settings_path = home.join("settings.toml");
         hash_optional_file(h, "settings", &settings_path, hasher)?;
         if settings_path.is_file() {
