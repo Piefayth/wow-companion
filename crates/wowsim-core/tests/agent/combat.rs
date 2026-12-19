@@ -6,6 +6,7 @@ fn window(locked: bool) -> Game {
     g.run(&format!("START_LOCKDOWN={locked}"));
     g.kept();
     g.case("lockdown");
+    g.run("SIM_SECURITY.guard()");
     g.files("", "Engine");
     g.case("engine");
     g.files("_Link", "Catalog Wire Link");
@@ -32,9 +33,11 @@ fn load(g: &mut Game, conversations: bool) {
     }
     g.files("_Agent", "ConvMenu ConvList ChatTab");
 }
+fn no_refusals(g: &mut Game) {
+    g.run(r#"assert(#SIM_REFUSED == 0, table.concat(SIM_REFUSED, "\n"))"#);
+}
 fn cold(g: &mut Game) {
     g.files("_Agent", "Agent");
-    g.run("CHECK_PARENTED=true");
     assert_eq!(g.eval(include_str!("cold.lua")), "ok")
 }
 #[test]
@@ -45,7 +48,8 @@ fn conversations() {
     load(&mut g, true);
     g.files("_Link", "Pad");
     cold(&mut g);
-    g.case("tabs")
+    g.case("tabs");
+    no_refusals(&mut g);
 }
 #[test]
 fn picker() {
@@ -54,6 +58,7 @@ fn picker() {
     load(&mut g, false);
     cold(&mut g);
     assert_eq!(g.eval(include_str!("picker.lua")), "ok");
+    no_refusals(&mut g);
 }
 #[test]
 fn owner() {
@@ -65,18 +70,19 @@ fn owner() {
         g.eval(concat!(include_str!("login.lua"), include_str!("tab.lua"))),
         "ok"
     );
+    no_refusals(&mut g);
 }
 #[test]
 fn transcript_in_combat() {
     let mut g = window(false);
     load(&mut g, false);
     g.case("transcript_combat");
+    no_refusals(&mut g);
 }
 #[test]
 fn lockdown_and_replays() {
     let mut g = window(false);
     load(&mut g, false);
-    g.run("CHECK_PARENTED=true");
     assert_eq!(
         g.eval(concat!(
             include_str!("login.lua"),
@@ -84,11 +90,13 @@ fn lockdown_and_replays() {
         )),
         "ok"
     );
+    no_refusals(&mut g);
     g.files("_Settings", "Rows SettingsPage");
     g.files("", "Motion");
     g.files("_Agent", "Transcript");
     g.files("_Window", "WindowKeys");
     assert_eq!(g.eval(include_str!("rerun.lua")), "ok");
+    no_refusals(&mut g);
     g.case("tracker");
     g.files("_Errands", "ErrandsTracker");
     g.run("WC.Send('ERRANDS_CHANGED')");
@@ -113,6 +121,7 @@ fn controller_replays() {
     let mut g = Game::from(platform::platform());
     g.kept();
     g.case("lockdown");
+    g.run("SIM_SECURITY.guard()");
     g.case("controllers");
     for table in ["WHEELS", "PRIVATE", "PRIVATE", "PRIVATE"] {
         for file in ["Spin/Spin", "Keyboard/ChatSend", "Wheels/Icons"] {

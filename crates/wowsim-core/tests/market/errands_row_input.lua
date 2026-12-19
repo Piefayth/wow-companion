@@ -180,7 +180,7 @@ click("step:4"); press(button("Remove errand")); press(button("Remove errand"));
 click("step:4")
 local fight=false;InCombatLockdown=function() return fight end
 event(action,"OnMouseDown","LeftButton");fight=true
-assert(loadstring("return function(self,newstate) "..action:GetAttribute("_onstate-fight").." end"))()(action,"combat")
+SIM_SECURE(assert(loadstring("return function(self,newstate) "..action:GetAttribute("_onstate-fight").." end"))(), action, "combat")
 assert(not action:IsShown() and not action:GetAttribute("macrotext1")); event(action,"OnHide")
 fight=false
 mode(false); assert(t:Top().id=="plan:Town run" and not t.dock.frame:IsVisible(), "the dock stayed with the controller")

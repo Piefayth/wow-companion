@@ -1,9 +1,5 @@
-"""Unified simulated World of Warcraft client runtime (`WoWSim`).
-
-Boots all production addons in exact .toc topological order inside a real Lua 5.1 VM
-(tools/luagame.py), supports real SavedVariables serialization + full VM teardown
-sim.reload(), and integrates seamlessly with world state (M2), security/taint traps (M3),
-PC <-> Game Link/FSB2 wire bridge (M4), and native screenshot capture.
+"""Run addons in load order on Lua 5.1 with the shared combat and taint model,
+game world, Link bridge and native renderer. Reload starts a fresh VM with the saved state.
 """
 from __future__ import annotations
 
@@ -40,10 +36,10 @@ from wowsim.world import (  # noqa: E402
     WorldState,
 )
 from wowsim.link import LinkBridge  # noqa: E402
-from wowsim.security import SecurityEnforcer, TaintReport  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ADDON_ROOT = REPO_ROOT / "addon"
+TAINT_KNOWN = REPO_ROOT / "crates/wowsim-core/tests/taint_known.txt"
 STYLE_FILES: Tuple[str, ...] = (
     "WowCompanion/Style.lua",
     "WowCompanion/StyleControls.lua",
@@ -149,8 +145,6 @@ class WoWSim:
         hidpi: bool = False,
         enable_ui: bool = False,
         blizzard_ui: bool = False,
-        enable_security: bool = True,
-        enforce_hardware_events: bool = True,
         world: Optional[WorldState] = None,
         link: Optional[LinkBridge] = None,
     ) -> None:
@@ -165,7 +159,6 @@ class WoWSim:
         self._ui_enabled = bool(enable_ui)
         self.blizzard_ui = bool(blizzard_ui)
         self._include_user_modules = bool(include_user_modules)
-        self.in_hardware_event: bool = False
 
         self.all_specs: Dict[str, AddonSpec] = discover_all_addons(self.addon_root)
         self._roots = list(addons) if addons is not None else [
@@ -187,12 +180,9 @@ class WoWSim:
         self.last_boot: Optional[BootReport] = None
         self.reload_count: int = 0
 
-        # Authoritative game world, PC <-> Game link bridge, security sentinel & optional native renderer
+        # Authoritative game world, PC <-> Game link bridge & optional native renderer
         self.world: WorldState = world if world is not None else WorldState(player_name=character, realm=realm)
         self.link: LinkBridge = link if link is not None else LinkBridge()
-        self.security: Optional[SecurityEnforcer] = (
-            SecurityEnforcer(enforce_hardware_events=enforce_hardware_events) if enable_security else None
-        )
         self._renderer = None
 
     # ---- Python callbacks exposed to Lua as SIM_PY ----
@@ -247,13 +237,7 @@ class WoWSim:
             "apply_xml_intrinsic": apply_xml_intrinsic,
             "get_xml_template_info": get_xml_template_info,
             "list_xml_templates": list_xml_templates,
-            "register_state_driver": None,
-            "unregister_state_driver": None,
-            "check_hw_event": None,
-            "is_secure_var": None,
         }
-        if self.security is not None:
-            api.update(self.security.py_callbacks())
         return api
 
     def _spawn_vm(self):
@@ -293,8 +277,7 @@ class WoWSim:
             g.UIParent.SetScale(g.UIParent, self.ui_scale)
         if self.link is not None:
             self.link.bind(self)
-        if self.security is not None:
-            self.security.bind(self)
+        g.SIM_ARM_SECURITY()
         return plan
 
     def _execute_lua_file(self, path: Path, addon_name: str, addon_ns: Any) -> None:
@@ -699,15 +682,13 @@ class WoWSim:
     def enter_combat(self) -> None:
         self.world.in_combat = True
         self.lua.globals().LOCKDOWN = True
-        if self.security is not None:
-            self.security.evaluate_state_drivers()
+        self.lua.globals().SIM_SECURITY.combat()
         self.fire_event("PLAYER_REGEN_DISABLED")
 
     def leave_combat(self) -> None:
         self.world.in_combat = False
         self.lua.globals().LOCKDOWN = False
-        if self.security is not None:
-            self.security.evaluate_state_drivers()
+        self.lua.globals().SIM_SECURITY.combat()
         self.fire_event("PLAYER_REGEN_ENABLED")
 
     def die(self) -> None:
@@ -794,15 +775,41 @@ class WoWSim:
     def audit_layout(self):
         return self._scene().audit_layout()
 
+    @property
+    def combat_violations(self) -> List[str]:
+        """What the game would have refused this session (security.lua's SIM_REFUSED)."""
+        t = self.lua.globals().SIM_REFUSED
+        return [str(t[i]) for i in range(1, len(t) + 1)]
+
+    def taint_writes(self, max_frames: int = 400) -> List[str]:
+        """The real TaintAudit.lua's lines no clean boot leaves (crates/wowsim-core/tests/taint_known.txt):
+        an addon's write into a table one of Blizzard's globals reached before the first addon."""
+        g = self.lua.globals()
+        g.WowCompanion_TaintAudit.Start()
+        for _ in range(max_frames):
+            if g.WowCompanion_TaintAudit.result.done:
+                break
+            self.tick(1.0 / 60.0, frames=1, shown_only=True)
+        result = g.WowCompanion_TaintAudit.result
+        assert result.done, "the taint audit did not finish"
+        known = {line for line in TAINT_KNOWN.read_text(encoding="utf-8").splitlines()
+                 if line and not line.startswith("#")}
+        return [h for h in (str(result.hits[i]) for i in range(1, len(result.hits) + 1)) if h not in known]
+
+    def start_draw_tracking(self) -> None:
+        self.lua.execute("SIM_DRAW_FRAMES = {} SIM_TRACKING_DRAW = true")
+
+    def stop_draw_tracking(self) -> List[Dict[str, Any]]:
+        self.lua.execute("SIM_TRACKING_DRAW = false")
+        t = self.lua.globals().SIM_DRAW_FRAMES
+        return [{"kind": str(t[i].kind), "name": t[i].name, "source": str(t[i].source)} for i in range(1, len(t) + 1)]
+
     def hardware_event(self, fn: Any, *args: Any, **kw: Any) -> Any:
         """Run a callable inside a simulated WoW hardware event (click/key/pad)."""
-        prev = self.in_hardware_event
-        self.in_hardware_event = True
-        if self.lua is not None:
-            self.lua.globals().SIM_IN_HARDWARE_EVENT = True
+        g = self.lua.globals()
+        prev = g.SIM_IN_HARDWARE_EVENT
+        g.SIM_IN_HARDWARE_EVENT = True
         try:
             return fn(*args, **kw)
         finally:
-            self.in_hardware_event = prev
-            if self.lua is not None:
-                self.lua.globals().SIM_IN_HARDWARE_EVENT = prev
+            g.SIM_IN_HARDWARE_EVENT = prev

@@ -1,8 +1,8 @@
 LOGIN()
-local t = WC.Transcript.newTranscript(CreateFrame("Frame", nil, UIParent))
+local parent = CreateFrame("Frame", nil, WC.Window.Get())
+local t = WC.Transcript.newTranscript(parent)
 ENTER_COMBAT()
-CHECK_PARENTED = true
-assert(not pcall(CreateFrame, "Frame", nil, UIParent) and PARENTED_IN_COMBAT == 1)
+SIM_TRACKING_DRAW = true
 local reply = {
 	"# A heading", "## A smaller one", "Some **bold**, `code` and ![x](icon:spell:8921) inline.",
 	"", "- a bullet with [Moonfire](spell:8921) and [Thunderfury](item:19019)",
@@ -30,4 +30,4 @@ conversation()
 t:Hold(false)
 t:Layout()
 for i = 1, 4 do TICK(0.05, true) end
-assert(PARENTED_IN_COMBAT == 1, "transcript created a parented frame in combat")
+assert(#SIM_DRAW_FRAMES == 0, "transcript created a parented frame in combat")

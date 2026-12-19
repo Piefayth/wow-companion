@@ -206,17 +206,9 @@ function ButtonFrameTemplate_HidePortrait(self)
 end
 function ChatEdit_GetActiveWindow() return nil end
 function SetItemRef() end
-function hooksecurefunc(t,name,fn)
-    if type(t)=="string" then t,name,fn=_G,t,name end
-    local orig=assert(t[name],name)
-    t[name]=function(...)
-        local args,n={...},select("#",...)
-        local function finish(...)
-            fn(unpack(args,1,n))
-            return ...
-        end
-        return finish(orig(...))
-    end
+function hooksecurefunc(t,k,fn)
+    if type(t)=="string" then t,k,fn=_G,t,k end
+    SIM_HOOK(t,k,assert(t[k],k),fn)
 end
 
 Enum={UITextureVertex={TopLeft=1,BottomLeft=2,TopRight=3,BottomRight=4},BagIndex={Backpack=0},ItemQuality={Poor=0,Common=1,Uncommon=2,Rare=3,Epic=4,Legendary=5}}
@@ -234,7 +226,7 @@ Enum.AuctionHouseNotification={BidPlaced=0,AuctionRemoved=1,AuctionWon=2,Auction
 Enum.AuctionStatus={Active=0,Sold=1}
 Enum.BankType={Character=0,Guild=1,Account=2}
 C_InputInterfaceStyle={GetCurrentStyle=function() return mouse and Enum.InputDeviceInterfaceType.Mkb or Enum.InputDeviceInterfaceType.Gamepad end}
-C_RestrictedActions={IsAddOnRestrictionActive=function(k) return k==0 and InCombatLockdown() end}
+C_RestrictedActions={IsAddOnRestrictionActive=function(k) return k==Enum.AddOnRestrictionType.Combat and InCombatLockdown() end}
 NUM_TOTAL_EQUIPPED_BAG_SLOTS=4
 TooltipDataProcessor={AddTooltipPostCall=empty}
 Enum.FlightPathFaction={Neutral=0,Horde=1,Alliance=2}
@@ -421,6 +413,16 @@ function SmartNavigation_MarkFrameIgnored(f,dontPropagate)
     if not f then return end
     if dontPropagate then f.smartNavigationIgnoredDontPropagate=true
     else f.smartNavigationIgnored=true end
+end
+function SmartNavigation_IsFrameFocusable(f) return f and f.smartNavigationCanFocus==true end
+function SmartNavigation_IsFrameIgnored(f)
+    if not f or f.smartNavigationIgnoredDontPropagate then return true end
+    while f do
+        if f.smartNavigationIgnoredDontPropagate then return false end
+        if f.smartNavigationIgnored then return true end
+        f=f:GetParent()
+    end
+    return false
 end
 function SmartNavigation_ClearIgnoreStatus(f)
     if not f then return end
@@ -698,7 +700,6 @@ function UnitIsDead(unit) return unit=="player" and dead end
 UnitIsDeadOrGhost=UnitIsDead
 UnitIsGhost,IsMounted,IsFlying,IsSwimming=no,no,no,no
 function ReloadUI()
-    assert(IsHardwareEvent(),"ADDON_ACTION_FORBIDDEN: ReloadUI")
     FIRE("PLAYER_LOGOUT")
 end
 function UnitHealth(u) return UnitExists(u) and 4200 or 0 end

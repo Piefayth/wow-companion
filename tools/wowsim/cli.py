@@ -1,4 +1,4 @@
-"""Offline scenarios, reload and security checks, and native visual reports."""
+"""Offline scenarios, reload, and native visual reports."""
 from __future__ import annotations
 
 import argparse
@@ -15,7 +15,6 @@ if _TOOLS not in sys.path:
 
 from wowsim.client import WoWSim  # noqa: E402
 from wowsim.scenarios import SCENARIOS, run_all_scenarios, run_scenario  # noqa: E402
-from wowsim.security import run_security_audit  # noqa: E402
 from wowsim.native import ROOT, executable  # noqa: E402
 
 
@@ -30,7 +29,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     ap = argparse.ArgumentParser(
         description=(
-            "Run simulated WoW client scenarios, reload checks, taint audits, "
+            "Run simulated WoW client scenarios, reload checks, "
             "or visual subcommands (`storyboard`, `filmstrip`, `diff`)."
         )
     )
@@ -41,7 +40,6 @@ def main(argv: Optional[List[str]] = None) -> int:
         help=f"Scenario name to run ({', '.join(SCENARIOS)}, or 'all').",
     )
     ap.add_argument("--reload", action="store_true", help="Run a cold boot + full VM-teardown sim.reload() check.")
-    ap.add_argument("--taint", action="store_true", help="Run full security/combat/hw-event/TaintAudit.lua check.")
     ap.add_argument("--screenshot", type=Path, default=None, help="Save a 1:1 PNG screenshot to this path.")
     ap.add_argument("--json", action="store_true", help="Emit machine-readable JSON output.")
     args = ap.parse_args(args_in)
@@ -101,22 +99,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         }
         ok = ok and rel_ok
 
-    if args.taint:
-        sec = run_security_audit(WoWSim())
-        sec_ok = (
-            bool(sec["combat_trap_enforced"])
-            and sec["combat_violations"] == 0
-            and bool(sec["hw_event_trap_enforced"])
-            and sec["hw_event_violations"] == 0
-            and bool(sec["taint_positive_control"])
-            and sec["taint_writes"] == 0
-            and sec["draw_loop_parented_frames"] == 0
-        )
-        out["taint"] = {**sec, "ok": sec_ok}
-        ok = ok and sec_ok
-
     # Default action when no mode flags are passed: run all scenarios
-    if not (args.scenario or args.reload or args.taint):
+    if not (args.scenario or args.reload):
         res = run_all_scenarios()
         out["scenarios"] = res
         ok = ok and bool(res["all_ok"])
@@ -128,24 +112,19 @@ def main(argv: Optional[List[str]] = None) -> int:
         if "scenario" in out:
             r = out["scenario"]
             print(f"[{'PASS' if r['ok'] else 'FAIL'}] {r['name']} ({r['wall_ms']} ms) "
-                  f"errors={len(r['lua_errors'])} problems={len(r['wc_problems'])} taint={r['taint_writes']}")
+                  f"errors={len(r['lua_errors'])} problems={len(r['wc_problems'])}")
             if not r["ok"]:
                 print(json.dumps(r, indent=2))
         if "scenarios" in out:
             s = out["scenarios"]
             for r in s["results"]:
                 print(f"[{'PASS' if r['ok'] else 'FAIL'}] {r['name']} ({r['wall_ms']} ms) "
-                      f"errors={len(r['lua_errors'])} problems={len(r['wc_problems'])} taint={r['taint_writes']}")
+                      f"errors={len(r['lua_errors'])} problems={len(r['wc_problems'])}")
             print(f"Total: {s['passed']}/{s['total']} passed")
         if "reload" in out:
             r = out["reload"]
             print(f"[{'PASS' if r['ok'] else 'FAIL'}] reload cold={r['cold_ms']}ms warm={r['reload_ms']}ms "
                   f"addons={r['addons_loaded']} svs={r['sv_files']} max_consts={r['max_sv_consts']}")
-        if "taint" in out:
-            t = out["taint"]
-            print(f"[{'PASS' if t['ok'] else 'FAIL'}] taint writes={t['taint_writes']} "
-                  f"combat_violations={t['combat_violations']} hw_violations={t['hw_event_violations']} "
-                  f"draw_frames={t['draw_loop_parented_frames']}")
 
     return 0 if ok else 1
 

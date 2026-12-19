@@ -19,20 +19,8 @@ fn stability(test: impl FnOnce(&mut Session)) {
             .unwrap();
         s.sim.exec_named(include_str!("stability.lua"), "@stability").unwrap();
         test(s);
-        s.lua(
-            r#"
-            local audit=WowCompanion_TaintAudit
-            audit.Start()
-            for i=1,120 do
-                if audit.result and audit.result.done then break end
-                TICK(1/60)
-            end
-            assert(audit.result.done)
-            assert(#audit.result.hits==0,audit.result.hits[1])
-            clean()
-            assert(#draws==0,draws[1])
-        "#,
-        );
+        s.audit_client();
+        s.lua("assert(#draws==0,draws[1])");
     });
 }
 #[test]

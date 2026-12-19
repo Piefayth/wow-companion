@@ -1,8 +1,7 @@
-NOW, CPU_TIME, LOCKDOWN, MOUSE, SECURE_EXEC = 1000.0, 100.0, START_LOCKDOWN == true, false, false
+NOW, CPU_TIME, LOCKDOWN, MOUSE = 1000.0, 100.0, START_LOCKDOWN == true, false
 local COMBAT_RESTRICTION = Enum.AddOnRestrictionType.Combat
 RESTRICTED = LOCKDOWN and { [COMBAT_RESTRICTION] = true } or {}
-BINDINGS, DRIVERS, MENU_UTIL_CALLS, ANCHOR_CALLS, IGNORED_FRAMES, FOCUSABLE_FRAMES = {}, {}, 0, {}, {}, {}
-STOP_MOVING_CALLS, STOP_MOVING_IN_COMBAT, PARENTED_IN_COMBAT = 0, 0, 0
+BINDINGS, MENU_UTIL_CALLS, ANCHOR_CALLS, IGNORED_FRAMES, FOCUSABLE_FRAMES = {}, 0, {}, {}, {}
 function GetTime() return NOW end
 function time() return math.floor(NOW) end
 function debugprofilestop() return CPU_TIME end
@@ -21,13 +20,11 @@ GetMoney, UnitExists = function() return 500000 end, function() return false end
 function PanelTemplates_SetTab() error("PanelTemplates_SetTab must not be called by Window.lua SelectTab", 2) end
 UI_PANEL_LEFT = nil
 function ShowUIPanel(f)
-	if LOCKDOWN and not SECURE_EXEC then error("ShowUIPanel in combat lockdown", 2) end
 	if f and f.name and UIPanelWindows[f.name] and UIPanelWindows[f.name].area == "left" then UI_PANEL_LEFT = f end
 	f:Show()
 end
 function HideUIPanel(f)
 	if not f then return end
-	if LOCKDOWN and not SECURE_EXEC then error("HideUIPanel in combat lockdown", 2) end
 	if UI_PANEL_LEFT == f then UI_PANEL_LEFT = nil end
 	f:Hide()
 end
@@ -56,15 +53,9 @@ MenuUtil = {
 
 BIND_SEQ, BIND_READS, LAST_MACRO_RAN = 0, 0, nil
 function ClearOverrideBindings(owner)
-	if LOCKDOWN and not SECURE_EXEC then
-		error("ClearOverrideBindings called insecurely in combat on " .. tostring(owner and owner.name or owner), 2)
-	end
 	BINDINGS[owner] = {}
 end
 function SetOverrideBindingClick(owner, _, key, btn)
-	if LOCKDOWN and not SECURE_EXEC then
-		error("SetOverrideBindingClick called insecurely in combat on " .. tostring(owner and owner.name or owner), 2)
-	end
 	BIND_SEQ = BIND_SEQ + 1
 	BINDINGS[owner] = BINDINGS[owner] or {}
 	BINDINGS[owner][key] = { btn = btn, seq = BIND_SEQ }
@@ -97,12 +88,13 @@ function TOTAL_BINDINGS()
 	for _, map in pairs(BINDINGS) do for _ in pairs(map) do n = n + 1 end end
 	return n
 end
+-- the player's key: a hardware event while its bound button runs
 function PRESS_KEY(key, down)
 	local btnName = EFFECTIVE_BUTTON(key)
 	if not btnName then return false end
 	local b = _G[btnName]
 	assert(b, "bound button missing: " .. tostring(btnName))
-	b:Click("LeftButton", down)
+	BUTTON_EVENT(b, "LeftButton", down, true)
 	return true
 end
 
@@ -122,21 +114,16 @@ local function makeHandle(frame)
 			BINDINGS[frame][key] = { btn = btn, seq = BIND_SEQ }
 		end,
 		GetParent = function() return frame.parent and makeHandle(frame.parent) or nil end,
-		Hide = function() local prev = SECURE_EXEC SECURE_EXEC = true frame:Hide() SECURE_EXEC = prev end,
-		Show = function() local prev = SECURE_EXEC SECURE_EXEC = true frame:Show() SECURE_EXEC = prev end,
+		Hide = function() SIM_SECURE(frame.Hide, frame) end,
+		Show = function() SIM_SECURE(frame.Show, frame) end,
 		SetAttribute = function(_, k, v)
 			frame.attrs[k] = v
-			local prev = SECURE_EXEC
-			SECURE_EXEC = false
-			TRIGGER(frame, "OnAttributeChanged", k, v)
-			SECURE_EXEC = prev
+			SIM_INSECURE(TRIGGER, frame, "OnAttributeChanged", k, v)
 		end,
 	}
 end
 local function runSnippet(frame, code, extra)
 	if not code or code == "" then return end
-	local prev = SECURE_EXEC
-	SECURE_EXEC = true
 	local env = {
 		self = makeHandle(frame),
 		PlayerInCombat = function() return LOCKDOWN or RESTRICTED[COMBAT_RESTRICTION] == true end,
@@ -145,38 +132,30 @@ local function runSnippet(frame, code, extra)
 	if extra then for k, v in pairs(extra) do env[k] = v end end
 	local fn = assert(loadstring(code, "secure-snippet"))
 	setfenv(fn, env)
-	local ok, err = pcall(fn)
-	SECURE_EXEC = prev
+	local ok, err = pcall(SIM_SECURE, fn)
 	if not ok then error("Secure snippet failed: " .. tostring(err), 2) end
 end
 function SecureHandlerSetFrameRef(frame, label, target)
-	if LOCKDOWN and not SECURE_EXEC then error("SecureHandlerSetFrameRef in combat", 2) end
 	frame.frameRefs = frame.frameRefs or {}
 	frame.frameRefs[label] = target
 	frame.attrs = frame.attrs or {}
 	frame.attrs["frameref-" .. label] = target
 end
 function SecureHandlerWrapScript(frame, handler, header, snippet)
-	if LOCKDOWN and not SECURE_EXEC then error("SecureHandlerWrapScript in combat", 2) end
 	frame.wrapped = frame.wrapped or {}
 	frame.wrapped[handler] = { header = header, snippet = snippet }
 end
-function RegisterStateDriver(frame, state, expr)
-	if LOCKDOWN and not SECURE_EXEC then error("RegisterStateDriver in combat", 2) end
-	DRIVERS[#DRIVERS + 1] = { frame = frame, state = state, expr = expr }
-	if state == "visibility" and expr == "[combat] show; hide" then
-		local prev = SECURE_EXEC SECURE_EXEC = true frame:SetShown(LOCKDOWN) SECURE_EXEC = prev
-	end
-end
 function OnVisibility(f, showing)
+	if f == UIParent then
+		EventRegistry:TriggerEvent(showing and "UI.TopLevelParentShown" or "UI.TopLevelParentHidden")
+	end
 	if not showing and f.wrapped and f.wrapped.OnHide then runSnippet(f, f.wrapped.OnHide.snippet) end
 	local key = showing and "_onshow" or "_onhide"
 	if f.template and f.template:find("SecureHandlerShowHideTemplate") and f.attrs[key] then
 		runSnippet(f, f.attrs[key])
 	end
 end
-local function secureClick(s, btn, down)
-	if down == nil then down = true end
+local function secureClick(s, btn, down, ...)
 	if s.template and s.template:find("SecureHandlerClickTemplate") and s.attrs._onclick then
 		runSnippet(s, s.attrs._onclick, { button = btn or "LeftButton", down = down, PlayerInCombat = function() return LOCKDOWN end })
 		for _, h in ipairs(s.hooks.OnClick or {}) do h(s, btn or "LeftButton", down) end
@@ -188,22 +167,8 @@ local function secureClick(s, btn, down)
 			PlayerInCombat = function() return LOCKDOWN end,
 		})
 	end
-	if s.scripts.PreClick then s.scripts.PreClick(s, btn or "LeftButton", down) end
-	if s.attrs.type == "macro" then
-		local onDown = s.attrs.useOnKeyDown ~= false
-		local text = s.attrs.macrotext
-		if text and text ~= "" and down == onDown then
-			LAST_MACRO_RAN = text
-			local run = text:match("^/run (.+)$")
-			if run then assert(loadstring(run))() end
-		end
-	end
-	if s.scripts.OnClick then s.scripts.OnClick(s, btn or "LeftButton", down) end
-	for _, h in ipairs(s.hooks.OnClick or {}) do h(s, btn or "LeftButton", down) end
-	if s.scripts.PostClick then s.scripts.PostClick(s, btn or "LeftButton", down) end
+	return REGION_METHODS.Click(s, btn, down, ...)
 end
-UIParent:SetScript("OnShow", function() EventRegistry:TriggerEvent("UI.TopLevelParentShown") end)
-UIParent:SetScript("OnHide", function() EventRegistry:TriggerEvent("UI.TopLevelParentHidden") end)
 PlaySoundFile = function() return false end
 SetBinding, SetBindingClick, SaveBindings = function() end, function() end, function() end
 GetBindingName = function(a) return a end
@@ -226,15 +191,7 @@ local function underBuiltWindow(p)
 end
 CHECK_LATE_TAB_PARENTED = false
 function BeforeFrame(kind, name, parent, template)
-	if LOCKDOWN and not SECURE_EXEC then
-		if template and template:find("Secure") then
-			error("Protected CreateFrame(" .. tostring(name or template) .. ") during combat lockdown", 2)
-		end
-		if parent ~= nil and (CHECK_PARENTED or underBuiltWindow(parent)) then
-			PARENTED_IN_COMBAT = PARENTED_IN_COMBAT + 1
-			error("Parented CreateFrame(" .. tostring(name or kind) .. ") during combat lockdown!", 2)
-		end
-	elseif CHECK_LATE_TAB_PARENTED and parent ~= nil and underBuiltWindow(parent) and not (template and template:find("Secure")) then
+	if CHECK_LATE_TAB_PARENTED and parent ~= nil and underBuiltWindow(parent) and not (template and template:find("Secure")) then
 		error("Parented CreateFrame(" .. tostring(name or kind) .. ") under built window (must use WC.ChildFrame)!", 2)
 	end
 	if template and parent == nil then
@@ -250,6 +207,14 @@ end
 function FrameCreated(f, template)
 	if f.kind == 'GameTooltip' then f.SetOwner, f.SetHyperlink = GameTooltip.SetOwner, GameTooltip.SetHyperlink end
 	f.Click = secureClick
+	-- SecureHandlerStateTemplate runs `_onstate-<state>` as a state driver sets `state-<state>`
+	if template and template:find("SecureHandlerStateTemplate", 1, true) then
+		f:HookScript("OnAttributeChanged", function(self, name, value)
+			local state = type(name) == "string" and name:match("^state%-(.+)")
+			local body = state and self.attrs["_onstate-" .. state]
+			if body then runSnippet(self, body, { newstate = value, stateid = state }) end
+		end)
+	end
 	if template and (template:find("FocusFramesInterfaceTemplate") or template:find("ButtonFrameTemplate")) then
 		f.FrameGlow = CreateFrame("Frame", nil, f)
 		f.FrameGlow.GlowTexture = f.FrameGlow:CreateTexture()
@@ -258,18 +223,6 @@ function FrameCreated(f, template)
 		f.RightJumpHint = CreateFrame("Frame", nil, f); f.RightJumpHint.shown = false
 		f.FocusJumpHint = CreateFrame("Frame", nil, f); f.FocusJumpHint.shown = false
 		f.EndFocus = function() error("Insecure code must NEVER call EndFocus()!", 2) end
-	end
-	if template and template:find("GamepadBaseDialogTemplate") then
-		f:HookScript("OnShow", function(self)
-			if not MOUSE and not GamepadMode.FrameControlsManager._bypassBaseDialog then
-				local prev = SECURE_EXEC SECURE_EXEC = true GamepadMode.FrameControlsManager:FrameShown(self) SECURE_EXEC = prev
-			end
-		end)
-		f:HookScript("OnHide", function(self)
-			if not self:IsShown() and not MOUSE then
-				local prev = SECURE_EXEC SECURE_EXEC = true GamepadMode.FrameControlsManager:FrameHidden(self) SECURE_EXEC = prev
-			end
-		end)
 	end
 	if template and template:find("ButtonFrameTemplate") then
 		f.Inset = CreateFrame("Frame", nil, f)
@@ -288,21 +241,21 @@ end
 GamepadMode = {
 	FrameControlsManager = {
 		isUIFocused = false, focusedFrame = nil, shownFrames = {},
+		-- the game's own focus switch, secure (the controller's input or the manager's secure call)
 		_focus = function(self, f)
-			local prev = SECURE_EXEC SECURE_EXEC = true
-			if self.focusedFrame and self.focusedFrame ~= f and self.focusedFrame.FrameGlow then self.focusedFrame.FrameGlow:Hide() end
-			self.isUIFocused, self.focusedFrame = f ~= nil, f
-			if f and f.FrameGlow then f.FrameGlow:Show() end
-			SECURE_EXEC = prev
+			SIM_SECURE(function()
+				if self.focusedFrame and self.focusedFrame ~= f and self.focusedFrame.FrameGlow then self.focusedFrame.FrameGlow:Hide() end
+				self.isUIFocused, self.focusedFrame = f ~= nil, f
+				if f and f.FrameGlow then f.FrameGlow:Show() end
+			end, self)
 			EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus")
 		end,
+		-- with the mouse the controller manages nothing (the template's handlers, sim_base.lua, call these)
 		FrameHidden = function(self, f)
-			if LOCKDOWN and not SECURE_EXEC then error("FrameHidden called in combat lockdown", 2) end
+			if MOUSE then return end
 			for i = #self.shownFrames, 1, -1 do if self.shownFrames[i] == f then table.remove(self.shownFrames, i) end end
 			if self.focusedFrame == f then
-				local prev = SECURE_EXEC SECURE_EXEC = true
-				if f.FrameGlow then f.FrameGlow:Hide() end
-				SECURE_EXEC = prev
+				if f.FrameGlow then SIM_SECURE(f.FrameGlow.Hide, f.FrameGlow) end
 				if #self.shownFrames > 0 and self.isUIFocused then self:_focus(self.shownFrames[1])
 				else self.focusedFrame, self.isUIFocused = nil, false EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus") end
 			elseif #self.shownFrames == 0 then
@@ -311,7 +264,7 @@ GamepadMode = {
 			end
 		end,
 		FrameShown = function(self, f, _, shouldFocus)
-			if LOCKDOWN and not SECURE_EXEC then error("FrameShown called in combat lockdown", 2) end
+			if MOUSE then return false end
 			for _, cur in ipairs(self.shownFrames) do if cur == f then return false end end
 			self.shownFrames[#self.shownFrames + 1] = f
 			table.sort(self.shownFrames, function(a, b)
@@ -350,9 +303,8 @@ SmartNavigation = {
 	IsForbidden = function() return false end,
 	GetCurrentButton = function(self) return self.currentButton end,
 	Pointer = CreateFrame("Frame", nil, UIParent),
-	UpdateParent = function() if LOCKDOWN or RESTRICTED[COMBAT_RESTRICTION] then error("SmartNavigation:UpdateParent called under combat restriction", 2) end end,
+	UpdateParent = function() end,
 	SetTargetButtonForFrame = function(_, _, btn)
-		if LOCKDOWN or RESTRICTED[COMBAT_RESTRICTION] then error("SmartNavigation:SetTargetButtonForFrame called under combat restriction", 2) end
 		if btn then SmartNavigation.currentButton = btn end
 	end,
 	SelectButton = function() end, ClearActiveFrames = function() end, UpdateCursorColor = function() end,
@@ -360,19 +312,15 @@ SmartNavigation = {
 }
 SmartNavigation.Pointer.Icon = { Cursor = SmartNavigation.Pointer:CreateTexture() }
 function SmartNavigation_MarkFrameFocusable(f)
-	if LOCKDOWN or RESTRICTED[COMBAT_RESTRICTION] then error("MarkFrameFocusable under combat restriction", 2) end
 	FOCUSABLE_FRAMES[f] = true
 end
 function SmartNavigation_MarkFrameIgnored(f)
-	if LOCKDOWN or RESTRICTED[COMBAT_RESTRICTION] then error("MarkFrameIgnored under combat restriction", 2) end
 	IGNORED_FRAMES[f] = true
 end
 function SmartNavigation_AddIgnoreInputNavigationOverride()
-	if LOCKDOWN or RESTRICTED[COMBAT_RESTRICTION] then error("HoldCursor under combat restriction", 2) end
 end
 function SmartNavigation_MarkScrollFrameMaintainPreviousButtonOnScroll() end
 function SmartNavigation_SetCustomCursorAnchorPointForFrame(f, anchor)
-	if LOCKDOWN or RESTRICTED[COMBAT_RESTRICTION] then error("SetCursorAnchor under combat restriction", 2) end
 	ANCHOR_CALLS[#ANCHOR_CALLS + 1] = { frame = f, x = anchor.offsetX or anchor.x, to = anchor.relativeTo or anchor.rel }
 end
 
@@ -386,9 +334,7 @@ end
 function END_FOCUS(w)
 	local m = GamepadMode.FrameControlsManager
 	m.isUIFocused, m.focusedFrame = false, nil
-	local prev = SECURE_EXEC SECURE_EXEC = true
-	if w and w.FrameGlow then w.FrameGlow:Hide() end
-	SECURE_EXEC = prev
+	if w and w.FrameGlow then SIM_SECURE(w.FrameGlow.Hide, w.FrameGlow) end
 	EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus")
 end
 function SWITCH_TO_MOUSE_REAL()
@@ -403,26 +349,17 @@ end
 function ENTER_COMBAT_LATE(withDriver)
 	LOCKDOWN, RESTRICTED[COMBAT_RESTRICTION] = true, true
 	FIRE("PLAYER_REGEN_DISABLED")
-	if withDriver then SET_COMBAT_DRIVER(true) end
-end
-function SET_COMBAT_DRIVER(on)
-	for _, d in ipairs(DRIVERS) do
-		if d.state == "fight" and d.frame.attrs["_onstate-fight"] then
-			runSnippet(d.frame, d.frame.attrs["_onstate-fight"], { newstate = on and "combat" or "free" })
-		elseif d.state == "visibility" and d.expr == "[combat] show; hide" then
-			local prev = SECURE_EXEC SECURE_EXEC = true d.frame:SetShown(on) SECURE_EXEC = prev
-		end
-	end
+	if withDriver then SIM_SECURITY.combat() end
 end
 function ENTER_COMBAT()
 	FIRE("ADDON_RESTRICTION_STATE_CHANGED", Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionState.Activating)
 	LOCKDOWN, RESTRICTED[COMBAT_RESTRICTION] = true, true
 	FIRE("PLAYER_REGEN_DISABLED")
-	SET_COMBAT_DRIVER(true)
+	SIM_SECURITY.combat()
 end
 function LEAVE_COMBAT()
 	LOCKDOWN, RESTRICTED[COMBAT_RESTRICTION] = false, false
-	SET_COMBAT_DRIVER(false)
+	SIM_SECURITY.combat()
 	FIRE("PLAYER_REGEN_ENABLED")
 	FIRE("ADDON_RESTRICTION_STATE_CHANGED", Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionState.Inactive)
 end

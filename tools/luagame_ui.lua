@@ -5,7 +5,7 @@ local rawget = rawget
 local focus, elapsed, timers = nil, 0, {}
 function TRIGGER(f, key, ...)
 	local fn = f.scripts[key]
-	if fn then fn(f, ...) end
+	if fn then SIM_INSECURE(fn, f, ...) end
 	for _, hook in ipairs(f.hooks[key] or {}) do hook(f, ...) end
 end
 -- Blizzard's SecureTemplates.lua (101-117, 450-464, 723-826): button suffix,
@@ -34,6 +34,7 @@ local function secureAttr(self, name, suffix)
 	return self:GetAttribute(name)
 end
 local function runMacroText(text, button)
+	if text and text ~= "" then LAST_MACRO_RAN = text end
 	for line in tostring(text or ""):gmatch("[^\r\n]+") do
 		line = line:match("^%s*(.-)%s*$")
 		if line ~= "" then
@@ -78,6 +79,7 @@ function SecureActionButton_OnClick(self, inputButton, down, isKeyPress, isSecur
 	local actionType = secureAttr(self, "type", suffix)
 	if not actionType or actionType == "" then return false end
 	if actionType == "macro" then
+		if not SIM_PRESS(self) then return false end
 		local macro = secureAttr(self, "macro", suffix)
 		if macro then
 			RunMacro(macro, button)
@@ -91,11 +93,17 @@ function SecureActionButton_OnClick(self, inputButton, down, isKeyPress, isSecur
 	return true
 end
 -- RegisterForClicks filters physical input. A script calling Button:Click chooses its own edge.
+-- The player's own press: a hardware event while it runs.
 function BUTTON_EVENT(b, button, down, isKeyPress)
 	local edge = down and "Down" or "Up"
 	for _, registered in ipairs(b.clicks or { "LeftButtonUp" }) do
 		if registered == button .. edge or registered == "Any" .. edge then
-			return b:Click(button, down, isKeyPress, true)
+			local was = SIM_IN_HARDWARE_EVENT
+			SIM_IN_HARDWARE_EVENT = true
+			local ok, result = pcall(b.Click, b, button, down, isKeyPress, true)
+			SIM_IN_HARDWARE_EVENT = was
+			if not ok then error(result, 0) end
+			return result
 		end
 	end
 end
@@ -160,11 +168,15 @@ local function watch(f, key, fn)
 	while at > 1 and ORDER[UPDATERS[at - 1]] > n do at = at - 1 end
 	table.insert(UPDATERS, at, f)
 end
+-- the engine's fight (LOCKDOWN) and the player's own press (SIM_IN_HARDWARE_EVENT), read by the
+-- combat model (crates/wowsim-core/src/security.lua)
+function InCombatLockdown() return LOCKDOWN == true end
+function IsHardwareEvent() return SIM_IN_HARDWARE_EVENT == true end
 local Region = {}
 local function region(parent, kind, name, template)
 	local r = setmetatable({
 		parent = parent, _parent = parent, kind = kind, name = name, template = template,
-		isProtected = template and template:find("Secure") ~= nil or false,
+		isProtected = template ~= nil and SIM_PROTECTED_TEMPLATE(template),
 		w = 400, h = 300, left = 0, top = 300, text = "", shown = true, alpha = 1,
 		enabled = true, strata = "MEDIUM",
 		scripts = {}, hooks = {}, events = {}, attrs = {}, points = {}, children = {},
@@ -213,11 +225,6 @@ local function getPartTexture(s, key)
 	local tex = part(s, key)
 	if cur ~= nil and tex.texture == nil then tex:SetTexture(cur) end
 	return tex
-end
-local function checkProtected(f, op)
-	if LOCKDOWN and not SECURE_EXEC and f and f.isProtected then
-		error("Protected call " .. op .. " on " .. tostring(f.name or f.kind) .. " during combat lockdown", 2)
-	end
 end
 
 local function visibility(f, was)
@@ -302,7 +309,6 @@ local methods = {
 		return false
 	end,
 	IsProtected = function(s) return s.isProtected == true end,
-	CanChangeProtectedState = function(s) return not (LOCKDOWN and not SECURE_EXEC and s.isProtected) end,
 	IsForbidden = function(s) return s.forbidden == true end,
 	SetForbidden = function(s) s.forbidden = true end,
 	GetName = function(s) return s.name end,
@@ -345,7 +351,6 @@ local methods = {
 		local oldP = s._parent ~= nil and s._parent or s.parent
 		if oldP == p then return end
 		local was = s:IsVisible()
-		checkProtected(s, "SetParent")
 		if oldP and oldP.children then
 			for i = #oldP.children, 1, -1 do
 				if oldP.children[i] == s then table.remove(oldP.children, i) end
@@ -358,9 +363,9 @@ local methods = {
 	end,
 	GetWidth = function(s) return s.w end, GetHeight = function(s) return s.h end,
 	GetSize = function(s) return s:GetWidth(), s:GetHeight() end,
-	SetWidth = function(s, w) checkProtected(s, "SetWidth") s.w, s._ew = w, w end,
-	SetHeight = function(s, h) checkProtected(s, "SetHeight") s.h, s._eh = h, h end,
-	SetSize = function(s, w, h) checkProtected(s, "SetSize") s.w, s.h, s._ew, s._eh = w, h, w, h end,
+	SetWidth = function(s, w) s.w, s._ew = w, w end,
+	SetHeight = function(s, h) s.h, s._eh = h, h end,
+	SetSize = function(s, w, h) s.w, s.h, s._ew, s._eh = w, h, w, h end,
 	GetLeft = function(s) return s.left end, GetTop = function(s) return s.top end,
 	GetRight = function(s) return s.left + s.w end, GetBottom = function(s) return s.top - s.h end,
 	GetCenter = function(s) return s.left + s.w / 2, s.top - s.h / 2 end,
@@ -378,7 +383,7 @@ local methods = {
 		local l2, b2, w2, h2 = o:GetRect()
 		return l1 < l2 + w2 and l1 + w1 > l2 and b1 < b2 + h2 and b1 + h1 > b2
 	end,
-	GetScale = function(s) return s.scale or 1 end, SetScale = function(s, v) checkProtected(s, "SetScale") s.scale = v end,
+	GetScale = function(s) return s.scale or 1 end, SetScale = function(s, v) s.scale = v end,
 	SetIgnoreParentScale = function(s, on) s.ignoreParentScale = not not on end,
 	IsIgnoringParentScale = function(s) return s.ignoreParentScale == true end,
 	GetEffectiveScale = function(s)
@@ -617,7 +622,6 @@ local methods = {
 	GetMaskTexture = function(s, i) return s.masks and s.masks[i] or nil end,
 	GetNumMaskTextures = function(s) return #(s.masks or {}) end,
 	SetPoint = function(s, ...)
-		checkProtected(s, "SetPoint")
 		local n = select("#", ...)
 		local a1, a2, a3, a4, a5 = ...
 		local point = a1 or "CENTER"
@@ -652,11 +656,9 @@ local methods = {
 		if point == "TOPLEFT" then s.ox, s.oy = x, y end
 	end,
 	ClearAllPoints = function(s)
-		checkProtected(s, "ClearAllPoints")
 		s.pts, s.point, s.points, s.allPoints = nil, nil, {}, nil
 	end,
 	SetAllPoints = function(s, to)
-		checkProtected(s, "SetAllPoints")
 		local target = (type(to) == "table" and to) or (type(to) == "string" and _G[to]) or s.parent
 		s.allPoints = to or true
 		s.points = {
@@ -752,12 +754,9 @@ local methods = {
 	GetMotionScriptsWhileDisabled = function(s) return s.motionWhileDisabled == true end,
 	GetTextWidth = function(s) local fs = s.fontString return fs and fs:GetStringWidth() or (#tostring(s.text or "") * 6) end,
 	GetTextHeight = function(s) local fs = s.fontString return fs and fs:GetStringHeight() or 12 end,
-	StartMoving = function(s) checkProtected(s, "StartMoving") s.moving = true end,
-	StartSizing = function(s) checkProtected(s, "StartSizing") s.sizing = true end,
+	StartMoving = function(s) s.moving = true end,
+	StartSizing = function(s) s.sizing = true end,
 	StopMovingOrSizing = function(s)
-		STOP_MOVING_CALLS = (STOP_MOVING_CALLS or 0) + 1
-		if LOCKDOWN and not SECURE_EXEC then STOP_MOVING_IN_COMBAT = (STOP_MOVING_IN_COMBAT or 0) + 1 end
-		checkProtected(s, "StopMovingOrSizing")
 		s.moving, s.sizing = false, false
 	end,
 	SetID = function(s, id) s.id = id end, GetID = function(s) return s.id or 0 end,
@@ -776,7 +775,7 @@ local methods = {
 	SetTextureSliceMargins = function(s, l, t, r, b) s.sliceMargins = { l or 0, t or 0, r or 0, b or 0 } end,
 	GetTextureSliceMargins = function(s) local m = s.sliceMargins or { 0, 0, 0, 0 } return m[1], m[2], m[3], m[4] end,
 	SetEnabled = function(s, on) s.enabled = on and true or false end, IsEnabled = function(s) return s.enabled end,
-	Enable = function(s) s.enabled = true end, Disable = function(s) s.enabled = false end,
+
 	GetChecked = function(s) return s.checked == true end,
 	SetChecked = function(s, on) s.checked = not not on end,
 	SetPromptInputIconKey = function(s, idx, key) s.promptInputIconKey = key or idx end,
@@ -1026,7 +1025,6 @@ local methods = {
 	end,
 	GetStatusBarTexture = function(s) s._sbTex = s._sbTex or region(s, "Texture") return s._sbTex end,
 	SetAttribute = function(s, k, v)
-		checkProtected(s, "SetAttribute")
 		s.attrs[k] = v
 		TRIGGER(s, "OnAttributeChanged", k, v)
 	end,
@@ -1034,7 +1032,6 @@ local methods = {
 	SetAttributeNoHandler = function(s, k, v) s.attrs[k] = v end,
 	ClearAttribute = function(s, k) s.attrs[k] = nil end,
 	ClearAttributes = function(s) s.attrs = {} end,
-	CanChangeAttribute = function(s) return not (LOCKDOWN and not SECURE_EXEC and s.isProtected) end,
 	ExecuteAttribute = function(s, name, ...)
 		local fn = s.attrs[name]
 		if type(fn) == "function" then return fn(s, ...) end
@@ -1398,7 +1395,6 @@ local methods = {
 	end,
 	HasFocus = function(s) return focus == s end,
 	SetShown = function(s, on)
-		checkProtected(s, on and "Show" or "Hide")
 		if s.shown == not not on then return end
 		local was = s:IsVisible()
 		s.shown = not not on
@@ -1630,6 +1626,10 @@ local inert = [[
 for k in inert:gmatch("%S+") do
 	if not methods[k] and Known(k) then methods[k] = function(_, ...) leak(k, ...) end end
 end
+-- Enable and Disable go through the methods table's SetEnabled (guarded by the combat model),
+-- never a SetEnabled field an addon set on its frame
+function methods.Enable(s) methods.SetEnabled(s, true) end
+function methods.Disable(s) methods.SetEnabled(s, false) end
 Region.__index = methods
 REGION_METHODS, REGION_META = methods, Region
 local SCROLLING_MSG_METHODS = setmetatable({
@@ -1711,3 +1711,11 @@ function GameTooltip:SetItemByID(id) self.item = id end
 function GameTooltip:SetOwner(owner) self.owner, self.link, self.points = owner, nil, {} end
 function GameTooltip:IsOwned(f) return self.owner == f end
 function GameTooltip:SetHyperlink(link) self.link, self.sets = link, (self.sets or 0) + 1 end
+
+SIM_SECURITY = SIM_INSTALL_SECURITY(methods, function()
+	local out = {}
+	for i = 1, #FRAMES do
+		if FRAMES[i].isProtected then out[#out + 1] = FRAMES[i] end
+	end
+	return out
+end, function(f) f.isProtected = true end)

@@ -51,7 +51,7 @@ fn bags(test: impl FnOnce(&mut Simulator)) {
     sim.exec("assert(not LUA_ERRORS[1],LUA_ERRORS[1])").unwrap();
     test(&mut sim);
     sim.exec(
-        "local d=Diagnostics() assert(not d.errors[1],d.errors[1]) assert(not d.problems[1],d.problems[1])",
+        "assert(not SIM_REFUSED[1], SIM_REFUSED[1]) local d=Diagnostics() assert(not d.errors[1],d.errors[1]) assert(not d.problems[1],d.problems[1])",
     )
     .unwrap();
 }
@@ -101,7 +101,7 @@ fn layout() {
         sim.exec("bags.prompts[1]:SetWidth(140) bags:Prompt() checkFit(934) BEFORE=bags:GetScale()")
             .unwrap();
         sim.combat(true).unwrap();
-        sim.exec("UIParent:SetSize(1280,1080) bags.prompts[1]:SetWidth(70) bags:Prompt()")
+        sim.exec("SIM_SECURE(UIParent.SetSize,UIParent,1280,1080) bags.prompts[1]:SetWidth(70) bags:Prompt()")
             .unwrap();
         sim.event("DISPLAY_SIZE_CHANGED", ()).unwrap();
         sim.exec("assert(bags:GetScale()==BEFORE and bags:GetHeight()==934)")
