@@ -1,45 +1,52 @@
 -- Freeze map, clock and plate state together. The journal reserves the line while
 -- Height reads anchors. A service opening is its own observation even when its
 -- inventory was already known or no map assignment is available. A transient
--- height block (e.g. a shown tooltip when clicking an NPC) retries once clear
--- while the player has not moved or fallen.
+-- height block (e.g. a shown tooltip when clicking an NPC) holds the record and
+-- retries once clear while the player has not moved or fallen, writing it once.
 local H = Harvest
 local state = H.State("Path")
 local live = {}
-H.Hook("reset", "Path", function() live.sample, state.map, state.retry = nil, nil, nil end)
-H.Hook("close", "Path", function() state.retry = nil end)
 local PERIOD = 0.5
 local RETRY = 0.15
 local MOVED = 5
 local RETRYABLE = { tooltip = true, busy = true, dungeonnav = true, restore = true }
 
+local function flushRetry()
+	local r = state.retry
+	if not r then return end
+	state.retry = nil
+	H.Write(r)
+end
+
+H.Hook("reset", "Path", function() live.sample, state.map, state.retry = nil, nil, nil end)
+H.Hook("close", "Path", flushRetry)
+
 local function record(rec, stationary)
 	local waiting, why = H.Height(H.Fixed, rec, stationary)
-	H.Count((rec.kind == "at" and "path" or rec.kind) .. "." .. (waiting and "free" or why))
+	H.Count("path." .. (waiting and "free" or why))
 	if not waiting then
-		if stationary then
-			state.sample = state.sample - 1
-		else
-			H.Write(rec)
-		end
+		if stationary then state.sample = state.sample - 1 else H.Write(rec) end
 	end
-	return waiting, why
 end
 
 function H.Interaction(what, unit, repair)
 	local src, id, guid = H.Source(unit, "interaction")
 	if not src and guid ~= false then return end
-	state.retry = nil
+	flushRetry()
 	H.CancelHeight()
 	local map, x, y = H.Place()
 	local c, north, west = H.World()
 	local rec = { kind="interaction", what=what, src=src, id=id, repair=repair, map=map, x=x, y=y,
 		art=map and H.Read("interaction.art", C_Map.GetMapArtID(map)), inst=c, north=north, west=west,
 		ms=math.floor(GetTime()*1000 + 0.5) }
-	local waiting, why = record(rec)
-	if not waiting and RETRYABLE[why] and src and id and map and c and north and west then
-		state.retry = { what=what, src=src, id=id, repair=repair, map=map, x=x, y=y,
-			art=rec.art, inst=c, north=north, west=west }
+	local waiting, why = H.Height(H.Fixed, rec)
+	H.Count("interaction." .. (waiting and "free" or why))
+	if not waiting then
+		if RETRYABLE[why] and src and id and map and c and north and west then
+			state.retry = rec
+		else
+			H.Write(rec)
+		end
 	end
 	return rec, guid
 end
@@ -55,7 +62,7 @@ H.Events("Path.services", {
 			H.Interaction(what, what == "questGiver" and "questnpc" or "npc")
 		end
 	end,
-	PLAYER_LEAVING_WORLD = function() state.map, state.retry = nil, nil end,
+	PLAYER_LEAVING_WORLD = function() flushRetry() state.map = nil end,
 })
 
 local function snapshot(m, x, y)
@@ -77,27 +84,22 @@ end
 
 local function retryInteraction()
 	local r = state.retry
-	if not r then return false end
-	if not H.Started() or not H.Recording() then state.retry = nil return false end
+	if not r then return end
+	if not H.Started() or not H.Recording() then return flushRetry() end
 	local c, north, west = H.World()
 	local map = H.Read("place.map", C_Map.GetBestMapForUnit("player"))
 	if c ~= r.inst or north ~= r.north or west ~= r.west or map ~= r.map
 		or H.Read("height.falling", IsFalling()) ~= false then
-		state.retry = nil
-		return false
+		return flushRetry()
 	end
-	if H.HeightBusy() then return false end
-	local rec = { kind="interaction", what=r.what, src=r.src, id=r.id, repair=r.repair,
-		map=r.map, x=r.x, y=r.y, art=r.art, inst=r.inst, north=r.north, west=r.west,
-		ms=math.floor(GetTime()*1000 + 0.5) }
-	local waiting, why = H.Height(H.Fixed, rec, true)
+	if H.HeightBusy() then return end
+	local waiting, why = H.Height(H.Fixed, r)
 	if waiting then
 		H.Count("interaction.retry")
 		state.retry = nil
-		return true
+	elseif not RETRYABLE[why] then
+		flushRetry()
 	end
-	if not RETRYABLE[why] then state.retry = nil end
-	return false
 end
 
 local function look()
@@ -118,12 +120,13 @@ local function look()
 end
 
 local wait, retryWait = 0, 0
-local function run(fn)
+local function run(fn, flag, onError)
 	local ok, err = pcall(fn)
-	if ok then state.failed = nil return true end
+	if ok then state[flag] = nil return end
+	if onError then onError() end
 	H.Count("path.failed")
-	if not state.failed then
-		state.failed = true
+	if not state[flag] then
+		state[flag] = true
 		error(err, 0)
 	end
 end
@@ -133,10 +136,7 @@ H.Update("Path", function(_, elapsed)
 		retryWait = retryWait + elapsed
 		if retryWait >= RETRY then
 			retryWait = 0
-			if not run(retryInteraction) then
-				state.retry = nil
-				return
-			end
+			run(retryInteraction, "retryFailed", flushRetry)
 		end
 	else
 		retryWait = 0
@@ -144,5 +144,5 @@ H.Update("Path", function(_, elapsed)
 	wait = wait + elapsed
 	if wait < PERIOD then return end
 	wait = 0
-	run(look)
+	run(look, "failed")
 end)
