@@ -239,6 +239,7 @@ mod tests {
             spent: commands::Spent::default(),
             live: None,
             said: None,
+            attachments: 0,
         }
     }
 
@@ -251,6 +252,7 @@ mod tests {
             agents: commands::agents(),
             default_worker: crate::model::DEFAULT_WORKER,
             priorities: crate::model::PRIORITIES,
+            attachment_mimes: crate::store::attachment_mimes(),
             new_cards: Default::default(),
             paused: false,
             hold: None,
@@ -286,6 +288,7 @@ mod tests {
                 agents: commands::agents(),
                 default_worker: crate::model::DEFAULT_WORKER,
                 priorities: crate::model::PRIORITIES,
+                attachment_mimes: crate::store::attachment_mimes(),
                 new_cards: Default::default(),
                 paused: false,
                 hold: None,
