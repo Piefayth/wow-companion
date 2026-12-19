@@ -115,8 +115,8 @@ pub fn work(
          \x20 - **Code change** (commits on this branch): checked, reviewed, and merged onto `{base}` (anything left uncommitted is committed for you when you end your turn). \
          Do NOT edit or commit repository files unless the card asks for a code change. \
          The reviewer will reject any diff containing: {BAR}. Self-check your diff against that bar before finishing. \
-         Before ending a code-change turn, run `wc-dev lint`, `wc-dev verify --plan --changed --base {base}` (to see which suites your edits affect), and targeted tests for those suites (pass `--release --locked` on `wc-dev cargo test` to reuse warm release artifacts). \
-         Do not run `wc-dev verify` itself: when you end your turn, the orchestrator merges `{base}` into the branch and runs {checks}, and any failure comes back to you in this same session.\n\
+         While iterating, run only the tests you wrote or changed, by name (`wc-dev cargo test --release --locked ... -- <name>`); never a whole suite through raw `cargo test`. \
+         Before ending a code-change turn, run `wc-dev lint` and `wc-dev verify --changed --base {base}`: the same check the orchestrator runs, recorded in this worktree, so when you end your turn and it merges `{base}` and runs {checks}, every suite `{base}` did not change is reused instead of run again. Any failure comes back to you in this same session.\n\
          \x20 - **Files for the player to view** (reports, designs, research, screenshots, benchmarks, interactive HTML): write them into `${OUTPUTS_ENV}` (`{out_path}`). \
          They are shown on the board; if you make no commits on the branch, nothing is checked or merged.\n\
          \x20 - **Action to run for the player** (migrations, installs, cleanup, machine or repo side effects): write an executable PowerShell script `${OUTPUTS_ENV}\\{APPLY_SCRIPT}` (`{out_path}\\{APPLY_SCRIPT}`) and describe in plain language what it will do in your closing message. \
@@ -264,7 +264,7 @@ mod tests {
             p.contains("SPEC")
                 && p.contains("FAIL x")
                 && p.contains("`wc-dev lint`")
-                && p.contains("verify --plan --changed")
+                && p.contains("wc-dev verify --changed --base main")
                 && p.contains("Follow-ups:")
                 && p.contains(BAR)
                 && p.contains(OUTPUTS_ENV)
