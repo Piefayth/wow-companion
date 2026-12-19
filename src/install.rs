@@ -5,6 +5,35 @@
 use std::{fs, io, path::{Path, PathBuf}};
 use crate::{bells::{self, bell_name, SETS, SLOTS}, channel::{slot_name, slot_toc, SLOT_XML}, context::{ADDON, AGENT, LINK, BUILD_FILE, installed_build}, inbox, modules};
 
+fn rebuild_modules_from(modules_dir: &Path, addons: Option<&Path>) -> io::Result<()> {
+    let settings = wow_companion_settings::Settings::read()?;
+    if settings.get("agent") == Some(wow_companion_settings::AGENT_OFF) {
+        return Ok(());
+    }
+    let installed = addons
+        .map(PathBuf::from)
+        .or_else(|| settings.get("addons").map(PathBuf::from))
+        .filter(|path| path.join(AGENT).is_dir());
+    modules::regenerate_from(modules_dir, installed.as_deref(), crate::ledger::on_disk()?.module_rev())
+}
+
+/// Rebuild `Modules.lua` in the repo and, if installed, in `addons` (defaulting to the
+/// `addons` folder configured in `settings.toml`). Skips when `agent = "off"`.
+pub(crate) fn rebuild_modules(addons: Option<&Path>) -> io::Result<()> {
+    rebuild_modules_from(&modules::dir()?, addons)
+}
+
+/// Migrate legacy `<program>/player` into `<data_home>/player` once when safe, rebuilding
+/// `Modules.lua` before removing the legacy folder so a rebuild failure rolls back and
+/// retries on the next run. Returns `true` when a migration (and rebuild) ran.
+pub(crate) fn ensure_player_data(addons: Option<&Path>) -> io::Result<bool> {
+    if let Some((dir, migrated)) = crate::data::migrate_legacy(|dest| rebuild_modules_from(&dest.join("modules"), addons))? {
+        println!("migrated {migrated} legacy player file(s) into {}", dir.display());
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 pub(crate) fn install(addons: &Path) -> io::Result<()> {
     let suite = wow_companion_settings::home().join("addon");
     let settings = wow_companion_settings::Settings::read()?;
@@ -15,9 +44,12 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
     plan.extend((1..=SLOTS).map(slot_name));
     let mut files = snapshot(&suite, &all)?;
     verify_release(&suite, &files)?;
+    let migrated = ensure_player_data(Some(addons))?;
     let ownership = wow_companion_settings::changes::Install::open(addons, &plan)?;
     if agents {
-        modules::regenerate(None, crate::ledger::on_disk()?.module_rev())?;
+        if !migrated {
+            modules::regenerate(None, crate::ledger::on_disk()?.module_rev())?;
+        }
         files.insert(format!("{AGENT}/Modules.lua"), fs::read(suite.join(AGENT).join("Modules.lua"))?);
     }
     let build = build_id(&suite, &files, &names);

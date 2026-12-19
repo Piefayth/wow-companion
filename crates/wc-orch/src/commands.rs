@@ -374,7 +374,7 @@ pub struct Status {
     /// The agent working a card that names none.
     pub default_worker: &'static str,
     /// A card's priorities, most urgent first.
-    pub priorities: [&'static str; 4],
+    pub priorities: &'static [&'static str],
     /// Accepted attachment MIME types (`store::attachment_mimes`).
     pub attachment_mimes: Vec<&'static str>,
     /// Who works and reviews the cards the player adds.
@@ -532,16 +532,38 @@ pub struct BranchNow {
     pub diffstat: String,
 }
 
+fn parse_commits(out: String) -> Vec<(String, String)> {
+    out.lines().filter_map(|l| l.split_once('\t').map(|(h, s)| (h.to_string(), s.to_string()))).collect()
+}
+
 fn branch_now(repo: &std::path::Path, base: &str, branch: &str) -> BranchNow {
     if !repo.exists() || !git::git_ok(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]) {
         return BranchNow::default();
     }
-    let commits = git::git(repo, &["log", "--no-merges", "--format=%h\t%s", "-n", "20", &format!("{base}..{branch}")])
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| l.split_once('\t').map(|(h, s)| (h.to_string(), s.to_string())))
-        .collect();
+    let commits = parse_commits(
+        git::git(repo, &["log", "--no-merges", "--format=%h\t%s", "-n", "20", &format!("{base}..{branch}")]).unwrap_or_default(),
+    );
     let diffstat = git::git(repo, &["diff", "--stat", &format!("{base}...{branch}")]).unwrap_or_default();
+    BranchNow { commits, diffstat }
+}
+
+fn landed_now(repo: &std::path::Path, commit: &str) -> BranchNow {
+    if !repo.exists() || !git::git_ok(repo, &["rev-parse", "--verify", "--quiet", &format!("{commit}^{{commit}}")]) {
+        return BranchNow::default();
+    }
+    let commits = if git::git_ok(repo, &["rev-parse", "--verify", "--quiet", &format!("{commit}^2")]) {
+        parse_commits(
+            git::git(repo, &["log", "--no-merges", "--format=%h\t%s", "-n", "20", &format!("{commit}^1..{commit}^2")])
+                .unwrap_or_default(),
+        )
+    } else {
+        parse_commits(git::git(repo, &["log", "--format=%h\t%s", "-n", "1", commit]).unwrap_or_default())
+    };
+    let diffstat = if git::git_ok(repo, &["rev-parse", "--verify", "--quiet", &format!("{commit}^1")]) {
+        git::git(repo, &["diff", "--stat", &format!("{commit}^1"), commit]).unwrap_or_default()
+    } else {
+        git::git(repo, &["show", "--stat", "--format=", commit]).unwrap_or_default()
+    };
     BranchNow { commits, diffstat }
 }
 
@@ -596,7 +618,11 @@ pub fn card(store: &Store, id: &str) -> Result<CardDetail> {
         })
         .map(|(_, other)| other.id.clone())
         .collect();
-    let branch = branch_now(std::path::Path::new(&view.queue.policy.repo), &view.queue.policy.base_branch, &task.branch_name());
+    let repo = std::path::Path::new(&view.queue.policy.repo);
+    let branch = match &state.stage {
+        Stage::Landed { commit } => landed_now(repo, commit),
+        _ => branch_now(repo, &view.queue.policy.base_branch, &task.branch_name()),
+    };
     Ok(CardDetail {
         spec: store.spec(task),
         journal: store.journal(id)?,
@@ -660,6 +686,18 @@ mod tests {
         assert_eq!(b.commits.len(), 1);
         assert_eq!(b.commits[0].1, "First change");
         assert!(b.diffstat.contains("a.txt"), "{}", b.diffstat);
+
+        // Once landed and the branch is deleted, landed_now reads the same commits and diffstat from the merge commit.
+        g(&["checkout", "--", "a.txt"]);
+        g(&["merge", "--no-ff", "-q", "-m", "Merge orch/c1", "orch/c1"]);
+        let merged = g(&["rev-parse", "--short", "HEAD"]).trim().to_string();
+        g(&["branch", "-d", "orch/c1"]);
+        assert_eq!(branch_now(&root, "main", "orch/c1"), BranchNow::default());
+        let l = landed_now(&root, &merged);
+        assert_eq!(l.commits.len(), 1);
+        assert_eq!(l.commits[0].1, "First change");
+        assert!(l.diffstat.contains("a.txt"), "{}", l.diffstat);
+        assert_eq!(landed_now(&root, "unknown"), BranchNow::default());
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -65,7 +65,7 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
         }
     }
     // the player's data: committed after every agent run and by the watcher (src/data.rs)
-    let data = crate::data::dir();
+    let data = crate::data::path()?;
     match crate::data::state(&data) {
         Err(err) => line(false, "player data", &err.to_string()),
         Ok(None) => line(false, "player data", &format!("{} is not a repository yet: the first agent run or the watcher makes it", data.display())),

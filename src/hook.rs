@@ -100,7 +100,7 @@ pub(crate) fn stop() -> io::Result<()> {
 
 /// What the agent is told while conversation `slot`'s notes are over the cap; None under it.
 pub(crate) fn notes_over(slot: &str) -> Option<String> {
-    let notes = crate::data::notes_file(slot);
+    let notes = crate::data::notes_file(slot).ok()?;
     let size = std::fs::metadata(&notes).map(|meta| meta.len()).unwrap_or(0);
     (size > NOTES_CAP).then(|| {
         format!(
