@@ -650,7 +650,7 @@ mod tests {
         let launched = |job: &str, kind| Event::Launched { job: job.into(), kind, slot: "slot-1".into() };
         let journal = [
             at(10, launched("1", JobKind::Work)),
-            at(70, Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![] } }),
+            at(70, Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![] }, tokens: 0 }),
             at(80, launched("2", JobKind::Check)),
             at(100, Event::Lost { job: "2".into() }),
             at(110, Event::Granted { answer: None }),
@@ -885,11 +885,11 @@ mod tests {
 
         let done = enqueue(&store, "Done Card", "P2", None, &[], &[], false).unwrap();
         store.record(&done, Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() }).unwrap();
-        store.record(&done, Event::Finished { job: "j1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![] } }).unwrap();
+        store.record(&done, Event::Finished { job: "j1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![] }, tokens: 0 }).unwrap();
         store.record(&done, Event::Launched { job: "j2".into(), kind: JobKind::Check, slot: "slot-1".into() }).unwrap();
-        store.record(&done, Event::Finished { job: "j2".into(), outcome: Outcome::Passed { base: "b".into(), head: "h".into() } }).unwrap();
+        store.record(&done, Event::Finished { job: "j2".into(), outcome: Outcome::Passed { base: "b".into(), head: "h".into() }, tokens: 0 }).unwrap();
         store.record(&done, Event::Launched { job: "j3".into(), kind: JobKind::Merge, slot: "merge".into() }).unwrap();
-        store.record(&done, Event::Finished { job: "j3".into(), outcome: Outcome::Landed { commit: "abc".into() } }).unwrap();
+        store.record(&done, Event::Finished { job: "j3".into(), outcome: Outcome::Landed { commit: "abc".into() }, tokens: 0 }).unwrap();
         assert!(add_blocker(&store, &c, &done).is_err());
         assert!(add_blocker(&store, &done, &c).is_err());
 

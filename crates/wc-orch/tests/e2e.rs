@@ -417,9 +417,9 @@ fn ready(w: &World, ids: &[&str]) {
         git(&dir, &["checkout", "-q", "--detach"]).unwrap();
         for e in [
             Event::Launched { job: format!("w-{id}"), kind: JobKind::Work, slot: "slot-1".into() },
-            Event::Finished { job: format!("w-{id}"), outcome: Outcome::Worked { session: None, head: head.clone(), summary: String::new(), attachments: vec![] } },
+            Event::Finished { job: format!("w-{id}"), outcome: Outcome::Worked { session: None, head: head.clone(), summary: String::new(), attachments: vec![] }, tokens: 0 },
             Event::Launched { job: format!("c-{id}"), kind: JobKind::Check, slot: "slot-1".into() },
-            Event::Finished { job: format!("c-{id}"), outcome: Outcome::Passed { base: "an older base".into(), head } },
+            Event::Finished { job: format!("c-{id}"), outcome: Outcome::Passed { base: "an older base".into(), head }, tokens: 0 },
         ] {
             w.store.record(id, e).unwrap();
         }
@@ -514,6 +514,7 @@ fn worker_and_reviewer_summaries_are_saved_in_the_journal() {
             if req.prompt.starts_with("You review") {
                 return Report {
                     last_message: r#"{"verdict":"approve","summary":"Looks clean and matches the spec."}"#.into(),
+                    tokens: 24_000,
                     ..Default::default()
                 };
             }
@@ -521,6 +522,7 @@ fn worker_and_reviewer_summaries_are_saved_in_the_journal() {
             Report {
                 session: Some("sess-sum".into()),
                 last_message: "Committed change.\n\n- Added sum.txt\n- Verified locally".into(),
+                tokens: 150_000,
                 ..Default::default()
             }
         },
@@ -539,6 +541,9 @@ fn worker_and_reviewer_summaries_are_saved_in_the_journal() {
     });
     assert_eq!(worked, Some("Committed change.\n\n- Added sum.txt\n- Verified locally"));
     assert_eq!(approved, Some("Looks clean and matches the spec."));
+    assert_eq!(detail.state.tally.tokens, 174_000);
+    let st = commands::status(&w.store, None).unwrap();
+    assert_eq!(st.cards[0].state.tally.tokens, 174_000);
 }
 
 #[test]

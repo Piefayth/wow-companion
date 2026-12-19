@@ -164,12 +164,16 @@
     body:not([data-tab=landed]) .col.landed { display: none; }
   }
 
-  /* A card is a card when it is doing something or asks something; otherwise it is a row in a list. */
+  /* Active, alert, and landed items are cards; queued and parked items are rows in a list. */
   .card {
     background: var(--raised); border: 1px solid var(--line); border-radius: 12px;
     padding: 12px 16px 16px; cursor: pointer; min-width: 0; margin-bottom: 12px;
   }
   .card.alert { border-color: #6a3039; }
+  .card.landed { padding: 12px 16px; }
+  .card.landed .title { font-size: 14px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .card.landed .foot { margin-top: 8px; padding-top: 8px; align-items: baseline; font-variant-numeric: tabular-nums; }
+  .card.landed .commit { margin-left: auto; font-size: 11px; color: var(--faint); }
   @media (hover: hover) { .card:hover, .row:hover { background: #1f2631; } }
   .row {
     background: var(--raised); border: 1px solid var(--line); border-top-color: var(--line-soft);
@@ -185,7 +189,6 @@
   .meta .id { font-family: var(--mono); font-size: 11px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .meta .att-cnt { flex: none; white-space: nowrap; font-size: 11px; color: var(--blue-t); }
   .meta .state { margin-left: auto; flex: none; font-weight: 600; white-space: nowrap; }
-  .meta .dur { color: var(--muted); font-variant-numeric: tabular-nums; }
   .pri { flex: none; font-size: 11px; font-weight: 700; letter-spacing: .02em; }
   .p0 { color: var(--red-t); } .p1 { color: var(--amber-t); } .p2 { color: var(--blue-t); }
   .p3 { color: var(--purple-t); } .p4 { color: var(--muted); }
@@ -522,9 +525,9 @@ function fmtBytes(n) {
   return Math.max(1, Math.round(n / 1024)) + ' KB';
 }
 function fmtTokens(n) {
-  if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
-  if (!n) return '0';
-  return Math.round(n / 1000) + 'k';
+  if (n >= 999500) return (n / 1e6).toFixed(1) + 'M';
+  if (n >= 1000) return Math.round(n / 1000) + 'k';
+  return String(n || 0);
 }
 const plural = (n, one, many) => `<b>${n}</b> ${n === 1 ? one : many || one + 's'}`;
 function priClass(p) {
@@ -1105,16 +1108,19 @@ function patchColumn(host, items) {
   for (const el of old.values()) el.remove();
 }
 
+function landedFacts(c) {
+  const total = spentTotal(c);
+  const tokens = c.state.tally.tokens || 0;
+  const facts = [];
+  if (total) facts.push(`<span><b>${fmtDur(total)}</b></span>`);
+  if (tokens) facts.push(`<span><b>${fmtTokens(tokens)}</b> tokens</span>`);
+  return facts;
+}
 // What a card is doing, in a word and its tone.
 function stateOf(c) {
   const s = c.state, kind = s.running && s.running.kind;
   if (c.column === 'you') return needsYou(c) ? [STAGE_LABEL[s.stage], 's-ask'] : ['Parked', 's-quiet'];
   if (c.column === 'archived') return ['Archived', 's-quiet'];
-  if (c.column === 'landed') {
-    const total = spentTotal(c);
-    const dur = total ? `<span class="dur">${fmtDur(total)}</span> · ` : '';
-    return [`${dur}<code>${esc(String(s.commit).slice(0, 9))}</code>`, 's-quiet'];
-  }
   if (c.column === 'queued') return c.waiting ? ['', ''] : ['Launching', 's-ok'];
   if (kind === 'work') return [WORK_DOING[s.work_reason] || 'Working', s.work_reason === 'fix_merge' ? 's-merge' : 's-run'];
   if (kind) return [DOING[kind], kind === 'merge' ? 's-merge' : 's-run'];
@@ -1122,7 +1128,7 @@ function stateOf(c) {
   return [s.stage === 'ready' ? 'Ready to merge' : 'Waiting', 's-wait'];
 }
 function metaHtml(c) {
-  const [word, tone] = c.column === 'in_flight' ? ['', ''] : stateOf(c);
+  const [word, tone] = c.column === 'in_flight' || c.column === 'landed' ? ['', ''] : stateOf(c);
   const att = c.attachments ? `<span class="att-cnt">${c.attachments === 1 ? '1 image' : `${c.attachments} images`}</span>` : '';
   return `<div class="meta">${priHtml(c.task.priority)}<span class="id">${esc(c.task.id)}</span>${att}${word ? `<span class="state ${tone}">${word}</span>` : ''}</div>`;
 }
@@ -1146,6 +1152,11 @@ function renderCard(c, graph) {
       ${c.said ? `<div class="said">${mdInline(c.said)}</div>` : ''}
       <div class="foot">${foot.join('')}</div>
     </article>`;
+  }
+  if (c.column === 'landed') {
+    const foot = landedFacts(c);
+    foot.push(`<code class="commit">${esc(String(s.commit).slice(0, 9))}</code>`);
+    return `<article class="card landed" ${open}>${head}<div class="foot">${foot.join('')}</div></article>`;
   }
   const why = c.column === 'queued' && c.waiting ? `<div class="meta">${esc(c.waiting)}</div>` : '';
   return `<article class="row" ${open}>${head}${why}</article>`;
@@ -1242,8 +1253,8 @@ function nowHtml(c) {
     return `<div class="status"><div class="status-head">Archived<span>${esc(archiveExpiry(c, STATE.archive_days))}</span></div>${grantHtml(c)}</div>`;
   }
   if (c.column === 'landed') {
-    const total = spentTotal(c);
-    return `<div class="status"><div class="status-head">Landed<span>at <code>${esc(s.commit)}</code> · ${fmtTs(c.since)}${total ? ` · ${fmtDur(total)}` : ''}</span></div></div>`;
+    const facts = landedFacts(c);
+    return `<div class="status"><div class="status-head">Landed<span>at <code>${esc(s.commit)}</code> · ${fmtTs(c.since)}</span></div>${facts.length ? `<div class="facts-line">${facts.join('')}</div>` : ''}</div>`;
   }
   if (c.column === 'queued') {
     return `<div class="status"><div class="status-head">Queued</div><div class="facts-line"><span>${esc(c.waiting || 'Launching')}</span></div></div>`;

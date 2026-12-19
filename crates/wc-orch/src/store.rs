@@ -606,7 +606,7 @@ mod tests {
         let task = Task { id: "a".into(), title: "A".into(), ..Default::default() };
         let policy = Policy::default();
         store.record("a", Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() })?;
-        store.record("a", Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![] } })?;
+        store.record("a", Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![] }, tokens: 0 })?;
         assert_eq!(store.state(&task, &policy)?.stage, Stage::Check);
         assert_eq!(store.journal("a")?.len(), 2);
         assert!(store.journal("missing")?.is_empty());
