@@ -45,9 +45,10 @@ pub(crate) fn start() -> io::Result<()> {
         }
         let source = env::current_exe()?;
         let copy = crate::restart::copy_aside(&source, &format!("watch-{}", std::process::id()))?;
-        let mut command = std::process::Command::new(&copy);
-        command.arg("start").env(WATCHER, "1").env(wow_companion_settings::WATCH_SOURCE, &source);
-        platform::hide_window(&mut command).spawn()?;
+        // Outside the caller's job, holding none of its handles: the watcher outlives whatever ran
+        // `start` (a shell, an agent's tool call), and refuses rather than stay tied to it.
+        wc_tickets::start_detached(&copy, &["start"], &[(WATCHER, "1".as_ref()), (wow_companion_settings::WATCH_SOURCE, source.as_os_str())])
+            .map_err(|e| io::Error::other(format!("cannot start the watcher detached ({e}); run `wow-companion start` from a normal shell")))?;
         println!("started: the companion wakes when WoW starts; its icon is in the notification area");
         return Ok(());
     }
