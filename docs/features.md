@@ -107,7 +107,7 @@ Simple Controller suite (Bars, Wheels, Keyboard, Bags, Spin, Interact, QuickCast
 ## Decisions before shipping (the player, 2026-12-02)
 
 1. **Agent has unrestricted PC access** and can rewrite the companion itself (`--dangerously-skip-permissions`, cwd is the release). Decided: the friend agrees; a permission design is a later task.
-2. **Harvest records play by default, even in dictation-only installs** (Loot requires it), including the map path; kept forever on the PC, unbounded in the game save. Decided: as is.
+2. **Harvest records play by default, even in dictation-only installs** (Loot requires it), including the map path. Harvest drops closed chunks once the Compendium verifies its checkpoint and, when Link is installed, the PC confirms its copy.
 3. **Standing scan errand** (`Remind.lua`, four fixed daily slots for L2's day-night study). Decided: does not ship; removed (Blizzard's hourly data covers the study).
 4. **"Conversation tab looks" button** (`ConvTrial.lua`). Decided: does not ship; gone with the pick (round 7's M2, 2026-12-02).
 5. **Claude usage**: Opus by default, up to 4 x 60 turns a request, idle compactions. Decided: the player warns the friend (smaller plan).

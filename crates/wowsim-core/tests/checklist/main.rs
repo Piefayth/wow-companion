@@ -10,6 +10,8 @@ use std::{
 };
 use wowsim_core::vm::Snapshot;
 mod support;
+#[path = "../shared/limits.rs"]
+mod limits;
 use support::*;
 mod journal;
 use journal::Random;
