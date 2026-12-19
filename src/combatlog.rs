@@ -380,10 +380,7 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
     let path = wow_companion_settings::resolve_dir()?.join("combatlog/read.json");
     match args {
         [a] if a == "read" => {
-            let settings = wow_companion_settings::Settings::load();
-            let client = settings
-                .get("addons")
-                .and_then(|a| wow_companion_settings::client_dir(Path::new(a)))
+            let client = wow_companion_settings::configured_client_dir()
                 .ok_or_else(|| io::Error::other("no client installed"))?;
             update(&path, &client.join("Logs"))?;
         }

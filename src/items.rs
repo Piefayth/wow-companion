@@ -1659,9 +1659,8 @@ pub(crate) fn load() -> io::Result<Arc<Census>> {
     let build = gamedata::game_build()?;
     prepare_inputs(&build)?;
     let home = settings::resolve_dir()?;
-    let cfg = settings::Settings::load();
-    let client = cfg.get("addons").and_then(|a| settings::client_dir(Path::new(a)));
-    load_in(&home, client, &CACHED, &build)
+    let client = settings::configured_client_dir();
+    load_in(&home, client.as_deref(), &CACHED, &build)
 }
 
 pub(crate) fn resolve_ids(text: &str) -> io::Result<Vec<u32>> {
@@ -2508,9 +2507,8 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
         }
         Some("bake-build") => {
             let home = settings::resolve_dir()?;
-            let cfg = settings::Settings::load();
-            let client = cfg.get("addons").and_then(|a| settings::client_dir(Path::new(a)));
-            let build = gamedata::bake_build(&home, client)?;
+            let client = settings::configured_client_dir();
+            let build = gamedata::bake_build(&home, client.as_deref())?;
             println!("{build}");
             Ok(())
         }

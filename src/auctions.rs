@@ -1443,7 +1443,7 @@ fn refresh(base: &Path, cfg: &BlizzardConfig, selected: impl Fn(u32) -> bool) ->
             "prune: {held} expired files still open elsewhere, left for the next tick\n"
         ));
     }
-    if let Some(addons) = Settings::load().get("addons").map(PathBuf::from)
+    if let Some(addons) = wow_companion_settings::addons_dir()
         && addons.join("WowCompanion_Market").is_dir()
     {
         let history = load_saved_market_history()?;

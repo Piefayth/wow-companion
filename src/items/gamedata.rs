@@ -11,7 +11,7 @@ use std::{
     time::Instant,
 };
 
-use wow_companion_settings::{self as settings, Settings};
+use wow_companion_settings as settings;
 
 const USER_AGENT: &str = "wow-companion gamedata";
 
@@ -34,8 +34,7 @@ pub(crate) fn with_deadline<T>(deadline: Instant, f: impl FnOnce() -> io::Result
 
 /// `.build.info` beside the `_forever_` client folder.
 pub(crate) fn build_info_path() -> Option<PathBuf> {
-    let settings = Settings::load();
-    build_info_from_client(settings::client_dir(Path::new(settings.get("addons")?))?)
+    build_info_from_client(&settings::configured_client_dir()?)
 }
 
 pub(crate) fn build_info_from_client(client: &Path) -> Option<PathBuf> {

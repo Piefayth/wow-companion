@@ -118,9 +118,7 @@ impl Evidence {
 
 pub(crate) fn bake() -> io::Result<()> {
     let base = wow_companion_settings::resolve_dir()?;
-    let settings = wow_companion_settings::Settings::load();
-    let client = settings.get("addons").and_then(|a| wow_companion_settings::client_dir(Path::new(a)));
-    let target = gamedata::bake_build(&base, client)?;
+    let target = gamedata::bake_build(&base, wow_companion_settings::configured_client_dir().as_deref())?;
     let mut evidence = Evidence::default();
     evidence.crowd(&base)?;
     let census = items::load()?;

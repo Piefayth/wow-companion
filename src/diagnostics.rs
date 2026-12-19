@@ -3,15 +3,12 @@ mod hairlines;
 mod triage;
 pub(crate) use hairlines::hairlines;
 pub(crate) use triage::{triage, houselog};
-use crate::{savedvars, strip, wire::Ask};
+use crate::{audit, savedvars, strip, wire::Ask};
 use std::{
     collections::BTreeMap,
-    fs, io,
-    path::Path,
-    thread,
-    time::{Duration, Instant, UNIX_EPOCH},
+    fs, io, thread,
+    time::{Duration, Instant},
 };
-use wow_companion_settings::Settings;
 
 const PAGE: usize = 6000;
 
@@ -207,38 +204,19 @@ pub(crate) fn audit(args: &[String]) -> io::Result<()> {
             _ => return Err(io::Error::other("expected --minutes N, --slot NAME or --grep TEXT")),
         }
     }
-    let now_ms = UNIX_EPOCH.elapsed().unwrap_or_default().as_millis();
-    let since = now_ms.saturating_sub((minutes * 60000.) as u128);
+    let since = audit::now_ms().saturating_sub((minutes * 60000.) as u128);
     let mut rows = Vec::new();
     let mut collect = |line: &str| {
-        let mut parts = line.splitn(5, ' ');
-        let Some(ms) = parts.next().and_then(|s| s.parse::<u128>().ok()) else {
+        let Some(entry) = audit::parse_line(line) else {
             return;
         };
-        if ms < since {
+        if entry.ms < since || slot.is_some_and(|s| s != entry.slot) || !line.to_lowercase().contains(&grep) {
             return;
         }
-        let (Some(side), Some(who), Some(what)) = (parts.next(), parts.next(), parts.next()) else {
-            return;
-        };
-        if slot.is_some_and(|s| s != who) || !line.to_lowercase().contains(&grep) {
-            return;
-        }
-        let detail = parts.next().unwrap_or_default();
-        rows.push((ms, side != "pc", format!("{side:4} {who:5} {what:7} {detail}")));
+        rows.push((entry.ms, !entry.is_pc(), entry.format()));
     };
-    let home = wow_companion_settings::resolve_dir()?;
-    for name in ["audit.old.log", "audit.log"] {
-        let path = home.join(name);
-        if path.try_exists()? {
-            for line in String::from_utf8_lossy(&fs::read(path)?).lines() {
-                collect(line);
-            }
-        }
-    }
-    if let Some(accounts) = Settings::load()
-        .get("addons")
-        .and_then(|a| wow_companion_settings::client_dir(Path::new(a)))
+    audit::read_lines(&mut collect)?;
+    if let Some(accounts) = wow_companion_settings::configured_client_dir()
         .map(|p| p.join("WTF/Account"))
         .filter(|p| p.is_dir())
     {
@@ -246,9 +224,9 @@ pub(crate) fn audit(args: &[String]) -> io::Result<()> {
             let path = entry?.path().join("SavedVariables/WowCompanion_Link.lua");
             if path.is_file()
                 && let Some(db) = savedvars::global(&savedvars::read(&path)?, "WowCompanionLinkDB")
-                && let Some(audit) = db.get("audit")
+                && let Some(saved) = db.get("audit")
             {
-                for (_, value) in audit.entries() {
+                for (_, value) in saved.entries() {
                     collect(&value.text());
                 }
             }

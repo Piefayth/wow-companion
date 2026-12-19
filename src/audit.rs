@@ -1,7 +1,15 @@
 //! One writer owns audit.log and timing.log. Timestamp at the source so a slow
 //! write cannot stall the pad or move an event in the player's timeline.
 
-use std::{fs::OpenOptions, io::{self, Write}, path::Path, sync::{OnceLock, mpsc}, thread, time::Duration};
+use std::{fs::OpenOptions, io::{self, Write}, path::{Path, PathBuf}, sync::{OnceLock, mpsc}, thread, time::Duration};
+
+const LOG: &str = "audit.log";
+const TIMING_LOG: &str = "timing.log";
+const PC_SIDE: &str = "pc";
+
+fn rotated(path: &Path) -> PathBuf {
+    path.with_extension("old.log")
+}
 
 enum Record {
     Line(&'static str, String),
@@ -36,13 +44,13 @@ pub(crate) fn close(limit: Duration) {
     if let Some(writer) = WRITER.get() { writer.close(limit); }
 }
 
-fn now_ms() -> u128 {
+pub(crate) fn now_ms() -> u128 {
     std::time::UNIX_EPOCH.elapsed().unwrap_or_default().as_millis()
 }
 
 pub(crate) fn mark(what: &str) {
     if let Some(writer) = WRITER.get() {
-        let _ = writer.0.send(Record::Line("timing.log", format!("{} {what}", now_ms())));
+        let _ = writer.0.send(Record::Line(TIMING_LOG, format!("{} {what}", now_ms())));
     }
 }
 
@@ -55,7 +63,7 @@ impl Writer {
         let ms = now_ms();
         let slot = wow_companion_voice::Slot::named(slot);
         let detail = detail.chars().take(240).collect::<String>().replace(['\n', '\r'], " ");
-        let _ = self.0.send(Record::Line("audit.log", format!("{ms} pc {slot} {what} {detail}")));
+        let _ = self.0.send(Record::Line(LOG, format!("{ms} {PC_SIDE} {slot} {what} {detail}")));
     }
 
     fn close(&self, limit: Duration) -> bool {
@@ -64,13 +72,55 @@ impl Writer {
     }
 }
 
+pub(crate) struct Entry<'a> {
+    pub(crate) ms: u128,
+    pub(crate) side: &'a str,
+    pub(crate) slot: &'a str,
+    pub(crate) what: &'a str,
+    pub(crate) detail: &'a str,
+}
+
+impl Entry<'_> {
+    pub(crate) fn is_pc(&self) -> bool {
+        self.side == PC_SIDE
+    }
+
+    pub(crate) fn format(&self) -> String {
+        format!("{:4} {:5} {:7} {}", self.side, self.slot, self.what, self.detail)
+    }
+}
+
+pub(crate) fn parse_line(line: &str) -> Option<Entry<'_>> {
+    let mut parts = line.splitn(5, ' ');
+    let ms = parts.next()?.parse().ok()?;
+    let (side, slot, what) = (parts.next()?, parts.next()?, parts.next()?);
+    let detail = parts.next().unwrap_or_default();
+    Some(Entry { ms, side, slot, what, detail })
+}
+
+pub(crate) fn read_lines(mut visit: impl FnMut(&str)) -> io::Result<()> {
+    read_lines_in(&wow_companion_settings::resolve_dir()?, &mut visit)
+}
+
+fn read_lines_in(dir: &Path, visit: &mut impl FnMut(&str)) -> io::Result<()> {
+    for path in [rotated(Path::new(LOG)), PathBuf::from(LOG)] {
+        let path = dir.join(path);
+        if path.try_exists()? {
+            for line in String::from_utf8_lossy(&std::fs::read(path)?).lines() {
+                visit(line);
+            }
+        }
+    }
+    Ok(())
+}
+
 fn append(path: &Path, line: &str) {
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(file, "{line}");
         // A busy week of evenings fits in 8 MiB.
         if file.metadata().is_ok_and(|m| m.len() > 8 << 20) {
             drop(file);
-            let _ = std::fs::rename(path, path.with_extension("old.log"));
+            let _ = std::fs::rename(path, rotated(path));
         }
     }
 }
@@ -113,14 +163,38 @@ mod tests {
     fn audit_and_timing_rotate_to_old_log() {
         let root = std::env::temp_dir().join(format!("wc-rotation-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
-        for name in ["audit.log", "timing.log"] {
+        for name in [LOG, TIMING_LOG] {
             let path = root.join(name);
             std::fs::File::create(&path).unwrap().set_len(8 << 20).unwrap();
             append(&path, "a");
-            assert_eq!(path.with_extension("old.log").metadata().unwrap().len(), (8 << 20) + 2);
+            assert_eq!(rotated(&path).metadata().unwrap().len(), (8 << 20) + 2);
             append(&path, "b");
             assert_eq!(std::fs::read(path).unwrap(), b"b\n");
         }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn read_lines_orders_rotated_before_current_and_parses_written_lines() {
+        let root = std::env::temp_dir().join(format!("wc-audit-read-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let dir = root.clone();
+        let writer = start(move |name, line| append(&dir.join(name), line)).unwrap();
+        writer.note("job", "", "first line");
+        assert!(writer.close(Duration::from_secs(2)));
+        std::fs::rename(root.join(LOG), rotated(&root.join(LOG))).unwrap();
+        let dir = root.clone();
+        let writer = start(move |name, line| append(&dir.join(name), line)).unwrap();
+        writer.note("job", "r1", "second line");
+        assert!(writer.close(Duration::from_secs(2)));
+        let mut lines = Vec::new();
+        read_lines_in(&root, &mut |line| lines.push(line.to_owned())).unwrap();
+        assert_eq!(lines.len(), 2);
+        let first = parse_line(&lines[0]).unwrap();
+        let second = parse_line(&lines[1]).unwrap();
+        assert!(first.is_pc() && first.slot == "main" && first.what == "job" && first.detail == "first line");
+        assert!(second.is_pc() && second.slot == "r1" && second.what == "job" && second.detail == "second line");
         std::fs::remove_dir_all(root).unwrap();
     }
 }

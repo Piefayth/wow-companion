@@ -12,9 +12,8 @@ use crate::savedvars::{self, Lua};
 /// All candidate ItemProbe SavedVariables files, sorted lexicographically by path.
 #[cfg(test)]
 pub(crate) fn probe_files() -> Vec<PathBuf> {
-    wow_companion_settings::Settings::load()
-        .get("addons")
-        .and_then(|a| wow_companion_settings::client_dir(Path::new(a)))
+    wow_companion_settings::configured_client_dir()
+        .as_deref()
         .map(probe_files_in)
         .unwrap_or_default()
 }

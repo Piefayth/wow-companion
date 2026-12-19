@@ -351,9 +351,7 @@ pub(crate) fn decode_record(fields: &[LayoutField], data: &[u8]) -> io::Result<H
 
 /// Find the client's `DBCache.bin`, `enUS` then `enGB` then any other locale folder.
 pub(crate) fn cache_path() -> Option<PathBuf> {
-    let settings = wow_companion_settings::Settings::load();
-    let client = settings.get("addons").and_then(|a| wow_companion_settings::client_dir(Path::new(a)))?;
-    cache_path_in(client)
+    cache_path_in(&wow_companion_settings::configured_client_dir()?)
 }
 
 pub(crate) fn cache_path_in(client: &Path) -> Option<PathBuf> {
