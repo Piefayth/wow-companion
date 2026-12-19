@@ -39,8 +39,8 @@
             "id": "j-mig-1",
             "head": "7f3a120",
             "ahead": 0,
-            "summary": "Prepared migration script `apply.ps1` with automatic backup before rewriting settings.toml.",
-            "outputs": ["apply.ps1", "plan.md"],
+            "summary": "1. Back up `%LOCALAPPDATA%\\wow-companion\\settings.toml` to `settings.toml.bak`.\n2. Rename legacy `panel_slots` keys to `panels`.\n3. Verify the migrated file parses cleanly with `wow-companion data-home`.",
+            "outputs": ["apply.ps1"],
             "plan": {
               "script": "apply.ps1",
               "description": "1. Back up `%LOCALAPPDATA%\\wow-companion\\settings.toml` to `settings.toml.bak`.\n2. Rename legacy `panel_slots` keys to `panels`.\n3. Verify the migrated file parses cleanly with `wow-companion data-home`."
@@ -49,7 +49,7 @@
             "effects": {}
           }
         ],
-        "tally": { "work": 1, "checks": 0, "reviews": 0, "merges": 0, "applies": 0, "lost": 0 },
+        "tally": { "work": 1, "checks": 0, "reviews": 0, "merges": 0, "after_merges": 0, "applies": 0, "lost": 0 },
         "feedback": [],
         "answers": [],
         "backlog": []
@@ -57,18 +57,18 @@
       "column": "you",
       "since": 1797643100,
       "waiting": null,
-      "spent": { "work": 92, "check": 0, "review": 0, "merge": 0, "apply": 0, "tokens": 64000 },
+      "spent": { "work": 92, "check": 0, "review": 0, "merge": 0, "after_merge": 0, "apply": 0, "tokens": 64000 },
       "live": null,
       "said": null,
       "attachments": 0,
       "branch": { "commits": [], "diffstat": "" },
       "output_revisions": [
-        { "job": "j-mig-1", "ts": 1797643100, "files": ["apply.ps1", "plan.md"] }
+        { "job": "j-mig-1", "ts": 1797643100, "files": ["apply.ps1"] }
       ],
       "spec": "# Migrate local companion settings to v2 schema\n\nWrite a safe, idempotent PowerShell migration script.",
       "journal": [
         { "ts": 1797643008, "event": "launched", "job": "j-mig-1", "kind": "work", "slot": "slot-2" },
-        { "ts": 1797643100, "event": "finished", "job": "j-mig-1", "outcome": { "outcome": "revision", "head": "7f3a120", "ahead": 0, "summary": "Prepared migration script.", "outputs": ["apply.ps1", "plan.md"], "plan": { "script": "apply.ps1", "description": "Backs up settings.toml and migrates keys." } } }
+        { "ts": 1797643100, "event": "finished", "job": "j-mig-1", "outcome": { "outcome": "revision", "head": "7f3a120", "ahead": 0, "summary": "Backs up settings.toml and migrates keys.", "outputs": ["apply.ps1"], "plan": { "script": "apply.ps1", "description": "Backs up settings.toml and migrates keys." } } }
       ],
       "feed": []
     },
@@ -106,7 +106,7 @@
             "effects": {}
           }
         ],
-        "tally": { "work": 2, "checks": 1, "reviews": 1, "merges": 0, "applies": 0, "lost": 0 },
+        "tally": { "work": 2, "checks": 1, "reviews": 1, "merges": 0, "after_merges": 0, "applies": 0, "lost": 0 },
         "feedback": [],
         "answers": [],
         "backlog": []
@@ -114,7 +114,7 @@
       "column": "in_flight",
       "since": 1797640000,
       "waiting": null,
-      "spent": { "work": 310, "check": 95, "review": 82, "merge": 0, "apply": 0, "tokens": 112000 },
+      "spent": { "work": 310, "check": 95, "review": 82, "merge": 0, "after_merge": 0, "apply": 0, "tokens": 112000 },
       "live": {
         "job": "j-work-2",
         "pid": 12345,
@@ -180,7 +180,7 @@
             "effects": {}
           }
         ],
-        "tally": { "work": 1, "checks": 0, "reviews": 0, "merges": 0, "applies": 0, "lost": 0 },
+        "tally": { "work": 1, "checks": 0, "reviews": 0, "merges": 0, "after_merges": 0, "applies": 0, "lost": 0 },
         "feedback": [],
         "answers": [],
         "backlog": []
@@ -188,7 +188,7 @@
       "column": "done",
       "since": 1797642800,
       "waiting": null,
-      "spent": { "work": 145, "check": 0, "review": 0, "merge": 0, "apply": 0, "tokens": 88500 },
+      "spent": { "work": 145, "check": 0, "review": 0, "merge": 0, "after_merge": 0, "apply": 0, "tokens": 88500 },
       "live": null,
       "said": null,
       "attachments": 0,

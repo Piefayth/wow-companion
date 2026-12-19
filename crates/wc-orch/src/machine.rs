@@ -32,8 +32,10 @@ pub enum JobKind {
     Check,
     /// A reviewer agent inspects the branch and casts a vote.
     Review,
-    /// The card is merged with others onto base, checked, and landed (+ after-merge effects).
+    /// The card is merged with others onto base, checked, and landed.
     Merge,
+    /// The policy's after-merge commands run in the main checkout after a merge.
+    AfterMerge,
     /// The engine runs the player-approved revision's `apply.ps1` in the main checkout.
     Apply,
 }
@@ -42,6 +44,7 @@ pub enum JobKind {
 #[serde(rename_all = "snake_case")]
 pub enum EffectKind {
     Merge,
+    AfterMerge,
     Apply,
 }
 
@@ -212,6 +215,8 @@ pub struct EffectsState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub landed: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_merge_ok: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub applied: Option<ApplyResult>,
 }
 
@@ -284,6 +289,14 @@ pub enum Outcome {
     Merged { commit: String },
     /// The merge of a batch of `size` cards failed to merge, check or land.
     MergeFailed { size: usize, report: String, log: String },
+    /// The policy's after-merge commands ran in the main checkout.
+    AfterMerged {
+        ok: bool,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        output: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        log: String,
+    },
     /// The apply effect ran `apply.ps1` in the main checkout.
     Applied(ApplyResult),
 }
@@ -297,6 +310,7 @@ impl Outcome {
             Self::Vote { gate: Gate::Review, .. } | Self::NoVerdict { .. } => kind == JobKind::Review,
             Self::Vote { gate: Gate::Player, .. } => false,
             Self::Merged { .. } | Self::MergeFailed { .. } => kind == JobKind::Merge,
+            Self::AfterMerged { .. } => kind == JobKind::AfterMerge,
             Self::Applied(_) => kind == JobKind::Apply,
         }
     }
@@ -402,6 +416,7 @@ pub struct Tally {
     pub checks: u32,
     pub reviews: u32,
     pub merges: u32,
+    pub after_merges: u32,
     pub applies: u32,
     pub lost: u32,
 }
@@ -494,6 +509,8 @@ pub struct Rules {
     pub deliverables: Deliverables,
     /// Gates a revision must pass, in fixed cost order (derived from deliverables through policy).
     pub gates: BTreeSet<Gate>,
+    /// True when policy configures after-merge commands to run as an effect after every merge.
+    pub has_after_merge: bool,
 }
 
 impl TaskState {
@@ -554,6 +571,7 @@ impl TaskState {
             Stage::Gate { gate: Gate::Review } => Some(JobKind::Review),
             Stage::Gate { gate: Gate::Player } => None,
             Stage::Effect { effect: EffectKind::Merge } => Some(JobKind::Merge),
+            Stage::Effect { effect: EffectKind::AfterMerge } => Some(JobKind::AfterMerge),
             Stage::Effect { effect: EffectKind::Apply } => Some(JobKind::Apply),
             Stage::Done { .. } | Stage::Decide { .. } | Stage::BaseBroken { .. } | Stage::Parked | Stage::Archived => None,
         }
@@ -623,6 +641,9 @@ impl TaskState {
                     return;
                 }
                 let answered = answer.as_deref().map(str::trim).filter(|a| !a.is_empty());
+                let retry_after_merge = matches!(self.stage, Stage::Decide { .. })
+                    && answered.is_none()
+                    && self.current_revision().is_some_and(|r| r.effects.after_merge_ok == Some(false));
                 match &self.stage {
                     Stage::Done { landed, applied } => {
                         let landed = landed.clone();
@@ -646,6 +667,19 @@ impl TaskState {
                             "The previous apply failed and was not retried automatically:\n{reason}"
                         ));
                     }
+                    Stage::Decide { reason }
+                        if answered.is_some()
+                            && self.current_revision().is_some_and(|r| r.effects.after_merge_ok == Some(false)) =>
+                    {
+                        let landed = self.current_revision().and_then(|r| r.effects.landed.clone());
+                        let reason = reason.clone();
+                        self.revisions.clear();
+                        if let Some(commit) = landed {
+                            self.feedback.push(format!(
+                                "This card landed at {commit}, then after-merge failed:\n{reason}\nAddress the player's feedback above on this new branch from base."
+                            ));
+                        }
+                    }
                     _ => {}
                 }
                 self.remaining = rules.tries.max(1) - 1;
@@ -653,6 +687,13 @@ impl TaskState {
                 self.answers.extend(answered.map(String::from));
                 if answered.is_some() {
                     self.work_reason = WorkReason::Answer;
+                }
+                if retry_after_merge {
+                    if let Some(cur) = self.revisions.last_mut() {
+                        cur.effects.after_merge_ok = None;
+                    }
+                    self.advance(rules);
+                    return;
                 }
                 // A base break was never the worker's fault: the card goes straight back to its
                 // checks, unless the player told the worker something.
@@ -668,6 +709,9 @@ impl TaskState {
                 self.stage = Stage::Parked;
             }
             Event::Archived => {
+                if self.is_done() {
+                    return;
+                }
                 self.running = None;
                 self.slot = None;
                 self.stage = Stage::Archived;
@@ -677,7 +721,7 @@ impl TaskState {
                     return;
                 }
                 self.running = Some(Running { job: job.clone(), kind: *kind, slot: slot.clone() });
-                if !matches!(kind, JobKind::Merge | JobKind::Apply) {
+                if !matches!(kind, JobKind::Merge | JobKind::AfterMerge | JobKind::Apply) {
                     self.slot = Some(slot.clone());
                 }
                 match kind {
@@ -688,6 +732,7 @@ impl TaskState {
                     JobKind::Check => self.tally.checks += 1,
                     JobKind::Review => self.tally.reviews += 1,
                     JobKind::Merge => self.tally.merges += 1,
+                    JobKind::AfterMerge => self.tally.after_merges += 1,
                     JobKind::Apply => self.tally.applies += 1,
                 }
             }
@@ -696,12 +741,11 @@ impl TaskState {
                     return;
                 };
                 self.tally.lost += 1;
-                // A lost Apply job may have partially run a side effect; never retry unseen.
-                if kind == JobKind::Apply {
+                // A lost post-merge or Apply effect may have partially run; never retry unseen.
+                if matches!(kind, JobKind::AfterMerge | JobKind::Apply) {
                     self.slot = None;
                     self.stage = Stage::Decide {
-                        reason: "The Apply job died without a result; check whether the action partially ran before retrying."
-                            .into(),
+                        reason: format!("The {kind:?} job died without a result; inspect before retrying."),
                     };
                     return;
                 }
@@ -721,10 +765,10 @@ impl TaskState {
                 };
                 if !outcome.fits(kind) {
                     self.tally.lost += 1;
-                    if kind == JobKind::Apply {
+                    if matches!(kind, JobKind::AfterMerge | JobKind::Apply) {
                         self.slot = None;
                         self.stage = Stage::Decide {
-                            reason: "The Apply job reported an outcome for another kind of job.".into(),
+                            reason: format!("The {kind:?} job reported an outcome for another kind of job."),
                         };
                         return;
                     }
@@ -855,6 +899,21 @@ impl TaskState {
                 ));
                 self.spend(Stage::Work, format!("Merging onto base failed and no tries are left:\n{report}"));
             }
+            Outcome::AfterMerged { ok, output, log } => {
+                if let Some(cur) = self.revisions.last_mut() {
+                    cur.effects.after_merge_ok = Some(*ok);
+                }
+                if *ok {
+                    self.advance(rules);
+                } else {
+                    // Base has already moved; stop in Decide so the player inspects before any
+                    // subsequent Apply runs or before retrying after-merge.
+                    self.slot = None;
+                    self.stage = Stage::Decide {
+                        reason: format!("After-merge commands failed (full output: {log}):\n{output}"),
+                    };
+                }
+            }
             Outcome::Applied(result) => {
                 let matches_current = self.revisions.last().is_some_and(|r| r.revision.id == result.revision);
                 if !matches_current {
@@ -903,6 +962,10 @@ impl TaskState {
         if rules.deliverables.has(Deliverable::Change) && rev.effects.landed.is_none() {
             self.batch_limit = rules.max_batch.max(1);
             self.stage = Stage::Effect { effect: EffectKind::Merge };
+            return;
+        }
+        if rules.deliverables.has(Deliverable::Change) && rules.has_after_merge && rev.effects.after_merge_ok != Some(true) {
+            self.stage = Stage::Effect { effect: EffectKind::AfterMerge };
             return;
         }
         if rules.deliverables.has(Deliverable::Action) && rev.effects.applied.is_none() {
@@ -968,10 +1031,10 @@ mod tests {
     use super::*;
     use crate::model::Policy;
 
-    fn rules_for(items: &[Deliverable], player: bool, review: bool) -> Rules {
+    fn rules_for(items: &[Deliverable], player: bool, review: bool, has_after_merge: bool) -> Rules {
         let deliverables = Deliverables::new(items.iter().copied(), player).unwrap();
         let gates = Policy::default().gates_for(&deliverables, review);
-        Rules { tries: 3, max_batch: 4, deliverables, gates }
+        Rules { tries: 3, max_batch: 4, deliverables, gates, has_after_merge }
     }
 
     fn all_valid_rules() -> Vec<Rules> {
@@ -991,7 +1054,9 @@ mod tests {
         let mut out = Vec::new();
         for &(items, player) in combos {
             for review in [false, true] {
-                out.push(rules_for(items, player, review));
+                for after_merge in [false, true] {
+                    out.push(rules_for(items, player, review, after_merge));
+                }
             }
         }
         out
@@ -1001,10 +1066,11 @@ mod tests {
     /// Every machine-driven transition strictly decreases this rank or reaches a terminal/human state (`None`).
     fn rank(s: &TaskState) -> Option<(u32, u8, usize, u8)> {
         let pos = match s.stage {
-            Stage::Work => 5,
-            Stage::Gate { gate: Gate::Checks } => 4,
-            Stage::Gate { gate: Gate::Review } => 3,
-            Stage::Effect { effect: EffectKind::Merge } => 2,
+            Stage::Work => 6,
+            Stage::Gate { gate: Gate::Checks } => 5,
+            Stage::Gate { gate: Gate::Review } => 4,
+            Stage::Effect { effect: EffectKind::Merge } => 3,
+            Stage::Effect { effect: EffectKind::AfterMerge } => 2,
             Stage::Effect { effect: EffectKind::Apply } => 1,
             Stage::Gate { gate: Gate::Player }
             | Stage::Done { .. }
@@ -1100,6 +1166,10 @@ mod tests {
                 }
                 v
             }
+            JobKind::AfterMerge => vec![
+                Outcome::AfterMerged { ok: true, output: "ok".into(), log: "l".into() },
+                Outcome::AfterMerged { ok: false, output: "boom".into(), log: "l".into() },
+            ],
             JobKind::Apply => vec![
                 Outcome::Applied(ApplyResult { revision: rev_id.into(), at: "c".into(), ok: true, output: "ok".into(), log: "l".into() }),
                 Outcome::Applied(ApplyResult { revision: rev_id.into(), at: "c".into(), ok: false, output: "boom".into(), log: "l".into() }),
@@ -1134,12 +1204,21 @@ mod tests {
                     r.votes.insert(g, if g == Gate::Player { GateVote::PlayerApproved } else { pass() });
                 }
             }
+            Stage::Effect { effect: EffectKind::AfterMerge } => {
+                for &g in &rules.gates {
+                    r.votes.insert(g, if g == Gate::Player { GateVote::PlayerApproved } else { pass() });
+                }
+                r.effects.landed = Some("c".into());
+            }
             Stage::Effect { effect: EffectKind::Apply } => {
                 for &g in &rules.gates {
                     r.votes.insert(g, if g == Gate::Player { GateVote::PlayerApproved } else { pass() });
                 }
                 if rules.deliverables.has(Deliverable::Change) {
                     r.effects.landed = Some("c".into());
+                    if rules.has_after_merge {
+                        r.effects.after_merge_ok = Some(true);
+                    }
                 }
             }
             _ => {}
@@ -1157,6 +1236,9 @@ mod tests {
         }
         if rules.deliverables.has(Deliverable::Change) {
             stages.push(Stage::Effect { effect: EffectKind::Merge });
+            if rules.has_after_merge {
+                stages.push(Stage::Effect { effect: EffectKind::AfterMerge });
+            }
         }
         if rules.deliverables.has(Deliverable::Action) {
             stages.push(Stage::Effect { effect: EffectKind::Apply });
@@ -1194,7 +1276,7 @@ mod tests {
             None => vec![Event::Launched { job: "j".into(), kind: s.next_job().unwrap(), slot: "slot-1".into() }],
             Some(_) => {
                 let mut v = vec![Event::Lost { job: "j".into(), tokens: 0 }];
-                for kind in [JobKind::Work, JobKind::Check, JobKind::Review, JobKind::Merge, JobKind::Apply] {
+                for kind in [JobKind::Work, JobKind::Check, JobKind::Review, JobKind::Merge, JobKind::AfterMerge, JobKind::Apply] {
                     for outcome in outcomes(kind, rev_id) {
                         v.push(Event::Finished { job: "j".into(), outcome, tokens: 0 });
                     }
@@ -1230,7 +1312,7 @@ mod tests {
 
     #[test]
     fn results_for_other_jobs_change_nothing() {
-        let rules = rules_for(&[Deliverable::Change, Deliverable::Action], true, true);
+        let rules = rules_for(&[Deliverable::Change, Deliverable::Action], true, true, true);
         for s in all_states(&rules) {
             for e in [
                 Event::Finished { job: "other".into(), outcome: Outcome::Merged { commit: "c".into() }, tokens: 0 },
@@ -1245,9 +1327,9 @@ mod tests {
 
     #[test]
     fn a_job_is_launched_only_for_what_the_card_needs() {
-        let rules = rules_for(&[Deliverable::Change, Deliverable::Action], true, true);
+        let rules = rules_for(&[Deliverable::Change, Deliverable::Action], true, true, true);
         for s in all_states(&rules).into_iter().filter(|s| s.running.is_none()) {
-            for kind in [JobKind::Work, JobKind::Check, JobKind::Review, JobKind::Merge, JobKind::Apply] {
+            for kind in [JobKind::Work, JobKind::Check, JobKind::Review, JobKind::Merge, JobKind::AfterMerge, JobKind::Apply] {
                 let mut t = s.clone();
                 t.apply(&rules, &Event::Launched { job: "j".into(), kind, slot: "slot-1".into() });
                 assert_eq!(t.running.is_some(), s.next_job() == Some(kind));
@@ -1285,7 +1367,7 @@ mod tests {
         }
         for rules in all_valid_rules() {
             let worst = walk(&rules, &TaskState::new(&rules), &mut std::collections::HashMap::new());
-            let per_try = 4 + rules.max_batch.ilog2() + 1;
+            let per_try = 5 + rules.max_batch.ilog2() + 1;
             assert!(worst <= rules.tries * per_try, "{rules:?}: worst={worst}");
             assert!(worst >= rules.tries, "{rules:?}: worst={worst}");
         }
@@ -1332,6 +1414,7 @@ mod tests {
                                 attachments: vec![],
                             },
                             JobKind::Merge => Outcome::Merged { commit: "m1".into() },
+                            JobKind::AfterMerge => Outcome::AfterMerged { ok: true, output: "ok".into(), log: "l".into() },
                             JobKind::Apply => Outcome::Applied(ApplyResult { revision: rev_id, at: "m1".into(), ok: true, output: "applied".into(), log: "l".into() }),
                         };
                         s.apply(&rules, &Event::Finished { job, outcome, tokens: 0 });
@@ -1345,7 +1428,7 @@ mod tests {
     #[test]
     fn missing_content_spends_a_try_for_each_deliverable() {
         // change requires ahead > 0
-        let r = rules_for(&[Deliverable::Change], false, false);
+        let r = rules_for(&[Deliverable::Change], false, false, false);
         let mut s = TaskState::new(&r);
         let before = s.remaining;
         s.apply(&r, &Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() });
@@ -1355,7 +1438,7 @@ mod tests {
         assert!(s.feedback[0].contains("no commits beyond base"));
 
         // outputs requires output files
-        let r = rules_for(&[Deliverable::Outputs], false, false);
+        let r = rules_for(&[Deliverable::Outputs], false, false, false);
         let mut s = TaskState::new(&r);
         s.apply(&r, &Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() });
         s.apply(&r, &Event::Finished { job: "j1".into(), outcome: rev_outcome(1, vec![], None), tokens: 0 });
@@ -1363,7 +1446,7 @@ mod tests {
         assert!(s.feedback[0].contains("$WC_ORCH_OUTPUTS"));
 
         // action requires plan
-        let r = rules_for(&[Deliverable::Action], true, false);
+        let r = rules_for(&[Deliverable::Action], true, false, false);
         let mut s = TaskState::new(&r);
         s.apply(&r, &Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() });
         s.apply(&r, &Event::Finished { job: "j1".into(), outcome: rev_outcome(0, vec!["notes.md".into()], None), tokens: 0 });
@@ -1371,7 +1454,7 @@ mod tests {
         assert!(s.feedback[0].contains("apply.ps1"));
 
         // outputs + action requires BOTH a plan AND non-script output files
-        let r = rules_for(&[Deliverable::Outputs, Deliverable::Action], true, false);
+        let r = rules_for(&[Deliverable::Outputs, Deliverable::Action], true, false, false);
         let mut s = TaskState::new(&r);
         s.apply(&r, &Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() });
         s.apply(&r, &Event::Finished { job: "j1".into(), outcome: rev_outcome(0, vec![APPLY_SCRIPT.into()], Some(sample_plan())), tokens: 0 });
@@ -1381,7 +1464,7 @@ mod tests {
 
     #[test]
     fn stale_player_ok_is_ignored_and_new_revision_clears_votes() {
-        let r = rules_for(&[Deliverable::Change], true, true);
+        let r = rules_for(&[Deliverable::Change], true, true, false);
         let mut s = TaskState::new(&r);
         s.apply(&r, &Event::Launched { job: "rev1".into(), kind: JobKind::Work, slot: "slot-1".into() });
         s.apply(&r, &Event::Finished { job: "rev1".into(), outcome: rev_outcome(1, vec![], None), tokens: 0 });
@@ -1460,7 +1543,7 @@ mod tests {
 
     #[test]
     fn failed_or_lost_apply_goes_to_decide_never_back_to_worker() {
-        let r = rules_for(&[Deliverable::Action], true, false);
+        let r = rules_for(&[Deliverable::Action], true, false, false);
         let mut s = TaskState::new(&r);
         s.apply(&r, &Event::Launched { job: "rev1".into(), kind: JobKind::Work, slot: "slot-1".into() });
         s.apply(&r, &Event::Finished { job: "rev1".into(), outcome: rev_outcome(0, vec![APPLY_SCRIPT.into()], Some(sample_plan())), tokens: 0 });
@@ -1487,8 +1570,48 @@ mod tests {
     }
 
     #[test]
+    fn after_merge_effect_runs_between_merge_and_apply_and_failure_goes_to_decide() {
+        let r = rules_for(&[Deliverable::Change, Deliverable::Action], true, false, true);
+        let mut s = TaskState::new(&r);
+        s.apply(&r, &Event::Launched { job: "rev1".into(), kind: JobKind::Work, slot: "slot-1".into() });
+        s.apply(&r, &Event::Finished { job: "rev1".into(), outcome: rev_outcome(1, vec![APPLY_SCRIPT.into()], Some(sample_plan())), tokens: 0 });
+        s.apply(&r, &Event::Launched { job: "c1".into(), kind: JobKind::Check, slot: "slot-1".into() });
+        s.apply(&r, &Event::Finished {
+            job: "c1".into(),
+            outcome: Outcome::Vote {
+                gate: Gate::Checks,
+                revision: "rev1".into(),
+                verdict: Verdict::Pass { judged: Judged { base: "b0".into(), head: "h1".into() }, summary: String::new(), backlog: vec![] },
+                session: None,
+                attachments: vec![],
+            },
+            tokens: 0,
+        });
+        s.apply(&r, &Event::Approved { revision: "rev1".into() });
+        assert_eq!(s.stage, Stage::Effect { effect: EffectKind::Merge });
+
+        s.apply(&r, &Event::Launched { job: "m1".into(), kind: JobKind::Merge, slot: "merge".into() });
+        s.apply(&r, &Event::Finished { job: "m1".into(), outcome: Outcome::Merged { commit: "m1".into() }, tokens: 0 });
+        assert_eq!(s.stage, Stage::Effect { effect: EffectKind::AfterMerge });
+
+        // Failed after-merge goes to Decide, never running Apply or retrying unseen.
+        let mut failed = s.clone();
+        failed.apply(&r, &Event::Launched { job: "am1".into(), kind: JobKind::AfterMerge, slot: "after-merge".into() });
+        failed.apply(&r, &Event::Finished { job: "am1".into(), outcome: Outcome::AfterMerged { ok: false, output: "bootstrap failed".into(), log: "am1.log".into() }, tokens: 0 });
+        assert!(matches!(&failed.stage, Stage::Decide { reason } if reason.contains("bootstrap failed")));
+        assert_eq!(failed.current_revision().unwrap().effects.after_merge_ok, Some(false));
+
+        // Grant without answer retries AfterMerge; succeeding advances to Apply.
+        failed.apply(&r, &Event::Granted { answer: None });
+        assert_eq!(failed.stage, Stage::Effect { effect: EffectKind::AfterMerge });
+        failed.apply(&r, &Event::Launched { job: "am2".into(), kind: JobKind::AfterMerge, slot: "after-merge".into() });
+        failed.apply(&r, &Event::Finished { job: "am2".into(), outcome: Outcome::AfterMerged { ok: true, output: "ok".into(), log: "am2.log".into() }, tokens: 0 });
+        assert_eq!(failed.stage, Stage::Effect { effect: EffectKind::Apply });
+    }
+
+    #[test]
     fn reopening_done_requires_answer_and_clears_prior_cycle() {
-        let r = rules_for(&[Deliverable::Change], false, true);
+        let r = rules_for(&[Deliverable::Change], false, true, false);
         let w_sess = Some(Session { worker: "codex".into(), id: "w1".into() });
         let r_sess = Some(Session { worker: "claude".into(), id: "r1".into() });
         let mut s = TaskState::fold(
@@ -1561,7 +1684,7 @@ mod tests {
 
     #[test]
     fn a_base_break_frees_the_slot_and_a_grant_rechecks_or_hands_the_answer_to_the_worker() {
-        let r = rules_for(&[Deliverable::Change], false, false);
+        let r = rules_for(&[Deliverable::Change], false, false, false);
         let mut s = TaskState::new(&r);
         for e in [
             Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() },
@@ -1581,7 +1704,7 @@ mod tests {
 
     #[test]
     fn a_failed_batch_shrinks_until_the_card_merges_alone_and_release_spends_nothing() {
-        let r = rules_for(&[Deliverable::Change], false, false);
+        let r = rules_for(&[Deliverable::Change], false, false, false);
         let mut s = TaskState::new(&r);
         s.stage = Stage::Effect { effect: EffectKind::Merge };
         s.apply(&r, &Event::Launched { job: "m".into(), kind: JobKind::Merge, slot: "merge".into() });
@@ -1603,7 +1726,7 @@ mod tests {
 
     #[test]
     fn stop_parks_from_anywhere_but_done_and_ignores_late_results() {
-        let r = rules_for(&[Deliverable::Change], false, false);
+        let r = rules_for(&[Deliverable::Change], false, false, false);
         let mut s = TaskState::new(&r);
         s.apply(&r, &Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() });
         s.apply(&r, &Event::Stopped { tokens: 0 });
@@ -1616,6 +1739,8 @@ mod tests {
         done.stage = Stage::Done { landed: Some("c".into()), applied: None };
         done.apply(&r, &Event::Stopped { tokens: 0 });
         assert!(done.is_done());
+        done.apply(&r, &Event::Archived);
+        assert!(done.is_done(), "done cards cannot be archived to bypass reopen");
     }
 
     #[test]

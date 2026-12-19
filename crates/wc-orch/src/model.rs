@@ -4,11 +4,9 @@ use anyhow::{Result, bail};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct QueueFile {
-    #[serde(default)]
     pub policy: Policy,
-    #[serde(default)]
     pub tasks: Vec<Task>,
 }
 
@@ -71,6 +69,18 @@ impl Deliverables {
         Self::validate(set, player)
     }
 
+    /// Single resolver for optional deliverables / player inputs against a policy default.
+    pub fn resolve(items: Option<&[Deliverable]>, player: Option<bool>, default: &Self) -> Result<Self> {
+        if items.is_none() && player.is_none() {
+            return Ok(default.clone());
+        }
+        let player = player.unwrap_or(default.player);
+        match items {
+            Some(list) => Self::from_unique(list, player),
+            None => Self::validate(default.items.clone(), player),
+        }
+    }
+
     fn validate(items: BTreeSet<Deliverable>, player: bool) -> Result<Self> {
         if items.is_empty() {
             bail!("deliverables cannot be empty; choose at least one of change, outputs, action");
@@ -92,36 +102,25 @@ impl Deliverables {
     pub fn player(&self) -> bool {
         self.player
     }
-
-    pub fn is_default(&self) -> bool {
-        self.items.len() == 1 && self.items.contains(&Deliverable::Change) && !self.player
-    }
 }
 
 #[derive(Serialize, Deserialize)]
 struct DeliverablesWire {
+    deliverables: Vec<Deliverable>,
     #[serde(default)]
-    deliverables: Option<Vec<Deliverable>>,
-    #[serde(default)]
-    player: Option<bool>,
+    player: bool,
 }
 
 impl Serialize for Deliverables {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        let wire = DeliverablesWire {
-            deliverables: Some(self.items.iter().copied().collect()),
-            player: Some(self.player),
-        };
-        wire.serialize(serializer)
+        DeliverablesWire { deliverables: self.items.iter().copied().collect(), player: self.player }.serialize(serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for Deliverables {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
         let wire = DeliverablesWire::deserialize(deserializer)?;
-        let items = wire.deliverables.unwrap_or_else(|| vec![Deliverable::Change]);
-        let player = wire.player.unwrap_or(false);
-        Self::from_unique(&items, player).map_err(D::Error::custom)
+        Self::from_unique(&wire.deliverables, wire.player).map_err(D::Error::custom)
     }
 }
 
@@ -138,7 +137,7 @@ pub struct Policy {
     /// Days an archived card stays before the runner deletes it and its branch (0 disables).
     pub archive_days: u32,
     pub push: bool,
-    /// The main checkout, which has `base_branch` and where merge/apply effects run.
+    /// The main checkout, which has `base_branch` and where merge/after-merge/apply effects run.
     pub repo: String,
     /// Where the reusable worktree slots live.
     pub pool: String,
@@ -151,14 +150,14 @@ pub struct Policy {
     /// by the commit under judgment, so a check judges that change and nothing else. A failing
     /// card is checked again on base with the same `{head}`, which tells its fault from base's.
     pub checks: Vec<Vec<String>>,
-    /// Default deliverables for cards added without naming them (`{change}`, no player OK).
+    /// Single source of truth for the deliverables of cards that do not name them (`{change}`, no player OK).
     pub default_deliverables: Deliverables,
     /// Machine gates each deliverable requires, applied in fixed cost order (`checks` before
     /// `review`). The player gate is appended when the card's `player` flag is set.
     pub gates: BTreeMap<Deliverable, Vec<Gate>>,
-    /// Post-effect commands run in the main checkout after a deliverable's effect completes
-    /// (e.g. `change` runs `bootstrap.ps1` and `wc-dev coverage record` after every merge).
-    pub effects: BTreeMap<Deliverable, Vec<Vec<String>>>,
+    /// Commands run in the main checkout as the after-merge effect after every merge (before any
+    /// `action` apply runs).
+    pub after_merge: Vec<Vec<String>>,
     /// Who works and reviews a card the player adds (`enqueue`).
     pub new_cards: Roles,
 }
@@ -194,13 +193,10 @@ impl Default for Policy {
                 (Deliverable::Outputs, vec![]),
                 (Deliverable::Action, vec![]),
             ]),
-            effects: BTreeMap::from([(
-                Deliverable::Change,
-                vec![
-                    ps1("crates/wc-dev/bootstrap.ps1"),
-                    vec!["wc-dev".into(), "coverage".into(), "record".into()],
-                ],
-            )]),
+            after_merge: vec![
+                ps1("crates/wc-dev/bootstrap.ps1"),
+                vec!["wc-dev".into(), "coverage".into(), "record".into()],
+            ],
             new_cards: Roles::default(),
         }
     }
@@ -229,18 +225,12 @@ impl Policy {
         }
         out
     }
-
-    /// Post-effect commands configured for `deliverable`.
-    pub fn after_effect(&self, deliverable: Deliverable) -> &[Vec<String>] {
-        self.effects.get(&deliverable).map_or(&[], Vec::as_slice)
-    }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct Task {
     pub id: String,
     pub title: String,
-    #[serde(default = "default_priority")]
     pub priority: String,
     #[serde(flatten)]
     pub deliverables: Deliverables,
@@ -261,6 +251,74 @@ pub struct Task {
     pub proof: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawTask {
+    id: String,
+    title: String,
+    #[serde(default = "default_priority")]
+    priority: String,
+    #[serde(default)]
+    deliverables: Option<Vec<Deliverable>>,
+    #[serde(default)]
+    player: Option<bool>,
+    #[serde(default)]
+    depends_on: Vec<String>,
+    #[serde(flatten)]
+    roles: Roles,
+    #[serde(default)]
+    branch: Option<String>,
+    #[serde(default)]
+    lane: Option<String>,
+    #[serde(default)]
+    design_ref: Option<String>,
+    #[serde(default)]
+    deletes: Option<String>,
+    #[serde(default)]
+    proof: Option<String>,
+    #[serde(default)]
+    notes: Option<String>,
+}
+
+impl RawTask {
+    fn into_task(self, default: &Deliverables) -> Result<Task> {
+        let deliverables = Deliverables::resolve(self.deliverables.as_deref(), self.player, default)?;
+        Ok(Task {
+            id: self.id,
+            title: self.title,
+            priority: self.priority,
+            deliverables,
+            depends_on: self.depends_on,
+            roles: self.roles,
+            branch: self.branch,
+            lane: self.lane,
+            design_ref: self.design_ref,
+            deletes: self.deletes,
+            proof: self.proof,
+            notes: self.notes,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct RawQueueFile {
+    #[serde(default)]
+    policy: Policy,
+    #[serde(default)]
+    tasks: Vec<RawTask>,
+}
+
+impl<'de> Deserialize<'de> for QueueFile {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        let raw = RawQueueFile::deserialize(deserializer)?;
+        let tasks = raw
+            .tasks
+            .into_iter()
+            .map(|t| t.into_task(&raw.policy.default_deliverables).map_err(D::Error::custom))
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(Self { policy: raw.policy, tasks })
+    }
 }
 
 /// Who works a card and who reviews it: each an agent (an engine of `agent_catalog`) and its model.
@@ -352,7 +410,7 @@ mod tests {
     }
 
     #[test]
-    fn deliverables_reject_empty_duplicates_and_unapproved_action() {
+    fn deliverables_reject_empty_duplicates_and_unapproved_action_and_inherit_policy_default() {
         assert!(Deliverables::new([], false).is_err());
         assert!(Deliverables::new([], true).is_err());
         assert!(Deliverables::new([Deliverable::Action], false).is_err());
@@ -363,15 +421,24 @@ mod tests {
         let act = Deliverables::new([Deliverable::Action], true).unwrap();
         assert!(act.has(Deliverable::Action) && act.player());
 
-        // Deserialization enforces the exact same invariants on both TOML and JSON.
-        assert!(toml::from_str::<Task>("id = 'a'\ntitle = 'A'\ndeliverables = []\n").is_err());
-        assert!(toml::from_str::<Task>("id = 'a'\ntitle = 'A'\ndeliverables = ['action']\n").is_err());
-        assert!(toml::from_str::<Task>("id = 'a'\ntitle = 'A'\ndeliverables = ['action']\nplayer = false\n").is_err());
-        assert!(toml::from_str::<Task>("id = 'a'\ntitle = 'A'\ndeliverables = ['change', 'change']\n").is_err());
-        let default_task: Task = toml::from_str("id = 'a'\ntitle = 'A'\n").unwrap();
-        assert_eq!(default_task.deliverables, Deliverables::default());
-        let ok_action: Task = toml::from_str("id = 'a'\ntitle = 'A'\ndeliverables = ['action']\nplayer = true\n").unwrap();
-        assert_eq!(ok_action.deliverables, act);
+        // QueueFile deserialization enforces invariants and resolves omitted fields from policy.default_deliverables.
+        assert!(toml::from_str::<QueueFile>("[[tasks]]\nid = 'a'\ntitle = 'A'\ndeliverables = []\n").is_err());
+        assert!(toml::from_str::<QueueFile>("[[tasks]]\nid = 'a'\ntitle = 'A'\ndeliverables = ['action']\n").is_err());
+        assert!(toml::from_str::<QueueFile>("[[tasks]]\nid = 'a'\ntitle = 'A'\ndeliverables = ['action']\nplayer = false\n").is_err());
+        assert!(toml::from_str::<QueueFile>("[[tasks]]\nid = 'a'\ntitle = 'A'\ndeliverables = ['change', 'change']\n").is_err());
+
+        let default_q: QueueFile = toml::from_str("[[tasks]]\nid = 'a'\ntitle = 'A'\n").unwrap();
+        assert_eq!(default_q.tasks[0].deliverables, Deliverables::default());
+
+        let custom_q: QueueFile = toml::from_str(
+            "[policy.default_deliverables]\ndeliverables = ['change', 'outputs']\nplayer = true\n[[tasks]]\nid = 'a'\ntitle = 'A'\n",
+        )
+        .unwrap();
+        assert_eq!(
+            custom_q.tasks[0].deliverables,
+            Deliverables::new([Deliverable::Change, Deliverable::Outputs], true).unwrap(),
+            "tasks omitting deliverables inherit policy.default_deliverables"
+        );
     }
 
     #[test]

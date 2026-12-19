@@ -127,6 +127,7 @@ pub fn rules(task: &Task, policy: &Policy) -> Rules {
         max_batch: policy.max_batch,
         deliverables: task.deliverables.clone(),
         gates: policy.gates_for(&task.deliverables, task.roles.reviewer.is_some()),
+        has_after_merge: !policy.after_merge.is_empty(),
     }
 }
 
@@ -285,13 +286,6 @@ impl Store {
     pub fn runner_lock(&self) -> Result<File> {
         let f = OpenOptions::new().create(true).truncate(false).write(true).open(self.root.join("runner.lock"))?;
         f.try_lock().map_err(|_| anyhow::anyhow!("another runner already drives {}", self.root.display()))?;
-        Ok(f)
-    }
-
-    /// Held while post-merge commands or an action's `apply.ps1` run in the main checkout; the next waits.
-    pub fn main_checkout_lock(&self) -> Result<File> {
-        let f = OpenOptions::new().create(true).truncate(false).write(true).open(self.root.join("main-checkout.lock"))?;
-        f.lock()?;
         Ok(f)
     }
 
@@ -611,7 +605,7 @@ fn output_mime(name: &str) -> &'static str {
         Some("js" | "mjs") => "text/javascript; charset=utf-8",
         Some("json") => "application/json; charset=utf-8",
         Some("svg") => "image/svg+xml",
-        Some("txt" | "log" | "csv" | "ps1" | "sh" | "bat" | "cmd" | "toml" | "yaml" | "yml" | "rs" | "lua") => "text/plain; charset=utf-8",
+        Some("txt" | "log" | "csv" | "ps1") => "text/plain; charset=utf-8",
         Some("pdf") => "application/pdf",
         _ => "application/octet-stream",
     }

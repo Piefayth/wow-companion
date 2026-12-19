@@ -4,7 +4,7 @@ use crate::{
     agent::{self, Agents, Request, clip, first_line},
     git,
     machine::{APPLY_SCRIPT, ActionPlan, ApplyResult, Event, JobKind, Judged, Outcome, Session, Verdict},
-    model::{Deliverable, Gate, Policy},
+    model::{Gate, Policy},
     prompts,
     store::{SlotLive, Store, now},
 };
@@ -88,11 +88,12 @@ pub fn run(store: &Store, job: &JobSpec, agents: &dyn Agents) -> Result<()> {
         JobKind::Check => check(store, job, &mut live).map(|o| Some((o, 0))),
         JobKind::Review => review(store, job, agents, &mut live).map(Some),
         JobKind::Merge => merge(store, job, &mut live).map(|o| o.map(|o| (o, 0))),
+        JobKind::AfterMerge => after_merge(store, job, &mut live).map(|o| Some((o, 0))),
         JobKind::Apply => apply(store, job, &mut live).map(|o| Some((o, 0))),
     };
     // Between jobs no pool worktree holds a branch, so a landed branch can always be deleted;
-    // Apply runs in the main checkout rather than a pool worktree.
-    if job.kind != JobKind::Apply && owns(store, job)? {
+    // AfterMerge and Apply run in the main checkout rather than a pool worktree.
+    if !matches!(job.kind, JobKind::AfterMerge | JobKind::Apply) && owns(store, job)? {
         let _ = git::git_ok(&Path::new(&job.policy.pool).join(&job.slot), &["checkout", "-q", "--detach"]);
     }
     // Clear `SlotLive` only after `Finished` is recorded, so an error or crash before then still
@@ -157,7 +158,7 @@ fn work(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) 
     let head = git::rev(&dir, "HEAD")?;
     let ahead: u32 = git::git(&dir, &["rev-list", "--count", &format!("{}..HEAD", job.policy.base_branch)])?
         .parse()
-        .unwrap_or(0);
+        .with_context(|| format!("parsing commit count beyond {} for {}", job.policy.base_branch, card.id))?;
     let session = report.session.map(|id| Session { worker: card.worker.clone(), id });
     let attachments = attachment_names(card);
     let outputs = store.list_outputs(&card.id, &job.id);
@@ -170,27 +171,17 @@ fn work(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) 
     Ok((outcome, report.tokens))
 }
 
-/// Extract an `ActionPlan` when `apply.ps1` is present and non-empty in `$WC_ORCH_OUTPUTS` along
-/// with a plain-language description (`plan.md` if written, else the worker's closing summary).
+/// Extract an `ActionPlan` when `apply.ps1` is present and non-empty in `$WC_ORCH_OUTPUTS` and the
+/// worker wrote a non-empty plain-language description in its closing message.
 fn read_action_plan(outputs_dir: &Path, outputs: &[String], summary: &str) -> Option<ActionPlan> {
     if !outputs.iter().any(|f| f == APPLY_SCRIPT) {
         return None;
     }
     let script_text = std::fs::read_to_string(outputs_dir.join(APPLY_SCRIPT)).ok()?;
-    if script_text.trim().is_empty() {
+    if script_text.trim().is_empty() || summary.trim().is_empty() {
         return None;
     }
-    let description = outputs
-        .iter()
-        .find(|f| f.as_str() == "plan.md")
-        .and_then(|_| std::fs::read_to_string(outputs_dir.join("plan.md")).ok())
-        .map(|s| clip(s.trim(), 4000))
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| summary.to_string());
-    if description.trim().is_empty() {
-        return None;
-    }
-    Some(ActionPlan { script: APPLY_SCRIPT.into(), description })
+    Some(ActionPlan { script: APPLY_SCRIPT.into(), description: summary.to_string() })
 }
 
 fn review(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) -> Result<(Outcome, u64)> {
@@ -383,39 +374,49 @@ fn merge(store: &Store, job: &JobSpec, live: &mut SlotLive) -> Result<Option<Out
             store.feed(&c.id, Some(&job.id), "warn", format!("Landed but not pushed: {e:#}"));
         }
     }
-    store.clear_slot_live(&job.slot, &job.id);
-    after_merge(store, job, &repo);
     Ok(None)
 }
 
 /// Effect #2: run the policy's after-merge commands in the main checkout, logged, with its tools
-/// first on PATH, serialized via `main_checkout_lock` so they never overlap with another landing
-/// or an `Apply` effect.
-fn after_merge(store: &Store, job: &JobSpec, repo: &Path) {
-    let cmds = job.policy.after_effect(Deliverable::Change);
-    if cmds.is_empty() {
-        return;
+/// first on PATH, returning a journaled `Outcome::AfterMerged`. Serialized by the scheduler.
+fn after_merge(store: &Store, job: &JobSpec, live: &mut SlotLive) -> Result<Outcome> {
+    let repo = repo(job);
+    let log = store.log_path(&job.id).to_string_lossy().into_owned();
+    let cmds = &job.policy.after_merge;
+    for c in &job.cards {
+        store.feed(&c.id, Some(&job.id), "phase", "running after-merge commands");
     }
-    let done = store
-        .main_checkout_lock()
-        .map_err(|e| format!("waiting for the main checkout: {e:#}"))
-        .and_then(|_turn| cmds.iter().try_for_each(|c| run_logged(store, job, repo, c, None).map(|_| ())));
-    if let Err(e) = done {
-        for card in &job.cards {
-            store.feed(&card.id, Some(&job.id), "warn", format!("After merge: {e}"));
+    let mut outputs = Vec::new();
+    for cmd in cmds {
+        match run_logged(store, job, &repo, cmd, Some(live)) {
+            Ok(out) => {
+                if !out.trim().is_empty() {
+                    outputs.push(out.trim().to_string());
+                }
+            }
+            Err(err) => {
+                for c in &job.cards {
+                    store.feed(&c.id, Some(&job.id), "error", format!("After-merge failed: {}", first_line(&err)));
+                }
+                return Ok(Outcome::AfterMerged { ok: false, output: clip(err.trim(), 2000), log });
+            }
         }
     }
+    for c in &job.cards {
+        store.feed(&c.id, Some(&job.id), "done", "After-merge commands completed");
+    }
+    Ok(Outcome::AfterMerged { ok: true, output: clip(&outputs.join("\n"), 2000), log })
 }
 
 /// Effect #3: run the player-approved revision's `apply.ps1` from the main checkout at the landed
-/// commit (or base, if there was no change), logged, with the result journaled.
+/// commit (or base, if there was no change), logged, with the result journaled. Serialized by the
+/// scheduler so it always runs after Merge and AfterMerge.
 fn apply(store: &Store, job: &JobSpec, live: &mut SlotLive) -> Result<Outcome> {
     let card = &job.cards[0];
     let repo = repo(job);
     let log = store.log_path(&job.id).to_string_lossy().into_owned();
     let rev_id = card.revision_id.clone().context("apply job missing revision id")?;
     let script_name = card.apply_script.as_deref().unwrap_or(APPLY_SCRIPT);
-    let _turn = store.main_checkout_lock()?;
     let at = git::git(&repo, &["rev-parse", "--short", "HEAD"]).unwrap_or_default();
     let script_path = store.outputs_dir(&card.id, &rev_id).join(script_name);
     if !script_path.is_file() {

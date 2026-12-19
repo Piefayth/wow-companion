@@ -111,7 +111,7 @@ pub fn work(
         }
         if has_action {
             clauses.push(format!(
-                "update `${OUTPUTS_ENV}\\{APPLY_SCRIPT}` (`{out_path}\\{APPLY_SCRIPT}`) plus a plain-language description of what it will do (in `plan.md` or your closing message); do NOT perform the action yourself"
+                "update `${OUTPUTS_ENV}\\{APPLY_SCRIPT}` (`{out_path}\\{APPLY_SCRIPT}`) and describe in plain language what it will do in your closing message; do NOT perform the action yourself"
             ));
         }
         if !has_outputs && !has_action {
@@ -153,7 +153,7 @@ pub fn work(
     }
     if has_action {
         how.push_str(&format!(
-            "- **Action plan:** write an executable PowerShell script `${OUTPUTS_ENV}\\{APPLY_SCRIPT}` (`{out_path}\\{APPLY_SCRIPT}`) plus a plain-language description of what it will do (in `${OUTPUTS_ENV}\\plan.md` or your closing message). \
+            "- **Action plan:** write an executable PowerShell script `${OUTPUTS_ENV}\\{APPLY_SCRIPT}` (`{out_path}\\{APPLY_SCRIPT}`) and describe in plain language what it will do in your closing message. \
              **You must NOT perform the action yourself** — the engine runs `{APPLY_SCRIPT}` from the main checkout after the player reviews your description and OKs it.\n"
         ));
     }
@@ -301,7 +301,7 @@ mod tests {
 
     fn state(feedback: &[&str], answers: &[&str]) -> TaskState {
         let d = Deliverables::default();
-        let r = Rules { tries: 1, max_batch: 1, gates: Policy::default().gates_for(&d, false), deliverables: d };
+        let r = Rules { tries: 1, max_batch: 1, gates: Policy::default().gates_for(&d, false), deliverables: d, has_after_merge: false };
         let mut s = TaskState::new(&r);
         s.feedback = feedback.iter().map(|f| f.to_string()).collect();
         s.answers = answers.iter().map(|a| a.to_string()).collect();

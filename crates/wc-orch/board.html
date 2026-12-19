@@ -547,8 +547,8 @@
 // A card's `column`, `gates`, current revision (`state.revisions`), and `output_revisions` come
 // straight from the server; the board never folds the journal to re-derive state.
 const COLUMNS = ['you', 'in_flight', 'queued', 'done'];
-const DOING = { work: 'Working', check: 'Checking', review: 'Reviewing', merge: 'Merging', apply: 'Running action' };
-const JOB_NAME = { work: 'Work', check: 'Checks', review: 'Review', merge: 'Merge', apply: 'Run action' };
+const DOING = { work: 'Working', check: 'Checking', review: 'Reviewing', merge: 'Merging', after_merge: 'Running after-merge', apply: 'Running action' };
+const JOB_NAME = { work: 'Work', check: 'Checks', review: 'Review', merge: 'Merge', after_merge: 'After-merge', apply: 'Run action' };
 const WORK_DOING = {
   implement: 'Working', fix_checks: 'Fixing checks', fix_review: 'Fixing review',
   fix_merge: 'Fixing merge', retry: 'Retrying', answer: 'Applying your feedback',
@@ -566,7 +566,7 @@ let openCardCanAttach = false;
 let openCardOutputs = null;
 let stagedAdd = [];
 let stagedBlockers = [];
-let addWants = new Set(['change']);
+let addWants = new Set();
 let addPlayerManual = false;
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -625,7 +625,7 @@ const hasDeliv = (t, d) => Array.isArray(t.deliverables) && t.deliverables.inclu
 const currentRev = s => (s.revisions && s.revisions.length ? s.revisions[s.revisions.length - 1] : null);
 const isPlayerGate = s => s.stage === 'gate' && s.gate === 'player';
 const needsYou = c => isPlayerGate(c.state) || c.state.stage === 'decide' || c.state.stage === 'base_broken';
-const spentTotal = c => ['work', 'check', 'review', 'merge', 'apply'].reduce((sum, k) => sum + ((c.spent && c.spent[k]) || 0), 0);
+const spentTotal = c => ['work', 'check', 'review', 'merge', 'after_merge', 'apply'].reduce((sum, k) => sum + ((c.spent && c.spent[k]) || 0), 0);
 
 // Player-first wording for a card waiting for the player's OK.
 function playerAskCopy(t) {
@@ -706,7 +706,13 @@ function cardSteps(c) {
   if (gates.includes('checks')) steps.push({ id: 'checks', label: 'Checks', kind: 'check', tally: 'checks', effect: false });
   if (gates.includes('review')) steps.push({ id: 'review', label: 'Review', kind: 'review', tally: 'reviews', effect: false });
   if (gates.includes('player')) steps.push({ id: 'player', label: 'Your OK', kind: null, tally: null, effect: false });
-  if (hasDeliv(t, 'change')) steps.push({ id: 'merge', label: 'Merge', kind: 'merge', tally: 'merges', effect: true });
+  if (hasDeliv(t, 'change')) {
+    steps.push({ id: 'merge', label: 'Merge', kind: 'merge', tally: 'merges', effect: true });
+    const showAfter = (s.stage === 'effect' && s.effect === 'after_merge')
+      || (s.running && s.running.kind === 'after_merge')
+      || (s.tally && s.tally.after_merges > 0);
+    if (showAfter) steps.push({ id: 'after_merge', label: 'After-merge', kind: 'after_merge', tally: 'after_merges', effect: true });
+  }
   if (hasDeliv(t, 'action')) steps.push({ id: 'apply', label: 'Run', kind: 'apply', tally: 'applies', effect: true });
   return steps;
 }
@@ -718,7 +724,7 @@ function activeStepId(s) {
   return null;
 }
 function stageSortKey(s) {
-  if (s.stage === 'effect') return s.effect === 'apply' ? 5 : 4;
+  if (s.stage === 'effect') return s.effect === 'apply' ? 6 : s.effect === 'after_merge' ? 5 : 4;
   if (s.stage === 'gate') return s.gate === 'player' ? 3 : s.gate === 'review' ? 2 : 1;
   return 0;
 }
@@ -789,6 +795,7 @@ function outcomeLabelAndTone(o) {
   if (o.outcome === 'no_verdict') return ['no verdict', 'bad'];
   if (o.outcome === 'merged') return ['merged', 'ok'];
   if (o.outcome === 'merge_failed') return ['merge failed', 'bad'];
+  if (o.outcome === 'after_merged') return o.ok ? ['done', 'ok'] : ['failed', 'bad'];
   if (o.outcome === 'applied') return o.ok ? ['ran', 'ok'] : ['failed', 'bad'];
   if (o.outcome === 'vote') {
     const pass = o.verdict && o.verdict.verdict === 'pass';
@@ -879,7 +886,7 @@ function runHtml(r) {
   if (v.items && v.items.length) body.push(md(v.items.map(i => `- ${i}`).join('\n')));
   if (o.reason) body.push(`<div class="ln bad">${mdInline(o.reason)}</div>`);
   if (o.text) body.push(`<div class="say" onclick="this.classList.toggle('open')">${md(o.text)}</div>`);
-  if (o.outcome === 'applied' && o.output) {
+  if ((o.outcome === 'applied' || o.outcome === 'after_merged') && o.output) {
     const first = o.output.split('\n').find(l => l.trim()) || 'Output';
     body.push(`<details class="fold"><summary><em><b>${o.ok ? 'Output' : 'Failure'}</b></em><span>${esc(first)}</span></summary><pre>${esc(o.output)}</pre></details>`);
   }
@@ -950,7 +957,7 @@ function outputKind(name) {
   if (ext === 'md' || ext === 'markdown') return 'md';
   if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'].includes(ext)) return 'img';
   if (ext === 'html' || ext === 'htm') return 'html';
-  if (['ps1', 'sh', 'bat', 'cmd', 'txt', 'log', 'json', 'toml', 'yaml', 'yml', 'rs', 'lua', 'css', 'js'].includes(ext)) return 'text';
+  if (['ps1', 'txt', 'log', 'csv', 'json', 'css', 'js', 'mjs'].includes(ext)) return 'text';
   return 'other';
 }
 const OUTPUT_ORDER = { md: 0, img: 1, html: 2, text: 3, other: 4 };
@@ -1385,9 +1392,9 @@ function stateOf(c) {
   if (c.column === 'archived') return ['Archived', 's-quiet'];
   if (c.column === 'queued') return c.waiting ? ['', ''] : ['Launching', 's-ok'];
   if (kind === 'work') return [WORK_DOING[s.work_reason] || 'Working', s.work_reason === 'fix_merge' ? 's-merge' : 's-run'];
-  if (kind) return [DOING[kind], kind === 'merge' || kind === 'apply' ? 's-merge' : 's-run'];
+  if (kind) return [DOING[kind], kind === 'merge' || kind === 'after_merge' || kind === 'apply' ? 's-merge' : 's-run'];
   if (s.stage === 'work' && s.work_reason && s.work_reason !== 'implement') return [WORK_STEP[s.work_reason] || 'Waiting', 's-wait'];
-  if (s.stage === 'effect') return [s.effect === 'apply' ? 'Ready to run' : 'Ready to merge', 's-wait'];
+  if (s.stage === 'effect') return [s.effect === 'apply' ? 'Ready to run' : s.effect === 'after_merge' ? 'After-merge pending' : 'Ready to merge', 's-wait'];
   return ['Waiting', 's-wait'];
 }
 function metaHtml(c) {
@@ -1491,7 +1498,7 @@ function openSummary() {
   html += `<section class="sec"><h3>Running now <small>${running.length}</small></h3>${running.length ? `<div class="jobs">${running.map(c => {
     const kind = c.state.running.kind;
     return `<div class="row" onclick="openCard('${esc(c.task.id)}')"><div class="title">${esc(c.task.title)}</div>
-      <div class="meta">${priHtml(c.task.priority)}<span class="id">${esc(c.task.id)}</span><span class="state ${kind === 'merge' || kind === 'apply' ? 's-merge' : 's-run'}">${DOING[kind]}${AGENT_JOBS.includes(kind) ? ` · ${roleName(c, kind)}` : ''}</span></div></div>`;
+      <div class="meta">${priHtml(c.task.priority)}<span class="id">${esc(c.task.id)}</span><span class="state ${kind === 'merge' || kind === 'after_merge' || kind === 'apply' ? 's-merge' : 's-run'}">${DOING[kind]}${AGENT_JOBS.includes(kind) ? ` · ${roleName(c, kind)}` : ''}</span></div></div>`;
   }).join('')}</div>` : '<div class="empty">Nothing</div>'}</section>`;
   if (archived.length) {
     html += `<section class="sec"><h3>Archived <small>${archived.length}</small></h3><div class="jobs">${archived.map(c =>
@@ -1626,11 +1633,14 @@ async function openCard(id, keepDraft) {
   } else if (s.stage === 'archived') {
     const br = esc(t.branch || `orch/${t.id}`);
     html += `<div class="stop-zone"><p>Permanently deletes the card, its logs, outputs, and branch <code>${br}</code>.</p><button class="danger" onclick="deleteCard('${eid}', '${br}', this)">Delete now…</button></div>`;
+  } else if (s.stage === 'done') {
+    const br = esc(t.branch || `orch/${t.id}`);
+    html += `<div class="stop-zone"><p>Permanently deletes the card, its logs, outputs, and branch <code>${br}</code>.</p><button class="danger" onclick="deleteCard('${eid}', '${br}', this)">Delete…</button></div>`;
   } else {
     const br = esc(t.branch || `orch/${t.id}`);
     const days = STATE.archive_days;
     const archNote = days ? `Archive hides it off the board (auto-deletes in ${days}d); Delete removes it, its outputs, and branch <code>${br}</code> now.` : `Archive hides it off the board; Delete removes it, its outputs, and branch <code>${br}</code> now.`;
-    const parkBtn = s.stage !== 'parked' && s.stage !== 'done' ? `<button onclick="postAction('/api/stop/${eid}', null, this)">Park</button>` : '';
+    const parkBtn = s.stage !== 'parked' ? `<button onclick="postAction('/api/stop/${eid}', null, this)">Park</button>` : '';
     html += `<div class="stop-zone"><p>${archNote}</p>${parkBtn}<button onclick="postAction('/api/archive/${eid}', null, this)">Archive</button><button class="danger" onclick="deleteCard('${eid}', '${br}', this)">Delete…</button></div>`;
   }
   openCardId = t.id;
@@ -1719,10 +1729,11 @@ async function errText(res) {
   try { return JSON.parse(txt).error || txt; } catch { return txt; }
 }
 
-// ---- Add-card form state (prefilled from policy default) ----
+// ---- Add-card form state (prefilled from server-provided policy default) ----
 function resetAddWants() {
-  const def = (STATE && STATE.default_deliverables) || { deliverables: ['change'], player: false };
-  addWants = new Set(def.deliverables || ['change']);
+  if (!STATE || !STATE.default_deliverables) return;
+  const def = STATE.default_deliverables;
+  addWants = new Set(def.deliverables);
   addPlayerManual = Boolean(def.player);
   const cb = document.getElementById('addPlayerOk');
   if (cb) cb.checked = addPlayerManual;

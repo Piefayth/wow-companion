@@ -7,6 +7,7 @@ use crate::{
 use std::collections::BTreeMap;
 
 pub const MERGE_SLOT: &str = "merge";
+pub const AFTER_MERGE_SLOT: &str = "after-merge";
 pub const APPLY_SLOT: &str = "apply";
 
 pub struct Card<'a> {
@@ -71,12 +72,17 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -
                 lanes.insert(l, &c.task.id);
             }
         }
-        main_busy |= c.state.running.as_ref().is_some_and(|r| matches!(r.kind, JobKind::Merge | JobKind::Apply));
+        main_busy |= c
+            .state
+            .running
+            .as_ref()
+            .is_some_and(|r| matches!(r.kind, JobKind::Merge | JobKind::AfterMerge | JobKind::Apply));
     }
 
     // Compute is not rationed here: every compile, test and check takes CPU tickets while it
     // runs (wc-tickets), so a card in its slot starts its next job at once.
     let mut ready_merge: Vec<usize> = Vec::new();
+    let mut ready_after_merge: Vec<usize> = Vec::new();
     let mut ready_apply: Vec<usize> = Vec::new();
     for &i in &pending {
         let c = &cards[i];
@@ -86,7 +92,7 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -
         let agent = match next {
             JobKind::Work => Some(c.task.worker()),
             JobKind::Review => c.task.roles.reviewer.as_deref(),
-            JobKind::Check | JobKind::Merge | JobKind::Apply => None,
+            JobKind::Check | JobKind::Merge | JobKind::AfterMerge | JobKind::Apply => None,
         };
         if let Some(a) = agent
             && agent_catalog::find(a).is_none()
@@ -101,6 +107,7 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -
                 out.waiting.insert(id, format!("waiting on {}", missing.join(", ")));
             }
             JobKind::Merge => ready_merge.push(i),
+            JobKind::AfterMerge => ready_after_merge.push(i),
             JobKind::Apply => ready_apply.push(i),
             // A card without a worktree (new, reopened, or rechecked after a base break) takes a free one.
             _ => {
@@ -130,14 +137,26 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -
         }
     }
 
-    // One main-checkout effect at a time (Merge or Apply). Apply runs before new Merges so a
-    // card that just landed runs its apply.ps1 at the exact commit it landed on.
+    // One main-checkout effect at a time: AfterMerge (batched) → Apply → Merge, so after-merge
+    // commands always finish on the landed commit before any Apply runs or a new Merge starts.
     if main_busy {
+        for &i in &ready_after_merge {
+            out.waiting.insert(cards[i].task.id.clone(), "waiting for main checkout".into());
+        }
         for &i in &ready_apply {
             out.waiting.insert(cards[i].task.id.clone(), "waiting for main checkout".into());
         }
         for &i in &ready_merge {
             out.waiting.insert(cards[i].task.id.clone(), "next merge".into());
+        }
+    } else if !ready_after_merge.is_empty() {
+        let tasks = ready_after_merge.iter().map(|&i| cards[i].task.id.clone()).collect();
+        out.launches.push(Launch { kind: JobKind::AfterMerge, tasks, slot: AFTER_MERGE_SLOT.into() });
+        for &i in &ready_apply {
+            out.waiting.insert(cards[i].task.id.clone(), "waiting for after-merge".into());
+        }
+        for &i in &ready_merge {
+            out.waiting.insert(cards[i].task.id.clone(), "waiting for after-merge".into());
         }
     } else if !ready_apply.is_empty() {
         let first = ready_apply[0];
@@ -183,7 +202,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     fn default_rules() -> Rules {
-        Rules { tries: 4, max_batch: 4, deliverables: Deliverables::default(), gates: BTreeSet::from([Gate::Checks]) }
+        Rules { tries: 4, max_batch: 4, deliverables: Deliverables::default(), gates: BTreeSet::from([Gate::Checks]), has_after_merge: false }
     }
 
     fn task(id: &str, prio: &str) -> Task {
@@ -328,6 +347,7 @@ mod tests {
     #[test]
     fn a_merge_batch_respects_every_member_limit_and_effects_serialize_on_main() {
         let m = || at(Stage::Effect { effect: EffectKind::Merge }, None);
+        let am = || at(Stage::Effect { effect: EffectKind::AfterMerge }, None);
         let a = || at(Stage::Effect { effect: EffectKind::Apply }, None);
         let tasks = [task("a", "P1"), task("b", "P0"), task("c", "P1"), task("d", "P1")];
         let mut c = m();
@@ -336,6 +356,12 @@ mod tests {
         let plan = run(&tasks, &states, &policy(4));
         assert_eq!(launched(&plan), vec![(JobKind::Merge, "b+a+d".into(), MERGE_SLOT.into())]);
         assert_eq!(plan.waiting["c"], "next merge");
+
+        // AfterMerge batches all pending cards and runs before Apply and new Merges.
+        let plan = run(&tasks, &[m(), am(), a(), am()], &policy(4));
+        assert_eq!(launched(&plan), vec![(JobKind::AfterMerge, "b+d".into(), AFTER_MERGE_SLOT.into())]);
+        assert_eq!(plan.waiting["a"], "waiting for after-merge");
+        assert_eq!(plan.waiting["c"], "waiting for after-merge");
 
         // Apply takes priority over starting a new Merge and runs one at a time.
         let plan = run(&tasks[..2], &[m(), a()], &policy(4));

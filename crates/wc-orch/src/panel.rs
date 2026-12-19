@@ -217,6 +217,7 @@ fn stage_name(c: &CardStatus) -> String {
         Stage::Gate { gate: Gate::Review } => "review",
         Stage::Gate { gate: Gate::Player } => "your OK",
         Stage::Effect { effect: EffectKind::Merge } => "ready to merge",
+        Stage::Effect { effect: EffectKind::AfterMerge } => "after-merge",
         Stage::Effect { effect: EffectKind::Apply } => "ready to run",
         _ => "",
     }
@@ -244,7 +245,7 @@ mod tests {
     fn card(id: &str, stage: Stage, slot: Option<&str>, since: u64) -> CardStatus {
         let d = crate::model::Deliverables::default();
         let gates = std::collections::BTreeSet::from([Gate::Checks]);
-        let r = Rules { tries: 3, max_batch: 4, deliverables: d, gates };
+        let r = Rules { tries: 3, max_batch: 4, deliverables: d, gates, has_after_merge: false };
         let mut state = TaskState::new(&r);
         state.stage = stage;
         state.slot = slot.map(String::from);

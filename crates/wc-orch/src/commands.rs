@@ -3,7 +3,7 @@ use crate::{
     agent::kill_tree,
     git,
     machine::{Event, JobKind, Outcome, Stage, TaskState},
-    model::{DEFAULT_WORKER, Deliverables, Gate, PRIORITIES, QueueFile, Roles, Task},
+    model::{DEFAULT_WORKER, Deliverable, Deliverables, Gate, PRIORITIES, QueueFile, Roles, Task},
     runner::View,
     store::{Attachment, Entry, FeedLine, MAX_ATTACHMENT_BYTES, SlotLive, Store, attachment_mimes},
 };
@@ -48,6 +48,9 @@ pub fn archive(store: &Store, id: &str) -> Result<()> {
             bail!("no card {id}");
         };
         let state = store.state(task, &queue.policy)?;
+        if state.is_done() {
+            bail!("{id} is already done");
+        }
         if state.running.is_some() {
             bail!("{id} is running; stop it first");
         }
@@ -116,11 +119,13 @@ pub fn enqueue(
     staged: &[String],
     depends_on: &[String],
     parked: bool,
-    deliverables: Option<Deliverables>,
+    deliverables: Option<&[Deliverable]>,
+    player: Option<bool>,
 ) -> Result<String> {
     check_priority(priority)?;
     store.locked(|| {
         let mut q = store.queue()?;
+        let deliverables = Deliverables::resolve(deliverables, player, &q.policy.default_deliverables)?;
         let mut deps = Vec::new();
         for dep in depends_on {
             let dep = dep.trim();
@@ -144,7 +149,6 @@ pub fn enqueue(
         // runner can never launch the new card before its images are on disk.
         let committed = store.commit_staged_holding_lock(&id, staged)?;
         let roles = q.policy.new_cards.clone();
-        let deliverables = deliverables.unwrap_or_else(|| q.policy.default_deliverables.clone());
         q.tasks.push(Task { id: id.clone(), title: title.into(), priority: priority.into(), deliverables, depends_on: deps, notes, roles, ..Default::default() });
         if let Err(e) = store.write_queue_holding_lock(&q) {
             committed.rollback();
@@ -480,6 +484,7 @@ pub struct Spent {
     pub check: u64,
     pub review: u64,
     pub merge: u64,
+    pub after_merge: u64,
     pub apply: u64,
     pub tokens: u64,
 }
@@ -491,6 +496,7 @@ impl Spent {
             JobKind::Check => &mut self.check,
             JobKind::Review => &mut self.review,
             JobKind::Merge => &mut self.merge,
+            JobKind::AfterMerge => &mut self.after_merge,
             JobKind::Apply => &mut self.apply,
         } += secs;
     }
@@ -762,7 +768,7 @@ mod tests {
             at(140, launched("3", JobKind::Check)),
         ];
         let s = Spent::of(&journal);
-        assert_eq!((s.work, s.check, s.review, s.merge, s.apply, s.tokens), (80, 20, 0, 0, 0, 170_000), "the running check is not in it yet");
+        assert_eq!((s.work, s.check, s.review, s.merge, s.after_merge, s.apply, s.tokens), (80, 20, 0, 0, 0, 0, 170_000), "the running check is not in it yet");
     }
 
     #[test]
@@ -883,7 +889,7 @@ mod tests {
     fn can_attach_allows_only_idle_stages_whose_next_run_reaches_the_worker() {
         use crate::machine::{EffectKind, Rules, Running};
         let d = Deliverables::default();
-        let r = Rules { tries: 3, max_batch: 4, gates: BTreeSet::from([Gate::Checks, Gate::Review]), deliverables: d };
+        let r = Rules { tries: 3, max_batch: 4, gates: BTreeSet::from([Gate::Checks, Gate::Review]), deliverables: d, has_after_merge: false };
         let mut s = TaskState::new(&r);
         for ok in [
             Stage::Work,
@@ -907,6 +913,7 @@ mod tests {
             Stage::Gate { gate: Gate::Checks },
             Stage::Gate { gate: Gate::Review },
             Stage::Effect { effect: EffectKind::Merge },
+            Stage::Effect { effect: EffectKind::AfterMerge },
             Stage::Effect { effect: EffectKind::Apply },
             Stage::BaseBroken { base: "b".into(), report: "r".into() },
         ] {
@@ -923,7 +930,7 @@ mod tests {
         let staged = store.stage_attachment("bug.png", b"\x89PNG\r\n\x1a\nfake").unwrap();
         let tmp_blocker = store.root.join(format!("queue.tmp{}", std::process::id()));
         std::fs::create_dir_all(&tmp_blocker).unwrap();
-        assert!(enqueue(&store, "Card One", "P1", None, std::slice::from_ref(&staged.name), &[], false, None).is_err());
+        assert!(enqueue(&store, "Card One", "P1", None, std::slice::from_ref(&staged.name), &[], false, None, None).is_err());
         assert!(!store.attachments_dir("card-one").exists(), "rolled back attachments dir so next card never inherits orphan files");
         assert!(store.root.join("tmp").join(&staged.name).is_file(), "staged file restored to tmp/");
         let _ = std::fs::remove_dir_all(&root);
@@ -933,7 +940,7 @@ mod tests {
     fn can_block_allows_non_slotted_open_cards_and_refuses_in_flight_archived_and_done() {
         use crate::machine::{EffectKind, Rules, Running};
         let d = Deliverables::default();
-        let r = Rules { tries: 3, max_batch: 4, gates: BTreeSet::from([Gate::Checks, Gate::Review]), deliverables: d };
+        let r = Rules { tries: 3, max_batch: 4, gates: BTreeSet::from([Gate::Checks, Gate::Review]), deliverables: d, has_after_merge: false };
         let mut s = TaskState::new(&r);
         for ok in [
             Stage::Work,
@@ -974,35 +981,40 @@ mod tests {
         let root = std::env::temp_dir().join(format!("wc-orch-blockers-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let store = Store::open(root.clone()).unwrap();
-        let a = enqueue(&store, "Card A", "P1", None, &[], &[], false, None).unwrap();
-        let b = enqueue(&store, "Card B", "P1", None, &[], std::slice::from_ref(&a), false, None).unwrap();
+        let a = enqueue(&store, "Card A", "P1", None, &[], &[], false, None, None).unwrap();
+        let b = enqueue(&store, "Card B", "P1", None, &[], std::slice::from_ref(&a), false, None, None).unwrap();
         assert_eq!(store.queue().unwrap().tasks.iter().find(|t| t.id == b).unwrap().depends_on, vec![a.clone()]);
 
-        let c = enqueue(&store, "Card C", "P1", None, &[], &[b.clone(), b.clone()], false, None).unwrap();
+        // Duplicate enqueue deps deduplicate; nonexistent deps fail without committing staged attachments.
+        let c = enqueue(&store, "Card C", "P1", None, &[], &[b.clone(), b.clone()], false, None, None).unwrap();
         assert_eq!(store.queue().unwrap().tasks.iter().find(|t| t.id == c).unwrap().depends_on, vec![b.clone()]);
         let staged = store.stage_attachment("shot.png", b"\x89PNG\r\n\x1a\nfake").unwrap();
-        assert!(enqueue(&store, "Bad Dep", "P1", None, std::slice::from_ref(&staged.name), &["nope".into()], false, None).is_err());
+        assert!(enqueue(&store, "Bad Dep", "P1", None, std::slice::from_ref(&staged.name), &["nope".into()], false, None, None).is_err());
         assert!(store.root.join("tmp").join(&staged.name).is_file(), "invalid dep never consumes staged file");
 
+        // Self-block, direct cycle, and transitive cycle are rejected.
         assert!(add_blocker(&store, &a, &a).is_err());
         assert!(add_blocker(&store, &a, &b).is_err());
         assert!(add_blocker(&store, &a, &c).is_err());
 
+        // Adding an already-present blocker is idempotent; removing works and missing fails.
         add_blocker(&store, &c, &b).unwrap();
         assert_eq!(store.queue().unwrap().tasks.iter().find(|t| t.id == c).unwrap().depends_on, vec![b.clone()]);
         remove_blocker(&store, &c, &b).unwrap();
         assert!(store.queue().unwrap().tasks.iter().find(|t| t.id == c).unwrap().depends_on.is_empty());
         assert!(remove_blocker(&store, &c, &b).is_err());
 
+        // Once c no longer depends on b, a can depend on c (no cycle now).
         add_blocker(&store, &a, &c).unwrap();
         assert_eq!(store.queue().unwrap().tasks.iter().find(|t| t.id == a).unwrap().depends_on, vec![c.clone()]);
 
-        let arch = enqueue(&store, "Archived Card", "P2", None, &[], &[], false, None).unwrap();
+        // Archived and done cards cannot be added as blockers or edited.
+        let arch = enqueue(&store, "Archived Card", "P2", None, &[], &[], false, None, None).unwrap();
         archive(&store, &arch).unwrap();
         assert!(add_blocker(&store, &c, &arch).is_err());
         assert!(add_blocker(&store, &arch, &c).is_err());
 
-        let done = enqueue(&store, "Done Card", "P2", None, &[], &[], false, None).unwrap();
+        let done = enqueue(&store, "Done Card", "P2", None, &[], &[], false, None, None).unwrap();
         store.record(&done, Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() }).unwrap();
         store.record(&done, Event::Finished { job: "j1".into(), outcome: Outcome::Revision { session: None, head: "h".into(), ahead: 1, summary: String::new(), attachments: vec![], outputs: vec![], plan: None }, tokens: 0 }).unwrap();
         store.record(&done, Event::Launched { job: "j2".into(), kind: JobKind::Check, slot: "slot-1".into() }).unwrap();
@@ -1019,15 +1031,20 @@ mod tests {
         }).unwrap();
         store.record(&done, Event::Launched { job: "j3".into(), kind: JobKind::Merge, slot: "merge".into() }).unwrap();
         store.record(&done, Event::Finished { job: "j3".into(), outcome: Outcome::Merged { commit: "abc".into() }, tokens: 0 }).unwrap();
+        store.record(&done, Event::Launched { job: "j4".into(), kind: JobKind::AfterMerge, slot: "after-merge".into() }).unwrap();
+        store.record(&done, Event::Finished { job: "j4".into(), outcome: Outcome::AfterMerged { ok: true, output: String::new(), log: String::new() }, tokens: 0 }).unwrap();
         assert!(add_blocker(&store, &c, &done).is_err());
         assert!(add_blocker(&store, &done, &c).is_err());
 
+        // In-flight card cannot accept new blockers, but CAN block another card.
         store.record(&c, Event::Launched { job: "jc".into(), kind: JobKind::Work, slot: "slot-1".into() }).unwrap();
-        let d = enqueue(&store, "Card D", "P1", None, &[], &[], false, None).unwrap();
+        let d = enqueue(&store, "Card D", "P1", None, &[], &[], false, None, None).unwrap();
         assert!(add_blocker(&store, &c, &d).is_err());
         add_blocker(&store, &d, &c).unwrap();
         assert_eq!(store.queue().unwrap().tasks.iter().find(|t| t.id == d).unwrap().depends_on, vec![c.clone()]);
 
+        // Server-computed valid_blockers / valid_dependents enforce the exact same rules:
+        // open cards are a, b (depends on a), c (in flight), d (depends on c); a depends on c.
         let st = status(&store, None).unwrap();
         assert_eq!(st.valid_blockers, vec![a.clone(), b.clone(), c.clone(), d.clone()]);
         let det_c = card(&store, &c).unwrap();
@@ -1048,7 +1065,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("wc-orch-reopen-done-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let store = Store::open(root.clone()).unwrap();
-        let id = enqueue(&store, "Fix crash", "P1", None, &[], &[], false, None).unwrap();
+        let id = enqueue(&store, "Fix crash", "P1", None, &[], &[], false, None, None).unwrap();
         store.record(&id, Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() }).unwrap();
         store.record(&id, Event::Finished { job: "j1".into(), outcome: Outcome::Revision { session: None, head: "h".into(), ahead: 1, summary: String::new(), attachments: vec![], outputs: vec![], plan: None }, tokens: 0 }).unwrap();
         store.record(&id, Event::Launched { job: "j2".into(), kind: JobKind::Check, slot: "slot-1".into() }).unwrap();
@@ -1065,7 +1082,12 @@ mod tests {
         }).unwrap();
         store.record(&id, Event::Launched { job: "j3".into(), kind: JobKind::Merge, slot: "merge".into() }).unwrap();
         store.record(&id, Event::Finished { job: "j3".into(), outcome: Outcome::Merged { commit: "abc1234".into() }, tokens: 0 }).unwrap();
+        store.record(&id, Event::Launched { job: "j4".into(), kind: JobKind::AfterMerge, slot: "after-merge".into() }).unwrap();
+        store.record(&id, Event::Finished { job: "j4".into(), outcome: Outcome::AfterMerged { ok: true, output: String::new(), log: String::new() }, tokens: 0 }).unwrap();
         assert_eq!(column(&card_of(&store, &id).unwrap().1), Column::Done);
+
+        // Done cards cannot be archived (which would bypass the feedback-required reopen rule).
+        assert!(archive(&store, &id).is_err());
 
         let err = grant(&store, &id, None).unwrap_err();
         assert!(err.to_string().contains("feedback"), "{err}");
@@ -1076,6 +1098,30 @@ mod tests {
         assert_eq!(st.stage, Stage::Work);
         assert_eq!(column(&st), Column::Queued);
         assert_eq!(st.answers, vec!["still crashes when empty".to_string()]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn enqueue_and_queue_toml_inherit_policy_default_deliverables() {
+        let root = std::env::temp_dir().join(format!("wc-orch-default-deliv-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Store::open(root.clone()).unwrap();
+        let custom = Deliverables::new([Deliverable::Outputs], true).unwrap();
+        store
+            .edit_queue(|q| {
+                q.policy.default_deliverables = custom.clone();
+                Ok(())
+            })
+            .unwrap();
+        let id = enqueue(&store, "From default", "P1", None, &[], &[], false, None, None).unwrap();
+        assert_eq!(card_of(&store, &id).unwrap().0.deliverables, custom);
+
+        // A raw queue.toml task omitting `deliverables` also inherits `policy.default_deliverables`.
+        let parsed: QueueFile = toml::from_str(
+            "[policy.default_deliverables]\ndeliverables = [\"outputs\"]\nplayer = true\n[[tasks]]\nid = \"raw\"\ntitle = \"Raw\"\n",
+        )
+        .unwrap();
+        assert_eq!(parsed.tasks[0].deliverables, custom);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

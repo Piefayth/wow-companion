@@ -211,32 +211,28 @@ fn read_body(reader: &mut BufReader<TcpStream>, length: usize, max: usize) -> Re
     Ok(Some(body))
 }
 
-fn parse_deliverables(json: &serde_json::Value, store: &Store) -> Result<Option<crate::model::Deliverables>> {
-    let has_d = json.get("deliverables").is_some_and(|v| !v.is_null());
-    let has_p = json.get("player").is_some_and(|v| !v.is_null());
-    if !has_d && !has_p {
-        return Ok(None);
-    }
-    let default = store.queue()?.policy.default_deliverables;
-    let items: Vec<crate::model::Deliverable> = if has_d {
-        let Some(arr) = json["deliverables"].as_array() else {
-            anyhow::bail!("deliverables must be a list of change, outputs, action");
-        };
-        arr.iter()
-            .map(|v| {
-                serde_json::from_value::<crate::model::Deliverable>(v.clone())
-                    .map_err(|_| anyhow::anyhow!("deliverables items must be \"change\", \"outputs\", or \"action\""))
-            })
-            .collect::<Result<_>>()?
-    } else {
-        default.items().iter().copied().collect()
+fn parse_deliverables_request(json: &serde_json::Value) -> Result<(Option<Vec<crate::model::Deliverable>>, Option<bool>)> {
+    let items = match json.get("deliverables") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(v) => {
+            let Some(arr) = v.as_array() else {
+                anyhow::bail!("deliverables must be a list of change, outputs, action");
+            };
+            let parsed: Vec<crate::model::Deliverable> = arr
+                .iter()
+                .map(|x| {
+                    serde_json::from_value(x.clone())
+                        .map_err(|_| anyhow::anyhow!("deliverables items must be \"change\", \"outputs\", or \"action\""))
+                })
+                .collect::<Result<_>>()?;
+            Some(parsed)
+        }
     };
-    let player = if has_p {
-        json["player"].as_bool().ok_or_else(|| anyhow::anyhow!("player must be a boolean"))?
-    } else {
-        default.player()
+    let player = match json.get("player") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(v) => Some(v.as_bool().ok_or_else(|| anyhow::anyhow!("player must be a boolean"))?),
     };
-    Ok(Some(crate::model::Deliverables::from_unique(&items, player)?))
+    Ok((items, player))
 }
 
 fn string_list(v: &serde_json::Value, key: &str) -> Result<Vec<String>> {
@@ -408,7 +404,7 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
                     let staged = string_list(&json, "staged")?;
                     let depends_on = string_list(&json, "depends_on")?;
                     let store = board.store()?;
-                    let deliverables = parse_deliverables(&json, &store)?;
+                    let (deliverables, player) = parse_deliverables_request(&json)?;
                     commands::enqueue(
                         &store,
                         &title,
@@ -417,7 +413,8 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
                         &staged,
                         &depends_on,
                         parked,
-                        deliverables,
+                        deliverables.as_deref(),
+                        player,
                     )
                 })();
                 match res {
@@ -692,6 +689,7 @@ mod tests {
             session: None,
             attachments: vec![],
         };
+        // c1: prior review verdict + running work job with `said` behind >8 commands and edits.
         store.record("c1", Event::Launched { job: "rev-1".into(), kind: JobKind::Review, slot: "slot-1".into() }).unwrap();
         store.record("c1", Event::Finished { job: "rev-1".into(), outcome: must_fix("w0", "fix it", "x"), tokens: 0 }).unwrap();
         store.feed("c1", Some("rev-1"), "info", "Reviewer verdict: must_fix");
@@ -702,6 +700,7 @@ mod tests {
         for i in 0..10 {
             store.feed("c1", Some("work-2"), "ran", format!("cmd {i}"));
         }
+        // c2: prior review verdict + running work job that has not spoken yet.
         store.record("c2", Event::Launched { job: "rev-old".into(), kind: JobKind::Review, slot: "slot-2".into() }).unwrap();
         store.record("c2", Event::Finished { job: "rev-old".into(), outcome: must_fix("w0", "old", "y"), tokens: 0 }).unwrap();
         store.feed("c2", Some("rev-old"), "info", "Old reviewer verdict");
@@ -956,6 +955,8 @@ mod tests {
             },
             Event::Launched { job: "j3".into(), kind: JobKind::Merge, slot: "merge".into() },
             Event::Finished { job: "j3".into(), outcome: Outcome::Merged { commit: "abc1234".into() }, tokens: 0 },
+            Event::Launched { job: "j4".into(), kind: JobKind::AfterMerge, slot: "after-merge".into() },
+            Event::Finished { job: "j4".into(), outcome: Outcome::AfterMerged { ok: true, output: String::new(), log: String::new() }, tokens: 0 },
         ] {
             store.record("c1", e).unwrap();
         }

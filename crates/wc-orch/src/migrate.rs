@@ -8,6 +8,7 @@ use crate::{
     git,
     machine::{Event, JobKind, Judged, Outcome, Session, Verdict},
     model::{Deliverable, Deliverables, Gate, QueueFile},
+    schedule::AFTER_MERGE_SLOT,
     store::{Entry, Store},
 };
 use anyhow::{Context, Result, bail};
@@ -151,12 +152,13 @@ pub fn run(store: &Store) -> Result<Report> {
         files.sort();
 
         // Phase 1: parse, verify, and convert every journal completely in memory.
+        let has_after_merge = !queue.policy.after_merge.is_empty();
         let mut planned: Vec<(PathBuf, String, usize)> = Vec::with_capacity(files.len());
         let mut total_events = 0usize;
         for path in files {
             let card = path.file_stem().and_then(|s| s.to_str()).unwrap_or("unknown").to_string();
             let text = fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
-            let converted = convert_journal(&card, &text, &repo, &base_tip)?;
+            let converted = convert_journal(&card, &text, &repo, &base_tip, has_after_merge)?;
             let count = converted.len();
             let mut body = String::new();
             for entry in &converted {
@@ -180,7 +182,7 @@ pub fn run(store: &Store) -> Result<Report> {
     })
 }
 
-/// Move legacy `policy.after_land` into `policy.effects.change` and convert any legacy task
+/// Move legacy `policy.after_land` into `policy.after_merge` and convert any legacy task
 /// `deliver = "player"` into `deliverables = ["outputs"]` (existing code cards default to `{change}`).
 fn migrate_queue_value(queue: &mut QueueFile, raw_text: Option<&str>) -> Result<bool> {
     let Some(text) = raw_text else {
@@ -191,9 +193,8 @@ fn migrate_queue_value(queue: &mut QueueFile, raw_text: Option<&str>) -> Result<
     if let Some(policy_tbl) = raw.get("policy").and_then(toml::Value::as_table)
         && let Some(after_land_val) = policy_tbl.get("after_land")
     {
-        if !policy_tbl.contains_key("effects") {
-            let cmds: Vec<Vec<String>> = after_land_val.clone().try_into().context("parsing policy.after_land")?;
-            queue.policy.effects.insert(Deliverable::Change, cmds);
+        if !policy_tbl.contains_key("after_merge") {
+            queue.policy.after_merge = after_land_val.clone().try_into().context("parsing policy.after_land")?;
         }
         changed = true;
     }
@@ -212,7 +213,39 @@ fn migrate_queue_value(queue: &mut QueueFile, raw_text: Option<&str>) -> Result<
     Ok(changed)
 }
 
-fn convert_journal(card: &str, text: &str, repo: &Path, base_tip: &str) -> Result<Vec<Entry>> {
+/// For a landed card, find the exact base commit `B` immediately before the merge that brought
+/// `landed_head` onto base. In a batched merge, `exec::merge` records the batch's final commit on
+/// every card in the batch, so walking first-parent from `landed_commit` while `cur^1` still
+/// contains `landed_head` locates this card's own merge commit `cur` and returns `cur^1`.
+fn resolve_landed_base(repo: &Path, card: &str, landed_commit: &str, landed_head: Option<(&str, &str)>) -> Result<String> {
+    if !git::git_ok(repo, &["cat-file", "-e", &format!("{landed_commit}^{{commit}}")]) {
+        bail!("card {card}: missing landed git commit {landed_commit}");
+    }
+    let mut cur = git::rev(repo, landed_commit)
+        .with_context(|| format!("card {card}: resolving landed commit {landed_commit}"))?;
+    let Some((head_job, landed_head)) = landed_head else {
+        return git::rev(repo, &format!("{cur}^1"))
+            .with_context(|| format!("card {card}: could not resolve first parent of landed commit {landed_commit}"));
+    };
+    if !git::git_ok(repo, &["cat-file", "-e", &format!("{landed_head}^{{commit}}")]) {
+        bail!("card {card} job {head_job}: missing git commit {landed_head}");
+    }
+    if !git::git_ok(repo, &["merge-base", "--is-ancestor", landed_head, &cur]) {
+        bail!("card {card} job {head_job}: commit {landed_head} is not an ancestor of landed commit {landed_commit}");
+    }
+    loop {
+        let Ok(parent) = git::rev(repo, &format!("{cur}^1")) else {
+            bail!("card {card}: could not resolve first parent of {cur}");
+        };
+        if git::git_ok(repo, &["merge-base", "--is-ancestor", landed_head, &parent]) {
+            cur = parent;
+            continue;
+        }
+        return Ok(parent);
+    }
+}
+
+fn convert_journal(card: &str, text: &str, repo: &Path, base_tip: &str, has_after_merge: bool) -> Result<Vec<Entry>> {
     let mut old_entries: Vec<OldEntry> = Vec::new();
     for (line_no, raw) in text.lines().enumerate() {
         let line = raw.trim();
@@ -223,7 +256,7 @@ fn convert_journal(card: &str, text: &str, repo: &Path, base_tip: &str) -> Resul
             let already = v.get("event").and_then(|e| e.as_str()) == Some("approved")
                 || matches!(
                     v.pointer("/outcome/outcome").and_then(|o| o.as_str()),
-                    Some("revision" | "vote" | "merged" | "applied")
+                    Some("revision" | "vote" | "merged" | "after_merged" | "applied")
                 );
             if already {
                 bail!("card {card} line {}: journal is already migrated", line_no + 1);
@@ -234,15 +267,23 @@ fn convert_journal(card: &str, text: &str, repo: &Path, base_tip: &str) -> Resul
         old_entries.push(parsed);
     }
 
-    // B is the first parent of the card's landed commit if it landed, and the current base tip otherwise.
+    // For a landed card, resolve the first parent of this card's own merge commit (handling
+    // multi-card merge batches where every card recorded the batch's final commit). Otherwise use
+    // the current base tip.
     let landed_commit = old_entries.iter().rev().find_map(|e| match &e.event {
         OldEvent::Finished { outcome: OldOutcome::Landed { commit }, .. } => Some(commit.as_str()),
         _ => None,
     });
+    let landed_head = old_entries.iter().rev().find_map(|e| match &e.event {
+        OldEvent::Finished { job, outcome: OldOutcome::Passed { head, .. }, .. }
+        | OldEvent::Finished { job, outcome: OldOutcome::Worked { head, .. }, .. } => {
+            Some((job.as_str(), head.as_str()))
+        }
+        _ => None,
+    });
     let base_ref = match landed_commit {
-        Some("unknown") | None => base_tip.to_string(),
-        Some(commit) => git::rev(repo, &format!("{commit}^1"))
-            .with_context(|| format!("card {card}: could not resolve first parent of landed commit {commit}"))?,
+        None => base_tip.to_string(),
+        Some(commit) => resolve_landed_base(repo, card, commit, landed_head)?,
     };
 
     let mut out = Vec::with_capacity(old_entries.len());
@@ -250,28 +291,25 @@ fn convert_journal(card: &str, text: &str, repo: &Path, base_tip: &str) -> Resul
     let mut last_passed: Option<Judged> = None;
     for entry in old_entries {
         let ts = entry.ts;
-        let event = match entry.event {
-            OldEvent::Granted { answer } => Event::Granted { answer },
-            OldEvent::Stopped { tokens } => Event::Stopped { tokens },
-            OldEvent::Archived => Event::Archived,
-            OldEvent::Launched { job, kind, slot } => Event::Launched { job, kind, slot },
-            OldEvent::Lost { job, tokens } => Event::Lost { job, tokens },
-            OldEvent::Released { job } => Event::Released { job },
+        match entry.event {
+            OldEvent::Granted { answer } => out.push(Entry { ts, event: Event::Granted { answer } }),
+            OldEvent::Stopped { tokens } => out.push(Entry { ts, event: Event::Stopped { tokens } }),
+            OldEvent::Archived => out.push(Entry { ts, event: Event::Archived }),
+            OldEvent::Launched { job, kind, slot } => out.push(Entry { ts, event: Event::Launched { job, kind, slot } }),
+            OldEvent::Lost { job, tokens } => out.push(Entry { ts, event: Event::Lost { job, tokens } }),
+            OldEvent::Released { job } => out.push(Entry { ts, event: Event::Released { job } }),
             OldEvent::Finished { job, outcome, tokens } => {
+                let landed_job = matches!(outcome, OldOutcome::Landed { .. }).then(|| job.clone());
                 let new_outcome = match outcome {
                     OldOutcome::Worked { session, head, summary, attachments, outputs } => {
-                        let ahead = if job.starts_with("import-") && head == "unknown" {
-                            // Synthetic placeholder written by the deleted `import.rs` for legacy
-                            // pre-journal cards that had no recorded commit hash.
-                            1
-                        } else {
-                            if !git::git_ok(repo, &["cat-file", "-e", &format!("{head}^{{commit}}")]) {
-                                bail!("card {card} job {job}: missing git commit {head}");
-                            }
-                            let count = git::git(repo, &["rev-list", "--count", &format!("{base_ref}..{head}")])
-                                .with_context(|| format!("card {card} job {job}: git rev-list {base_ref}..{head}"))?;
-                            count.parse::<u32>().with_context(|| format!("card {card} job {job}: invalid rev-list count {count:?}"))?
-                        };
+                        if !git::git_ok(repo, &["cat-file", "-e", &format!("{head}^{{commit}}")]) {
+                            bail!("card {card} job {job}: missing git commit {head}");
+                        }
+                        let count = git::git(repo, &["rev-list", "--count", &format!("{base_ref}..{head}")])
+                            .with_context(|| format!("card {card} job {job}: git rev-list {base_ref}..{head}"))?;
+                        let ahead = count
+                            .parse::<u32>()
+                            .with_context(|| format!("card {card} job {job}: invalid rev-list count {count:?}"))?;
                         current_rev = Some(job.clone());
                         Outcome::Revision { session, head, ahead, summary, attachments, outputs, plan: None }
                     }
@@ -351,10 +389,28 @@ fn convert_journal(card: &str, text: &str, repo: &Path, base_tip: &str) -> Resul
                     OldOutcome::Landed { commit } => Outcome::Merged { commit },
                     OldOutcome::MergeFailed { size, report, log } => Outcome::MergeFailed { size, report, log },
                 };
-                Event::Finished { job, outcome: new_outcome, tokens }
+                out.push(Entry { ts, event: Event::Finished { job, outcome: new_outcome, tokens } });
+                // Historical landed cards already ran after_land before cutover; record their
+                // AfterMerge effect as completed so they fold straight to Done when `after_merge` is configured.
+                if let Some(mjob) = landed_job
+                    && has_after_merge
+                {
+                    let am_job = format!("{mjob}-after-merge");
+                    out.push(Entry {
+                        ts,
+                        event: Event::Launched { job: am_job.clone(), kind: JobKind::AfterMerge, slot: AFTER_MERGE_SLOT.into() },
+                    });
+                    out.push(Entry {
+                        ts,
+                        event: Event::Finished {
+                            job: am_job,
+                            outcome: Outcome::AfterMerged { ok: true, output: String::new(), log: String::new() },
+                            tokens: 0,
+                        },
+                    });
+                }
             }
-        };
-        out.push(Entry { ts, event });
+        }
     }
     Ok(out)
 }
@@ -405,6 +461,20 @@ mod tests {
         git::git(&repo, &["checkout", "-q", "-b", "orch/c2"])?;
         let c2_head = commit(&repo, "c2.txt", "wip\n");
         git::git(&repo, &["checkout", "-q", "main"])?;
+
+        // Cards b1 and b2: landed together in ONE merge batch, so both recorded the batch's final
+        // commit `batch_landed` even though b1 merged first and is already in `batch_landed^1`.
+        let batch_base = git::rev(&repo, "main")?;
+        git::git(&repo, &["checkout", "-q", "-b", "orch/b1"])?;
+        let b1_head = commit(&repo, "b1.txt", "batch-1\n");
+        git::git(&repo, &["checkout", "-q", "main"])?;
+        git::git(&repo, &["checkout", "-q", "-b", "orch/b2"])?;
+        let _b2_c1 = commit(&repo, "b2.txt", "batch-2a\n");
+        let b2_head = commit(&repo, "b2.txt", "batch-2b\n");
+        git::git(&repo, &["checkout", "-q", "main"])?;
+        git::git(&repo, &["merge", "--no-ff", "-q", "-m", "Merge orch/b1 (b1): Batch 1", "orch/b1"])?;
+        git::git(&repo, &["merge", "--no-ff", "-q", "-m", "Merge orch/b2 (b2): Batch 2", "orch/b2"])?;
+        let batch_landed = git::git(&repo, &["rev-parse", "--short", "HEAD"])?;
         let base_now = git::rev(&repo, "main")?;
 
         let store = Store::open(root.join("orch"))?;
@@ -426,6 +496,16 @@ id = "c2"
 title = "In-flight card"
 priority = "P1"
 reviewer = "claude"
+
+[[tasks]]
+id = "b1"
+title = "Batched card 1"
+priority = "P1"
+
+[[tasks]]
+id = "b2"
+title = "Batched card 2"
+priority = "P1"
 "#,
             repo.display(),
             root.join("pool").display(),
@@ -468,32 +548,51 @@ reviewer = "claude"
         .collect::<Vec<_>>()
         .join("\n")
             + "\n";
+        let batch_journal = |head: &str| {
+            [
+                serde_json::json!({"ts": 30, "event": "launched", "job": "w1", "kind": "work", "slot": "slot-1"}),
+                serde_json::json!({"ts": 31, "event": "finished", "job": "w1", "outcome": {"outcome": "worked", "session": null, "head": head}}),
+                serde_json::json!({"ts": 32, "event": "launched", "job": "ch1", "kind": "check", "slot": "slot-1"}),
+                serde_json::json!({"ts": 33, "event": "finished", "job": "ch1", "outcome": {"outcome": "passed", "base": batch_base, "head": head}}),
+                serde_json::json!({"ts": 34, "event": "launched", "job": "m-batch", "kind": "merge", "slot": "merge"}),
+                serde_json::json!({"ts": 35, "event": "finished", "job": "m-batch", "outcome": {"outcome": "landed", "commit": batch_landed}}),
+            ]
+            .iter()
+            .map(|v| v.to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+                + "\n"
+        };
         fs::write(store.root.join("journal/c1.jsonl"), &c1_journal)?;
         fs::write(store.root.join("journal/c2.jsonl"), &c2_journal)?;
+        fs::write(store.root.join("journal/b1.jsonl"), batch_journal(&b1_head))?;
+        fs::write(store.root.join("journal/b2.jsonl"), batch_journal(&b2_head))?;
 
-        // Add a third card with a missing head to prove all-or-nothing aborts before writing anything.
+        // Missing head (including synthetic "unknown" from old import.rs) aborts all-or-nothing
+        // and names the card and job before touching any file on disk.
         let bad_path = store.root.join("journal/c3.jsonl");
-        fs::write(
-            &bad_path,
-            format!(
-                "{}\n{}\n",
-                serde_json::json!({"ts": 1, "event": "launched", "job": "bad-job", "kind": "work", "slot": "slot-1"}),
-                serde_json::json!({"ts": 2, "event": "finished", "job": "bad-job", "outcome": {"outcome": "worked", "session": null, "head": "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"}}),
-            ),
-        )?;
-        let err = run(&store).unwrap_err();
-        let msg = format!("{err:#}");
-        assert!(msg.contains("c3") && msg.contains("bad-job"), "abort must name card and job: {msg}");
-        // Nothing was touched on disk.
-        assert_eq!(fs::read_to_string(store.root.join("journal/c1.jsonl"))?, c1_journal);
+        for (job, head) in [("bad-job", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"), ("import-w", "unknown")] {
+            fs::write(
+                &bad_path,
+                format!(
+                    "{}\n{}\n",
+                    serde_json::json!({"ts": 1, "event": "launched", "job": job, "kind": "work", "slot": "slot-1"}),
+                    serde_json::json!({"ts": 2, "event": "finished", "job": job, "outcome": {"outcome": "worked", "session": null, "head": head}}),
+                ),
+            )?;
+            let err = run(&store).unwrap_err();
+            let msg = format!("{err:#}");
+            assert!(msg.contains("c3") && msg.contains(job), "abort must name card and job: {msg}");
+            assert_eq!(fs::read_to_string(store.root.join("journal/c1.jsonl"))?, c1_journal);
+        }
         fs::remove_file(&bad_path)?;
 
         // Now run succeeds and folds every card cleanly into the new model.
         let report = run(&store)?;
-        assert_eq!((report.journals, report.events, report.queue_updated), (2, 22, true));
+        assert_eq!((report.journals, report.queue_updated), (4, true));
 
         let view = View::read(&store)?;
-        assert_eq!(view.queue.policy.after_effect(Deliverable::Change), &[vec!["echo".to_string(), "after-land-ran".to_string()]]);
+        assert_eq!(view.queue.policy.after_merge, vec![vec!["echo".to_string(), "after-land-ran".to_string()]]);
         assert_eq!(view.states[0].stage, Stage::Done { landed: Some(c1_landed), applied: None });
         assert_eq!(view.states[0].revisions[0].revision.ahead, 0, "empty first work run got ahead=0");
         assert_eq!(view.states[0].revisions[1].revision.ahead, 1);
@@ -504,6 +603,12 @@ reviewer = "claude"
         );
         assert_eq!(view.states[1].stage, Stage::Gate { gate: Gate::Review });
         assert_eq!(view.states[1].checks_judged(), Some(&Judged { base: base_now, head: c2_head }));
+
+        // Both cards from the merge batch fold straight to Done with exact ahead counts.
+        assert_eq!(view.states[2].revisions[0].revision.ahead, 1, "earlier batched card must not get ahead=0");
+        assert_eq!(view.states[2].stage, Stage::Done { landed: Some(batch_landed.clone()), applied: None });
+        assert_eq!(view.states[3].revisions[0].revision.ahead, 2);
+        assert_eq!(view.states[3].stage, Stage::Done { landed: Some(batch_landed), applied: None });
 
         // Running migrate a second time refuses.
         assert!(run(&store).is_err());

@@ -76,7 +76,7 @@ fn world(name: &str, tasks: Vec<Task>, tune: impl FnOnce(&mut Policy)) -> World 
             // Passes only once `{base}` has become the real base branch.
             ["git", "rev-parse", "--verify", "-q", "{base}"].map(String::from).to_vec(),
         ],
-        effects: Default::default(),
+        after_merge: vec![],
         ..Policy::default()
     };
     tune(&mut policy);
@@ -846,8 +846,7 @@ fn player_delivery_card_reaches_done_and_revise_resumes_with_new_job_dir() {
     assert!(log[2].2.contains("add chart.png and expand report"), "{}", log[2].2);
     assert_ne!(log[1].1, log[2].1);
 
-    commands::archive(&w.store, "inv").unwrap();
-    assert_eq!(commands::status(&w.store, None).unwrap().cards[0].state.stage, Stage::Archived);
+    assert!(commands::archive(&w.store, "inv").is_err(), "done cards cannot be archived");
     commands::delete(&w.store, "inv").unwrap();
     assert!(!w.store.outputs_card_dir("inv").exists());
     let _ = fs::remove_dir_all(&w.root);
@@ -929,17 +928,17 @@ fn reopening_a_done_card_cuts_a_fresh_branch_from_base_and_lands_again() {
 
 #[test]
 fn combined_change_outputs_and_action_runs_gates_merge_after_merge_and_apply_in_order() {
-    use wc_orch::model::{Deliverable, Deliverables, Gate};
+    use wc_orch::{
+        machine::{Event, Outcome},
+        model::{Deliverable, Deliverables, Gate},
+    };
     let mut t = card("mig", "P0");
     t.deliverables = Deliverables::new([Deliverable::Change, Deliverable::Outputs, Deliverable::Action], true).unwrap();
     t.roles.reviewer = Some("claude".into());
 
     let w = world("all-deliv", vec![t], |p| {
         // Effect #2 (after-merge command) writes a marker file in the main checkout before Apply runs.
-        p.effects.insert(
-            Deliverable::Change,
-            vec![vec!["cmd".into(), "/C".into(), "echo after-merge-ok > after_merge_marker.txt".into()]],
-        );
+        p.after_merge = vec![vec!["cmd".into(), "/C".into(), "echo after-merge-ok > after_merge_marker.txt".into()]];
     });
 
     struct AllAgent;
@@ -951,14 +950,17 @@ fn combined_change_outputs_and_action_runs_gates_merge_after_merge_and_apply_in_
             write_commit(req.dir, "schema.txt", "v2\n");
             let out = req.outputs_dir.unwrap();
             fs::write(out.join("report.md"), "# Migration Audit\nSafe to apply.\n").unwrap();
-            fs::write(out.join("plan.md"), "Reads `schema.txt` and `after_merge_marker.txt`, writes `applied.txt`.").unwrap();
             // Script verifies both the landed commit AND the after-merge effect ran before Apply!
             fs::write(
                 out.join("apply.ps1"),
                 "if (!(Test-Path schema.txt)) { exit 2 }\nif (!(Test-Path after_merge_marker.txt)) { exit 3 }\n'applied-v2' | Set-Content applied.txt\nWrite-Output 'Migration applied cleanly'\n",
             )
             .unwrap();
-            Ok(worked("mig"))
+            Ok(Report {
+                session: Some("sess-mig".into()),
+                last_message: "Reads `schema.txt` and `after_merge_marker.txt`, writes `applied.txt`.".into(),
+                ..Default::default()
+            })
         }
     }
 
@@ -968,8 +970,11 @@ fn combined_change_outputs_and_action_runs_gates_merge_after_merge_and_apply_in_
     assert!(!v1.states[0].holds_slot(), "player gate releases worktree slot");
     assert!(!w.repo.join("schema.txt").exists(), "nothing merged before player OK");
     assert!(!w.repo.join("applied.txt").exists(), "nothing applied before player OK");
+    let cur = v1.states[0].current_revision().unwrap();
+    assert_eq!(cur.revision.outputs, vec!["apply.ps1", "report.md"]);
+    assert!(cur.revision.plan.as_ref().unwrap().description.contains("after_merge_marker.txt"));
 
-    let rev_id = v1.states[0].current_revision().unwrap().revision.id.clone();
+    let rev_id = cur.revision.id.clone();
     assert!(commands::approve(&w.store, "mig", "wrong-rev").is_err(), "stale approval refused");
     commands::approve(&w.store, "mig", &rev_id).unwrap();
 
@@ -981,7 +986,61 @@ fn combined_change_outputs_and_action_runs_gates_merge_after_merge_and_apply_in_
     assert_eq!(app.at, commit, "apply ran at the exact landed commit");
     assert!(w.repo.join("applied.txt").exists());
     let kinds: Vec<JobKind> = l.jobs.iter().map(|(k, _)| *k).collect();
-    assert_eq!(kinds, vec![JobKind::Work, JobKind::Check, JobKind::Review, JobKind::Merge, JobKind::Apply]);
+    assert_eq!(
+        kinds,
+        vec![JobKind::Work, JobKind::Check, JobKind::Review, JobKind::Merge, JobKind::AfterMerge, JobKind::Apply]
+    );
+    let journal = w.store.journal("mig").unwrap();
+    assert!(
+        journal.iter().any(|e| matches!(e.event, Event::Finished { outcome: Outcome::AfterMerged { ok: true, .. }, .. })),
+        "after-merge effect must be journaled"
+    );
+    let _ = fs::remove_dir_all(&w.root);
+}
+
+#[test]
+fn failed_after_merge_blocks_apply_and_goes_to_decide_until_granted() {
+    use wc_orch::model::{Deliverable, Deliverables, Gate};
+    let mut t = card("amfail", "P0");
+    t.deliverables = Deliverables::new([Deliverable::Change, Deliverable::Action], true).unwrap();
+    let w = world("fail-after-merge", vec![t], |p| {
+        p.after_merge = vec![vec!["cmd".into(), "/C".into(), "echo bootstrap broken && exit 1".into()]];
+    });
+    struct ActAgent;
+    impl Agents for ActAgent {
+        fn run(&self, req: &Request, _: &mut dyn FnMut(&Progress)) -> anyhow::Result<Report> {
+            write_commit(req.dir, "code.txt", "ok\n");
+            let out = req.outputs_dir.unwrap();
+            fs::write(out.join("apply.ps1"), "'ran' | Set-Content applied.txt\n").unwrap();
+            Ok(Report { session: Some("sess-amfail".into()), last_message: "Writes applied.txt".into(), ..Default::default() })
+        }
+    }
+    let mut l = Inline { agents: &ActAgent, crash: vec![], jobs: vec![] };
+    let v1 = settle(&w, &mut l);
+    assert_eq!(*stage(&v1, "amfail"), Stage::Gate { gate: Gate::Player });
+    let rev_id = v1.states[0].current_revision().unwrap().revision.id.clone();
+    commands::approve(&w.store, "amfail", &rev_id).unwrap();
+
+    // AfterMerge fails -> Decide; Apply MUST NOT have run!
+    let v2 = settle(&w, &mut l);
+    assert!(matches!(stage(&v2, "amfail"), Stage::Decide { reason } if reason.contains("bootstrap broken")), "{:?}", stage(&v2, "amfail"));
+    assert!(!w.repo.join("applied.txt").exists(), "apply must never run when after-merge fails");
+    let kinds: Vec<JobKind> = l.jobs.iter().map(|(k, _)| *k).collect();
+    assert_eq!(kinds, vec![JobKind::Work, JobKind::Check, JobKind::Merge, JobKind::AfterMerge]);
+
+    // Fix the after-merge command and grant with no answer -> retries AfterMerge, then runs Apply -> Done.
+    w.store
+        .edit_queue(|q| {
+            q.policy.after_merge = vec![vec!["cmd".into(), "/C".into(), "echo ok".into()]];
+            Ok(())
+        })
+        .unwrap();
+    commands::grant(&w.store, "amfail", None).unwrap();
+    let v3 = settle(&w, &mut l);
+    assert!(matches!(stage(&v3, "amfail"), Stage::Done { landed: Some(_), applied: Some(a) } if a.ok), "{:?}", stage(&v3, "amfail"));
+    assert!(w.repo.join("applied.txt").exists());
+    let kinds: Vec<JobKind> = l.jobs.iter().map(|(k, _)| *k).collect();
+    assert_eq!(kinds, vec![JobKind::Work, JobKind::Check, JobKind::Merge, JobKind::AfterMerge, JobKind::AfterMerge, JobKind::Apply]);
     let _ = fs::remove_dir_all(&w.root);
 }
 

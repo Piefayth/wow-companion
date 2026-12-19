@@ -7,7 +7,7 @@ use wc_orch::{
     commands, exec,
     machine::{EffectKind, Stage},
     migrate,
-    model::{Deliverable, Deliverables, Gate},
+    model::{Deliverable, Gate},
     os, panel, runner, serve, shot,
     stack::{self, Options},
     store::Store,
@@ -252,6 +252,7 @@ fn main() -> Result<()> {
                             Stage::Gate { gate: Gate::Checks } => "checks".into(),
                             Stage::Gate { gate: Gate::Review } => "review".into(),
                             Stage::Effect { effect: EffectKind::Merge } => "merge".into(),
+                            Stage::Effect { effect: EffectKind::AfterMerge } => "after-merge".into(),
                             Stage::Effect { effect: EffectKind::Apply } => "apply".into(),
                             Stage::Parked => "parked".into(),
                             Stage::Archived => "archived".into(),
@@ -297,18 +298,10 @@ fn main() -> Result<()> {
         Cmd::Archive { id } => commands::archive(&store, &id)?,
         Cmd::Delete { id } => commands::delete(&store, &id)?,
         Cmd::Enqueue { title, priority, notes, attach, depends_on, parked, deliverables, player } => {
-            let deliv = if deliverables.is_empty() && !player {
-                None
-            } else {
-                let items: Vec<Deliverable> = if deliverables.is_empty() {
-                    policy()?.default_deliverables.items().iter().copied().collect()
-                } else {
-                    deliverables
-                };
-                Some(Deliverables::from_unique(&items, player)?)
-            };
+            let items = (!deliverables.is_empty()).then_some(deliverables.as_slice());
+            let player_opt = player.then_some(true);
             let staged = commands::stage_files(&store, &attach)?;
-            let id = commands::enqueue(&store, &title, &priority, notes, &staged, &depends_on, parked, deliv)
+            let id = commands::enqueue(&store, &title, &priority, notes, &staged, &depends_on, parked, items, player_opt)
                 .inspect_err(|_| staged.iter().for_each(|n| store.discard_staged(n)))?;
             println!("{id}");
         }
