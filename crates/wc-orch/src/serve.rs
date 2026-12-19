@@ -323,7 +323,7 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
             let name = head.query.as_deref().and_then(|q| form_field(q, "name")).unwrap_or_else(|| "image".into());
             let res = match id("/api/attach/") {
                 Some(card_id) => board.store().and_then(|s| commands::attach(&s, &card_id, &name, &body)),
-                None => board.store().and_then(|s| commands::stage_attachment(&s, &name, &body)),
+                None => board.store().and_then(|s| s.stage_attachment(&name, &body)),
             };
             match res {
                 Ok(att) => respond(&mut stream, "200 OK", "application/json", serde_json::json!({ "ok": true, "attachment": att }).to_string().as_bytes()),
@@ -353,7 +353,7 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
                 let res = staged_names(&json).and_then(|staged| {
                     board
                         .store()
-                        .and_then(|s| commands::enqueue_staged(&s, &title, &text("priority").unwrap_or_else(|| "P1".into()), text("notes"), &staged))
+                        .and_then(|s| commands::enqueue(&s, &title, &text("priority").unwrap_or_else(|| "P1".into()), text("notes"), &staged))
                 });
                 match res {
                     Ok(id) => respond(&mut stream, "200 OK", "application/json", serde_json::json!({ "ok": true, "id": id }).to_string().as_bytes()),

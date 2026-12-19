@@ -22,8 +22,49 @@ use std::{
 
 /// Maximum size of one uploaded image attachment (10 MiB).
 pub const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
-/// Supported image MIME types, single source of truth shared with the board UI.
-pub const ATTACHMENT_MIMES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+
+struct ImageFormat {
+    ext: &'static str,
+    exts: &'static [&'static str],
+    mime: &'static str,
+    matches: fn(&[u8]) -> bool,
+}
+
+/// Single source of truth for supported image extensions, MIME types, and magic-byte sniffing.
+const IMAGE_FORMATS: [ImageFormat; 4] = [
+    ImageFormat { ext: "png", exts: &["png"], mime: "image/png", matches: |b| b.starts_with(b"\x89PNG\r\n\x1a\n") },
+    ImageFormat { ext: "jpg", exts: &["jpg", "jpeg"], mime: "image/jpeg", matches: |b| b.starts_with(&[0xFF, 0xD8, 0xFF]) },
+    ImageFormat {
+        ext: "webp",
+        exts: &["webp"],
+        mime: "image/webp",
+        matches: |b| b.len() >= 12 && &b[0..4] == b"RIFF" && &b[8..12] == b"WEBP",
+    },
+    ImageFormat { ext: "gif", exts: &["gif"], mime: "image/gif", matches: |b| b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a") },
+];
+
+pub fn attachment_mimes() -> Vec<&'static str> {
+    IMAGE_FORMATS.iter().map(|f| f.mime).collect()
+}
+
+/// Moved staged files that can be rolled back if persisting `queue.toml` fails afterward.
+pub struct StagedCommit {
+    pub attachments: Vec<Attachment>,
+    moves: Vec<(PathBuf, PathBuf)>,
+    dir: PathBuf,
+    dir_existed: bool,
+}
+
+impl StagedCommit {
+    pub fn rollback(self) {
+        for (src, dst) in self.moves.into_iter().rev() {
+            let _ = fs::rename(dst, src);
+        }
+        if !self.dir_existed {
+            let _ = fs::remove_dir(&self.dir);
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attachment {
@@ -107,8 +148,13 @@ impl Store {
         self.locked(|| {
             let mut q = self.queue()?;
             f(&mut q)?;
-            write_atomic(&self.root.join("queue.toml"), toml::to_string_pretty(&q)?.as_bytes())
+            self.write_queue_holding_lock(&q)
         })
+    }
+
+    /// Persist an edited queue atomically. Caller holds `.lock`.
+    pub fn write_queue_holding_lock(&self, q: &QueueFile) -> Result<()> {
+        write_atomic(&self.root.join("queue.toml"), toml::to_string_pretty(q)?.as_bytes())
     }
 
     pub fn spec(&self, task: &Task) -> String {
@@ -283,11 +329,6 @@ impl Store {
         out
     }
 
-    /// Save one image under `attachments/<id>/`, sniffing format from magic bytes.
-    pub fn add_attachment(&self, id: &str, filename: &str, bytes: &[u8]) -> Result<Attachment> {
-        self.locked(|| Ok(self.add_attachments_holding_lock(id, &[(filename, bytes)])?.pop().unwrap()))
-    }
-
     /// Validate an entire batch of images before writing any file under `attachments/<id>/`.
     /// Caller holds `.lock`.
     pub fn add_attachments_holding_lock(&self, id: &str, images: &[(&str, &[u8])]) -> Result<Vec<Attachment>> {
@@ -342,11 +383,20 @@ impl Store {
         Ok(Attachment { name, mime: mime.into(), bytes: bytes.len() as u64 })
     }
 
-    /// Atomically move previously staged uploads from `tmp/` into `attachments/<id>/`.
-    /// Validates every staged name exists before moving any file. Caller holds `.lock`.
-    pub fn commit_staged_holding_lock(&self, id: &str, staged_names: &[String]) -> Result<Vec<Attachment>> {
+    /// Best-effort cleanup of a staged upload in `tmp/` (e.g. when a multi-file CLI stage fails).
+    pub fn discard_staged(&self, name: &str) {
+        if safe_segment(name) && strip_staged_prefix(name).is_some() {
+            let _ = fs::remove_file(self.root.join("tmp").join(name));
+        }
+    }
+
+    /// Move previously staged uploads from `tmp/` into `attachments/<id>/`, validating every staged
+    /// file before moving any and rolling back earlier moves if a later rename fails. Caller holds `.lock`.
+    pub fn commit_staged_holding_lock(&self, id: &str, staged_names: &[String]) -> Result<StagedCommit> {
+        let dir = self.attachments_dir(id);
+        let dir_existed = dir.exists();
         if staged_names.is_empty() {
-            return Ok(Vec::new());
+            return Ok(StagedCommit { attachments: Vec::new(), moves: Vec::new(), dir, dir_existed });
         }
         if !safe_segment(id) {
             bail!("invalid card id {id:?}");
@@ -370,17 +420,26 @@ impl Store {
             }
             sources.push((src, tail, mime, meta.len()));
         }
-        let dir = self.attachments_dir(id);
         fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
         let mut next = next_attachment_seq(&dir);
-        let mut out = Vec::with_capacity(sources.len());
+        let mut commit = StagedCommit {
+            attachments: Vec::with_capacity(sources.len()),
+            moves: Vec::with_capacity(sources.len()),
+            dir: dir.clone(),
+            dir_existed,
+        };
         for (src, tail, mime, bytes) in sources {
             let name = format!("{next:02}-{tail}");
             next += 1;
-            fs::rename(&src, dir.join(&name)).with_context(|| format!("moving staged attachment to {id}/{name}"))?;
-            out.push(Attachment { name, mime: mime.into(), bytes });
+            let dst = dir.join(&name);
+            if let Err(e) = fs::rename(&src, &dst) {
+                commit.rollback();
+                return Err(e).with_context(|| format!("moving staged attachment to {id}/{name}"));
+            }
+            commit.moves.push((src, dst));
+            commit.attachments.push(Attachment { name, mime: mime.into(), bytes });
         }
-        Ok(out)
+        Ok(commit)
     }
 
     /// Read an attached image's bytes and MIME type; rejects any path traversal or non-image name.
@@ -390,12 +449,7 @@ impl Store {
         Ok((bytes, mime))
     }
 
-    /// Remove an attached image from `attachments/<id>/`.
-    pub fn remove_attachment(&self, id: &str, name: &str) -> Result<()> {
-        self.locked(|| self.remove_attachment_holding_lock(id, name))
-    }
-
-    /// Caller holds `.lock`.
+    /// Remove an attached image from `attachments/<id>/`. Caller holds `.lock`.
     pub fn remove_attachment_holding_lock(&self, id: &str, name: &str) -> Result<()> {
         let (path, _) = self.checked_attachment_path(id, name)?;
         fs::remove_file(&path).with_context(|| format!("removing attachment {id}/{name}"))?;
@@ -469,13 +523,7 @@ fn safe_segment(s: &str) -> bool {
 
 fn mime_for_name(name: &str) -> Option<&'static str> {
     let ext = Path::new(name).extension()?.to_str()?.to_ascii_lowercase();
-    match ext.as_str() {
-        "png" => Some("image/png"),
-        "jpg" | "jpeg" => Some("image/jpeg"),
-        "webp" => Some("image/webp"),
-        "gif" => Some("image/gif"),
-        _ => None,
-    }
+    IMAGE_FORMATS.iter().find(|f| f.exts.contains(&ext.as_str())).map(|f| f.mime)
 }
 
 fn next_attachment_seq(dir: &Path) -> u32 {
@@ -510,17 +558,11 @@ fn validate_attachment(bytes: &[u8]) -> Result<(&'static str, &'static str)> {
 
 /// Sniff image format from magic bytes so non-image payloads can never be stored or served.
 fn sniff_image(bytes: &[u8]) -> Result<(&'static str, &'static str)> {
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Ok(("png", "image/png"))
-    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        Ok(("jpg", "image/jpeg"))
-    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        Ok(("gif", "image/gif"))
-    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        Ok(("webp", "image/webp"))
-    } else {
-        bail!("unsupported image format (expected PNG, JPEG, WebP, or GIF)")
-    }
+    IMAGE_FORMATS
+        .iter()
+        .find(|f| (f.matches)(bytes))
+        .map(|f| (f.ext, f.mime))
+        .ok_or_else(|| anyhow::anyhow!("unsupported image format (expected PNG, JPEG, WebP, or GIF)"))
 }
 
 fn clean_stem(filename: &str) -> String {
@@ -616,14 +658,17 @@ mod tests {
         let webp = b"RIFF\x00\x00\x00\x00WEBPvp8 ";
         let gif = b"GIF89afake-gif";
 
-        let a1 = store.add_attachment("c1", r"C:\Users\me\My Screenshot (1).PNG", png)?;
+        let batch = store.locked(|| {
+            store.add_attachments_holding_lock(
+                "c1",
+                &[(r"C:\Users\me\My Screenshot (1).PNG", png), ("photo.jpeg", jpg), ("", webp), ("anim.gif", gif)],
+            )
+        })?;
+        let [a1, a2, a3, a4] = batch.as_slice() else { panic!("{batch:?}") };
         assert!(a1.name.starts_with("01-my-screenshot-1-") && a1.name.ends_with(".png"), "{}", a1.name);
         assert_eq!(a1.mime, "image/png");
-        let a2 = store.add_attachment("c1", "photo.jpeg", jpg)?;
         assert!(a2.name.starts_with("02-photo-") && a2.name.ends_with(".jpg"), "{}", a2.name);
-        let a3 = store.add_attachment("c1", "", webp)?;
         assert!(a3.name.starts_with("03-image-") && a3.name.ends_with(".webp"), "{}", a3.name);
-        let a4 = store.add_attachment("c1", "anim.gif", gif)?;
         assert!(a4.name.starts_with("04-anim-") && a4.name.ends_with(".gif"), "{}", a4.name);
 
         let list = store.attachments("c1");
@@ -632,19 +677,22 @@ mod tests {
         assert_eq!((read_bytes.as_slice(), read_mime), (png.as_slice(), "image/png"));
 
         // Reject non-image payloads, empty payloads, and path traversal.
-        assert!(store.add_attachment("c1", "evil.html", b"<script>alert(1)</script>").is_err());
-        assert!(store.add_attachment("c1", "empty.png", b"").is_err());
+        assert!(store.locked(|| store.add_attachments_holding_lock("c1", &[("evil.html", b"<script>alert(1)</script>")])).is_err());
+        assert!(store.locked(|| store.add_attachments_holding_lock("c1", &[("empty.png", b"")])).is_err());
         assert!(store.read_attachment("..", &a1.name).is_err());
         assert!(store.read_attachment("c1", "../secret.png").is_err());
         assert!(store.read_attachment("c1", "evil.html").is_err());
 
         // Removing all attachments cleans up the empty directory; re-uploading different bytes gets a new hash.
         for a in &list {
-            store.remove_attachment("c1", &a.name)?;
+            store.locked(|| store.remove_attachment_holding_lock("c1", &a.name))?;
         }
         assert!(store.attachments("c1").is_empty());
         assert!(!store.attachments_dir("c1").exists());
-        let a_new = store.add_attachment("c1", "My Screenshot (1).PNG", b"\x89PNG\r\n\x1a\ndifferent")?;
+        let a_new = store
+            .locked(|| store.add_attachments_holding_lock("c1", &[("My Screenshot (1).PNG", b"\x89PNG\r\n\x1a\ndifferent")]))?
+            .pop()
+            .unwrap();
         assert_ne!(a_new.name, a1.name, "different content produces a distinct filename");
 
         // Batch validation rejects the whole batch before writing any file.
@@ -654,11 +702,17 @@ mod tests {
         // Staging and committing moves staged files atomically into attachments/<id>/.
         let staged = store.stage_attachment("shot.png", png)?;
         assert!(staged.name.starts_with("staged-") && store.root.join("tmp").join(&staged.name).is_file());
-        let committed = store.locked(|| store.commit_staged_holding_lock("c3", std::slice::from_ref(&staged.name)))?;
-        assert_eq!(committed.len(), 1);
-        assert!(committed[0].name.starts_with("01-shot-") && committed[0].name.ends_with(".png"));
+        let commit = store.locked(|| store.commit_staged_holding_lock("c3", std::slice::from_ref(&staged.name)))?;
+        assert_eq!(commit.attachments.len(), 1);
+        assert!(commit.attachments[0].name.starts_with("01-shot-") && commit.attachments[0].name.ends_with(".png"));
         assert!(!store.root.join("tmp").join(&staged.name).exists());
         assert!(store.locked(|| store.commit_staged_holding_lock("c3", &["../evil.png".into()])).is_err());
+
+        // If a later rename fails mid-batch (duplicate staged name fails on second move), earlier moves roll back.
+        let s1 = store.stage_attachment("one.png", png)?;
+        assert!(store.locked(|| store.commit_staged_holding_lock("c4", &[s1.name.clone(), s1.name.clone()])).is_err());
+        assert!(store.root.join("tmp").join(&s1.name).is_file(), "rolled back into tmp/");
+        assert!(!store.attachments_dir("c4").exists(), "new attachment dir removed on rollback");
         Ok(())
     }
 }

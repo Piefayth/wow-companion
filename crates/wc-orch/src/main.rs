@@ -238,8 +238,10 @@ fn main() -> Result<()> {
         Cmd::Archive { id } => commands::archive(&store, &id)?,
         Cmd::Delete { id } => commands::delete(&store, &id)?,
         Cmd::Enqueue { title, priority, notes, attach } => {
-            let images: Vec<(String, Vec<u8>)> = attach.iter().map(|p| commands::read_image_file(p)).collect::<Result<_>>()?;
-            println!("{}", commands::enqueue(&store, &title, &priority, notes, &images)?);
+            let staged = commands::stage_files(&store, &attach)?;
+            let id = commands::enqueue(&store, &title, &priority, notes, &staged)
+                .inspect_err(|_| staged.iter().for_each(|n| store.discard_staged(n)))?;
+            println!("{id}");
         }
         Cmd::Priority { id, priority } => commands::set_priority(&store, &id, &priority)?,
         Cmd::Assign { id, roles } => commands::assign(&store, &id, &roles.into())?,
