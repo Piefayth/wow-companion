@@ -8,7 +8,7 @@ use crate::{
     rust, source,
     suites::{
         self, ADDONS, ADDONS_ARROW, ADDONS_LOAD, AGENT, AGENT_PERM, BINARY, CHECKLIST, CLI, CLIENT,
-        COMPENDIUM_INT, DATA_TESTS, DEV, GUIDES, LATENCY, LINT, MARKET, MARKET_TOOLS, MCP_INT,
+        COMPENDIUM_INT, DATA_TESTS, DEV, DEV_PREFIX, GUIDES, LATENCY, LINT, MARKET, MARKET_TOOLS, MCP_INT,
         NAV_PREFIX, NAV_REST, NAV_TRAVEL, NAV_WALK, REPOSITORY, SHIPPING, SIM_UI, STREAM, TESTS,
         THIRDPARTY, WORKBENCH, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_BUILD, WORKSPACE_HARVEST,
         WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET, WOWSIM_PREFIX, WOWSIM_UI, WOWSIM_UNIT,
@@ -56,6 +56,10 @@ pub struct Options {
 const LOCAL_CACHE: &str = "target/verify";
 const PASS_VERSION: &str = "verify-pass-v3";
 
+fn is_dev_test(name: &str) -> bool {
+    name.starts_with(DEV_PREFIX) && !name.contains(" --no-run")
+}
+
 fn is_wowsim(name: &str) -> bool {
     name.starts_with(WOWSIM_PREFIX) && !name.contains(" --no-run")
 }
@@ -94,6 +98,7 @@ fn needs_dev(name: &str) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum PrepKind {
     Dev,
+    DevTests,
     Companion,
     Wowsim,
     Nav,
@@ -151,6 +156,9 @@ fn prerequisites(name: &str, prepare: &[(PrepKind, String)]) -> Vec<PrepKind> {
     if needs_dev(name) && has(PrepKind::Dev) {
         deps.push(PrepKind::Dev);
     }
+    if is_dev_test(name) && has(PrepKind::DevTests) {
+        deps.push(PrepKind::DevTests);
+    }
     if (needs_binary(name) || is_workspace_check(name)) && has(PrepKind::Companion) {
         deps.push(PrepKind::Companion);
     }
@@ -207,6 +215,11 @@ impl Plan {
         let mut prepare = Vec::new();
         if checks.iter().any(|s| needs_dev(s)) {
             prepare.push((PrepKind::Dev, DEV.to_owned()));
+        }
+        let dev_checks: Vec<&'static str> =
+            checks.iter().copied().filter(|s| is_dev_test(s)).collect();
+        if dev_checks.len() >= 2 {
+            prepare.push((PrepKind::DevTests, scoped_no_run(DEV_PREFIX, &dev_checks, None)));
         }
         let ws_checks: Vec<&'static str> =
             checks.iter().copied().filter(|s| is_workspace_check(s)).collect();

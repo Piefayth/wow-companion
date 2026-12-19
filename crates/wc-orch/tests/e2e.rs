@@ -3,7 +3,7 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{LazyLock, Mutex},
 };
 use wc_orch::{
     agent::{Agents, Progress, Report, Request},
@@ -22,22 +22,47 @@ struct World {
     store: Store,
 }
 
+/// One initialized 1-commit git repo per test binary, copied in pure Rust instead of running 6
+/// `git.exe` subprocesses for every `world()`.
+fn template_repo() -> &'static Path {
+    static TEMPLATE: LazyLock<PathBuf> = LazyLock::new(|| {
+        let repo = std::env::temp_dir().join(format!("wc-orch-e2e-template-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&repo);
+        fs::create_dir_all(&repo).unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["config", "user.email", "orch@test"],
+            &["config", "user.name", "orch"],
+            &["config", "core.autocrlf", "false"],
+        ] {
+            git(&repo, args).unwrap();
+        }
+        fs::write(repo.join("shared.txt"), "base\n").unwrap();
+        git(&repo, &["add", "-A"]).unwrap();
+        git(&repo, &["commit", "-q", "-m", "base"]).unwrap();
+        repo
+    });
+    &TEMPLATE
+}
+
+fn copy_dir(src: &Path, dst: &Path) {
+    fs::create_dir_all(dst).unwrap();
+    for entry in fs::read_dir(src).unwrap() {
+        let entry = entry.unwrap();
+        let to = dst.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &to);
+        } else {
+            fs::copy(entry.path(), to).unwrap();
+        }
+    }
+}
+
 fn world(name: &str, tasks: Vec<Task>, tune: impl FnOnce(&mut Policy)) -> World {
     let root = std::env::temp_dir().join(format!("wc-orch-e2e-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let repo = root.join("repo");
-    fs::create_dir_all(&repo).unwrap();
-    for args in [
-        &["init", "-q", "-b", "main"][..],
-        &["config", "user.email", "orch@test"],
-        &["config", "user.name", "orch"],
-        &["config", "core.autocrlf", "false"],
-    ] {
-        git(&repo, args).unwrap();
-    }
-    fs::write(repo.join("shared.txt"), "base\n").unwrap();
-    git(&repo, &["add", "-A"]).unwrap();
-    git(&repo, &["commit", "-q", "-m", "base"]).unwrap();
+    copy_dir(template_repo(), &repo);
     let mut policy = Policy {
         max_wip: 2,
         base_branch: "main".into(),

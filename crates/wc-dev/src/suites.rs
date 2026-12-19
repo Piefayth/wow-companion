@@ -30,6 +30,7 @@ macro_rules! release_test {
 
 pub const DEV: &str =
     "cargo build --release --locked --manifest-path crates/wc-dev/Cargo.toml --bin wc-dev";
+pub const DEV_PREFIX: &str = release_test!("wc-dev");
 pub const TESTS: &str = release_test!("wc-dev", "--bin wc-dev");
 pub const SHIPPING: &str = release_test!("wc-dev", "--test shipping");
 pub const CLI: &str = release_test!("wc-dev", "--test cli");

@@ -14,17 +14,35 @@ const LIVE: &str = "crates/wc-dev/target/bin";
 
 fn main() -> io::Result<()> {
     job::join(Some(job::TOTAL))?;
-    let status = std::process::Command::new("cargo")
-        .args([
-            "build",
-            "--manifest-path",
-            "crates/wc-dev/Cargo.toml",
-            "--release",
-            "--locked",
-            "-j",
-            "2",
-        ])
-        .status()?;
+    let live = Path::new(LIVE);
+    let installed_dev = live.join("wc-dev.exe");
+    let installed_tickets = live.join("wc-tickets.exe");
+    // Reuse the installed wc-dev when present so rebuilds get wc-tickets parallelism and the
+    // shared sccache across pool slots; fall back to bare `cargo -j 2` only on a cold checkout.
+    let status = if installed_dev.is_file() && installed_tickets.is_file() {
+        std::process::Command::new(&installed_dev)
+            .args([
+                "cargo",
+                "build",
+                "--manifest-path",
+                "crates/wc-dev/Cargo.toml",
+                "--release",
+                "--locked",
+            ])
+            .status()?
+    } else {
+        std::process::Command::new("cargo")
+            .args([
+                "build",
+                "--manifest-path",
+                "crates/wc-dev/Cargo.toml",
+                "--release",
+                "--locked",
+                "-j",
+                "2",
+            ])
+            .status()?
+    };
     if !status.success() {
         std::process::exit(status.code().unwrap_or(1));
     }

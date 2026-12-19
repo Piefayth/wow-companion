@@ -1,5 +1,5 @@
 use super::*;
-use crate::tests::{mirror, prepared, root, session};
+use crate::tests::{mirror, prepared, root, session, vm_budget, with_default_pack};
 
 fn fresh(pack: &pack::Pack, id: &str) -> [V; 2] {
     prepared(pack, |s| {
@@ -19,35 +19,36 @@ fn frame_budget_and_restore() {
     assert_eq!(cases["home.search"].ops, [json!({"op":"key","key":"f"})]);
     let mut ids: Vec<_> = cases.keys().collect();
     ids.sort_by_key(|id| blake3::hash(id.as_bytes()).as_bytes().to_owned());
-    let workers = std::thread::available_parallelism().unwrap().get().min(3);
+    let workers = vm_budget();
     std::thread::scope(|scope| {
         for batch in ids.chunks(ids.len().div_ceil(workers)) {
             scope.spawn(move || {
-                let pack = pack::Pack::load(&root(), &[]).unwrap();
-                // Keep only the traces from fresh boots before allocating the replay VM and snapshot.
-                let traces: Vec<_> = batch.iter().map(|&id| (id, fresh(&pack, id))).collect();
-                prepared(&pack, |s| {
-                    boot(s, true, &[], None).unwrap();
-                    let snap = s.sim.snapshot();
-                    let probe = include_str!("clean.lua");
-                    let initial = s.lua(probe);
-                    for (id, expected) in traces {
-                        s.sim
-                            .exec_named(include_str!("leaks.lua"), "@PlantedLeaks.lua")
-                            .unwrap();
-                        s.sim.restore(&snap);
-                        assert_eq!(s.lua(probe), initial, "heap or random stream before {id}");
-                        s.sim.restore(&snap);
-                        let restored = cases[id].replay(s, true, false, false).unwrap();
-                        for (phase, (a, b)) in
-                            ["cold", "warm"].into_iter().zip(restored.iter().zip(expected))
-                        {
-                            let summary = Summary::new(a);
-                            assert_eq!(summary, Summary::new(&b), "{id} {phase}");
-                            assert_eq!(summary.physics(), Vec::<String>::new(), "{id} {phase}");
-                            assert_eq!(a, &b, "{id} {phase}");
+                with_default_pack(|pack| {
+                    // Keep only the traces from fresh boots before allocating the replay VM and snapshot.
+                    let traces: Vec<_> = batch.iter().map(|&id| (id, fresh(pack, id))).collect();
+                    prepared(pack, |s| {
+                        boot(s, true, &[], None).unwrap();
+                        let snap = s.sim.snapshot();
+                        let probe = include_str!("clean.lua");
+                        let initial = s.lua(probe);
+                        for (id, expected) in traces {
+                            s.sim
+                                .exec_named(include_str!("leaks.lua"), "@PlantedLeaks.lua")
+                                .unwrap();
+                            s.sim.restore(&snap);
+                            assert_eq!(s.lua(probe), initial, "heap or random stream before {id}");
+                            s.sim.restore(&snap);
+                            let restored = cases[id].replay(s, true, false, false).unwrap();
+                            for (phase, (a, b)) in
+                                ["cold", "warm"].into_iter().zip(restored.iter().zip(expected))
+                            {
+                                let summary = Summary::new(a);
+                                assert_eq!(summary, Summary::new(&b), "{id} {phase}");
+                                assert_eq!(summary.physics(), Vec::<String>::new(), "{id} {phase}");
+                                assert_eq!(a, &b, "{id} {phase}");
+                            }
                         }
-                    }
+                    })
                 })
             });
         }
@@ -93,30 +94,31 @@ fn planted_work() {
         ("filled", json!({"paint":false,"frame":1,"entries":100000})),
     ];
     let mut rows = BTreeMap::new();
-    let pack = pack::Pack::load(&root(), &[]).unwrap();
-    for (id, group) in [(TAB, &plans[..]), (MOUSE, &mouse[..])] {
-        prepared(&pack, |s| {
-            boot(s, true, &[], None).unwrap();
-            let case = &SUITE.scenarios[id];
-            case.open(s).unwrap();
-            if id == MOUSE {
-                case.measure(s, false, false).unwrap();
+    with_default_pack(|pack| {
+        for (id, group) in [(TAB, &plans[..]), (MOUSE, &mouse[..])] {
+            prepared(pack, |s| {
+                boot(s, true, &[], None).unwrap();
+                let case = &SUITE.scenarios[id];
                 case.open(s).unwrap();
-            }
-            let ready = s.sim.snapshot();
-            for &(name, ref plan) in group {
-                s.sim.restore(&ready);
-                s.sim
-                    .call_chunk_json(
-                        include_str!("work.lua"),
-                        "@WowCompanion_Window/Planted.lua",
-                        plan,
-                    )
-                    .unwrap();
-                rows.insert(name, Summary::new(&case.measure(s, false, false).unwrap()));
-            }
-        });
-    }
+                if id == MOUSE {
+                    case.measure(s, false, false).unwrap();
+                    case.open(s).unwrap();
+                }
+                let ready = s.sim.snapshot();
+                for &(name, ref plan) in group {
+                    s.sim.restore(&ready);
+                    s.sim
+                        .call_chunk_json(
+                            include_str!("work.lua"),
+                            "@WowCompanion_Window/Planted.lua",
+                            plan,
+                        )
+                        .unwrap();
+                    rows.insert(name, Summary::new(&case.measure(s, false, false).unwrap()));
+                }
+            });
+        }
+    });
     let check = |a: &str, b: &str, metrics: &[&str]| {
         let costs = rows[a].compare(&rows[b]);
         if metrics.is_empty() {
@@ -226,40 +228,41 @@ fn first_update() {
 
 #[test]
 fn slowdown_and_setup_boundaries() {
-    let pack = pack::Pack::load(&root(), &[]).unwrap();
-    let before = fresh(&pack, TAB);
-    prepared(&pack, |s| {
-        boot(s, true, &[], None).unwrap();
-        let snap = s.sim.snapshot();
-        let cases = &SUITE.scenarios;
-        assert_eq!(cases["house.buy"].open(s).unwrap(), 2);
-        assert_eq!(cases["house.cloth"].open(s).unwrap(), 3);
-        s.sim.restore(&snap);
-        assert_eq!(cases[TAB].replay(s, true, false, false).unwrap(), before);
-        s.sim.restore(&snap);
-        s.sim
-            .exec_named(include_str!("leaks.lua"), "@PlantedLeaks.lua")
-            .unwrap();
-        s.sim
-            .exec_named(
-                "local select=WowCompanionLog.SelectTab WowCompanionLog.SelectTab=function(...) return select(...) end",
-                "@WowCompanion_Window/Planted.lua",
-            )
-            .unwrap();
-        cases[TAB].open(s).unwrap();
-        let slowed = Summary::new(&cases[TAB].measure(s, false, false).unwrap());
-        assert!(
-            slowed
-                .compare(&Summary::new(&before[0]))
-                .iter()
-                .any(|v| v.starts_with("press "))
-        );
-        s.sim.restore(&snap);
-        s.sim
-            .exec_named(include_str!("clean.lua"), "@AssertClean.lua")
-            .unwrap();
-        s.sim.restore(&snap);
-        assert_eq!(cases[TAB].replay(s, true, false, false).unwrap(), before);
+    with_default_pack(|pack| {
+        let before = fresh(pack, TAB);
+        prepared(pack, |s| {
+            boot(s, true, &[], None).unwrap();
+            let snap = s.sim.snapshot();
+            let cases = &SUITE.scenarios;
+            assert_eq!(cases["house.buy"].open(s).unwrap(), 2);
+            assert_eq!(cases["house.cloth"].open(s).unwrap(), 3);
+            s.sim.restore(&snap);
+            assert_eq!(cases[TAB].replay(s, true, false, false).unwrap(), before);
+            s.sim.restore(&snap);
+            s.sim
+                .exec_named(include_str!("leaks.lua"), "@PlantedLeaks.lua")
+                .unwrap();
+            s.sim
+                .exec_named(
+                    "local select=WowCompanionLog.SelectTab WowCompanionLog.SelectTab=function(...) return select(...) end",
+                    "@WowCompanion_Window/Planted.lua",
+                )
+                .unwrap();
+            cases[TAB].open(s).unwrap();
+            let slowed = Summary::new(&cases[TAB].measure(s, false, false).unwrap());
+            assert!(
+                slowed
+                    .compare(&Summary::new(&before[0]))
+                    .iter()
+                    .any(|v| v.starts_with("press "))
+            );
+            s.sim.restore(&snap);
+            s.sim
+                .exec_named(include_str!("clean.lua"), "@AssertClean.lua")
+                .unwrap();
+            s.sim.restore(&snap);
+            assert_eq!(cases[TAB].replay(s, true, false, false).unwrap(), before);
+        })
     })
 }
 
