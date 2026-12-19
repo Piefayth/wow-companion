@@ -650,18 +650,16 @@ function cardSteps(c) {
   const s = c.state;
   const p = c.produced || {};
   const gates = c.gates || [];
+  // A step shows when the current revision needs it or it has already run, so the steps shown
+  // always account for all of the card's time.
+  const ran = (tally, kind) => (s.tally && s.tally[tally] > 0) || (s.running && s.running.kind === kind);
   const steps = [{ id: 'work', label: 'Work', kind: 'work', tally: 'work', effect: false }];
-  if (gates.includes('checks')) steps.push({ id: 'checks', label: 'Checks', kind: 'check', tally: 'checks', effect: false });
-  if (gates.includes('review')) steps.push({ id: 'review', label: 'Review', kind: 'review', tally: 'reviews', effect: false });
+  if (gates.includes('checks') || ran('checks', 'check')) steps.push({ id: 'checks', label: 'Checks', kind: 'check', tally: 'checks', effect: false });
+  if (gates.includes('review') || ran('reviews', 'review')) steps.push({ id: 'review', label: 'Review', kind: 'review', tally: 'reviews', effect: false });
   if (gates.includes('player')) steps.push({ id: 'player', label: 'Approval', kind: null, tally: null, effect: false });
-  if (p.change) {
-    steps.push({ id: 'merge', label: 'Merge', kind: 'merge', tally: 'merges', effect: true });
-    const showAfter = (s.stage === 'effect' && s.effect === 'after_merge')
-      || (s.running && s.running.kind === 'after_merge')
-      || (s.tally && s.tally.after_merges > 0);
-    if (showAfter) steps.push({ id: 'after_merge', label: 'Finish up', kind: 'after_merge', tally: 'after_merges', effect: true });
-  }
-  if (p.action) steps.push({ id: 'apply', label: 'Run', kind: 'apply', tally: 'applies', effect: true });
+  if (p.change || ran('merges', 'merge')) steps.push({ id: 'merge', label: 'Merge', kind: 'merge', tally: 'merges', effect: true });
+  if (ran('after_merges', 'after_merge') || (s.stage === 'effect' && s.effect === 'after_merge')) steps.push({ id: 'after_merge', label: 'Finish up', kind: 'after_merge', tally: 'after_merges', effect: true });
+  if (p.action || ran('applies', 'apply')) steps.push({ id: 'apply', label: 'Run', kind: 'apply', tally: 'applies', effect: true });
   return steps;
 }
 function activeStepId(s) {
@@ -746,19 +744,13 @@ function outcomeLabelAndTone(o) {
   }
   return [o.outcome, ''];
 }
-function historyOf(journal, feed, running) {
-  const items = [], runs = {};
+// Job spans come from the server (CardDetail.runs, their one reader); the board never re-derives them.
+const runSpans = (spans, running) => (spans || []).map(r => ({ type: 'run', job: r.job, kind: r.kind, ts: r.start, end: r.end, ended: r.ended, o: r.outcome || {}, now: running === r.job, lines: [] }));
+function historyOf(journal, spans, feed, running) {
+  const items = runSpans(spans, running), runs = {};
+  for (const r of items) runs[r.job] = r;
   for (const e of journal) {
-    if (e.event === 'launched') {
-      runs[e.job] = { type: 'run', job: e.job, kind: e.kind, ts: e.ts, end: null, lines: [], now: running === e.job };
-      items.push(runs[e.job]);
-    } else if (e.event === 'finished' || e.event === 'lost' || e.event === 'released') {
-      const r = runs[e.job];
-      if (!r || r.end != null) continue;
-      r.end = e.ts;
-      r.ended = e.event;
-      r.o = e.outcome || {};
-    } else if (e.event === 'granted' || e.event === 'approved' || e.event === 'stopped' || e.event === 'archived') {
+    if (e.event === 'granted' || e.event === 'approved' || e.event === 'stopped' || e.event === 'archived') {
       items.push({ type: e.event, ts: e.ts, answer: e.answer || '', revision: e.revision || '' });
     }
   }
@@ -815,11 +807,12 @@ function runHtml(r) {
   else if (r.end == null) [out, tone] = ['no result', ''];
   else if (r.ended === 'lost') [out, tone] = ['lost', 'bad'];
   else if (r.ended === 'released') [out, tone] = ['released', ''];
+  else if (r.ended === 'stopped') [out, tone] = ['stopped', ''];
   else [out, tone] = outcomeLabelAndTone(o);
 
   const body = [];
   if (r.ended === 'lost') body.push('<div class="ln bad">The job died without a result.</div>');
-  if (r.ended === 'released') body.push('<div class="ev-text">Its merge batch was stopped; nothing spent.</div>');
+  if (r.ended === 'released') body.push('<div class="ev-text">Merge batch released; nothing spent.</div>');
   const v = o.outcome === 'vote' ? (o.verdict || {}) : o;
   if (v.summary) body.push(md(v.summary));
   if (o.outputs && o.outputs.length) {
@@ -846,21 +839,8 @@ function runHtml(r) {
     ${body.join('') ? `<div class="ev-body">${body.join('')}</div>` : ''}
   </li>`;
 }
-function roundsHtml(journal, running) {
-  const runs = [], byJob = {};
-  for (const e of journal || []) {
-    if (e.event === 'launched') {
-      const r = { job: e.job, kind: e.kind, ts: e.ts, end: null, ended: null, o: null, now: running === e.job };
-      byJob[e.job] = r;
-      runs.push(r);
-    } else if (e.event === 'finished' || e.event === 'lost' || e.event === 'released') {
-      const r = byJob[e.job];
-      if (!r || r.end != null) continue;
-      r.end = e.ts;
-      r.ended = e.event;
-      r.o = e.outcome || {};
-    }
-  }
+function roundsHtml(spans, running) {
+  const runs = runSpans(spans, running);
   const rounds = [];
   for (const r of runs) {
     if (!rounds.length || r.kind === 'work') rounds.push([r]);
@@ -875,6 +855,7 @@ function roundsHtml(journal, running) {
     if (r.now) { label = `${name} running`; tone = 'now'; }
     else if (r.ended === 'lost') { label = `${name} lost`; tone = 'bad'; }
     else if (r.ended === 'released') { label = `${name} released`; }
+    else if (r.ended === 'stopped') { label = `${name} stopped`; }
     else if (o.outcome === 'revision') { label = name; }
     else if (o.outcome === 'base_broken') { label = 'Base broken'; tone = 'warn'; }
     else if (o.outcome === 'vote' && o.gate === 'review' && o.verdict && o.verdict.verdict === 'fail') {
@@ -1084,10 +1065,10 @@ function standingsHtml(data, c) {
   return `<section class="sec"><h3>Where it stands</h3><div class="stand">${fieldsHtml(rows)}${extra}</div></section>`;
 }
 
-function historyHtml(journal, feed, running) {
-  const items = historyOf(journal || [], feed || [], running);
+function historyHtml(journal, spans, feed, running) {
+  const items = historyOf(journal || [], spans, feed || [], running);
   if (!items.length) return '<div class="empty">Nothing yet</div>';
-  return `${roundsHtml(journal, running)}<ol class="hist">${items.map(it => {
+  return `${roundsHtml(spans, running)}<ol class="hist">${items.map(it => {
     if (it.type === 'run') return runHtml(it);
     const when = `<span class="ev-when">${fmtTs(it.ts)}</span>`;
     if (it.type === 'approved') return `<li class="ev ok"><div class="ev-head"><span class="ev-name">You gave your OK</span>${when}</div></li>`;
@@ -1524,7 +1505,7 @@ async function openCard(id, keepDraft) {
   if (s.feedback.length) {
     html += `<section class="sec"><h3>For the worker's next turn</h3>${s.feedback.map(f => `<div class="callout warn">${md(f)}</div>`).join('')}</section>`;
   }
-  html += `<section class="sec"><h3>History</h3>${historyHtml(data.journal, data.feed, s.running && s.running.job)}</section>`;
+  html += `<section class="sec"><h3>History</h3>${historyHtml(data.journal, data.runs, data.feed, s.running && s.running.job)}</section>`;
 
   let brief = '';
   if (s.answers.length) brief += `<div class="sub">Your replies, binding on the worker and reviewer</div>${s.answers.map(a => `<div class="callout you">${md(a)}</div>`).join('')}`;

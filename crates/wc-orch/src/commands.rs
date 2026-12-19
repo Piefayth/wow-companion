@@ -501,34 +501,62 @@ impl Spent {
 
     fn of(journal: &[Entry]) -> Self {
         let mut spent = Self::default();
-        let mut launched = std::collections::HashMap::new();
         for e in journal {
-            match &e.event {
-                Event::Launched { job, kind, .. } => {
-                    launched.insert(job.as_str(), (*kind, e.ts));
-                }
-                Event::Finished { job, tokens, .. } | Event::Lost { job, tokens } => {
-                    spent.tokens = spent.tokens.saturating_add(*tokens);
-                    if let Some((kind, start)) = launched.remove(job.as_str()) {
-                        spent.add_secs(kind, e.ts.saturating_sub(start));
-                    }
-                }
-                Event::Released { job } => {
-                    if let Some((kind, start)) = launched.remove(job.as_str()) {
-                        spent.add_secs(kind, e.ts.saturating_sub(start));
-                    }
-                }
-                Event::Stopped { tokens } => {
-                    spent.tokens = spent.tokens.saturating_add(*tokens);
-                    for (_, (kind, start)) in launched.drain() {
-                        spent.add_secs(kind, e.ts.saturating_sub(start));
-                    }
-                }
-                Event::Granted { .. } | Event::Approved { .. } | Event::Archived => {}
+            if let Event::Finished { tokens, .. } | Event::Lost { tokens, .. } | Event::Stopped { tokens } = &e.event {
+                spent.tokens = spent.tokens.saturating_add(*tokens);
+            }
+        }
+        for r in runs(journal) {
+            if let Some(end) = r.end {
+                spent.add_secs(r.kind, end.saturating_sub(r.start));
             }
         }
         spent
     }
+}
+
+/// One job's span. `runs` is the only place a job's start, end and outcome are read from the
+/// journal: the totals and every view of a card's history come from it.
+#[derive(Debug, Serialize)]
+pub struct Run {
+    pub job: String,
+    pub kind: JobKind,
+    pub start: u64,
+    /// When it ended; `None` while it runs.
+    pub end: Option<u64>,
+    /// How it ended: `finished`, `lost`, `released` or `stopped`; `None` while it runs.
+    pub ended: Option<&'static str>,
+    pub outcome: Option<Outcome>,
+}
+
+pub fn runs(journal: &[Entry]) -> Vec<Run> {
+    fn open<'a>(runs: &'a mut [Run], job: &str) -> Option<&'a mut Run> {
+        runs.iter_mut().rev().find(|r| r.end.is_none() && r.job == job)
+    }
+    let mut runs: Vec<Run> = Vec::new();
+    for e in journal {
+        let (job, ended, outcome) = match &e.event {
+            Event::Launched { job, kind, .. } => {
+                runs.push(Run { job: job.clone(), kind: *kind, start: e.ts, end: None, ended: None, outcome: None });
+                continue;
+            }
+            Event::Finished { job, outcome, .. } => (job, "finished", Some(outcome.clone())),
+            Event::Lost { job, .. } => (job, "lost", None),
+            Event::Released { job } => (job, "released", None),
+            // A stop ends every job still running.
+            Event::Stopped { .. } => {
+                for r in runs.iter_mut().filter(|r| r.end.is_none()) {
+                    (r.end, r.ended) = (Some(e.ts), Some("stopped"));
+                }
+                continue;
+            }
+            Event::Granted { .. } | Event::Approved { .. } | Event::Archived => continue,
+        };
+        if let Some(r) = open(&mut runs, job) {
+            (r.end, r.ended, r.outcome) = (Some(e.ts), Some(ended), outcome);
+        }
+    }
+    runs
 }
 
 pub fn column(state: &TaskState) -> Column {
@@ -680,6 +708,8 @@ pub struct CardDetail {
     pub output_revisions: Vec<OutputRevision>,
     /// Every lifecycle event, oldest first.
     pub journal: Vec<crate::store::Entry>,
+    /// Every job's span and outcome, oldest first (`runs`).
+    pub runs: Vec<Run>,
     pub feed: Vec<FeedLine>,
     pub attachments: Vec<Attachment>,
     /// Whether attachments may be added or removed right now (`can_attach`).
@@ -735,6 +765,7 @@ pub fn card(store: &Store, id: &str) -> Result<CardDetail> {
         produced,
         gates,
         output_revisions,
+        runs: runs(&journal),
         journal,
         feed: store.feed_tail(id, 200),
         attachments: store.attachments(id),
@@ -772,6 +803,17 @@ mod tests {
         ];
         let s = Spent::of(&journal);
         assert_eq!((s.work, s.check, s.review, s.merge, s.after_merge, s.apply, s.tokens), (80, 20, 0, 0, 0, 0, 170_000), "the running check is not in it yet");
+        // The views read the same spans: the stopped job ends at the stop, the running one has no end.
+        let spans: Vec<_> = runs(&journal).iter().map(|r| (r.job.clone(), r.end, r.ended)).collect();
+        assert_eq!(
+            spans,
+            [
+                ("1".into(), Some(70), Some("finished")),
+                ("2".into(), Some(100), Some("lost")),
+                ("2b".into(), Some(125), Some("stopped")),
+                ("3".into(), None, None),
+            ]
+        );
     }
 
     #[test]
@@ -957,7 +999,14 @@ mod tests {
             assert!(can_block(&s).is_ok(), "{:?}", s.stage);
         }
         // Holding a worktree slot refuses even when no job is running between stages.
-        for slotted in [Stage::Work, Stage::Gate { gate: Gate::Checks }, Stage::Gate { gate: Gate::Review }] {
+        for slotted in [
+            Stage::Work,
+            Stage::Gate { gate: Gate::Checks },
+            Stage::Gate { gate: Gate::Review },
+            Stage::Effect { effect: EffectKind::Merge },
+            Stage::Effect { effect: EffectKind::AfterMerge },
+            Stage::Effect { effect: EffectKind::Apply },
+        ] {
             s.stage = slotted;
             s.slot = Some("slot-1".into());
             s.running = None;

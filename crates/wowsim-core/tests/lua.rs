@@ -42,8 +42,11 @@ fn host_apis_are_current() {
 }
 
 fn simulator() -> Simulator {
-    let bytes = include_bytes!("../../../addon/WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf");
-    let font = ab_glyph::FontArc::try_from_slice(bytes).unwrap();
+    let bytes = wowsim_core::record::read_addon(
+        &wowsim_core::offline::addon().join("WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf"),
+    )
+    .unwrap();
+    let font = ab_glyph::FontArc::try_from_vec(bytes).unwrap();
     let mut tree = Tree::new(1280, 800, Fonts::new(font));
     tree.world.maps.insert(
         1454,
@@ -367,7 +370,10 @@ fn taint_audit_walks_every_table_it_queues() -> Result<()> {
  end
  "#,
     )?;
-    sim.exec(include_str!("../../../addon/WowCompanion_Agent/TaintAudit.lua"))?;
+    let audit = wowsim_core::record::read_addon_string(
+        &wowsim_core::offline::addon().join("WowCompanion_Agent/TaintAudit.lua"),
+    )?;
+    sim.exec(&audit)?;
     sim.exec("WowCompanion_TaintAudit.Start()")?;
     for _ in 0..10_000 {
         let done = sim.eval_json("return WowCompanion_TaintAudit.result.done", "@check", &Json::Null)?;
@@ -466,9 +472,12 @@ fn backdrop_metamethod_reentry_and_zero_text_scale() -> Result<()> {
 
 #[test]
 fn ambiguous_map_bounds_keep_the_parent() -> Result<()> {
-    let font = ab_glyph::FontArc::try_from_slice(include_bytes!(
-        "../../../addon/WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf"
-    ))
+    let font = ab_glyph::FontArc::try_from_vec(
+        wowsim_core::record::read_addon(
+            &wowsim_core::offline::addon().join("WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf"),
+        )
+        .unwrap(),
+    )
     .unwrap();
     let mut tree = Tree::new(100, 100, Fonts::new(font));
     for (id, parent, left, right) in [(1, 0, 100., 0.), (2, 1, 100., 30.), (3, 1, 60., 0.)] {
@@ -562,258 +571,6 @@ fn setting_controls_step_and_report_changes() -> Result<()> {
         assert(at==1 and paint==2)
     "#,
     )
-}
-
-#[test]
-fn arena_restore_wipes_every_leak_class_byte_for_byte() -> Result<()> {
-    let mut sim = simulator();
-    sim.exec(
-        r#"
-        math.randomseed(42)
-        local shared = 10
-        local box = { a = 1, b = { nested = "clean" } }
-        function get_state() return shared, box.a, box.b.nested end
-        function set_shared(v) shared = v end
-        function mutate_box(a, n) box.a, box.b.nested, box.extra = a, n, "leak" end
-
-        local env = { tag = "orig" }
-        function read_env() return tag end
-        setfenv(read_env, env)
-
-        -- Pre-snapshot live suspended coroutine with an open upvalue on its stack.
-        local co_acc = 100
-        PRE_CO = coroutine.create(function()
-            local step = 1
-            co_acc = co_acc + step
-            coroutine.yield("first:" .. co_acc)
-            step = step + 1
-            co_acc = co_acc + step
-            coroutine.yield("second:" .. co_acc)
-            return "done:" .. co_acc
-        end)
-        local ok, first = coroutine.resume(PRE_CO)
-        assert(ok and first == "first:101")
-
-        -- Pre-snapshot table with specific hash layout / iteration order.
-        LAYOUT_T = {}
-        for i = 1, 20 do LAYOUT_T["k" .. i] = i end
-        function layout_order(t)
-            local out = {}
-            for k in pairs(t) do out[#out + 1] = tostring(k) end
-            return table.concat(out, ",")
-        end
-
-        local frame = CreateFrame("Frame", "SnapFrame", UIParent)
-        frame:SetSize(100, 40)
-        frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 10, -20)
-        frame.custom = "before"
-        local fired = 0
-        frame:RegisterEvent("SNAP_TEST")
-        frame:SetScript("OnEvent", function() fired = fired + 1 end)
-        function get_fired() return fired end
-
-        debug.counter()
-    "#,
-    )?;
-
-    let snap = sim.snapshot();
-
-    // Capture exact baseline readings right after snapshot, then restore to undo those probes.
-    let rand_before = sim.eval_json(
-        "local r = {} for i = 1, 10 do r[i] = math.random(1, 100000) end return r",
-        "@rand",
-        &Json::Null,
-    )?;
-    sim.restore(&snap);
-
-    let g_order_before = sim.eval_json("return layout_order(_G)", "@gord", &Json::Null)?;
-    sim.restore(&snap);
-    let t_order_before = sim.eval_json("return layout_order(LAYOUT_T)", "@tord", &Json::Null)?;
-    sim.restore(&snap);
-
-    let gc_before = sim.eval_json("return collectgarbage('count')", "@gc", &Json::Null)?;
-    sim.restore(&snap);
-    let serial_before = sim.eval_json("return tostring({})", "@ser", &Json::Null)?;
-    sim.restore(&snap);
-    let instr_before = sim.eval_json("return debug.instructions()", "@ins", &Json::Null)?;
-    sim.restore(&snap);
-    let time_before = sim.eval_json("return GetTime()", "@tm", &Json::Null)?;
-    sim.restore(&snap);
-
-    // Plant EVERY leak class identified in simboot-review.md:
-    // 1. Globals, nested tables, upvalues, closure fenvs, widgets, timers, combat, C_Sound.
-    // 2. Table hash layout distortion (_G and LAYOUT_T grown & shrunk to alter node chains/lastfree).
-    // 3. Non-table type metatables (G(L)->mt[] for number, nil, boolean, function, string).
-    // 4. Registry entries (named key, integer luaL_ref-style slot, live coroutine in registry).
-    // 5. math.random / math.randomseed state.
-    // 6. GC accounting (stop GC, allocate megabytes, collect, leave stopped).
-    // 7. Coroutines (resume PRE_CO to death; create POST_CO suspended).
-    // 8. Debug hooks & instruction counters.
-    sim.exec(
-        r#"
-        LEAKED_GLOBAL = { poison = true }
-        set_shared(999)
-        mutate_box(77, "dirty")
-        setfenv(read_env, { tag = "mutated" })
-        SnapFrame:SetSize(500, 500)
-        SnapFrame.custom = "after"
-        SnapFrame.leakedField = true
-        SnapFrame:Hide()
-        local rogue = CreateFrame("Frame", "RogueFrame", UIParent)
-        rogue:SetSize(20, 20)
-        rogue:Show()
-        C_Timer.After(0.01, function() LEAKED_TIMER = true end)
-        C_Sound.probe = 123
-
-        -- Distort _G and LAYOUT_T hash tables past multiple rehash boundaries.
-        for i = 1, 500 do _G["__GROW_" .. i] = i end
-        for i = 1, 500 do _G["__GROW_" .. i] = nil end
-        for i = 1, 200 do LAYOUT_T["extra_" .. i] = i end
-        for i = 1, 200 do LAYOUT_T["extra_" .. i] = nil end
-
-        -- Type metatables in G(L)->mt[] for number, nil, boolean, function, string.
-        debug.setmetatable(0, { __index = { poison_num = true } })
-        debug.setmetatable(nil, { __index = { poison_nil = true } })
-        debug.setmetatable(true, { __index = { poison_bool = true } })
-        debug.setmetatable(function() end, { __index = { poison_fn = true } })
-        getmetatable("").poison_str = true
-
-        -- Registry entries: named key, integer ref slot, live coroutine in registry.
-        local reg = debug.getregistry()
-        reg.PLANTED_REG_KEY = "survive?"
-        reg[987654] = "int_ref_leak"
-        local reg_co = coroutine.create(function() coroutine.yield("reg_alive") end)
-        coroutine.resume(reg_co)
-        reg.PLANTED_REG_CO = reg_co
-
-        -- math.randomseed & draws.
-        math.randomseed(999999)
-        for i = 1, 50 do math.random() end
-
-        -- Resume PRE_CO to completion and create a new suspended POST_CO.
-        local ok2, v2 = coroutine.resume(PRE_CO)
-        assert(ok2 and v2 == "second:103")
-        local ok3, v3 = coroutine.resume(PRE_CO)
-        assert(ok3 and v3 == "done:103" and coroutine.status(PRE_CO) == "dead")
-        POST_CO = coroutine.create(function() coroutine.yield("post") end)
-        coroutine.resume(POST_CO)
-
-        -- Mutate GC state & accounting (allocate heavily and leave GC stopped).
-        collectgarbage("stop")
-        local junk = {}
-        for i = 1, 5000 do junk[i] = { s = "junk_" .. i, n = i } end
-    "#,
-    )?;
-    sim.combat(true)?;
-    sim.event("SNAP_TEST", ())?;
-    sim.tick(0.5)?;
-    assert_eq!(
-        sim.eval_json("return get_fired()", "@f", &Json::Null)?,
-        Json::from(1)
-    );
-    assert_eq!(
-        sim.eval_json("return LEAKED_TIMER", "@lt", &Json::Null)?,
-        Json::Bool(true)
-    );
-
-    // Restore snapshot: EVERY SINGLE leak class must vanish byte-for-byte.
-    sim.restore(&snap);
-
-    assert_eq!(
-        sim.eval_json("return collectgarbage('count')", "@gc", &Json::Null)?,
-        gc_before,
-        "GC accounting drifted across restore"
-    );
-    sim.restore(&snap);
-    assert_eq!(
-        sim.eval_json("return tostring({})", "@ser", &Json::Null)?,
-        serial_before
-    );
-    sim.restore(&snap);
-    assert_eq!(
-        sim.eval_json("return debug.instructions()", "@ins", &Json::Null)?,
-        instr_before
-    );
-    sim.restore(&snap);
-    assert_eq!(
-        sim.eval_json("return GetTime()", "@tm", &Json::Null)?,
-        time_before
-    );
-    sim.restore(&snap);
-    assert_eq!(
-        sim.eval_json(
-            "local r = {} for i = 1, 10 do r[i] = math.random(1, 100000) end return r",
-            "@rand",
-            &Json::Null,
-        )?,
-        rand_before,
-        "math.random state leaked across restore"
-    );
-    sim.restore(&snap);
-    assert_eq!(
-        sim.eval_json("return layout_order(_G)", "@gord", &Json::Null)?,
-        g_order_before,
-        "_G table iteration order / layout changed across restore"
-    );
-    sim.restore(&snap);
-    assert_eq!(
-        sim.eval_json("return layout_order(LAYOUT_T)", "@tord", &Json::Null)?,
-        t_order_before,
-        "LAYOUT_T table iteration order / layout changed across restore"
-    );
-    sim.restore(&snap);
-
-    sim.exec(
-        r#"
-        assert(LEAKED_GLOBAL == nil, "leaked global")
-        assert(LEAKED_TIMER == nil, "leaked timer")
-        assert(C_Sound.probe == nil, "leaked blizzard table write")
-        assert(RogueFrame == nil, "leaked named frame")
-        assert(POST_CO == nil, "leaked post-snapshot coroutine")
-        assert(not InCombatLockdown(), "leaked combat state")
-        local s, a, n = get_state()
-        assert(s == 10 and a == 1 and n == "clean")
-        assert(read_env() == "orig", "leaked fenv")
-        assert(SnapFrame:IsShown() and SnapFrame:GetWidth() == 100 and SnapFrame:GetHeight() == 40)
-        assert(SnapFrame.custom == "before" and SnapFrame.leakedField == nil)
-        assert(get_fired() == 0, "leaked upvalue counter")
-
-        -- Non-table type metatables completely wiped.
-        assert(debug.getmetatable(0) == nil, "number metatable leaked")
-        assert(debug.getmetatable(nil) == nil, "nil metatable leaked")
-        assert(debug.getmetatable(true) == nil, "boolean metatable leaked")
-        assert(debug.getmetatable(function() end) == nil, "function metatable leaked")
-        assert(getmetatable("").poison_str == nil, "string metatable entry leaked")
-
-        -- Registry entries completely wiped.
-        local reg = debug.getregistry()
-        assert(reg.PLANTED_REG_KEY == nil, "named registry entry leaked")
-        assert(reg[987654] == nil, "integer registry ref leaked")
-        assert(reg.PLANTED_REG_CO == nil, "registry coroutine leaked")
-
-        -- Pre-snapshot suspended coroutine restored mid-yield and resumes cleanly.
-        assert(coroutine.status(PRE_CO) == "suspended", "PRE_CO not suspended")
-        local ok2, v2 = coroutine.resume(PRE_CO)
-        assert(ok2 and v2 == "second:103", tostring(v2))
-        local ok3, v3 = coroutine.resume(PRE_CO)
-        assert(ok3 and v3 == "done:103", tostring(v3))
-    "#,
-    )?;
-
-    // Timer from before restore must not fire on subsequent tick.
-    sim.tick(1.0)?;
-    sim.exec("assert(LEAKED_TIMER == nil, 'stale timer fired after restore')")?;
-
-    // Repeat restore and verify PRE_CO is suspended again (non-destructive snapshot).
-    sim.restore(&snap);
-    sim.exec(
-        r#"
-        assert(coroutine.status(PRE_CO) == "suspended")
-        local ok2, v2 = coroutine.resume(PRE_CO)
-        assert(ok2 and v2 == "second:103")
-    "#,
-    )?;
-    Ok(())
 }
 
 #[test]

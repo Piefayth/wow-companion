@@ -158,7 +158,7 @@ fn templates() {
             .map(|f| f.unwrap().path())
             .filter(|p| p.extension().is_some_and(|e| e == "lua"))
         {
-            let src = std::fs::read_to_string(&path).unwrap();
+            let src = wowsim_core::record::read_addon_string(&path).unwrap();
             for caps in re.captures_iter(&src) {
                 let prefix = &src[caps.get(0).unwrap().start()..caps.get(1).unwrap().start()];
                 if prefix.matches(',').count() >= 4 + usize::from(prefix.starts_with("pcall")) {
@@ -180,4 +180,56 @@ fn templates() {
             }
         }
     }
+}
+
+#[test]
+fn records_loaded_addon_files_end_to_end() {
+    use std::{collections::BTreeSet, env, fs, path::Path, process::Command};
+    let dir = super::temp::Temp::new("addon-deps");
+    let log = dir.0.join("deps.txt");
+    let addon_root = Path::new(game::ROOT).join("addon");
+    let exe = env::current_exe().unwrap();
+
+    let ok = Command::new(&exe)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env("WC_ADDON_DEPS", &log)
+        .env("WC_ADDON_DEPS_ROOT", &addon_root)
+        .args(["--exact", "combat::controller_replays"])
+        .output()
+        .unwrap();
+    assert!(
+        ok.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&ok.stdout),
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    let recorded: BTreeSet<String> = fs::read_to_string(&log)
+        .unwrap()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect();
+    for expected in [
+        "addon/SimpleController_Spin/Spin.lua",
+        "addon/SimpleController_Keyboard/ChatSend.lua",
+        "addon/SimpleController_Wheels/Icons.lua",
+        "addon/WowCompanion/Startup.lua",
+    ] {
+        assert!(recorded.contains(expected), "missing {expected} in {recorded:?}");
+    }
+    assert!(
+        !recorded.contains("addon/WowCompanion_Market/Coins.lua"),
+        "unexpected Coins.lua in {recorded:?}"
+    );
+
+    // An uncreatable WC_ADDON_DEPS path must fail loudly instead of silently recording nothing.
+    let bad = Command::new(&exe)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env("WC_ADDON_DEPS", dir.0.join("no-such-dir/deps.txt"))
+        .env("WC_ADDON_DEPS_ROOT", &addon_root)
+        .args(["--exact", "combat::controller_replays"])
+        .output()
+        .unwrap();
+    assert!(!bad.status.success(), "broken WC_ADDON_DEPS must fail loudly");
 }

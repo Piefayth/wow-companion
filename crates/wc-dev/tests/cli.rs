@@ -248,7 +248,11 @@ fn repository_impact() {
     }
 
     let art = analyze(&["addon/WowCompanion/Art/Slate-6.tga"]);
-    assert!(has_sim(&art, "--test addons"));
+    assert!(has_sim(
+        &art,
+        "--bin wowsim -- --skip latency:: --skip tests::stream:: --skip tests::thirdparty::"
+    ));
+    assert!(has_sim(&art, "--bin wowsim -- tests::stream::"));
 
     // A crate the companion compiles is the companion's, by its manifest alone.
     let catalog = analyze(&["crates/agent-catalog/src/lib.rs"]);

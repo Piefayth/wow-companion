@@ -39,7 +39,7 @@ pub fn install(sim: &mut Simulator, specs: &Value) -> Result<()> {
 }
 
 pub fn kept(sim: &mut Simulator) -> Result<()> {
-    let startup = fs::read_to_string(addon().join("WowCompanion/Startup.lua"))?;
+    let startup = crate::record::read_addon_string(&addon().join("WowCompanion/Startup.lua"))?;
     let body = startup
         .split_once("-- kept >>>")
         .unwrap()

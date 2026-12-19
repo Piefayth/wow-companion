@@ -173,7 +173,8 @@ fn cards_land_through_failed_checks_reviews_dependencies_and_conflicts() {
     a.roles.reviewer = Some("claude".into());
     let mut c = card("c", "P1");
     c.depends_on = vec!["a".into()];
-    let w = world("flow", vec![a, card("b", "P1"), c, card("x", "P1")], |_| {});
+    // Three slots so `b` and `x` genuinely run in parallel alongside `a` and conflict on shared.txt.
+    let w = world("flow", vec![a, card("b", "P1"), c, card("x", "P1")], |p| p.max_wip = 3);
     let reviews = std::sync::atomic::AtomicUsize::new(0);
     let agents = Scripted {
         calls: Mutex::new(Vec::new()),
@@ -195,8 +196,17 @@ fn cards_land_through_failed_checks_reviews_dependencies_and_conflicts() {
                     let _ = fs::remove_file(dir.join("BUG"));
                     write_commit(dir, "a-why.txt", &format!("run {n}\n"));
                 }
-                // b and x both rewrite shared.txt; whichever lands second conflicts.
-                ("b", 0) | ("x", 0) => write_commit(dir, "shared.txt", &format!("{id}\n")),
+                // b lands shared.txt while x is still fixing its first check failure, so x hits
+                // a sync conflict when it rechecks against the moved base.
+                ("b", 0) => write_commit(dir, "shared.txt", "b\n"),
+                ("x", 0) => {
+                    write_commit(dir, "shared.txt", "x\n");
+                    fs::write(dir.join("BUG"), "").unwrap();
+                }
+                ("x", 1) => {
+                    let _ = fs::remove_file(dir.join("BUG"));
+                    write_commit(dir, "x-clean.txt", "clean\n");
+                }
                 _ => write_commit(dir, &format!("{id}.txt"), &format!("{id} run {n}\n")),
             });
             worked(id)
@@ -413,13 +423,14 @@ fn ready(w: &World, ids: &[&str]) {
         machine::{Event, Judged, Outcome, Verdict},
         model::Gate,
     };
-    for id in ids {
-        let dir = wc_orch::git::prepare(&w.repo, &w.root.join("pool"), "slot-1", "main", Some(&format!("orch/{id}"))).unwrap();
+    for (i, id) in ids.iter().enumerate() {
+        let slot = format!("slot-{}", i + 1);
+        let dir = wc_orch::git::prepare(&w.repo, &w.root.join("pool"), &slot, "main", Some(&format!("orch/{id}"))).unwrap();
         write_commit(&dir, &format!("{id}.txt"), "ok\n");
         let head = git(&dir, &["rev-parse", "HEAD"]).unwrap();
         git(&dir, &["checkout", "-q", "--detach"]).unwrap();
         for e in [
-            Event::Launched { job: format!("w-{id}"), kind: JobKind::Work, slot: "slot-1".into() },
+            Event::Launched { job: format!("w-{id}"), kind: JobKind::Work, slot: slot.clone() },
             Event::Finished {
                 job: format!("w-{id}"),
                 outcome: Outcome::Revision {
@@ -433,7 +444,7 @@ fn ready(w: &World, ids: &[&str]) {
                 },
                 tokens: 0,
             },
-            Event::Launched { job: format!("c-{id}"), kind: JobKind::Check, slot: "slot-1".into() },
+            Event::Launched { job: format!("c-{id}"), kind: JobKind::Check, slot },
             Event::Finished {
                 job: format!("c-{id}"),
                 outcome: Outcome::Vote {
@@ -497,6 +508,103 @@ fn a_card_stopped_during_its_merge_never_lands() {
     assert_eq!(l.jobs, vec![(JobKind::Merge, vec!["a".to_string()])]);
     assert_eq!(*stage(&v, "a"), Stage::Parked);
     assert_eq!(git(&w.repo, &["rev-parse", "main"]).unwrap(), base, "a stopped card landed");
+}
+
+/// Write a check command that commits `file` on `main` in `w.repo` the first time it runs,
+/// simulating an outside landing while a merge batch is being checked.
+fn write_move_base_check(w: &World, file: &str, body: &str) -> Vec<String> {
+    let script = w.root.join("move-base.cmd");
+    let content = format!(
+        "@echo off\r\n\
+         if exist \"%~dp0moved.flag\" exit /b 0\r\n\
+         echo 1>\"%~dp0moved.flag\"\r\n\
+         echo {body}>\"%~dp0repo\\{file}\"\r\n\
+         git -C \"%~dp0repo\" add \"{file}\" || exit /b 1\r\n\
+         git -C \"%~dp0repo\" commit -q -m \"outside landing\" || exit /b 1\r\n"
+    );
+    fs::write(&script, content).unwrap();
+    vec!["cmd".into(), "/C".into(), script.to_string_lossy().into_owned()]
+}
+
+/// Base moving while a merge batch is being checked releases the batch with no try spent and
+/// retries the full batch on the new base.
+#[test]
+fn a_moved_base_during_merge_checks_retries_the_merge_without_spending_a_try() {
+    use wc_orch::machine::{Event, Outcome};
+    let w = world("moved-base-merge", vec![card("a", "P1"), card("b", "P1")], |_| {});
+    ready(&w, &["a", "b"]);
+    let check_cmd = write_move_base_check(&w, "outside.txt", "outside");
+    w.store
+        .edit_queue(|q| {
+            q.policy.checks = vec![check_cmd];
+            Ok(())
+        })
+        .unwrap();
+    let before: Vec<u32> = View::read(&w.store).unwrap().states.iter().map(|s| s.remaining).collect();
+    let agents = Scripted {
+        calls: Mutex::new(Vec::new()),
+        act: |id: &str, _: &Request, _| panic!("moved base should never send {id} back to an agent"),
+    };
+    let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
+    let v = settle(&w, &mut l);
+
+    let batch = vec!["a".to_string(), "b".to_string()];
+    assert_eq!(l.jobs, vec![(JobKind::Merge, batch.clone()), (JobKind::Merge, batch)]);
+    for (i, id) in ["a", "b"].iter().enumerate() {
+        assert!(matches!(stage(&v, id), Stage::Done { landed: Some(_), .. }), "{id}: {:?}", stage(&v, id));
+        assert_eq!(v.states[i].remaining, before[i], "{id} spent a try on moved base");
+        assert_eq!(v.states[i].tally.lost, 0);
+        assert_eq!(v.states[i].tally.merges, 2);
+        let journal = w.store.journal(id).unwrap();
+        assert!(journal.iter().any(|e| matches!(e.event, Event::Released { .. })), "{id} missing Released");
+        assert!(
+            !journal.iter().any(|e| matches!(e.event, Event::Finished { outcome: Outcome::MergeFailed { .. }, .. })),
+            "{id} should not record MergeFailed when base moved"
+        );
+    }
+    let files = git(&w.repo, &["ls-files"]).unwrap();
+    assert!(files.contains("outside.txt") && files.contains("a.txt") && files.contains("b.txt"), "{files}");
+    assert_eq!(git(&w.repo, &["status", "--porcelain"]).unwrap(), "");
+    let _ = fs::remove_dir_all(&w.root);
+}
+
+/// If the outside landing that moved base actually conflicts with the card, the first merge
+/// releases without spending a try, and only the real conflict on the new base sends the card
+/// back to the worker.
+#[test]
+fn a_moved_base_that_conflicts_on_retry_sends_the_card_back_to_work() {
+    use wc_orch::machine::{Event, Outcome};
+    let w = world("moved-base-conflict", vec![card("a", "P1")], |_| {});
+    ready(&w, &["a"]);
+    let check_cmd = write_move_base_check(&w, "a.txt", "outside conflict");
+    w.store
+        .edit_queue(|q| {
+            q.policy.checks = vec![check_cmd];
+            Ok(())
+        })
+        .unwrap();
+    let before = View::read(&w.store).unwrap().states[0].remaining;
+    let agents = Scripted {
+        calls: Mutex::new(Vec::new()),
+        act: |id: &str, req: &Request, n: usize| {
+            resolve_or(id, req, n, || panic!("expected merge-conflict feedback, got: {}", req.prompt));
+            worked(id)
+        },
+    };
+    let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
+    let v = settle(&w, &mut l);
+
+    assert!(matches!(stage(&v, "a"), Stage::Done { landed: Some(_), .. }), "{:?}", stage(&v, "a"));
+    let kinds: Vec<JobKind> = l.jobs.iter().map(|(k, _)| *k).collect();
+    assert_eq!(kinds, vec![JobKind::Merge, JobKind::Merge, JobKind::Work, JobKind::Check, JobKind::Merge]);
+    assert_eq!(v.states[0].remaining, before - 1, "only the real conflict on retry spends a try");
+    let journal = w.store.journal("a").unwrap();
+    assert_eq!(journal.iter().filter(|e| matches!(e.event, Event::Released { .. })).count(), 1);
+    assert_eq!(
+        journal.iter().filter(|e| matches!(e.event, Event::Finished { outcome: Outcome::MergeFailed { .. }, .. })).count(),
+        1
+    );
+    let _ = fs::remove_dir_all(&w.root);
 }
 
 /// A player's answer binds the reviewer too, not only the worker it was given to; the review runs
@@ -734,10 +842,14 @@ fn follow_up_review_resumes_reviewer_session_with_prior_context() {
 
 #[test]
 fn player_block_holds_a_ready_card_until_its_blocker_lands_and_unblock_releases_waiting_work() {
-    let w = world("dynamic-block", vec![card("a", "P0"), card("b", "P1"), card("c", "P1")], |_| {});
-    // `a` is already Ready to merge; the player blocks `a` on `b` and `c` on `b`.
+    let mut a = card("a", "P0");
+    a.player = true;
+    let w = world("dynamic-block", vec![a, card("b", "P1"), card("c", "P1")], |_| {});
+    // `a` is waiting for player OK (slot released); the player blocks `a` on `b` and `c` on `b`,
+    // then approves `a` so it enters Merge without holding a slot hostage.
     ready(&w, &["a"]);
     commands::add_blocker(&w.store, "a", "b").unwrap();
+    commands::approve(&w.store, "a", "w-a").unwrap();
     commands::add_blocker(&w.store, "c", "b").unwrap();
 
     // Unblocking `c` lets `c` start right away alongside `b`, while `a` still waits for `b` to land.

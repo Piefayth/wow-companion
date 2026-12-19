@@ -62,11 +62,26 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -
         return out;
     }
 
+    // One owner per slot. Two cards' journals can both claim one slot (a card kept its slot
+    // through a merge after another card had been given it); the card with a job running in the
+    // slot keeps it, else the first in queue order, and the other takes a free slot like a new card.
+    let running_in = |i: usize, s: &str| cards[i].state.running.as_ref().is_some_and(|r| r.slot == s);
+    let mut owner: BTreeMap<&str, usize> = BTreeMap::new();
+    for &i in &order {
+        let Some(s) = cards[i].state.slot.as_deref().filter(|_| cards[i].state.holds_slot()) else { continue };
+        match owner.get(s) {
+            Some(&o) if running_in(o, s) || !running_in(i, s) => {}
+            _ => {
+                owner.insert(s, i);
+            }
+        }
+    }
+    let holds = |i: usize| cards[i].state.slot.as_deref().is_some_and(|s| owner.get(s) == Some(&i));
     let mut free_slots: Vec<String> = slot_names(policy);
     let mut lanes: BTreeMap<&str, &str> = BTreeMap::new();
     let mut main_busy = false;
-    for c in cards {
-        if c.state.holds_slot() {
+    for (i, c) in cards.iter().enumerate() {
+        if holds(i) {
             free_slots.retain(|s| Some(s) != c.state.slot.as_ref());
             if let Some(l) = c.task.lane.as_deref() {
                 lanes.insert(l, &c.task.id);
@@ -102,13 +117,13 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -
         }
         let missing = unmet_blockers(c, cards);
         match next {
-            _ if c.state.holds_slot() => out.launches.push(one(next, c.state.slot.as_deref().unwrap_or_default())),
             _ if !missing.is_empty() => {
                 out.waiting.insert(id, format!("waiting on {}", missing.join(", ")));
             }
             JobKind::Merge => ready_merge.push(i),
             JobKind::AfterMerge => ready_after_merge.push(i),
             JobKind::Apply => ready_apply.push(i),
+            _ if holds(i) => out.launches.push(one(next, c.state.slot.as_deref().unwrap_or_default())),
             // A card without a worktree (new, reopened, or rechecked after a base break) takes a free one.
             _ => {
                 let lane = c.task.lane.as_deref();
@@ -226,6 +241,24 @@ mod tests {
 
     fn launched(plan: &Plan) -> Vec<(JobKind, String, String)> {
         plan.launches.iter().map(|l| (l.kind, l.tasks.join("+"), l.slot.clone())).collect()
+    }
+
+    #[test]
+    fn a_slot_two_cards_claim_stays_with_the_one_running_in_it() {
+        // 2026-12-19: battle-masters kept slot-3 through a failed merge after prove-snapshot had
+        // been given it, then was launched into slot-3 while prove-snapshot's checks ran there.
+        let tasks = [task("checking", "P1"), task("back-to-work", "P1")];
+        let mut checking = at(Stage::Gate { gate: Gate::Checks }, Some("slot-1"));
+        checking.running = Some(Running { job: "j1".into(), kind: JobKind::Check, slot: "slot-1".into() });
+        let back = at(Stage::Work, Some("slot-1"));
+        let plan = run(&tasks, &[checking, back], &policy(2));
+        assert_eq!(launched(&plan), vec![(JobKind::Work, "back-to-work".into(), "slot-2".into())]);
+        // With no free slot it waits rather than share.
+        let mut checking = at(Stage::Gate { gate: Gate::Checks }, Some("slot-1"));
+        checking.running = Some(Running { job: "j1".into(), kind: JobKind::Check, slot: "slot-1".into() });
+        let plan = run(&tasks, &[checking, at(Stage::Work, Some("slot-1"))], &policy(1));
+        assert!(launched(&plan).is_empty());
+        assert_eq!(plan.waiting["back-to-work"], "all slots busy");
     }
 
     #[test]
@@ -387,5 +420,29 @@ mod tests {
         let held = super::plan(&cards, &policy(2), false, Some("low RAM"));
         assert!(held.launches.is_empty());
         assert_eq!(held.waiting["a"], "low RAM");
+    }
+
+    #[test]
+    fn a_merging_card_keeps_its_slot_until_done_so_lower_priority_work_cannot_jump_dependents() {
+        let r = default_rules();
+        let blocker = task("a", "P0");
+        let mut dependent = task("b", "P0");
+        dependent.depends_on = vec!["a".into()];
+        let low = task("c", "P3");
+        let tasks = [blocker, dependent, low];
+
+        // While `a` is merging, it still holds `slot-1`: it runs on MERGE_SLOT, `b` waits on `a`,
+        // and `c` does NOT steal `slot-1`.
+        let merging_a = at(Stage::Effect { effect: EffectKind::Merge }, Some("slot-1"));
+        let plan = run(&tasks, &[merging_a, TaskState::new(&r), TaskState::new(&r)], &policy(1));
+        assert_eq!(launched(&plan), vec![(JobKind::Merge, "a".into(), MERGE_SLOT.into())]);
+        assert_eq!(plan.waiting["b"], "waiting on a");
+        assert_eq!(plan.waiting["c"], "all slots busy");
+
+        // The tick `a` finishes and releases `slot-1`, `b` unblocks and wins `slot-1` ahead of `c`.
+        let done_a = at(Stage::Done { landed: Some("abc".into()), applied: None }, None);
+        let plan = run(&tasks, &[done_a, TaskState::new(&r), TaskState::new(&r)], &policy(1));
+        assert_eq!(launched(&plan), vec![(JobKind::Work, "b".into(), "slot-1".into())]);
+        assert_eq!(plan.waiting["c"], "all slots busy");
     }
 }

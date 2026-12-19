@@ -12,11 +12,12 @@ use wowsim_core::{
 
 fn fonts() -> Fonts {
     static FONT: std::sync::OnceLock<ab_glyph::FontArc> = std::sync::OnceLock::new();
-    let bytes = include_bytes!("../../../addon/WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf");
-    Fonts::new(
-        FONT.get_or_init(|| ab_glyph::FontArc::try_from_slice(bytes).unwrap())
-            .clone(),
-    )
+    let font = FONT.get_or_init(|| {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../addon/WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf");
+        ab_glyph::FontArc::try_from_vec(wowsim_core::record::read_addon(&path).unwrap()).unwrap()
+    });
+    Fonts::new(font.clone())
 }
 fn scene() -> Tree {
     Tree::new(200, 120, fonts())

@@ -308,7 +308,7 @@ pub(super) fn run(root: &Path, args: Vec<String>) -> Result<()> {
         let archive = stage.join(NAME);
         let checklist_toc = root.join("Harvest_Checklist/Harvest_Checklist.toc");
         wowsim_core::record::file(&checklist_toc);
-        let interface = fs::read_to_string(checklist_toc)?;
+        let interface = wowsim_core::record::read_addon_string(&checklist_toc)?;
         let interface = interface
             .lines()
             .find(|s| s.starts_with("## Interface:"))

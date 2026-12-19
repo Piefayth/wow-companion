@@ -452,7 +452,7 @@ end
 function SmartNavigation_ClearJumpNavigationOverridesInDirection(button,direction)
     if button and direction then button["smartNavigationOverride-"..direction.dirKey]=nil end
 end
-Constants={}
+Constants={CurrencyConsts={HONOR_CURRENCY_ID=1792}}
 C_Traits={GetConfigIDByTreeID=empty,GetNodeInfo=empty}
 local TRADESKILL_NAMES={
     [129]="First Aid",[164]="Blacksmithing",[165]="Leatherworking",[171]="Alchemy",

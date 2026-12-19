@@ -98,7 +98,8 @@ impl Session<'_> {
         let mut loaded = BTreeSet::new();
         for name in &names {
             let toc = wowsim_core::boot::parse(
-                &fs::read_to_string(root().join(name).join(format!("{name}.toc"))).unwrap(),
+                &wowsim_core::record::read_addon_string(&root().join(name).join(format!("{name}.toc")))
+                    .unwrap(),
             );
             for f in toc.files {
                 assert!(loaded.insert((name, f)));
@@ -734,7 +735,7 @@ fn publish(s: &mut Session, msg: V) {
 #[test]
 fn dev_load_hot_reload() {
     let path = "WowCompanion_Market/Coins.lua";
-    let source = fs::read_to_string(root().join(path)).unwrap();
+    let source = wowsim_core::record::read_addon_string(&root().join(path)).unwrap();
     storyboard::stream::linked(&root(),8,&json!({}), |_|Ok(()),|s|{
         let cycle=|s:&mut Session,version:u32|{
             for restore in [false,true]{
