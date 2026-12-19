@@ -211,6 +211,34 @@ fn read_body(reader: &mut BufReader<TcpStream>, length: usize, max: usize) -> Re
     Ok(Some(body))
 }
 
+fn parse_deliverables(json: &serde_json::Value, store: &Store) -> Result<Option<crate::model::Deliverables>> {
+    let has_d = json.get("deliverables").is_some_and(|v| !v.is_null());
+    let has_p = json.get("player").is_some_and(|v| !v.is_null());
+    if !has_d && !has_p {
+        return Ok(None);
+    }
+    let default = store.queue()?.policy.default_deliverables;
+    let items: Vec<crate::model::Deliverable> = if has_d {
+        let Some(arr) = json["deliverables"].as_array() else {
+            anyhow::bail!("deliverables must be a list of change, outputs, action");
+        };
+        arr.iter()
+            .map(|v| {
+                serde_json::from_value::<crate::model::Deliverable>(v.clone())
+                    .map_err(|_| anyhow::anyhow!("deliverables items must be \"change\", \"outputs\", or \"action\""))
+            })
+            .collect::<Result<_>>()?
+    } else {
+        default.items().iter().copied().collect()
+    };
+    let player = if has_p {
+        json["player"].as_bool().ok_or_else(|| anyhow::anyhow!("player must be a boolean"))?
+    } else {
+        default.player()
+    };
+    Ok(Some(crate::model::Deliverables::from_unique(&items, player)?))
+}
+
 fn string_list(v: &serde_json::Value, key: &str) -> Result<Vec<String>> {
     let Some(arr) = v.get(key) else {
         return Ok(Vec::new());
@@ -329,6 +357,10 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
         "POST" if id("/api/grant/").is_some() => {
             done(&mut stream, board.store().and_then(|s| commands::grant(&s, &id("/api/grant/").unwrap_or_default(), text("answer"))))
         }
+        "POST" if id("/api/approve/").is_some() => match text("revision") {
+            None => respond(&mut stream, "400 Bad Request", "application/json", br#"{"error":"missing revision"}"#),
+            Some(rev) => done(&mut stream, board.store().and_then(|s| commands::approve(&s, &id("/api/approve/").unwrap_or_default(), &rev))),
+        },
         "POST" if id("/api/stop/").is_some() => done(&mut stream, board.store().and_then(|s| commands::stop(&s, &id("/api/stop/").unwrap_or_default()))),
         "POST" if id("/api/archive/").is_some() => done(&mut stream, board.store().and_then(|s| commands::archive(&s, &id("/api/archive/").unwrap_or_default()))),
         "POST" if id("/api/delete/").is_some() => done(&mut stream, board.store().and_then(|s| commands::delete(&s, &id("/api/delete/").unwrap_or_default()))),
@@ -375,23 +407,18 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
                 let res = (|| {
                     let staged = string_list(&json, "staged")?;
                     let depends_on = string_list(&json, "depends_on")?;
-                    let deliver = match json.get("deliver") {
-                        None | Some(serde_json::Value::Null) => crate::model::Deliver::Base,
-                        Some(v) => serde_json::from_value::<crate::model::Deliver>(v.clone())
-                            .map_err(|_| anyhow::anyhow!("deliver must be \"base\" or \"player\""))?,
-                    };
-                    board.store().and_then(|s| {
-                        commands::enqueue(
-                            &s,
-                            &title,
-                            &text("priority").unwrap_or_else(|| "P1".into()),
-                            text("notes"),
-                            &staged,
-                            &depends_on,
-                            parked,
-                            deliver,
-                        )
-                    })
+                    let store = board.store()?;
+                    let deliverables = parse_deliverables(&json, &store)?;
+                    commands::enqueue(
+                        &store,
+                        &title,
+                        &text("priority").unwrap_or_else(|| "P1".into()),
+                        text("notes"),
+                        &staged,
+                        &depends_on,
+                        parked,
+                        deliverables,
+                    )
                 })();
                 match res {
                     Ok(id) => respond(&mut stream, "200 OK", "application/json", serde_json::json!({ "ok": true, "id": id }).to_string().as_bytes()),
@@ -640,7 +667,10 @@ mod tests {
 
     #[test]
     fn state_computes_running_jobs_own_said_and_card_returns_typed_feed() {
-        use crate::machine::{Event, JobKind, Outcome};
+        use crate::{
+            machine::{Event, JobKind, Judged, Outcome, Verdict},
+            model::Gate,
+        };
         let (store, port) = board("running-said", None);
         store
             .edit_queue(|q| {
@@ -648,9 +678,22 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        // c1: prior review verdict + running work job with `said` behind >8 commands and edits.
+        let must_fix = |rev: &str, sum: &str, item: &str| Outcome::Vote {
+            gate: Gate::Review,
+            revision: rev.into(),
+            verdict: Verdict::Fail {
+                judged: Some(Judged { base: "b".into(), head: "h".into() }),
+                summary: sum.into(),
+                items: vec![item.into()],
+                report: String::new(),
+                log: String::new(),
+                backlog: vec![],
+            },
+            session: None,
+            attachments: vec![],
+        };
         store.record("c1", Event::Launched { job: "rev-1".into(), kind: JobKind::Review, slot: "slot-1".into() }).unwrap();
-        store.record("c1", Event::Finished { job: "rev-1".into(), outcome: Outcome::MustFix { session: None, summary: "fix it".into(), items: vec!["x".into()], backlog: vec![], attachments: vec![] } }).unwrap();
+        store.record("c1", Event::Finished { job: "rev-1".into(), outcome: must_fix("w0", "fix it", "x") }).unwrap();
         store.feed("c1", Some("rev-1"), "info", "Reviewer verdict: must_fix");
         store.record("c1", Event::Launched { job: "work-2".into(), kind: JobKind::Work, slot: "slot-1".into() }).unwrap();
         store.feed("c1", Some("work-2"), "said", "First thought");
@@ -659,9 +702,8 @@ mod tests {
         for i in 0..10 {
             store.feed("c1", Some("work-2"), "ran", format!("cmd {i}"));
         }
-        // c2: prior review verdict + running work job that has not spoken yet.
         store.record("c2", Event::Launched { job: "rev-old".into(), kind: JobKind::Review, slot: "slot-2".into() }).unwrap();
-        store.record("c2", Event::Finished { job: "rev-old".into(), outcome: Outcome::MustFix { session: None, summary: "old".into(), items: vec!["y".into()], backlog: vec![], attachments: vec![] } }).unwrap();
+        store.record("c2", Event::Finished { job: "rev-old".into(), outcome: must_fix("w0", "old", "y") }).unwrap();
         store.feed("c2", Some("rev-old"), "info", "Old reviewer verdict");
         store.feed("c2", Some("rev-old"), "said", "Old reviewer narration");
         store.record("c2", Event::Launched { job: "work-fresh".into(), kind: JobKind::Work, slot: "slot-2".into() }).unwrap();
@@ -833,23 +875,104 @@ mod tests {
         let (_, auth_port) = board("outputs-auth", Some("amber-anvil-aspen-atlas"));
         assert!(get(auth_port, "GET /api/output/c1/j1/report.md HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 401"));
 
-        // Enqueue with deliver = "player", deliver, and revise via /api/grant.
-        let enq = post(port, "/api/enqueue", r#"{"title":"Research UI","deliver":"player"}"#, "");
-        assert!(enq.starts_with("HTTP/1.1 200") && enq.contains("research-ui"), "{enq}");
-        assert_eq!(store.queue().unwrap().tasks.last().unwrap().deliver, crate::model::Deliver::Player);
-        assert!(post(port, "/api/enqueue", r#"{"title":"Bad","deliver":"mars"}"#, "").starts_with("HTTP/1.1 400"));
+        // Enqueue with deliverables + player validation, approve, and revise via /api/grant.
+        assert!(post(port, "/api/enqueue", r#"{"title":"Bad empty","deliverables":[]}"#, "").starts_with("HTTP/1.1 400"));
+        assert!(post(port, "/api/enqueue", r#"{"title":"Bad dup","deliverables":["change","change"]}"#, "").starts_with("HTTP/1.1 400"));
+        assert!(post(port, "/api/enqueue", r#"{"title":"Bad act","deliverables":["action"],"player":false}"#, "").starts_with("HTTP/1.1 400"));
+        assert!(post(port, "/api/enqueue", r#"{"title":"Bad act2","deliverables":["action"]}"#, "").starts_with("HTTP/1.1 400"));
+        assert!(post(port, "/api/enqueue", r#"{"title":"Bad kind","deliverables":["mars"]}"#, "").starts_with("HTTP/1.1 400"));
 
-        use crate::machine::{Event, JobKind, Outcome, Stage};
+        let enq = post(port, "/api/enqueue", r#"{"title":"Research UI","deliverables":["outputs"],"player":true}"#, "");
+        assert!(enq.starts_with("HTTP/1.1 200") && enq.contains("research-ui"), "{enq}");
+        let task = store.queue().unwrap().tasks.last().unwrap().clone();
+        assert!(task.deliverables.has(crate::model::Deliverable::Outputs) && task.deliverables.player());
+
+        use crate::{
+            machine::{Event, JobKind, Outcome, Stage},
+            model::Gate,
+        };
         store.record("research-ui", Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() }).unwrap();
-        store.record(
-            "research-ui",
-            Event::Finished {
-                job: "j1".into(),
-                outcome: Outcome::Worked { session: None, head: "h".into(), summary: "done".into(), attachments: vec![], outputs: vec!["report.md".into()] },
-            },
-        ).unwrap();
-        assert_eq!(commands::status(&store, None).unwrap().cards.last().unwrap().state.stage, Stage::Delivered);
+        store
+            .record(
+                "research-ui",
+                Event::Finished {
+                    job: "j1".into(),
+                    outcome: Outcome::Revision {
+                        session: None,
+                        head: "h".into(),
+                        ahead: 0,
+                        summary: "done".into(),
+                        attachments: vec![],
+                        outputs: vec!["report.md".into()],
+                        plan: None,
+                    },
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            commands::status(&store, None).unwrap().cards.last().unwrap().state.stage,
+            Stage::Gate { gate: Gate::Player }
+        );
+        // Stale approval is rejected with 400; matching approval advances to Done.
+        assert!(post(port, "/api/approve/research-ui", r#"{"revision":"j0"}"#, "").starts_with("HTTP/1.1 400"));
+        assert!(post(port, "/api/approve/research-ui", r#"{"revision":"j1"}"#, "").contains("\"ok\":true"));
+        assert_eq!(
+            commands::status(&store, None).unwrap().cards.last().unwrap().state.stage,
+            Stage::Done { landed: None, applied: None }
+        );
+        // Done requires feedback to reopen (400 mentioning feedback when blank).
+        let no_fb = post(port, "/api/grant/research-ui", "{}", "");
+        assert!(no_fb.starts_with("HTTP/1.1 400") && no_fb.contains("feedback"), "{no_fb}");
         assert!(post(port, "/api/grant/research-ui", r#"{"answer":"add mockup"}"#, "").contains("\"ok\":true"));
         assert_eq!(commands::status(&store, None).unwrap().cards.last().unwrap().state.stage, Stage::Work);
+    }
+
+    #[test]
+    fn done_card_reopens_over_http_only_with_feedback_and_accepts_attachments() {
+        use crate::{
+            machine::{Event, JobKind, Judged, Outcome, Stage, Verdict},
+            model::Gate,
+        };
+        let (store, port) = board("reopen-done", None);
+        for e in [
+            Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() },
+            Event::Finished {
+                job: "j1".into(),
+                outcome: Outcome::Revision { session: None, head: "h".into(), ahead: 1, summary: "v1".into(), attachments: vec![], outputs: vec![], plan: None },
+            },
+            Event::Launched { job: "j2".into(), kind: JobKind::Check, slot: "slot-1".into() },
+            Event::Finished {
+                job: "j2".into(),
+                outcome: Outcome::Vote {
+                    gate: Gate::Checks,
+                    revision: "j1".into(),
+                    verdict: Verdict::Pass { judged: Judged { base: "b".into(), head: "h".into() }, summary: String::new(), backlog: vec![] },
+                    session: None,
+                    attachments: vec![],
+                },
+            },
+            Event::Launched { job: "j3".into(), kind: JobKind::Merge, slot: "merge".into() },
+            Event::Finished { job: "j3".into(), outcome: Outcome::Merged { commit: "abc1234".into() } },
+        ] {
+            store.record("c1", e).unwrap();
+        }
+
+        let card_raw = get(port, "GET /api/card/c1 HTTP/1.1\r\n\r\n");
+        let card: serde_json::Value = serde_json::from_str(card_raw.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(card["can_attach"], true);
+        let up = String::from_utf8_lossy(&post_bytes(port, "/api/attach/c1?name=repro.png", b"\x89PNG\r\n\x1a\nrepro", "")).into_owned();
+        assert!(up.starts_with("HTTP/1.1 200"), "{up}");
+
+        let no_fb = post(port, "/api/grant/c1", "{}", "");
+        assert!(no_fb.starts_with("HTTP/1.1 400") && no_fb.contains("feedback"), "{no_fb}");
+        let blank_fb = post(port, "/api/grant/c1", r#"{"answer":"   "}"#, "");
+        assert!(blank_fb.starts_with("HTTP/1.1 400"), "{blank_fb}");
+
+        let ok = post(port, "/api/grant/c1", r#"{"answer":"fix the edge case"}"#, "");
+        assert!(ok.starts_with("HTTP/1.1 200") && ok.contains("\"ok\":true"), "{ok}");
+        let st = &commands::status(&store, None).unwrap().cards[0];
+        assert_eq!(st.state.stage, Stage::Work);
+        assert_eq!(st.column, commands::Column::Queued);
+        assert_eq!(st.state.answers, vec!["fix the edge case".to_string()]);
     }
 }

@@ -122,7 +122,12 @@ pub fn now() -> u64 {
 }
 
 pub fn rules(task: &Task, policy: &Policy) -> Rules {
-    Rules { tries: policy.tries, max_batch: policy.max_batch, review: task.roles.reviewer.is_some(), deliver: task.deliver }
+    Rules {
+        tries: policy.tries,
+        max_batch: policy.max_batch,
+        deliverables: task.deliverables.clone(),
+        gates: policy.gates_for(&task.deliverables, task.roles.reviewer.is_some()),
+    }
 }
 
 impl Store {
@@ -191,7 +196,7 @@ impl Store {
 
     pub fn state(&self, task: &Task, policy: &Policy) -> Result<TaskState> {
         let entries = self.journal(&task.id)?;
-        Ok(TaskState::fold(rules(task, policy), entries.iter().map(|e| &e.event)))
+        Ok(TaskState::fold(&rules(task, policy), entries.iter().map(|e| &e.event)))
     }
 
     pub fn record(&self, id: &str, event: Event) -> Result<()> {
@@ -283,9 +288,9 @@ impl Store {
         Ok(f)
     }
 
-    /// Held while one landing's after-landing commands run in the main checkout; the next waits.
-    pub fn after_land_turn(&self) -> Result<File> {
-        let f = OpenOptions::new().create(true).truncate(false).write(true).open(self.root.join("after-land.lock"))?;
+    /// Held while post-merge commands or an action's `apply.ps1` run in the main checkout; the next waits.
+    pub fn main_checkout_lock(&self) -> Result<File> {
+        let f = OpenOptions::new().create(true).truncate(false).write(true).open(self.root.join("main-checkout.lock"))?;
         f.lock()?;
         Ok(f)
     }
@@ -606,7 +611,7 @@ fn output_mime(name: &str) -> &'static str {
         Some("js" | "mjs") => "text/javascript; charset=utf-8",
         Some("json") => "application/json; charset=utf-8",
         Some("svg") => "image/svg+xml",
-        Some("txt" | "log" | "csv") => "text/plain; charset=utf-8",
+        Some("txt" | "log" | "csv" | "ps1" | "sh" | "bat" | "cmd" | "toml" | "yaml" | "yml" | "rs" | "lua") => "text/plain; charset=utf-8",
         Some("pdf") => "application/pdf",
         _ => "application/octet-stream",
     }
@@ -735,8 +740,19 @@ mod tests {
         let task = Task { id: "a".into(), title: "A".into(), ..Default::default() };
         let policy = Policy::default();
         store.record("a", Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() })?;
-        store.record("a", Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![], outputs: vec![] } })?;
-        assert_eq!(store.state(&task, &policy)?.stage, Stage::Check);
+        store.record("a", Event::Finished {
+            job: "1".into(),
+            outcome: Outcome::Revision {
+                session: None,
+                head: "h".into(),
+                ahead: 1,
+                summary: String::new(),
+                attachments: vec![],
+                outputs: vec![],
+                plan: None,
+            },
+        })?;
+        assert_eq!(store.state(&task, &policy)?.stage, Stage::Gate { gate: crate::model::Gate::Checks });
         assert_eq!(store.journal("a")?.len(), 2);
         assert!(store.journal("missing")?.is_empty());
         Ok(())
