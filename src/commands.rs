@@ -104,7 +104,7 @@ const COMMANDS: &[Command] = &[
         _ => None,
     }),
     command("chat-draft", "<conversation> [--append] [--file <path>] | <conversation> --clear", "preview Chat text during a running request", |a| crate::turn::draft::command(a, crate::turn::draft::Chat)),
-    command("panel-draft", "<conversation> [--add] [--file <path>] [--title <text>] [--lead <text>] [--to <address>] [--part <name>] | <conversation> --clear", "preview a page, append sections or update its header", |a| crate::turn::draft::command(a, crate::turn::draft::Panel)),
+    command("panel-draft", "<conversation> [--add | --update] [--file <path>] [--title <text>] [--lead <text>] [--to <address>] [--part <name>] | <conversation> --clear", "preview a page, update it in place, append sections or update its header", |a| crate::turn::draft::command(a, crate::turn::draft::Panel)),
     command("tell", "<conversation> <text>", "a typed request to the running companion, from Dev", |a| match a {
         [slot, rest @ ..] => words(rest).map(|w| crate::typed::tell(crate::jobs::Sender::Dev, slot, &w)),
         _ => None,
