@@ -8,7 +8,6 @@ use anyhow::{Result, ensure};
 use std::{
     fs,
     os::windows::fs::OpenOptionsExt,
-    path::PathBuf,
     process::Command,
 };
 
@@ -20,11 +19,6 @@ pub enum Action {
     Record,
     /// Regenerate reports from the most recent recording.
     Report,
-}
-fn player_addons() -> Result<PathBuf> {
-    let base = wow_companion_settings::player_dir()
-        .ok_or_else(|| anyhow::anyhow!("companion data home unavailable"))?;
-    Ok(base.join("addons"))
 }
 
 pub fn execute(action: Action) -> Result<bool> {
@@ -38,18 +32,13 @@ pub fn execute(action: Action) -> Result<bool> {
     if matches!(action, Action::Report) {
         return report::write(&root);
     }
-    for command in [
-        "build --release --locked --manifest-path crates/wc-dev/Cargo.toml --example line_hook",
-        "build --release --locked --manifest-path crates/wowsim-core/Cargo.toml --bin wowsim",
-        "build --locked --bin wow-companion",
-    ] {
-        let args: Vec<_> = command.split_whitespace().map(String::from).collect();
-        let mut build = contain::cargo(&args)?;
-        ensure!(
-            contain::run(&mut build)?.exit_code == Some(0),
-            "{command} failed"
-        )
-    }
+    let build_cmd = "build --release --locked --manifest-path crates/wowsim-core/Cargo.toml --bin wowsim";
+    let args: Vec<_> = build_cmd.split_whitespace().map(String::from).collect();
+    let mut build = contain::cargo(&args)?;
+    ensure!(
+        contain::run(&mut build)?.exit_code == Some(0),
+        "{build_cmd} failed"
+    );
     const TEST: &str = "load-all";
     for file in [
         "coverage.txt",
@@ -68,22 +57,14 @@ pub fn execute(action: Action) -> Result<bool> {
     }
     fs::create_dir_all(&dir)?;
     fs::write(root.join("tests.json"), serde_json::to_vec(&[TEST])?)?;
-    let size = bytecode::prepare(&root, &player_addons()?)?;
+    let size = bytecode::prepare(&root)?;
     let mut cmd = Command::new("crates/wowsim-core/target/release/wowsim.exe");
     cmd.args([TEST, "--repo", "--open"])
         .env("WC_COVERAGE", &dir)
         .env("WC_COVERAGE_ROOT", &root)
         .env("WC_COVERAGE_SOURCE", fs::canonicalize(".")?)
-        .env(
-            "WC_COVERAGE_HOOK",
-            std::path::absolute("crates/wc-dev/target/release/examples/line_hook.dll")?,
-        )
         .env("WC_COVERAGE_SIZE", size.to_string())
-        .env("WC_COVERAGE_PROBES", "1")
-        .env(
-            "WOW_COMPANION_EXE",
-            std::path::absolute("target/debug/wow-companion.exe")?,
-        );
+        .env("WC_COVERAGE_PROBES", "1");
     let stats = contain::run_on_ticket(&mut cmd)?;
     fs::write(dir.join("stats.json"), serde_json::to_vec(&stats)?)?;
     if matches!(action, Action::Run) {

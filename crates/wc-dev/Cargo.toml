@@ -9,10 +9,6 @@ rust-version = "1.85"
 publish = false
 
 [[example]]
-name = "line_hook"
-crate-type = ["cdylib"]
-
-[[example]]
 name = "work_clock"
 crate-type = ["cdylib"]
 

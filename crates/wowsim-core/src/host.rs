@@ -53,6 +53,7 @@ pub(crate) struct Host {
     /// external to the VM and intentionally not rewound on restore).
     pub coverage_chunks: Option<PathBuf>,
     pub coverage_file: Option<File>,
+    pub coverage_hits: Option<(PathBuf, Box<[u8]>)>,
 }
 
 pub(crate) unsafe extern "C" fn arena_alloc(

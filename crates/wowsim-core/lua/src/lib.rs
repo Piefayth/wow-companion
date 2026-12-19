@@ -163,6 +163,7 @@ unsafe extern "C-unwind" {
     fn wowsim_lua_rethrow(e: *mut c_void) -> !;
     pub fn wowsim_host(l: *mut lua_State) -> c_int;
     pub fn wowsim_alloc_set_armed(l: *mut lua_State, armed: c_int);
+    pub fn wowsim_coverage_set(l: *mut lua_State, seen: *mut u8, size: u32);
 }
 
 static TRACEBACK_KEY: u8 = 0;
