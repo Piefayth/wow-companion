@@ -567,6 +567,11 @@ mod tests {
         assert!(post(port, "/api/block/fix-the-thing", r#"{"blocker":"c1"}"#, "").contains("\"ok\":true"));
         assert!(post(port, "/api/block/c1", r#"{"blocker":"after-fix"}"#, "").starts_with("HTTP/1.1 400"), "cycle rejected");
         assert!(post(port, "/api/block/c1", r#"{}"#, "").starts_with("HTTP/1.1 400"), "missing blocker rejected");
+        let c1_raw = get(port, "GET /api/card/c1 HTTP/1.1\r\n\r\n");
+        let c1: serde_json::Value = serde_json::from_str(c1_raw.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(c1["can_block"], true);
+        assert!(c1["valid_blockers"].as_array().unwrap().iter().all(|v| v != "after-fix" && v != "fix-the-thing" && v != "c1"), "cycles and self excluded: {c1}");
+        assert!(c1["valid_dependents"].as_array().unwrap().iter().any(|v| v == "after-fix"), "c1 can block after-fix: {c1}");
         assert!(post(port, "/api/unblock/fix-the-thing", r#"{"blocker":"c1"}"#, "").contains("\"ok\":true"));
         assert!(store.queue().unwrap().tasks.iter().find(|t| t.id == "fix-the-thing").unwrap().depends_on.is_empty());
         assert!(post(port, "/api/pause", "", "").contains("\"ok\":true"));

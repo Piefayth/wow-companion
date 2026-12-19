@@ -4,7 +4,7 @@ use crate::{
     machine::{JobKind, TaskState},
     model::{Policy, Task, agents},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 pub const MERGE_SLOT: &str = "merge";
 
@@ -32,6 +32,19 @@ pub fn slot_names(policy: &Policy) -> Vec<String> {
     (1..=policy.max_wip.max(1)).map(|i| format!("slot-{i}")).collect()
 }
 
+/// Unlanded blockers holding `card` back; a card already holding its slot continues.
+pub fn unmet_blockers<'a>(card: &'a Card<'a>, cards: &[Card<'a>]) -> Vec<&'a str> {
+    if card.state.holds_slot() {
+        return Vec::new();
+    }
+    card.task
+        .depends_on
+        .iter()
+        .map(String::as_str)
+        .filter(|d| !cards.iter().any(|o| o.task.id == *d && o.state.is_landed()))
+        .collect()
+}
+
 /// `cards` in queue order. `hold` names a resource shortage that stops every new launch.
 pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -> Plan {
     let mut out = Plan::default();
@@ -47,7 +60,6 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -
         return out;
     }
 
-    let landed: BTreeSet<&str> = cards.iter().filter(|c| c.state.is_landed()).map(|c| c.task.id.as_str()).collect();
     let mut free_slots: Vec<String> = slot_names(policy);
     let mut lanes: BTreeMap<&str, &str> = BTreeMap::new();
     let mut merging = false;
@@ -80,8 +92,7 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -
             out.waiting.insert(id, format!("unknown agent {a:?}; agents are {:?}", agents()));
             continue;
         }
-        let missing: Vec<&str> =
-            c.task.depends_on.iter().map(String::as_str).filter(|d| !landed.contains(d)).collect();
+        let missing = unmet_blockers(c, cards);
         match next {
             _ if c.state.holds_slot() => out.launches.push(one(next, c.state.slot.as_deref().unwrap_or_default())),
             _ if !missing.is_empty() => {

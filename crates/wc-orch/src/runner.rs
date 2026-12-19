@@ -76,9 +76,12 @@ impl View {
         Ok(Self { queue, states })
     }
 
+    pub fn cards(&self) -> Vec<Card<'_>> {
+        self.queue.tasks.iter().zip(&self.states).map(|(task, state)| Card { task, state }).collect()
+    }
+
     pub fn plan(&self, paused: bool, hold: Option<&str>) -> Plan {
-        let cards: Vec<Card> = self.queue.tasks.iter().zip(&self.states).map(|(task, state)| Card { task, state }).collect();
-        schedule::plan(&cards, &self.queue.policy, paused, hold)
+        schedule::plan(&self.cards(), &self.queue.policy, paused, hold)
     }
 }
 
@@ -208,32 +211,18 @@ pub fn tick(store: &Store, launcher: &mut dyn Launcher, hold: Option<&str>) -> R
         // since the read above takes its batch's launch with it, and `stop` / `add_blocker` see
         // every card or none running.
         let launched = store.locked(|| {
-            let queue = store.queue()?;
-            let mut tasks = Vec::with_capacity(launch.tasks.len());
+            let now = View::read(store)?;
+            let cards = now.cards();
             for id in &launch.tasks {
-                let Some(task) = queue.tasks.iter().find(|t| &t.id == id) else {
+                let Some(card) = cards.iter().find(|c| &c.task.id == id) else {
                     return Ok(false);
                 };
-                let state = store.state(task, &queue.policy)?;
-                if state.next_job() != Some(launch.kind) {
+                if card.state.next_job() != Some(launch.kind) || !schedule::unmet_blockers(card, &cards).is_empty() {
                     return Ok(false);
                 }
-                if !state.holds_slot() {
-                    for dep_id in &task.depends_on {
-                        let landed = queue
-                            .tasks
-                            .iter()
-                            .find(|t| &t.id == dep_id)
-                            .is_some_and(|d| store.state(d, &queue.policy).is_ok_and(|s| s.is_landed()));
-                        if !landed {
-                            return Ok(false);
-                        }
-                    }
-                }
-                tasks.push(task);
             }
-            for task in &tasks {
-                store.record_holding_lock(&task.id, Event::Launched { job: job.id.clone(), kind: launch.kind, slot: launch.slot.clone() })?;
+            for id in &launch.tasks {
+                store.record_holding_lock(id, Event::Launched { job: job.id.clone(), kind: launch.kind, slot: launch.slot.clone() })?;
             }
             Ok(true)
         })?;
