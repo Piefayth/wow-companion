@@ -431,6 +431,7 @@ fn ready(w: &World, ids: &[&str]) {
                     outputs: vec![],
                     plan: None,
                 },
+                tokens: 0,
             },
             Event::Launched { job: format!("c-{id}"), kind: JobKind::Check, slot: "slot-1".into() },
             Event::Finished {
@@ -446,6 +447,7 @@ fn ready(w: &World, ids: &[&str]) {
                     session: None,
                     attachments: vec![],
                 },
+                tokens: 0,
             },
         ] {
             w.store.record(id, e).unwrap();
@@ -479,7 +481,7 @@ fn a_card_stopped_during_its_merge_never_lands() {
     ready(&w, &["a"]);
     // The merge's check appends the player's stop to the journal, as `stop` would mid-check.
     let stop = w.root.join("stop.jsonl");
-    let entry = wc_orch::store::Entry { ts: 1, event: wc_orch::machine::Event::Stopped };
+    let entry = wc_orch::store::Entry { ts: 1, event: wc_orch::machine::Event::Stopped { tokens: 0 } };
     fs::write(&stop, format!("{}\n", serde_json::to_string(&entry).unwrap())).unwrap();
     let journal = w.store.root.join("journal").join("a.jsonl");
     w.store
@@ -541,6 +543,7 @@ fn worker_and_reviewer_summaries_are_saved_in_the_journal() {
             if req.prompt.starts_with("You review") {
                 return Report {
                     last_message: r#"{"verdict":"approve","summary":"Looks clean and matches the spec."}"#.into(),
+                    tokens: 24_000,
                     ..Default::default()
                 };
             }
@@ -548,6 +551,7 @@ fn worker_and_reviewer_summaries_are_saved_in_the_journal() {
             Report {
                 session: Some("sess-sum".into()),
                 last_message: "Committed change.\n\n- Added sum.txt\n- Verified locally".into(),
+                tokens: 150_000,
                 ..Default::default()
             }
         },
@@ -569,6 +573,8 @@ fn worker_and_reviewer_summaries_are_saved_in_the_journal() {
     });
     assert_eq!(worked, Some("Committed change.\n\n- Added sum.txt\n- Verified locally"));
     assert_eq!(approved, Some("Looks clean and matches the spec."));
+    let st = commands::status(&w.store, None).unwrap();
+    assert_eq!(st.cards[0].spent.tokens, 174_000);
 }
 
 #[test]
@@ -1026,4 +1032,67 @@ fn failed_apply_goes_to_decide_without_retrying_and_merge_fast_path_uses_judged_
     assert_eq!(runs, 1, "check ran once during Check and was skipped by Merge fast path");
     let _ = fs::remove_file(&marker);
     let _ = fs::remove_dir_all(&w2.root);
+}
+
+#[test]
+fn stopped_and_lost_runs_count_their_tokens() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let w = world("stopped-lost-tokens", vec![card("t", "P1")], |p| p.tries = 4);
+
+    // 1. A running worker stopped by the player preserves its SlotLive token spend on Event::Stopped.
+    let noop = Scripted { calls: Mutex::new(Vec::new()), act: |id: &str, _: &Request, _| worked(id) };
+    let mut crash_work = Inline { agents: &noop, crash: vec![JobKind::Work], jobs: vec![] };
+    runner::tick(&w.store, &mut crash_work, None).unwrap();
+    let job_id = View::read(&w.store).unwrap().states[0].running.as_ref().unwrap().job.clone();
+    w.store.set_slot_live(
+        "slot-1",
+        &wc_orch::store::SlotLive { job: job_id, pid: 0, started_at: 1, tokens: 32_000, ..Default::default() },
+    );
+    commands::stop(&w.store, "t").unwrap();
+    assert!(w.store.slot_live("slot-1").is_none(), "stop clears SlotLive after recording its spend");
+    assert_eq!(commands::status(&w.store, None).unwrap().cards[0].spent.tokens, 32_000);
+
+    // 2. A run whose agent errors partway through leaves SlotLive for runner::tick to capture on Event::Lost,
+    // and its spend sums with the subsequent winning run when the card finishes.
+    commands::grant(&w.store, "t", None).unwrap();
+    struct FailOnce(AtomicUsize);
+    impl Agents for FailOnce {
+        fn run(&self, req: &Request, progress: &mut dyn FnMut(&Progress)) -> anyhow::Result<Report> {
+            if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+                progress(&Progress { line: None, turns: 2, tokens: 18_500, model: None });
+                anyhow::bail!("agent stream broke");
+            }
+            write_commit(req.dir, "t.txt", "ok\n");
+            Ok(Report { session: Some("sess-t".into()), last_message: "done".into(), tokens: 100_000, ..Default::default() })
+        }
+    }
+    struct Resilient<'a> {
+        agents: &'a dyn Agents,
+        jobs: Vec<JobKind>,
+    }
+    impl Launcher for Resilient<'_> {
+        fn launch(&mut self, store: &Store, job: &JobSpec) -> anyhow::Result<()> {
+            self.jobs.push(job.kind);
+            let _ = exec::run(store, job, self.agents);
+            Ok(())
+        }
+        fn alive(&mut self, _: &Store, _: &str) -> bool {
+            false
+        }
+    }
+    let agents = FailOnce(AtomicUsize::new(0));
+    let mut launcher = Resilient { agents: &agents, jobs: vec![] };
+    for _ in 0..20 {
+        let before = launcher.jobs.len();
+        runner::tick(&w.store, &mut launcher, None).unwrap();
+        if launcher.jobs.len() == before {
+            break;
+        }
+    }
+    let st = commands::status(&w.store, None).unwrap();
+    assert!(matches!(st.cards[0].state.stage, Stage::Done { landed: Some(_), .. }), "{:?}", st.cards[0].state.stage);
+    assert_eq!(st.cards[0].state.tally.lost, 1);
+    assert_eq!(st.cards[0].spent.tokens, 32_000 + 18_500 + 100_000);
+    assert!(w.store.slot_live("slot-1").is_none());
+    let _ = fs::remove_dir_all(&w.root);
 }

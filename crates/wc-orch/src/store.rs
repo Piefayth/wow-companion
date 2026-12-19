@@ -751,6 +751,7 @@ mod tests {
                 outputs: vec![],
                 plan: None,
             },
+            tokens: 0,
         })?;
         assert_eq!(store.state(&task, &policy)?.stage, Stage::Gate { gate: crate::model::Gate::Checks });
         assert_eq!(store.journal("a")?.len(), 2);

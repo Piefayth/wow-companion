@@ -197,7 +197,9 @@ pub fn tick(store: &Store, launcher: &mut dyn Launcher, hold: Option<&str>) -> R
         lost |= store.locked(|| {
             let still = store.state(task, &view.queue.policy)?.running.is_some_and(|now| now.job == r.job);
             if still && !launcher.alive(store, &r.job) {
-                store.record_holding_lock(&task.id, Event::Lost { job: r.job.clone() })?;
+                let tokens = store.slot_live(&r.slot).filter(|l| l.job == r.job).map_or(0, |l| l.tokens);
+                store.clear_slot_live(&r.slot, &r.job);
+                store.record_holding_lock(&task.id, Event::Lost { job: r.job.clone(), tokens })?;
                 return Ok(true);
             }
             Ok(false)

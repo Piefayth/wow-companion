@@ -358,6 +358,9 @@ impl Stream {
 struct Agy {
     conversation: Option<String>,
     model: Option<String>,
+    /// Current root `agent_response` step being streamed across `ACTIVE`/`DONE` `text_delta` chunks.
+    step_index: Option<u64>,
+    step_text: String,
     last_text: String,
     failure: Option<String>,
     turns: u32,
@@ -365,6 +368,17 @@ struct Agy {
 }
 
 impl Agy {
+    fn push_step_delta(&mut self, s: &serde_json::Value) {
+        let idx = s["step_index"].as_u64();
+        if self.step_index != idx {
+            self.step_index = idx;
+            self.step_text.clear();
+        }
+        if let Some(delta) = s["text_delta"].as_str() {
+            self.step_text.push_str(delta);
+        }
+    }
+
     fn parse(&mut self, v: &serde_json::Value) -> Option<Line> {
         match v["event"].as_str()? {
             "init" => {
@@ -376,16 +390,27 @@ impl Agy {
                 let s = &v["step_update"];
                 let root = s["conversation_id"].as_str() == self.conversation.as_deref();
                 match (s["step_type"].as_str()?, s["state"].as_str()?) {
+                    ("agent_response", "ACTIVE") if root => {
+                        self.push_step_delta(s);
+                        None
+                    }
                     ("agent_response", "DONE") => {
                         let u = &s["usage"];
                         if u.is_object() {
                             self.turns += 1;
                             self.tokens += u["total_tokens"].as_u64().unwrap_or(0) + u["cache_read_tokens"].as_u64().unwrap_or(0);
                         }
-                        // agy joins every mid-turn narration into result.response; keep the final
+                        // agy joins every mid-turn narration into result.response and streams
+                        // longer replies in ACTIVE chunks with only "\n" on DONE; keep the final
                         // root agent_response step so summaries contain only the closing message.
-                        if root && let Some(text) = s["text_delta"].as_str().filter(|t| !t.trim().is_empty()) {
-                            self.last_text = text.to_string();
+                        if root {
+                            self.push_step_delta(s);
+                            if !self.step_text.trim().is_empty() {
+                                self.last_text = std::mem::take(&mut self.step_text);
+                            } else {
+                                self.step_text.clear();
+                            }
+                            self.step_index = None;
                         }
                         None
                     }
@@ -807,18 +832,20 @@ mod tests {
             r#"{"event":"step_update","step_update":{"conversation_id":"T","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"powershell.exe -NoProfile -Command \"wc-dev lint\""}}}}"#,
             r#"{"event":"step_update","step_update":{"conversation_id":"SUB","step_index":1,"state":"ACTIVE","step_type":"tool","tool_name":"grep_search","tool_info":{"parameters":{"toolSummary":"private"}}}}"#,
             r#"{"event":"step_update","step_update":{"conversation_id":"T","step_index":3,"state":"ACTIVE","step_type":"tool","tool_name":"edit_file","tool_info":{"parameters":{"toolSummary":"Editing worker.rs"}}}}"#,
-            r#"{"event":"step_update","step_update":{"conversation_id":"T","step_index":4,"state":"DONE","step_type":"agent_response","text_delta":"Done: lint passes\nmore","usage":{"input_tokens":4991,"output_tokens":115,"cache_read_tokens":0,"total_tokens":5106}}}"#,
+            r#"{"event":"step_update","step_update":{"conversation_id":"T","step_index":4,"state":"ACTIVE","step_type":"agent_response","text_delta":"Done: lint "}}"#,
+            r#"{"event":"step_update","step_update":{"conversation_id":"T","step_index":4,"state":"ACTIVE","step_type":"agent_response","text_delta":"passes\nmore"}}"#,
+            r#"{"event":"step_update","step_update":{"conversation_id":"T","step_index":4,"state":"DONE","step_type":"agent_response","text_delta":"\n","usage":{"input_tokens":4991,"output_tokens":115,"cache_read_tokens":0,"total_tokens":5106}}}"#,
             r#"{"event":"step_update","step_update":{"conversation_id":"SUB","step_index":2,"state":"DONE","step_type":"agent_response","text_delta":"subagent private","usage":{"total_tokens":2252,"cache_read_tokens":2934}}}"#,
-            r#"{"event":"result","result":{"conversation_id":"T","status":"SUCCESS","response":"Running lint...\nDone: lint passes\nmore"}}"#,
+            r#"{"event":"result","result":{"conversation_id":"T","status":"SUCCESS","response":"Running lint...\nDone: lint passes\nmore\n"}}"#,
         ];
         let got: Vec<Option<Line>> = lines.iter().map(|l| s.parse(l)).collect();
         assert_eq!(got[2], Some(Line::Ran("wc-dev lint".into())));
         assert_eq!(got[3], None, "a subagent's steps are not shown");
         assert_eq!(got[4], Some(Line::Edited("Editing worker.rs".into())));
-        assert_eq!(got[5], None, "result owns agy's Said so agent_response never duplicates it");
-        assert_eq!(got[6], None, "subagent text is not shown, though its usage counts");
-        assert_eq!(got[7], Some(Line::Said("Done: lint passes\nmore".into())));
-        assert_eq!(s.last_text(), "Done: lint passes\nmore", "mid-turn narration is excluded from closing summary");
+        assert_eq!(got[7], None, "result owns agy's Said so agent_response never duplicates it");
+        assert_eq!(got[8], None, "subagent text is not shown, though its usage counts");
+        assert_eq!(got[9], Some(Line::Said("Done: lint passes\nmore".into())));
+        assert_eq!(s.last_text().trim(), "Done: lint passes\nmore", "streamed ACTIVE+DONE final step replaces earlier narration");
         assert_eq!(s.session().as_deref(), Some("T"));
         assert_eq!(s.usage(), (3, 110 + 5106 + 2252 + 2934));
         assert_eq!(s.progress(None).model.as_deref(), Some("gemini-4-neon-high"));

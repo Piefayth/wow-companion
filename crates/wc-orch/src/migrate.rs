@@ -35,11 +35,23 @@ struct OldEntry {
 #[serde(tag = "event", rename_all = "snake_case")]
 enum OldEvent {
     Granted { answer: Option<String> },
-    Stopped,
+    Stopped {
+        #[serde(default)]
+        tokens: u64,
+    },
     Archived,
     Launched { job: String, kind: JobKind, slot: String },
-    Finished { job: String, outcome: OldOutcome },
-    Lost { job: String },
+    Finished {
+        job: String,
+        outcome: OldOutcome,
+        #[serde(default)]
+        tokens: u64,
+    },
+    Lost {
+        job: String,
+        #[serde(default)]
+        tokens: u64,
+    },
     Released { job: String },
 }
 
@@ -240,12 +252,12 @@ fn convert_journal(card: &str, text: &str, repo: &Path, base_tip: &str) -> Resul
         let ts = entry.ts;
         let event = match entry.event {
             OldEvent::Granted { answer } => Event::Granted { answer },
-            OldEvent::Stopped => Event::Stopped,
+            OldEvent::Stopped { tokens } => Event::Stopped { tokens },
             OldEvent::Archived => Event::Archived,
             OldEvent::Launched { job, kind, slot } => Event::Launched { job, kind, slot },
-            OldEvent::Lost { job } => Event::Lost { job },
+            OldEvent::Lost { job, tokens } => Event::Lost { job, tokens },
             OldEvent::Released { job } => Event::Released { job },
-            OldEvent::Finished { job, outcome } => {
+            OldEvent::Finished { job, outcome, tokens } => {
                 let new_outcome = match outcome {
                     OldOutcome::Worked { session, head, summary, attachments, outputs } => {
                         let ahead = if job.starts_with("import-") && head == "unknown" {
@@ -339,7 +351,7 @@ fn convert_journal(card: &str, text: &str, repo: &Path, base_tip: &str) -> Resul
                     OldOutcome::Landed { commit } => Outcome::Merged { commit },
                     OldOutcome::MergeFailed { size, report, log } => Outcome::MergeFailed { size, report, log },
                 };
-                Event::Finished { job, outcome: new_outcome }
+                Event::Finished { job, outcome: new_outcome, tokens }
             }
         };
         out.push(Entry { ts, event });

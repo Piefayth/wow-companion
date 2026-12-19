@@ -693,7 +693,7 @@ mod tests {
             attachments: vec![],
         };
         store.record("c1", Event::Launched { job: "rev-1".into(), kind: JobKind::Review, slot: "slot-1".into() }).unwrap();
-        store.record("c1", Event::Finished { job: "rev-1".into(), outcome: must_fix("w0", "fix it", "x") }).unwrap();
+        store.record("c1", Event::Finished { job: "rev-1".into(), outcome: must_fix("w0", "fix it", "x"), tokens: 0 }).unwrap();
         store.feed("c1", Some("rev-1"), "info", "Reviewer verdict: must_fix");
         store.record("c1", Event::Launched { job: "work-2".into(), kind: JobKind::Work, slot: "slot-1".into() }).unwrap();
         store.feed("c1", Some("work-2"), "said", "First thought");
@@ -703,7 +703,7 @@ mod tests {
             store.feed("c1", Some("work-2"), "ran", format!("cmd {i}"));
         }
         store.record("c2", Event::Launched { job: "rev-old".into(), kind: JobKind::Review, slot: "slot-2".into() }).unwrap();
-        store.record("c2", Event::Finished { job: "rev-old".into(), outcome: must_fix("w0", "old", "y") }).unwrap();
+        store.record("c2", Event::Finished { job: "rev-old".into(), outcome: must_fix("w0", "old", "y"), tokens: 0 }).unwrap();
         store.feed("c2", Some("rev-old"), "info", "Old reviewer verdict");
         store.feed("c2", Some("rev-old"), "said", "Old reviewer narration");
         store.record("c2", Event::Launched { job: "work-fresh".into(), kind: JobKind::Work, slot: "slot-2".into() }).unwrap();
@@ -906,6 +906,7 @@ mod tests {
                         outputs: vec!["report.md".into()],
                         plan: None,
                     },
+                    tokens: 0,
                 },
             )
             .unwrap();
@@ -939,6 +940,7 @@ mod tests {
             Event::Finished {
                 job: "j1".into(),
                 outcome: Outcome::Revision { session: None, head: "h".into(), ahead: 1, summary: "v1".into(), attachments: vec![], outputs: vec![], plan: None },
+                tokens: 0,
             },
             Event::Launched { job: "j2".into(), kind: JobKind::Check, slot: "slot-1".into() },
             Event::Finished {
@@ -950,9 +952,10 @@ mod tests {
                     session: None,
                     attachments: vec![],
                 },
+                tokens: 0,
             },
             Event::Launched { job: "j3".into(), kind: JobKind::Merge, slot: "merge".into() },
-            Event::Finished { job: "j3".into(), outcome: Outcome::Merged { commit: "abc1234".into() } },
+            Event::Finished { job: "j3".into(), outcome: Outcome::Merged { commit: "abc1234".into() }, tokens: 0 },
         ] {
             store.record("c1", e).unwrap();
         }
