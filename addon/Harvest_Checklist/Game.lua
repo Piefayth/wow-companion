@@ -14,14 +14,20 @@ HarvestChecklist.Game = R
 
 local secret = issecretvalue or function() return false end
 
--- Account for decoded payload bytes before deserializing a block.
-function R.Pack(v)
+-- Check the compressed length too. An inflater can return a truncated stream's prefix.
+function R.Pack(v,header)
 	local bytes = C_EncodingUtil.SerializeCBOR(v)
-	return C_EncodingUtil.EncodeBase64(C_EncodingUtil.CompressString(bytes, Enum.CompressionMethod.Deflate)), #bytes
+	local data = C_EncodingUtil.CompressString(header..bytes, Enum.CompressionMethod.Zlib)
+	return #data..":"..C_EncodingUtil.EncodeBase64(data), #bytes
 end
-function R.Unpack(s)
-	local bytes = C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), Enum.CompressionMethod.Deflate)
-	return C_EncodingUtil.DeserializeCBOR(bytes), #bytes
+function R.InflateBlock(blob)
+	local n,encoded = blob:match("^(%d+):(.+)$")
+	local data = C_EncodingUtil.DecodeBase64(encoded)
+	assert(#data==tonumber(n),"damaged block length")
+	return C_EncodingUtil.DecompressString(data, Enum.CompressionMethod.Zlib)
+end
+function R.Unpack(bytes)
+	return C_EncodingUtil.DeserializeCBOR(bytes)
 end
 function R.InflatePlaces(s)
 	return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), Enum.CompressionMethod.Zlib)

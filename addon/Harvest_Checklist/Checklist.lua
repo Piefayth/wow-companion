@@ -443,8 +443,7 @@ function C.Read()
 		if usingArchive then state.archiveRejected = true end
 		HarvestChecklistDB.checkpoint = nil
 		clearSaved()
-		-- Re-enter through the same chronological reader. A damaged block
-		-- can be discovered long after publication, even during a live edit.
+		-- A life index can name a missing entry even in a checksummed page.
 		WC.Schedule({key="journal recovery",step=function()
 			clock:SetScript("OnUpdate",nil)
 			state.before = harvestChunks()
@@ -460,10 +459,11 @@ function C.Read()
 	local function spent() return debugprofilestop() >= stop end
 	local function pause() if spent() then coroutine.yield() end end
 	local function work()
-		-- a block the fold reads first is decoded over the read's frames (K.Fetch)
+		-- Let cold life page reads pause between blocks.
 		K.Slice(pause)
 		mark("journal identity")
-		local source,base,head,fromArchive = K.Source(before,chunks,install,manifest,saved,pause,state,not state.archiveRejected)
+		local source,base,head,fromArchive,damaged = K.Source(before,chunks,install,manifest,saved,pause,state,not state.archiveRejected)
+		if damaged then C.LoadLog.checkpointError = "Rejected "..damaged end
 		usingArchive = fromArchive
 		local cut = base and base.cut or 0
 		local scope = head and head.scope
@@ -579,17 +579,9 @@ function C.Read()
 				log.kept.error = "Journal changed during checkpoint write"
 			end
 		end
-		-- What the kept checkpoint holds, Harvest need not (Journal.lua's H.Covered), once every block of
-		-- it is known intact (K.Verify) while a chunk it covers is still in Harvest's save
-		if covering and not rejected then
-			local held = false
-			for n in pairs(chunks) do
-				if n <= covering.cut then held = true break end
-			end
-			if held then mark("checkpoint verify") end
-			if not held or K.Verify(tx,pause) and not rejected and state.tx==tx then
-				C.Sources.Covered(covering.cut, covering.root)
-			end
+		-- Inherited blocks passed inspection before the fold. New blocks came from this writer.
+		if covering and not rejected and state.tx==tx then
+			C.Sources.Covered(covering.cut, covering.root)
 		end
 		return true
 	end
