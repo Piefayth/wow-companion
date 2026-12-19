@@ -5,6 +5,7 @@ use crate::{
     machine::{Event, JobKind, Outcome, Produced, Stage, TaskState},
     model::{DEFAULT_WORKER, Gate, PRIORITIES, QueueFile, Roles, Task},
     runner::View,
+    schedule,
     store::{self, Attachment, Entry, FeedLine, MAX_ATTACHMENT_BYTES, SlotLive, Store, attachment_mimes},
 };
 use anyhow::{Context, Result, bail};
@@ -454,6 +455,10 @@ pub struct CardStatus {
     pub since: u64,
     /// Why the card is not getting the job it needs.
     pub waiting: Option<String>,
+    /// Unfinished blockers currently holding this card back (`schedule::unmet_blockers`).
+    pub blocked_by: Vec<String>,
+    /// Open cards currently held back by this card (`schedule::blocking`).
+    pub blocks: Vec<String>,
     pub spent: Spent,
     pub live: Option<SlotLive>,
     /// The running job's own latest `said` message, if any.
@@ -582,13 +587,24 @@ pub fn status(store: &Store, hold: Option<String>) -> Result<Status> {
         .filter(|(task, state)| require_open(&task.id, state).is_ok())
         .map(|(task, _)| task.id.clone())
         .collect();
+    let all_cards = view.cards();
+    let blocking_info: Vec<(Vec<String>, Vec<String>)> = all_cards
+        .iter()
+        .map(|card| {
+            (
+                schedule::unmet_blockers(card, &all_cards).into_iter().map(String::from).collect(),
+                schedule::blocking(card, &all_cards).into_iter().map(String::from).collect(),
+            )
+        })
+        .collect();
     let cards = view
         .queue
         .tasks
         .iter()
         .cloned()
         .zip(view.states)
-        .map(|(task, state)| {
+        .zip(blocking_info)
+        .map(|((task, state), (blocked_by, blocks))| {
             let journal = store.journal(&task.id).unwrap_or_default();
             let produced = state.produced();
             let gates = state.gates(&store::rules(&task, policy));
@@ -597,6 +613,8 @@ pub fn status(store: &Store, hold: Option<String>) -> Result<Status> {
                 since: journal.last().map_or(0, |e| e.ts),
                 spent: Spent::of(&journal),
                 waiting: plan.waiting.remove(&task.id),
+                blocked_by,
+                blocks,
                 live: state.running.as_ref().and_then(|r| store.slot_live(&r.slot).filter(|l| l.job == r.job)),
                 said: state.running.as_ref().and_then(|r| store.latest_said(&task.id, &r.job)),
                 attachments: store.attachments(&task.id).len(),
@@ -1091,10 +1109,27 @@ mod tests {
         add_blocker(&store, &d, &c).unwrap();
         assert_eq!(store.queue().unwrap().tasks.iter().find(|t| t.id == d).unwrap().depends_on, vec![c.clone()]);
 
-        // Server-computed valid_blockers / valid_dependents enforce the exact same rules:
-        // open cards are a, b (depends on a), c (in flight), d (depends on c); a depends on c.
+        // Server-computed valid_blockers / valid_dependents and blocked_by / blocks enforce the exact same rules:
+        // open cards are a (depends on c), b (depends on a), c (in flight), d (depends on c).
         let st = status(&store, None).unwrap();
         assert_eq!(st.valid_blockers, vec![a.clone(), b.clone(), c.clone(), d.clone()]);
+        fn card_st<'a>(st: &'a Status, id: &str) -> &'a CardStatus {
+            st.cards.iter().find(|x| x.task.id == id).unwrap()
+        }
+        assert_eq!(card_st(&st, &a).blocked_by, vec![c.clone()]);
+        assert_eq!(card_st(&st, &a).blocks, vec![b.clone()]);
+        assert_eq!(card_st(&st, &b).blocked_by, vec![a.clone()]);
+        assert!(card_st(&st, &b).blocks.is_empty());
+        assert!(card_st(&st, &c).blocked_by.is_empty());
+        assert_eq!(card_st(&st, &c).blocks, vec![a.clone(), d.clone()]);
+        assert_eq!(card_st(&st, &d).blocked_by, vec![c.clone()]);
+        // Pausing overwrites `waiting` with "paused" without hiding `blocked_by` / `blocks`.
+        store.set_paused(true).unwrap();
+        let paused_st = status(&store, None).unwrap();
+        assert_eq!(card_st(&paused_st, &a).waiting.as_deref(), Some("paused"));
+        assert_eq!(card_st(&paused_st, &a).blocked_by, vec![c.clone()]);
+        assert_eq!(card_st(&paused_st, &a).blocks, vec![b.clone()]);
+        store.set_paused(false).unwrap();
         let det_c = card(&store, &c).unwrap();
         assert!(!det_c.can_block);
         assert!(det_c.valid_blockers.is_empty());

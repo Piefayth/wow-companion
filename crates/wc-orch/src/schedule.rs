@@ -1,7 +1,7 @@
 //! Which jobs start now, and why every other card waits: one pure function, so the board's
 //! reasons and the launches can never disagree.
 use crate::{
-    machine::{JobKind, TaskState},
+    machine::{JobKind, Stage, TaskState},
     model::{Policy, Task, agents},
 };
 use std::collections::BTreeMap;
@@ -34,9 +34,9 @@ pub fn slot_names(policy: &Policy) -> Vec<String> {
     (1..=policy.max_wip.max(1)).map(|i| format!("slot-{i}")).collect()
 }
 
-/// Unfinished blockers holding `card` back; a card already holding its slot continues.
+/// Unfinished blockers holding `card` back; a card already holding its slot, done, or archived is not blocked.
 pub fn unmet_blockers<'a>(card: &'a Card<'a>, cards: &[Card<'a>]) -> Vec<&'a str> {
-    if card.state.holds_slot() {
+    if card.state.holds_slot() || card.state.is_done() || card.state.stage == Stage::Archived {
         return Vec::new();
     }
     card.task
@@ -44,6 +44,18 @@ pub fn unmet_blockers<'a>(card: &'a Card<'a>, cards: &[Card<'a>]) -> Vec<&'a str
         .iter()
         .map(String::as_str)
         .filter(|d| !cards.iter().any(|o| o.task.id == *d && o.state.is_done()))
+        .collect()
+}
+
+/// Open cards currently held back by `card` (exact inverse of `unmet_blockers` for cards in the queue).
+pub fn blocking<'a>(card: &Card<'a>, cards: &'a [Card<'a>]) -> Vec<&'a str> {
+    if card.state.is_done() || card.state.stage == Stage::Archived {
+        return Vec::new();
+    }
+    cards
+        .iter()
+        .filter(|o| o.task.id != card.task.id && unmet_blockers(o, cards).contains(&card.task.id.as_str()))
+        .map(|o| o.task.id.as_str())
         .collect()
 }
 
@@ -444,5 +456,54 @@ mod tests {
         let plan = run(&tasks, &[done_a, TaskState::new(&r), TaskState::new(&r)], &policy(1));
         assert_eq!(launched(&plan), vec![(JobKind::Work, "b".into(), "slot-1".into())]);
         assert_eq!(plan.waiting["c"], "all slots busy");
+    }
+
+    #[test]
+    fn unmet_blockers_and_blocking_are_exact_inverses_for_open_cards() {
+        let r = default_rules();
+        let a = task("a", "P1");
+        let mut b = task("b", "P1");
+        b.depends_on = vec!["a".into()];
+        let mut c = task("c", "P1");
+        c.depends_on = vec!["b".into(), "done".into()];
+        let mut in_slot = task("in-slot", "P1");
+        in_slot.depends_on = vec!["a".into()];
+        let mut archived = task("archived", "P2");
+        archived.depends_on = vec!["a".into()];
+        let done = task("done", "P1");
+
+        let tasks = [a, b, c, in_slot, archived, done];
+        let states = [
+            TaskState::new(&r),
+            TaskState::new(&r),
+            TaskState::new(&r),
+            at(Stage::Work, Some("slot-1")),
+            at(Stage::Archived, None),
+            at(Stage::Done { landed: Some("abc".into()), applied: None }, None),
+        ];
+        let cards: Vec<Card> = tasks.iter().zip(&states).map(|(task, state)| Card { task, state }).collect();
+
+        assert_eq!(unmet_blockers(&cards[0], &cards), Vec::<&str>::new());
+        assert_eq!(blocking(&cards[0], &cards), vec!["b"]);
+        assert_eq!(unmet_blockers(&cards[1], &cards), vec!["a"]);
+        assert_eq!(blocking(&cards[1], &cards), vec!["c"]);
+        assert_eq!(unmet_blockers(&cards[2], &cards), vec!["b"]);
+        assert_eq!(blocking(&cards[2], &cards), Vec::<&str>::new());
+        // Slot-holding, archived, and done cards are never reported as blocked or blocking.
+        assert!(unmet_blockers(&cards[3], &cards).is_empty());
+        assert!(unmet_blockers(&cards[4], &cards).is_empty());
+        assert!(blocking(&cards[5], &cards).is_empty());
+
+        for x in &cards {
+            for y in &cards {
+                assert_eq!(
+                    unmet_blockers(y, &cards).contains(&x.task.id.as_str()),
+                    blocking(x, &cards).contains(&y.task.id.as_str()),
+                    "{} vs {}",
+                    x.task.id,
+                    y.task.id
+                );
+            }
+        }
     }
 }

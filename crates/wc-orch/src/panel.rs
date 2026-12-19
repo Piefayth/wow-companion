@@ -256,6 +256,8 @@ mod tests {
             state,
             since,
             waiting: None,
+            blocked_by: vec![],
+            blocks: vec![],
             spent: commands::Spent::default(),
             live: None,
             said: None,
