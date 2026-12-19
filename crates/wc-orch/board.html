@@ -61,7 +61,6 @@
   body.offline .brand { color: var(--red-t); }
   body.offline .dot { background: var(--red); }
   @media (max-width: 420px) { .brand .name { display: none; } }
-  /* How many cards may work at once: the player turns it up and down from here. */
   .slots { display: flex; align-items: center; border: 1px solid var(--line); border-radius: 8px; background: var(--sunk); }
   .slots button { border: 0; background: none; min-width: var(--tap); padding: 0; font-size: 16px; font-weight: 400; color: var(--muted); }
   .slots span { font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -88,20 +87,37 @@
     }
     .tab b { font-size: 14px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
     .tab[aria-selected=true] { background: var(--raised); box-shadow: 0 0 0 1px var(--line); color: var(--text); }
-    /* A card waiting on an answer is the loudest thing on the bar; parked cards keep it quiet. */
     .tab.you.alert b { color: var(--red-t); }
     .tab.you.alert::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--red); align-self: center; }
   }
 
+  /* ---- Add Card Bar (user-first: what do you want back?) ---- */
   .add-bar {
     display: none; background: var(--surface); border-bottom: 1px solid var(--line);
-    padding: 12px 16px 16px; gap: 8px; flex-wrap: wrap; align-items: center;
+    padding: 12px 16px 16px; gap: 12px; flex-wrap: wrap; align-items: center;
   }
   .add-bar.open { display: flex; }
   .add-bar select { width: auto; flex: none; }
   .add-bar .dep-pick { flex: 0 1 260px; max-width: 100%; }
   .add-bar input { flex: 1 1 200px; }
   .add-bar .actions { display: flex; gap: 8px; margin-left: auto; }
+  .want-group { width: 100%; display: flex; flex-direction: column; gap: 8px; }
+  .want-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); }
+  .want-pills { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  @media (max-width: 680px) { .want-pills { grid-template-columns: 1fr; } }
+  .want-pill {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+    padding: 8px 12px; border-radius: 10px; text-align: left;
+    background: var(--sunk); border: 1px solid var(--line); color: var(--muted); font-weight: 500;
+  }
+  .want-pill strong { font-size: 13px; font-weight: 600; color: var(--text); }
+  .want-pill small { font-size: 12px; color: var(--faint); font-weight: 400; }
+  .want-pill[aria-pressed=true] { background: #14253b; border-color: #3668a1; color: var(--blue-t); }
+  .want-pill[aria-pressed=true] small { color: var(--blue-t); opacity: .85; }
+  .ok-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--text); }
+  .ok-row label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; min-height: var(--tap); }
+  .ok-row input[type=checkbox] { width: 16px; height: 16px; min-height: 16px; padding: 0; accent-color: var(--blue); }
+  .ok-row .ok-note { font-size: 12px; color: var(--amber-t); }
   .att-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; }
   .att-hint, .att-note { font-size: 12px; color: var(--faint); }
   @media (pointer: coarse) { .att-hint { display: none; } }
@@ -161,21 +177,21 @@
     body:not([data-tab=you]) .col.you,
     body:not([data-tab=in_flight]) .col.in_flight,
     body:not([data-tab=queued]) .col.queued,
-    body:not([data-tab=landed]) .col.landed { display: none; }
+    body:not([data-tab=done]) .col.done { display: none; }
   }
 
-  /* Active, alert, and landed items are cards; queued and parked items are rows in a list. */
   .card {
     background: var(--raised); border: 1px solid var(--line); border-radius: 12px;
     padding: 12px 16px 16px; cursor: pointer; min-width: 0; margin-bottom: 12px;
   }
   .card.alert { border-color: #6a3039; }
-  .card.landed { padding: 12px 16px; }
-  .card.landed .title { font-size: 14px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .card.landed .foot { margin-top: 8px; padding-top: 8px; align-items: baseline; font-variant-numeric: tabular-nums; }
-  .card.landed .tail { margin-left: auto; }
-  .card.landed code.tail { font-size: 11px; color: var(--faint); }
-  .card.landed span.tail { font-weight: 600; }
+  .card.ok-ask { border-color: #2c664e; }
+  .card.done { padding: 12px 16px; }
+  .card.done .title { font-size: 14px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .card.done .foot { margin-top: 8px; padding-top: 8px; align-items: baseline; font-variant-numeric: tabular-nums; }
+  .card.done .tail { margin-left: auto; }
+  .card.done code.tail { font-size: 11px; color: var(--faint); }
+  .card.done span.tail { font-weight: 600; }
   @media (hover: hover) { .card:hover, .row:hover { background: #1f2631; } }
   .row {
     background: var(--raised); border: 1px solid var(--line); border-top-color: var(--line-soft);
@@ -191,6 +207,7 @@
   .meta .id { font-family: var(--mono); font-size: 11px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .meta .att-cnt { flex: none; white-space: nowrap; font-size: 11px; color: var(--blue-t); }
   .meta .state { margin-left: auto; flex: none; font-weight: 600; white-space: nowrap; }
+  .meta .dur { color: var(--muted); font-variant-numeric: tabular-nums; }
   .pri { flex: none; font-size: 11px; font-weight: 700; letter-spacing: .02em; }
   .p0 { color: var(--red-t); } .p1 { color: var(--amber-t); } .p2 { color: var(--blue-t); }
   .p3 { color: var(--purple-t); } .p4 { color: var(--muted); }
@@ -198,8 +215,8 @@
   .s-merge { color: var(--teal); } .s-ok { color: var(--green-t); } .s-quiet { color: var(--faint); }
   .empty { color: var(--faint); font-size: 13px; padding: 24px 4px; text-align: center; }
 
-  /* The card's stage: WORK -> CHECK -> REVIEW -> MERGE. The step under way fills as its job counts. */
-  .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 12px; }
+  /* Step bar derived from the card's actual gates and deliverables. */
+  .steps { display: grid; gap: 4px; margin-top: 12px; }
   .step { min-width: 0; overflow: hidden; white-space: nowrap; font-size: 11px; font-weight: 600; color: var(--faint); }
   .step::before { content: ""; display: block; height: 4px; border-radius: 2px; background: var(--line); margin-bottom: 4px; }
   .step-lbl { display: flex; align-items: baseline; gap: 4px; min-width: 0; }
@@ -211,18 +228,12 @@
   .step.now { color: var(--blue-t); }
   .step.now::before { background: var(--blue); }
   .step.now.counted::before { background: linear-gradient(90deg, var(--blue) var(--fill), #1e3a5f var(--fill)); }
-  /* The merge is the merge job's own colour, so it never reads as the worker's. */
-  .step.merge.now { color: var(--teal); }
-  .step.merge.now::before { background: var(--teal); }
-  .step.merge.now.counted::before { background: linear-gradient(90deg, var(--teal) var(--fill), #1f5446 var(--fill)); }
-  .step.skip { color: #3d4757; }
-  .step.skip .step-lbl span { text-decoration: line-through; }
-  .step.skip::before { background: none; border-top: 1px dashed var(--line); height: 0; margin-bottom: 7px; margin-top: 2px; }
-  /* Waiting for its next job (tickets, the merge, a slot): not working, not stuck. */
+  .step.effect.now { color: var(--teal); }
+  .step.effect.now::before { background: var(--teal); }
+  .step.effect.now.counted::before { background: linear-gradient(90deg, var(--teal) var(--fill), #1f5446 var(--fill)); }
   .step.wait { color: var(--amber-t); }
   .step.wait::before { background: repeating-linear-gradient(90deg, var(--amber) 0 6px, transparent 6px 10px); }
 
-  /* What is happening this moment: the running job's newest line, or why there is none. */
   .live {
     display: flex; gap: 8px; align-items: baseline; margin-top: 12px; min-width: 0;
     font-family: var(--mono); font-size: 12px; color: #c8d3e4;
@@ -237,7 +248,6 @@
   .foot b { color: var(--text); font-weight: 600; }
   .foot .on { color: var(--blue-t); }
 
-  /* Prose the people and workers wrote (specs, notes, answers, reports), typeset as markdown. */
   .md { font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
   .md > :first-child { margin-top: 0; }
   .md > :last-child { margin-bottom: 0; }
@@ -253,6 +263,7 @@
   .md hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
   .md code, .said code { font-family: var(--mono); font-size: .86em; background: var(--sunk); border-radius: 4px; padding: 1px 4px; }
   .md b { color: #fff; }
+
   .out-rev { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
   .out-rev button { min-height: 28px; padding: 0 10px; font-size: 12px; font-weight: 500; color: var(--muted); }
   .out-rev button.on { background: #1e3a5f; border-color: #2f5b8f; color: var(--text); cursor: default; }
@@ -263,22 +274,30 @@
   .out-head a { color: var(--blue-t); text-decoration: none; font-weight: 600; flex: none; }
   @media (hover: hover) { .out-head a:hover { text-decoration: underline; } }
   .out-md-body { padding: 16px; color: #d8e1ee; }
+  .out-code { margin: 0; padding: 12px 16px; font-family: var(--mono); font-size: 12px; line-height: 1.5; color: #d8e1ee; overflow: auto; max-height: 360px; white-space: pre; }
   .out-img-wrap { padding: 12px; display: flex; justify-content: center; background: var(--bg); }
   .out-img { display: block; max-width: 100%; height: auto; border-radius: 6px; cursor: pointer; }
   .out-frame { display: block; width: 100%; height: 520px; border: 0; background: #fff; }
   .ev-outputs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
   .ev-outputs button { min-height: 24px; padding: 0 8px; font-size: 11px; font-weight: 600; color: var(--blue-t); }
+
   .callout { border-radius: 10px; padding: 12px 16px; border: 1px solid; margin-top: 12px; }
   .callout .md { font-size: 13px; }
   .callout.ask { background: #24151a; border-color: #52262e; color: #ffd4d4; }
   .callout.warn { background: #2a2111; border-color: #5c4720; color: #ffe0a3; }
   .callout.you { background: #12231c; border-color: #234c3b; color: #c9f5e2; }
-  .callout-k { display: block; margin-bottom: 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; opacity: .8; }
+  .callout.plan { background: #122031; border-color: #2a4a70; color: #d8e7fa; }
+  .callout-k { display: block; margin-bottom: 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; opacity: .85; }
   .callout-k code { text-transform: none; letter-spacing: 0; }
-  /* A long report shows its opening lines on the card face; the card's sheet has all of it. */
   .card .callout .md { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+
   .grant { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+  .grant-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; align-items: center; }
+  .grant-row .ok { margin-right: auto; }
   .grant button { align-self: flex-end; min-width: 96px; }
+  .approve-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+  .approve-bar .ok { min-width: 130px; }
+  .approve-bar span { font-size: 12px; color: var(--muted); }
 
   /* ---- Sheet ---- */
   dialog {
@@ -303,9 +322,9 @@
   }
   .sh-meta { margin-top: 0; font-size: 13px; }
   .sh-meta .pri { font-size: 12px; }
-  /* What the card is doing now, or what it needs: the first thing the sheet says. */
   .status { margin-top: 16px; padding: 4px 16px 16px; background: var(--raised); border: 1px solid var(--line); border-radius: 12px; }
   .status.ask { border-color: #6a3039; }
+  .status.ok-ask { border-color: #2c664e; }
   .status-head { display: flex; align-items: center; gap: 8px; padding-top: 12px; min-height: calc(var(--tap) + 12px); font-size: 15px; font-weight: 600; }
   .status-head span { font-size: 13px; font-weight: 400; color: var(--muted); }
   .status-head button { margin-left: auto; align-self: center; }
@@ -326,8 +345,6 @@
   .sub { margin: 24px 0 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
   .sub:first-of-type { margin-top: 0; }
 
-  /* The card's history: its jobs, the player's grants and stops, and every line a job wrote,
-     nested under that job. Newest first. */
   .hist { list-style: none; margin: 0; padding: 0; }
   .ev { position: relative; padding: 0 0 24px 24px; min-width: 0; }
   .ev::before {
@@ -372,7 +389,6 @@
   .fold-lines code, .fold pre { font-family: var(--mono); font-size: 11px; color: #c8d3e4; overflow-wrap: anywhere; white-space: pre-wrap; margin: 0; }
   .fold pre { border-top: 1px solid var(--line-soft); padding: 8px 12px 12px; max-height: 320px; overflow: auto; }
 
-  /* Where the card stands now: branch shape, check/review verdict against current HEAD, latest summary, and compact bounce rounds. */
   .stand { display: flex; flex-direction: column; gap: 12px; }
   .summary-box { border: 1px solid var(--line); border-radius: 10px; background: var(--sunk); padding: 12px 16px; }
   .summary-box .md { font-size: 13px; color: #d8e1ee; }
@@ -390,7 +406,6 @@
   .rounds .rstep.now { color: var(--blue-t); }
   .rounds .rstep i { font-style: normal; font-family: var(--mono); font-size: 11px; color: var(--faint); }
 
-  /* Settings: a label column and a control column, every row on one grid. */
   .fields { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 8px 12px; align-items: center; font-size: 13px; }
   .fields > label, .fields > dt { color: var(--muted); }
   .fields > dd { margin: 0; overflow-wrap: anywhere; }
@@ -458,18 +473,35 @@
     <button class="tab you" role="tab" data-col="you" onclick="selectTab('you')"><b id="tab-you">0</b>You</button>
     <button class="tab in_flight" role="tab" data-col="in_flight" onclick="selectTab('in_flight')"><b id="tab-in_flight">0</b>Flight</button>
     <button class="tab queued" role="tab" data-col="queued" onclick="selectTab('queued')"><b id="tab-queued">0</b>Queued</button>
-    <button class="tab landed" role="tab" data-col="landed" onclick="selectTab('landed')"><b id="tab-landed">0</b>Landed</button>
+    <button class="tab done" role="tab" data-col="done" onclick="selectTab('done')"><b id="tab-done">0</b>Done</button>
   </nav>
 </header>
 
 <div id="addBar" class="add-bar">
   <select id="addPriority" aria-label="Priority"></select>
-  <select id="addDeliver" aria-label="Deliver to">
-    <option value="base" selected>Code → base</option>
-    <option value="player">Deliver → player</option>
-  </select>
-  <input id="addTitle" placeholder="Card title" enterkeyhint="next" />
-  <textarea id="addNotes" rows="2" placeholder="Notes (optional)"></textarea>
+  <input id="addTitle" placeholder="What should happen?" enterkeyhint="next" />
+  <div class="want-group">
+    <div class="want-label">What do you want back?</div>
+    <div class="want-pills">
+      <button type="button" class="want-pill" data-want="change" aria-pressed="true" onclick="toggleWant('change')">
+        <strong>Change the code</strong>
+        <small>Commits, checks, review and merge</small>
+      </button>
+      <button type="button" class="want-pill" data-want="outputs" aria-pressed="false" onclick="toggleWant('outputs')">
+        <strong>Show me something</strong>
+        <small>A report, a design, a review</small>
+      </button>
+      <button type="button" class="want-pill" data-want="action" aria-pressed="false" onclick="toggleWant('action')">
+        <strong>Do something for me</strong>
+        <small>Run a migration, an install</small>
+      </button>
+    </div>
+    <div class="ok-row">
+      <label><input id="addPlayerOk" type="checkbox" onchange="renderAddWants()" /><span>Wait for my OK before finishing</span></label>
+      <span id="addOkNote" class="ok-note" hidden>Actions always wait for your OK before running</span>
+    </div>
+  </div>
+  <textarea id="addNotes" rows="2" placeholder="Details or instructions (optional)"></textarea>
   <div id="addDepsBar" class="att-bar" hidden>
     <select id="addBlocker" class="dep-pick" aria-label="Blocked by" onchange="addStagedBlocker(this)"></select>
     <div id="addDeps" class="chips"></div>
@@ -491,7 +523,7 @@
   <section class="col you"><div class="col-head">You<span id="cnt-you" class="cnt">0</span></div><div id="col-you" class="list"></div></section>
   <section class="col in_flight"><div class="col-head">In flight<span id="cnt-in_flight" class="cnt">0</span></div><div id="col-in_flight" class="list"></div></section>
   <section class="col queued"><div class="col-head">Queued<span id="cnt-queued" class="cnt">0</span></div><div id="col-queued" class="list"></div></section>
-  <section class="col landed"><div class="col-head">Landed<span id="cnt-landed" class="cnt">0</span></div><div id="col-landed" class="list"></div></section>
+  <section class="col done"><div class="col-head">Done<span id="cnt-done" class="cnt">0</span></div><div id="col-done" class="list"></div></section>
 </main>
 
 <dialog id="sheet" onclick="if (event.target === this) this.close()">
@@ -512,34 +544,30 @@
 <div id="toast" role="status" onclick="hideToast()"></div>
 
 <script>
-// A card's `column` is the server's (commands::column); the board never re-derives it.
-const COLUMNS = ['you', 'in_flight', 'queued', 'landed'];
-const STAGE_LABEL = {
-  work: 'Work', check: 'Check', review: 'Review', ready: 'Ready to merge', landed: 'Landed',
-  delivered: 'Delivered', decide: 'Needs you', base_broken: 'Base broken', parked: 'Parked', archived: 'Archived',
-};
-// The four jobs a card goes through; a stage, or the kind of its running job, names its step.
-const STEPS = ['Work', 'Check', 'Review', 'Merge'];
-const STEP_KINDS = ['work', 'check', 'review', 'merge'];
-const STEP_TALLY = ['work', 'checks', 'reviews', 'merges'];
-const STEP_AT = { work: 0, check: 1, review: 2, ready: 3, merge: 3 };
-const DOING = { work: 'Working', check: 'Checking', review: 'Reviewing', merge: 'Merging' };
+// A card's `column`, `gates`, current revision (`state.revisions`), and `output_revisions` come
+// straight from the server; the board never folds the journal to re-derive state.
+const COLUMNS = ['you', 'in_flight', 'queued', 'done'];
+const DOING = { work: 'Working', check: 'Checking', review: 'Reviewing', merge: 'Merging', after_merge: 'Finishing up after landing', apply: 'Running action' };
+const JOB_NAME = { work: 'Work', check: 'Checks', review: 'Review', merge: 'Merge', after_merge: 'Finish up', apply: 'Run action' };
 const WORK_DOING = {
   implement: 'Working', fix_checks: 'Fixing checks', fix_review: 'Fixing review',
-  fix_merge: 'Fixing merge', retry: 'Retrying', answer: 'Applying answer',
+  fix_merge: 'Fixing merge', retry: 'Retrying', answer: 'Applying your feedback',
 };
 const WORK_STEP = {
   implement: 'Work', fix_checks: 'Fix checks', fix_review: 'Fix review',
-  fix_merge: 'Fix merge', retry: 'Retry', answer: 'Answer',
+  fix_merge: 'Fix merge', retry: 'Retry', answer: 'Feedback',
 };
+const WANT_LABELS = { change: 'code change', outputs: 'files to view', action: 'action to run' };
+
 let STATE = null;
-// Set once the player picks a tab; until then the phone opens on whatever needs them.
 let pickedTab = null;
 let openCardId = null;
 let openCardCanAttach = false;
 let openCardOutputs = null;
 let stagedAdd = [];
 let stagedBlockers = [];
+let addWants = new Set();
+let addPlayerManual = false;
 
 const now = () => Math.floor(Date.now() / 1000);
 function esc(s) {
@@ -588,14 +616,29 @@ function toast(msg, tone = 'ok') {
   clearTimeout(toast.timer);
   toast.timer = setTimeout(hideToast, err ? 4000 : 2200);
 }
-// [label, value html, monospace?] on the settings grid.
 function fieldsHtml(rows) {
   return rows.length ? `<dl class="fields">${rows.map(([k, v, mono]) => `<dt>${k}</dt><dd${mono ? ' class="mono"' : ''}>${v}</dd>`).join('')}</dl>` : '';
 }
 
-// Markdown as the specs, notes, workers, and .md outputs write it: headings, fenced code blocks,
-// flat lists, horizontal rules, paragraphs, `code` and **bold**. Everything is escaped before any
-// markup is added. When `full` is false, H1 is skipped because the sheet title already names the card.
+// Helpers reading server-provided state directly (never folding journal).
+const hasDeliv = (t, d) => Array.isArray(t.deliverables) && t.deliverables.includes(d);
+const currentRev = s => (s.revisions && s.revisions.length ? s.revisions[s.revisions.length - 1] : null);
+const isPlayerGate = s => s.stage === 'gate' && s.gate === 'player';
+const needsYou = c => isPlayerGate(c.state) || c.state.stage === 'decide' || c.state.stage === 'base_broken';
+const spentTotal = c => ['work', 'check', 'review', 'merge', 'after_merge', 'apply'].reduce((sum, k) => sum + ((c.spent && c.spent[k]) || 0), 0);
+
+// Player-first wording for a card waiting for the player's OK.
+function playerAskCopy(t) {
+  const act = hasDeliv(t, 'action');
+  const out = hasDeliv(t, 'outputs');
+  const chg = hasDeliv(t, 'change');
+  if (act && chg) return { title: 'Read the plan and OK to merge & run', okBtn: 'OK — merge & run', badge: 'OK to run' };
+  if (act) return { title: 'Read the plan and OK it to run', okBtn: 'OK — run it', badge: 'OK to run' };
+  if (out && chg) return { title: 'Look over what it made and OK to merge', okBtn: 'OK — merge it', badge: 'Needs your OK' };
+  if (out) return { title: 'Look at what it made: approve or tell it what to change', okBtn: 'Approve', badge: 'Needs your OK' };
+  return { title: 'Review the change and OK it to merge', okBtn: 'OK — merge it', badge: 'OK to merge' };
+}
+
 function mdInline(s) {
   return esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
 }
@@ -647,7 +690,6 @@ function md(text, full = false) {
   return `<div class="md">${out.join('')}</div>`;
 }
 
-// The running job's newest line with its count, or why the card has no job now.
 function liveHtml(c) {
   if (c.live) {
     const count = c.live.total ? `<b>${c.live.done || 0}/${c.live.total}</b>` : '';
@@ -655,44 +697,66 @@ function liveHtml(c) {
   }
   return c.waiting ? `<div class="live wait"><span>${esc(c.waiting)}</span></div>` : '';
 }
-const spentTotal = c => STEP_KINDS.reduce((sum, k) => sum + (c.spent[k] || 0), 0);
+
+// Build the card's step bar directly from server-resolved gates + deliverables.
+function cardSteps(c) {
+  const s = c.state, t = c.task;
+  const gates = c.gates || [];
+  const steps = [{ id: 'work', label: WORK_STEP[s.work_reason] || 'Work', kind: 'work', tally: 'work', effect: false }];
+  if (gates.includes('checks')) steps.push({ id: 'checks', label: 'Checks', kind: 'check', tally: 'checks', effect: false });
+  if (gates.includes('review')) steps.push({ id: 'review', label: 'Review', kind: 'review', tally: 'reviews', effect: false });
+  if (gates.includes('player')) steps.push({ id: 'player', label: 'Your OK', kind: null, tally: null, effect: false });
+  if (hasDeliv(t, 'change')) {
+    steps.push({ id: 'merge', label: 'Merge', kind: 'merge', tally: 'merges', effect: true });
+    const showAfter = (s.stage === 'effect' && s.effect === 'after_merge')
+      || (s.running && s.running.kind === 'after_merge')
+      || (s.tally && s.tally.after_merges > 0);
+    if (showAfter) steps.push({ id: 'after_merge', label: 'Finish up', kind: 'after_merge', tally: 'after_merges', effect: true });
+  }
+  if (hasDeliv(t, 'action')) steps.push({ id: 'apply', label: 'Run', kind: 'apply', tally: 'applies', effect: true });
+  return steps;
+}
+function activeStepId(s) {
+  if (s.running) return s.running.kind === 'check' ? 'checks' : s.running.kind;
+  if (s.stage === 'work') return 'work';
+  if (s.stage === 'gate') return s.gate;
+  if (s.stage === 'effect') return s.effect;
+  return null;
+}
+function stageSortKey(s) {
+  if (s.stage === 'effect') return s.effect === 'apply' ? 6 : s.effect === 'after_merge' ? 5 : 4;
+  if (s.stage === 'gate') return s.gate === 'player' ? 3 : s.gate === 'review' ? 2 : 1;
+  return 0;
+}
 function stepsHtml(c) {
   const s = c.state;
-  const player = c.task.deliver === 'player';
-  const names = player ? ['Work'] : STEPS;
-  const at = STEP_AT[s.running ? s.running.kind : s.stage];
+  const steps = cardSteps(c);
+  const activeId = activeStepId(s);
+  const at = steps.findIndex(st => st.id === activeId);
   const fill = c.live && c.live.total ? ` style="--fill:${(100 * (c.live.done || 0) / c.live.total).toFixed(1)}%"` : '';
-  const grid = player ? ' style="grid-template-columns:1fr"' : '';
-  return `<div class="steps"${grid}>${names.map((name, i) => {
-    let cls = i < at ? 'done' : i === at ? (s.running ? 'now' : 'wait') : '';
-    // A code card with no reviewer goes from its checks straight to the merge.
-    if (!player && i === 2 && !c.task.reviewer) cls = 'skip';
+  const grid = ` style="grid-template-columns:repeat(${steps.length}, 1fr)"`;
+  return `<div class="steps"${grid}>${steps.map((st, i) => {
+    const cls = i < at ? 'done' : i === at ? (s.running ? 'now' : 'wait') : '';
     const counted = i === at && fill;
-    // Time its ended jobs took (`spent`), plus the job running now.
-    const kind = STEP_KINDS[i];
-    const secs = c.spent[kind] + (s.running && s.running.kind === kind && c.live ? now() - c.live.started_at : 0);
+    const secs = st.kind ? ((c.spent && c.spent[st.kind]) || 0) + (s.running && s.running.kind === st.kind && c.live ? now() - c.live.started_at : 0) : 0;
     const time = secs ? `<i>${fmtDur(secs)}</i>` : '';
-    const label = i === 0 && at === 0 ? (WORK_STEP[s.work_reason] || name) : name;
-    const runs = s.tally[STEP_TALLY[i]];
+    const runs = st.tally && s.tally ? s.tally[st.tally] : 0;
     const count = runs > 1 ? `<b>×${runs}</b>` : '';
-    return `<span class="step ${cls}${i === 3 ? ' merge' : ''}${counted ? ' counted' : ''}"${counted ? fill : ''}><span class="step-lbl"><span>${label}</span>${count}</span>${time}</span>`;
+    return `<span class="step ${cls}${st.effect ? ' effect' : ''}${counted ? ' counted' : ''}"${counted ? fill : ''}><span class="step-lbl"><span>${esc(st.label)}</span>${count}</span>${time}</span>`;
   }).join('')}</div>`;
 }
-// The agents and their models are the catalog's (Status.agents, from agent-catalog).
+
 const agentOf = cli => STATE.agents.find(a => a.cli === cli);
 const agentLabel = cli => (agentOf(cli) || { label: cli }).label;
 function modelLabel(cli, id) {
   const m = agentOf(cli) && agentOf(cli).models.find(([mid]) => mid === id);
   return m ? m[1] : id;
 }
-// An agent's models as options; a model the card names that the catalog lacks stays, marked.
 function modelOptions(cli, pick) {
   const models = agentOf(cli) ? agentOf(cli).models.slice() : [['', 'Default']];
   if (pick && !models.some(([id]) => id === pick)) models.push([pick, `${pick} (not in the catalog)`]);
   return models.map(([id, label]) => `<option value="${esc(id)}"${id === (pick || '') ? ' selected' : ''}>${esc(label)}</option>`).join('');
 }
-// The agent and model a role uses: the model as the CLI reports it while that role's job runs,
-// else as the card names it; an agent on its default model is named alone.
 const AGENT_JOBS = ['work', 'review'];
 function roleAgent(c, role) {
   return role === 'work' ? c.task.worker || STATE.default_worker : c.task.reviewer;
@@ -710,20 +774,36 @@ function roleName(c, role) {
 function whoHtml(c) {
   const kind = c.state.running && c.state.running.kind;
   const work = kind === 'work' ? `<b class="on">${roleName(c, 'work')}</b>` : roleName(c, 'work');
-  if (c.task.deliver === 'player') return `<span>${work} · delivers to player</span>`;
-  const review = !c.task.reviewer ? 'no review'
-    : `reviewed by ${kind === 'review' ? `<b class="on">${roleName(c, 'review')}</b>` : roleName(c, 'review')}`;
-  return `<span>${work}, ${review}</span>`;
+  const bits = [work];
+  if ((c.gates || []).includes('review') && c.task.reviewer) {
+    bits.push(`reviewed by ${kind === 'review' ? `<b class="on">${roleName(c, 'review')}</b>` : roleName(c, 'review')}`);
+  }
+  const wants = [];
+  if (hasDeliv(c.task, 'outputs')) wants.push('shows files');
+  if (hasDeliv(c.task, 'action')) wants.push('runs action');
+  if (c.task.player && !hasDeliv(c.task, 'action')) wants.push('waits for your OK');
+  if (wants.length) bits.push(wants.join(' · '));
+  return `<span>${bits.join(', ')}</span>`;
 }
 
-// The journal (store.rs Entry: ts + machine.rs Event) and the feed (store.rs FeedLine) as one
-// history: each launch joined with the event that ended its job, every line a job wrote under
-// that job, and the player's grants and stops and the card's own lines between them.
-const OUTCOME = {
-  worked: 'done', agent_failed: 'agent failed', passed: 'passed', failed: 'failed', base_broken: 'base broken',
-  approved: 'approved', must_fix: 'must fix', no_verdict: 'no verdict', landed: 'landed', merge_failed: 'failed',
-};
-const BAD = new Set(['agent_failed', 'failed', 'base_broken', 'must_fix', 'no_verdict', 'merge_failed']);
+// ---- History timeline (displays the chronological event log; never drives current state) ----
+function outcomeLabelAndTone(o) {
+  if (!o || !o.outcome) return ['', ''];
+  if (o.outcome === 'revision') return ['done', 'ok'];
+  if (o.outcome === 'agent_failed') return ['agent failed', 'bad'];
+  if (o.outcome === 'base_broken') return ['base broken', 'bad'];
+  if (o.outcome === 'no_verdict') return ['no verdict', 'bad'];
+  if (o.outcome === 'merged') return ['merged', 'ok'];
+  if (o.outcome === 'merge_failed') return ['merge failed', 'bad'];
+  if (o.outcome === 'after_merged') return o.ok ? ['done', 'ok'] : ['failed', 'bad'];
+  if (o.outcome === 'applied') return o.ok ? ['ran', 'ok'] : ['failed', 'bad'];
+  if (o.outcome === 'vote') {
+    const pass = o.verdict && o.verdict.verdict === 'pass';
+    if (o.gate === 'review') return pass ? ['approved', 'ok'] : ['changes requested', 'bad'];
+    return pass ? ['passed', 'ok'] : ['failed', 'bad'];
+  }
+  return [o.outcome, ''];
+}
 function historyOf(journal, feed, running) {
   const items = [], runs = {};
   for (const e of journal) {
@@ -736,15 +816,14 @@ function historyOf(journal, feed, running) {
       r.end = e.ts;
       r.ended = e.event;
       r.o = e.outcome || {};
-    } else if (e.event === 'granted' || e.event === 'stopped' || e.event === 'archived') {
-      items.push({ type: e.event, ts: e.ts, answer: e.answer || '' });
+    } else if (e.event === 'granted' || e.event === 'approved' || e.event === 'stopped' || e.event === 'archived') {
+      items.push({ type: e.event, ts: e.ts, answer: e.answer || '', revision: e.revision || '' });
     }
   }
   for (const l of feed) {
     if (l.job && runs[l.job]) runs[l.job].lines.push(l);
     else items.push({ type: 'notes', ts: l.ts, lines: [l] });
   }
-  // The card's own lines with nothing between them are one stretch of its history.
   const out = [];
   for (const it of items.sort((a, b) => a.ts - b.ts)) {
     const last = out[out.length - 1];
@@ -753,13 +832,7 @@ function historyOf(journal, feed, running) {
   }
   return out.reverse();
 }
-const FOLD_NOUN = {
-  ran: ['command', 'commands'],
-  edited: ['edit', 'edits'],
-  check: ['check step', 'check steps'],
-};
-// A job's lines, newest first: its words (`said`) as prose, its commands, edits and passing check
-// steps folded into counted groups, its failures and warnings in the open.
+const FOLD_NOUN = { ran: ['command', 'commands'], edited: ['edit', 'edits'], check: ['check step', 'check steps'] };
 function linesHtml(lines) {
   const evs = lines.filter(l => l.kind !== 'phase').reverse();
   const out = [];
@@ -800,37 +873,39 @@ function runHtml(r) {
   else if (r.end == null) [out, tone] = ['no result', ''];
   else if (r.ended === 'lost') [out, tone] = ['lost', 'bad'];
   else if (r.ended === 'released') [out, tone] = ['released', ''];
-  else [out, tone] = [OUTCOME[o.outcome] || o.outcome, BAD.has(o.outcome) ? 'bad' : 'ok'];
-  if (o.commit) out += ` · <code>${esc(o.commit)}</code>`;
-  else if (o.head && r.kind === 'work') out += ` · <code>${esc(String(o.head).slice(0, 9))}</code>`;
+  else [out, tone] = outcomeLabelAndTone(o);
+
   const body = [];
   if (r.ended === 'lost') body.push('<div class="ln bad">The job died without a result.</div>');
   if (r.ended === 'released') body.push('<div class="ev-text">Its merge batch was stopped; nothing spent.</div>');
-  if (o.summary) body.push(md(o.summary));
+  const v = o.outcome === 'vote' ? (o.verdict || {}) : o;
+  if (v.summary) body.push(md(v.summary));
   if (o.outputs && o.outputs.length) {
-    body.push(`<div class="ev-outputs"><span>Outputs: ${o.outputs.map(f => `<code>${esc(f)}</code>`).join(', ')}</span><button type="button" data-job="${esc(r.job)}" onclick="jumpToOutputJob(this.dataset.job)">View</button></div>`);
+    body.push(`<div class="ev-outputs"><span>Files: ${o.outputs.map(f => `<code>${esc(f)}</code>`).join(', ')}</span><button type="button" data-job="${esc(r.job)}" onclick="jumpToOutputJob(this.dataset.job)">View</button></div>`);
   }
-  if (o.items && o.items.length) body.push(md(o.items.map(i => `- ${i}`).join('\n')));
+  if (v.items && v.items.length) body.push(md(v.items.map(i => `- ${i}`).join('\n')));
   if (o.reason) body.push(`<div class="ln bad">${mdInline(o.reason)}</div>`);
   if (o.text) body.push(`<div class="say" onclick="this.classList.toggle('open')">${md(o.text)}</div>`);
-  if (o.report) {
-    const first = o.report.split('\n').find(l => l.trim()) || 'Output';
-    body.push(`<details class="fold"><summary><em><b>${o.outcome === 'base_broken' ? 'Base failure' : 'Failure'}</b></em><span>${esc(first)}</span></summary><pre>${esc(o.report)}</pre></details>`);
+  if ((o.outcome === 'applied' || o.outcome === 'after_merged') && o.output) {
+    const first = o.output.split('\n').find(l => l.trim()) || 'Output';
+    body.push(`<details class="fold"><summary><em><b>${o.ok ? 'Output' : 'Failure'}</b></em><span>${esc(first)}</span></summary><pre>${esc(o.output)}</pre></details>`);
   }
-  const lines = o.summary ? r.lines.filter(l => l.kind !== 'info') : r.lines;
+  if (v.report) {
+    const first = v.report.split('\n').find(l => l.trim()) || 'Output';
+    body.push(`<details class="fold"><summary><em><b>${o.outcome === 'base_broken' ? 'Base failure' : 'Failure'}</b></em><span>${esc(first)}</span></summary><pre>${esc(v.report)}</pre></details>`);
+  }
+  const lines = v.summary ? r.lines.filter(l => l.kind !== 'info') : r.lines;
   body.push(linesHtml(lines));
   const by = r.lines.find(l => l.kind === 'phase');
   const secs = (r.end ?? now()) - r.ts;
   return `<li class="ev ${tone}">
-    <div class="ev-head"><span class="ev-name">${esc(STEPS[STEP_KINDS.indexOf(r.kind)] || r.kind)}</span><span class="ev-out">${out}</span><span class="ev-when">${fmtTs(r.ts)} · ${fmtDur(secs)}</span></div>
+    <div class="ev-head"><span class="ev-name">${esc(JOB_NAME[r.kind] || r.kind)}</span><span class="ev-out">${esc(out)}</span><span class="ev-when">${fmtTs(r.ts)} · ${fmtDur(secs)}</span></div>
     ${by ? `<div class="ev-by">${esc(by.msg)}</div>` : ''}
     ${body.join('') ? `<div class="ev-body">${body.join('')}</div>` : ''}
   </li>`;
 }
-// Compact chronological strip of work/check/review/merge rounds, shown when a card has bounced.
 function roundsHtml(journal, running) {
-  const runs = [];
-  const byJob = {};
+  const runs = [], byJob = {};
   for (const e of journal || []) {
     if (e.event === 'launched') {
       const r = { job: e.job, kind: e.kind, ts: e.ts, end: null, ended: null, o: null, now: running === e.job };
@@ -852,25 +927,27 @@ function roundsHtml(journal, running) {
   if (rounds.length <= 1) return '';
   const chip = r => {
     const o = r.o || {};
-    const name = STEPS[STEP_KINDS.indexOf(r.kind)] || r.kind;
+    const name = JOB_NAME[r.kind] || r.kind;
     const dur = fmtDur((r.end ?? now()) - r.ts);
     let label = name, tone = '';
     if (r.now) { label = `${name} running`; tone = 'now'; }
     else if (r.ended === 'lost') { label = `${name} lost`; tone = 'bad'; }
     else if (r.ended === 'released') { label = `${name} released`; }
-    else if (o.outcome === 'worked') { label = `${name}`; tone = ''; }
-    else if (o.outcome === 'agent_failed') { label = `${name} failed`; tone = 'bad'; }
-    else if (o.outcome === 'passed') { label = `${name} ok`; tone = 'ok'; }
-    else if (o.outcome === 'base_broken') { label = `Base broken`; tone = 'warn'; }
-    else if (o.outcome === 'approved') { label = `Approved`; tone = 'ok'; }
-    else if (o.outcome === 'must_fix') { label = `${(o.items || []).length} must-fix`; tone = 'bad'; }
-    else if (o.outcome === 'landed') { label = `Landed`; tone = 'ok'; }
-    else if (o.outcome) { label = `${name} ${OUTCOME[o.outcome] || o.outcome}`; tone = BAD.has(o.outcome) ? 'bad' : 'ok'; }
+    else if (o.outcome === 'revision') { label = name; }
+    else if (o.outcome === 'base_broken') { label = 'Base broken'; tone = 'warn'; }
+    else if (o.outcome === 'vote' && o.gate === 'review' && o.verdict && o.verdict.verdict === 'fail') {
+      label = `${(o.verdict.items || []).length} changes`; tone = 'bad';
+    } else if (o.outcome) {
+      const [lbl, t] = outcomeLabelAndTone(o);
+      label = `${name} ${lbl}`;
+      tone = t;
+    }
     return `<span class="rstep ${tone}">${esc(label)} <i>${dur}</i></span>`;
   };
   return `<ol class="rounds">${rounds.map((rs, i) => `<li><span class="rn">#${i + 1}</span>${rs.map(chip).join('')}</li>`).join('')}</ol>`;
 }
 
+// ---- Output file rendering (Markdown, Images, Sandboxed HTML, Scripts/Text inline) ----
 function outputUrl(cardId, jobId, relPath) {
   const parts = String(relPath).split('/').map(encodeURIComponent).join('/');
   return `/api/output/${encodeURIComponent(cardId)}/${encodeURIComponent(jobId)}/${parts}`;
@@ -880,9 +957,10 @@ function outputKind(name) {
   if (ext === 'md' || ext === 'markdown') return 'md';
   if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'].includes(ext)) return 'img';
   if (ext === 'html' || ext === 'htm') return 'html';
+  if (['ps1', 'txt', 'log', 'csv', 'json', 'css', 'js', 'mjs'].includes(ext)) return 'text';
   return 'other';
 }
-const OUTPUT_ORDER = { md: 0, img: 1, html: 2, other: 3 };
+const OUTPUT_ORDER = { md: 0, img: 1, html: 2, text: 3, other: 4 };
 function renderOutputFiles(cardId, rev) {
   const files = (rev.files || []).slice().sort((a, b) =>
     (OUTPUT_ORDER[outputKind(a)] - OUTPUT_ORDER[outputKind(b)]) || a.localeCompare(b));
@@ -890,20 +968,16 @@ function renderOutputFiles(cardId, rev) {
     const url = esc(outputUrl(cardId, rev.job, name));
     const kind = outputKind(name);
     const head = `<div class="out-head"><span class="mono">${esc(name)}</span><a href="${url}" target="_blank" rel="noopener">${kind === 'html' ? 'Open in tab' : 'Open'}</a></div>`;
-    if (kind === 'md') {
-      return `<div class="out-file">${head}<div class="out-md-body" data-md-url="${url}">Loading…</div></div>`;
-    }
-    if (kind === 'img') {
-      return `<div class="out-file">${head}<div class="out-img-wrap"><img class="out-img" src="${url}" alt="${esc(name)}" loading="lazy" data-name="${esc(name)}" onclick="openLightbox(this.src, this.dataset.name, 0)" /></div></div>`;
-    }
-    if (kind === 'html') {
-      return `<div class="out-file">${head}<iframe class="out-frame" sandbox="allow-scripts" src="${url}" title="${esc(name)}"></iframe></div>`;
-    }
+    if (kind === 'md') return `<div class="out-file">${head}<div class="out-md-body" data-md-url="${url}">Loading…</div></div>`;
+    if (kind === 'img') return `<div class="out-file">${head}<div class="out-img-wrap"><img class="out-img" src="${url}" alt="${esc(name)}" loading="lazy" data-name="${esc(name)}" onclick="openLightbox(this.src, this.dataset.name, 0)" /></div></div>`;
+    if (kind === 'html') return `<div class="out-file">${head}<iframe class="out-frame" sandbox="allow-scripts" src="${url}" title="${esc(name)}"></iframe></div>`;
+    if (kind === 'text') return `<div class="out-file">${head}<pre class="out-code" data-text-url="${url}">Loading…</pre></div>`;
     return `<div class="out-file">${head}</div>`;
   }).join('');
 }
-async function loadOutputMarkdown(root) {
-  for (const el of (root || document).querySelectorAll('[data-md-url]')) {
+async function loadOutputBodies(root) {
+  const scope = root || document;
+  for (const el of scope.querySelectorAll('[data-md-url]')) {
     const url = el.dataset.mdUrl;
     try {
       const res = await fetch(url);
@@ -915,28 +989,38 @@ async function loadOutputMarkdown(root) {
       if (el.isConnected) el.innerHTML = `<div class="ln bad">${esc(e.message)}</div>`;
     }
   }
+  for (const el of scope.querySelectorAll('[data-text-url]')) {
+    const url = el.dataset.textUrl;
+    try {
+      const res = await fetch(url);
+      if (res.status === 401) { location.reload(); return; }
+      if (!el.isConnected) return;
+      if (!res.ok) { el.textContent = `Could not load (${res.status})`; continue; }
+      el.textContent = await res.text();
+    } catch (e) {
+      if (el.isConnected) el.textContent = e.message;
+    }
+  }
 }
-function outputsBlockHtml(cardId, outputJobs) {
-  if (!outputJobs.length) return '';
-  openCardOutputs = { cardId, jobs: outputJobs };
-  const latestIdx = outputJobs.length - 1;
-  const switcher = outputJobs.length > 1
-    ? `<div class="out-rev" id="outRevBar">${outputJobs.map((r, i) => {
-        const label = i === latestIdx ? `Rev #${i + 1} (latest) · ${fmtTs(r.ts)}` : `Rev #${i + 1} · ${fmtTs(r.ts)}`;
-        return `<button type="button" class="${i === latestIdx ? 'on' : ''}" data-idx="${i}" onclick="selectOutputRev(${i})" title="Job ${esc(r.job)}">${esc(label)}</button>`;
+function outputsBlockHtml(cardId, outputRevs) {
+  if (!outputRevs || !outputRevs.length) return '';
+  openCardOutputs = { cardId, jobs: outputRevs };
+  const latestIdx = outputRevs.length - 1;
+  const switcher = outputRevs.length > 1
+    ? `<div class="out-rev" id="outRevBar">${outputRevs.map((r, i) => {
+        const label = i === latestIdx ? `Version #${i + 1} (latest) · ${fmtTs(r.ts)}` : `Version #${i + 1} · ${fmtTs(r.ts)}`;
+        return `<button type="button" class="${i === latestIdx ? 'on' : ''}" data-idx="${i}" onclick="selectOutputRev(${i})">${esc(label)}</button>`;
       }).reverse().join('')}</div>`
     : '';
-  return `<div id="outputsSection">${switcher}<div id="outputsHost" class="out-list">${renderOutputFiles(cardId, outputJobs[latestIdx])}</div></div>`;
+  return `<div id="outputsSection">${switcher}<div id="outputsHost" class="out-list">${renderOutputFiles(cardId, outputRevs[latestIdx])}</div></div>`;
 }
 function selectOutputRev(idx) {
   if (!openCardOutputs || !openCardOutputs.jobs[idx]) return;
   const host = document.getElementById('outputsHost');
   if (!host) return;
-  for (const b of document.querySelectorAll('#outRevBar button')) {
-    b.classList.toggle('on', Number(b.dataset.idx) === idx);
-  }
+  for (const b of document.querySelectorAll('#outRevBar button')) b.classList.toggle('on', Number(b.dataset.idx) === idx);
   host.innerHTML = renderOutputFiles(openCardOutputs.cardId, openCardOutputs.jobs[idx]);
-  loadOutputMarkdown(host);
+  loadOutputBodies(host);
 }
 function jumpToOutputJob(jobId) {
   if (!openCardOutputs) return;
@@ -947,42 +1031,41 @@ function jumpToOutputJob(jobId) {
   if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-// Delivered and landed cards show Outcome (outputs, summary, changed files); active cards show Where it stands.
+// ---- Standings / Outcome section: renders ONLY server-provided current revision, votes, effects & outputs ----
+function applyResultHtml(applied) {
+  if (!applied) return '';
+  const tone = applied.ok ? 'you' : 'ask';
+  const title = applied.ok
+    ? `Action ran at <code>${esc(applied.at)}</code>`
+    : `Action failed at <code>${esc(applied.at)}</code> (not retried automatically)`;
+  const body = applied.output ? `<pre class="out-code">${esc(applied.output)}</pre>` : '';
+  return `<div class="callout ${tone}"><span class="callout-k">${title}</span>${body}</div>`;
+}
 function standingsHtml(data, c) {
-  const journal = data.journal || [];
-  const branch = data.branch || { commits: [], diffstat: '' };
   const s = data.state, t = data.task;
-  if (!journal.length && !branch.commits.length && !branch.diffstat) return '';
+  const cur = currentRev(s);
+  const branch = data.branch || { commits: [], diffstat: '' };
+  const outRevs = data.output_revisions || [];
+  const gates = data.gates || [];
 
-  let lastWork = null, lastWorkIdx = -1;
-  let lastCheck = null, lastCheckIdx = -1;
-  let lastReview = null, lastReviewIdx = -1;
-  const outputJobs = [];
-  journal.forEach((e, idx) => {
-    if (e.event !== 'finished' || !e.outcome) return;
-    const o = e.outcome;
-    if (o.outcome === 'worked') {
-      lastWork = o; lastWorkIdx = idx;
-      if (o.outputs && o.outputs.length) outputJobs.push({ job: e.job, ts: e.ts, files: o.outputs });
-    }
-    else if (o.outcome === 'passed' || o.outcome === 'failed' || o.outcome === 'base_broken') { lastCheck = o; lastCheckIdx = idx; }
-    else if (o.outcome === 'approved' || o.outcome === 'must_fix' || o.outcome === 'no_verdict') { lastReview = o; lastReviewIdx = idx; }
-  });
+  if (!cur && !outRevs.length && !branch.commits.length && !branch.diffstat) return '';
 
-  if (s.stage === 'delivered') {
-    let out = '';
-    if (lastWork && lastWork.summary) out += `<div class="summary-box">${md(lastWork.summary)}</div>`;
-    out += outputsBlockHtml(t.id, outputJobs);
-    return out ? `<section class="sec"><h3>Outcome</h3><div class="stand">${out}</div></section>` : '';
+  // Action plan front-and-centre whenever an action card has a plan waiting or done.
+  let planHtml = '';
+  if (cur && cur.plan) {
+    planHtml = `<div class="callout plan"><span class="callout-k">What this action will do</span>${md(cur.plan.description, true)}</div>`;
   }
 
-  if (s.stage === 'landed') {
-    const summary = (lastReview && lastReview.outcome === 'approved' && lastReview.summary)
-      ? lastReview.summary
-      : (lastWork && lastWork.summary ? lastWork.summary : '');
+  // Done cards: show Outcome (summary, action result, outputs, changed files).
+  if (s.stage === 'done') {
+    const revVote = cur && cur.votes && cur.votes.review;
+    const revSum = revVote && revVote.vote === 'machine' && revVote.verdict === 'pass' && revVote.summary ? revVote.summary : '';
+    const summary = revSum || (cur && cur.summary ? cur.summary : '');
     let out = '';
+    if (s.applied) out += applyResultHtml(s.applied);
+    if (planHtml && !s.applied) out += planHtml;
     if (summary) out += `<div class="summary-box">${md(summary)}</div>`;
-    if (outputJobs.length) out += outputsBlockHtml(t.id, outputJobs);
+    if (outRevs.length) out += outputsBlockHtml(t.id, outRevs);
     if (branch.diffstat || branch.commits.length) {
       const statLine = (branch.diffstat || '').trim().split('\n').pop() || plural(branch.commits.length, 'commit');
       const list = branch.commits.length
@@ -994,77 +1077,69 @@ function standingsHtml(data, c) {
     return out ? `<section class="sec"><h3>Outcome</h3><div class="stand">${out}</div></section>` : '';
   }
 
-  if (t.deliver === 'player') {
-    let extra = '';
-    if (lastWork && lastWork.summary) {
-      extra += `<div class="summary-box"><span class="callout-k">Latest worker summary</span>${md(lastWork.summary)}</div>`;
+  // Waiting for player OK: put the thing to inspect (plan, outputs, summary, diff) front and centre.
+  if (isPlayerGate(s)) {
+    let out = '';
+    if (planHtml) out += planHtml;
+    if (cur && cur.summary && (!cur.plan || cur.summary !== cur.plan.description)) {
+      out += `<div class="summary-box"><span class="callout-k">Worker summary</span>${md(cur.summary)}</div>`;
     }
-    if (outputJobs.length) extra += outputsBlockHtml(t.id, outputJobs);
-    return extra ? `<section class="sec"><h3>Outcome</h3><div class="stand">${extra}</div></section>` : '';
+    if (outRevs.length) out += outputsBlockHtml(t.id, outRevs);
+    if (branch.diffstat || branch.commits.length) {
+      const statLine = (branch.diffstat || '').trim().split('\n').pop() || plural(branch.commits.length, 'commit');
+      const list = branch.commits.length
+        ? `<ul class="commits">${branch.commits.map(([h, sub]) => `<li><code>${esc(h)}</code><span>${esc(sub)}</span></li>`).join('')}</ul>`
+        : '';
+      const stat = branch.diffstat ? `<pre>${esc(branch.diffstat)}</pre>` : '';
+      out += `<details class="fold" open><summary><em><b>Code changes</b></em><span>${esc(statLine.trim())}</span></summary>${stat}${list}</details>`;
+    }
+    return out ? `<section class="sec"><h3>Ready for you</h3><div class="stand">${out}</div></section>` : '';
   }
 
+  // Active / Decide / Parked cards: show current progress directly from current revision + votes.
   const rows = [];
-  if (branch.commits.length) {
-    const statLine = (branch.diffstat || '').trim().split('\n').pop() || '';
-    rows.push(['Branch', `${plural(branch.commits.length, 'commit')}${statLine ? ` · ${esc(statLine.trim())}` : ''}`]);
-  } else if (lastWork) {
-    rows.push(['Branch', `At <code>${esc(String(lastWork.head).slice(0, 9))}</code>`]);
-  }
-
-  const runningKind = s.running && s.running.kind;
-  const curHead = lastWork && String(lastWork.head).slice(0, 9);
-  if (runningKind === 'check') {
-    rows.push(['Checks', `<span class="s-run">Checking${curHead ? ` <code>${esc(curHead)}</code>` : ''}…</span>`]);
-  } else if (!lastCheck) {
-    rows.push(['Checks', '<span class="s-quiet">Not checked yet</span>']);
-  } else if (lastCheck.outcome === 'passed') {
-    const stale = lastWork && lastWorkIdx > lastCheckIdx && lastCheck.head !== lastWork.head;
-    rows.push(['Checks', stale
-      ? `<span class="s-wait">Stale · passed on <code>${esc(String(lastCheck.head).slice(0, 9))}</code>, now at <code>${esc(curHead)}</code></span>`
-      : `<span class="s-ok">Passed on <code>${esc(String(lastCheck.head).slice(0, 9))}</code></span>`]);
-  } else if (lastCheck.outcome === 'base_broken') {
-    rows.push(['Checks', `<span class="s-wait">Base broken at <code>${esc(String(lastCheck.base).slice(0, 9))}</code> (not this card's fault)</span>`]);
-  } else {
-    const first = (lastCheck.report || '').split('\n').find(l => l.trim()) || '';
-    const newer = lastWork && lastWorkIdx > lastCheckIdx;
-    rows.push(['Checks', newer
-      ? `<span class="s-wait">Worker committed <code>${esc(curHead)}</code> after failure</span>`
-      : `<span class="s-ask">Failed${first ? ` · ${esc(first.slice(0, 90))}` : ''}</span>`]);
-  }
-
-  if (t.reviewer || lastReview) {
-    if (runningKind === 'review') {
-      rows.push(['Review', '<span class="s-run">Reviewing…</span>']);
-    } else if (!lastReview) {
-      rows.push(['Review', '<span class="s-quiet">Not reviewed yet</span>']);
-    } else if (lastReview.outcome === 'approved') {
-      const stale = lastWork && lastWorkIdx > lastReviewIdx;
-      const sum = lastReview.summary ? ` · ${esc(lastReview.summary)}` : '';
-      rows.push(['Review', stale
-        ? `<span class="s-wait">Approved earlier, worker committed <code>${esc(curHead)}</code> since</span>`
-        : `<span class="s-ok">Approved${sum}</span>`]);
-    } else if (lastReview.outcome === 'must_fix') {
-      const n = (lastReview.items || []).length;
-      const newer = lastWork && lastWorkIdx > lastReviewIdx;
-      const sum = lastReview.summary ? ` · ${esc(lastReview.summary)}` : '';
-      rows.push(['Review', newer
-        ? `<span class="s-wait">Worker committed <code>${esc(curHead)}</code> after ${n} must-fix</span>`
-        : `<span class="s-ask">${n} must-fix open${sum}</span>`]);
-    } else {
-      rows.push(['Review', '<span class="s-ask">No verdict</span>']);
+  if (hasDeliv(t, 'change')) {
+    if (branch.commits.length) {
+      const statLine = (branch.diffstat || '').trim().split('\n').pop() || '';
+      rows.push(['Branch', `${plural(branch.commits.length, 'commit')}${statLine ? ` · ${esc(statLine.trim())}` : ''}`]);
+    } else if (cur && cur.head) {
+      rows.push(['Branch', `At <code>${esc(String(cur.head).slice(0, 9))}</code>`]);
     }
+  }
+  const runningKind = s.running && s.running.kind;
+  const curVotes = (cur && cur.votes) || {};
+  if (gates.includes('checks')) {
+    const v = curVotes.checks;
+    if (runningKind === 'check') rows.push(['Checks', '<span class="s-run">Checking…</span>']);
+    else if (s.stage === 'base_broken') rows.push(['Checks', `<span class="s-wait">Base broken at <code>${esc(String(s.base).slice(0, 9))}</code> (not this card's fault)</span>`]);
+    else if (!v) rows.push(['Checks', '<span class="s-quiet">Not checked yet</span>']);
+    else if (v.verdict === 'pass') rows.push(['Checks', `<span class="s-ok">Passed on <code>${esc(String(v.judged.head).slice(0, 9))}</code></span>`]);
+    else {
+      const first = (v.report || '').split('\n').find(l => l.trim()) || '';
+      rows.push(['Checks', `<span class="s-ask">Failed${first ? ` · ${esc(first.slice(0, 90))}` : ''}</span>`]);
+    }
+  }
+  if (gates.includes('review')) {
+    const v = curVotes.review;
+    if (runningKind === 'review') rows.push(['Review', '<span class="s-run">Reviewing…</span>']);
+    else if (!v) rows.push(['Review', '<span class="s-quiet">Not reviewed yet</span>']);
+    else if (v.verdict === 'pass') rows.push(['Review', `<span class="s-ok">Approved${v.summary ? ` · ${esc(v.summary)}` : ''}</span>`]);
+    else rows.push(['Review', `<span class="s-ask">${(v.items || []).length} changes requested${v.summary ? ` · ${esc(v.summary)}` : ''}</span>`]);
   }
 
   let extra = '';
-  if (lastWork && lastWork.summary) {
-    extra += `<div class="summary-box"><span class="callout-k">Latest worker summary · <code>${esc(curHead)}</code></span>${md(lastWork.summary)}</div>`;
+  if (cur && cur.effects && cur.effects.applied) extra += applyResultHtml(cur.effects.applied);
+  if (planHtml) extra += planHtml;
+  if (cur && cur.summary) {
+    extra += `<div class="summary-box"><span class="callout-k">Latest worker summary</span>${md(cur.summary)}</div>`;
   }
-  if (outputJobs.length) extra += outputsBlockHtml(t.id, outputJobs);
+  if (outRevs.length) extra += outputsBlockHtml(t.id, outRevs);
   if (branch.commits.length) {
     const list = `<ul class="commits">${branch.commits.map(([h, sub]) => `<li><code>${esc(h)}</code><span>${esc(sub)}</span></li>`).join('')}</ul>`;
     const stat = branch.diffstat ? `<pre>${esc(branch.diffstat)}</pre>` : '';
     extra += `<details class="fold"><summary><em><b>Branch diff</b></em><span>${esc(branch.commits[0][1])}</span></summary>${list}${stat}</details>`;
   }
+  if (!rows.length && !extra) return '';
   return `<section class="sec"><h3>Where it stands</h3><div class="stand">${fieldsHtml(rows)}${extra}</div></section>`;
 }
 
@@ -1074,9 +1149,8 @@ function historyHtml(journal, feed, running) {
   return `${roundsHtml(journal, running)}<ol class="hist">${items.map(it => {
     if (it.type === 'run') return runHtml(it);
     const when = `<span class="ev-when">${fmtTs(it.ts)}</span>`;
-    if (it.type === 'granted') {
-      return `<li class="ev you"><div class="ev-head"><span class="ev-name">You granted</span>${when}</div>${it.answer ? `<div class="ev-body">${md(it.answer)}</div>` : ''}</li>`;
-    }
+    if (it.type === 'approved') return `<li class="ev ok"><div class="ev-head"><span class="ev-name">You gave your OK</span>${when}</div></li>`;
+    if (it.type === 'granted') return `<li class="ev you"><div class="ev-head"><span class="ev-name">You replied</span>${when}</div>${it.answer ? `<div class="ev-body">${md(it.answer)}</div>` : ''}</li>`;
     if (it.type === 'stopped') return `<li class="ev you"><div class="ev-head"><span class="ev-name">You stopped it</span>${when}</div></li>`;
     if (it.type === 'archived') return `<li class="ev you"><div class="ev-head"><span class="ev-name">You archived it</span>${when}</div></li>`;
     if (it.lines.length === 1) return `<li class="ev note"><div class="ev-head"><span class="ev-text">${mdInline(it.lines[0].msg)}</span>${when}</div></li>`;
@@ -1091,11 +1165,11 @@ function buildGraph(cards) {
   for (const c of cards) for (const dep of (c.task.depends_on || [])) if (dependents[dep]) dependents[dep].push(c.task.id);
   return { byId, dependents };
 }
-const isLanded = (graph, id) => graph.byId[id]?.state?.stage === 'landed';
+const isDone = (graph, id) => graph.byId[id]?.state?.stage === 'done';
 function openUnblocks(t, graph) {
   return (graph.dependents[t.id] || []).filter(u => {
     const col = graph.byId[u]?.column;
-    return col !== 'landed' && col !== 'archived';
+    return col !== 'done' && col !== 'archived';
   });
 }
 const COL_ORDER = { in_flight: 0, queued: 1, you: 2 };
@@ -1111,10 +1185,9 @@ function cardOptionsHtml(cards, placeholder) {
     .concat(sorted.map(x => `<option value="${esc(x.task.id)}">${esc(cardOptionLabel(x))}</option>`))
     .join('');
 }
-// The cards this one needs and the ones waiting on it; the server decides every valid choice.
 function blockingHtml(c, data, graph) {
   const t = c.task, s = c.state, id = t.id;
-  const frozen = s.stage === 'landed' || s.stage === 'archived';
+  const frozen = s.stage === 'done' || s.stage === 'archived';
   const deps = t.depends_on || [];
   const unblocks = frozen ? [] : openUnblocks(t, graph);
   const toCards = ids => (ids || []).map(x => graph.byId[x]).filter(Boolean);
@@ -1137,8 +1210,8 @@ function blockingHtml(c, data, graph) {
     const note = !data.can_block && !frozen ? '<span class="sub-note">stop card to add blockers</span>' : '';
     html += `<div class="sub">Blocked by${note}</div>`;
     if (deps.length) {
-      html += `<div class="jobs">${deps.map(d => isLanded(graph, d)
-        ? row(d, 'Landed', 's-ok', null)
+      html += `<div class="jobs">${deps.map(d => isDone(graph, d)
+        ? row(d, 'Done', 's-ok', null)
         : row(d, 'Blocking', 's-ask', frozen ? null : { id, blocker: d })).join('')}</div>`;
     }
     if (addableBlockers.length) {
@@ -1157,27 +1230,58 @@ function blockingHtml(c, data, graph) {
   return html ? `<section class="sec"><h3>Blocking</h3>${html}</section>` : '';
 }
 
-// Why a card in the You column waits on the player, and the grant that answers it.
-function youHtml(c) {
-  const s = c.state;
+// ---- Player action blocks (user-first callouts and controls) ----
+function youHtml(c, onCardFace) {
+  const s = c.state, t = c.task;
+  if (isPlayerGate(s)) {
+    const copy = playerAskCopy(t);
+    const cur = currentRev(s);
+    let preview = '';
+    if (onCardFace && cur) {
+      if (cur.plan && cur.plan.description) {
+        preview = `<div class="callout plan"><span class="callout-k">${esc(copy.title)}</span>${md(cur.plan.description)}</div>`;
+      } else if (cur.summary) {
+        const filesNote = cur.outputs && cur.outputs.length ? ` · ${cur.outputs.length} ${cur.outputs.length === 1 ? 'file' : 'files'}` : '';
+        preview = `<div class="callout plan"><span class="callout-k">${esc(copy.title)}${filesNote}</span>${md(cur.summary)}</div>`;
+      } else {
+        preview = `<div class="callout plan"><span class="callout-k">${esc(copy.title)}</span></div>`;
+      }
+    }
+    return preview;
+  }
   if (s.stage === 'decide') return `<div class="callout ask">${md(s.reason)}</div>`;
   if (s.stage === 'base_broken') {
     return `<div class="callout warn"><span class="callout-k">Base <code>${esc(s.base)}</code> is broken; this card is not at fault</span>${md(s.report)}</div>`;
   }
   return '';
 }
+function playerGateControlsHtml(c) {
+  const cur = currentRev(c.state);
+  const copy = playerAskCopy(c.task);
+  const id = esc(c.task.id);
+  const revId = cur ? esc(cur.id) : '';
+  return `<div class="approve-bar">
+      <button class="ok" onclick="approveCard('${id}', '${revId}', this)">${esc(copy.okBtn)}</button>
+      <span>or tell it what to change below</span>
+    </div>
+    <div class="grant">
+      <textarea rows="2" placeholder="What should change?" enterkeyhint="done" required></textarea>
+      <button onclick="grantCard('${id}', this)">Ask for changes</button>
+    </div>`;
+}
 const GRANT = {
-  decide: ['Your answer (optional)', 'Grant'],
-  base_broken: ['Once base is fixed: tell the worker something, or leave empty to just check again', 'Re-check'],
-  parked: ['Tell the worker something (optional)', 'Reopen'],
-  archived: ['Tell the worker something (optional)', 'Restore'],
-  delivered: ['What should the worker revise?', 'Revise'],
+  decide: ['Your answer (optional)', 'Continue', false],
+  base_broken: ['Once base is fixed: tell the worker something, or leave empty to check again', 'Re-check', false],
+  parked: ['Tell the worker something (optional)', 'Resume', false],
+  archived: ['Tell the worker something (optional)', 'Restore', false],
+  done: ['What needs to be fixed or changed?', 'Reopen', true],
 };
 function grantHtml(c) {
-  const [hint, label] = GRANT[c.state.stage];
+  if (isPlayerGate(c.state)) return playerGateControlsHtml(c);
+  const [hint, label, required] = GRANT[c.state.stage] || ['Your answer', 'Continue', false];
   const id = esc(c.task.id);
   return `<div class="grant">
-    <textarea rows="2" placeholder="${esc(hint)}" enterkeyhint="done"></textarea>
+    <textarea rows="2" placeholder="${esc(hint)}" enterkeyhint="done"${required ? ' required' : ''}></textarea>
     <button class="ok" onclick="grantCard('${id}', this)">${label}</button>
   </div>`;
 }
@@ -1186,8 +1290,6 @@ function selectTab(col) {
   pickedTab = col;
   applyTab();
 }
-// A card the player must answer (decide, base broken) wakes the You tab; parked cards wait quietly.
-const needsYou = c => c.state.stage === 'decide' || c.state.stage === 'base_broken';
 function applyTab() {
   const asks = STATE ? STATE.cards.some(needsYou) : false;
   const tab = pickedTab || (asks ? 'you' : 'in_flight');
@@ -1195,18 +1297,16 @@ function applyTab() {
   for (const b of document.querySelectorAll('.tab')) b.setAttribute('aria-selected', b.dataset.col === tab);
 }
 
-// Cards that hold a worktree slot (machine.rs TaskState.slot).
 const slotsBusy = st => st.cards.filter(c => c.state.slot).length;
 function render(st) {
   STATE = st;
   const graph = buildGraph(st.cards);
-  const cols = { you: [], in_flight: [], queued: [], landed: [] };
+  const cols = { you: [], in_flight: [], queued: [], done: [] };
   for (const c of st.cards) if (cols[c.column]) cols[c.column].push(c);
-  // Answers first, then parked; launch order for the queue; newest first for what landed.
   cols.you.sort((a, b) => needsYou(b) - needsYou(a) || b.since - a.since);
-  cols.in_flight.sort((a, b) => STEP_AT[b.state.stage] - STEP_AT[a.state.stage]);
+  cols.in_flight.sort((a, b) => stageSortKey(b.state) - stageSortKey(a.state));
   cols.queued.sort((a, b) => st.priorities.indexOf(a.task.priority) - st.priorities.indexOf(b.task.priority));
-  cols.landed.sort((a, b) => b.since - a.since);
+  cols.done.sort((a, b) => b.since - a.since);
 
   document.body.classList.toggle('paused', st.paused);
   document.body.classList.remove('offline');
@@ -1235,8 +1335,6 @@ function render(st) {
   applyTab();
 }
 
-// Replaces only the cards whose markup changed, so a pushed update never wipes a
-// half-typed answer, drops the phone keyboard, or jumps the scroll position.
 function patchColumn(host, items) {
   const old = new Map([...host.children].map(el => [el.dataset.key, el]));
   let prev = null;
@@ -1267,27 +1365,40 @@ function patchColumn(host, items) {
   for (const el of old.values()) el.remove();
 }
 
-function landedFacts(c) {
+function doneFacts(c) {
   const total = spentTotal(c);
-  const tokens = c.spent.tokens || 0;
+  const tokens = (c.spent && c.spent.tokens) || 0;
   const facts = [];
   if (total) facts.push(`<span><b>${fmtDur(total)}</b></span>`);
   if (tokens) facts.push(`<span><b>${fmtTokens(tokens)}</b> tokens</span>`);
   return facts;
 }
-// What a card is doing, in a word and its tone.
+function doneTailHtml(s) {
+  const bits = [];
+  if (s.landed) bits.push(`<code>${esc(String(s.landed).slice(0, 9))}</code>`);
+  if (s.applied) bits.push('Ran');
+  if (!bits.length) return '<span class="tail s-ok">Delivered</span>';
+  if (s.landed && !s.applied) return `<code class="tail">${esc(String(s.landed).slice(0, 9))}</code>`;
+  return `<span class="tail s-ok">${bits.join(' · ')}</span>`;
+}
 function stateOf(c) {
   const s = c.state, kind = s.running && s.running.kind;
-  if (c.column === 'you') return needsYou(c) ? [STAGE_LABEL[s.stage], 's-ask'] : ['Parked', 's-quiet'];
+  if (c.column === 'you') {
+    if (isPlayerGate(s)) return [playerAskCopy(c.task).badge, 's-ok'];
+    if (s.stage === 'decide') return ['Needs you', 's-ask'];
+    if (s.stage === 'base_broken') return ['Base broken', 's-wait'];
+    return ['Parked', 's-quiet'];
+  }
   if (c.column === 'archived') return ['Archived', 's-quiet'];
   if (c.column === 'queued') return c.waiting ? ['', ''] : ['Launching', 's-ok'];
   if (kind === 'work') return [WORK_DOING[s.work_reason] || 'Working', s.work_reason === 'fix_merge' ? 's-merge' : 's-run'];
-  if (kind) return [DOING[kind], kind === 'merge' ? 's-merge' : 's-run'];
+  if (kind) return [DOING[kind], kind === 'merge' || kind === 'after_merge' || kind === 'apply' ? 's-merge' : 's-run'];
   if (s.stage === 'work' && s.work_reason && s.work_reason !== 'implement') return [WORK_STEP[s.work_reason] || 'Waiting', 's-wait'];
-  return [s.stage === 'ready' ? 'Ready to merge' : 'Waiting', 's-wait'];
+  if (s.stage === 'effect') return [s.effect === 'apply' ? 'Ready to run' : s.effect === 'after_merge' ? 'Finishing up after landing' : 'Ready to merge', 's-wait'];
+  return ['Waiting', 's-wait'];
 }
 function metaHtml(c) {
-  const [word, tone] = c.column === 'in_flight' || c.column === 'landed' ? ['', ''] : stateOf(c);
+  const [word, tone] = c.column === 'in_flight' || c.column === 'done' ? ['', ''] : stateOf(c);
   const att = c.attachments ? `<span class="att-cnt">${c.attachments === 1 ? '1 image' : `${c.attachments} images`}</span>` : '';
   return `<div class="meta">${priHtml(c.task.priority)}<span class="id">${esc(c.task.id)}</span>${att}${word ? `<span class="state ${tone}">${word}</span>` : ''}</div>`;
 }
@@ -1297,7 +1408,8 @@ function renderCard(c, graph) {
   const head = `<div class="title">${esc(t.title)}</div>${metaHtml(c)}`;
 
   if (c.column === 'you' && needsYou(c)) {
-    return `<article class="card alert" ${open}>${head}${youHtml(c)}${grantHtml(c)}</article>`;
+    const cls = isPlayerGate(s) ? 'card ok-ask' : 'card alert';
+    return `<article class="${cls}" ${open}>${head}${youHtml(c, true)}${grantHtml(c)}</article>`;
   }
   if (c.column === 'in_flight') {
     const foot = [whoHtml(c)];
@@ -1311,12 +1423,10 @@ function renderCard(c, graph) {
       <div class="foot">${foot.join('')}</div>
     </article>`;
   }
-  if (c.column === 'landed') {
-    const foot = landedFacts(c);
-    foot.push(s.stage === 'delivered'
-      ? '<span class="tail s-ok">Delivered</span>'
-      : `<code class="tail">${esc(String(s.commit).slice(0, 9))}</code>`);
-    return `<article class="card landed" ${open}>${head}<div class="foot">${foot.join('')}</div></article>`;
+  if (c.column === 'done') {
+    const foot = doneFacts(c);
+    foot.push(doneTailHtml(s));
+    return `<article class="card done" ${open}>${head}<div class="foot">${foot.join('')}</div></article>`;
   }
   const why = c.column === 'queued' && c.waiting ? `<div class="meta">${esc(c.waiting)}</div>` : '';
   return `<article class="row" ${open}>${head}${why}</article>`;
@@ -1348,7 +1458,7 @@ function openLightbox(src, name, bytes) {
   img.alt = name;
   document.getElementById('lightbox').showModal();
 }
-function attachmentsHtml(id, list, canAttach, landed) {
+function attachmentsHtml(id, list, canAttach) {
   if (!canAttach && !list.length) return '';
   const thumbs = list.length ? `<div class="thumbs">${list.map(a => {
     const src = `/api/attachment/${encodeURIComponent(id)}/${encodeURIComponent(a.name)}`;
@@ -1357,7 +1467,7 @@ function attachmentsHtml(id, list, canAttach, landed) {
   }).join('')}</div>` : '';
   const right = canAttach
     ? `<span class="att-hint">paste or drop</span><button type="button" onclick="document.getElementById('cardFiles').click()">+ Add image</button>`
-    : (landed ? '' : '<span class="att-note">stop card to edit</span>');
+    : '<span class="att-note">stop card to edit</span>';
   return `<section class="sec" id="cardImages"><div class="sec-head"><h3>Images${list.length ? `<small>${list.length}</small>` : ''}</h3>${right}</div>${thumbs}</section>`;
 }
 
@@ -1367,7 +1477,6 @@ function archiveExpiry(c, days) {
   return left <= 0 ? 'Expires on next tick' : `Deletes in ${fmtDur(left)}`;
 }
 
-// The whole orchestrator on one sheet: whether it launches work, its slots, and the machine's CPU.
 function openSummary() {
   const st = STATE;
   const flying = st.cards.filter(c => c.column === 'in_flight');
@@ -1389,7 +1498,7 @@ function openSummary() {
   html += `<section class="sec"><h3>Running now <small>${running.length}</small></h3>${running.length ? `<div class="jobs">${running.map(c => {
     const kind = c.state.running.kind;
     return `<div class="row" onclick="openCard('${esc(c.task.id)}')"><div class="title">${esc(c.task.title)}</div>
-      <div class="meta">${priHtml(c.task.priority)}<span class="id">${esc(c.task.id)}</span><span class="state ${kind === 'merge' ? 's-merge' : 's-run'}">${DOING[kind]}${AGENT_JOBS.includes(kind) ? ` · ${roleName(c, kind)}` : ''}</span></div></div>`;
+      <div class="meta">${priHtml(c.task.priority)}<span class="id">${esc(c.task.id)}</span><span class="state ${kind === 'merge' || kind === 'after_merge' || kind === 'apply' ? 's-merge' : 's-run'}">${DOING[kind]}${AGENT_JOBS.includes(kind) ? ` · ${roleName(c, kind)}` : ''}</span></div></div>`;
   }).join('')}</div>` : '<div class="empty">Nothing</div>'}</section>`;
   if (archived.length) {
     html += `<section class="sec"><h3>Archived <small>${archived.length}</small></h3><div class="jobs">${archived.map(c =>
@@ -1403,23 +1512,29 @@ function openSummary() {
   showSheet('Summary', html);
 }
 
-// What the card is doing now, or what it needs from the player.
 function nowHtml(c) {
   const s = c.state;
   if (c.column === 'you') {
+    if (isPlayerGate(s)) {
+      const copy = playerAskCopy(c.task);
+      return `<div class="status ok-ask"><div class="status-head">${esc(copy.title)}</div>${grantHtml(c)}</div>`;
+    }
     const ask = needsYou(c);
-    return `<div class="status${ask ? ' ask' : ''}"><div class="status-head">${ask ? STAGE_LABEL[s.stage] : 'Parked'}<span>${plural(s.remaining, 'try', 'tries')} left</span></div>${youHtml(c)}${grantHtml(c)}</div>`;
+    const label = s.stage === 'decide' ? 'Needs your decision' : s.stage === 'base_broken' ? 'Base broken' : 'Parked';
+    return `<div class="status${ask ? ' ask' : ''}"><div class="status-head">${label}<span>${plural(s.remaining, 'try', 'tries')} left</span></div>${youHtml(c, false)}${grantHtml(c)}</div>`;
   }
   if (c.column === 'archived') {
     return `<div class="status"><div class="status-head">Archived<span>${esc(archiveExpiry(c, STATE.archive_days))}</span></div>${grantHtml(c)}</div>`;
   }
-  if (c.column === 'landed') {
-    const facts = landedFacts(c);
+  if (c.column === 'done') {
+    const meta = [];
+    if (s.landed) meta.push(`merged at <code>${esc(s.landed)}</code>`);
+    if (s.applied) meta.push('action ran');
+    if (!meta.length) meta.push('delivered');
+    if (c.since) meta.push(fmtTs(c.since));
+    const facts = doneFacts(c);
     const factsLine = facts.length ? `<div class="facts-line">${facts.join('')}</div>` : '';
-    if (s.stage === 'delivered') {
-      return `<div class="status"><div class="status-head">Delivered<span>${fmtTs(c.since)}</span></div>${factsLine}${grantHtml(c)}</div>`;
-    }
-    return `<div class="status"><div class="status-head">Landed<span>at <code>${esc(s.commit)}</code> · ${fmtTs(c.since)}</span></div>${factsLine}</div>`;
+    return `<div class="status"><div class="status-head">Done<span>${meta.join(' · ')}</span></div>${factsLine}${grantHtml(c)}</div>`;
   }
   if (c.column === 'queued') {
     return `<div class="status"><div class="status-head">Queued</div><div class="facts-line"><span>${esc(c.waiting || 'Launching')}</span></div></div>`;
@@ -1444,24 +1559,29 @@ async function openCard(id, keepDraft) {
   if (!res.ok) { toast(`Could not load ${id} (${res.status})`, 'err'); return; }
   const data = await res.json();
   const t = data.task, s = data.state;
-  // The board's view of the card (column, waiting, live, spent) comes from the state stream.
-  const c = STATE.cards.find(x => x.task.id === t.id) || { task: t, state: s, column: null, spent: {} };
+  const c = STATE.cards.find(x => x.task.id === t.id) || { task: t, state: s, gates: data.gates, column: null, spent: {} };
   const graph = buildGraph(STATE.cards);
   const eid = esc(t.id);
 
   let html = `<div class="meta sh-meta">${priHtml(t.priority)}<span class="id">${eid}</span></div>`;
   openCardOutputs = null;
-  html += nowHtml(c);
-  html += attachmentsHtml(t.id, data.attachments || [], Boolean(data.can_attach), s.stage === 'landed');
-  html += standingsHtml(data, c);
+  // When waiting for player OK, put the thing to inspect (plan, outputs, diff) right before/alongside the OK action!
+  if (isPlayerGate(s)) {
+    html += standingsHtml(data, c);
+    html += nowHtml(c);
+    html += attachmentsHtml(t.id, data.attachments || [], Boolean(data.can_attach));
+  } else {
+    html += nowHtml(c);
+    html += attachmentsHtml(t.id, data.attachments || [], Boolean(data.can_attach));
+    html += standingsHtml(data, c);
+  }
   if (s.feedback.length) {
     html += `<section class="sec"><h3>For the worker's next turn</h3>${s.feedback.map(f => `<div class="callout warn">${md(f)}</div>`).join('')}</section>`;
   }
   html += `<section class="sec"><h3>History</h3>${historyHtml(data.journal, data.feed, s.running && s.running.job)}</section>`;
 
-  // What the card is for: the player's words, what it must do, what it left behind.
   let brief = '';
-  if (s.answers.length) brief += `<div class="sub">Your answers, binding on its worker and reviewer</div>${s.answers.map(a => `<div class="callout you">${md(a)}</div>`).join('')}`;
+  if (s.answers.length) brief += `<div class="sub">Your replies, binding on the worker and reviewer</div>${s.answers.map(a => `<div class="callout you">${md(a)}</div>`).join('')}`;
   if (t.notes) brief += `<div class="sub">Notes</div>${md(t.notes)}`;
   if (t.deletes || t.proof) {
     brief += `<div class="sub">Done means</div><div class="contract">
@@ -1472,15 +1592,13 @@ async function openCard(id, keepDraft) {
   if (s.backlog.length) brief += `<div class="sub">Backlog from review</div>${md(s.backlog.map(b => `- ${b}`).join('\n'))}`;
   if (brief) html += `<section class="sec"><h3>Brief</h3>${brief}</section>`;
   html += blockingHtml(c, data, graph);
-  // Waiting cards are read for what they will do; running and finished ones for what they did.
   if (data.spec) {
     const waiting = c.column === 'queued' || c.column === 'you';
     html += `<details class="sec"${waiting ? ' open' : ''}><summary>Spec</summary>${md(data.spec)}</details>`;
   }
 
-  // Priority orders launches and the CPU tickets every job asks for, so any card not landed takes it.
   let settings = '';
-  if (s.stage !== 'landed') {
+  if (s.stage !== 'done') {
     settings += `<div class="fields"><label>Priority</label><div class="seg">${STATE.priorities.map(p => p === t.priority
       ? `<button class="on ${priClass(p)}" disabled>${p}</button>`
       : `<button onclick="postAction('/api/priority/${eid}', { priority: '${p}' }, this)">${p}</button>`).join('')}</div></div>`;
@@ -1488,8 +1606,20 @@ async function openCard(id, keepDraft) {
   } else {
     settings += fieldsHtml([['Worker', roleName(c, 'work')], ['Reviewer', t.reviewer ? roleName(c, 'review') : 'None']]);
   }
+  // Engine details live only in Details, never on primary surfaces.
   const facts = [];
-  if (t.deliver === 'player') facts.push(['Deliver', 'Player (outputs)']);
+  const wantsText = (t.deliverables || []).map(d => WANT_LABELS[d] || d).join(', ') + (t.player ? ' (waits for OK)' : '');
+  facts.push(['Wants', esc(wantsText)]);
+  const cur = currentRev(s);
+  if (cur) {
+    facts.push(['Revision', `${esc(cur.id)} (${cur.ahead} ahead)`, true]);
+    const voteBits = Object.entries(cur.votes || {}).map(([g, v]) => {
+      if (v.vote === 'player_approved') return `${g}: approved`;
+      const pair = v.judged ? ` @ ${String(v.judged.head).slice(0, 7)}` : '';
+      return `${g}: ${v.verdict}${pair}`;
+    });
+    if (voteBits.length) facts.push(['Votes', esc(voteBits.join(' · ')), true]);
+  }
   if (s.running) facts.push(['Job', `${esc(s.running.kind)} <code>${esc(s.running.job)}</code>`]);
   if (s.running || s.slot) facts.push(['Slot', esc(s.running ? s.running.slot : s.slot), true]);
   if (t.lane) facts.push(['Lane', esc(t.lane), true]);
@@ -1503,25 +1633,26 @@ async function openCard(id, keepDraft) {
   } else if (s.stage === 'archived') {
     const br = esc(t.branch || `orch/${t.id}`);
     html += `<div class="stop-zone"><p>Permanently deletes the card, its logs, outputs, and branch <code>${br}</code>.</p><button class="danger" onclick="deleteCard('${eid}', '${br}', this)">Delete now…</button></div>`;
-  } else if (s.stage !== 'landed') {
+  } else if (s.stage === 'done') {
+    const br = esc(t.branch || `orch/${t.id}`);
+    html += `<div class="stop-zone"><p>Permanently deletes the card, its logs, outputs, and branch <code>${br}</code>.</p><button class="danger" onclick="deleteCard('${eid}', '${br}', this)">Delete…</button></div>`;
+  } else {
     const br = esc(t.branch || `orch/${t.id}`);
     const days = STATE.archive_days;
     const archNote = days ? `Archive hides it off the board (auto-deletes in ${days}d); Delete removes it, its outputs, and branch <code>${br}</code> now.` : `Archive hides it off the board; Delete removes it, its outputs, and branch <code>${br}</code> now.`;
-    const parkBtn = s.stage !== 'parked' && s.stage !== 'delivered' ? `<button onclick="postAction('/api/stop/${eid}', null, this)">Park</button>` : '';
+    const parkBtn = s.stage !== 'parked' ? `<button onclick="postAction('/api/stop/${eid}', null, this)">Park</button>` : '';
     html += `<div class="stop-zone"><p>${archNote}</p>${parkBtn}<button onclick="postAction('/api/archive/${eid}', null, this)">Archive</button><button class="danger" onclick="deleteCard('${eid}', '${br}', this)">Delete…</button></div>`;
   }
   openCardId = t.id;
   openCardCanAttach = Boolean(data.can_attach);
   showSheet(t.title, html, Boolean(keepDraft));
-  loadOutputMarkdown(document.getElementById('sheetBody'));
+  loadOutputBodies(document.getElementById('sheetBody'));
   if (draft !== null) {
     const ta = document.getElementById('sheetBody').querySelector('.grant textarea');
     if (ta) ta.value = draft;
   }
 }
 
-// One form for a set of roles (model.rs Roles): a card's (/api/assign) or new cards' (/api/defaults).
-// Each model list is its agent's, and follows the agent picked above it.
 function rolesForm(r, url, note) {
   const agents = (pick, none) => [`<option value=""${pick ? '' : ' selected'}>${esc(none)}</option>`]
     .concat(STATE.agents.map(a => `<option value="${esc(a.cli)}"${a.cli === pick ? ' selected' : ''}>${esc(a.label)}</option>`)).join('');
@@ -1534,7 +1665,6 @@ function rolesForm(r, url, note) {
     <div class="full"><p>${note}</p><button class="primary">Save</button></div>
   </form>`;
 }
-// A newly picked agent offers its own models, from its default.
 function pickAgent(sel, field) {
   const cli = sel.value || (field === 'model' ? STATE.default_worker : '');
   const models = sel.form[field];
@@ -1548,9 +1678,6 @@ async function saveRoles(ev, url) {
   await postAction(url, roles, f.querySelector('button'));
 }
 
-// Every action names the button that sent it: the button stays disabled until the
-// server answers, and a refusal is shown rather than silently dropped. A card's sheet
-// closes once its action lands, since the card has moved.
 async function postAction(url, body, btn) {
   if (btn) btn.disabled = true;
   try {
@@ -1560,7 +1687,7 @@ async function postAction(url, body, btn) {
       body: body ? JSON.stringify(body) : '{}'
     });
     if (res.status === 401) { location.reload(); return false; }
-    if (!res.ok) { toast(`${url} failed: ${res.status} ${(await res.text()).slice(0, 160)}`, 'err'); return false; }
+    if (!res.ok) { toast(`${url} failed: ${await errText(res)}`, 'err'); return false; }
     if (btn && btn.closest('dialog')) btn.closest('dialog').close();
     await refresh();
     return true;
@@ -1579,8 +1706,17 @@ async function deleteCard(id, branch, btn) {
   if (!confirm(`Permanently delete ${id}?\n\nRemoves the card, its journal/spec/feed, and deletes git branch ${branch}.`)) return;
   await postAction('/api/delete/' + encodeURIComponent(id), null, btn);
 }
+async function approveCard(id, revision, btn) {
+  await postAction('/api/approve/' + encodeURIComponent(id), { revision }, btn);
+}
 async function grantCard(id, btn) {
-  const answer = btn.closest('.grant').querySelector('textarea').value.trim();
+  const ta = btn.closest('.grant').querySelector('textarea');
+  const answer = ta.value.trim();
+  if (ta.required && !answer) {
+    ta.focus();
+    toast('Tell it what needs to change first', 'err');
+    return;
+  }
   await postAction('/api/grant/' + encodeURIComponent(id), answer ? { answer } : null, btn);
 }
 async function setSlots(delta, btn) {
@@ -1592,16 +1728,58 @@ async function errText(res) {
   const txt = await res.text();
   try { return JSON.parse(txt).error || txt; } catch { return txt; }
 }
+
+// ---- Add-card form state (prefilled from server-provided policy default) ----
+function resetAddWants() {
+  if (!STATE || !STATE.default_deliverables) return;
+  const def = STATE.default_deliverables;
+  addWants = new Set(def.deliverables);
+  addPlayerManual = Boolean(def.player);
+  const cb = document.getElementById('addPlayerOk');
+  if (cb) cb.checked = addPlayerManual;
+  renderAddWants();
+}
+function toggleWant(kind) {
+  if (addWants.has(kind)) {
+    if (addWants.size <= 1) {
+      toast('Pick at least one thing you want back', 'err');
+      return;
+    }
+    addWants.delete(kind);
+  } else {
+    addWants.add(kind);
+  }
+  renderAddWants();
+}
+function renderAddWants() {
+  for (const btn of document.querySelectorAll('.want-pill')) {
+    btn.setAttribute('aria-pressed', addWants.has(btn.dataset.want) ? 'true' : 'false');
+  }
+  const cb = document.getElementById('addPlayerOk');
+  const note = document.getElementById('addOkNote');
+  const mustOk = addWants.has('action');
+  if (mustOk) {
+    cb.checked = true;
+    cb.disabled = true;
+    note.hidden = false;
+  } else {
+    if (cb.disabled) cb.checked = addPlayerManual;
+    else addPlayerManual = cb.checked;
+    cb.disabled = false;
+    note.hidden = true;
+  }
+}
 function toggleAdd() {
   const bar = document.getElementById('addBar');
   const pick = document.getElementById('addPriority');
   if (!pick.options.length) pick.innerHTML = STATE.priorities.map(p => `<option${p === 'P1' ? ' selected' : ''}>${esc(p)}</option>`).join('');
   bar.classList.toggle('open');
   if (bar.classList.contains('open')) {
+    resetAddWants();
     renderStagedBlockers(true);
     document.getElementById('addTitle').focus();
   } else {
-    document.getElementById('addDeliver').value = 'base';
+    resetAddWants();
     clearStagedAdd();
     clearStagedBlockers();
   }
@@ -1640,9 +1818,7 @@ function renderStagedBlockers(force = false) {
   }).join('');
 }
 function stageAddFiles(files) {
-  for (const file of files || []) {
-    stagedAdd.push({ file, url: URL.createObjectURL(file) });
-  }
+  for (const file of files || []) stagedAdd.push({ file, url: URL.createObjectURL(file) });
   renderStagedAdd();
 }
 function removeStagedAdd(idx) {
@@ -1663,7 +1839,6 @@ function renderStagedAdd() {
     return `<div class="thumb"><img src="${it.url}" alt="${esc(name)}" data-name="${esc(name)}" data-bytes="${it.file.size}" onclick="openLightbox(this.src, this.dataset.name, Number(this.dataset.bytes))" /><button type="button" class="rm" aria-label="Remove" onclick="removeStagedAdd(${i})">✕</button></div>`;
   }).join('');
 }
-// One raw-binary upload path for both staged new-card uploads (/api/attach) and existing cards (/api/attach/<id>).
 async function uploadImage(url, file) {
   const name = file.name || 'image';
   const res = await fetch(`${url}?name=${encodeURIComponent(name)}`, { method: 'POST', body: file });
@@ -1673,10 +1848,11 @@ async function uploadImage(url, file) {
 }
 async function submitAdd(btn, parked = false) {
   const priority = document.getElementById('addPriority').value;
-  const deliver = document.getElementById('addDeliver').value;
   const title = document.getElementById('addTitle').value.trim();
   const notes = document.getElementById('addNotes').value.trim();
   if (!title) { document.getElementById('addTitle').focus(); return; }
+  const deliverables = ['change', 'outputs', 'action'].filter(k => addWants.has(k));
+  const player = addWants.has('action') || document.getElementById('addPlayerOk').checked;
   const staged = [];
   if (stagedAdd.length) {
     if (btn) btn.disabled = true;
@@ -1692,8 +1868,7 @@ async function submitAdd(btn, parked = false) {
       return;
     }
   }
-  const body = { title, priority, notes };
-  if (deliver === 'player') body.deliver = 'player';
+  const body = { title, priority, notes, deliverables, player };
   if (staged.length) body.staged = staged;
   if (stagedBlockers.length) body.depends_on = stagedBlockers;
   if (parked) body.parked = true;
@@ -1701,7 +1876,7 @@ async function submitAdd(btn, parked = false) {
   if (!ok) return;
   document.getElementById('addTitle').value = '';
   document.getElementById('addNotes').value = '';
-  document.getElementById('addDeliver').value = 'base';
+  resetAddWants();
   clearStagedAdd();
   clearStagedBlockers();
   document.getElementById('addBar').classList.remove('open');
@@ -1802,9 +1977,7 @@ function connectSSE() {
     setTimeout(connectSSE, 2000);
   };
 }
-// A phone suspends the stream in the background; catch up the moment the board is seen again.
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
-// A link can name the tab and card to open: #tab=queued&open=<id>, or #summary.
 const LINK = new URLSearchParams(location.hash.slice(1));
 if (LINK.get('tab')) pickedTab = LINK.get('tab');
 refresh().then(() => {
