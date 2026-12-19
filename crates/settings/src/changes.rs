@@ -194,13 +194,13 @@ pub struct Changes {
     /// What starts with the user's session (the setup window's "Start with
     /// Windows"), and where that is kept.
     pub startup: Option<(String, String)>,
-    /// `%LOCALAPPDATA%\wow-companion`, if it exists.
+    /// The companion's data home (`dir()`), if it exists.
     pub data: Option<PathBuf>,
 }
 
 impl Changes {
     pub fn find(addons: Option<&Path>) -> io::Result<Changes> {
-        let data = crate::dir().ok_or_else(|| io::Error::other("LOCALAPPDATA missing"))?;
+        let data = crate::resolve_dir()?;
         let ledger = optional(&data.join("changes.txt"))?;
         let agent = optional(&data.join("addons.json"))?;
         let mut changes = Changes::find_in(addons, &ledger, &agent, Some(data))?;

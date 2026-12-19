@@ -1,6 +1,6 @@
 use super::{case, file, game, mesh};
 use serde_json::json;
-use std::{fs, path::Path, process::Command, time::Instant};
+use std::{fs, time::Instant};
 use wowsim_core::{lua_ffi::Result, vm::Simulator};
 
 fn hud() -> Result<Simulator> {
@@ -35,22 +35,9 @@ struct Pose {
 
 #[test]
 fn incidents() -> Result<()> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap();
-    let player = if root.join("player").is_dir() {
-        root.join("player")
-    } else {
-        let out = Command::new("git")
-            .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
-            .output()?;
-        assert!(out.status.success());
-        Path::new(String::from_utf8(out.stdout).unwrap().trim())
-            .parent()
-            .unwrap()
-            .join("player")
+    let Some(player) = wow_companion_settings::player_dir() else {
+        eprintln!("Companion data home unavailable, skipping incidents");
+        return Ok(());
     };
     let path = player.join("addons/WowCompanion_Preferences/ArrowIncidents.lua");
     if !path.try_exists()? {

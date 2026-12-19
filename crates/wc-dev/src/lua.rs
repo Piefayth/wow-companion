@@ -52,11 +52,7 @@ pub struct Lua {
 impl Lua {
     pub fn load(cmd: &Command, inventory: &crate::addons::Inventory) -> Result<Self> {
         let paths = cmd.paths();
-        let data = if Path::new("player").is_dir() {
-            PathBuf::from("player")
-        } else {
-            source::checkout()?.join("player")
-        };
+        let data = wow_companion_settings::player_dir().unwrap_or_default();
         let modules = data.join("modules");
         let compile_all = cmd.compile();
         let syntax = matches!(cmd, Command::Luacheck { .. });

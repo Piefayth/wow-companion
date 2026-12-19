@@ -32,9 +32,9 @@ pub(crate) fn with_deadline<T>(deadline: Instant, f: impl FnOnce() -> io::Result
     f()
 }
 
-/// The companion's data folder (`%LOCALAPPDATA%\wow-companion`), if LOCALAPPDATA is set.
+/// The companion's data home (`wow_companion_settings::resolve_dir()`).
 pub(crate) fn home_dir() -> io::Result<PathBuf> {
-    settings::dir().ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))
+    settings::resolve_dir()
 }
 
 /// The AddOns folder chosen in `settings.toml` (`addons = "..."`).
