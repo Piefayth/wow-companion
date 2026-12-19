@@ -198,9 +198,15 @@ function M:SetStatusBarTexture(v,layer)
     end
     self:FillRaw(t)
 end
+-- The bar's colour is its fill's: before a fill exists the client keeps none and reads white.
 function M:SetStatusBarColor(...)
     local texture=self:GetStatusBarTexture()
     if texture then texture:SetVertexColor(...) end
+end
+function M:GetStatusBarColor()
+    local texture=self:GetStatusBarTexture()
+    if texture then return texture:GetVertexColor() end
+    return 1,1,1,1
 end
 local setText=take("SetTextRaw")
 M.GetText=take("GetTextRaw")

@@ -81,6 +81,7 @@ class Guard(unittest.TestCase):
             packages.mkdir(parents=True)
             (packages / "first_import.py").write_text(
                 "import os\n"
+                "assert os.environ['OPENBLAS_NUM_THREADS'] == '1'\n"
                 "if os.name == 'nt':\n"
                 "    import ctypes\n"
                 "    k = ctypes.windll.kernel32\n"
@@ -101,14 +102,14 @@ class Guard(unittest.TestCase):
                 "print('contained first import')\n")
             script = root / "tool.py"
             script.write_text("import first_import\n")
-            clean_env = dict(os.environ, LOCALAPPDATA=scratch)
+            clean_env = dict(os.environ, LOCALAPPDATA=scratch, OPENBLAS_NUM_THREADS="4")
             clean_env.pop("WOW_COMPANION_SLOT", None)
             probe = subprocess.run(PY + [guard.__file__, str(script)],
                                    env=clean_env, capture_output=True, text=True)
             if probe.returncode or probe.stdout.strip() != "contained first import":
                 fails.append("launcher did not run the first import in the job with packages available: " + probe.stderr)
         p = subprocess.run(PY + ["-c", GROW % HERE], capture_output=True, text=True)
-        if p.returncode == 0 or "ALLOCATED" in p.stdout or "memory limit" not in p.stderr:
+        if p.returncode == 0 or "ALLOCATED" in p.stdout or "allocation failed (process memory limit 0.25 GB" not in p.stderr:
             fails.append("past its limit, a contained process went on or did not say it (%d: %s)" % (p.returncode, (p.stderr or p.stdout)[-300:]))
         p = subprocess.run(PY + ["-c", CHILD % HERE], capture_output=True, text=True)
         if "ALLOCATED" in p.stdout or p.returncode == 0 or "MemoryError" not in p.stderr:

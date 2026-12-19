@@ -759,22 +759,20 @@ fn game_scans(
     Ok(found)
 }
 
-/// Availability needs every distinct listing, including bid-only items and closely spaced scans.
+/// Record every listing for Sales.lua, including bid-only items and closely spaced scans.
 pub(crate) fn game_listings(
     base: &Path,
     batches: &mut BTreeSet<String>,
     mut record: impl FnMut(&str, u32, i64),
-) -> io::Result<usize> {
-    let scans = game_scans(base, 0, None, batches)?;
-    let count = scans.len();
-    for view in scans.into_values() {
+) -> io::Result<()> {
+    for view in game_scans(base, 0, None, batches)?.into_values() {
         for (&item, rows) in &view.data()?.items {
             if rows.iter().any(|&(n, _, _)| n > 0) {
                 record(&view.house, item, view.taken);
             }
         }
     }
-    Ok(count)
+    Ok(())
 }
 
 /// Game batches saved since 'since' and snapshots first fetched since then, taken by 'until'.

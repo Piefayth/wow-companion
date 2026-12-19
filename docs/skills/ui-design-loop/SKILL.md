@@ -10,7 +10,7 @@ Every UI design change follows this exact 5-step closed loop so any model (Claud
 ## Step 1: Build the Visual Anchor Packet (Before Touching Lua)
 
 ```powershell
-python tools/ui_design/cli.py packet --screens <screen1> <screen2> --out <scratch_dir> --goal "<design goal>"
+python -I tools/guard.py tools/ui_design/cli.py packet --screens <screen1> <screen2> --out <scratch_dir> --goal "<design goal>"
 ```
 
 **Mandatory:** Open `<scratch_dir>/DESIGN_PACKET.md` and visually inspect EVERY Before PNG and Gold-Standard sibling PNG with `read_file` BEFORE editing any Lua. Never design blind from prose alone.
@@ -26,7 +26,7 @@ python tools/ui_design/cli.py packet --screens <screen1> <screen2> --out <scratc
 ## Step 3: Run the Mechanical Gate & Before/After Visual Diff
 
 ```powershell
-python tools/ui_design/cli.py compare --before "<scratch_dir>/before" --screens <screen1> <screen2> --out "<scratch_dir>" --id <design_id> --purity <edited_lua_files>
+python -I tools/guard.py tools/ui_design/cli.py compare --before "<scratch_dir>/before" --screens <screen1> <screen2> --out "<scratch_dir>" --id <design_id> --purity <edited_lua_files>
 ```
 
 This runs:
@@ -42,13 +42,13 @@ This runs:
 For Antigravity agents with `run_workflow`, run the full automated loop directly:
 ```python
 run_workflow(
-    ScriptPath="S:/github/wow-companion/tools/ui_design/loop_workflow.py",
+    ScriptPath="<checkout>/tools/ui_design/loop_workflow.py",
     Description="UI Design Loop: <design_id>",
     Args={"design_id": "<id>", "goal": "<goal>", "screens": ["..."], "out_dir": "<scratch_dir>"},
 )
 ```
 
-For single-agent CLIs (Claude Code / Codex), spawn 3 separate read-only reviewers (fresh context, seeing ONLY the Diff Sheet, After PNGs, `manifest.json`, and their role rubric from `python tools/ui_design/cli.py rubric --role <style_craft|info_value|nav_flow>`):
+For single-agent CLIs (Claude Code / Codex), spawn 3 separate read-only reviewers (fresh context, seeing ONLY the Diff Sheet, After PNGs, `manifest.json`, and their role rubric from `python -I tools/guard.py tools/ui_design/cli.py rubric --role <style_craft|info_value|nav_flow>`):
 1. **Style & Craft Critic** (`style_craft`)
 2. **Info Value & Space Critic** (`info_value`)
 3. **Navigation & Flow Critic** (`nav_flow`)
@@ -60,14 +60,14 @@ Revise until all 3 critics approve with zero blocking defects, then present the 
 For loading-state or multi-file UI audits, capture scored 600×400 filmstrip sheets in one command (honest `PASS`/`FAIL` badges backed by `check_filmstrip_telemetry` — catches stuck `0%` bars, >8 px row jumps, frame-0 stale footers, and raw internal IDs):
 
 ```powershell
-python tools/ui_design/cli.py filmstrip --suite compendium_loading --out <scratch_dir> [--compare <before/suite_report.json>]
+python -I tools/guard.py tools/ui_design/cli.py filmstrip --suite compendium_loading --out <scratch_dir> [--compare <before/suite_report.json>]
 ```
 
 Then run the fast parallel-cluster audit workflow (`tools/ui_design/audit_workflow.py`) so code reading fans out across 3–4 small module clusters in parallel with visual filmstrip inspection instead of bottlenecking on one sequential reader:
 
 ```python
 run_workflow(
-    ScriptPath="S:/github/wow-companion/tools/ui_design/audit_workflow.py",
+    ScriptPath="<checkout>/tools/ui_design/audit_workflow.py",
     Description="UI Audit: <title>",
     Args={
         "title": "<title>",
@@ -83,7 +83,7 @@ run_workflow(
 After the user approves, tweaks, or rejects a design, **always** ingest the verdict back into `docs/ui-taste.json`:
 
 ```powershell
-python tools/ui_design/cli.py verdict `
+python -I tools/guard.py tools/ui_design/cli.py verdict `
   --id <design_id> `
   --verdict <approved|rejected|revised> `
   --screens <screen1> <screen2> `

@@ -178,7 +178,7 @@ def _scan_noop_bodies_in_wowsim() -> Tuple[Set[str], Set[str]]:
     )
     wdir = Path(__file__).resolve().parent
     for py in wdir.glob("*.py"):
-        if py.name in ("fidelity.py", "scoreboard.py"):
+        if py.name == "fidelity.py":
             continue
         txt = py.read_text(encoding="utf-8", errors="replace")
         for m in noop_re.finditer(txt):

@@ -57,7 +57,7 @@ pub fn companion() -> Result<PathBuf> {
     Ok(checkout()?.join("target/companion/wow-companion.exe"))
 }
 
-pub(crate) fn checkout() -> Result<PathBuf> {
+pub fn checkout() -> Result<PathBuf> {
     let out = std::process::Command::new("git")
         .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
         .output()?;

@@ -3,14 +3,11 @@ use super::*;
 mod fidelity;
 use pack::ui::flavor;
 
-fn directory(var: &str, path: &str) -> PathBuf {
-    env::var_os(var).map(PathBuf::from).unwrap_or_else(|| path.into())
-}
-fn wow() -> PathBuf {
-    directory("WC_WOW_ADDONS", r"S:\World of Warcraft\_forever_\Interface\AddOns")
+fn installed(name: &str) -> Option<PathBuf> {
+    installation::addons().ok().filter(|dir| dir.join(name).is_dir())
 }
 fn staged() -> PathBuf {
-    directory("WC_STAGED_ADDONS", r"S:\wc-cache\wowsim-addons")
+    installation::checkout().unwrap().join("target/compat-addons")
 }
 use platform::{UI, text};
 fn xml(path: &Path) -> V {
@@ -149,9 +146,9 @@ fn platform(specs: &BTreeMap<String, V>, roots: &[&str], ui: bool) -> Simulator 
 
 #[test]
 fn layerswap() {
-    if wow().join("LayerSwap").is_dir() {
+    if let Some(dir) = installed("LayerSwap") {
         run(
-            &specs(&wow(), |n| n == "LayerSwap"),
+            &specs(&dir, |n| n == "LayerSwap"),
             &["LayerSwap"],
             false,
             "Slash('/ls') Tick(.1)",
@@ -160,9 +157,9 @@ fn layerswap() {
 }
 #[test]
 fn dungeonnav() {
-    if wow().join("DungeonNav").is_dir() {
+    if let Some(dir) = installed("DungeonNav") {
         run(
-            &specs(&wow(), |n| n == "DungeonNav"),
+            &specs(&dir, |n| n == "DungeonNav"),
             &["DungeonNav"],
             false,
             "Slash('/dnav') Tick(.1) Click('Razorclaw the Butcher') Tick(.05) Click('3D') Tick(.05)",
@@ -171,10 +168,10 @@ fn dungeonnav() {
 }
 #[test]
 fn polestar() {
-    if !wow().join("Polestar").is_dir() {
+    let Some(dir) = installed("Polestar") else {
         return;
-    }
-    let all = specs(&wow(), |n| n.starts_with("Polestar"));
+    };
+    let all = specs(&dir, |n| n.starts_with("Polestar"));
     let names: Vec<_> = all.keys().map(String::as_str).collect();
     assert!(names.len() >= 3);
     for label in ["Start guide", "Browse guides"] {
@@ -190,9 +187,9 @@ fn polestar() {
 }
 #[test]
 fn auctionator() {
-    if wow().join("Auctionator").is_dir() {
+    if let Some(dir) = installed("Auctionator") {
         run(
-            &specs(&wow(), |n| n == "Auctionator"),
+            &specs(&dir, |n| n == "Auctionator"),
             &["Auctionator"],
             false,
             r#"

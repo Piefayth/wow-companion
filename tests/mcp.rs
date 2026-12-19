@@ -379,6 +379,10 @@ fn journal_writes_stay_in_the_test_install_and_show_only_previews_scores() {
         cmd
     };
     let (mut child, mut call) = start(command("1000"));
+    let preview = call("journal_query", json!({"action":"show"}));
+    assert_eq!(preview["isError"], false, "{preview}");
+    assert!(root.join("wow-companion/journal-main.lock").is_file());
+    assert!(!root.join("player/journal-main.json").exists());
     for args in [
         json!({"action":"belief","subject":"Supply","alt":["low=0.7","high=0.3"],"evidence":["one","--why"]}),
         json!({"action":"predict","subject":"B1","claim":"listed 42 >= 1","hours":1,"p":0.75}),

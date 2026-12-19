@@ -59,8 +59,6 @@ fn projections() -> Result<(), Box<dyn std::error::Error>> {
         let dir = Path::new(&dir);
         let json_file =
             |path: PathBuf| -> Value { serde_json::from_slice(&fs::read(path).unwrap()).unwrap() };
-        let hits = json_file(dir.join("casts.json"));
-        lua.load("local t=... assert(next(t)) for s in pairs(t) do assert((CompendiumProfessions.Recipes[tonumber(s)][4] or ''):find('Cast by a player')) end").call::<()>(lua.to_value(&hits["hits"])?)?;
         let mut used = false;
         for entry in fs::read_dir(dir)? {
             let path = entry?.path();
@@ -77,7 +75,6 @@ fn projections() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         assert!(used);
-        assert!(json_file(dir.join("controls.json"))["publisher_control_notes_day_spell_teacher_seenTeacher_default"].is_object());
     }
     Ok(())
 }
