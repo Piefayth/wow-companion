@@ -45,6 +45,7 @@ pub fn run(store: &Store) -> Result<Report> {
             id: id.clone(),
             title: s(t, "title").unwrap_or_else(|| id.clone()),
             priority: s(t, "priority").unwrap_or_else(|| "P1".into()),
+            deliver: crate::model::Deliver::Base,
             depends_on: t.get("depends_on").and_then(Value::as_array).into_iter().flatten().filter_map(|d| d.as_str().map(String::from)).collect(),
             // The old engine called Codex `astra`, and its reviewers were all Claude models.
             roles: Roles {
@@ -69,7 +70,7 @@ pub fn run(store: &Store) -> Result<Report> {
                 let commit = s(t, "commit").unwrap_or_else(|| "unknown".into());
                 let head = || commit.clone();
                 record(Event::Launched { job: job(1), kind: JobKind::Work, slot: "import".into() })?;
-                record(Event::Finished { job: job(1), outcome: Outcome::Worked { session: None, head: head(), summary: String::new(), attachments: vec![] } })?;
+                record(Event::Finished { job: job(1), outcome: Outcome::Worked { session: None, head: head(), summary: String::new(), attachments: vec![], outputs: vec![] } })?;
                 record(Event::Launched { job: job(2), kind: JobKind::Check, slot: "import".into() })?;
                 record(Event::Finished { job: job(2), outcome: Outcome::Passed { base: head(), head: head() } })?;
                 if task.roles.reviewer.is_some() {

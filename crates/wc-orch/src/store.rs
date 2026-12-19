@@ -5,6 +5,8 @@
 //! - `jobs/<job>.json`: the runner, describing one job for the process that runs it.
 //! - `slots/<slot>.json`: the job running in that slot, while it runs.
 //! - `logs/<job>.log`: a job's full command output.
+//! - `outputs/<id>/<job>/*`: one Work job's output files, seeded from the card's previous Work
+//!   job and frozen when the job ends.
 use crate::{
     machine::{Event, Rules, TaskState},
     model::{Policy, QueueFile, Task},
@@ -22,6 +24,8 @@ use std::{
 
 /// Maximum size of one uploaded image attachment (10 MiB).
 pub const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
+/// Environment variable pointing a Work job to its per-job output directory.
+pub const OUTPUTS_ENV: &str = "WC_ORCH_OUTPUTS";
 
 struct ImageFormat {
     ext: &'static str,
@@ -118,12 +122,12 @@ pub fn now() -> u64 {
 }
 
 pub fn rules(task: &Task, policy: &Policy) -> Rules {
-    Rules { tries: policy.tries, max_batch: policy.max_batch, review: task.roles.reviewer.is_some() }
+    Rules { tries: policy.tries, max_batch: policy.max_batch, review: task.roles.reviewer.is_some(), deliver: task.deliver }
 }
 
 impl Store {
     pub fn open(root: PathBuf) -> Result<Self> {
-        for d in ["journal", "feeds", "jobs", "slots", "logs", "specs", "attachments"] {
+        for d in ["journal", "feeds", "jobs", "slots", "logs", "specs", "attachments", "outputs"] {
             fs::create_dir_all(root.join(d)).with_context(|| format!("creating {}", root.join(d).display()))?;
         }
         Ok(Self { root })
@@ -297,7 +301,74 @@ impl Store {
             let _ = fs::remove_file(p);
         }
         let _ = fs::remove_dir_all(self.attachments_dir(id));
+        let _ = fs::remove_dir_all(self.outputs_card_dir(id));
         Ok(())
+    }
+
+    pub fn outputs_card_dir(&self, id: &str) -> PathBuf {
+        self.root.join("outputs").join(id)
+    }
+
+    pub fn outputs_dir(&self, id: &str, job: &str) -> PathBuf {
+        self.outputs_card_dir(id).join(job)
+    }
+
+    /// Create a fresh outputs directory for `(id, job)`, seeded with a copy of `seed_from_job`'s
+    /// outputs when present.
+    pub fn prepare_outputs_dir(&self, id: &str, job: &str, seed_from_job: Option<&str>) -> Result<PathBuf> {
+        if !safe_segment(id) || !safe_segment(job) {
+            bail!("invalid outputs path");
+        }
+        let dir = self.outputs_dir(id, job);
+        fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+        if let Some(prev) = seed_from_job
+            && safe_segment(prev)
+            && prev != job
+        {
+            let prev_dir = self.outputs_dir(id, prev);
+            if prev_dir.is_dir() {
+                copy_outputs_tree(&prev_dir, &dir)?;
+            }
+        }
+        Ok(dir)
+    }
+
+    /// Sorted relative paths (using `/`) of every regular non-hidden file under
+    /// `outputs/<id>/<job>/`. Symlinks are skipped.
+    pub fn list_outputs(&self, id: &str, job: &str) -> Vec<String> {
+        if !safe_segment(id) || !safe_segment(job) {
+            return Vec::new();
+        }
+        let root = self.outputs_dir(id, job);
+        if !root.is_dir() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        collect_outputs(&root, &root, &mut out);
+        out.sort();
+        out
+    }
+
+    /// Read one output file and its MIME type; rejects traversal, hidden segments, and symlinks
+    /// escaping `outputs/<id>/<job>/`.
+    pub fn read_output(&self, id: &str, job: &str, rel_path: &str) -> Result<(Vec<u8>, &'static str)> {
+        if !safe_segment(id) || !safe_segment(job) || rel_path.is_empty() || rel_path.contains(['\\', '\0']) {
+            bail!("invalid output path");
+        }
+        let mut joined = self.outputs_dir(id, job);
+        for seg in rel_path.split('/') {
+            if !safe_segment(seg) {
+                bail!("invalid output path");
+            }
+            joined.push(seg);
+        }
+        let base = fs::canonicalize(self.outputs_dir(id, job)).with_context(|| format!("missing outputs for {id}/{job}"))?;
+        let target = fs::canonicalize(&joined).with_context(|| format!("missing output {id}/{job}/{rel_path}"))?;
+        if !target.starts_with(&base) || !target.is_file() {
+            bail!("invalid output path");
+        }
+        let bytes = fs::read(&target).with_context(|| format!("reading output {id}/{job}/{rel_path}"))?;
+        Ok((bytes, output_mime(rel_path)))
     }
 
     pub fn attachments_dir(&self, id: &str) -> PathBuf {
@@ -524,6 +595,64 @@ fn mime_for_name(name: &str) -> Option<&'static str> {
     IMAGE_FORMATS.iter().find(|f| f.exts.contains(&ext.as_str())).map(|f| f.mime)
 }
 
+fn output_mime(name: &str) -> &'static str {
+    if let Some(mime) = mime_for_name(name) {
+        return mime;
+    }
+    match Path::new(name).extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
+        Some("html" | "htm") => "text/html; charset=utf-8",
+        Some("md" | "markdown") => "text/markdown; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("js" | "mjs") => "text/javascript; charset=utf-8",
+        Some("json") => "application/json; charset=utf-8",
+        Some("svg") => "image/svg+xml",
+        Some("txt" | "log" | "csv") => "text/plain; charset=utf-8",
+        Some("pdf") => "application/pdf",
+        _ => "application/octet-stream",
+    }
+}
+
+fn copy_outputs_tree(src: &Path, dst: &Path) -> Result<()> {
+    for entry in fs::read_dir(src).with_context(|| format!("reading {}", src.display()))? {
+        let entry = entry?;
+        let ft = entry.file_type()?;
+        let Some(name) = entry.file_name().to_str().map(String::from) else { continue };
+        if !safe_segment(&name) {
+            continue;
+        }
+        let to = dst.join(&name);
+        if ft.is_dir() {
+            fs::create_dir_all(&to)?;
+            copy_outputs_tree(&entry.path(), &to)?;
+        } else if ft.is_file() {
+            fs::copy(entry.path(), &to)?;
+        }
+    }
+    Ok(())
+}
+
+fn collect_outputs(root: &Path, dir: &Path, out: &mut Vec<String>) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else { continue };
+        let Some(name) = entry.file_name().to_str().map(String::from) else { continue };
+        if !safe_segment(&name) {
+            continue;
+        }
+        let path = entry.path();
+        if ft.is_dir() {
+            collect_outputs(root, &path, out);
+        } else if ft.is_file()
+            && let Ok(rel) = path.strip_prefix(root)
+        {
+            let parts: Vec<&str> = rel.components().filter_map(|c| c.as_os_str().to_str()).collect();
+            if !parts.is_empty() {
+                out.push(parts.join("/"));
+            }
+        }
+    }
+}
+
 fn attachment_seq(name: &str) -> Option<u32> {
     name.split('-').next()?.parse().ok()
 }
@@ -606,7 +735,7 @@ mod tests {
         let task = Task { id: "a".into(), title: "A".into(), ..Default::default() };
         let policy = Policy::default();
         store.record("a", Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() })?;
-        store.record("a", Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![] } })?;
+        store.record("a", Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into(), summary: String::new(), attachments: vec![], outputs: vec![] } })?;
         assert_eq!(store.state(&task, &policy)?.stage, Stage::Check);
         assert_eq!(store.journal("a")?.len(), 2);
         assert!(store.journal("missing")?.is_empty());
@@ -723,6 +852,35 @@ mod tests {
         assert!(store.locked(|| store.commit_staged_holding_lock("c4", &[s1.name.clone(), s1.name.clone()])).is_err());
         assert!(store.root.join("tmp").join(&s1.name).is_file(), "rolled back into tmp/");
         assert!(!store.attachments_dir("c4").exists(), "new attachment dir removed on rollback");
+        Ok(())
+    }
+
+    #[test]
+    fn outputs_seed_list_read_and_guard_paths() -> Result<()> {
+        let store = Store::open(temp("outputs"))?;
+        let j1 = store.prepare_outputs_dir("c1", "job-1", None)?;
+        fs::write(j1.join("report.md"), "# v1\n")?;
+        fs::create_dir_all(j1.join("sub"))?;
+        fs::write(j1.join("sub").join("shot.png"), b"\x89PNG\r\n\x1a\npng")?;
+        fs::write(j1.join(".hidden"), "ignored")?;
+        assert_eq!(store.list_outputs("c1", "job-1"), vec!["report.md", "sub/shot.png"]);
+
+        // Seeding job-2 copies job-1's files and keeps job-1 frozen when job-2 edits them.
+        let j2 = store.prepare_outputs_dir("c1", "job-2", Some("job-1"))?;
+        fs::write(j2.join("report.md"), "# v2\n")?;
+        fs::write(j2.join("demo.html"), "<h1>hi</h1>")?;
+        assert_eq!(store.list_outputs("c1", "job-2"), vec!["demo.html", "report.md", "sub/shot.png"]);
+        assert_eq!(store.read_output("c1", "job-1", "report.md")?, (b"# v1\n".to_vec(), "text/markdown; charset=utf-8"));
+        assert_eq!(store.read_output("c1", "job-2", "report.md")?, (b"# v2\n".to_vec(), "text/markdown; charset=utf-8"));
+        assert_eq!(store.read_output("c1", "job-2", "demo.html")?, (b"<h1>hi</h1>".to_vec(), "text/html; charset=utf-8"));
+        assert_eq!(store.read_output("c1", "job-2", "sub/shot.png")?, (b"\x89PNG\r\n\x1a\npng".to_vec(), "image/png"));
+
+        // Guard rejects traversal, backslashes, dotfiles, and missing files.
+        for bad in ["../job-1/report.md", "sub/../report.md", r"sub\shot.png", ".hidden", "", "missing.md"] {
+            assert!(store.read_output("c1", "job-2", bad).is_err(), "{bad}");
+        }
+        assert!(store.read_output("..", "job-2", "report.md").is_err());
+        assert!(store.read_output("c1", "..", "report.md").is_err());
         Ok(())
     }
 }

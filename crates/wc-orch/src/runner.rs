@@ -100,8 +100,9 @@ pub(crate) fn open_dependents(store: &Store, queue: &QueueFile, id: &str) -> Res
     Ok(waiting)
 }
 
-/// Permanently remove a non-running card (queue entry, journal, feed, spec) and delete its git
-/// branch unless it is `base_branch`, shared with another remaining card, or checked out.
+/// Permanently remove a non-running card (queue entry, journal, feed, spec, attachments, outputs)
+/// and delete its git branch unless it is `base_branch`, shared with another remaining card, or
+/// checked out.
 pub fn delete(store: &Store, id: &str) -> Result<()> {
     store.locked(|| {
         let mut queue = store.queue()?;
@@ -235,6 +236,7 @@ pub fn tick(store: &Store, launcher: &mut dyn Launcher, hold: Option<&str>) -> R
 
 fn describe(store: &Store, view: &View, launch: &schedule::Launch) -> Result<JobSpec> {
     let policy = &view.queue.policy;
+    let job_id = new_job_id();
     let cards = launch
         .tasks
         .iter()
@@ -257,11 +259,13 @@ fn describe(store: &Store, view: &View, launch: &schedule::Launch) -> Result<Job
                 JobKind::Review => state.review_attachments_for(&all_attachments, resume.is_some()).into_iter().map(|n| att_dir.join(n)).collect(),
                 JobKind::Check | JobKind::Merge => Vec::new(),
             };
+            let outputs_dir = store.outputs_dir(&task.id, &job_id);
             let prompt = match launch.kind {
-                JobKind::Work => prompts::work(task, &spec, state, &policy.base_branch, &policy.checks, &attachments, resume.is_some()),
+                JobKind::Work => prompts::work(task, &spec, state, &policy.base_branch, &policy.checks, &attachments, &outputs_dir, resume.is_some()),
                 JobKind::Review => prompts::review(task, &spec, state, &attachments, &policy.base_branch, resume.is_some()),
                 JobKind::Check | JobKind::Merge => String::new(),
             };
+            let seed_outputs_from = (launch.kind == JobKind::Work).then(|| state.last_work_job.clone()).flatten();
             JobCard {
                 id: task.id.clone(),
                 title: task.title.clone(),
@@ -271,12 +275,13 @@ fn describe(store: &Store, view: &View, launch: &schedule::Launch) -> Result<Job
                 prompt,
                 resume,
                 attachments,
+                seed_outputs_from,
                 passed: state.passed.clone(),
             }
         })
         .collect();
     let priority = launch.tasks.iter().filter_map(|id| view.queue.tasks.iter().find(|t| &t.id == id)).map(Task::rank).min().unwrap_or(2);
-    Ok(JobSpec { id: new_job_id(), priority, kind: launch.kind, slot: launch.slot.clone(), cards, policy: policy.clone() })
+    Ok(JobSpec { id: job_id, priority, kind: launch.kind, slot: launch.slot.clone(), cards, policy: policy.clone() })
 }
 
 fn new_job_id() -> String {
