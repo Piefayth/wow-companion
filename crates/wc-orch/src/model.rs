@@ -78,12 +78,30 @@ impl Default for Policy {
     }
 }
 
+/// Where a card delivers its result: merged onto `base_branch` or handed to the player in
+/// `$WC_ORCH_OUTPUTS`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "snake_case")]
+pub enum Deliver {
+    #[default]
+    Base,
+    Player,
+}
+
+impl Deliver {
+    pub fn is_base(&self) -> bool {
+        *self == Self::Base
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Task {
     pub id: String,
     pub title: String,
     #[serde(default = "default_priority")]
     pub priority: String,
+    #[serde(default, skip_serializing_if = "Deliver::is_base")]
+    pub deliver: Deliver,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub depends_on: Vec<String>,
     #[serde(flatten)]

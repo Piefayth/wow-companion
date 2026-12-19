@@ -23,6 +23,8 @@ pub struct Request<'a> {
     pub resume: Option<&'a str>,
     /// Image files attached to this turn.
     pub attachments: &'a [PathBuf],
+    /// Per-job outputs directory exposed as `$WC_ORCH_OUTPUTS` (Work jobs only).
+    pub outputs_dir: Option<&'a Path>,
     /// Put first on the agent's PATH (the branch's own tools).
     pub path_first: Option<PathBuf>,
     /// Per-job TEMP/TMP off `C:`.
@@ -92,14 +94,19 @@ pub trait Agents: Sync {
 
 pub struct Cli;
 
-fn attachment_dirs(attachments: &[PathBuf]) -> Vec<&Path> {
-    let mut dirs: Vec<&Path> = Vec::new();
+fn extra_dirs<'a>(attachments: &'a [PathBuf], outputs_dir: Option<&'a Path>) -> Vec<&'a Path> {
+    let mut dirs: Vec<&'a Path> = Vec::new();
     for path in attachments {
         if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty())
             && !dirs.contains(&dir)
         {
             dirs.push(dir);
         }
+    }
+    if let Some(dir) = outputs_dir.filter(|p| !p.as_os_str().is_empty())
+        && !dirs.contains(&dir)
+    {
+        dirs.push(dir);
     }
     dirs
 }
@@ -128,7 +135,7 @@ fn build_command(req: &Request) -> Result<Command> {
         }
         "claude" => {
             let mut c = Command::new("claude");
-            for dir in attachment_dirs(req.attachments) {
+            for dir in extra_dirs(req.attachments, req.outputs_dir) {
                 c.arg("--add-dir").arg(dir);
             }
             c.args([
@@ -155,7 +162,7 @@ fn build_command(req: &Request) -> Result<Command> {
             let mut c = Command::new("agy");
             c.args(["--input-format", "stream-json", "--output-format", "stream-json", "--add-dir"])
                 .arg(req.dir);
-            for dir in attachment_dirs(req.attachments) {
+            for dir in extra_dirs(req.attachments, req.outputs_dir) {
                 c.arg("--add-dir").arg(dir);
             }
             c.args(["--dangerously-skip-permissions", "--disable-slash-commands"]);
@@ -170,6 +177,9 @@ fn build_command(req: &Request) -> Result<Command> {
         other => anyhow::bail!("unknown agent {other:?}; agents are {:?}", agents()),
     };
     cmd.current_dir(req.dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    if let Some(outputs) = req.outputs_dir {
+        cmd.env(crate::store::OUTPUTS_ENV, outputs);
+    }
     Ok(cmd)
 }
 
@@ -852,6 +862,7 @@ mod tests {
                 prompt,
                 resume,
                 attachments: &[],
+                outputs_dir: None,
                 path_first: None,
                 temp_dir: None,
                 last_message: &dir.join("last-message.txt"),
@@ -888,7 +899,8 @@ mod tests {
             PathBuf::from(r"S:\wc-orch\attachments\c1\01-a.png"),
             PathBuf::from(r"S:\wc-orch\attachments\c1\02-b.jpg"),
         ];
-        let args = |worker: &str, resume: Option<&str>, attachments: &[PathBuf]| -> Vec<String> {
+        let out_dir = Path::new(r"S:\wc-orch\outputs\c1\j1");
+        let build = |worker: &str, resume: Option<&str>, attachments: &[PathBuf], outputs_dir: Option<&Path>| -> Command {
             let req = Request {
                 worker,
                 model: None,
@@ -896,37 +908,52 @@ mod tests {
                 prompt: "hi",
                 resume,
                 attachments,
+                outputs_dir,
                 path_first: None,
                 temp_dir: None,
                 last_message: last,
             };
-            build_command(&req).unwrap().get_args().map(|a| a.to_string_lossy().into_owned()).collect()
+            build_command(&req).unwrap()
+        };
+        let args = |worker: &str, resume: Option<&str>, attachments: &[PathBuf], outputs_dir: Option<&Path>| -> Vec<String> {
+            build(worker, resume, attachments, outputs_dir).get_args().map(|a| a.to_string_lossy().into_owned()).collect()
         };
 
         // Codex gets --image for every file, before --json, on both fresh and resumed turns.
-        let codex = args("codex", None, &imgs);
+        let codex = args("codex", None, &imgs, Some(out_dir));
         let json_pos = codex.iter().position(|a| a == "--json").unwrap();
         assert_eq!(&codex[3..json_pos], ["--image", r"S:\wc-orch\attachments\c1\01-a.png", "--image", r"S:\wc-orch\attachments\c1\02-b.jpg"]);
         assert_eq!(codex.last().map(String::as_str), Some("-"));
 
-        let codex_resume = args("codex", Some("sess-1"), &imgs[..1]);
+        let codex_resume = args("codex", Some("sess-1"), &imgs[..1], Some(out_dir));
         let r_json = codex_resume.iter().position(|a| a == "--json").unwrap();
         assert_eq!(&codex_resume[3..r_json], ["resume", "--image", r"S:\wc-orch\attachments\c1\01-a.png"]);
         assert_eq!(&codex_resume[codex_resume.len() - 2..], ["sess-1", "-"]);
 
-        // Claude gets one deduplicated --add-dir for the attachments directory.
-        let claude = args("claude", None, &imgs);
-        assert_eq!(claude.iter().filter(|a| *a == "--add-dir").count(), 1);
-        let idx = claude.iter().position(|a| a == "--add-dir").unwrap();
-        assert_eq!(claude[idx + 1], r"S:\wc-orch\attachments\c1");
-        assert!(!args("claude", None, &[]).contains(&"--add-dir".to_string()));
+        // Claude gets deduplicated --add-dir for attachments and outputs.
+        let claude = args("claude", None, &imgs, Some(out_dir));
+        let claude_dirs: Vec<&str> = claude
+            .windows(2)
+            .filter_map(|w| (w[0] == "--add-dir").then_some(w[1].as_str()))
+            .collect();
+        assert_eq!(claude_dirs, vec![r"S:\wc-orch\attachments\c1", r"S:\wc-orch\outputs\c1\j1"]);
+        assert!(!args("claude", None, &[], None).contains(&"--add-dir".to_string()));
 
-        // Agy keeps req.dir as the first --add-dir and appends the attachments dir second.
-        let agy = args("agy", None, &imgs);
+        // Agy keeps req.dir as the first --add-dir and appends attachments and outputs dirs.
+        let agy = args("agy", None, &imgs, Some(out_dir));
         let add_dirs: Vec<&str> = agy
             .windows(2)
             .filter_map(|w| (w[0] == "--add-dir").then_some(w[1].as_str()))
             .collect();
-        assert_eq!(add_dirs, vec![r"S:\wc-pool\slot-1", r"S:\wc-orch\attachments\c1"]);
+        assert_eq!(add_dirs, vec![r"S:\wc-pool\slot-1", r"S:\wc-orch\attachments\c1", r"S:\wc-orch\outputs\c1\j1"]);
+
+        // Every agent receives WC_ORCH_OUTPUTS in its environment when outputs_dir is set.
+        for worker in ["codex", "claude", "agy"] {
+            let cmd = build(worker, None, &[], Some(out_dir));
+            let env_val = cmd
+                .get_envs()
+                .find_map(|(k, v)| (k == crate::store::OUTPUTS_ENV).then(|| v.unwrap().to_string_lossy().into_owned()));
+            assert_eq!(env_val.as_deref(), Some(r"S:\wc-orch\outputs\c1\j1"), "{worker}");
+        }
     }
 }

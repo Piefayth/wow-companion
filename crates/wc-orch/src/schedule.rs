@@ -158,7 +158,7 @@ mod tests {
     use super::*;
     use crate::machine::{Rules, Running, Stage};
 
-    const R: Rules = Rules { tries: 4, max_batch: 4, review: false };
+    const R: Rules = Rules { tries: 4, max_batch: 4, review: false, deliver: crate::model::Deliver::Base };
 
     fn task(id: &str, prio: &str) -> Task {
         Task { id: id.into(), title: id.into(), priority: prio.into(), ..Default::default() }
