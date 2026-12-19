@@ -154,6 +154,15 @@ local function refreshNeeded(message)
     nextReader.close()
 end
 local original = x.HomePicks()[1].key
+x.SetHomePick(1, "battlemaster")
+assert(x.HomePicks()[1].key == original, "SetHomePick must ignore browse-only battlemaster")
+HarvestChecklistDB = HarvestChecklistDB or {}
+HarvestChecklistDB.homePicks = { "battlemaster", "repair", "mailbox", "bank", "flight", "inn", "auction", "class", "profession", "stable" }
+assert(x.HomePicks()[1].key == x.DEFAULT_PICKS[1], "HomePicks must fall back from saved browse-only pick")
+HarvestChecklistDB.homePicks = nil
+local bm = {}
+for _, e in ipairs(s.serviceList("battlemaster")) do if e.npc then bm[e.npc] = true end end
+assert(bm[7410] and bm[347], "serviceList('battlemaster') must include EG Link and Baseline battlemasters")
 x.SetHomePick(1, "food")
 refreshNeeded("Changed Home services reused the old model")
 x.SetHomePick(1, original)

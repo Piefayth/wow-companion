@@ -635,6 +635,11 @@
           "here": 3,
           "unchecked": 0
         },
+        "battlemaster": {
+          "all": 0,
+          "here": 0,
+          "unchecked": 0
+        },
         "class": {
           "all": 3,
           "best": {
