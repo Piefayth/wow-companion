@@ -132,7 +132,7 @@ fn client_crafts() -> TestResult {
         return Ok(());
     };
     gamedata::validate_build(&build)?;
-    let dir = gamedata::home_dir()?.join("gamedata").join(&build);
+    let dir = wow_companion_settings::resolve_dir()?.join("gamedata").join(&build);
     if !dir.join("Profession.csv").try_exists()? {
         println!("no Profession.csv for {build}");
         return Ok(());

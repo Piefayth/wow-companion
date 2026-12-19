@@ -1,6 +1,6 @@
 //! A chat texture has power-of-two storage. The markup names its visible rectangle.
 use image::{RgbaImage, imageops};
-use std::{fs, io, path::Path};
+use std::{fs, io, path::{Path, PathBuf}};
 use wow_companion_settings as settings;
 
 fn render(mut pixels: RgbaImage, rect: &[u32], limit: Option<u32>) -> io::Result<(RgbaImage, u32, u32)> {
@@ -54,7 +54,7 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
         .map_err(io::Error::other)?;
     let input = image::open(Path::new(file)).map_err(io::Error::other)?.into_rgba8();
     let (texture, w, h) = render(input, &rect, max)?;
-    for root in std::iter::once(settings::home().join("addon")).chain(crate::items::gamedata::addons_dir()) {
+    for root in std::iter::once(settings::home().join("addon")).chain(settings::Settings::load().get("addons").map(PathBuf::from)) {
         let addon = root.join(crate::context::AGENT);
         if !addon.is_dir() {
             continue;

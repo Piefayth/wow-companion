@@ -377,10 +377,14 @@ fn update(path: &Path, logs: &Path) -> io::Result<()> {
 }
 
 pub(crate) fn command(args: &[String]) -> io::Result<()> {
-    let path = crate::items::gamedata::home_dir()?.join("combatlog/read.json");
+    let path = wow_companion_settings::resolve_dir()?.join("combatlog/read.json");
     match args {
         [a] if a == "read" => {
-            let client = crate::items::gamedata::client_dir().ok_or_else(|| io::Error::other("no client installed"))?;
+            let settings = wow_companion_settings::Settings::load();
+            let client = settings
+                .get("addons")
+                .and_then(|a| wow_companion_settings::client_dir(Path::new(a)))
+                .ok_or_else(|| io::Error::other("no client installed"))?;
             update(&path, &client.join("Logs"))?;
         }
         [a] if a == "status" => {

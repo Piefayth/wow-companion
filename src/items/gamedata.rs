@@ -32,24 +32,10 @@ pub(crate) fn with_deadline<T>(deadline: Instant, f: impl FnOnce() -> io::Result
     f()
 }
 
-/// The companion's data home (`wow_companion_settings::resolve_dir()`).
-pub(crate) fn home_dir() -> io::Result<PathBuf> {
-    settings::resolve_dir()
-}
-
-/// The AddOns folder chosen in `settings.toml` (`addons = "..."`).
-pub(crate) fn addons_dir() -> Option<PathBuf> {
-    Settings::load().get("addons").map(PathBuf::from)
-}
-
-pub(crate) fn client_dir() -> Option<PathBuf> {
-    settings::client_dir(&addons_dir()?).map(Path::to_path_buf)
-}
-
 /// `.build.info` beside the `_forever_` client folder.
 pub(crate) fn build_info_path() -> Option<PathBuf> {
-    let client = client_dir()?;
-    build_info_from_client(&client)
+    let settings = Settings::load();
+    build_info_from_client(settings::client_dir(Path::new(settings.get("addons")?))?)
 }
 
 pub(crate) fn build_info_from_client(client: &Path) -> Option<PathBuf> {
@@ -66,10 +52,9 @@ fn installed_from_path(path: &Path) -> io::Result<Option<wc_casc::Build>> {
     wc_casc::Build::active(path.parent().unwrap(), &fs::read_to_string(path)?)
 }
 
-/// Client version recorded in `%LOCALAPPDATA%\wow-companion\character.txt`, e.g. `1.60.1.71427`.
+/// Client version recorded in `<data_home>\character.txt`, e.g. `1.60.1.71427`.
 pub(crate) fn exported_build() -> Option<String> {
-    let home = home_dir().ok()?;
-    exported_build_from(&home)
+    exported_build_from(&settings::dir()?)
 }
 
 pub(crate) fn exported_build_from(home: &Path) -> Option<String> {
@@ -226,11 +211,11 @@ pub(crate) fn produce_file(path: &Path, make: impl FnOnce() -> io::Result<Vec<u8
     settings::replace_file(path, &data)
 }
 
-/// Ensure `%LOCALAPPDATA%\wow-companion\gamedata\<build>\<name>[.<locale>].csv` exists and return its path.
+/// Ensure `<data_home>\gamedata\<build>\<name>[.<locale>].csv` exists and return its path.
 pub(crate) fn table_path(name: &str, locale: Option<&str>, build: &str) -> io::Result<PathBuf> {
     validate_build(build)?;
     let locale = validate_locale(locale)?;
-    let folder = home_dir()?.join("gamedata").join(build);
+    let folder = settings::resolve_dir()?.join("gamedata").join(build);
     let filename = match locale {
         Some(loc) => format!("{name}.{loc}.csv"),
         None => format!("{name}.csv"),

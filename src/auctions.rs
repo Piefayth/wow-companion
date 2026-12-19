@@ -278,7 +278,7 @@ fn api_get(base: &Path, cfg: &BlizzardConfig, path: &str, namespace: &str) -> Re
 pub(crate) fn quest_requirements(args: &[String]) -> io::Result<()> {
     let ids = args.iter().map(|s| s.parse::<std::num::NonZeroU32>())
         .collect::<Result<Vec<_>, _>>().map_err(|_| io::Error::other("expected positive quest IDs"))?;
-    let base = crate::items::gamedata::home_dir()?;
+    let base = wow_companion_settings::resolve_dir()?;
     let Some(cfg) = load_config(&base) else {
         println!("Blizzard quest requirements unavailable without API settings");
         return Ok(());
@@ -1443,7 +1443,7 @@ fn refresh(base: &Path, cfg: &BlizzardConfig, selected: impl Fn(u32) -> bool) ->
             "prune: {held} expired files still open elsewhere, left for the next tick\n"
         ));
     }
-    if let Some(addons) = crate::items::gamedata::addons_dir()
+    if let Some(addons) = Settings::load().get("addons").map(PathBuf::from)
         && addons.join("WowCompanion_Market").is_dir()
     {
         let history = load_saved_market_history()?;
@@ -1717,7 +1717,7 @@ fn test_connection(base: &Path) -> io::Result<(bool, String)> {
 pub fn start() {
     thread::spawn(|| loop {
         if wow_companion_settings::blizzard::is_set() {
-            match crate::items::gamedata::home_dir().and_then(|base| tick_at(&base)) {
+            match wow_companion_settings::resolve_dir().and_then(|base| tick_at(&base)) {
                 Ok((true, _)) => {}
                 Ok((false, text)) => {
                     for line in text.lines() {
@@ -1733,7 +1733,7 @@ pub fn start() {
 
 /// When each house was last fetched (`wow-companion auctions last`), for doctor.
 pub fn last() -> String {
-    match crate::items::gamedata::home_dir() {
+    match wow_companion_settings::resolve_dir() {
         Ok(base) => last_text(&base, None),
         Err(err) => format!("auctions: {err}"),
     }
@@ -1767,7 +1767,7 @@ fn run_gone_args(base: &Path, args: &[String]) -> io::Result<String> {
 }
 
 pub(crate) fn command(args: &[String]) -> io::Result<()> {
-    let base = crate::items::gamedata::home_dir()?;
+    let base = wow_companion_settings::resolve_dir()?;
     let now_override = market::as_of_env();
     match args.first().map(String::as_str) {
         Some(action @ ("fetch" | "tick" | "test")) => {

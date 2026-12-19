@@ -9,16 +9,14 @@ use std::{
 
 use crate::savedvars::{self, Lua};
 
-#[cfg(test)]
-use super::gamedata;
-
 /// All candidate ItemProbe SavedVariables files, sorted lexicographically by path.
 #[cfg(test)]
 pub(crate) fn probe_files() -> Vec<PathBuf> {
-    let Some(client) = gamedata::client_dir() else {
-        return Vec::new();
-    };
-    probe_files_in(&client)
+    wow_companion_settings::Settings::load()
+        .get("addons")
+        .and_then(|a| wow_companion_settings::client_dir(Path::new(a)))
+        .map(probe_files_in)
+        .unwrap_or_default()
 }
 
 pub(crate) fn probe_files_in(client: &Path) -> Vec<PathBuf> {

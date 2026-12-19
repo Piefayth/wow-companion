@@ -75,53 +75,6 @@ fn append(path: &Path, line: &str) {
     }
 }
 
-/// Merge the PC logs with the most recent audit saved by each account.
-pub(crate) fn command(args: &[String]) -> io::Result<()> {
-    let (mut minutes,mut slot,mut grep)=(30.0,None,String::new());
-    for pair in args.chunks(2) {
-        match pair {
-            [k,v] if k=="--minutes"=>minutes=v.parse::<f64>().map_err(io::Error::other)?,
-            [k,v] if k=="--slot"=>slot=Some(v.as_str()),
-            [k,v] if k=="--grep"=>grep=v.to_lowercase(),
-            _=>return Err(io::Error::other("expected --minutes N, --slot NAME or --grep TEXT")),
-        }
-    }
-    let since=now_ms().saturating_sub((minutes*60000.) as u128);
-    let mut rows=Vec::new();
-    let mut collect=|line:&str| {
-        let mut parts=line.splitn(5,' ');
-        let Some(ms)=parts.next().and_then(|s|s.parse::<u128>().ok()) else {return};
-        if ms<since {return}
-        let (Some(side),Some(who),Some(what))=(parts.next(),parts.next(),parts.next()) else {return};
-        if slot.is_some_and(|s|s!=who) || !line.to_lowercase().contains(&grep) {return}
-        let detail=parts.next().unwrap_or_default();
-        rows.push((ms,side!="pc",format!("{side:4} {who:5} {what:7} {detail}")));
-    };
-    let home=crate::items::gamedata::home_dir()?;
-    for name in ["audit.old.log","audit.log"] {
-        let path=home.join(name);
-        if path.try_exists()? {
-            for line in String::from_utf8_lossy(&std::fs::read(path)?).lines() {collect(line);}
-        }
-    }
-    if let Some(accounts)=crate::items::gamedata::client_dir().map(|p|p.join("WTF/Account")).filter(|p|p.is_dir()) {
-        for entry in std::fs::read_dir(accounts)? {
-            let path=entry?.path().join("SavedVariables/WowCompanion_Link.lua");
-            if path.is_file() && let Some(db)=crate::savedvars::global(&crate::savedvars::read(&path)?,"WowCompanionLinkDB")
-                && let Some(audit)=db.get("audit") {
-                for (_,value) in audit.entries() {collect(&value.text());}
-            }
-        }
-    }
-    rows.sort_by_key(|r|(r.0,r.1));
-    if rows.is_empty() {eprintln!("nothing in that window");}
-    for (ms,_,line) in rows {
-        let t=time::OffsetDateTime::from_unix_timestamp((ms/1000) as i64).map_err(io::Error::other)?;
-        println!("{:02}:{:02}:{:02}.{:03} UTC {line}",t.hour(),t.minute(),t.second(),ms%1000);
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
