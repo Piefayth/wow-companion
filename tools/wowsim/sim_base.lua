@@ -85,7 +85,6 @@ SIM_DRAW_FRAMES = {}
 SIM_TRACKING_DRAW = false
 SIM_IN_HARDWARE_EVENT = false
 LOCKDOWN = false
-SECURE_EXEC = false
 
 function geterrorhandler()
 	return function(err)
@@ -103,13 +102,6 @@ function GetServerTime() return math.floor(1765728000 + GetTime()) end
 function GetTimePreciseSec() return GetTime() end
 function time(t) if t then return os.time(t) end return GetServerTime() end
 function date(f, t) return os.date(f, t or GetServerTime()) end
-function issecurevariable(tbl, key)
-	if SIM_PY and SIM_PY.is_secure_var then
-		return SIM_PY.is_secure_var(tbl, key)
-	end
-	return true, nil
-end
-function InCombatLockdown() return LOCKDOWN == true end
 function IsLoggedIn() return SIM_LOGGED_IN == true end
 function IsWindowFocused() return true end
 function GetPhysicalScreenSize() return UIParent._pw or 1280, UIParent._ph or 800 end
@@ -127,7 +119,6 @@ function IsControlKeyDown() return false end
 function IsAltKeyDown() return false end
 function IsKeyDown() return false end
 function IsModifiedClick() return false end
-function issecure() return SECURE_EXEC == true end
 function UnitClassBase(u)
 	local _, file = UnitClass(u)
 	return file
@@ -223,7 +214,6 @@ function PlaySoundFile() return true, -1 end
 function StopSound() end
 C_UI = {
 	Reload = function()
-		if SIM_PY and SIM_PY.check_hw_event then SIM_PY.check_hw_event("ReloadUI") end
 		SIM_RELOAD_REQUESTED = true
 	end,
 	GetUIParent = function() return UIParent end,
@@ -238,28 +228,11 @@ function BreakUpLargeNumbers(n)
 	local rev = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
 	return (rev:gsub("^,", ""))
 end
-function hooksecurefunc(a, b, c)
-	if type(a) == "table" then
-		local tbl, name, fn = a, b, c
-		local orig = tbl[name]
-		if type(orig) == "function" then
-			tbl[name] = function(...)
-				local r1, r2, r3, r4, r5, r6 = orig(...)
-				fn(...)
-				return r1, r2, r3, r4, r5, r6
-			end
-		end
-	else
-		local name, fn = a, b
-		local orig = _G[name]
-		if type(orig) == "function" then
-			_G[name] = function(...)
-				local r1, r2, r3, r4, r5, r6 = orig(...)
-				fn(...)
-				return r1, r2, r3, r4, r5, r6
-			end
-		end
-	end
+function hooksecurefunc(t, k, fn)
+	if type(t) == "string" then t, k, fn = _G, t, k end
+	-- This client only supplies part of FrameXML.
+	local orig = t[k]
+	if type(orig) == "function" then SIM_HOOK(t, k, orig, fn) end
 end
 function securecall(fn, ...)
 	if type(fn) == "string" then fn = _G[fn] end
@@ -267,21 +240,6 @@ function securecall(fn, ...)
 end
 function securecallfunction(fn, ...)
 	if type(fn) == "function" then return fn(...) end
-end
-function RegisterStateDriver(frame, state, values)
-	if SIM_PY and SIM_PY.register_state_driver then
-		SIM_PY.register_state_driver(frame, state, values)
-	end
-end
-function UnregisterStateDriver(frame, state)
-	if SIM_PY and SIM_PY.unregister_state_driver then
-		SIM_PY.unregister_state_driver(frame, state)
-	end
-end
-function RegisterAttributeDriver(frame, attr, values)
-	if SIM_PY and SIM_PY.register_state_driver then
-		SIM_PY.register_state_driver(frame, attr, values)
-	end
 end
 function SecureHandlerSetFrameRef(frame, label, ref)
 	frame._frameRefs = frame._frameRefs or {}
@@ -336,32 +294,24 @@ C_QuestLine = {
 	GetAvailableQuestLines = function() return {} end,
 }
 
-TooltipDataProcessor = {
-	_postCalls = {},
-	_preCalls = {},
-	_linePreCalls = {},
-	_linePostCalls = {},
-	AddTooltipPostCall = function(dataType, fn)
-		TooltipDataProcessor._postCalls[dataType] = TooltipDataProcessor._postCalls[dataType] or {}
-		local list = TooltipDataProcessor._postCalls[dataType]
-		list[#list + 1] = fn
-	end,
-	AddTooltipPreCall = function(dataType, fn)
-		TooltipDataProcessor._preCalls[dataType] = TooltipDataProcessor._preCalls[dataType] or {}
-		local list = TooltipDataProcessor._preCalls[dataType]
-		list[#list + 1] = fn
-	end,
-	AddLinePreCall = function(lineType, fn)
-		TooltipDataProcessor._linePreCalls[lineType] = TooltipDataProcessor._linePreCalls[lineType] or {}
-		local list = TooltipDataProcessor._linePreCalls[lineType]
-		list[#list + 1] = fn
-	end,
-	AddLinePostCall = function(lineType, fn)
-		TooltipDataProcessor._linePostCalls[lineType] = TooltipDataProcessor._linePostCalls[lineType] or {}
-		local list = TooltipDataProcessor._linePostCalls[lineType]
-		list[#list + 1] = fn
-	end,
-}
+-- Blizzard keeps the calls in file-local tables (TooltipDataHandler.lua AddCall), out of reach
+do
+	local calls = { pre = {}, post = {}, linePre = {}, linePost = {} }
+	local function add(kind)
+		return function(key, fn)
+			calls[kind][key] = calls[kind][key] or {}
+			local list = calls[kind][key]
+			list[#list + 1] = fn
+		end
+	end
+	TooltipDataProcessor = {
+		AllTypes = "ALL",
+		AddTooltipPreCall = add("pre"),
+		AddTooltipPostCall = add("post"),
+		AddLinePreCall = add("linePre"),
+		AddLinePostCall = add("linePost"),
+	}
+end
 
 C_AddOns = {
 	SaveAddOns = function() return true end,
@@ -684,19 +634,16 @@ GamepadMode = {
 -- PanelTemplates & ButtonFrameTemplate are provided by real Blizzard SharedUIPanelTemplates.lua
 GetAppropriateTooltip = GetAppropriateTooltip or function() return GameTooltip end
 function CloseSpecialWindows() end
+-- the panel manager tells the controls manager, as the native client's does (world.lua)
 function ShowUIPanel(f)
 	if not f then return end
 	f:Show()
-	if GamepadMode and GamepadMode.FrameControlsManager and not SIM_MOUSE_MODE then
-		GamepadMode.FrameControlsManager:SetFocus(f)
-	end
+	if not SIM_MOUSE_MODE then GamepadMode.FrameControlsManager:FrameShown(f) end
 end
 function HideUIPanel(f)
 	if not f then return end
 	f:Hide()
-	if GamepadMode and GamepadMode.FrameControlsManager and GamepadMode.FrameControlsManager.focusedFrame == f then
-		GamepadMode.FrameControlsManager:ClearFocus()
-	end
+	GamepadMode.FrameControlsManager:FrameHidden(f)
 end
 UIPanelWindows, UISpecialFrames, StaticPopupDialogs = {}, {}, {}
 function SetUIPanelAttribute(f, name, value)
@@ -1933,11 +1880,13 @@ do
 			end
 			if template:find("GamepadBaseDialogTemplate", 1, true) then
 				local fg = origCF("Frame", nil, f)
-				fg:SetAllPoints(f)
+				-- anchored to the window's NineSlice, as FrameGlowMixin does (S: FocusEffects.lua)
+				fg:SetAllPoints(f.NineSlice or f)
 				fg:SetFrameLevel(math.max(0, f:GetFrameLevel() - 1))
 				fg.GlowTexture = fg:CreateTexture(nil, "BACKGROUND")
 				fg:Hide()
 				f.FrameGlow = fg
+				SIM_SECURITY.dialog(f)
 			elseif template:find("InputIconTextureFrameTemplate", 1, true) then
 				function f:SetInputKey(key) self.mappedButtonKey = key end
 				function f:SetIsHoldAction(on) self.isHoldAction = on end
@@ -2437,3 +2386,14 @@ if not C_FriendList.GetNumFriends then function C_FriendList.GetNumFriends() ret
 if not C_FriendList.GetNumOnlineFriends then function C_FriendList.GetNumOnlineFriends() return 0 end end
 if not C_FriendList.GetFriendInfoByIndex then function C_FriendList.GetFriendInfoByIndex() return nil end end
 if not C_FriendList.GetNumIgnores then function C_FriendList.GetNumIgnores() return 0 end end
+
+-- This client stores its engine state on Lua tables, including the widgets themselves.
+function SIM_ARM_SECURITY()
+	SIM_SECURITY.guard()
+	local engine = { [FRAMES] = true, [SHOWN] = true, [LEAKS] = true }
+	for i = 1, #FRAMES do engine[FRAMES[i]] = true end
+	for name, v in pairs(_G) do
+		if type(name) == "string" and name:find("^SIM_") and type(v) == "table" then engine[v] = true end
+	end
+	SIM_SECURITY.arm(engine)
+end

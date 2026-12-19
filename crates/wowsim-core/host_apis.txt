@@ -620,6 +620,13 @@ RepairAllItems
 ReturnInboxItem
 ReturnedMail
 Round
+SIM_FRAME_WRITES
+SIM_HOOK
+SIM_INSECURE
+SIM_INSTALL_SECURITY
+SIM_PRESS
+SIM_PROTECTED_TEMPLATE
+SIM_SECURE
 SaveBindings
 ScreenFingerprint
 SecureCmdOptionParse
@@ -663,6 +670,8 @@ SmartNavigation_AddIgnoreInputNavigationOverride
 SmartNavigation_AddJumpNavigationOverride
 SmartNavigation_ClearIgnoreStatus
 SmartNavigation_ClearJumpNavigationOverridesInDirection
+SmartNavigation_IsFrameFocusable
+SmartNavigation_IsFrameIgnored
 SmartNavigation_MarkFrameFocusable
 SmartNavigation_MarkFrameIgnored
 SmartNavigation_MarkFrameSubSection
@@ -780,6 +789,7 @@ hooksecurefunc
 ipairs
 issecrettable
 issecretvalue
+issecure
 issecurevariable
 load
 loadstring

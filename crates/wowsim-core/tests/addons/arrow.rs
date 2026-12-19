@@ -149,6 +149,16 @@ fn moving_cold_start() -> Result<()> {
     case(&mut sim, "moving_cold_start")
 }
 #[test]
+fn floor_continuity() -> Result<()> {
+    let mut sim = mesh()?;
+    sim.call_chunk_json(
+        "WowCompanionNavKnown={} for _,n in ipairs(...) do WowCompanionNavKnown[n]=true end",
+        "@masters",
+        &json!(MASTERS),
+    )?;
+    case(&mut sim, "floor_continuity")
+}
+#[test]
 fn loader() -> Result<()> {
     let mut sim = runner(60)?;
     sim.exec("RUNNER=Made[#Made]")?;

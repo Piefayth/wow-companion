@@ -10,8 +10,8 @@ local function crossWords()
 	end
 end
 local function press()
-	WCWinCross:Click("LeftButton", true)
-	WCWinCross:Click("LeftButton", false)
+	BUTTON_EVENT(WCWinCross, "LeftButton", true, true)
+	BUTTON_EVENT(WCWinCross, "LeftButton", false, true)
 end
 local function where()
 	return ("%s|%s|%s"):format(tostring(WC.Panel.Focused()), tostring(K.nav and K.nav:Depth()), tostring(K.built and K.built.address))
@@ -124,9 +124,9 @@ if crossWords() ~= "Cancel 4 for 12c" then bad("hold errand row did not expose i
 ran = nil
 press()
 if ran or K.nav:Depth() ~= 1 then bad("a hold: a tap acted or navigated (%s, %s)", tostring(ran), where()) end
-WCWinCross:Click("LeftButton", true)
+BUTTON_EVENT(WCWinCross, "LeftButton", true, true)
 NOW = NOW + 1
-WCWinCross:Click("LeftButton", false)
+BUTTON_EVENT(WCWinCross, "LeftButton", false, true)
 if ran ~= "held" then bad("a hold: held past its time, nothing ran") end
 
 -- with the mouse, a thing's secure act is its verb at the panel's foot, clicked through its secure surface,
@@ -143,7 +143,7 @@ else
 	ran = nil
 	found.surface:Position() -- a frame passes: the surface stands over its verb
 	for _, h in ipairs(found.surface.hooks.OnMouseDown or {}) do h(found.surface, "LeftButton") end
-	found.surface:Click("LeftButton", false)
+	BUTTON_EVENT(found.surface, "LeftButton", false, false)
 	if ran ~= true then bad("the mouse: the verb ran %s, not inside the player's press", tostring(ran)) end
 	PRESS = { words = "Free act", fn = function() ran = "free" end }
 	WC.Panel.OnChoose(K.built.items[1])
@@ -158,9 +158,9 @@ MOUSE = false
 PRESS = { words = "Cancel 4 for 12c", secure = true, expect = "a", fn = function() ran = "stale" end }
 on(1)
 ran = nil
-WCWinCross:Click("LeftButton", true)
+BUTTON_EVENT(WCWinCross, "LeftButton", true, true)
 PRESS = { words = "Cancel 4 for 13c", secure = true, expect = "b", fn = function() ran = "stale" end }
-WCWinCross:Click("LeftButton", false)
+BUTTON_EVENT(WCWinCross, "LeftButton", false, true)
 if ran then bad("terms changed under cross: the press ran") end
 -- with the mouse, terms changed between the press and its release: nothing runs
 PRESS = { words = "Cancel 4 for 12c", secure = true, expect = "a", fn = function() ran = "stale" end }
@@ -176,7 +176,7 @@ else
 	found.surface:Position()
 	for _, h in ipairs(found.surface.hooks.OnMouseDown or {}) do h(found.surface, "LeftButton") end
 	PRESS = { words = "Cancel 4 for 13c", secure = true, expect = "b", fn = function() ran = "stale" end }
-	found.surface:Click("LeftButton", false)
+	BUTTON_EVENT(found.surface, "LeftButton", false, false)
 	if ran then bad("the mouse: terms changed under the click, the press ran") end
 end
 MOUSE = false

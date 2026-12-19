@@ -41,7 +41,7 @@ end
 local function read(limit)
     for i = 1, limit do
         frame()
-        if a.at then return i end
+        if a.at and a.why ~= "unread" then return i end
         assert(a.footing or a.search or a.continue, "no place on the way and nothing queued: " .. tostring(a.why))
     end
 end

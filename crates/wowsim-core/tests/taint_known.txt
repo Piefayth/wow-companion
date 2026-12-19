@@ -1,0 +1,20 @@
+# Every write a clean boot of our addons leaves in Blizzard's tables, as TaintAudit.lua prints it
+# (writer, tab, path). Both simulated clients check against this list (tests/shared/taint.rs `clean`,
+# tools/wowsim/client.py `taint_writes`): a line not here is a new write into Blizzard's state.
+# Each is an addon's write; what is known of it (or that nothing is) is on the lines above it.
+#
+# An entry in UIPanelWindows for our own window: Blizzard reads it only for that window; nothing
+# walks the table (docs/taint-model.md, "What is safe", S).
+Addon	UIPanelWindows.WowCompanionItemView
+Addon	UIPanelWindows.WowCompanionLog
+Addon	UIPanelWindows.WowCompanionShotView
+# OPEN, UNMEASURED: our slash command. The game keeps every addon's in SlashCmdList, and Blizzard
+# walks the table as it builds its command hash (S: ChatFrameUtil.lua ImportListToHash); whether
+# that walk then runs as ours is not known (docs/taint-model.md, "Still open"). Listed so a new
+# write stands out, not because it is safe.
+Addon	SlashCmdList.WOWCOMPANION
+# Our callbacks in Blizzard's registries: EventRegistry:RegisterCallback stores the addon's closure,
+# and each callback runs on its own (docs/taint-model.md, "What is safe": secureexecuterange, S).
+# The Python client stands in for these registries; the native one has none.
+Addon	EventRegistry.callbackTables[1].Gamepad.RefreshFrameFocus
+Addon	EventRegistry.callbackTables[2].Gamepad.RefreshFrameFocus

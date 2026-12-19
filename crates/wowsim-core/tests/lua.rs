@@ -1,5 +1,7 @@
 #![cfg(feature = "lua")]
 use serde_json::Value as Json;
+#[path = "shared/taint.rs"]
+mod taint;
 use wowsim_core::{
     assets::Assets,
     lua_ffi::Result,
@@ -182,27 +184,28 @@ fn combat_and_hardware_boundaries() -> Result<()> {
         r#"
  local f=CreateFrame("Button","Secure",UIParent,"SecureActionButtonTemplate")
  f:SetSize(100,50) f:SetPoint("CENTER")
- f:SetAttribute("type","macro")
- f:SetScript("OnClick",function() assert(IsHardwareEvent()) clicked=true end)
+ f:SetAttribute("type","macro") f:SetAttribute("macrotext","/run ran=(ran or 0)+1")
+ f:SetScript("PostClick",function() posts=(posts or 0)+1 clicked=IsHardwareEvent() end)
  RegisterStateDriver(f,"fight","[combat,harm] hostile; [help][combat] combat; free")
- local ok,why=pcall(f.Click,f)
- assert(not ok and why:find("ADDON_ACTION_FORBIDDEN"))
+ f:Click()
+ assert(posts==1 and not ran and SIM_REFUSED[#SIM_REFUSED]=="press: Secure macro")
  assert(not CreateFrame("Frame",nil,nil,"NotSecureFrameTemplate"):IsProtected())
  "#,
     )?;
     sim.combat(true)?;
     sim.exec(
         r#"assert(Secure:GetAttribute("state-fight")=="combat")
- assert(not pcall(UnregisterStateDriver,Secure,"fight"))
- for _,fn in ipairs({Secure.Hide,Secure.ClearAllPoints,Secure.SetWidth,Secure.SetParent,Secure.Disable}) do
-    local ok,err=pcall(fn,Secure,1)
-    assert(not ok and err:find("ADDON_ACTION_BLOCKED"))
- end"#,
+ for _,fn in ipairs({UnregisterStateDriver,Secure.Hide,Secure.ClearAllPoints,Secure.SetWidth,Secure.SetParent,Secure.Disable}) do
+    local before=#SIM_REFUSED
+    fn(Secure,1)
+    assert(#SIM_REFUSED==before+1 and SIM_REFUSED[#SIM_REFUSED]:find("^ADDON_ACTION_BLOCKED"))
+ end
+ assert(Secure:IsShown() and Secure:IsEnabled())"#,
     )?;
     sim.click(640., 400., "LeftButton")?;
     sim.combat(false)?;
     sim.exec(
-        r#"assert(clicked and not IsHardwareEvent() and Secure:GetAttribute("state-fight")=="free")
+        r#"assert(clicked and ran==1 and posts==2 and not IsHardwareEvent() and Secure:GetAttribute("state-fight")=="free")
  Secure:Hide()"#,
     )
 }
@@ -252,18 +255,126 @@ fn companion_pages_and_real_taint_audit() -> Result<()> {
                 .any(|p| p != [14, 15, 18, 255])
         );
     }
-    for positive in [false, true] {
-        if positive {
-            sim.exec("C_Sound.probe=true")?;
-        }
-        sim.exec("WowCompanion_TaintAudit.Start()")?;
-        for _ in 0..8 {
-            sim.tick(0.016)?;
-        }
-        let result = sim.eval_json("return WowCompanion_TaintAudit.result", "@check", &Json::Null)?;
-        assert_eq!(result["done"], Json::Bool(true));
-        assert_eq!(result["count"], Json::from(positive as u64));
+    let clean = taint::clean(&mut sim)?;
+    sim.exec("C_Sound.probe=true GamepadMode.FrameControlsManager.probe=true")?;
+    let after = taint::writes(&mut sim)?;
+    assert_eq!(after.len(), clean.len() + 2, "{after:?}");
+    for path in ["C_Sound.probe", "GamepadMode.FrameControlsManager.probe"] {
+        assert!(after.iter().any(|h| h.ends_with(&format!("\t{path}"))), "{path}: {after:?}");
     }
+    sim.exec("UIParent.probeField = true")?;
+    let after = taint::writes(&mut sim)?;
+    assert_eq!(after.len(), clean.len() + 3, "{after:?}");
+    assert!(after.contains(&"Addon\tUIParent.probeField".to_string()), "{after:?}");
+    Ok(())
+}
+
+/// The measured combat cases (docs/taint-model.md, docs/game-code-rules.md), each refused case with
+/// its accepted control.
+#[test]
+fn measured_combat_cases() -> Result<()> {
+    let mut sim = simulator();
+    sim.exec_named(include_str!("security_cases.lua"), "@security_cases.lua")?;
+    sim.exec("cases(false)")?;
+    sim.combat(true)?;
+    sim.exec("cases(true)")?;
+    sim.combat(false)?;
+    sim.exec("cases(false)")
+}
+
+/// security.lua's protected templates are exactly those Blizzard's XML marks protected="true",
+/// directly or through what they inherit (docs/wow-ui-source, the pinned revision).
+#[test]
+fn protected_templates_follow_blizzards_xml() {
+    use std::collections::{BTreeMap, BTreeSet};
+    let ui = wowsim_core::pack::ui::source().unwrap();
+    fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+        let at = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+        tag[at..].split('"').next()
+    }
+    let mut templates: BTreeMap<String, (Vec<String>, bool)> = BTreeMap::new();
+    // the game's UI only: an addon whose TOC says `## AllowLoad: Glue` is the login screen's
+    let mut dirs: Vec<std::path::PathBuf> = std::fs::read_dir(ui)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|addon| {
+            !std::fs::read_dir(addon).unwrap().any(|f| {
+                let f = f.unwrap().path();
+                f.extension().is_some_and(|e| e == "toc")
+                    && String::from_utf8_lossy(&std::fs::read(&f).unwrap())
+                        .lines()
+                        .any(|l| l.trim().eq_ignore_ascii_case("## AllowLoad: Glue"))
+            })
+        })
+        .collect();
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|e| e == "xml") {
+                let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+                for tag in text.split('<').skip(1).map(|t| t.split('>').next().unwrap_or("")) {
+                    let tag = tag.replace(['\n', '\r', '\t'], " ");
+                    if attr(&tag, "virtual") != Some("true") {
+                        continue;
+                    }
+                    let Some(name) = attr(&tag, "name") else { continue };
+                    let parents = attr(&tag, "inherits")
+                        .map(|i| i.split(',').map(|p| p.trim().to_string()).collect())
+                        .unwrap_or_default();
+                    templates.insert(name.to_string(), (parents, attr(&tag, "protected") == Some("true")));
+                }
+            }
+        }
+    }
+    let mut derived = BTreeSet::new();
+    loop {
+        let before = derived.len();
+        for (name, (parents, own)) in &templates {
+            if *own || parents.iter().any(|p| derived.contains(p.as_str())) {
+                derived.insert(name.as_str());
+            }
+        }
+        if derived.len() == before {
+            break;
+        }
+    }
+    let model = include_str!("../src/security.lua");
+    let list = model.split("local PROTECTED_TEMPLATES = {}").nth(1).unwrap();
+    let list = &list[list.find("[[").unwrap() + 2..list.find("]]").unwrap()];
+    let listed: BTreeSet<&str> = list.split_whitespace().collect();
+    assert_eq!(listed, derived);
+}
+
+/// The audit's queue keeps every table it took: once its head was taken, Lua 5.1's `#queue`
+/// may name the empty front as the border, and a push there was never walked.
+#[test]
+fn taint_audit_walks_every_table_it_queues() -> Result<()> {
+    let mut sim = simulator();
+    sim.exec(
+        r#"
+ TaintProbe={}
+ for i=1,300 do TaintProbe[i]={inner={mine=true}} end
+ function issecurevariable(t,k)
+    if k==nil then return t=="TaintProbe" end
+    if k=="mine" then return false,"Probe" end
+    return true
+ end
+ "#,
+    )?;
+    sim.exec(include_str!("../../../addon/WowCompanion_Agent/TaintAudit.lua"))?;
+    sim.exec("WowCompanion_TaintAudit.Start()")?;
+    for _ in 0..10_000 {
+        let done = sim.eval_json("return WowCompanion_TaintAudit.result.done", "@check", &Json::Null)?;
+        if done == Json::Bool(true) {
+            break;
+        }
+        sim.tick(0.016)?;
+    }
+    let result = sim.eval_json("return WowCompanion_TaintAudit.result", "@check", &Json::Null)?;
+    assert_eq!(result["done"], Json::Bool(true));
+    assert_eq!(result["count"], Json::from(300u64));
     Ok(())
 }
 
@@ -734,15 +845,9 @@ fn full_companion_boot_arena_restore_is_byte_exact() -> Result<()> {
         r#"
         assert(PLANTED_LEAK == nil and C_Sound.probe == nil)
         assert(not WowCompanionLog or not WowCompanionLog:IsVisible())
-        WowCompanion_TaintAudit.Start()
     "#,
     )?;
-    for _ in 0..8 {
-        full.tick(0.016)?;
-    }
-    let count = full.eval_json("return WowCompanion_TaintAudit.result.count", "@c", &Json::Null)?;
-    assert_eq!(count, Json::from(0));
-
+    taint::clean(&mut full)?;
     // Exact repeatability without running GC on restore.
     let measure = r#"
         collectgarbage("stop")

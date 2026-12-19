@@ -93,10 +93,7 @@ fn combat_stream() {
             .unwrap();
         s.do_op(json!({"op":"boot"}));
         s.lua("assert(WC.Panel.Title('')=='Raid Supplies')");
-        s.lua("WowCompanion_TaintAudit.Start()");
-        s.frames(120);
-        s.lua("local r=WowCompanion_TaintAudit.result assert(r.done and #r.hits==0)");
-        s.clean();
+        s.audit_client();
     })
 }
 mod fullstack;

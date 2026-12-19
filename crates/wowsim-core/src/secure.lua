@@ -45,8 +45,9 @@ local function compile(owner, args, source)
     end
     return cache[source]
 end
+-- a snippet is Blizzard's secure code (security.lua's SIM_SECURE)
 local function run(f, owner, args, source, ...)
-    return compile(owner,args,source)(handle(f),handle(owner),...)
+    return SIM_SECURE(compile(owner,args,source),handle(f),handle(owner),...)
 end
 function methods:RunAttribute(name,...)
     local f = frames[self]
@@ -101,7 +102,7 @@ local function dispatch(f, script, fn, ...)
         local body = m.GetAttribute(f,key)
         if body then run(f,f,args,body,...) end
     end
-    if fn then fn(f,...) end
+    if fn then SIM_INSECURE(fn,f,...) end
     if stack then
         for i=1,#stack do
             local w = stack[i]

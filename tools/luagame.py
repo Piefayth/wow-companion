@@ -232,17 +232,12 @@ def execute_file(lua, path, rel, *args):
     return lua.execute(cached[2], *args)
 
 
-_UI_BC = None
-
-
 def ui(**kw):
-    """A fresh client runtime with the pinned widget vocabulary and deterministic frames."""
-    global _UI_BC
+    """A fresh client with the shared combat model installed over its widget methods."""
     lua = runtime(**kw)
     strict(lua)
-    if _UI_BC is None:
-        _UI_BC = bytecode(Path(HERE, "luagame_ui.lua").read_bytes(), "@luagame_ui.lua")
-    lua.execute(_UI_BC)
+    lua.globals().SIM_INSTALL_SECURITY = lua.compile((WOWSIM / "src/security.lua").read_bytes(), name="@security.lua")
+    execute_file(lua, Path(HERE, "luagame_ui.lua"), "luagame_ui.lua")
     return lua
 
 
@@ -296,7 +291,7 @@ def focus_lua():
         raise SystemExit("Engine.lua's manager() or WC.IsFocused was not found")
     return "\n".join([
         "WINDOW = CreateFrame('Frame', nil, UIParent) WELL = CreateFrame('Frame', nil, WINDOW)",
-        "GamepadMode = { FrameControlsManager = { isUIFocused = true, focusedFrame = WINDOW } }",
+        "GamepadMode = { FrameControlsManager = { isUIFocused = true, focusedFrame = WINDOW, FrameShown = function() end, FrameHidden = function() end } }",
         "InputUtil = { IsGamepadUIEnabled = function() return true end }",
         "do", parts[0].group(0), parts[1].group(0), "end", ""])
 

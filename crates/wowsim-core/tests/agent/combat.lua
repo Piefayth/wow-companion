@@ -19,10 +19,8 @@ for _, child in ipairs({ win:GetChildren() }) do
 end
 -- Single always-shown WCWindowMouseClose (no [combat] visibility driver!)
 assert(win.mouseClose and win.mouseClose:IsShown(), "WCWindowMouseClose must be shown out of combat too")
-for _, d in ipairs(DRIVERS) do
-	assert(d.frame ~= win.mouseClose, "WCWindowMouseClose must not need a [combat] visibility state driver")
-	assert(d.frame ~= _G.WCWinCross, "WCWinCross must not carry a redundant [combat] state driver")
-end
+assert(not SIM_SECURITY.driven(win.mouseClose), "WCWindowMouseClose must not need a [combat] visibility state driver")
+assert(not SIM_SECURITY.driven(_G.WCWinCross), "WCWinCross must not carry a redundant [combat] state driver")
 
 -- ============================================================================
 -- 2. SINGLE BINDING OWNER (w) + WCWindowState ON w.FrameGlow + /wc mousepreview (F1)
@@ -73,12 +71,9 @@ LEAVE_COMBAT()
 SWITCH_TO_MOUSE_REAL()
 assert(COUNT_BINDINGS(win) == 0 and win.windowState:GetAttribute("mouse") == true)
 ENTER_COMBAT()
-do
-	local prev = SECURE_EXEC
-	SECURE_EXEC = true
+SIM_SECURE(function()
 	for _ = 1, 2 do UIParent:Hide() UIParent:Show() end
-	SECURE_EXEC = prev
-end
+end)
 assert(COUNT_BINDINGS(win) == 0, "Mouse-mode Alt-Z in combat must keep 0 bindings via WCWindowState mouse attr!")
 LEAVE_COMBAT()
 SWITCH_TO_GAMEPAD_REAL()
@@ -280,26 +275,20 @@ START_FOCUS(win)
 win.SelectTab("Errands")
 assert(UI_PANEL_LEFT == win and COUNT_BINDINGS(win) == 11)
 ENTER_COMBAT()
-do
-	local prev = SECURE_EXEC
-	SECURE_EXEC = true
+SIM_SECURE(function()
 	UIParent:Hide()
 	assert(COUNT_BINDINGS(win) == 0, "Alt-Z #1 UIParent:Hide must clear all 11 bindings")
 	UIParent:Show() -- fires UI.TopLevelParentShown -> CloseAllWindows() -> HideUIPanel(win)
-	SECURE_EXEC = prev
-end
+end)
 assert(not win:IsShown() and UI_PANEL_LEFT == nil and COUNT_BINDINGS(win) == 0,
 	"Alt-Z #2 on ShowUIPanel-opened window closes cleanly via Blizzard CloseAllWindows with 0 bindings!")
 assert(win:GetAttribute("tab") == "Errands" and win.cursorAnchor.points[#win.cursorAnchor.points][2] == errSpotBefore,
 	"CloseAllWindows on Alt-Z #2 must preserve active tab and cursorAnchor for reopen!")
 -- Reopen in combat via WCTalkKey (Minus tap: ticks < 2 -> window:Show(), bypassing ShowUIPanel)
-do
-	local prev = SECURE_EXEC
-	SECURE_EXEC = true
+SIM_SECURE(function()
 	_G.WCTalkKey:Click("LeftButton", true)
 	_G.WCTalkKey:Click("LeftButton", false)
-	SECURE_EXEC = prev
-end
+end)
 assert(win:IsShown() and UI_PANEL_LEFT == nil, "WCTalkKey Minus tap must reopen win in combat")
 START_FOCUS(win) -- Blizzard GamepadBaseDialog_OnShow -> FrameShown -> StartFocus
 assert(COUNT_BINDINGS(win) == 11 and win:GetAttribute("tab") == "Errands",
@@ -309,16 +298,13 @@ assert(win.cursorAnchor.points[#win.cursorAnchor.points][2] == errSpotBefore,
 
 -- Path B: Window opened via WCTalkKey in combat (UI_PANEL_LEFT == nil, as in Check 0) -> 5x Alt-Z rapid flicker.
 -- CloseAllWindows has no left panel to hide, so win stays shown and recovers all 11 bindings cleanly!
-do
-	local prev = SECURE_EXEC
-	SECURE_EXEC = true
+SIM_SECURE(function()
 	for _ = 1, 5 do
 		UIParent:Hide()
 		assert(COUNT_BINDINGS(win) == 0, "Alt-Z UIParent:Hide must clear bindings")
 		UIParent:Show()
 	end
-	SECURE_EXEC = prev
-end
+end)
 assert(win:IsShown() and COUNT_BINDINGS(win) == 11, "Alt-Z flicker recovery must restore all 11 bindings")
 assert(win:GetAttribute("tab") == "Errands", "Alt-Z flicker must preserve active tab")
 assert(win.cursorAnchor.points[#win.cursorAnchor.points][2] == errSpotBefore,
@@ -335,7 +321,7 @@ LOCKDOWN = false
 RESTRICTED[Enum.AddOnRestrictionType.Combat] = false
 FIRE("PLAYER_REGEN_ENABLED")
 FIRE("ADDON_RESTRICTION_STATE_CHANGED", Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionState.Inactive)
-SET_COMBAT_DRIVER(false)
+SIM_SECURITY.combat()
 for _ = 1, 4 do tickWindowKeys(0.05) end
 assert(COUNT_BINDINGS(win) == 11 and EFFECTIVE_BUTTON("PAD1") == "WCWinCross" and EFFECTIVE_BUTTON("PAD2") == "WCWinBack")
 WC.ConvMenu.Close()
@@ -380,10 +366,10 @@ assert(win:GetAttribute("tab") == "Chat")
 assert(win.cursorAnchor.points[#win.cursorAnchor.points][2] == win, "Counter -> Chat resets win.cursorAnchor to win")
 
 -- Late AddTab under lockdown defers and materializes parentless after regen
-PARENTED_IN_COMBAT = 0
+local refusedBefore = #SIM_REFUSED
 local lateRan = false
 WC.Window.AddTab("LateTab", function() lateRan = true end, { combat = true })
-assert(PARENTED_IN_COMBAT == 0 and not lateRan)
+assert(#SIM_REFUSED == refusedBefore and not lateRan)
 CHECK_LATE_TAB_PARENTED = true
 LEAVE_COMBAT()
 CHECK_LATE_TAB_PARENTED = false
@@ -627,29 +613,26 @@ ShowUIPanel(win)
 START_FOCUS(win)
 assert(pRoot:IsShown())
 ENTER_COMBAT()
-do
-	local prev = SECURE_EXEC
-	SECURE_EXEC = true
+SIM_SECURE(function()
 	UIParent:Hide()
 	UIParent:Show()
-	SECURE_EXEC = prev
-end
+end)
 assert(not win:IsShown() and not pRoot:IsShown() and #GamepadMode.FrameControlsManager.shownFrames == 0 and TOTAL_BINDINGS() == 0,
 	"Alt-Z Path A CloseAllWindows in combat must hide BOTH Log and Panel with 0 ghost frames and 0 bindings")
--- Alt-Z Path B (opened via WCTalkKey in combat -> UIParent:Hide() flicker) keeps BOTH open and restores bindings!
+-- The key opens the siblings outside the panel manager. Both dialogs report OnShow again
+-- when UIParent returns. The last one shown gets the bindings.
 WCTalkKey:Click("LeftButton", true) WCTalkKey:Click("LeftButton", false)
 assert(win:IsShown() and pRoot:IsShown() and GamepadMode.FrameControlsManager.focusedFrame == win and COUNT_BINDINGS(win) == 11)
-do
-	local prev = SECURE_EXEC
-	SECURE_EXEC = true
+SIM_SECURE(function()
 	UIParent:Hide()
 	assert(win:IsShown() and pRoot:IsShown(), "UIParent:Hide flicker must NOT permanently hide Panel")
 	assert(TOTAL_BINDINGS() == 0)
 	UIParent:Show()
-	SECURE_EXEC = prev
-end
-assert(win:IsShown() and pRoot:IsShown() and COUNT_BINDINGS(win) == 11,
-	"Alt-Z Path B flicker must preserve BOTH Log and Panel and restore bindings")
+end)
+assert(win:IsShown() and pRoot:IsShown() and WC.Panel.Focused())
+assert(COUNT_BINDINGS(pRoot) == 11 and TOTAL_BINDINGS() == 11)
+assert(GamepadMode.FrameControlsManager:FocusPreviousFrame() and WC.IsFocused(win))
+assert(COUNT_BINDINGS(win) == 11 and TOTAL_BINDINGS() == 11)
 LEAVE_COMBAT()
 WC.Panel.Close()
 assert(not pRoot:IsShown())

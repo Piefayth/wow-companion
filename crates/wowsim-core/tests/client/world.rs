@@ -90,12 +90,6 @@ impl Session<'_> {
         self.lua("CreateFrame=originalCreate assert(#draws==0,draws[1])");
         self.clean();
     }
-    fn audit_client(&mut self) {
-        self.lua("WowCompanion_TaintAudit.Start()");
-        self.frames(120);
-        self.lua("local r=WowCompanion_TaintAudit.result assert(r.done and #r.hits==0,r.hits[1])");
-        self.clean()
-    }
     fn boot_group(&mut self) {
         let names = self.pack.boot(self.sim, 3, None).unwrap();
         let set: BTreeSet<_> = names.iter().collect();
@@ -293,12 +287,16 @@ secBtn:SetAttribute("type", "macro")
 secBtn:SetAttribute("macrotext", "/wave")
 drvFrame = CreateFrame("Frame", "M3DrvFrame", UIParent)
 RegisterStateDriver(drvFrame, "visibility", "[combat] hide; show")
-assert(drvFrame:IsShown())"#,
+assert(drvFrame:IsShown())
+local listen=CreateFrame("Frame")
+listen:RegisterEvent("ADDON_ACTION_BLOCKED")
+blocked={}
+listen:SetScript("OnEvent",function(_,_,addon,what) table.insert(blocked,what) end)"#,
         );
         s.sim.combat(true).unwrap();
         s.lua("assert(not drvFrame:IsShown())");
         s.clean();
-        for code in [
+        let changes = [
             "secBtn:Show()",
             "secBtn:Hide()",
             "secBtn:SetPoint('CENTER')",
@@ -307,35 +305,35 @@ assert(drvFrame:IsShown())"#,
             "secBtn:SetParent(drvFrame)",
             "secBtn:SetAttribute('macrotext','/dance')",
             "secBtn:Disable()",
-        ] {
-            let err = s.sim.exec(code).unwrap_err();
-            assert!(
-                err.to_string().contains("ADDON_ACTION_BLOCKED"),
-                "{code}: {err}"
-            );
+        ];
+        for (i, code) in changes.iter().enumerate() {
+            s.lua(code);
+            s.lua(&format!(
+                "assert(#blocked=={0} and #SIM_REFUSED=={0} and SIM_REFUSED[{0}]=='ADDON_ACTION_BLOCKED: '..blocked[{0}])",
+                i+1
+            ));
         }
+        s.lua(r#"assert(secBtn:IsShown() and secBtn:IsEnabled() and secBtn:GetNumPoints()==0)
+assert(secBtn:GetWidth()==40 and secBtn:GetHeight()==20 and secBtn:GetScale()==1)
+assert(secBtn:GetParent()==UIParent and secBtn:GetAttribute("macrotext")=="/wave")"#);
         s.sim.combat(false).unwrap();
         s.lua("assert(drvFrame:IsShown()) secBtn:SetSize(60,30) secBtn:SetAttribute('macrotext','/cheer') assert(secBtn:GetWidth()==60)");
+        s.lua(r#"local n=#SIM_REFUSED
+ReloadUI()
+assert(#SIM_REFUSED==n+1 and SIM_REFUSED[n+1]=="ADDON_ACTION_BLOCKED: Reload()" and blocked[n+1]=="Reload()")"#);
     });
     core(|s| {
         s.lua(
             r#"AddBagItem(8170,5) OpenHouse() Listings({1,8170,5,100,200})
-OpenMerchant({{id=14047,count=1,cost=100}},0)
-hwBtn = CreateFrame("Button", "M3HwBtn", UIParent, "SecureActionButtonTemplate")
-hwBtn:SetAttribute("type", "macro")
-hwBtn:SetAttribute("macrotext", "/say hi")
-HW_CLICKED = 0
-hwBtn:SetScript("OnClick", function() HW_CLICKED = HW_CLICKED + 1 end)"#,
+OpenMerchant({{id=14047,count=1,cost=100}},0)"#,
         );
         for code in [
-            "ReloadUI()",
             "PlaceAuctionBid('list',1,200)",
             "StartAuction(100,200,3,1,1)",
             "CancelAuction(1)",
             "SendMail('Alt','Hi','Body')",
             "BuyMerchantItem(1,1)",
             "C_Container.UseContainerItem(0,2)",
-            "hwBtn:Click()",
         ] {
             let err = s.sim.exec(code).unwrap_err();
             assert!(
@@ -343,11 +341,9 @@ hwBtn:SetScript("OnClick", function() HW_CLICKED = HW_CLICKED + 1 end)"#,
                 "{code}: {err}"
             );
         }
-        s.hardware("hwBtn:Click()");
-        s.lua("assert(HW_CLICKED==1)");
         s.hardware("BuyMerchantItem(1,1)");
         s.lua("assert(GetItemCount(14047)==1)");
-        s.clean()
+        s.clean();
     })
 }
 #[test]
