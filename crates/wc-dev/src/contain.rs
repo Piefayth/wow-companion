@@ -15,7 +15,6 @@ use std::{
     path::{Component, Path, PathBuf, Prefix},
     process::{Command, Stdio},
     ptr::null_mut,
-    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 
@@ -510,34 +509,21 @@ fn off_system_temp_root(current_temp: Option<&Path>, candidates: &[PathBuf], sys
     non_system_dir(candidates, system_drive, "wc-tmp")
 }
 
-struct JobTemp(Option<PathBuf>);
-
-impl Drop for JobTemp {
-    fn drop(&mut self) {
-        if let Some(dir) = self.0.take() {
-            let _ = std::fs::remove_dir_all(dir);
-        }
-    }
-}
-
-/// Give `cmd` a per-job `TEMP`/`TMP` off the system drive when needed, deleted on drop after the
-/// job object closes. Keeps `link.exe`, `rustc`, and test temp directories off `C:`.
-fn assign_job_temp(cmd: &mut Command) -> JobTemp {
-    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+/// Point `cmd`'s `TEMP`/`TMP` at the permanent off-system temp root (`S:\wc-tmp`) when `TEMP` is
+/// unset or on the system drive. Never uses an ephemeral deleted-on-drop directory: any detached
+/// daemon (`sccache`, `wc-tickets`) spawned inside the build inherits `TEMP` and outlives the job.
+fn assign_job_temp(cmd: &mut Command) {
     if cmd.get_envs().any(|(k, v)| k.eq_ignore_ascii_case("TEMP") && v.is_some()) {
-        return JobTemp(None);
+        return;
     }
     let system_drive = std::env::var("SYSTEMDRIVE").unwrap_or_else(|_| "C:".into());
     let current = std::env::var_os("TEMP").filter(|v| !v.is_empty()).map(PathBuf::from);
     let Some(root) = off_system_temp_root(current.as_deref(), &default_cache_candidates(), &system_drive) else {
-        return JobTemp(None);
+        return;
     };
-    let dir = root.join(format!("j-{}-{}", std::process::id(), NEXT_TEMP.fetch_add(1, Ordering::Relaxed)));
-    if std::fs::create_dir_all(&dir).is_err() {
-        return JobTemp(None);
+    if std::fs::create_dir_all(&root).is_ok() {
+        cmd.env("TEMP", &root).env("TMP", &root);
     }
-    cmd.env("TEMP", &dir).env("TMP", &dir);
-    JobTemp(Some(dir))
 }
 
 /// Run `cmd` contained, as long as it takes: it holds no ticket, so no time limit is its own
@@ -557,9 +543,7 @@ pub fn run_on_ticket(cmd: &mut Command) -> Result<Stats> {
 fn measure(cmd: &mut Command, each: usize, total: Option<usize>, limit: Option<Duration>) -> Result<Stats> {
     const SUSPENDED: u32 = 4;
     ensure_cache_server(cmd);
-    // Declared before `owned`, so `owned` drops first (after active == 0) and `_job_temp` removes
-    // the per-job temp folder once every process in the job is gone.
-    let _job_temp = assign_job_temp(cmd);
+    assign_job_temp(cmd);
     let start = Instant::now();
     let owned = job::create(each, total)?;
     let job = owned.as_raw_handle();

@@ -155,9 +155,32 @@ pub fn sweep_archived(store: &Store, now_ts: u64) -> Result<Vec<String>> {
     Ok(deleted)
 }
 
-/// One pass: sweep expired archived cards (when not paused), record lost jobs, then launch every
-/// job the plan allows.
+/// Remove stale entries inside `store.root/tmp` older than `max_age` without ever removing the
+/// `tmp` directory itself (shared daemons like `sccache` keep `TEMP` pointing there).
+fn sweep_tmp(store: &Store, max_age: std::time::Duration) {
+    let Ok(entries) = std::fs::read_dir(store.root.join("tmp")) else { return };
+    for entry in entries.flatten() {
+        let stale = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age >= max_age);
+        if stale {
+            let path = entry.path();
+            if path.is_dir() {
+                let _ = std::fs::remove_dir_all(path);
+            } else {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+}
+
+/// One pass: sweep expired archived cards (when not paused) and stale temp entries, record lost
+/// jobs, then launch every job the plan allows.
 pub fn tick(store: &Store, launcher: &mut dyn Launcher, hold: Option<&str>) -> Result<()> {
+    sweep_tmp(store, std::time::Duration::from_secs(2 * 3600));
     if !store.paused() {
         let _ = sweep_archived(store, crate::store::now());
     }
