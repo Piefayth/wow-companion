@@ -224,6 +224,7 @@
   .track { display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); column-gap: 6px; margin-top: 8px; }
   .tk { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; color: var(--muted); }
   .tk::before { content: ""; display: block; height: 4px; border-radius: 2px; background: #2a3240; margin-bottom: 6px; }
+  .tk i { display: block; font-style: normal; font-weight: 400; font-family: var(--mono); font-size: 11px; color: var(--muted); }
   .tk.done { color: var(--green-t); } .tk.done::before { background: var(--green); }
   .tk.now { color: var(--blue-t); font-weight: 600; } .tk.now::before { background: var(--blue); }
   .tk.fail { color: var(--red-t); font-weight: 600; } .tk.fail::before { background: var(--red); }
@@ -693,7 +694,13 @@ function stepStates(c) {
 }
 function trackHtml(c) {
   const steps = stepStates(c);
-  return `<div class="track" style="--n:${Math.max(4, steps.length)}">${steps.map(st => `<span class="tk ${st.st}">${esc(st.label)}</span>`).join('')}</div>`;
+  const s = c.state;
+  return `<div class="track" style="--n:${Math.max(4, steps.length)}">${steps.map(st => {
+    const secs = st.kind ? ((c.spent && c.spent[st.kind]) || 0) + (s.running && s.running.kind === st.kind && c.live ? now() - c.live.started_at : 0) : 0;
+    const runs = st.tally && s.tally ? s.tally[st.tally] : 0;
+    const meta = secs || runs > 1 ? `<i>${secs ? fmtDur(secs) : ''}${runs > 1 ? ` ×${runs}` : ''}</i>` : '';
+    return `<span class="tk ${st.st}">${esc(st.label)}${meta}</span>`;
+  }).join('')}</div>`;
 }
 
 const agentOf = cli => STATE.agents.find(a => a.cli === cli);
