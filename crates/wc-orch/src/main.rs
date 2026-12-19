@@ -57,12 +57,7 @@ enum Cmd {
         n: usize,
     },
     /// Reopen a card waiting on you (decide or parked) with a fresh budget.
-    Grant {
-        id: String,
-        #[arg(long)]
-        attach: Vec<PathBuf>,
-        answer: Vec<String>,
-    },
+    Grant { id: String, answer: Vec<String> },
     /// Attach one or more image files to a card for the agent to see.
     Attach {
         id: String,
@@ -224,10 +219,7 @@ fn main() -> Result<()> {
                 println!("[{}] ({}) {}", l.ts, l.kind, l.msg);
             }
         }
-        Cmd::Grant { id, attach, answer } => {
-            commands::attach_files(&store, &id, &attach)?;
-            commands::grant(&store, &id, Some(answer.join(" ")).filter(|a| !a.trim().is_empty()))?;
-        }
+        Cmd::Grant { id, answer } => commands::grant(&store, &id, Some(answer.join(" ")).filter(|a| !a.trim().is_empty()))?,
         Cmd::Attach { id, files } => {
             for att in commands::attach_files(&store, &id, &files)? {
                 println!("{}", att.name);

@@ -49,7 +49,6 @@ pub fn attachment_mimes() -> Vec<&'static str> {
 
 /// Moved staged files that can be rolled back if persisting `queue.toml` fails afterward.
 pub struct StagedCommit {
-    pub attachments: Vec<Attachment>,
     moves: Vec<(PathBuf, PathBuf)>,
     dir: PathBuf,
     dir_existed: bool,
@@ -305,7 +304,7 @@ impl Store {
         self.root.join("attachments").join(id)
     }
 
-    /// Every valid image attached to card `id`, sorted by filename (upload order).
+    /// Every valid image attached to card `id`, sorted by upload sequence number then filename.
     pub fn attachments(&self, id: &str) -> Vec<Attachment> {
         if !safe_segment(id) {
             return Vec::new();
@@ -325,7 +324,12 @@ impl Store {
                 Some(Attachment { name, mime: mime.into(), bytes: meta.len() })
             })
             .collect();
-        out.sort_by(|a, b| a.name.cmp(&b.name));
+        out.sort_by(|a, b| {
+            attachment_seq(&a.name)
+                .unwrap_or(u32::MAX)
+                .cmp(&attachment_seq(&b.name).unwrap_or(u32::MAX))
+                .then_with(|| a.name.cmp(&b.name))
+        });
         out
     }
 
@@ -396,13 +400,13 @@ impl Store {
         let dir = self.attachments_dir(id);
         let dir_existed = dir.exists();
         if staged_names.is_empty() {
-            return Ok(StagedCommit { attachments: Vec::new(), moves: Vec::new(), dir, dir_existed });
+            return Ok(StagedCommit { moves: Vec::new(), dir, dir_existed });
         }
         if !safe_segment(id) {
             bail!("invalid card id {id:?}");
         }
         let tmp = self.root.join("tmp");
-        let mut sources: Vec<(PathBuf, &str, &str, u64)> = Vec::with_capacity(staged_names.len());
+        let mut sources: Vec<(PathBuf, &str)> = Vec::with_capacity(staged_names.len());
         for staged in staged_names {
             if !safe_segment(staged) {
                 bail!("invalid staged attachment {staged:?}");
@@ -410,25 +414,20 @@ impl Store {
             let Some(tail) = strip_staged_prefix(staged) else {
                 bail!("invalid staged attachment {staged:?}");
             };
-            let Some(mime) = mime_for_name(staged) else {
+            if mime_for_name(staged).is_none() {
                 bail!("unsupported staged attachment {staged:?}");
-            };
+            }
             let src = tmp.join(staged);
             let meta = fs::metadata(&src).with_context(|| format!("missing staged attachment {staged}"))?;
             if !meta.is_file() {
                 bail!("missing staged attachment {staged}");
             }
-            sources.push((src, tail, mime, meta.len()));
+            sources.push((src, tail));
         }
         fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
         let mut next = next_attachment_seq(&dir);
-        let mut commit = StagedCommit {
-            attachments: Vec::with_capacity(sources.len()),
-            moves: Vec::with_capacity(sources.len()),
-            dir: dir.clone(),
-            dir_existed,
-        };
-        for (src, tail, mime, bytes) in sources {
+        let mut commit = StagedCommit { moves: Vec::with_capacity(sources.len()), dir: dir.clone(), dir_existed };
+        for (src, tail) in sources {
             let name = format!("{next:02}-{tail}");
             next += 1;
             let dst = dir.join(&name);
@@ -437,7 +436,6 @@ impl Store {
                 return Err(e).with_context(|| format!("moving staged attachment to {id}/{name}"));
             }
             commit.moves.push((src, dst));
-            commit.attachments.push(Attachment { name, mime: mime.into(), bytes });
         }
         Ok(commit)
     }
@@ -526,13 +524,17 @@ fn mime_for_name(name: &str) -> Option<&'static str> {
     IMAGE_FORMATS.iter().find(|f| f.exts.contains(&ext.as_str())).map(|f| f.mime)
 }
 
+fn attachment_seq(name: &str) -> Option<u32> {
+    name.split('-').next()?.parse().ok()
+}
+
 fn next_attachment_seq(dir: &Path) -> u32 {
     fs::read_dir(dir)
         .ok()
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|e| e.file_name().to_str()?.split('-').next()?.parse::<u32>().ok())
+        .filter_map(|e| attachment_seq(e.file_name().to_str()?))
         .max()
         .unwrap_or(0)
         + 1
@@ -702,11 +704,19 @@ mod tests {
         // Staging and committing moves staged files atomically into attachments/<id>/.
         let staged = store.stage_attachment("shot.png", png)?;
         assert!(staged.name.starts_with("staged-") && store.root.join("tmp").join(&staged.name).is_file());
-        let commit = store.locked(|| store.commit_staged_holding_lock("c3", std::slice::from_ref(&staged.name)))?;
-        assert_eq!(commit.attachments.len(), 1);
-        assert!(commit.attachments[0].name.starts_with("01-shot-") && commit.attachments[0].name.ends_with(".png"));
+        store.locked(|| store.commit_staged_holding_lock("c3", std::slice::from_ref(&staged.name)))?;
+        let c3 = store.attachments("c3");
+        assert_eq!(c3.len(), 1);
+        assert!(c3[0].name.starts_with("01-shot-") && c3[0].name.ends_with(".png"));
         assert!(!store.root.join("tmp").join(&staged.name).exists());
         assert!(store.locked(|| store.commit_staged_holding_lock("c3", &["../evil.png".into()])).is_err());
+
+        // Sequence sorting orders numerically past 99 (`11-...` before `100-...`) and puts unnumbered last.
+        fs::write(store.attachments_dir("c3").join("11-mid.png"), png)?;
+        fs::write(store.attachments_dir("c3").join("100-late.png"), png)?;
+        fs::write(store.attachments_dir("c3").join("manual.png"), png)?;
+        let ordered: Vec<String> = store.attachments("c3").into_iter().map(|a| a.name).collect();
+        assert_eq!(ordered, vec![c3[0].name.clone(), "11-mid.png".into(), "100-late.png".into(), "manual.png".into()]);
 
         // If a later rename fails mid-batch (duplicate staged name fails on second move), earlier moves roll back.
         let s1 = store.stage_attachment("one.png", png)?;
