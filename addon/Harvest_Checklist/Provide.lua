@@ -196,7 +196,7 @@ WC.Provide("nav", "Compendium", {
 		end
 		if match then return match.surfaces, match.visits, {x=pin.x,y=pin.y} end
 		local only = anchors[1]
-		if named and only and not anchors[2] and only.spot and only.surfaces then
+		if named and only and not anchors[2] and only.spot then
 			return only.surfaces, only.visits, {x=only.x/m.w*100, y=only.y/m.h*100}
 		end
 	end,

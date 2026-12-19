@@ -85,6 +85,20 @@ local repair=S.anchors(sub.placed,MAP,e,"repair")
 assert(#sub.placed.spots>=2 and #repair==1 and repair[1].surfaces[1].z==17)
 local merchant=S.anchors(sub.placed,MAP,e,"vendor")
 assert(#merchant==2 and merchant[1].surfaces[1].z~=merchant[2].surfaces[1].z)
+for _,pick in ipairs({"reagent","general","food"}) do
+    local s=assert(S.surfaces(e,MAP,pick),pick)
+    assert(#s==2,pick)
+    local a=S.anchors(sub.placed,MAP,e,pick)
+    assert(#a==2 and a[1].surfaces and a[2].surfaces,pick)
+end
+HARVEST_ON({kind="interaction",src="npc",id=99008,what="trainer",
+    map=MAP,art=2169,x=400,y=500,inst=inst,north=50,west=40,z=29,ze=0.1})
+local trainer = S.entry("npc",99008)
+for _,pick in ipairs({"class","profession","pet","riding"}) do
+    local s=assert(S.surfaces(trainer,MAP,pick),pick)
+    assert(#s==1 and s[1].z==29,pick)
+end
+assert(not S.surfaces(trainer,MAP,"vendor") and not S.surfaces(trainer,MAP,"reagent"))
 WowCompanionCompendium.BookGuide.start(sub)
 assert(pin and pin.npc==8 and pin.surfaces[1].z==17 and math.abs(pin.x-30)<1e-5)
 arrived=true

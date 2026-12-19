@@ -6,7 +6,8 @@
 -- Start a fix outside combat with DungeonNav's locator idle (player approval
 -- to borrow super-tracking, 2026-12-04). Restore the top selection last. A new
 -- selection interrupts the fix and takes precedence. Pending restores survive
--- dev-load and wait out combat. The fix owns its journal line until completion.
+-- dev-load and wait out combat. The fix owns its journal line until completion,
+-- and a waiting request holds that reservation until transient blocks clear.
 local H = Harvest
 local M = H.Model
 
@@ -124,13 +125,19 @@ local function retry()
 	return true
 end
 
+local function blocked()
+	if GameTooltip and GameTooltip:IsShown() then return "tooltip" end
+	if DungeonNavLocator and DungeonNavLocator.IsRunning and DungeonNavLocator.IsRunning() then return "dungeonnav" end
+end
+
 local function finish(reason)
 	local j = state.job
 	if not j then return end
-	state.job, state.pending = nil, j
+	state.job = nil
+	if j.kept then state.pending = j end
 	frame:Hide()
 	local z, ze
-	if reason ~= "PLAYER_REGEN_DISABLED" and retry() and not reason then
+	if j.kept and reason ~= "PLAYER_REGEN_DISABLED" and retry() and not reason then
 		local ok
 		ok, z, ze = pcall(M.Height, j.readings)
 		if not ok then z, ze = nil, nil H.Count("height.failed") end
@@ -149,13 +156,22 @@ H.Hook("close", "Height", H.CancelHeight)
 
 local function step()
 	local job = state.job
-	if not job or GetTime() == job.set then return end
-	local a = job.anchors[job.n]
-	if InCombatLockdown() or not ours(a.id) then return finish("interrupted") end
+	if not job or (job.kept and GetTime() == job.set) then return end
+	if InCombatLockdown() then return finish("interrupted") end
 	local inst,x,y = H.World()
 	if inst ~= job.inst or ((job.stationary or job.rec) and (x ~= job.x or y ~= job.y))
 		or H.Read("height.falling", IsFalling()) ~= false
 		or H.Read("height.map", C_Map.GetBestMapForUnit("player")) ~= job.map then return finish("moved") end
+	if not job.kept then
+		if blocked() then return end
+		local top = C_SuperTrack.GetHighestPrioritySuperTrackingType()
+		if top and not KEPT[top] then return finish("interrupted") end
+		job.kept = remember()
+		track(job, job.anchors[1].id)
+		return
+	end
+	local a = job.anchors[job.n]
+	if not ours(a.id) then return finish("interrupted") end
 	job.x, job.y = x, y
 	local d = H.Read("height.d", C_Navigation.GetDistance())
 	if d and d > 0 then
@@ -182,13 +198,13 @@ frame:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_REGEN_ENABLED" then retry() else finish(event) end
 end)
 
-function H.Height(done, rec, stationary)
+function H.Height(done, rec, stationary, wait)
 	if state.job then return false, "busy" end
 	if rec and (not H.Recording() or not H.Started()) then return false, "inactive" end
 	if InCombatLockdown() then return false, "fight" end
 	if not retry() then return false, "restore" end
-	if GameTooltip and GameTooltip:IsShown() then return false, "tooltip" end
-	if DungeonNavLocator and DungeonNavLocator.IsRunning and DungeonNavLocator.IsRunning() then return false, "dungeonnav" end
+	local why = blocked()
+	if why and not wait then return false, why end
 	local top = C_SuperTrack.GetHighestPrioritySuperTrackingType()
 	if top and not KEPT[top] then return false, "tracked." .. tostring(KINDS[top] or top) end
 	local inst,x,y = H.World()
@@ -205,9 +221,14 @@ function H.Height(done, rec, stationary)
 	table.sort(near, function(a, b) return a.h < b.h end)
 	for i = COUNT + 1, #near do near[i] = nil end
 	local job = { inst=inst, x=x, y=y, map=H.Read("height.map", C_Map.GetBestMapForUnit("player")), time=GetTime(),
-		anchors=near, n=1, readings={}, stationary=stationary, rec=rec~=nil, kept=remember(), done=done }
+		anchors=near, n=1, readings={}, stationary=stationary, rec=rec~=nil, done=done }
 	if rec and not H.Write(rec, job) then return false, "busy" end
 	state.job = job
+	if why then
+		frame:Show()
+		return true, why
+	end
+	job.kept = remember()
 	if pcall(track, job, near[1].id) then frame:Show() else finish("error") end
 	return true
 end
