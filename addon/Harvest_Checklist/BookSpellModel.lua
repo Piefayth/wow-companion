@@ -31,10 +31,14 @@ function M.spec(id,name,right,kinds,seen,subtext)
 	return setmetatable({kind="door",spell=id,name=name,resolve=spellDetails,right=right,
 		id=id,kinds=kinds,seen=seen,subtext=subtext}, spellAddress)
 end
+local function before(a, b)
+	if a.lower == b.lower then return a.id < b.id end
+	return a.lower < b.lower
+end
 local catalog
 -- Spell packs can be replaced independently of the journal. The name pass
 -- is shared by Home and the browser, started only on demand. Keep a dense
--- vector, avoiding a large hash resize and client calls for packed names.
+-- vector sorted once in before order, avoiding per-view sorts and client calls.
 function M.catalogue()
 	local src = C.Sources.Spells() or {}
 	local c = catalog
@@ -46,21 +50,25 @@ function M.catalogue()
 	local rev = H.Revision()
 	if not c.live or c.revision ~= rev then
 		c.live, c.extra, c.views, c.revision = {}, {}, {}, rev
+		c.liveAdded = nil
 		c.searches = setmetatable({},{__mode="v"})
 		c.count = c.base
 		for id, v in pairs(H.Evidence()) do
 			c.live[id] = {kinds=v.kinds, seen=v.seen}
 			if not S.Has(id) then
 				local name = R.SpellName(id) or ("Spell #" .. id)
-				c.extra[#c.extra+1] = M.spec(id,name,nil,v.kinds)
+				local r = M.spec(id,name,nil,v.kinds)
+				r.lower = C.Find.Lower(name)
+				c.extra[#c.extra+1] = r
 			end
 			if c.count and not c.verified[id] then c.count = c.count + 1 end
 		end
+		if #c.extra > 1 then table.sort(c.extra, before) end
 	end
 	return c
 end
 -- Check the clock between batches of cheap name comparisons.
-local SPELL_BATCH = 16
+local SPELL_BATCH = 64
 local function collect(c, pace)
 	if c.ready then return end
 	if not c.read then
@@ -69,13 +77,28 @@ local function collect(c, pace)
 			C.Spells.Each(function(id, name, kinds, seen, subtext)
 				if seen or FX.witnessOf(id) then
 					if seen then FX.indexSpell(id) end
-					verified[id], n = #c.rows + 1, n + 1
+					verified[id], n = true, n + 1
 				end
 				local rows = c.rows
-				rows[#rows + 1] = M.spec(id,name,nil,kinds,seen,subtext)
+				local r = M.spec(id,name,nil,kinds,seen,subtext)
+				r.lower = C.Find.Lower(name)
+				rows[#rows + 1] = r
 				if #rows % SPELL_BATCH == 0 then coroutine.yield() end
 			end)
-			c.verified, c.base, c.count, c.total = verified, n, n, #c.rows
+			local sort = WC.Sorting(c.rows, before)
+			while not WC.SortSome(sort, 400) do
+				c.sortShare = sort.share
+				coroutine.yield()
+			end
+			c.rows = sort.out
+			local vrows = {}
+			for i = 1, #c.rows do
+				local r = c.rows[i]
+				if verified[r.id] then vrows[#vrows + 1] = r end
+				if i % 512 == 0 then coroutine.yield() end
+			end
+			c.verifiedRows = vrows
+			c.verified, c.base, c.count, c.total, c.sortShare = verified, n, n, #c.rows, 1
 			for id in pairs(c.live) do if not verified[id] then c.count = c.count + 1 end end
 			return true
 		end)
@@ -86,6 +109,27 @@ local function collect(c, pace)
 		c.ready = done
 		if c.ready then c.read = nil else pace() end
 	end
+end
+local function liveAdded(c)
+	if c.liveAdded then return c.liveAdded end
+	local added = {}
+	for i = 1, #c.extra do added[i] = c.extra[i] end
+	local need
+	for id in pairs(c.live) do
+		if not c.verified[id] and S.Has(id) then
+			need = need or {}
+			need[id] = true
+		end
+	end
+	if need then
+		for i = 1, #c.rows do
+			local r = c.rows[i]
+			if need[r.id] then added[#added + 1] = r end
+		end
+	end
+	if #added > 1 then table.sort(added, before) end
+	c.liveAdded = added
+	return added
 end
 
 function M.row(id, name, right, source)
@@ -122,49 +166,80 @@ local function finish(items, recent)
 	end
 end
 
--- Share immutable spell rows across views. Each query owns its sort and membership.
-local function before(a, b)
-	if a.lower == b.lower then return a.id < b.id end
-	return a.lower < b.lower
-end
-local function build(c, request)
-	local function pace() if Store.spent() then coroutine.yield("frame") end end
-	collect(c,pace)
+-- Share pre-sorted spell rows across views. Each query filters in order without re-sorting.
+local function build(c, request, job)
+	local pace = Store.pace
+	collect(c, pace)
 	local text, filter = request.text, request.filter
 	local needle, mask = C.Find.Lower(text), S.Kinds[filter]
 	local source = request.source
+	local sourceMask = source and source ~= "monster" and S.Kinds[source] or nil
+	local monsterOnly = source == "monster"
 	local items = { field(text) }
 	local numeric = tonumber(needle)
-	local order = {}
-	for i=1,#c.rows+#c.extra do
-		local r = c.rows[i] or c.extra[i-#c.rows]
-		local live = c.live[r.id]
-		local kinds = live and bit.bor(r.kinds,live.kinds) or r.kinds
-		if (filter == "client" or c.verified[r.id] or live)
-			and (not mask or bit.band(kinds, mask) ~= 0)
-			and (not source or source == "monster" and (r.seen or live and live.seen)
-				or S.Kinds[source] and bit.band(kinds, S.Kinds[source]) ~= 0) then
-			r.lower = r.lower or C.Find.Lower(r.name)
-			if needle=="" or r.lower:find(needle,1,true) or r.id==numeric then order[#order+1] = r end
+	local primary = filter == "client" and c.rows or c.verifiedRows
+	local extra = filter == "client" and c.extra or liveAdded(c)
+	local liveMap = c.live
+	local out = 1
+	local fastAll = needle == "" and not mask and not source
+	local ni, nj = #primary, #extra
+	if fastAll then
+		local i = 1
+		for j = 1, nj do
+			local ex = extra[j]
+			local lo, hi = i, ni + 1
+			while lo < hi do
+				local mid = math.floor((lo + hi) * 0.5)
+				if before(primary[mid], ex) then lo = mid + 1 else hi = mid end
+			end
+			for k = i, lo - 1 do
+				out = out + 1
+				items[out] = primary[k]
+				if k % 4096 == 0 then request.at = out; pace() end
+			end
+			out = out + 1
+			items[out] = ex
+			i = lo
 		end
-		if i % SPELL_BATCH == 0 then request.at = i pace() end
-	end
-	local sort = WC.Sorting(order, before)
-	while not WC.SortSome(sort, 400) do request.share = sort.share pace() end
-	for i, r in ipairs(sort.out) do
-		items[i+1] = r
-		if i % 128 == 0 then pace() end
+		for k = i, ni do
+			out = out + 1
+			items[out] = primary[k]
+			if k % 4096 == 0 then request.at = out; pace() end
+		end
+	else
+		local i, j, step = 1, 1, 0
+		while i <= ni or j <= nj do
+			local r
+			if j > nj or (i <= ni and before(primary[i], extra[j])) then
+				r = primary[i]; i = i + 1
+			else
+				r = extra[j]; j = j + 1
+			end
+			local live = liveMap[r.id]
+			local kinds = live and bit.bor(r.kinds, live.kinds) or r.kinds
+			if (not mask or bit.band(kinds, mask) ~= 0)
+				and (not source or (monsterOnly and (r.seen or live and live.seen))
+					or (sourceMask and bit.band(kinds, sourceMask) ~= 0))
+				and (needle == "" or r.lower:find(needle, 1, true) or r.id == numeric) then
+				out = out + 1
+				items[out] = r
+			end
+			step = step + 1
+			if step % 256 == 0 then request.at = step; pace() end
+		end
 	end
 	finish(items)
-	Store.eachAsker(request.slot, function(who)
-		if type(who)=="table" and who.stage then who.stage(items,pace,who) end
-	end)
-	-- Publish in a fresh frame so laying out the viewport has the full slice.
-	coroutine.yield("frame")
+	if not (job and job.inline) then
+		Store.eachAsker(request.slot, function(who)
+			if type(who)=="table" and who.stage then who.stage(items,pace,who) end
+		end)
+	end
 	return function(askers)
 		request.items = items
-		for who in pairs(askers) do
-			if type(who)=="table" and who.spell==request and who.notify then who.notify("list") end
+		if not (job and job.inline) then
+			for who in pairs(askers) do
+				if type(who)=="table" and who.spell==request and who.notify then who.notify("list") end
+			end
 		end
 	end
 end
@@ -178,8 +253,8 @@ Store.registerLoader("spells", {
 	progress = function(_,_,reader)
 		local q = reader.spell
 		local c = q.catalog
-		-- Three phases: names, sort, membership.
-		return #c.rows + c.total * (q.share or 0) + (q.at or 0), 3 * c.total
+		-- Three phases: names, catalog sort, view filter.
+		return #c.rows + c.total * (c.sortShare or 0) + (q.at or 0), 3 * c.total
 	end,
 })
 
@@ -211,24 +286,31 @@ function M.list(ent)
 			if last and last.items then reader.lastSpells = last.items end
 			reader.spell, held = q, reader.lastSpells
 		end
-		if q.failed then
-			return { items = { field(text), { key = "error", note = "This page could not be calculated." } },
-				chips = chips, chip = filter, clear = text ~= "", failed = true }
-		end
-		items = q.items
-		if not items then
-			if not Store.reuse(reader, q.slot, Store.RANK.spells, q) then
-				local job = Store.want(reader,q.slot,Store.RANK.spells,function() return build(c,q) end,q,nil,
+		items = not q.failed and q.items or nil
+		if not q.failed and not items then
+			local job = Store.reuse(reader, q.slot, Store.RANK.spells, q)
+			if not job then
+				job = Store.want(reader,q.slot,Store.RANK.spells,function() return build(c,q,job) end,q,nil,
 					function() return c==M.catalogue() and q.live==c.live end)
 				job.label = q.slot
 				job.onError = function(err)
 					q.failed = tostring(err)
-					for who in pairs(job.askers) do
-						if type(who)=="table" and who.spell==q and who.notify then who.notify("list") end
+					if not job.inline then
+						for who in pairs(job.askers) do
+							if type(who)=="table" and who.spell==q and who.notify then who.notify("list") end
+						end
 					end
 				end
 			end
-			Store.wake()
+			if c.ready and Store.sliceLeft() then
+				Store.step(q.slot)
+				items = q.items
+			end
+			if not items and not q.failed then Store.wake() end
+		end
+		if q.failed then
+			return { items = { field(text), { key = "error", note = "This page could not be calculated." } },
+				chips = chips, chip = filter, clear = text ~= "", failed = true }
 		end
 	end
 	local shown = items

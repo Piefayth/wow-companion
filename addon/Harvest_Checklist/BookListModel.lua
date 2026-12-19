@@ -197,6 +197,7 @@ local function haulRows(t, out, sum)
 	if subtotal then sum.known = (sum.known or 0) + subtotal end
 	sum.missing = sum.missing + missing
 	for _, x in ipairs(drops) do
+		C.Checkpoint.Pace()
 		local vendor = x.basis == "vendor"
 		local why = vendor and "Vendor value" or x.basis and join(" · ", x.basis, "After auction cut", x.at and MK.ago(x.at))
 		if x.worth then
@@ -1163,7 +1164,7 @@ local function model(ent)
 		items = Zone.zoneQuestRows(place.arg)
 	elseif set == "market" then
 		chips = MK.CHIPS
-		items, waiting, right = MK.list(place, ent.filter, List.heldRow)
+		items, waiting, right = MK.list(place, ent.filter, List.heldRow, List.marketRow)
 	end
 	-- what the map showed of itself (Zone.mapSections) and packed quests on this zone, without waiting on Store.claimWork
 	if set == "zone" and type(place.arg) == "number" and (ent.filter or "all") == "all" then
@@ -1329,7 +1330,36 @@ local function buildModel(ent, links, prevItems)
 	result.awaited, result.wants = reader.awaited, wants
 	return result
 end
-function List.prepare(ent,links,reader)
+local function failedModel(place, ent)
+	return { items = { { key = "error", note = "This page could not be calculated." } },
+		chips = staticChips(place), chip = ent.filter or "all", failed = true,
+		awaited = {}, wants = { items = {}, spells = {}, quests = {}, npcs = {} } }
+end
+local function takeResult(q, ent, reader, home)
+	q.last,q.result,q.held = q.result,nil,nil
+	if q.last.input then ent.prepared = q.last end
+	if home then ent.homeFacts = q.last.homeFacts end
+	reader.awaited = q.last.awaited or {}
+	return q.last
+end
+-- Step inline only when the place's checkpoint inputs are already unpacked, so cold
+-- checkpoint clicks never decode SavedVariables blocks synchronously.
+local function isHot(place, map)
+	local set = place.set
+	if set == "spells" or set == "market" or set == "haul" or set == "haulhere" then return true end
+	if set == "zone" or set == "nearby" or B.TASKS[set] then
+		return map ~= nil and FX.cachedPosting("byMap", map) ~= nil
+	end
+	if place.kind == "home" then
+		if not C.Ready() then return false end
+		for _, p in ipairs(FX.HomePicks()) do
+			if not FX.cachedPosting("services", p.key) then return false end
+		end
+		return true
+	end
+	return false
+end
+function List.prepare(ent,links,reader,deadline)
 	local q = reader.request
 	local sameEnt = reader.place == ent
 	if not q or not sameEnt or not matches(q,ent,links) then
@@ -1361,15 +1391,12 @@ function List.prepare(ent,links,reader)
 	local home = place.kind=="home" and not FX.asked(reader.search)
 	-- A dependency can change between staging and the paint that consumes it.
 	if q.result and (home and homeCurrent(q.result) or not home and q.revision == reader.revision) then
-		q.last,q.result,q.held = q.result,nil,nil
-		if q.last.input then ent.prepared = q.last end
-		if home then ent.homeFacts = q.last.homeFacts end
-		reader.awaited = q.last.awaited or {}
-		if not home or not next(reader.awaited) or Store.finding(reader) then return q.last end
+		local res = takeResult(q, ent, reader, home)
+		if not home or not next(reader.awaited) or Store.finding(reader) then return res end
 	end
 	if not home and (not (q.tx and q.tx.restored) or place.kind=="chart" or place.kind=="map" or place.kind=="home") then
 		local prevItems = q.held and q.held.items or q.last and q.last.items or nil
-		local res = Store.read(reader, buildModel, ent, links, prevItems)
+		local res = Store.withSlice(deadline, Store.read, reader, buildModel, ent, links, prevItems)
 		q.last = res
 		return res
 	end
@@ -1385,15 +1412,14 @@ function List.prepare(ent,links,reader)
 	end
 	if q.failed then
 		reader.awaited = {}
-		return { items = { { key = "error", note = "This page could not be calculated." } },
-			chips = staticChips(place), chip = ent.filter or "all", failed = true,
-			awaited = {}, wants = { items = {}, spells = {}, quests = {}, npcs = {} } }
+		return failedModel(place, ent)
 	end
 	local slot = "model:"..tostring(reader)
 	reader.model = slot
 	if (not home or C.Ready()) and not Store.pending(slot) then
 		local input = snapshot(ent,links)
-		local job = Store.want(reader,slot,0,function()
+		local job
+		job = Store.want(reader,slot,0,function()
 			local map = place.set=="zone" and place.arg or place.set=="nearby" and input.map
 			C.Checkpoint.Slice(Store.pace)
 			local side,id = (place.key or ""):match("^(%a+):(%d+)$")
@@ -1404,17 +1430,28 @@ function List.prepare(ent,links,reader)
 			local result = buildModel(input, input.links)
 			result.input = input
 			C.Checkpoint.Slice(nil)
-			if reader.stage then reader.stage(result.items,Store.pace,reader) end
+			if not job.inline and reader.stage then reader.stage(result.items,Store.pace,reader) end
 			return function()
 				q.result, q.revision = result, revision
-				reader.notify("model")
+				if not job.inline then reader.notify("model") end
 			end
 		end,q,nil,q.current)
 		job.reader, job.label = reader, "model:" .. (place.id or place.set or place.kind or "?")
 		job.onError = function(err)
 			q.failed = tostring(err)
 			reader.awaited = {}
-			reader.notify("model")
+			if not job.inline then reader.notify("model") end
+		end
+	end
+	local hotMap = place.set == "zone" and place.arg or R.PlayerMap()
+	if deadline and Store.pending(slot) and isHot(place, hotMap) then
+		Store.step(slot, deadline)
+		if q.result and (home and homeCurrent(q.result) or not home and q.revision == reader.revision) then
+			return takeResult(q, ent, reader, home)
+		end
+		if q.failed then
+			reader.awaited = {}
+			return failedModel(place, ent)
 		end
 	end
 	local fallback = q.last or kept or q.held

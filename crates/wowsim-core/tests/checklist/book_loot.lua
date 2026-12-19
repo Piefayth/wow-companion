@@ -53,6 +53,15 @@ end
 WC.Market = { LISTING = "([^,;]+),([^,;]+),([^,;]+)[^;]*", Home = function() return "Horde" end, Neutral = function() return "Neutral" end,
 	Latest = function(h) return { taken = (NOW or 0) - 2400, items = { [101] = "20,370000,3;12,220000,4", [104] = "5,5000,2" } } end,
 	Series = function(h, id) if h == "Horde" and (id == 101 or id == 104) then return reads(id) end return {} end,
+	Lows = function(h, id, from)
+		local out = {}
+		if h == "Horde" and (id == 101 or id == 104) then
+			for _, r in ipairs(reads(id)) do
+				if r.taken >= (from or 0) and r.low > 0 then out[#out + 1] = r.low end
+			end
+		end
+		return out
+	end,
 	Evidence = function(h, id) if id == 101 then return { perDay = 60 } end end,
 	Archived = function() return {} end,
 	HasItem = function(_, id) return id == 101 or id == 104 or id == 105 end,

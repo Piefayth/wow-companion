@@ -312,6 +312,28 @@ function Store.eachAsker(slot, fn)
 	for who in pairs(j.askers) do fn(who) end
 end
 function Store.setSliceEnd(stop) Store.sliceEnd = stop end
+function Store.sliceLeft() return Store.sliceEnd > debugprofilestop() end
+function Store.withSlice(deadline, fn, ...)
+	if not deadline then return fn(...) end
+	local prev = Store.sliceEnd
+	Store.sliceEnd = deadline
+	local ok, a, b, c = pcall(fn, ...)
+	Store.sliceEnd = prev
+	if not ok then error(a, 0) end
+	return a, b, c
+end
+function Store.step(slot, deadline)
+	local j = jobs[slot]
+	if not j then return false end
+	local prev = Store.sliceEnd
+	local stop = deadline or Store.sliceEnd
+	if stop <= debugprofilestop() then return false end
+	j.inline = true
+	local done = WC.Step(j, stop)
+	j.inline = nil
+	Store.sliceEnd = prev
+	return done
+end
 Store.stats = Store.stats or {completed=0,cancelled=0,decoded=0,reused=0,raw=0,changes=0,patches=0}
 local stats = Store.stats
 function Store.countPatch() stats.patches = stats.patches + 1 end
@@ -2538,18 +2560,22 @@ do
 		if not visible() then return true end
 		Store.frameNo = WC.WorkStats.frames
 		local w = workLoaders
+		local more = false
 		for reader in pairs(readers) do
 			local top = reader.place
 			if reader.foreground and top then
 				for i = 1, #w do
-					if spent() then break end
+					if spent() then more = true; break end
 					local r = w[i]
-					if r.pending(top,reader) and r.work(top) then Store.dirty("list") end
+					if r.pending(top,reader) then
+						if r.work(top) then Store.dirty("list")
+						elseif r.pending(top,reader) then more = true end
+					end
 				end
-				reader.foreground()
+				if not spent() then reader.foreground() end
 			end
 		end
-		return true
+		return not more
 	end)
 	Store.zoneWarmers = Store.zoneWarmers or {}
 	function Store.registerZoneWarm(name, fn)

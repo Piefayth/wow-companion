@@ -52,6 +52,7 @@ assert(#chips==5 and chips[1].name=="Recent 4")
 for _,chip in ipairs(chips) do
     local k=chip.key
     measured(k,function() UI.setFilter(k) end)
+    assert(not UI.model.waiting, "expected first-frame spell chip " .. k)
     settle(k)
     local n=0
     if k=="recent" then n=4

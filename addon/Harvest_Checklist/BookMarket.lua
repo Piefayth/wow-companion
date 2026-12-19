@@ -356,7 +356,7 @@ function MK.yours()
 	end
 	return out
 end
-function MK.list(place, filter, heldRow)
+function MK.list(place, filter, heldRow, marketRow)
 	local Mk = Src.Market()
 	if not Mk then return { { note = "Prices not loaded", key = "note" } }, false end
 	local latest = MK.fresh()
@@ -403,9 +403,12 @@ function MK.list(place, filter, heldRow)
 		if #out == 0 then out[1] = { note = "None of yours read", key = "note" } end
 		return out, false, ("%s   %s"):format(MK.house(), MK.ago(latest.taken))
 	end
-	-- its rows not made yet: retain prior rows (SWR) or show a structured placeholder under the header bar
+	-- its rows not made yet: step within the active press slice, else retain prior rows (SWR) or show a placeholder
 	if not MK.queue then MK.queue = Mk.Items(MK.house()) end
 	local made = MK.made[filter]
+	if not made and marketRow and Store.sliceLeft() then
+		if MK.work(place, filter, marketRow) then made = MK.made[filter] end
+	end
 	if not made then
 		local held = MK.staleMade and MK.staleMade[filter]
 		return held or { { key = "pending", kind = "fact", name = Fmt.PENDING or "…", quiet = true } }, true
