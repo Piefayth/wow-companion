@@ -33,6 +33,78 @@ function CheckReads()
     assert(not problem, problem)
 end
 
+local serial, sample = 0, 0
+local function zoneMaps(count)
+    local maps = {}
+    for id = 1, 3000 do
+        local info = C_Map.GetMapInfo(id)
+        local w, h = C_Map.GetMapWorldSize(id)
+        if info and info.mapType == 3 and w > 0 and h > 0 then maps[#maps + 1] = id end
+        if #maps == count then break end
+    end
+    assert(#maps == count, "expected " .. count .. " zone maps")
+    return maps
+end
+
+-- Record one synchronous pass per map at fixed coordinates with `species` NPCs
+-- per map. Switching maps between records breaks the pass epoch cleanly.
+function RecordPass(mapCount, species, withKills)
+    local H, M = Harvest, Harvest.Model
+    local maps, kills = zoneMaps(mapCount), 0
+    local function ms() return math.floor(GetTime() * 1000) end
+    for zi, map in ipairs(maps) do
+        local rows, lives = {}, {}
+        for j = 1, species do
+            serial = serial + 1
+            local npc = 200000 + zi * 10 + j
+            local guid = ("Creature-0-1-%d-1-%d-%010X"):format(map, npc, serial)
+            lives[j] = { life = serial, npc = npc, guid = guid }
+            H.Write({ kind = "life", life = serial, npc = npc, guid = guid })
+            rows[j] = {
+                life = serial, npc = npc, dead = false, combat = false, tap = false,
+                threat = -1, near = 10, range = {}, mine = false, speed = 0, runspeed = 8,
+            }
+        end
+        sample = sample + 1
+        local rec = {
+            kind = "at", map = map, x = 500, y = 500, z = 10, ze = 0.5, art = map,
+            ms = ms(), sample = sample, mounted = false, eligible = true, loading = false,
+            restricted = false, complete = true, missing = 0, rows = rows,
+        }
+        H.PlateSettings(rec)
+        rec.nameplateMaxDistance = "45"
+        rec.nameplateShowAll, rec.nameplateShowEnemies, rec.nameplateShowFriendlyNpcs = "1", "1", "1"
+        rec.nameplateShowEnemyMinus, rec.nameplateShowOffscreen = "1", "1"
+        H.Write(rec)
+        if withKills then
+            local l = lives[1]
+            assert(M.Kill(H.Session(), l.guid, GetServerTime(), {
+                npc = l.npc, group = 0, map = map, x = 500, y = 500, ms = ms(),
+            }))
+            local repeats = M.Window(H.Session(), GetServerTime(), 0, { {
+                window = "kill", src = "npc", id = l.npc, guid = l.guid, group = 0,
+                map = map, x = 500, y = 500, copper = 100, items = { [10001] = 1 },
+            } })
+            assert(repeats == 0)
+            kills = kills + 1
+        end
+    end
+    return kills
+end
+
+function RecordChunks(chunks, mapCount, species, withKills)
+    local tick = debug.getregistry().dispatch.tick
+    local kills = 0
+    for c = 1, chunks do
+        if c > 1 then
+            tick(900)
+            while Harvest.HeightBusy() do tick(1 / 60) end
+        end
+        kills = kills + RecordPass(mapCount, species, withKills)
+    end
+    return kills
+end
+
 function CheckJournal(n, restored, kills)
     local cut, chunks, _, m = Harvest.Chunks()
     local cp = HarvestChecklistDB.checkpoint
@@ -83,26 +155,43 @@ function Survey()
     debug.counter()
 end
 
-function GridCells(chunks)
+-- Snapshot encoded exposure (one per source:map, no Y) and passes (one per
+-- npc:map, no E/open) from HarvestChecklistDB.later.places.
+function GridSnapshot(wantMaps, wantSpecies, wantCursor)
     local K = HarvestChecklist.Checkpoint
-    local maps, species, visits, cells = 0, 0, 0, {}
+    local exposures, passes = {}, {}
+    local maps, species = 0, 0
     for key, row in pairs(HarvestChecklistDB.later.places) do
         if row.exposure then
+            assert(key:match("^shipped:%d+$"), "exposure stored under non-source:map key " .. key)
+            assert(not row.passes, "exposure key also holds passes: " .. key)
             local grid = K.Decode("exposure", key, row.exposure).value
-            assert(next(grid.E) and grid.open and not grid.Y)
-            maps, visits = maps+1, visits+grid.cursor
-            local n = 0
-            for _, line in pairs(grid.E) do for _ in pairs(line) do n=n+1 end end
-            cells[key] = n
+            assert(next(grid.E) and grid.open and not grid.Y, key)
+            assert(grid.cursor == wantCursor, ("%s cursor %s, expected %d"):format(key, tostring(grid.cursor), wantCursor))
+            local cells = {}
+            for j, line in pairs(grid.E) do
+                for i, count in pairs(line) do cells[j .. ":" .. i] = count end
+            end
+            exposures[key] = cells
+            maps = maps + 1
         end
         if row.passes then
+            assert(key:match("^%d+:%d+$"), "passes stored under non-npc:map key " .. key)
+            assert(not row.exposure, "passes key also holds exposure: " .. key)
             local delta = K.Decode("passes", key, row.passes).value
             assert(next(delta.Y) and not delta.E and not delta.open, key)
-            species = species+1
+            assert(delta.cursor == wantCursor, ("%s cursor %s, expected %d"):format(key, tostring(delta.cursor), wantCursor))
+            local cells = {}
+            for j, line in pairs(delta.Y) do
+                for i, count in pairs(line) do cells[j .. ":" .. i] = count end
+            end
+            passes[key] = cells
+            species = species + 1
         end
     end
-    assert(maps == 36 and species == 1399 and visits == chunks, ("%d maps, %d species, %d visits"):format(maps,species,visits))
-    return cells
+    assert(maps == wantMaps and species == wantSpecies,
+        ("%d maps, %d species (expected %d, %d)"):format(maps, species, wantMaps, wantSpecies))
+    return { exposures = exposures, passes = passes }
 end
 
 function WaitJournal()
