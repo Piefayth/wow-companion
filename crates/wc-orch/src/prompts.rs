@@ -3,6 +3,7 @@ use crate::{
     machine::{Outcome, TaskState},
     model::Task,
 };
+use std::path::PathBuf;
 
 fn answers_section(answers: &[String]) -> String {
     if answers.is_empty() {
@@ -15,27 +16,48 @@ fn answers_section(answers: &[String]) -> String {
     s
 }
 
+fn attachments_section(attachments: &[PathBuf], resumed: bool) -> String {
+    if attachments.is_empty() {
+        return String::new();
+    }
+    let heading = if resumed { "New attached images" } else { "Attached images" };
+    let mut s = format!("\n## {heading}\nInspect these image(s) attached to this card:\n");
+    for path in attachments {
+        s.push_str(&format!("- `{}`\n", path.display()));
+    }
+    s
+}
+
 fn checks_line(checks: &[Vec<String>]) -> String {
     checks.iter().map(|c| format!("`{}`", c.join(" "))).collect::<Vec<_>>().join(", ")
 }
 
 /// The worker's prompt: the whole card for a new session, only what changed for a resumed one.
-pub fn work(task: &Task, spec: &str, state: &TaskState, base: &str, checks: &[Vec<String>], resumed: bool) -> String {
+pub fn work(
+    task: &Task,
+    spec: &str,
+    state: &TaskState,
+    base: &str,
+    checks: &[Vec<String>],
+    attachments: &[PathBuf],
+    resumed: bool,
+) -> String {
     let news = if state.feedback.is_empty() {
         String::new()
     } else {
         format!("\n## Since your last run\n{}\n", state.feedback.join("\n\n"))
     };
     let answers = answers_section(state.answers_for(resumed));
+    let images = attachments_section(attachments, resumed);
     if resumed {
         return format!(
-            "{answers}{news}\nContinue card `{id}` on this branch: act on what is above, commit, and end your turn with a short summary: what you just changed and the current state of the branch.\n",
+            "{images}{answers}{news}\nContinue card `{id}` on this branch: act on what is above, commit, and end your turn with a short summary: what you just changed and the current state of the branch.\n",
             id = task.id
         );
     }
     format!(
         "You are the worker for card `{id}` ({title}) in a git worktree on its own branch, which merges onto `{base}` when done.\n\
-         \n## Spec\n{spec}\n{answers}{news}\
+         \n## Spec\n{spec}\n{images}{answers}{news}\
          \n## How this works\n\
          - Stay inside the spec. The repository's CLAUDE.md rules apply in full.\n\
          - Commit your work on this branch. Anything left uncommitted is committed for you when you end your turn.\n\
@@ -49,11 +71,11 @@ pub fn work(task: &Task, spec: &str, state: &TaskState, base: &str, checks: &[Ve
     )
 }
 
-pub fn review(task: &Task, spec: &str, answers: &[String], base: &str) -> String {
+pub fn review(task: &Task, spec: &str, answers: &[String], attachments: &[PathBuf], base: &str) -> String {
     format!(
         "You review card `{id}` ({title}). Its branch is checked out here and has passed its checks.\n\
          Read the change yourself with `git diff {base}...HEAD` (and any file you need). Do not edit anything.\n\
-         \n## Spec\n{spec}\n{answers}\
+         \n## Spec\n{spec}\n{images}{answers}\
          \n## The bar\n\
          Judge the diff against the spec, the player's answers above, and the repository's CLAUDE.md rules. \
          Everything in the diff that breaks them is `must_fix`: bugs, weakened tests, kept old versions or shims, \
@@ -64,6 +86,7 @@ pub fn review(task: &Task, spec: &str, answers: &[String], base: &str) -> String
         id = task.id,
         title = task.title,
         spec = spec.trim(),
+        images = attachments_section(attachments, false),
         answers = answers_section(answers),
     )
 }
@@ -114,18 +137,26 @@ mod tests {
     #[test]
     fn a_resumed_worker_hears_only_what_changed() {
         let s = state(&["The checks failed:\nFAIL x"], &[]);
-        let p = work(&task(), "SPEC", &s, "main", &[vec!["wc-dev".into(), "lint".into()]], true);
+        let p = work(&task(), "SPEC", &s, "main", &[vec!["wc-dev".into(), "lint".into()]], &[], true);
         assert!(p.contains("FAIL x") && !p.contains("SPEC"));
-        let p = work(&task(), "SPEC", &s, "main", &[vec!["wc-dev".into(), "lint".into()]], false);
+        let p = work(&task(), "SPEC", &s, "main", &[vec!["wc-dev".into(), "lint".into()]], &[], false);
         assert!(p.contains("SPEC") && p.contains("FAIL x") && p.contains("`wc-dev lint`"));
     }
 
     #[test]
-    fn answers_reach_both_prompts() {
+    fn answers_and_attachments_reach_both_prompts() {
         let s = state(&[], &["Keep the pack tests"]);
-        for p in [work(&task(), "", &s, "main", &[], false), work(&task(), "", &s, "main", &[], true), review(&task(), "", &s.answers, "main")] {
+        let img = vec![PathBuf::from(r"S:\wc-orch\attachments\c1\01-bug-abcdef.png")];
+        let fresh = work(&task(), "", &s, "main", &[], &img, false);
+        let resumed = work(&task(), "", &s, "main", &[], &img, true);
+        let rev = review(&task(), "", &s.answers, &img, "main");
+        for p in [&fresh, &resumed, &rev] {
             assert!(p.contains("Keep the pack tests"), "{p}");
+            assert!(p.contains("01-bug-abcdef.png"), "{p}");
         }
+        assert!(fresh.contains("## Attached images"));
+        assert!(resumed.contains("## New attached images"));
+        assert!(rev.contains("## Attached images"));
     }
 
     #[test]

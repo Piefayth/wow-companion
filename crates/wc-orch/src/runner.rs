@@ -235,9 +235,19 @@ fn describe(store: &Store, view: &View, launch: &schedule::Launch) -> Result<Job
             let (task, state): (&Task, &TaskState) = (&view.queue.tasks[i], &view.states[i]);
             let resume = state.resumable(task.worker()).filter(|(_, slot)| *slot == launch.slot).map(|(id, _)| id.to_string());
             let spec = store.spec(task);
+            let all_attachments = store.attachments(&task.id);
+            let att_dir = store.attachments_dir(&task.id);
+            let attachments: Vec<PathBuf> = match launch.kind {
+                JobKind::Work => {
+                    let names: Vec<String> = all_attachments.into_iter().map(|a| a.name).collect();
+                    state.attachments_for(&names, resume.is_some()).into_iter().map(|n| att_dir.join(n)).collect()
+                }
+                JobKind::Review => all_attachments.into_iter().map(|a| att_dir.join(a.name)).collect(),
+                JobKind::Check | JobKind::Merge => Vec::new(),
+            };
             let prompt = match launch.kind {
-                JobKind::Work => prompts::work(task, &spec, state, &policy.base_branch, &policy.checks, resume.is_some()),
-                JobKind::Review => prompts::review(task, &spec, &state.answers, &policy.base_branch),
+                JobKind::Work => prompts::work(task, &spec, state, &policy.base_branch, &policy.checks, &attachments, resume.is_some()),
+                JobKind::Review => prompts::review(task, &spec, &state.answers, &attachments, &policy.base_branch),
                 JobKind::Check | JobKind::Merge => String::new(),
             };
             JobCard {
@@ -248,6 +258,7 @@ fn describe(store: &Store, view: &View, launch: &schedule::Launch) -> Result<Job
                 model: if launch.kind == JobKind::Review { task.roles.review_model.clone() } else { task.roles.model.clone() },
                 prompt,
                 resume: if launch.kind == JobKind::Work { resume } else { None },
+                attachments,
                 passed: state.passed.clone(),
             }
         })
