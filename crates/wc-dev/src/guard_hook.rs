@@ -203,8 +203,13 @@ mod tests {
         let ok_direct = git_out(&wt_branch, &["commit", "-q", "-m", "work direct"]);
         assert!(ok_direct.status.success(), "{ok_direct:?}");
 
-        // 3. Fast-forward landing onto base in the main checkout still succeeds.
-        git_ok(&main, &["merge", "--ff-only", "-q", "orch/card"]);
+        // 3. wc-orch's merge flow (detached `--no-ff` merge in a worktree, then `--ff-only`
+        // landing onto base in the main checkout) succeeds with the hook installed.
+        let wt_merge = tmp.path().join("wt-merge");
+        git_ok(&main, &["worktree", "add", "-q", "--detach", wt_merge.to_str().unwrap(), SHARED_BASE]);
+        git_ok(&wt_merge, &["merge", "--no-ff", "-q", "-m", "Merge orch/card", "orch/card"]);
+        let merged = String::from_utf8(git_out(&wt_merge, &["rev-parse", "HEAD"]).stdout).unwrap();
+        git_ok(&main, &["merge", "--ff-only", "-q", merged.trim()]);
 
         // 4. Detaching main and checking out base in another worktree still refuses commits on
         // base there, while detached HEAD allows commits.
