@@ -1368,10 +1368,11 @@ function renderCard(c) {
   }
   const [word, tone] = faceStage(c);
   const secs = c.live ? now() - c.live.started_at : c.column === 'done' ? spentTotal(c) : c.since ? now() - c.since : 0;
+  const tokens = ((c.spent && c.spent.tokens) || 0) + ((c.live && c.live.tokens) || 0);
   const cls = asks ? (isPlayerGate(s) ? 'card ok-ask' : 'card alert') : 'card';
   return `<article class="${cls}" ${open}>
     <div class="c-head">
-      <div class="c-top">${priHtml(t.priority)}<span class="st ${tone}">${esc(word)}</span><span class="t">${secs ? fmtDur(secs) : ''}</span></div>
+      <div class="c-top">${priHtml(t.priority)}<span class="st ${tone}">${esc(word)}</span><span class="t">${[secs ? fmtDur(secs) : '', tokens ? `${fmtTokens(tokens)} tokens` : ''].filter(Boolean).join(' · ')}</span></div>
       <div class="title">${esc(t.title)}</div>
       <div class="c-id">${esc(t.id)}</div>
       ${trackHtml(c)}
