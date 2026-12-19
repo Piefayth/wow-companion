@@ -134,7 +134,7 @@ function SELECT(b)
 	if b and b.scripts.OnEnter then b.scripts.OnEnter(b) end
 end
 function SETTLE(dt, limit, shown)
-	return RunUntilSettled({
+	return debug.getregistry().settle.run({
 		dt = dt or 0.6,
 		limit = limit,
 		step = function(_, d) TICK(d, shown) end,

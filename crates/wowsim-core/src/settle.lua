@@ -1,5 +1,5 @@
 -- Single owner of run-until-settled across Session, offline reload, and checklist tests.
-function SettlePending(dt, pendingTimer)
+local function pending(dt, pendingTimer)
 	local fight = InCombatLockdown and InCombatLockdown() == true
 	local bg = WC and WC.Kept and WC.Kept("Background")
 	if bg then
@@ -56,7 +56,7 @@ function SettlePending(dt, pendingTimer)
 	return nil
 end
 
-function SettleSnapshot(extra)
+local function snapshot(extra)
 	local C = HarvestChecklist
 	local errs = rawget(_G, "ERRCOUNT") or (rawget(_G, "LUA_ERRORS") and #LUA_ERRORS or 0)
 	local probs = WC and WC.Problems and #WC.Problems() or 0
@@ -71,7 +71,7 @@ function SettleSnapshot(extra)
 	return table.concat({ errs, probs, marks, solves, built, claims, catVer, extra and extra() or "" }, ":")
 end
 
-function RunUntilSettled(opts)
+local function run(opts)
 	local dt = opts.dt or 1 / 60
 	local limit = opts.limit or 600
 	local minFrame = opts.minFrame or 1
@@ -79,11 +79,11 @@ function RunUntilSettled(opts)
 	for frame = 1, limit do
 		opts.step(frame, dt)
 		if frame >= minFrame then
-			local why = SettlePending(dt, opts.pendingTimer)
+			local why = pending(dt, opts.pendingTimer)
 			if why then
 				prev, lastWhy = nil, why
 			else
-				local now = SettleSnapshot(opts.extraState)
+				local now = snapshot(opts.extraState)
 				if now == prev then return frame end
 				lastWhy = prev and ("state changed " .. prev .. " -> " .. now) or ("quiet " .. now)
 				prev = now
@@ -99,3 +99,5 @@ function RunUntilSettled(opts)
 		2
 	)
 end
+
+return { pending = pending, snapshot = snapshot, run = run }

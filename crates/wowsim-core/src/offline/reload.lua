@@ -172,7 +172,7 @@ local function extraState()
 end
 local settled
 if settle then
-    settled = RunUntilSettled({
+    settled = debug.getregistry().settle.run({
         dt = 1 / 60,
         limit = settle,
         minFrame = minFrame,

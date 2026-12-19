@@ -34,7 +34,7 @@ assert(r.finding and r.near.e.npc == 15174 and not r.best)
 collectgarbage("collect")
 redraw()
 local function settleNearest()
-    RunUntilSettled({
+    debug.getregistry().settle.run({
         dt = 1 / 60,
         limit = 120,
         step = function(_, d)
