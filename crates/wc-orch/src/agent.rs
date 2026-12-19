@@ -428,6 +428,9 @@ impl Claude {
                 let id = m["id"].as_str().map_or_else(|| format!("anon-{}", self.per_message.len()), String::from);
                 let e = self.per_message.entry(id).or_insert(0);
                 *e = (*e).max(claude_tokens(&m["usage"]));
+                if !top {
+                    return None;
+                }
                 let mut line = None;
                 for block in m["content"].as_array().into_iter().flatten() {
                     match block["type"].as_str() {
@@ -458,9 +461,7 @@ impl Claude {
                         }
                         Some("text") => {
                             let t = block["text"].as_str().unwrap_or_default();
-                            if top {
-                                self.last_text = t.to_string();
-                            }
+                            self.last_text = t.to_string();
                             let trimmed = t.trim();
                             if !trimmed.is_empty() {
                                 line = Some(Line::Said(trimmed.to_string()));
@@ -705,7 +706,8 @@ mod tests {
             r#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m2","usage":{"input_tokens":20,"output_tokens":5},"content":[{"type":"tool_use","name":"Bash","input":{"command":"\"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -Command 'wc-dev cargo test'"}}]}}"#,
             r#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m3","usage":{"input_tokens":25,"output_tokens":5},"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"crates/wc-orch/src/agent.rs"}}]}}"#,
             r#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m4","usage":{"input_tokens":30,"output_tokens":5},"content":[{"type":"tool_use","name":"Bash"}]}}"#,
-            r#"{"type":"result","session_id":"S1","num_turns":4,"usage":{"input_tokens":100,"output_tokens":20},"result":"Done."}"#,
+            r#"{"type":"assistant","parent_tool_use_id":"toolu_parent","message":{"id":"m5","usage":{"input_tokens":10,"output_tokens":5},"content":[{"type":"text","text":"subagent words"},{"type":"tool_use","name":"Bash","input":{"command":"git status"}}]}}"#,
+            r#"{"type":"result","session_id":"S1","num_turns":4,"usage":{"input_tokens":120,"output_tokens":20},"result":"Done."}"#,
         ];
         let got: Vec<Option<Line>> = lines.iter().map(|l| s.parse(l)).collect();
         assert_eq!(got[0], None);
@@ -713,9 +715,10 @@ mod tests {
         assert_eq!(got[2], Some(Line::Ran("wc-dev cargo test".into())));
         assert_eq!(got[3], Some(Line::Edited("crates/wc-orch/src/agent.rs".into())));
         assert_eq!(got[4], Some(Line::Ran("Bash".into())));
-        assert_eq!(got[5], None);
+        assert_eq!(got[5], None, "subagent blocks are not shown under the parent job");
+        assert_eq!(got[6], None);
         assert_eq!(s.session().as_deref(), Some("S1"));
-        assert_eq!(s.usage(), (4, 120));
+        assert_eq!(s.usage(), (4, 140));
         assert_eq!(s.last_text(), "Done.");
     }
 

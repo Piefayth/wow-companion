@@ -974,12 +974,11 @@ function renderCard(c, graph) {
     const unblocks = openUnblocks(t, graph).length;
     if (unblocks) foot.push(`<span>${plural(unblocks, 'card waits', 'cards wait')} on it</span>`);
     foot.push(churn(s.tally));
-    const word = s.running && c.said;
     return `<article class="card" ${open}>
       ${head}
       ${stepsHtml(c)}
       ${liveHtml(c)}
-      ${word ? `<div class="said">${mdInline(word)}</div>` : ''}
+      ${c.said ? `<div class="said">${mdInline(c.said)}</div>` : ''}
       <div class="foot">${foot.join('')}</div>
     </article>`;
   }
