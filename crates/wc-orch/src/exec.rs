@@ -147,9 +147,6 @@ fn work(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) 
     let session = report.session.map(|id| Session { worker: card.worker.clone(), id });
     let attachments = attachment_names(card);
     let outputs = store.list_outputs(&card.id, &job.id);
-    if outputs.is_empty() && report.failure.is_none() {
-        let _ = std::fs::remove_dir(&outputs_dir);
-    }
     Ok(match report.failure {
         None => Outcome::Worked { session, head, summary: clip(report.last_message.trim(), 2000), attachments, outputs },
         Some(reason) => Outcome::AgentFailed { session, reason },
