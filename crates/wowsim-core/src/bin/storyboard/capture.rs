@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) struct Options<'a> {
+pub(crate) struct Options<'a> {
     pub size: &'a str,
     pub mode: &'a str,
     pub screens: Option<&'a str>,
@@ -25,11 +25,9 @@ fn scene(state: &str) -> Scene {
     }
 }
 
-fn capture(s: &mut Session, out: &Path, slug: &str) -> Result<(V, Image)> {
+pub(crate) fn snapshot_meta(s: &mut Session, path: Option<&Path>) -> Result<(V, Image)> {
     let start = Instant::now();
-    let file = format!("frames/{slug}.png");
-    let path = out.join(&file);
-    let (render, image) = s.render(1, Some(40.), Some(&path))?;
+    let (render, image) = s.render(1, Some(40.), path)?;
     let image = image.unwrap();
     let mut meta = s.run(&json!({"op":"audit"}))?;
     let mut diag = s.sim.eval_json(
@@ -58,8 +56,6 @@ fn capture(s: &mut Session, out: &Path, slug: &str) -> Result<(V, Image)> {
         "PASS"
     };
     meta["status"] = json!(status);
-    meta["slug"] = json!(slug);
-    meta["png_path"] = json!(file);
     meta["width"] = json!(image.w);
     meta["height"] = json!(image.h);
     meta["sim_time"] = diag["time"].take();
@@ -68,6 +64,20 @@ fn capture(s: &mut Session, out: &Path, slug: &str) -> Result<(V, Image)> {
     meta["non_blank_coverage"] = render["non_blank_coverage"].clone();
     meta["pixel_std"] = render["pixel_std"].clone();
     Ok((meta, image))
+}
+
+fn capture(s: &mut Session, out: &Path, slug: &str) -> Result<(V, Image)> {
+    let file = format!("frames/{slug}.png");
+    let (mut meta, image) = snapshot_meta(s, Some(&out.join(&file)))?;
+    meta["slug"] = json!(slug);
+    meta["png_path"] = json!(file);
+    Ok((meta, image))
+}
+
+pub(crate) fn goto_screen(s: &mut Session, screen: &str) -> Result<()> {
+    let arg = (screen == "compendium:item").then_some(13468);
+    s.run(&json!({"op":"goto","screen":screen,"arg":arg}))?;
+    Ok(())
 }
 
 pub(crate) fn screen_frame(s: &mut Session, out: &Path, (screen, state): (&str, &str)) -> Result<(V, Image)> {
@@ -83,10 +93,7 @@ pub(crate) fn screen_frame(s: &mut Session, out: &Path, (screen, state): (&str, 
             s.sim.call_global_noargs("SellOpen")?;
             s.tick(0.05, 14)?;
         }
-        _ => {
-            let arg = (screen == "compendium:item").then_some(13468);
-            s.run(&json!({"op":"goto","screen":screen,"arg":arg}))?;
-        }
+        _ => goto_screen(s, screen)?,
     }
     s.sim
         .eval_json("if __wc then __wc.story(...) end", "@capture", &json!(screen))?;

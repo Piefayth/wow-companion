@@ -87,8 +87,6 @@ class Publication(unittest.TestCase):
         self.assertEqual(first.read_text(), "tampered")
 
     def test_agent_evidence(self):
-        from wowsim.compendium import setup
-
         # Synthetic Hand of Justice sample. The shipped Angerforge sample is the axe (11816).
         data = {
             "loot": {"sources": {
@@ -108,29 +106,31 @@ class Publication(unittest.TestCase):
                                              for q in ("8467", "8468")}}}
             pack.add("1.60.1.2")
             eg.write(pack)
-        lua, _ = setup(17, chunks=[], headless=True)
+        lua = luagame.runtime()
         load(lua, self.out)
+        for name in ("Sources", "Claims"):
+            lua.execute((HERE.parent / "addon" / "Harvest_Checklist" / (name + ".lua")).read_bytes())
         lua.execute("""
-            local samples = PROVIDED.itemSource.sources(11815)
-            assert(#samples == 2)
-            for _, r in ipairs(samples) do
-                assert(r.npc == 9033 and r.denominator == "windows")
-                assert(r.drops == (r.group and 2 or 1) and r.of == (r.group and 4 or 7))
-            end
-            assert(samples[1].group ~= samples[2].group)
-            local thing = PROVIDED.compendium.thing
-            local cost = thing("npc", 227853).wares[1].costs[1]
+            local C = HarvestChecklist.Claims
+            local solo = C.Loot("npc:9033")
+            local grp = C.Loot("npc:9033|group")
+            assert(solo.windows == 7 and solo.items[1].item == 11815 and solo.items[1].drops == 1)
+            assert(grp.windows == 4 and grp.items[1].item == 11815 and grp.items[1].drops == 2)
+            local cost = C.Vendor(227853).rows[1].costs[1]
             assert(cost.currency == 3469 and cost.n == 125)
-            local q = thing("quest", 8467)
-            assert(q.source.build == "1.60.1.2" and q.payouts.source.build == "1.60.1.1")
-            assert(q.reputation[1].tier == 3 and q.source.link:match("/quests%.enUS%.json$"))
-            assert(q.payouts.source.link:match("/turn_ins%.json$"))
-            local o = q.payouts.obs[1]
+            local q = C.Quest(8467)
+            local ti = C.TurnIn(8467)
+            local qs = C.Source(q.build, "quests.enUS")
+            local tis = C.Source(ti.build, "turn_ins")
+            assert(qs.build == "1.60.1.2" and tis.build == "1.60.1.1")
+            assert(q.reputation[1].tier == 3 and qs.link:match("/quests%.enUS%.json$"))
+            assert(tis.link:match("/turn_ins%.json$"))
+            local o = ti.obs[1]
             assert(o.level == 55 and o.xp == 566 and o.money == 0 and o.sources == 2)
             assert(o.rep[1].faction == 576 and o.rep[1].change == 50 and o.rep[1].to == -2785)
-            local listed = thing("quest", 8468)
-            assert(listed.source.build == "1.60.1.2" and listed.reputation[1].faction == 576)
-            assert(not listed.payouts and not HarvestChecklist.Claims.TurnIn(8468))
+            local listed = C.Quest(8468)
+            assert(C.Source(listed.build, "quests.enUS").build == "1.60.1.2" and listed.reputation[1].faction == 576)
+            assert(not C.TurnIn(8468))
         """)
 
     def test_claims_readers(self):

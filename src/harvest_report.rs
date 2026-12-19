@@ -9,7 +9,7 @@ use std::{collections::BTreeMap as Map, fs, io};
 
 fn characters() -> io::Result<Map<String, String>> {
     let mut names = Map::new();
-    let Some(client) = gamedata::client_dir() else {
+    let Some(client) = wow_companion_settings::configured_client_dir() else {
         return Ok(names);
     };
     let mut dirs = vec![client.join("WTF/Account")];

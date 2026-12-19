@@ -7,10 +7,16 @@ description: Self-improving multi-agent UI design harness built on WoWSim and wo
 
 Every UI design change follows this exact 5-step closed loop so any model (Claude, Gemini, Codex) matches our visual language, navigation laws, and information density standards before the user sees a single screenshot.
 
+Build once if needed:
+```powershell
+wc-dev cargo build --manifest-path crates/wowsim-core/Cargo.toml --release --locked --bin wowsim
+```
+The examples below call `./crates/wowsim-core/target/release/wowsim.exe` directly as `wowsim`.
+
 ## Step 1: Build the Visual Anchor Packet (Before Touching Lua)
 
 ```powershell
-python -I tools/guard.py tools/ui_design/cli.py packet --screens <screen1> <screen2> --out <scratch_dir> --goal "<design goal>"
+wowsim design packet --screens <screen1> <screen2> --out <scratch_dir> --goal "<design goal>"
 ```
 
 **Mandatory:** Open `<scratch_dir>/DESIGN_PACKET.md` and visually inspect EVERY Before PNG and Gold-Standard sibling PNG with `read_file` BEFORE editing any Lua. Never design blind from prose alone.
@@ -26,7 +32,7 @@ python -I tools/guard.py tools/ui_design/cli.py packet --screens <screen1> <scre
 ## Step 3: Run the Mechanical Gate & Before/After Visual Diff
 
 ```powershell
-python -I tools/guard.py tools/ui_design/cli.py compare --before "<scratch_dir>/before" --screens <screen1> <screen2> --out "<scratch_dir>" --id <design_id> --purity <edited_lua_files>
+wowsim design compare --before "<scratch_dir>/before" --screens <screen1> <screen2> --out "<scratch_dir>" --id <design_id> --purity <edited_lua_files>
 ```
 
 This runs:
@@ -42,13 +48,13 @@ This runs:
 For Antigravity agents with `run_workflow`, run the full automated loop directly:
 ```python
 run_workflow(
-    ScriptPath="<checkout>/tools/ui_design/loop_workflow.py",
+    ScriptPath="<checkout>/docs/skills/ui-design-loop/loop_workflow.py",
     Description="UI Design Loop: <design_id>",
     Args={"design_id": "<id>", "goal": "<goal>", "screens": ["..."], "out_dir": "<scratch_dir>"},
 )
 ```
 
-For single-agent CLIs (Claude Code / Codex), spawn 3 separate read-only reviewers (fresh context, seeing ONLY the Diff Sheet, After PNGs, `manifest.json`, and their role rubric from `python -I tools/guard.py tools/ui_design/cli.py rubric --role <style_craft|info_value|nav_flow>`):
+For single-agent CLIs (Claude Code / Codex), spawn 3 separate read-only reviewers (fresh context, seeing ONLY the Diff Sheet, After PNGs, `storyboard.json`, and their role rubric from `wowsim design rubric --role <style_craft|info_value|nav_flow>`):
 1. **Style & Craft Critic** (`style_craft`)
 2. **Info Value & Space Critic** (`info_value`)
 3. **Navigation & Flow Critic** (`nav_flow`)
@@ -57,17 +63,17 @@ Revise until all 3 critics approve with zero blocking defects, then present the 
 
 ## Async Loading Filmstrips & Fast Parallel Audits
 
-For loading-state or multi-file UI audits, capture scored 600×400 filmstrip sheets in one command (honest `PASS`/`FAIL` badges backed by `check_filmstrip_telemetry` — catches stuck `0%` bars, >8 px row jumps, frame-0 stale footers, and raw internal IDs):
+For loading-state or multi-file UI audits, capture scored filmstrip sheets in one command (backed by `storyboard::loading::rules` — catches stuck `0%` bars, >8 px row jumps, frame-0 stale footers, and raw internal IDs):
 
 ```powershell
-python -I tools/guard.py tools/ui_design/cli.py filmstrip --suite compendium_loading --out <scratch_dir> [--compare <before/suite_report.json>]
+wowsim design filmstrip --suite compendium_loading --out <scratch_dir> [--compare <before/suite_report.json>]
 ```
 
-Then run the fast parallel-cluster audit workflow (`tools/ui_design/audit_workflow.py`) so code reading fans out across 3–4 small module clusters in parallel with visual filmstrip inspection instead of bottlenecking on one sequential reader:
+Then run the fast parallel-cluster audit workflow (`docs/skills/ui-design-loop/audit_workflow.py`) so code reading fans out across 3–4 small module clusters in parallel with visual filmstrip inspection instead of bottlenecking on one sequential reader:
 
 ```python
 run_workflow(
-    ScriptPath="<checkout>/tools/ui_design/audit_workflow.py",
+    ScriptPath="<checkout>/docs/skills/ui-design-loop/audit_workflow.py",
     Description="UI Audit: <title>",
     Args={
         "title": "<title>",
@@ -83,7 +89,7 @@ run_workflow(
 After the user approves, tweaks, or rejects a design, **always** ingest the verdict back into `docs/ui-taste.json`:
 
 ```powershell
-python -I tools/guard.py tools/ui_design/cli.py verdict `
+wowsim design verdict `
   --id <design_id> `
   --verdict <approved|rejected|revised> `
   --screens <screen1> <screen2> `
@@ -93,4 +99,4 @@ python -I tools/guard.py tools/ui_design/cli.py verdict `
   --screenshot "<path/to/png>"
 ```
 
-If a rejection reveals a rule that can be checked deterministically (e.g. a layout, cursor, loading, or input constraint), **also promote it into `tools/ui_design/invariants.py`** so no model can ever produce that defect class again.
+If a rejection reveals a rule that can be checked deterministically (e.g. a layout, cursor, loading, or input constraint), **also promote it into `crates/wowsim-core/src/bin/design/invariants.rs`** so no model can ever produce that defect class again.

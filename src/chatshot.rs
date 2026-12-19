@@ -54,7 +54,7 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
         .map_err(io::Error::other)?;
     let input = image::open(Path::new(file)).map_err(io::Error::other)?.into_rgba8();
     let (texture, w, h) = render(input, &rect, max)?;
-    for root in std::iter::once(settings::home().join("addon")).chain(crate::items::gamedata::addons_dir()) {
+    for root in std::iter::once(settings::home().join("addon")).chain(settings::addons_dir()) {
         let addon = root.join(crate::context::AGENT);
         if !addon.is_dir() {
             continue;

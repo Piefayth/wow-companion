@@ -725,7 +725,7 @@ pub(crate) fn run_cli_text(base: &Path, args: &[String]) -> io::Result<String> {
 }
 
 pub(crate) fn command(args: &[String]) -> io::Result<()> {
-    let base = crate::items::gamedata::home_dir()?;
+    let base = wow_companion_settings::resolve_dir()?;
     print!("{}", run_cli_text(&base, args)?);
     Ok(())
 }
