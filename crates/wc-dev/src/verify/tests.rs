@@ -235,9 +235,10 @@ fn addon_runtime_inputs() {
         affected_cargo_suites(&set("crates/wc-orch/src/machine.rs")),
         [REPOSITORY, ORCH, ORCH_STACK]
     );
+    // The companion builds wc-tickets too (its watcher starts detached through it).
     assert_eq!(
         affected_cargo_suites(&set("crates/wc-tickets/src/lib.rs")),
-        [REPOSITORY, TESTS, CLI, TICKETS, ORCH, ORCH_STACK]
+        [REPOSITORY, WORKSPACE, TESTS, SHIPPING, CLI, TICKETS, ORCH, ORCH_STACK, STREAM, MARKET_TOOLS, AGENT_PERM]
     );
     assert_eq!(
         affected_cargo_suites(&set("crates/agent-catalog/src/lib.rs")),
