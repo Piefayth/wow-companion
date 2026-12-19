@@ -265,12 +265,34 @@ do
 		box:Insert(link)
 		return true
 	end
+	-- Forbidden-safe reads of Blizzard's shared focus/cursor objects: nil when absent or forbidden.
+	function WC.KeyFocus()
+		local f = GetCurrentKeyBoardFocus()
+		return f and not f:IsForbidden() and f or nil
+	end
+	function WC.MouseFocus()
+		local f = WC.Mouse() and GetMouseFoci()[1]
+		return f and not f:IsForbidden() and f or nil
+	end
+	function WC.SmartNav()
+		return SmartNavigation and not SmartNavigation:IsForbidden() and SmartNavigation or nil
+	end
+	function WC.SmartNavButton()
+		local nav = WC.SmartNav()
+		local b = nav and nav:GetCurrentButton()
+		return b and not b:IsForbidden() and b or nil
+	end
+	function WC.SmartNavPointer()
+		local nav = WC.SmartNav()
+		local p = nav and nav.Pointer
+		return p and not p:IsForbidden() and p or nil
+	end
 	-- WC.Pointed(frames) -> the one of frames (a table's values) the pointer is on, with the mouse:
 	-- the topmost frame taking the mouse there, or one it is inside; a frame clipped away by its
 	-- scroll or under another frame is not
 	function WC.Pointed(frames)
-		local f = WC.Mouse() and GetMouseFoci()[1]
-		while f do
+		local f = WC.MouseFocus()
+		while f and not f:IsForbidden() do
 			for _, fr in pairs(frames) do if fr == f then return f end end
 			f = f:GetParent()
 		end

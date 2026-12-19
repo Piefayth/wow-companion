@@ -38,7 +38,7 @@ if not (WC.Window and WC.Window.Get and WC.Pages and WC.Pages.ShowTab) then retu
 local hold
 local function pointerSeen() if hold then hold:Stop() end end
 local function pointerUnseen()
-	local p = SmartNavigation and SmartNavigation.Pointer
+	local p = WC.SmartNavPointer()
 	if not p or InCombatLockdown() or WC.Mouse() then return end
 	if not hold then
 		-- a shown frame of ours owns it (a hidden one's animations never play)

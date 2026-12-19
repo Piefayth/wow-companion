@@ -111,7 +111,7 @@ local SIZE = 24 / 0.8 -- 24 units on screen; the cursor texture is drawn at 0.8
 
 local function root(button)
 	local f = button
-	while f do
+	while f and not f:IsForbidden() do
 		if K.pointers[f] ~= nil then return f end
 		f = f.GetParent and f:GetParent()
 	end
@@ -119,14 +119,16 @@ local function root(button)
 end
 
 local function cursor()
-	local nav = _G.SmartNavigation
-	return nav and nav.Pointer and nav.Pointer.Icon and nav.Pointer.Icon.Cursor, nav
+	local nav, p = WC.SmartNav(), WC.SmartNavPointer()
+	return p and p.Icon and p.Icon.Cursor, nav
 end
 
 local function paintPointer()
-	local tex, nav = cursor()
+	local tex = cursor()
+	-- SmartNavigation and its Pointer become forbidden while anchored to a forbidden button
+	-- (e.g. TradeFrame's money input); leave any saved art intact until it moves away.
 	if not tex then return end
-	local owner = root(nav.currentButton)
+	local owner = root(WC.SmartNavButton())
 	if owner then
 		if not K.saved then
 			local r, g, b, a = tex:GetVertexColor()

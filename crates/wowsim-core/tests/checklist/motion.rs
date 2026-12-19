@@ -151,6 +151,7 @@ fn rename_and_bind_combat() {
 fn standin_combat() {
     let mut g = Game::ui();
     g.case("standin");
+    g.methods("SmartNav SmartNavPointer");
     g.files("WowCompanion_Counter", "StandIn");
     g.case("standin_lock");
 }

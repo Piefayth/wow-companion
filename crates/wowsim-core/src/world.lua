@@ -413,7 +413,7 @@ SMART_NAV_INPUT_DIRECTION={
     UP={x=0,y=1,dirKey="up"},DOWN={x=0,y=-1,dirKey="down"},
     LEFT={x=-1,y=0,dirKey="left"},RIGHT={x=1,y=0,dirKey="right"},
 }
-SmartNavigation={UpdateParent=empty,targets={}}
+SmartNavigation={UpdateParent=empty,targets={},IsForbidden=function() return false end,GetCurrentButton=function(self) return self.currentButton end}
 function SmartNavigation:SetTargetButtonForFrame(frame,btn) self.targets[frame]=btn end
 function SmartNavigation:AttemptClose(frame) frame:Hide() end
 function SmartNavigation_MarkFrameFocusable(f) if f then f.smartNavigationCanFocus=true end end
