@@ -179,8 +179,8 @@ function R.New(g)
 	end
 	local function cancelTimers(o)
 		if not o then return end
-		if o.waitTimer and o.waitTimer.Cancel then o.waitTimer:Cancel() end
-		if o.answerTimer and o.answerTimer.Cancel then o.answerTimer:Cancel() end
+		if o.waitTimer then o.waitTimer:Cancel() end
+		if o.answerTimer then o.answerTimer:Cancel() end
 		o.waitTimer, o.answerTimer = nil, nil
 	end
 	local function fail(o, why, reason)
@@ -219,7 +219,7 @@ function R.New(g)
 	local function ask(kind, o, run)
 		local previous = o.batch
 		if previous then
-			if o.waitTimer and o.waitTimer.Cancel then o.waitTimer:Cancel() end
+			if o.waitTimer then o.waitTimer:Cancel() end
 			o.waitTimer = g.after(R.WAIT, function()
 				if o.batch == previous and queue.Remove(o) then fail(o, "Next batch not sent", "unsent") end
 			end)
@@ -238,7 +238,7 @@ function R.New(g)
 	end
 
 	local function wait(o, why)
-		if o.waitTimer and o.waitTimer.Cancel then o.waitTimer:Cancel() end
+		if o.waitTimer then o.waitTimer:Cancel() end
 		o.waitTimer = g.after(R.WAIT, function()
 			if not o.batch and (queue.Remove(o) or o.look and looking[o.look] == o) then fail(o, why, "unsent") end
 		end)

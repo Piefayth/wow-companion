@@ -111,8 +111,9 @@ function row() return t:InputRow() end"#,
     }
     fn disabled(&mut self, reason: &str, label: &str) {
         self.lua("before=row().ident");
+        // Mode() toggles mouse/pad synchronously; disabled() is also called in sell() while DeferSearches()/Posting intentionally holds an in-flight request open.
         self.sim.call_global_bool("Mode", true).unwrap();
-        self.sim.tick(1. / 60.).unwrap();
+        self.sim.tree_mut().solve();
         self.hardware(&format!(
             r#"local ident, why, label = before,{reason:?},{label:?}
 click(t:FieldRow(ident))
@@ -124,7 +125,7 @@ click(b)
 assert(t.chosen == ident and not t.confirming)"#
         ));
         self.sim.call_global_bool("Mode", false).unwrap();
-        self.sim.tick(1. / 60.).unwrap();
+        self.sim.tree_mut().solve();
         self.lua("assert(row().ident==before)");
     }
     fn posted(&mut self) {
@@ -265,6 +266,8 @@ return {cursor()}"#,
             s.calls(&[]);
             if price == 250000 {
                 s.lua("Listings({10,8170,1,230000,250000},{11,14047,1,33000,38000},{20,14047,1,40000,45000,UnitName('player')})");
+                s.wait_until(1. / 60., 120, "return Pending() ~= ''")
+                    .unwrap();
             }
             assert_eq!(s.lua("return Deliver()"), "8170");
             s.settle();

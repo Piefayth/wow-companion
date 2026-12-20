@@ -560,6 +560,8 @@ fn compendium_screenshot() {
 fn compendium_interactive() {
     session(&root(), &[], |s| {
         s.do_op(json!({"op":"boot"}));
+        // This test exercises UI navigation, layout and nearest-service queries, not Kalimdor walk-mesh rasterization.
+        s.lua("C_AddOns.DisableAddOn('WowCompanion_Walk1')");
         s.sim.tree_mut().world.position = (1454, 0.5, 0.55);
         s.lua("AddBagItem(8170,20) FIRE('ZONE_CHANGED_NEW_AREA') Navigate('compendium:home')");
         s.run_until_settled(0.05, 600).unwrap();
@@ -572,16 +574,13 @@ fn compendium_interactive() {
                     (page == "npc").then_some(3310),
                 )
                 .unwrap();
-            // Opening the map triggers Walk(1454) (Orgrimmar ADT rasterization: 2,628 frames).
-            let limit = if page == "map" { 3600 } else { 600 };
-            s.run_until_settled(0.05, limit).unwrap();
+            s.run_until_settled(0.05, 600).unwrap();
         }
         s.lua("Mode(true) assert(WC.Mouse()) Mode(false) assert(not WC.Mouse())");
         s.run_until_settled(0.05, 120).unwrap();
         s.sim.tree_mut().world.position = (1451, 0.518, 0.391);
         s.lua("function GetSubZoneText() return 'Cenarion Hold' end FIRE('ZONE_CHANGED_NEW_AREA') Navigate('compendium:home')");
-        // Entering Silithus triggers Walk(1451) (~35 ADT tiles: 6,041 frames).
-        s.run_until_settled(0.05, 7200).unwrap();
+        s.run_until_settled(0.05, 600).unwrap();
         s.lua(r#"assert((function()
             local by = HarvestChecklist.BookListModel.nearestAll()
             local inn = by and by.inn and (by.inn.best or by.inn.near)

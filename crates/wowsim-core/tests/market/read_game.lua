@@ -88,7 +88,12 @@ m = WC.ReadModel.New({
 	home = function() return "Horde" end,
 	looks = function(h) db[h] = db[h] or {} return db[h] end,
 	now = function() return now end, clock = function() return now end,
-	after = function(s, fn) timers[#timers + 1] = { at = now + s, fn = fn } end,
+	after = function(s, fn)
+		local t = { at = now + s, fn = fn }
+		function t:Cancel() self.cancelled = true end
+		timers[#timers + 1] = t
+		return t
+	end,
 	name = function(id) return "item " .. id end, coins = function(c) return c .. "c" end,
 	plainName = function(id) return id == 11970 and "Spinel Ring" or nil end,
 	loaded = function(id, fn) if HELD_DATA and HELD_DATA[id] == false then HELD_DATA[id] = fn else fn() end end,
@@ -118,8 +123,10 @@ function S.tick(dt)
 		for i, t in ipairs(timers) do if t.at <= to and (not at or t.at < at) then first, at = i, t.at end end
 		if not first then break end
 		local t = table.remove(timers, first)
-		now = t.at
-		t.fn()
+		if not t.cancelled then
+			now = t.at
+			t.fn()
+		end
 	end
 	now = to
 end

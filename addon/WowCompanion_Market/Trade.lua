@@ -317,12 +317,7 @@ reads = WC.ReadModel.New({
 		db.looks[h] = db.looks[h] or {}
 		return db.looks[h]
 	end,
-	now = time,
-	after = function(s, fn)
-		if C_Timer.NewTimer then return C_Timer.NewTimer(s, fn) end
-		C_Timer.After(s, fn)
-	end,
-	name = name, coins = money, send = WC.Send,
+	now = time, after = C_Timer.NewTimer, name = name, coins = money, send = WC.Send,
 	plainName = function(id) return (C_Item.GetItemInfo(id)) end,
 	loaded = loaded,
 	fail = function(err) geterrorhandler()(err) end,
@@ -982,7 +977,7 @@ local function advance()
 	end
 	local admitted, waitTimer
 	local function stopWait()
-		if waitTimer and waitTimer.Cancel then waitTimer:Cancel() end
+		if waitTimer then waitTimer:Cancel() end
 		waitTimer = nil
 	end
 	local function preparationFailed(why, reason)
@@ -1008,7 +1003,7 @@ local function advance()
 		end)
 		if not ok then preparationFailed(tostring(err)) end
 	end
-	waitTimer = (C_Timer.NewTimer or C_Timer.After)(WC.ReadModel.WAIT, function()
+	waitTimer = C_Timer.NewTimer(WC.ReadModel.WAIT, function()
 		waitTimer = nil
 		if not admitted then preparationFailed("Search not dispatched", "unsent") end
 	end)

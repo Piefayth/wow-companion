@@ -27,16 +27,23 @@ local function noop() end
         Item={CreateFromItemID=function() return {ContinueOnItemLoad=function(_,fn) fn() end} end}
         InCombatLockdown=function() return COMBAT end
         timers={}
-        local delays={}
-        C_Timer={After=function(s,fn) delays[fn]=s timers[#timers+1]=fn end}
+        local delays, stopped = {}, {}
+        local function addTimer(s, fn)
+            delays[fn] = s
+            timers[#timers + 1] = fn
+            return { Cancel = function() stopped[fn] = true end }
+        end
+        C_Timer = { After = addTimer, NewTimer = addTimer }
         function CreateFrame()
             return {RegisterEvent=noop,SetScript=function(_,k,fn) if k=="OnEvent" then event=fn end end}
         end
         function runTimers(delay)
             local list = timers
             timers = {}
-            for _,fn in ipairs(list) do
-                if delays[fn]==(delay or 0) then fn() else timers[#timers+1]=fn end
+            for _, fn in ipairs(list) do
+                if stopped[fn] then
+                elseif delays[fn] == (delay or 0) then fn()
+                else timers[#timers + 1] = fn end
             end
         end
         function row(status,n)
