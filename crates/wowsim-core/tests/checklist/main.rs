@@ -26,37 +26,6 @@ mod coverage;
 mod window;
 mod motion;
 
-static ENGINE: Fixture<String> = Fixture::new(engine);
-
-fn engine() -> String {
-    let src = addon("WowCompanion/Engine.lua");
-    let mut code = String::from(
-        "WINDOW=CreateFrame('Frame',nil,UIParent) WELL=CreateFrame('Frame',nil,WINDOW)
-        GamepadMode={FrameControlsManager={isUIFocused=true,focusedFrame=WINDOW}}
-        InputUtil={IsGamepadUIEnabled=function() return true end}\n",
-    );
-    for name in [
-        "local function manager",
-        "function WC.IsFocused",
-        "function WC.ChildFrame",
-        "function WC.ObjectiveName",
-        "function WC.CombatOff",
-    ] {
-        let i = src.find(&format!("{name}(")).unwrap();
-        let indent = src[..i].rsplit_once('\n').unwrap().1;
-        let end = format!("\n{indent}end\n");
-        code.push_str(src[i..].split_once(&end).unwrap().0);
-        code.push_str(&end);
-    }
-    code.push_str(block(&src, "gate"));
-    code.push_str(
-        "\nfunction WC.InCombat() return InCombatLockdown()==true end
-    function WC.AfterCombat(fn) fn() end
-    function WC.Problem(text) error(text,0) end",
-    );
-    code
-}
-
 impl Game {
     fn toc(&mut self, dir: &str) {
         for name in addon(&format!("{dir}/{dir}.toc"))
@@ -98,7 +67,7 @@ impl Game {
     }
     /// Base UI + WowCompanion + Harvest/Model + static Compendium_Professions table, ready to
     /// snapshot and restore across worlds without reparsing ~1 MB of Lua on every test.
-    fn journal_world_base() -> Self {
+    fn journal_world_base(before_load: &str) -> Self {
         let mut g = Self::ui();
         g.exec("MAP,CHILD,PARENT,NEIGHBOUR,MW,MH=7,9,1,77,380,260
             local instructionClock = debugprofilestop
@@ -108,10 +77,17 @@ impl Game {
             end
             debug.counter(false)
             C_Texture.GetAtlasInfo = function() return { width = 32, height = 32 } end");
+        g.files("WowCompanion", "Engine");
         g.fixture("game");
+        g.exec(before_load);
         g.exec("HIDE,TIPS,SEED={},'whole',71346");
         g.fixture("secrets");
-        g.exec(&ENGINE);
+        g.exec("WINDOW=CreateFrame('Frame',nil,UIParent) WELL=CreateFrame('Frame',nil,WINDOW)
+            GamepadMode={FrameControlsManager={isUIFocused=true,focusedFrame=WINDOW}}
+            InputUtil={IsGamepadUIEnabled=function() return true end}
+            function WC.InCombat() return InCombatLockdown()==true end
+            function WC.AfterCombat(fn) fn() end
+            function WC.Problem(text) error(text,0) end");
         g.files("WowCompanion","Background ItemNames Style StyleControls StyleTip StyleSummary StyleList Motion LiveValue Row PageChrome");
         g.exec("STYLE_MONEY=WC.Style.Money WC.Style.Money=function(c) return math.floor(c+0.5)..'c' end");
         g.files("WowCompanion", "Nav Chart Aim Pages");
@@ -146,23 +122,7 @@ impl Game {
         self.fixture("book_loot");
     }
     fn journal_world(input: &Input, before_load: &str) -> Self {
-        let mut g = if before_load.is_empty() {
-            Self::journal_world_base()
-        } else {
-            let mut g = Self::ui();
-            g.exec("MAP,CHILD,PARENT,NEIGHBOUR,MW,MH=7,9,1,77,380,260");
-            g.fixture("game");
-            g.exec(before_load);
-            g.exec("HIDE,TIPS,SEED={},'whole',71346");
-            g.fixture("secrets");
-            g.exec(&ENGINE);
-            g.files("WowCompanion","Background ItemNames Style StyleControls StyleTip StyleSummary StyleList Motion LiveValue Row PageChrome");
-            g.exec("STYLE_MONEY=WC.Style.Money WC.Style.Money=function(c) return math.floor(c+0.5)..'c' end");
-            g.files("WowCompanion", "Nav Chart Aim Pages");
-            g.files("Harvest", "Model");
-            g.toc("Compendium_Professions");
-            g
-        };
+        let mut g = Self::journal_world_base(before_load);
         g.init_journal(input);
         g
     }

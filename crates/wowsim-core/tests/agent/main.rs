@@ -129,8 +129,7 @@ fn dev_permission() {
     let path = cfg.join("settings.toml");
     fs::write(&path,"schema_version = \"1\"\nconversations = \"main l1 -quick c2\"\ndev_load_l1 = \"on\"\ndev_load_quick = \"on\"\n").unwrap();
     let permission = |slot: Option<&str>, tool: bool| {
-        let mut cmd =
-            Command::new(std::path::Path::new(game::ROOT).join("target/debug/wow-companion.exe"));
+        let mut cmd = Command::new(wowsim_core::record::companion());
         cmd.arg("dev-permission")
             .env("LOCALAPPDATA", &dir.0)
             .env_remove("WOW_COMPANION_DATA")

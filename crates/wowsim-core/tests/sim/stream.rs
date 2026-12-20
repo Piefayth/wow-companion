@@ -3,7 +3,7 @@ use storyboard::stream::{connected, deliver};
 
 fn panel(rev: u64, first: usize, body: V) -> Vec<V> {
     use std::process::{Command, Stdio};
-    let mut encoder = Command::new(root().join("../target/debug/wow-companion.exe"))
+    let mut encoder = Command::new(wowsim_core::record::companion())
         .arg("sim-stream")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

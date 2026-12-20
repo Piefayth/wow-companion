@@ -156,6 +156,12 @@ pub fn test(name: &str) -> Option<impl Drop + use<>> {
 
 const PARENT: &str = "WC_SIM_PARENT";
 
+pub fn companion() -> PathBuf {
+    let exe = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap().join(evidence::COMPANION);
+    observe(&exe, || Input::Companion);
+    exe
+}
+
 pub fn simulator(exe: &str) -> std::process::Command {
     let mut cmd = std::process::Command::new(exe);
     if active() {
@@ -319,7 +325,7 @@ pub fn try_exists(path: impl AsRef<Path>) -> io::Result<bool> {
 pub fn probe(path: &Path) {
     observe(path, || match fs::read(path) {
         Ok(b) => Input::Probe(digest(&b)),
-        Err(_) if path.is_dir() => Input::Probe(digest(b"directory")),
+        Err(_) if path.is_dir() => Input::Folder,
         Err(e) => error(&e),
     });
 }
@@ -348,12 +354,7 @@ pub fn read_dir(path: impl AsRef<Path>) -> io::Result<impl Iterator<Item = io::R
                 Err(e) => return error(e),
             }
         }
-        names.sort();
-        let mut hash = blake3::Hasher::new();
-        for name in names {
-            hash.update(name.as_encoded_bytes()).update(&[0]);
-        }
-        Input::Directory(*hash.finalize().as_bytes())
+        Input::Directory(evidence::listing(names))
     });
     Ok(entries.into_iter())
 }

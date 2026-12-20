@@ -283,7 +283,7 @@ fn describe(store: &Store, policy: &Policy, launch: &schedule::Launch, cards: &[
             let resumed = resume.is_some();
             let attachments = paths(state.attachments_for(&names, resumed));
             let prompt = prompts::work(
-                task, &spec, state, &policy.base_branch, &policy.checks, &attachments,
+                task, &spec, state, &policy.base_branch, &attachments,
                 &store.outputs_dir(&id, &job_id), resumed, state.spec_changed(&spec_hash, resumed),
             );
             Input::Work(Work {

@@ -351,8 +351,7 @@ pub enum Outcome {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spec_hash: Option<String>,
     },
-    /// A check failed, and on base at `base` the same check (choosing its work from the card's
-    /// change) fails too, or base cannot build its tools: `report` is base's failure.
+    /// Every failing test also failed on base, or the failing policy step broke there.
     BaseBroken { base: String, report: String, log: String },
     /// The reviewer ended without a readable verdict.
     NoVerdict {

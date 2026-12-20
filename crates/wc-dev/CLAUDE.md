@@ -47,7 +47,7 @@ Add `--plan` to inspect coverage. Every area includes the Lua and dependency che
 tests, plus the wc-dev tests for the runner, impact and shipping. Full verification adds setup. Without `--strict`, successful checks with complete,
 unchanged recorded inputs can be reused from the shared verify cache (local fallback `target/verify/`). `--no-cache` disables reuse and publication.
 Checks run as CPU tickets allow (`wc-tickets status`). `wc-dev verify --suite agent` runs only the agent suite and its prerequisites.
-`wc-dev verify --help` lists the suite names from `crates/wc-dev/src/suites.rs`. Whole suites share results with `--changed`.
+`wc-dev verify --help` lists the suite names from `crates/wc-dev/src/suites.rs`. Use `engine`, `lua` and `checklist_growth` for their respective simulator test binaries.
 Use `wc-dev verify --suite agent -- panel::` to run matching tests without reading or publishing suite records.
 Use `wc-dev verify --suite workspace_agent -- channel::`
 for a companion filter and `wc-dev verify --suite dev_unit -- verify::` for the runner.
@@ -56,13 +56,13 @@ for one module. Other filters are `approach::`, `fieldlap::`, `itineraries::`, `
 `service::`, `terrain::` and `walkmaps::`. The `navigation` suite selects only `navigation::`.
 `nav_core` includes library tests. `wc-dev verify --suite nav_travel -- travel::` runs the flight test
 from the same binary. Its external inputs keep it outside the pass cache.
-Each suite declares its environment inputs beside its command in `crates/wc-dev/src/suites.rs`. All suites share Cargo build, profile and target settings, including compiler and rustdoc flags. The pass key hashes those values, the command, compiler version and suite input contents. Work and Check share passes across changes to undeclared variables, including ticket and orchestrator settings.
+Whole-suite pass keys include declared environment inputs, Cargo build, profile and target settings, compiler and rustdoc flags, the command, compiler version and suite input contents. WoWSim uses per-test evidence for changed verification. Explicit simulator suites always run.
 `wc-dev lint` checks agent guidance, repository paths, entry headers, plant patches, pack rules and test ticket imports. Every nonempty `--changed` plan includes lint, even for documentation alone.
 For Arrow HUD replay, set `WC_FIELDLAP_POSES` to an archived poses CSV and run
 `wc-dev verify --suite addons -- arrow::navigation::display --nocapture`.
 
-**Simulator test records.** Verify requests records for unfiltered WoWSim suites when publishing passes. Filtered and `--no-cache` runs leave recording off. Each record includes the executable hash, thread CPU, filesystem inputs and executed Lua prototypes, including their own debug tables. Read fixtures through `wowsim_core::record`. Use `record::Fixture` for shared lazy inputs and `wc_tickets::parallel::worker` on manually spawned worker threads. VM snapshots carry boot inputs across restores. Successful suite recordings stay local under `target/verify/<suite>.bin` and may contain private paths.
-`wc-dev replay <base>` compares the last 50 first-parent merges through `<base>` with the current changed plan. Run it in the instrumented checkout used to capture all nine suites. Replay prepares those targets together with Cargo and rejects records whose harness or simulator executable hash differs. It prints one JSON object per merge. A test's reasons name its changed inputs, with line 0 for the top-level chunk. This offline comparison never filters a verify run.
+**Simulator test records.** Only orch publishes the verified tree's test inventory, under the main checkout's `target/verify/trees`. Keep it local. The first check without a matching base inventory runs every simulator target. Subsequent changes run exact test names. Each record includes the harness and simulator child's reads, probes, directory listings and executed Lua prototypes. Missing evidence runs the test. Changing compiler inputs invalidates the affected target. A Lua edit compares both compiled chunks including line information, matching children within their parent. A test skipped across several edits keeps its original source tree and prototype numbers. Data and raw text reads compare content hashes.
+Read fixtures through `wowsim_core::record`. Use `record::Fixture` for shared lazy inputs, `record::companion()` for the companion executable and `wc_tickets::parallel::worker` on manually spawned worker threads. VM snapshots carry boot inputs across restores.
 
 **Addon line and behaviour coverage is on demand only.**
 Neither `wc-dev verify` (including `--changed`), CI, the release checks nor any test runs either report.

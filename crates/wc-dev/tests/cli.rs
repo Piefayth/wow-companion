@@ -173,9 +173,11 @@ fn native_tree_limits_accounting_and_exit_code() {
 #[test]
 fn repository_impact() {
     use serde_json::{Value, json};
-    let analyze = |paths: &[&str]| -> Value {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let impact = |root: &Path, paths: &[&str]| -> Value {
         let output = Command::new(env!("CARGO_BIN_EXE_wc-dev"))
-            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .current_dir(root)
+            .env_remove("GITHUB_BASE_REF")
             .args(["impact", "--json"])
             .args(paths)
             .output()
@@ -183,6 +185,7 @@ fn repository_impact() {
         assert!(output.status.success(), "{output:?}");
         serde_json::from_slice(&output.stdout).unwrap()
     };
+    let analyze = |paths: &[&str]| impact(&repo, paths);
     let has = |values: &Value, name: &str| values.as_array().unwrap().contains(&json!(name));
     for (paths, file) in [
         (&[".mcp.json", "./.mcp.json"][..], ".mcp.json"),
@@ -213,7 +216,10 @@ fn repository_impact() {
         "cargo test --manifest-path crates/wowsim-core/Cargo.toml --release --locked --quiet";
     let has_sim = |v: &Value, suffix: &str| has(&v["tests"], &format!("{sim_prefix} {suffix}"));
     assert!(has_sim(&pins, "--test addons"));
-    assert!(has_sim(&analyze(&["crates/wowsim-core/src/addons.lua"]), "--lib --test engine --test lua"));
+    let engine = analyze(&["crates/wowsim-core/src/addons.lua"]);
+    for target in ["--lib", "--test engine", "--test lua"] {
+        assert!(has_sim(&engine, target));
+    }
     let sandbox = analyze(&["crates/wowsim-core/tests/agent/sandbox.lua"]);
     assert!(has_sim(&sandbox, "--test agent"));
     assert!(has(&sandbox["tests"], "cargo test --workspace --locked --quiet"));
@@ -262,8 +268,22 @@ fn repository_impact() {
     assert!(has(&catalog["tests"], "cargo test --workspace --locked --quiet"));
     assert!(has(&catalog["tests"], "cargo test --manifest-path crates/wc-dev/Cargo.toml --release --locked --quiet --test shipping"));
 
-    let claude_doc = analyze(&["CLAUDE.md"]);
-    assert_eq!(claude_doc["tests"], json!([]));
+    // A fresh clone has no orch inventory, even when the source checkout has one.
+    let cold = tempfile::tempdir().unwrap();
+    assert!(Command::new("git").args(["clone", "--quiet", "--shared", "--no-checkout"])
+        .arg(&repo).arg(cold.path()).status().unwrap().success());
+    for dir in ["addon", "crates", "tools"] {
+        fs::create_dir(cold.path().join(dir)).unwrap();
+    }
+    let all = Command::new(env!("CARGO_BIN_EXE_wc-dev")).current_dir(&repo)
+        .args(["verify", "all", "--plan"]).output().unwrap();
+    assert!(all.status.success(), "{all:?}");
+    let plan = String::from_utf8(all.stdout).unwrap();
+    let sim: Vec<_> = plan.lines().map(str::trim)
+        .filter(|line| line.starts_with(sim_prefix) && !line.contains("--no-run")).collect();
+    assert_eq!(sim.len(), 12);
+    let claude_doc = impact(cold.path(), &["CLAUDE.md"]);
+    assert_eq!(claude_doc["tests"], json!(sim));
     assert_eq!(claude_doc["linters"], json!(["wc-dev lint"]));
 }
 

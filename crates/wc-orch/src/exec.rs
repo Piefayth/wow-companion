@@ -1,4 +1,8 @@
 //! Executors submit results. Only after exit can the store save Work and close a reservation.
+#[path = "../../wc-dev/src/verify/receipt.rs"]
+mod receipt;
+use receipt::Receipt;
+
 use crate::{
     agent::{self, Agents, Request, clip, first_line},
     git,
@@ -228,7 +232,7 @@ pub fn main(store: &Store, job_path: &Path, agents: &dyn Agents) -> Result<()> {
     let finished = |o| Some(Submission::Finished(o, 0));
     let result = match &job.input {
         Input::Work(w) => work(store, job, w, agents, &mut live).map(|r| Some(Submission::Work(r))),
-        Input::Check { id, revision, head } => check(store, job, id, revision, head, &mut live).map(finished),
+        Input::Check { revision, head, .. } => check(store, job, revision, head, &mut live).map(finished),
         Input::Review { turn, revision, judged } => review(store, job, turn, revision, judged, agents, &mut live)
             .map(|(o, tokens)| Some(Submission::Finished(o, tokens))),
         Input::Merge { members } => merge(store, job, members, &mut live).map(|o| o.and_then(finished)),
@@ -373,7 +377,7 @@ fn run_agent(
     Ok(report)
 }
 
-fn check(store: &Store, job: &JobSpec, id: &CardId, revision: &str, start: &str, live: &mut SlotLive) -> Result<Outcome> {
+fn check(store: &Store, job: &JobSpec, revision: &str, start: &str, live: &mut SlotLive) -> Result<Outcome> {
     let dir = detached(job, start)?;
     let base = git::rev(&dir, &format!("refs/heads/{}", job.policy.base_branch))?;
     let log = store.log_path(&job.id).to_string_lossy().into_owned();
@@ -396,9 +400,7 @@ fn check(store: &Store, job: &JobSpec, id: &CardId, revision: &str, start: &str,
         return Ok(fail(conflict, log));
     }
     let head = git::rev(&dir, "HEAD")?;
-    let steps = steps(job, &base, &head);
-    let Some((failed, report)) = run_steps(store, job, &dir, &steps, live) else {
-        git::verify_tree(&dir, &head)?;
+    let Some((broken, report)) = judge(store, job, &dir, &base, &head, live)? else {
         return Ok(Outcome::Vote {
             gate: Gate::Checks,
             revision: revision.into(),
@@ -412,21 +414,7 @@ fn check(store: &Store, job: &JobSpec, id: &CardId, revision: &str, start: &str,
             spec_hash: None,
         });
     };
-    // The step that failed, on base alone (after the tool build it needs), still choosing its
-    // work from this card's change. If base fails it, or cannot even build its tools, base is
-    // broken and the card cannot be judged until it is fixed.
-    job.feed(store, id, "check", format!("Running the failed step on {base} without the card, to see whether the card broke it"));
-    git::clean(&dir)?;
-    git::git(&dir, &["checkout", "-q", "--detach", &base])?;
-    let probe: Vec<Vec<String>> = if failed > 0 && !job.policy.prepare.is_empty() {
-        vec![steps[0].clone(), steps[failed].clone()]
-    } else {
-        vec![steps[failed].clone()]
-    };
-    Ok(match run_steps(store, job, &dir, &probe, live) {
-        Some((_, on_base)) => Outcome::BaseBroken { base, report: on_base, log },
-        None => fail(report, log),
-    })
+    Ok(if broken { Outcome::BaseBroken { base, report, log } } else { fail(report, log) })
 }
 
 fn merge(store: &Store, job: &JobSpec, members: &[Member], live: &mut SlotLive) -> Result<Option<Outcome>> {
@@ -455,7 +443,7 @@ fn merge(store: &Store, job: &JobSpec, members: &[Member], live: &mut SlotLive) 
     let to = commits.last().context("empty merge")?.clone();
     let checked = matches!(members, [c] if c.judged.base == from
         && git::rev(&dir, &format!("{}^{{tree}}", c.judged.head))? == git::rev(&dir, &format!("{to}^{{tree}}"))?);
-    if !checked && let Some((_, failure)) = run_steps(store, job, &dir, &steps(job, &from, &to), live) {
+    if !checked && let Some((_, failure)) = judge(store, job, &dir, &from, &to, live)? {
         return Ok(Some(failed(failure)));
     }
     git::verify_tree(&dir, &to)?;
@@ -556,9 +544,83 @@ fn steps(job: &JobSpec, base: &str, head: &str) -> Vec<Vec<String>> {
     Some(p.prepare.clone()).filter(|b| !b.is_empty()).into_iter().chain(checks).collect()
 }
 
-/// Run `steps` in order up to the first that fails: its index and report.
-fn run_steps(store: &Store, job: &JobSpec, dir: &Path, steps: &[Vec<String>], live: &mut SlotLive) -> Option<(usize, String)> {
-    steps.iter().enumerate().find_map(|(i, c)| run_logged(store, job, dir, c, live).err().map(|e| (i, e)))
+/// The checked tree may land with a new commit ID. Only a successful gate can
+/// publish its complete receipt, including tests carried forward from base.
+fn judge(store: &Store, job: &JobSpec, dir: &Path, base: &str, head: &str, live: &mut SlotLive) -> Result<Option<(bool, String)>> {
+    let cache = receipt::directory(&repo(job));
+    std::fs::create_dir_all(&cache)?;
+    let tmp = tempfile::tempdir_in(&cache)?;
+    let output = tmp.path().join("receipt");
+    for (i, step) in steps(job, base, head).iter().enumerate() {
+        let verify = matches!(step.as_slice(), [tool, command, ..] if tool == "wc-dev" && command == "verify");
+        let Err(mut report) = logged(store, job, dir, step, live, verify.then_some(&output)) else { continue };
+        let checkout = || -> Result<()> {
+            git::clean(dir)?;
+            git::git(dir, &["checkout", "-q", "--detach", base])?;
+            Ok(())
+        };
+        if verify && output.is_file() {
+            let result: Receipt = serde_json::from_slice(&std::fs::read(&output)?)?;
+            let tree = git::rev(dir, &format!("{base}^{{tree}}"))?;
+            let prior = Receipt::read(&cache, &tree);
+            let mut prepared = None;
+            let broken = compare(&result, &prior, &mut report, |suite, test| {
+                if prepared.is_none() {
+                    checkout()?;
+                    prepared = Some(prepare(store, job, dir, live).is_ok());
+                }
+                if prepared == Some(false) { return Ok(None) }
+                let command = ["wc-dev", "verify", "--suite", suite, "--", test, "--exact"].map(String::from);
+                let probe = tmp.path().join("base");
+                if probe.exists() { std::fs::remove_file(&probe)?; }
+                if logged(store, job, dir, &command, live, Some(&probe)).is_ok() {
+                    return Ok(Some(false));
+                }
+                let verdict = Receipt::read(tmp.path(), "base");
+                Ok(verdict.failed.get(suite).is_some_and(|tests| tests.contains(test)).then_some(true))
+            })?;
+            return Ok(Some((broken, report)));
+        }
+        // Non-test steps (including custom policy checks) have only a step verdict.
+        if matches!(job.input, Input::Check { .. }) && !verify {
+            checkout()?;
+            let probe = if i > 0 { prepare(store, job, dir, live) } else { Ok(()) };
+            if let Err(on_base) = probe.and_then(|_| run_logged(store, job, dir, step, live)) {
+                return Ok(Some((true, on_base)));
+            }
+        }
+        return Ok(Some((false, report)));
+    }
+    git::verify_tree(dir, head)?;
+    if output.is_file() {
+        let tree = git::rev(dir, "HEAD^{tree}")?;
+        std::fs::rename(output, cache.join(tree))?;
+    }
+    Ok(None)
+}
+
+fn compare(result: &Receipt, base: &Receipt, report: &mut String,
+    mut missing: impl FnMut(&str, &str) -> Result<Option<bool>>) -> Result<bool> {
+    let mut broken = !result.other_failure && !result.failed.is_empty();
+    for (suite, names) in &result.failed {
+        let prior = base.suites.get(suite);
+        for test in names {
+            let (also_failed, status) = if prior.is_some_and(|s| s.passed.contains_key(test)) {
+                (false, "passed on base")
+            } else if prior.is_some() {
+                (false, "absent on base")
+            } else {
+                match missing(suite, test)? {
+                    Some(true) => (true, "also failed on base"),
+                    Some(false) => (false, "did not fail on base"),
+                    None => (false, "base result unavailable"),
+                }
+            };
+            broken &= also_failed;
+            report.push_str(&format!("\n{suite} / {test}: {status}"));
+        }
+    }
+    Ok(broken)
 }
 
 /// Run with the checkout's tools first on PATH, log output and publish live progress.
@@ -570,12 +632,19 @@ fn run_logged(
     command: &[String],
     live: &mut SlotLive,
 ) -> std::result::Result<String, String> {
+    logged(store, job, dir, command, live, None)
+}
+
+fn logged(store: &Store, job: &JobSpec, dir: &Path, command: &[String], live: &mut SlotLive, output: Option<&Path>) -> std::result::Result<String, String> {
     let shown = command.join(" ");
     let result = (|| -> Result<(bool, Vec<String>)> {
         let log = |lines: &str| store.locked(|w| w.log(&job.id, lines));
         log(&format!("\n$ {shown}\n"))?;
         let (prog, args) = command.split_first().context("empty command")?;
         let mut cmd = Command::new(resolve(prog, tools(job, dir).as_deref()));
+        if let Some(path) = output {
+            cmd.env(receipt::OUTPUT, path);
+        }
         let temp_dir = store.root.join("tmp");
         cmd.args(args)
             .current_dir(dir)
@@ -654,4 +723,23 @@ impl JobSpec {
         }
         Ok(job)
     }
+}
+
+#[test]
+fn every_failure_is_compared_by_suite_and_name() -> Result<()> {
+    let mut base = Receipt::default();
+    base.suites.entry("agent".into()).or_default().passed.insert("existing".into(), None);
+    let mut result = Receipt::default();
+    result.failed.insert("market".into(), ["existing".into()].into());
+    let mut report = String::new();
+    assert!(compare(&result, &base, &mut report, |_, _| Ok(Some(true)))?);
+    result.failed.insert("agent".into(), ["existing".into(), "new".into()].into());
+    assert!(!compare(&result, &base, &mut report, |suite, test| {
+        assert_eq!((suite, test), ("market", "existing"));
+        Ok(Some(true))
+    })?);
+    assert!(report.contains("market / existing: also failed on base"));
+    assert!(report.contains("agent / existing: passed on base"));
+    assert!(report.contains("agent / new: absent on base"));
+    Ok(())
 }

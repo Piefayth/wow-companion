@@ -9,7 +9,7 @@ struct Pipe {
 }
 impl Pipe {
     fn start(dir: &Path, args: &[&str]) -> Self {
-        let program = root().join("../target/debug/wow-companion.exe");
+        let program = wowsim_core::record::companion();
         let mut process = Command::new(&program)
             .args(args)
             .env("LOCALAPPDATA", dir)
