@@ -162,6 +162,13 @@ fn headless_checklist() {
 fn sandbox() {
     let mut g = client();
     g.case("standalone/controller");
+    g.exec(r#"
+        WowCompanionAgentDB = {
+            mailOwner = "Player-A", lines = { [""] = 5 }, kitTrace = { "old" },
+            blockedAudit = "previous audit", context = "previous export",
+        }
+        WowCompanionModulesDB = { Probe = { count = 2 } }
+    "#);
     let mut g = boot(
         g,
         &[

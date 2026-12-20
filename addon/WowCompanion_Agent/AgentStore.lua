@@ -1,20 +1,8 @@
--- WowCompanion_Agent: sole owner of SavedVariables (WowCompanionAgentDB) and
--- session-wide handles kept across dev-load (WC.Kept("Agent/Store")). Loaded first so
--- every sibling file depends strictly downward with zero raw DB or frame reads.
-
--- Retired/moved top-level keys discarded once at load (panels moved to
--- WowCompanionPanelsDB; windowSize/windowScale moved to WowCompanionWindowDB;
--- the rest belonged to retired Agent UI/chord features).
-local RETIRED = {
-	"panels", "windowSize", "windowScale", "windowFontScale",
-	"frameLook", "wellStyle", "convLook", "focusGlow", "offers",
-	"viewSlot", "windowCombat", "contextSize",
-	"chords", "chordsFixed", "chordStats", "chordMisses",
-}
-WC.Saved("WowCompanion_Agent", "WowCompanionAgentDB", nil, RETIRED)
-
+-- Agent files declare their saved keys as they load, before ADDON_LOADED.
+-- Keep the declarations across dev-load so reloading this file alone preserves them.
 local K = WC.Kept("Agent/Store")
 K.viewSlot = K.viewSlot or ""
+K.owned = K.owned or {}
 
 local S = {}
 
@@ -22,40 +10,49 @@ function S.Ready()
 	return type(WowCompanionAgentDB) == "table"
 end
 
-function S.Get(key)
-	if type(WowCompanionAgentDB) ~= "table" then return nil end
-	return WowCompanionAgentDB[key]
-end
-
-function S.Set(key, value)
-	if type(WowCompanionAgentDB) ~= "table" then return end
-	WowCompanionAgentDB[key] = value
-end
-
-function S.Table(key)
-	if type(WowCompanionAgentDB) ~= "table" then return {} end
-	local t = WowCompanionAgentDB[key]
-	if type(t) ~= "table" then
-		t = {}
-		WowCompanionAgentDB[key] = t
+function S.Own(key)
+	K.owned[key] = true
+	local function get()
+		if S.Ready() then return WowCompanionAgentDB[key] end
 	end
-	return t
+	local function set(value)
+		if S.Ready() then WowCompanionAgentDB[key] = value end
+	end
+	return get, set
 end
 
-function S.Log()
-	return S.Get("log") or {}
+function S.OwnTable(key)
+	local get, set = S.Own(key)
+	local function edit()
+		local t = get()
+		if type(t) ~= "table" then
+			t = {}
+			set(t)
+		end
+		return t
+	end
+	local function read()
+		return get() or {}
+	end
+	return edit, read
 end
 
-function S.SetLog(entries)
-	S.Set("log", entries)
-end
+-- Preparing a reply can fail. Only a committed reply replaces the log.
+local getLog, setLog = S.Own("log")
+S.Log = function() return getLog() or {} end
+S.SetLog = setLog
 
-function S.Blocked()
-	return S.Get("blocked") or {}
-end
+local editBlocked, readBlocked = S.OwnTable("blocked")
+S.Blocked = readBlocked
+
+WC.Saved("WowCompanion_Agent", "WowCompanionAgentDB", nil, function(db)
+	for key in pairs(db) do
+		if not K.owned[key] then db[key] = nil end
+	end
+end)
 
 function S.AddBlocked(event, addon, func)
-	local list = S.Table("blocked")
+	local list = editBlocked()
 	local last = list[#list]
 	local what = ("%s called %s"):format(tostring(addon), tostring(func))
 	if last and last.what == what and last.event == event then
@@ -64,10 +61,6 @@ function S.AddBlocked(event, addon, func)
 		list[#list + 1] = { at = time(), event = event, what = what, count = 1, combat = InCombatLockdown() or nil }
 		while #list > 20 do table.remove(list, 1) end
 	end
-end
-
-function S.UnreadSet()
-	return S.Table("unread")
 end
 
 function S.EngineLabel(slot)

@@ -6,11 +6,12 @@
 -- Keys, in display order: equip, sets, quest, use, mats, keep, other, auction, sell.
 -- New things are not a section: the bags glow them for one opening.
 
--- Retired/moved top-level keys discarded once at load (auction/recent moved to
--- WowCompanion_Counter; locked/collapsed moved to SimpleController_Bags;
--- results/lastHouse/view/skin retired). Only marks remains.
-local RETIRED = { "auction", "recent", "locked", "collapsed", "results", "lastHouse", "view", "skin" }
-WC.Saved("WowCompanion_Bags", "WowCompanionBagsDB", nil, RETIRED)
+-- Clear keys moved to Counter and Simple Controller or retired from Bags.
+WC.Saved("WowCompanion_Bags", "WowCompanionBagsDB", nil, function(db)
+	for _, key in ipairs({ "auction", "recent", "locked", "collapsed", "results", "lastHouse", "view", "skin" }) do
+		db[key] = nil
+	end
+end)
 
 WC.BagsEval = WC.BagsEval or {}
 local E = WC.BagsEval

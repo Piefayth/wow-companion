@@ -288,6 +288,9 @@ fn check_lua(cmd: &Command, indexed: bool) -> Result<(bool, Option<CheckedAddons
                 .collect::<Result<_>>()?;
         }
         let raw = lua.as_ref().map_or(&extra, |l| &l.raw);
+        if matches!(cmd, Command::Lint { .. }) {
+            addons.check_sandbox(raw)?;
+        }
         let code: addons::Parsed = raw.par_iter().map(|(p, s)| (p, lexer::lex(s))).collect();
         let (parsed, scan) = rayon::join(
             || {
