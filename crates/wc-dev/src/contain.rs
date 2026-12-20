@@ -162,10 +162,19 @@ pub fn mcp_dev() -> Result<bool> {
     Ok(status.success())
 }
 
-/// Run every selected test target and reserve the companion profile for `wc-dev companion`.
-fn plan(args: &[String]) -> Result<Vec<String>> {
-    let Some((sub, rest)) = args.split_first() else { return Ok(args.to_vec()) };
-    let options = &rest[..rest.iter().position(|a| a == "--").unwrap_or(rest.len())];
+pub const TEST_GUIDANCE: &str = "Run tests with `wc-dev verify --suite <name> [-- <test filter>]`. See `wc-dev verify --help` for suite names.";
+
+fn validate_cargo(args: &[String]) -> Result<()> {
+    let options = &args[..args.iter().position(|a| a == "--").unwrap_or(args.len())];
+    let mut words = options.iter().map(String::as_str);
+    while let Some(arg) = words.next() {
+        match arg {
+            "test" | "t" => anyhow::bail!("{TEST_GUIDANCE}"),
+            "--color" | "--config" | "--explain" | "-C" | "-Z" => { words.next(); }
+            _ if arg.starts_with(['-', '+']) => {}
+            _ => break,
+        }
+    }
     let profile = options
         .iter()
         .enumerate()
@@ -177,12 +186,7 @@ fn plan(args: &[String]) -> Result<Vec<String>> {
         profile != Some(COMPANION_PROFILE),
         "the {COMPANION_PROFILE} profile is the player's companion: `wc-dev companion` builds it, for this PC's speech backend"
     );
-    let mut all = vec![sub.clone()];
-    if sub == "test" && !options.iter().any(|a| a == "--no-fail-fast") {
-        all.push("--no-fail-fast".to_owned());
-    }
-    all.extend(rest.iter().cloned());
-    Ok(all)
+    Ok(())
 }
 
 /// `wc-dev companion [cargo build options]`: the player's companion, `target/companion/wow-companion.exe`,
@@ -227,16 +231,17 @@ fn engine() -> Result<Engine> {
 
 /// `wc-dev cargo`.
 pub fn cargo(args: &[String]) -> Result<Command> {
+    validate_cargo(args)?;
     let mut cmd = Command::new("cargo");
-    cmd.args(plan(args)?);
+    cmd.args(args);
     with_build_env(&mut cmd, |k| std::env::var_os(k))?;
     Ok(cmd)
 }
 
 /// A Cargo run of verify, in its recorded environment.
-pub fn cargo_with_env(args: &[String], env: &BTreeMap<String, String>) -> Result<Command> {
+pub fn cargo_with_env(env: &BTreeMap<String, String>) -> Result<Command> {
     let mut cmd = Command::new("cargo");
-    cmd.args(plan(args)?).env_clear().envs(env);
+    cmd.env_clear().envs(env);
     with_build_env(&mut cmd, |k| env.get(k).map(OsString::from))?;
     Ok(cmd)
 }
@@ -650,21 +655,19 @@ mod tests {
     use std::collections::HashMap;
 
     #[test]
-    fn no_spelling_of_a_cargo_run_builds_the_player_s_companion() {
+    fn cargo_reserves_tests_for_verify_and_the_player_profile_for_companion() {
         let words = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
-        // tests go on past failing targets
-        assert_eq!(plan(&words("test --workspace -- --ignored")).unwrap(), words("test --no-fail-fast --workspace -- --ignored"));
-        assert_eq!(plan(&words("test --no-fail-fast -p x")).unwrap(), words("test --no-fail-fast -p x"));
-        // every spelling of a build is left as it is: none reaches target/companion
-        for theirs in ["build", "b", "r --bin wow-companion", "t", "run -- install", "rustc --bin wow-companion",
-            "build --profile dev", "build --profile=dev", "build --release", "build --features cuda", "check"] {
-            assert_eq!(plan(&words(theirs)).unwrap(), words(theirs), "{theirs}");
+        for refused in ["test", "t", "-q test", "+stable --color always test", "--offline t"] {
+            assert_eq!(validate_cargo(&words(refused)).unwrap_err().to_string(), TEST_GUIDANCE);
         }
-        // only `wc-dev companion` builds the player's profile, under any subcommand or alias
-        for refused in ["build --profile companion", "b --profile=companion", "r --profile companion", "rustc --profile=companion --bin wow-companion", "t --profile companion"] {
-            assert!(plan(&words(refused)).is_err(), "{refused}");
+        for theirs in ["build", "b", "r --bin wow-companion", "run -- test", "rustc --bin wow-companion",
+            "build --profile dev", "build --profile=dev", "build --release", "build --features cuda", "check",
+            "build --bin test", "run -- --profile companion", "test-tools"] {
+            assert!(cargo(&words(theirs)).unwrap().get_args().eq(theirs.split_whitespace()), "{theirs}");
         }
-        assert_eq!(plan(&words("run -- --profile companion")).unwrap(), words("run -- --profile companion"), "the program's own arguments");
+        for refused in ["build --profile companion", "b --profile=companion", "r --profile companion", "rustc --profile=companion --bin wow-companion"] {
+            assert!(validate_cargo(&words(refused)).is_err(), "{refused}");
+        }
     }
 
     #[test]

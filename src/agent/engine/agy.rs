@@ -896,10 +896,9 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
 
     /// Two real rounds of agy as the companion starts them, its hooks this checkout's built
     /// exe: one that answers after a command, and the same with a step limit of one, which
-    /// ends out of steps. Costs agy quota, so run by hand: `WC_AGY_EXE=<target\debug\
-    /// wow-companion.exe> wc-dev cargo test -p
-    /// wow-companion agy_for_real -- --ignored --nocapture`; each stream is kept in the
-    /// temp folder it prints.
+    /// ends out of steps. Costs agy quota. Set `WC_AGY_EXE` to the built wow-companion.exe
+    /// and run `wc-dev verify --suite workspace -- agy_for_real --ignored --nocapture`.
+    /// Each stream is kept in the temp folder it prints.
     #[test]
     #[ignore = "runs agy for real (quota): WC_AGY_EXE names the built exe its hooks call"]
     fn agy_for_real() {

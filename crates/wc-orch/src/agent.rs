@@ -783,7 +783,7 @@ mod tests {
         let lines = [
             r#"{"type":"system","subtype":"init","session_id":"S1","model":"claude-x"}"#,
             &text_event,
-            r#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m2","usage":{"input_tokens":20,"output_tokens":5},"content":[{"type":"tool_use","name":"Bash","input":{"command":"\"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -Command 'wc-dev cargo test'"}}]}}"#,
+            r#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m2","usage":{"input_tokens":20,"output_tokens":5},"content":[{"type":"tool_use","name":"Bash","input":{"command":"\"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -Command 'wc-dev verify --suite orch'"}}]}}"#,
             r#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m3","usage":{"input_tokens":25,"output_tokens":5},"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"crates/wc-orch/src/agent.rs"}}]}}"#,
             r#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m4","usage":{"input_tokens":30,"output_tokens":5},"content":[{"type":"tool_use","name":"Bash"}]}}"#,
             r#"{"type":"assistant","parent_tool_use_id":"toolu_parent","message":{"id":"m5","usage":{"input_tokens":10,"output_tokens":5},"content":[{"type":"text","text":"subagent words"},{"type":"tool_use","name":"Bash","input":{"command":"git status"}}]}}"#,
@@ -792,7 +792,7 @@ mod tests {
         let got: Vec<Option<Line>> = lines.iter().map(|l| s.parse(l)).collect();
         assert_eq!(got[0], None);
         assert_eq!(got[1], Some(Line::Said(long.into())), "Said keeps the full multi-line message unclipped");
-        assert_eq!(got[2], Some(Line::Ran("wc-dev cargo test".into())));
+        assert_eq!(got[2], Some(Line::Ran("wc-dev verify --suite orch".into())));
         assert_eq!(got[3], Some(Line::Edited("crates/wc-orch/src/agent.rs".into())));
         assert_eq!(got[4], Some(Line::Ran("Bash".into())));
         assert_eq!(got[5], None, "subagent blocks are not shown under the parent job");
@@ -884,7 +884,7 @@ mod tests {
         assert_eq!(strip_shell("powershell.exe -File build.ps1"), "powershell.exe -File build.ps1");
     }
 
-    /// Spends a little of the real CLI's quota: `cargo test -- --ignored real_agy`.
+    /// Spends a little of the real CLI's quota: `wc-dev verify --suite orch -- real_agy --ignored`.
     #[test]
     #[ignore]
     fn real_agy_answers_and_resumes() {

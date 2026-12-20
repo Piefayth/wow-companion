@@ -33,12 +33,13 @@ The orchestrator: cards in `S:\wc-orch\queue.toml` produce any non-empty combina
 `wc-orch pause` → wait until no job is running → `wc-orch down` → build release binary → `wc-orch migrate` (all-or-nothing rewrite of `journal/*.jsonl` and `policy.after_land` → `policy.after_merge`) → `wc-orch up` (from Sean's normal shell, never an agent shell) → `wc-orch resume`. A follow-up card deletes `migrate.rs` and `wc-orch migrate` once it has run.
 
 ## Tests
-`wc-dev cargo test --release --locked --manifest-path crates/wc-orch/Cargo.toml`:
+`wc-dev verify --suite orch` covers the following tests.
 - `machine`: termination proof and invariants across all rule and produced combinations;
 - `schedule`: worktree slot and main-checkout effect scheduling;
 - `migrate`: all-or-nothing migration on real-shaped journals;
 - `crates/wc-orch/tests/e2e.rs`: real runner, executors, git, reopen, combined outputs/code/action, apply & merge fast path;
-- `crates/wc-orch/examples/stack_test.rs`: real processes, breakaway refusal inside a non-breakaway job, and the build hand-over (built with `wc-dev cargo build --release --locked --manifest-path crates/wc-orch/Cargo.toml --bin wc-orch --example stack_test` and run outside Cargo's no-breakaway job via `wc-dev verify` or `wc-dev queue -- crates/wc-orch/target/release/examples/stack_test.exe`);
 - `serve`: the board's HTTP API, approve/grant validation, and CSP output sandbox.
 
-`agent::tests::real_agy_answers_and_resumes` spends real quota and is opt-in (`-- --ignored`).
+`wc-dev verify --suite orch_stack` builds and runs `crates/wc-orch/examples/stack_test.rs` outside Cargo's no-breakaway job to test breakaway refusal and build hand-over with real processes.
+
+`wc-dev verify --suite orch -- real_agy_answers_and_resumes --ignored` spends real quota and is opt-in.
