@@ -30,39 +30,28 @@ local function models(slot, parent)
 			if marked then chosen = #list end
 		end
 		local function add(e, model)
-			local choices, marked = {}, false
-			local function choice(id, effort, label, preferred)
-				local selected = e.cli == active.cli and id == active.model
-				marked = marked or selected
-				choices[#choices+1] = {
-					label = label, preferred = preferred,
-					marked = selected and (not effort or effort == (active.effort or "")),
-					apply = function() WC.Conversations.SetAgent(slot, e.cli, id, effort) end,
+			local selected = e.cli == active.cli and model.id == active.model
+			local choices = {}
+			for _, effort in ipairs(model.efforts) do
+				choices[#choices + 1] = {
+					label = WC.Conversations.Effort(effort), preferred = effort == e.preferred,
+					marked = selected and effort == (active.effort or ""),
+					apply = function() WC.Conversations.SetAgent(slot, e.cli, model.id, effort) end,
 				}
 			end
-			if model.variants then
-				for _, variant in ipairs(model.variants) do
-					choice(variant.id, nil, variant.label, variant.id == model.preferred)
-				end
-			else
-				for _, effort in ipairs(e.efforts) do
-					choice(model.id, effort, WC.Conversations.Effort(effort), effort == e.preferred)
-				end
-			end
 			local idx = #list + 1
-			addRow(e.label .. " · " .. model.short:gsub("|", "||"), marked or
-				(#choices == 0 and e.cli == active.cli and model.id == active.model), function()
+			addRow(e.label .. " · " .. model.short:gsub("|", "||"), selected, function()
 				if #choices > 0 then
 					openEfforts(choices, function() draw(idx) end)
-				elseif e.cli ~= active.cli or model.id ~= active.model then
-					WC.Conversations.SetAgent(slot, e.cli, model.id)
+				elseif not selected then
+					WC.Conversations.SetAgent(slot, e.cli, model.id, "")
 				end
 			end, #choices > 0)
 		end
 		for _, e in ipairs(WC.Link.Settings().catalog) do
 			for _, model in ipairs(e.models) do add(e, model) end
 			if e.cli == active.cli and not chosen then
-				add(e, { id = active.model, short = active.short or active.model })
+				add(e, { id = active.model, short = active.short or active.model, efforts = active.efforts or {} })
 			end
 		end
 		WC.Drawer.Show(list, frame.chatWell, frame, parent, selected and list[selected] and selected or chosen, draw)

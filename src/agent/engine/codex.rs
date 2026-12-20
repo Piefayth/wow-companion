@@ -47,7 +47,7 @@ impl Engine for Codex {
             thread["ephemeral"] = json!(turn.thinking);
         }
         let mut request = json!({"input":input(turn.message), "outputSchema":reply_schema()});
-        if let Some(effort) = turn.effort {
+        if let Some(effort) = self.catalog().effort(turn.model, turn.effort) {
             request["effort"] = json!(effort);
         }
         // This process and its app-server share the run's containment. Both

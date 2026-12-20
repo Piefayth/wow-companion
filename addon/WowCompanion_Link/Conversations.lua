@@ -122,8 +122,7 @@ function WC.Conversations.ModelName(agent)
 end
 
 function WC.Conversations.SetAgent(slot, cli, model, effort)
-	local value = cli .. " " .. (model == "" and "-" or model)
-	if effort then value = value .. " " .. (effort == "" and "-" or effort) end
+	local value = cli .. " " .. (model == "" and "-" or model) .. " " .. (effort == "" and "-" or effort)
 	WC.Strip.Post({ kind = "set", field = "agent_cli_" .. C.Wire(slot), value = value }, function(read, receipt)
 		if not read then WC.Say(receipt and receipt.refused or WC.Link.Unheard() or "The companion did not read the model change.") end
 	end)

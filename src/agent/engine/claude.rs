@@ -49,7 +49,7 @@ impl Engine for Claude {
         if turn.thinking {
             cmd.args(["--effort", "high"]).args(limits).args(formats);
         } else {
-            cmd.args(["--effort", turn.effort.unwrap_or(self.catalog().default_effort.unwrap())]).args(formats).args(limits);
+            cmd.args(["--effort", self.catalog().effort(Some(model), turn.effort).unwrap()]).args(formats).args(limits);
         }
         cmd.env(ROUND_ENV, round);
         Ok((cmd, claude_input(turn.message)))

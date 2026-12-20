@@ -363,7 +363,7 @@ mod tests {
         let r = default_rules();
         let mut neon = task("n", "P1");
         neon.roles.worker = Some("agy".into());
-        neon.roles.model = Some("gemini-4-neon-high".into());
+        neon.roles.model = Some("gemini-4-neon".into());
         let mut typo = task("t", "P1");
         typo.roles.worker = Some("gemini".into());
         let mut review = task("r", "P1");

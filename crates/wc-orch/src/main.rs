@@ -23,8 +23,8 @@ struct Cli {
     command: Cmd,
 }
 
-/// A change to a card's roles (`Roles::apply`): an empty value unsets a field (the CLI's default
-/// model; no review).
+/// A change to a card's roles (`Roles::apply`): an empty value unsets a field (the catalog's
+/// default model or effort; no review).
 #[derive(clap::Args)]
 struct RoleArgs {
     #[arg(long)]
@@ -32,14 +32,25 @@ struct RoleArgs {
     #[arg(long)]
     model: Option<String>,
     #[arg(long)]
+    effort: Option<String>,
+    #[arg(long)]
     reviewer: Option<String>,
     #[arg(long)]
     review_model: Option<String>,
+    #[arg(long)]
+    review_effort: Option<String>,
 }
 
 impl From<RoleArgs> for wc_orch::model::Roles {
     fn from(a: RoleArgs) -> Self {
-        Self { worker: a.worker, model: a.model, reviewer: a.reviewer, review_model: a.review_model }
+        Self {
+            worker: a.worker,
+            model: a.model,
+            effort: a.effort,
+            reviewer: a.reviewer,
+            review_model: a.review_model,
+            review_effort: a.review_effort,
+        }
     }
 }
 
@@ -129,13 +140,13 @@ enum Cmd {
         brief_file: Option<PathBuf>,
     },
     Priority { id: String, priority: String },
-    /// Which agents and models work and review a card.
+    /// Which agents, models and efforts work and review a card.
     Assign {
         id: String,
         #[command(flatten)]
         roles: RoleArgs,
     },
-    /// Which agents and models work and review the cards added from now on.
+    /// Which agents, models and efforts work and review the cards added from now on.
     Defaults {
         #[command(flatten)]
         roles: RoleArgs,

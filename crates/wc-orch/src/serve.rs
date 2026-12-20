@@ -626,14 +626,25 @@ mod tests {
         assert!(post(port, "/api/priority/c1", r#"{"priority":"P5"}"#, "").starts_with("HTTP/1.1 400"));
         assert!(post(port, "/api/priority/c1", r#"{"priority":"P9"}"#, "").starts_with("HTTP/1.1 400"));
         assert_eq!(store.queue().unwrap().tasks[0].priority, "P0");
-        let assign = r#"{"worker":"agy","model":"gemini-4-neon-high","reviewer":"claude","review_model":"opus"}"#;
+        let assign = r#"{"worker":"agy","model":"gemini-4-neon","effort":"low","reviewer":"claude","review_model":"opus","review_effort":"high"}"#;
         assert!(post(port, "/api/assign/c1", assign, "").contains("\"ok\":true"));
         assert!(post(port, "/api/assign/c1", r#"{"model":""}"#, "").contains("\"ok\":true"));
+        assert!(post(port, "/api/assign/c1", r#"{"effort":"medium"}"#, "").starts_with("HTTP/1.1 400"), "agy takes no medium effort");
+        assert!(post(port, "/api/assign/c1", r#"{"worker":"claude","effort":"medium"}"#, "").contains("\"ok\":true"));
+        assert!(post(port, "/api/assign/c1", r#"{"worker":"agy","effort":"low"}"#, "").contains("\"ok\":true"));
         assert!(post(port, "/api/assign/c1", r#"{"worker":"gpt"}"#, "").starts_with("HTTP/1.1 400"));
         assert!(post(port, "/api/assign/c1", r#"{"reviewer":"opus"}"#, "").starts_with("HTTP/1.1 400"), "a reviewer is an agent");
-        let agy_reviewed_by_opus = Roles { worker: Some("agy".into()), model: None, reviewer: Some("claude".into()), review_model: Some("opus".into()) };
+        let agy_reviewed_by_opus = Roles {
+            worker: Some("agy".into()),
+            effort: Some("low".into()),
+            reviewer: Some("claude".into()),
+            review_model: Some("opus".into()),
+            review_effort: Some("high".into()),
+            ..Roles::default()
+        };
         assert_eq!(store.queue().unwrap().tasks[0].roles, agy_reviewed_by_opus);
-        assert!(post(port, "/api/defaults", r#"{"worker":"agy","reviewer":"claude","review_model":"opus"}"#, "").contains("\"ok\":true"));
+        let defaults = r#"{"worker":"agy","effort":"low","reviewer":"claude","review_model":"opus","review_effort":"high"}"#;
+        assert!(post(port, "/api/defaults", defaults, "").contains("\"ok\":true"));
         assert!(post(port, "/api/enqueue", r#"{"title":"Agy does this"}"#, "").contains("\"ok\":true"));
         assert_eq!(store.queue().unwrap().tasks.last().unwrap().roles, agy_reviewed_by_opus, "a new card takes the defaults");
         assert!(post(port, "/api/slots", r#"{"slots":3}"#, "").contains("\"ok\":true"));
@@ -659,6 +670,14 @@ mod tests {
         assert!(store.queue().unwrap().tasks.iter().find(|t| t.id == "fix-the-thing").unwrap().depends_on.is_empty());
         assert!(post(port, "/api/pause", "", "").contains("\"ok\":true"));
         assert!(store.paused());
+    }
+
+    /// The board's fixture offers the catalog's agents exactly as the live status does.
+    #[test]
+    fn the_board_fixture_offers_the_catalogs_agents() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/running-work.json");
+        let fixture: serde_json::Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(fixture["agents"], serde_json::to_value(crate::commands::agents()).unwrap());
     }
 
     #[test]
