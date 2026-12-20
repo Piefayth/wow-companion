@@ -151,16 +151,21 @@ impl Launcher for Driver<'_> {
     }
 }
 
+fn tick(store: &Store, launcher: &mut dyn Launcher) -> anyhow::Result<()> {
+    runner::Runner::default().tick(store, launcher, |_| None)
+}
+
 /// Hold new launches for one tick to inspect the state between jobs.
 fn collect(w: &World, launcher: &mut Driver) -> anyhow::Result<()> {
-    runner::tick(&w.store, launcher, Some("inspect completed jobs"))
+    runner::Runner::default().tick(&w.store, launcher, |_| Some(wc_orch::os::Hold::Other("inspect completed jobs".into())))
 }
 
 /// Tick until a tick starts nothing: every card has landed or waits on something no job can change.
 fn settle(w: &World, launcher: &mut Driver) -> View {
+    let mut runner = runner::Runner::default();
     for _ in 0..60 {
         let before = launcher.jobs.len();
-        runner::tick(&w.store, launcher, None).unwrap();
+        runner.tick(&w.store, launcher, |_| None).unwrap();
         if launcher.jobs.len() == before {
             return View::read(&w.store).unwrap();
         }
@@ -170,6 +175,137 @@ fn settle(w: &World, launcher: &mut Driver) -> View {
 
 fn stage<'a>(v: &'a View, id: &str) -> &'a Stage {
     &v.states[v.queue.tasks.iter().position(|t| t.id.as_str() == id).unwrap()].stage
+}
+
+#[test]
+fn pool_cleanup_skips_unverified_builds_and_junctions() -> anyhow::Result<()> {
+    use wc_build_cache::{Checkout, Scope};
+    let w = world("unowned", vec![], |_| {});
+    let pool = w.root.join("pool");
+    let slot = wc_orch::git::detached(&w.repo, &pool, "slot-1", "main")?;
+    let checkout = Checkout::linked(&w.repo, &slot).unwrap();
+    assert!(Checkout::linked(&pool, &slot).is_none());
+    fs::write(slot.join("Cargo.toml"), "[workspace]")?;
+    let debug = slot.join("target").join("debug");
+    let inc = debug.join("incremental");
+    fs::create_dir_all(&inc)?;
+    fs::write(inc.join("keep"), "mine")?;
+    assert!(checkout.release(Scope::Debug).is_empty());
+    assert!(checkout.release(Scope::Incremental).is_empty());
+    assert!(inc.join("keep").exists());
+    let junction = |link: &Path, dir: &Path| -> anyhow::Result<()> {
+        let status = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(link).arg(dir).status()?;
+        assert!(status.success());
+        Ok(())
+    };
+    let outside = w.root.join("outside");
+    fs::rename(&inc, &outside)?;
+    junction(&inc, &outside)?;
+    for file in [".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock"] {
+        fs::write(debug.join(file), "")?;
+    }
+    assert!(checkout.release(Scope::Incremental).is_empty());
+    let batches = checkout.release(Scope::Debug);
+    assert_eq!(batches.len(), 1);
+    for batch in batches {
+        batch.remove()?;
+    }
+    assert!(outside.join("keep").exists());
+    junction(&pool.join("slot-2"), &slot)?;
+    assert!(Checkout::linked(&w.repo, &pool.join("slot-2")).is_none());
+    fs::remove_dir_all(w.root)?;
+    Ok(())
+}
+
+#[test]
+fn pool_cleanup_across_release_restart_and_pressure() -> anyhow::Result<()> {
+    use wc_build_cache::{Checkout, Scope, build};
+    use wc_orch::os::{Hold, free_disk_gb};
+    let w = world("cleanup", vec![card("changes", "P0"), card("report", "P1")], |p| p.max_wip = 1);
+    write_commit(&w.repo, ".gitignore", "target/\n");
+    write_commit(&w.repo, "Cargo.toml", "[package]\nname='sample'\nversion='0.1.0'\n[lib]\npath='lib.rs'\n");
+    write_commit(&w.repo, "lib.rs", "pub fn answer() -> u8 { 1 }\n");
+    let pool = w.root.join("pool");
+    let slot = pool.join("slot-1");
+    let merge = pool.join("merge");
+    let debug = slot.join("target/debug");
+    let inc = debug.join("incremental");
+    let compile = |dir: &Path| {
+        let start = std::time::Instant::now();
+        let dev = Path::new(env!("CARGO_MANIFEST_DIR")).join("../wc-dev/target/bin/wc-dev.exe");
+        let status = std::process::Command::new(dev).current_dir(dir)
+            .args(["cargo", "build", "--offline", "--quiet"]).env("CARGO_INCREMENTAL", "1")
+            .env_remove("CARGO_TARGET_DIR").status().unwrap();
+        assert!(status.success());
+        assert!(dir.join("target/debug/incremental").is_dir());
+        start.elapsed()
+    };
+    let agents = Scripted { calls: Mutex::default(), act: |id, req, n| {
+        if id == "changes" {
+            fs::write(req.dir.join("lib.rs"), "pub fn answer() -> u8 { 2 }\n").unwrap();
+            compile(req.dir);
+        } else {
+            assert!(!inc.exists(), "reuse must follow the rename");
+            assert!(debug.join("deps").is_dir());
+            fs::write(req.outputs_dir.unwrap().join("result.txt"), n.to_string()).unwrap();
+        }
+        worked(id)
+    } };
+    let mut driver = Driver { agents: &agents, crash: vec![], jobs: vec![] };
+    tick(&w.store, &mut driver)?;
+    collect(&w, &mut driver)?;
+    assert!(inc.exists(), "the check still owns the slot");
+    let busy = build(&slot)?;
+    let also_busy = build(&slot)?;
+    let low = |_: &Path| Some(Hold::Pool(14.0));
+    drop(busy);
+    runner::Runner::default().tick(&w.store, &mut driver, low)?;
+    assert!(inc.exists());
+    drop(also_busy);
+    runner::Runner::default().tick(&w.store, &mut driver, low)?;
+    assert!(!debug.exists(), "a disk hold can recover even between jobs of one card");
+    assert_eq!(driver.jobs.len(), 1);
+    compile(&slot);
+    tick(&w.store, &mut driver)?;
+    assert!(inc.exists());
+    tick(&w.store, &mut driver)?;
+    assert!(merge.is_dir() && inc.exists());
+    compile(&merge);
+    let v = settle(&w, &mut driver);
+    assert!(v.states.iter().all(|s| s.is_done()));
+    assert!(!merge.join("target/debug/incremental").exists());
+    let id = card_id("report");
+    let first = w.store.state(&id)?.last_work_job.unwrap();
+    commands::grant(&w.store, &id, Some("another report".into()))?;
+    assert!(settle(&w, &mut driver).states.iter().all(|s| s.is_done()));
+    assert_eq!(w.store.read_output(&id, &first, "result.txt")?.0, b"0");
+
+    let checkout = Checkout::linked(&w.repo, &slot).unwrap();
+    assert!(Checkout::linked(&w.repo, &w.repo).is_none());
+    fs::write(slot.join("payload"), vec![1u8; 1 << 20])?;
+    fs::write(slot.join("lib.rs"), r#"pub const PAYLOAD: &[u8] = include_bytes!("payload");"#)?;
+    compile(&slot);
+    assert!(fs::read_dir(&inc)?.next().is_some());
+    let free = || (free_disk_gb(&pool).unwrap() * (1u64 << 30) as f64) as i64;
+    let before = free();
+    assert_eq!(checkout.release(Scope::Incremental).len(), 1);
+    assert_eq!(checkout.pending().len(), 1);
+    tick(&w.store, &mut driver)?;
+    assert!(checkout.pending().is_empty());
+    let recovered = free() - before;
+    fs::write(slot.join("lib.rs"), "pub fn answer() -> u8 { 4 }\n")?;
+    eprintln!("Free space change {recovered} bytes, next build {:?}", compile(&slot));
+
+    collect(&w, &mut driver)?;
+    runner::Runner::default().tick(&w.store, &mut driver, low)?;
+    let builds = || [debug.exists(), merge.join("target/debug").exists()];
+    let survivors = builds();
+    assert_ne!(survivors[0], survivors[1]);
+    tick(&w.store, &mut driver)?;
+    assert_eq!(builds(), survivors);
+    assert_eq!(w.store.read_output(&id, &first, "result.txt")?.0, b"0");
+    fs::remove_dir_all(w.root)?;
+    Ok(())
 }
 
 /// A worker that, told of a conflict with base, takes base's side and adds its own file.
@@ -316,7 +452,7 @@ fn stop_parks_and_a_paused_directory_launches_nothing() {
     let agents = Scripted { calls: Mutex::new(Vec::new()), act: |id: &str, _: &Request, _| worked(id) };
     let mut l = Driver { agents: &agents, crash: vec![], jobs: vec![] };
     w.store.locked(|w| w.set_paused(true)).unwrap();
-    runner::tick(&w.store, &mut l, None).unwrap();
+    tick(&w.store, &mut l).unwrap();
     assert!(l.jobs.is_empty());
     let s = commands::status(&w.store, None).unwrap();
     assert_eq!(s.cards[0].waiting.as_deref(), Some("paused"));
@@ -339,7 +475,7 @@ fn interrupt_work(w: &World) -> PathBuf {
         }
     }
     let mut launcher = Driver { agents: &Interrupted, crash: vec![], jobs: vec![] };
-    let err = runner::tick(&w.store, &mut launcher, None).unwrap_err();
+    let err = tick(&w.store, &mut launcher).unwrap_err();
     assert_eq!(err.to_string(), "interrupted after edits");
     w.root.join("pool/slot-1")
 }
@@ -376,16 +512,16 @@ fn lost_worker_preserves_both_edits_before_reuse_in_a_different_slot() -> anyhow
     let mut launcher = Driver { agents: &agents, crash: vec![], jobs: vec![] };
     let lock = dir.join(git(&dir, &["rev-parse", "--git-path", "index.lock"])?);
     fs::write(&lock, "")?;
-    assert!(runner::tick(&w.store, &mut launcher, None).is_err());
+    assert!(tick(&w.store, &mut launcher).is_err());
     assert!(w.store.state(&id)?.running.is_some());
     assert_eq!(fs::read_to_string(dir.join("half-done.txt"))?, "wip\n");
     fs::remove_file(lock)?;
-    runner::tick(&w.store, &mut launcher, None)?;
+    tick(&w.store, &mut launcher)?;
     assert_eq!(w.store.state(&id)?.tally.lost, 1);
     assert!(git(&dir, &["branch", "--show-current"])?.is_empty());
     commands::enqueue(&w.store, "first", "P0", None, &[], &[], false, false)?;
     commands::grant(&w.store, &id, None)?;
-    runner::tick(&w.store, &mut launcher, None)?;
+    tick(&w.store, &mut launcher)?;
     assert_eq!(agents.calls.lock().unwrap().len(), 2);
     Ok(())
 }
@@ -395,7 +531,7 @@ fn protected_reused_pids_release_jobs_on_stop_and_recovery() -> anyhow::Result<(
     let w = world("protected", vec![card("stop", "P1"), card("lost", "P1")], |p| p.tries = 1);
     let agents = Scripted { calls: Mutex::default(), act: |id, _, _| worked(id) };
     let mut launcher = Driver { agents: &agents, crash: vec![JobKind::Work], jobs: vec![] };
-    runner::tick(&w.store, &mut launcher, None)?;
+    tick(&w.store, &mut launcher)?;
     let mut claims = Vec::new();
     for state in View::read(&w.store)?.states {
         let path = w.store.pid_path(&state.running.unwrap().job);
@@ -403,7 +539,7 @@ fn protected_reused_pids_release_jobs_on_stop_and_recovery() -> anyhow::Result<(
         claims.push(path);
     }
     commands::stop(&w.store, &card_id("stop"))?;
-    runner::tick(&w.store, &mut launcher, None)?;
+    tick(&w.store, &mut launcher)?;
     let view = View::read(&w.store)?;
     assert_eq!(*stage(&view, "stop"), Stage::Parked);
     assert!(matches!(stage(&view, "lost"), Stage::Decide { .. }));
@@ -419,18 +555,18 @@ fn failed_stop_keeps_the_claim_and_a_stale_creation_time_spares_the_live_process
     let id = card_id("owner");
     let agents = Scripted { calls: Mutex::default(), act: |id, _, _| worked(id) };
     let mut launcher = Driver { agents: &agents, crash: vec![JobKind::Work], jobs: vec![] };
-    runner::tick(&w.store, &mut launcher, None)?;
+    tick(&w.store, &mut launcher)?;
     let before = w.store.state(&id)?;
     let job = &before.active_job().unwrap().job;
     let path = w.store.pid_path(job);
     fs::write(&path, r#"{"process":null,"result":null}"#)?;
     assert!(commands::stop(&w.store, &id).is_err());
-    assert!(runner::tick(&w.store, &mut launcher, None).is_err());
+    assert!(tick(&w.store, &mut launcher).is_err());
     assert_eq!(w.store.state(&id)?, before);
     let mut claim = serde_json::json!({"process": wc_orch::os::Process::current()?, "result": null});
     fs::write(&path, claim.to_string())?;
     assert!(commands::stop(&w.store, &id).is_err());
-    runner::tick(&w.store, &mut launcher, None)?;
+    tick(&w.store, &mut launcher)?;
     assert_eq!(w.store.state(&id)?, before);
     assert!(path.exists());
     claim["process"]["created"] = 0.into();
@@ -457,16 +593,16 @@ fn stopping_shared_setup_after_a_marker_requires_inspection_for_every_member() -
     ready(&w, &["a", "b"]);
     let agents = Scripted { calls: Mutex::default(), act: |id, _, _| worked(id) };
     let mut driver = Driver { agents: &agents, crash: vec![], jobs: vec![] };
-    runner::tick(&w.store, &mut driver, None)?;
+    tick(&w.store, &mut driver)?;
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || { let _ = tx.send(listener.accept()); });
     let exe = PathBuf::from(env!("CARGO_BIN_EXE_wc-orch"));
     let mut launcher = runner::Processes::new(exe.clone());
-    runner::tick(&w.store, &mut launcher, None)?;
+    tick(&w.store, &mut launcher)?;
     let (mut stream, _) = rx.recv_timeout(Duration::from_secs(10))??;
     drop(launcher);
     let mut successor = runner::Processes::new(exe);
-    runner::tick(&w.store, &mut successor, None)?;
+    tick(&w.store, &mut successor)?;
     let active = View::read(&w.store)?;
     assert_eq!(active.states[0].active_job().unwrap().kind, JobKind::AfterMerge);
     assert_eq!(active.states[0].running, active.states[1].running);
@@ -477,7 +613,7 @@ fn stopping_shared_setup_after_a_marker_requires_inspection_for_every_member() -
         Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
         other => panic!("setup command still owns its socket: {other:?}"),
     }
-    runner::tick(&w.store, &mut successor, None)?;
+    tick(&w.store, &mut successor)?;
     for card in commands::status(&w.store, None)?.cards {
         assert!(matches!(card.state.stage, Stage::Decide { reason } if reason.contains("Inspect")));
         assert_eq!(card.state.tally.after_merges, 1);
@@ -493,7 +629,7 @@ fn the_card_view_keeps_a_running_workers_commits_when_its_worktree_is_unreadable
     let agents = Scripted { calls: Mutex::new(Vec::new()), act: |id: &str, _: &Request, _| worked(id) };
     // The work job is running but never publishes its slot progress, so its worktree cannot be read.
     let mut l = Driver { agents: &agents, crash: vec![JobKind::Work], jobs: vec![] };
-    runner::tick(&w.store, &mut l, None).unwrap();
+    tick(&w.store, &mut l).unwrap();
     let dir = wc_orch::git::prepare_work(&w.repo, &w.root.join("pool"), "slot-1", "main", "orch/u").unwrap();
     write_commit(&dir, "done.txt", "done\n");
     fs::write(dir.join("half-done.txt"), "wip\n").unwrap();
@@ -580,8 +716,8 @@ fn the_base_probe_runs_the_failed_step_on_a_clean_tree() {
             },
         };
         let mut l = Driver { agents: &agents, crash: vec![], jobs: vec![] };
-        runner::tick(&w.store, &mut l, None).unwrap();
-        runner::tick(&w.store, &mut l, None).unwrap();
+        tick(&w.store, &mut l).unwrap();
+        tick(&w.store, &mut l).unwrap();
         collect(&w, &mut l).unwrap();
         let v = View::read(&w.store).unwrap();
         assert_eq!(v.states[0].tally.lost, 0, "{name}: the probe crashed");
@@ -689,7 +825,7 @@ fn stopping_one_card_of_a_merge_batch_costs_the_others_nothing() {
     // The merge is launched but never reports: it is still running when the player stops `a`.
     let mut l = Driver { agents: &agents, crash: vec![JobKind::Merge], jobs: vec![] };
     let before = View::read(&w.store).unwrap().states[1].remaining;
-    runner::tick(&w.store, &mut l, None).unwrap();
+    tick(&w.store, &mut l).unwrap();
     assert_eq!(l.jobs, vec![(JobKind::Merge, vec!["a".to_string(), "b".to_string()])]);
 
     commands::stop(&w.store, &card_id("a")).unwrap();
@@ -737,7 +873,7 @@ mod writer {
         let (old, other) = (card_id("old"), card_id("other"));
         let agents = Scripted { calls: Mutex::default(), act: |id: &str, _: &Request, _| worked(id) };
         let mut launcher = Driver { agents: &agents, crash: vec![JobKind::Work], jobs: vec![] };
-        runner::tick(store, &mut launcher, None)?;
+        tick(store, &mut launcher)?;
         let job = store.state(&old)?.running.unwrap().job;
         commands::stop(store, &old)?;
         commands::archive(store, &old)?;
@@ -748,7 +884,7 @@ mod writer {
         let log = store.log_path(&job);
         fs::write(&log, "busy")?;
         let busy = fs::OpenOptions::new().read(true).share_mode(1).open(&log)?;
-        runner::tick(store, &mut launcher, None)?;
+        tick(store, &mut launcher)?;
         assert_eq!(store.state(&old)?.stage, Stage::Archived);
         let failure = &store.feed_tail(&old, 1)[0];
         assert_eq!(failure.kind, "error");
@@ -757,7 +893,7 @@ mod writer {
         assert_eq!(launcher.jobs.len(), 3);
         assert_eq!(launcher.jobs.last().unwrap().1, ["other"]);
         drop(busy);
-        runner::tick(store, &mut launcher, None)?;
+        tick(store, &mut launcher)?;
         assert!(!log.exists());
         assert!(!store.journal_path(&old).exists());
         Ok(())
@@ -772,16 +908,16 @@ mod writer {
         let mut launcher = Driver { agents: &agents, crash: vec![JobKind::Merge], jobs: vec![] };
         let before = View::read(store)?.states;
         let busy = fs::OpenOptions::new().read(true).share_mode(1).open(store.journal_path(&card_id("b")))?;
-        assert!(runner::tick(store, &mut launcher, None).is_err());
+        assert!(tick(store, &mut launcher).is_err());
         drop(busy);
         assert_eq!(View::read(store)?.states, before);
         let jobs = store.root.join("jobs");
         fs::remove_dir(&jobs)?;
-        assert!(runner::tick(store, &mut launcher, None).is_err());
+        assert!(tick(store, &mut launcher).is_err());
         assert_eq!(View::read(store)?.states, before);
         assert!(launcher.jobs.is_empty());
         fs::create_dir(jobs)?;
-        runner::tick(store, &mut launcher, None)?;
+        tick(store, &mut launcher)?;
         assert_eq!(launcher.jobs, [(JobKind::Merge, vec!["a".to_string(), "b".to_string()])]);
         for (now, old) in View::read(store)?.states.iter().zip(before) {
             assert_eq!(now.remaining, old.remaining);
@@ -806,7 +942,7 @@ mod writer {
         }
         let w = world("spawn", vec![card("a", "P1"), card("b", "P1")], |_| {});
         let mut starts = Starts(vec![]);
-        let error = runner::tick(&w.store, &mut starts, None).unwrap_err();
+        let error = tick(&w.store, &mut starts).unwrap_err();
         assert_eq!(error.to_string(), "first spawn failed");
         assert_eq!(starts.0, ["a", "b"]);
         Ok(())
@@ -822,7 +958,7 @@ mod writer {
         let old = View::read(store)?.plan(false, None);
         assert_eq!(old.launches[0].kind, JobKind::Work);
         store.locked(|w| w.set_paused(true))?;
-        runner::tick(store, &mut launcher, None)?;
+        tick(store, &mut launcher)?;
         assert!(launcher.jobs.is_empty());
         assert_eq!(fs::read_dir(store.root.join("jobs"))?.count(), 0);
         store.locked(|w| w.set_paused(false))?;
@@ -833,7 +969,7 @@ mod writer {
         commands::edit_brief(store, &id, None, Some("fresh brief"))?;
         let image = commands::attach(store, &id, "fresh.png", b"\x89PNG\r\n\x1a\nimage")?;
         assert_eq!(View::read(store)?.plan(false, None), old);
-        runner::tick(store, &mut launcher, None)?;
+        tick(store, &mut launcher)?;
         let job_id = store.state(&id)?.running.unwrap().job;
         let job: JobSpec = serde_json::from_slice(&fs::read(store.job_path(&job_id))?)?;
         let Input::Work(work) = &job.input else { panic!("expected work") };
@@ -859,7 +995,7 @@ mod writer {
         ready(&w, &["a", "b"]);
         let agents = Scripted { calls: Mutex::default(), act: |id: &str, _: &Request, _| worked(id) };
         let mut launcher = Driver { agents: &agents, crash: vec![JobKind::Merge], jobs: vec![] };
-        runner::tick(&w.store, &mut launcher, None)?;
+        tick(&w.store, &mut launcher)?;
         let (a, b) = (card_id("a"), card_id("b"));
         let job_id = w.store.state(&a)?.running.unwrap().job;
         let job: JobSpec = serde_json::from_slice(&fs::read(w.store.job_path(&job_id))?)?;
@@ -887,14 +1023,14 @@ mod writer {
         assert!(commands::stop(&w.store, &a).is_err());
         assert!(commands::delete(&w.store, &a).is_err());
         launcher.crash.push(JobKind::Work);
-        assert!(runner::tick(&w.store, &mut launcher, None).is_err());
+        assert!(tick(&w.store, &mut launcher).is_err());
         assert_eq!(w.store.state(&b)?.running.unwrap().job, job_id);
         assert_eq!(launcher.jobs.last().unwrap().1, ["other"]);
         commands::stop(&w.store, &other)?;
         fs::rename(w.root.join("unavailable"), w.repo.join(".git"))?;
         commands::delete(&w.store, &other)?;
         write_commit(&w.repo, "later.txt", "later");
-        runner::tick(&w.store, &mut launcher, None)?;
+        tick(&w.store, &mut launcher)?;
         assert_eq!(launcher.jobs, [
             (JobKind::Merge, vec!["a".to_string(), "b".to_string()]),
             (JobKind::Work, vec!["other".to_string()]),
@@ -930,7 +1066,7 @@ mod writer {
         let id = card_id("a");
         let agents = Scripted { calls: Mutex::default(), act: |id: &str, _: &Request, _| worked(id) };
         let mut launcher = Driver { agents: &agents, crash: vec![JobKind::Work], jobs: vec![] };
-        runner::tick(store, &mut launcher, None)?;
+        tick(store, &mut launcher)?;
         let job = store.state(&id)?.running.unwrap().job;
         commands::stop(store, &id)?;
         let files = [store.job_path(&job), store.pid_path(&job), store.last_message_path(&job), store.log_path(&job)];
@@ -987,7 +1123,7 @@ mod recorded {
         assert!(commands::grant(&w.store, &id, None).is_err());
         let agents = Scripted { calls: Mutex::new(Vec::new()), act: |id: &str, _: &Request, _| worked(id) };
         let mut l = Driver { agents: &agents, crash: vec![JobKind::Work], jobs: vec![] };
-        runner::tick(&w.store, &mut l, None)?;
+        tick(&w.store, &mut l)?;
         let events: Vec<_> = w.store.journal(&id)?.into_iter().map(|e| e.event).collect();
         assert!(matches!(events.as_slice(), [Event::Granted { tries: 3, .. }, Event::Launched { .. }]));
         assert_eq!(w.store.state(&id)?.remaining, 2);
@@ -1015,10 +1151,10 @@ mod recorded {
         };
         let mut l = Driver { agents: &agents, crash: vec![], jobs: vec![] };
         for _ in 0..3 {
-            runner::tick(&w.store, &mut l, None).unwrap();
+            tick(&w.store, &mut l).unwrap();
         }
         l.crash.push(JobKind::Work);
-        runner::tick(&w.store, &mut l, None).unwrap();
+        tick(&w.store, &mut l).unwrap();
         let before = w.store.state(&card_id("fix")).unwrap();
         assert_eq!(before.running.as_ref().unwrap().kind, JobKind::Work);
         assert_eq!(before.slot.as_deref(), Some("slot-1"));
@@ -1068,7 +1204,7 @@ mod recorded {
             act: |id, req, _| { write_commit(req.dir, "change.txt", "work"); worked(id) },
         };
         let mut l = Driver { agents: &agents, crash: vec![], jobs: vec![] };
-        runner::tick(&w.store, &mut l, None).unwrap();
+        tick(&w.store, &mut l).unwrap();
         collect(&w, &mut l).unwrap();
         write_commit(&w.repo, "first.txt", "before sync");
         let b0 = git(&w.repo, &["rev-parse", "HEAD"]).unwrap();
@@ -1082,7 +1218,7 @@ common=$(git rev-parse --path-format=absolute --git-common-dir)
 unset $(git rev-parse --local-env-vars)
 git -C "$common/.." reset --hard {b1}
 "#)).unwrap();
-        runner::tick(&w.store, &mut l, None).unwrap();
+        tick(&w.store, &mut l).unwrap();
         collect(&w, &mut l).unwrap();
         fs::remove_file(hook).unwrap();
         assert_eq!(git(&w.repo, &["rev-parse", "HEAD"]).unwrap(), b1);
@@ -1118,7 +1254,7 @@ git -C "$common/.." reset --hard {b1}
                 },
             };
             let mut l = Driver { agents: &agents, crash: vec![], jobs: vec![] };
-            runner::tick(&w.store, &mut l, None).unwrap();
+            tick(&w.store, &mut l).unwrap();
             collect(&w, &mut l).unwrap();
             let original = w.store.state(&card_id("move")).unwrap().current_revision().unwrap().revision.head.clone();
             if delete {
@@ -1133,7 +1269,7 @@ git -C "$common/.." reset --hard {b1}
                 write_commit(&w.repo, "extra.txt", "unapproved");
                 git(&w.repo, &["checkout", "main"]).unwrap();
             }
-            runner::tick(&w.store, &mut l, None).unwrap();
+            tick(&w.store, &mut l).unwrap();
             collect(&w, &mut l).unwrap();
             assert_eq!(w.store.state(&card_id("move")).unwrap().stage, Stage::Work);
             assert!(!w.repo.join("original.txt").exists() && !w.repo.join("extra.txt").exists());
@@ -1186,7 +1322,7 @@ git -C "$common/.." reset --hard {b1}
                 "while-waiting" => {}
                 "after-reservation" => {
                     l.crash.push(JobKind::Apply);
-                    runner::tick(&w.store, &mut l, None).unwrap();
+                    tick(&w.store, &mut l).unwrap();
                     let job = w.store.state(&card_id("act")).unwrap().running.unwrap().job;
                     let spec = serde_json::from_slice(&fs::read(w.store.job_path(&job)).unwrap()).unwrap();
                     write_commit(&w.repo, "later", "checkout moved after reservation");
@@ -1418,7 +1554,7 @@ fn typed_agent_progress_writes_distinct_feed_kinds_with_job_id() {
     }
     let w = world("typed-feed", vec![card("talk", "P1")], |_| {});
     let mut l = Driver { agents: &Talking, crash: vec![], jobs: vec![] };
-    runner::tick(&w.store, &mut l, None).unwrap();
+    tick(&w.store, &mut l).unwrap();
     collect(&w, &mut l).unwrap();
     let feed = w.store.feed_tail(&card_id("talk"), 20);
     let typed: Vec<(&str, &str, bool)> = feed
@@ -1481,11 +1617,11 @@ fn attached_images_reach_worker_resumed_worker_and_reviewer() {
     let mut l = Driver { agents: &rec, crash: vec![], jobs: vec![] };
 
     // Tick 1: work run 1 (fresh session) gets att1.
-    runner::tick(&w.store, &mut l, None).unwrap();
+    tick(&w.store, &mut l).unwrap();
     // Tick 2: check fails -> stage returns to Work.
-    runner::tick(&w.store, &mut l, None).unwrap();
+    tick(&w.store, &mut l).unwrap();
     // Tick 3: work run 2 (resumed, no new image) gets NO attachments.
-    runner::tick(&w.store, &mut l, None).unwrap();
+    tick(&w.store, &mut l).unwrap();
     collect(&w, &mut l).unwrap();
     // Stop card, attach a second image, grant, and settle to Landed.
     commands::stop(&w.store, &card_id("img")).unwrap();
@@ -1962,7 +2098,7 @@ fn stopped_and_lost_runs_count_their_tokens() {
     // 1. A running worker stopped by the player preserves its SlotLive token spend on Event::Stopped.
     let noop = Scripted { calls: Mutex::new(Vec::new()), act: |id: &str, _: &Request, _| worked(id) };
     let mut crash_work = Driver { agents: &noop, crash: vec![JobKind::Work], jobs: vec![] };
-    runner::tick(&w.store, &mut crash_work, None).unwrap();
+    tick(&w.store, &mut crash_work).unwrap();
     let job_id = View::read(&w.store).unwrap().states[0].running.as_ref().unwrap().job.clone();
     w.store.locked(|w| {
         w.set_slot_live("slot-1", &wc_orch::store::SlotLive { job: job_id, started_at: 1, tokens: 32_000, ..Default::default() });
@@ -1988,7 +2124,7 @@ fn stopped_and_lost_runs_count_their_tokens() {
     }
     let agents = FailOnce(AtomicUsize::new(0));
     let mut launcher = Driver { agents: &agents, crash: vec![], jobs: vec![] };
-    let err = runner::tick(&w.store, &mut launcher, None).unwrap_err();
+    let err = tick(&w.store, &mut launcher).unwrap_err();
     assert_eq!(err.to_string(), "agent stream broke");
     settle(&w, &mut launcher);
     let st = commands::status(&w.store, None).unwrap();
@@ -2155,7 +2291,7 @@ fn editing_brief_reaches_resumed_worker_and_reviewer() {
 
     // Step through Work 1 -> Check 1 -> Review 1 (must_fix) so both worker and reviewer hold sessions.
     for _ in 0..3 {
-        runner::tick(&w.store, &mut launcher, None).unwrap();
+        tick(&w.store, &mut launcher).unwrap();
     }
     collect(&w, &mut launcher).unwrap();
     assert_eq!(*stage(&View::read(&w.store).unwrap(), "c1"), Stage::Work);

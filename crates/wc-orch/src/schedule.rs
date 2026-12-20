@@ -4,7 +4,7 @@ use crate::{
     machine::{JobKind, Stage, TaskState},
     model::{CardId, Policy, Task, agents},
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const MERGE_SLOT: &str = "merge";
 pub const AFTER_MERGE_SLOT: &str = "after-merge";
@@ -25,13 +25,42 @@ pub struct Launch {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Plan {
+    pub(crate) pool: Pool,
     pub launches: Vec<Launch>,
     /// Why each card that needs a job is not getting one now (other than unmet blockers).
     pub waiting: BTreeMap<CardId, String>,
 }
 
+/// The worktrees still owned after settling jobs, before granting any new reservations.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Pool {
+    owner: BTreeMap<String, usize>,
+    active: BTreeSet<String>,
+}
+
+impl Pool {
+    pub fn released(&self, name: &str) -> bool {
+        !self.owner.contains_key(name) && self.idle(name)
+    }
+
+    pub fn idle(&self, name: &str) -> bool {
+        !self.active.contains(name)
+    }
+}
+
+fn slot(i: usize) -> String {
+    format!("slot-{i}")
+}
+
 pub fn slot_names(policy: &Policy) -> Vec<String> {
-    (1..=policy.max_wip.max(1)).map(|i| format!("slot-{i}")).collect()
+    (1..=policy.max_wip.max(1)).map(slot).collect()
+}
+
+/// A smaller max_wip leaves registered slots on disk.
+pub(crate) fn pool_slot(name: &str) -> bool {
+    name == MERGE_SLOT || name.rsplit_once('-').is_some_and(|(_, n)| {
+        n.parse::<usize>().is_ok_and(|i| i > 0 && slot(i) == name)
+    })
 }
 
 /// Unfinished blockers holding `card` back; a card already holding its slot, done, or archived is not blocked.
@@ -54,6 +83,24 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>, l
     order.sort_by_key(|&i| (cards[i].task.rank(), i));
 
     let pending: Vec<usize> = order.iter().copied().filter(|&i| cards[i].state.next_job().is_some()).collect();
+    // One owner per slot. Two cards' journals can both claim one slot (a card kept its slot
+    // through a merge after another card had been given it); the card with a job running in the
+    // slot keeps it, else the first in queue order, and the other takes a free slot like a new card.
+    let running_in = |i: usize, s: &str| cards[i].state.running.as_ref().is_some_and(|r| r.slot == s);
+    for &i in &order {
+        let Some(s) = cards[i].state.slot.as_deref().filter(|_| cards[i].state.holds_slot()) else { continue };
+        match out.pool.owner.get(s) {
+            Some(&o) if running_in(o, s) || !running_in(i, s) => {}
+            _ => {
+                out.pool.owner.insert(s.into(), i);
+            }
+        }
+    }
+    let holds = |i: usize| cards[i].state.slot.as_deref().is_some_and(|s| out.pool.owner.get(s) == Some(&i));
+    out.pool.active.extend(cards.iter().filter_map(|c| c.state.running.as_ref().map(|r| r.slot.clone())));
+    if landing.is_some() {
+        out.pool.active.insert(MERGE_SLOT.into());
+    }
     let stop = if paused { Some("paused") } else { hold };
     if let Some(why) = stop {
         for &i in &pending {
@@ -61,31 +108,13 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>, l
         }
         return out;
     }
-
-    // One owner per slot. Two cards' journals can both claim one slot (a card kept its slot
-    // through a merge after another card had been given it); the card with a job running in the
-    // slot keeps it, else the first in queue order, and the other takes a free slot like a new card.
-    let running_in = |i: usize, s: &str| cards[i].state.running.as_ref().is_some_and(|r| r.slot == s);
-    let mut owner: BTreeMap<&str, usize> = BTreeMap::new();
-    for &i in &order {
-        let Some(s) = cards[i].state.slot.as_deref().filter(|_| cards[i].state.holds_slot()) else { continue };
-        match owner.get(s) {
-            Some(&o) if running_in(o, s) || !running_in(i, s) => {}
-            _ => {
-                owner.insert(s, i);
-            }
-        }
-    }
-    let holds = |i: usize| cards[i].state.slot.as_deref().is_some_and(|s| owner.get(s) == Some(&i));
-    let mut free_slots: Vec<String> = slot_names(policy);
+    let mut free_slots = slot_names(policy);
+    free_slots.retain(|s| out.pool.released(s));
     let mut lanes: BTreeMap<&str, &CardId> = BTreeMap::new();
     let mut main_busy = false;
     for (i, c) in cards.iter().enumerate() {
-        if holds(i) {
-            free_slots.retain(|s| Some(s) != c.state.slot.as_ref());
-            if let Some(l) = c.task.lane.as_deref() {
-                lanes.insert(l, &c.task.id);
-            }
+        if holds(i) && let Some(l) = c.task.lane.as_deref() {
+            lanes.insert(l, &c.task.id);
         }
         main_busy |= c
             .state
@@ -439,7 +468,7 @@ mod tests {
     }
 
     #[test]
-    fn slot_holders_continue_and_pause_or_hold_stop_everything_new() {
+    fn pool_cleanup_observes_slot_holders_even_when_pause_or_hold_stops_launches() {
         let tasks = [task("a", "P1"), task("b", "P1")];
         let states = [at(Stage::Work, Some("slot-1")), at(Stage::Gate { gate: Gate::Review }, Some("slot-2"))];
         let plan = run(&tasks, &states, &policy(2));
@@ -451,6 +480,15 @@ mod tests {
         let held = super::plan(&cards, &policy(2), false, Some("low RAM"), None);
         assert!(held.launches.is_empty());
         assert_eq!(held.waiting["a"], "low RAM");
+        assert!(!held.pool.released("slot-1"));
+        assert!(held.pool.idle("slot-1"));
+        let mut running = states[0].clone();
+        running.running = Some(Running { job: "job".into(), kind: JobKind::Work, slot: "slot-1".into() });
+        let cards = [Card { task: &tasks[0], state: &running }];
+        let paused = super::plan(&cards, &policy(2), true, None, Some("landing"));
+        assert!(!paused.pool.idle("slot-1"));
+        assert!(!paused.pool.released(MERGE_SLOT));
+        assert!(paused.pool.released("slot-2"));
     }
 
     #[test]

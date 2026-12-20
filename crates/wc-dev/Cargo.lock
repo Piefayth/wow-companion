@@ -1088,6 +1088,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
+name = "wc-build-cache"
+version = "0.1.0"
+
+[[package]]
 name = "wc-dev"
 version = "0.1.0"
 dependencies = [
@@ -1108,6 +1112,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml",
+ "wc-build-cache",
  "wc-tickets",
  "which",
  "windows-sys 0.101.0",

@@ -667,7 +667,8 @@ pub fn column(state: &TaskState) -> Column {
     }
 }
 
-pub fn status(store: &Store, hold: Option<String>) -> Result<Status> {
+pub fn status(store: &Store, hold: Option<crate::os::Hold>) -> Result<Status> {
+    let hold = hold.map(crate::os::Hold::reason);
     let view = View::read(store)?;
     let paused = store.paused();
     let mut plan = view.plan(paused, hold.as_deref());

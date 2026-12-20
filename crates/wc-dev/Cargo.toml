@@ -29,6 +29,7 @@ serde_json = "1"
 tempfile = "3"
 toml = "0.8"
 which = "8"
+wc-build-cache = { path = "build-cache" }
 wc-tickets = { path = "../wc-tickets" }
 wow-companion-settings = { path = "../settings" }
 windows-sys = { version = "0.101", features = ["Win32_Storage_FileSystem", "Win32_System_Registry"] }
