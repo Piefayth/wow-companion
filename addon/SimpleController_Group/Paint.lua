@@ -3,7 +3,7 @@
 -- branch on one is issecretvalue, and its other arm is a fixed look. Never an error on a
 -- secret: a Lua error of ours inside an event in a match is a taint risk.
 local _, G = ...
-local secret, probe = G.Secret, G.Probe
+local secret = G.Secret
 
 local function exists(unit)
 	local present = UnitExists(unit)
@@ -35,14 +35,12 @@ local P = {}
 function P.health(c)
 	local d = c.shown or c.unit
 	local max = UnitHealthMax(d)
-	probe('health', max)
 	c.health:SetMinMaxValues(0, max)
 	c.health:SetValue(UnitHealth(d))
 	c.heal:SetMinMaxValues(0, max)
 	c.absorb:SetMinMaxValues(0, max)
 	c.healAbsorb:SetMinMaxValues(0, max)
 	local heal = UnitGetIncomingHeals(d)
-	probe('heals', heal)
 	c.heal:SetValue(orZero(heal))
 	c.absorb:SetValue(orZero(UnitGetTotalAbsorbs(d)))
 	c.healAbsorb:SetValue(orZero(UnitGetTotalHealAbsorbs(d)))
@@ -50,18 +48,15 @@ end
 
 function P.name(c)
 	local n = UnitName(c.unit)
-	probe('name', n)
 	c.name:SetText(n)
 	if (c.shown or c.unit) ~= c.unit then c.health:SetStatusBarColor(0, 0.6, 0.2) return end
 	local _, class = UnitClass(c.unit)
-	probe('class', class)
 	local col = not secret(class) and class and RAID_CLASS_COLORS[class]
 	if col then c.health:SetStatusBarColor(col.r, col.g, col.b) else c.health:SetStatusBarColor(0.2, 0.75, 0.3) end
 end
 
 function P.target(c)
 	local is = UnitIsUnit(c.unit, 'target')
-	probe('isTarget', is)
 	c.mark:SetAlphaFromBoolean(is, 1, 0)
 end
 
@@ -70,7 +65,6 @@ function P.range(c)
 	local me = UnitIsUnit(c.unit, 'player')
 	if not secret(me) and me then c:SetAlpha(1) return end
 	local inRange, checked = UnitInRange(c.unit)
-	probe('range', inRange)
 	if secret(inRange) or secret(checked) then
 		c:SetAlphaFromBoolean(inRange, 1, 0.5)
 	else
@@ -82,7 +76,6 @@ end
 function P.status(c)
 	local unit = c.unit
 	local online, ghost, dead = UnitIsConnected(unit), UnitIsGhost(unit), UnitIsDeadOrGhost(unit)
-	probe('status', dead)
 	if secret(online) or secret(ghost) or secret(dead) then c.status:SetText('') return end
 	c.status:SetText(not online and PLAYER_OFFLINE or ghost and 'Ghost' or dead and DEAD or '')
 end
@@ -90,7 +83,6 @@ end
 function P.power(c)
 	local d = c.shown or c.unit
 	local ptype, token, ar, ag, ab = UnitPowerType(d)
-	probe('power', ptype)
 	c.power:SetMinMaxValues(0, UnitPowerMax(d, ptype))
 	c.power:SetValue(UnitPower(d, ptype))
 	local online = UnitIsConnected(c.unit)
@@ -104,7 +96,6 @@ end
 -- aggro edge: 1 gaining (yellow), 2-3 has it (red); a secret threat shows no edge
 function P.aggro(c)
 	local t = UnitThreatSituation(c.shown or c.unit)
-	probe('threat', t)
 	if secret(t) or not t or t == 0 then c.aggro:Hide() return end
 	if t >= 2 then c.aggro:SetColorTexture(1, 0, 0, 0.6) else c.aggro:SetColorTexture(1, 0.8, 0, 0.6) end
 	c.aggro:Show()
@@ -115,10 +106,8 @@ local READY = { ready = 'UI-LFG-ReadyMark', notready = 'UI-LFG-DeclineMark', wai
 function P.icons(c)
 	local unit = c.unit
 	local role = UnitGroupRolesAssigned(unit)
-	probe('role', role)
 	if not secret(role) and role and ROLE[role] then c.role:SetAtlas(ROLE[role]) c.role:Show() else c.role:Hide() end
 	local i = GetRaidTargetIndex(unit)
-	probe('marker', i)
 	if not secret(i) and i then SetRaidTargetIconTexture(c.marker, i) c.marker:Show() else c.marker:Hide() end
 	local r = GetReadyCheckStatus(unit)
 	if not secret(r) and r and READY[r] then c.ready:SetAtlas(READY[r]) c.ready:Show() else c.ready:Hide() end
