@@ -553,13 +553,16 @@ impl Status {
     }
 }
 
-fn worktree_changes(store: &Store, job_id: &str) -> Option<WorktreeChanges> {
-    // The launch policy fixes the pool and base even if queue.toml changes mid-turn.
+/// Read a running Work job's worktree. The launch policy fixes the pool and base even if
+/// queue.toml changes mid-turn; a stop or slot reuse during the read invalidates the result.
+fn read_worktree<T>(store: &Store, job_id: &str, read: impl FnOnce(&Path, &str) -> Option<T>) -> Option<T> {
     let job = JobSpec::read(&store.job_path(job_id)).ok()?;
-    let dir = Path::new(&job.policy.pool).join(&job.slot);
-    let changes = git::worktree_changes(&dir, &job.policy.base_branch).ok()?;
-    // A stop or slot reuse during the diff invalidates the result.
-    (!changes.is_empty() && store.slot_live(&job.slot)?.job == job_id).then_some(changes)
+    let value = read(&Path::new(&job.policy.pool).join(&job.slot), &job.policy.base_branch)?;
+    (store.slot_live(&job.slot)?.job == job_id).then_some(value)
+}
+
+fn worktree_changes(store: &Store, job_id: &str) -> Option<WorktreeChanges> {
+    read_worktree(store, job_id, |dir, base| git::worktree_changes(dir, base).ok().filter(|c| !c.is_empty()))
 }
 
 impl CardStatus {
@@ -753,8 +756,8 @@ pub fn status(store: &Store, hold: Option<String>) -> Result<Status> {
     })
 }
 
-/// Read-only view of the card's branch against base right now (empty before the first commit or
-/// after landing deletes the branch).
+/// Read-only view of the card's commits and diffstat: its branch against base, or the landed
+/// commit once the current revision lands (empty before the first commit).
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 pub struct BranchNow {
     /// Non-merge commits ahead of base, newest first: `(short hash, subject)`.
@@ -767,14 +770,16 @@ fn parse_commits(out: String) -> Vec<(String, String)> {
     out.lines().filter_map(|l| l.split_once('\t').map(|(h, s)| (h.to_string(), s.to_string()))).collect()
 }
 
-fn branch_now(repo: &std::path::Path, base: &str, branch: &str) -> BranchNow {
-    if !repo.exists() || !git::git_ok(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]) {
-        return BranchNow::default();
-    }
+/// Commits and diffstat from `base` to `tip` (empty when either is missing), both resolved once so
+/// a commit or base move between the two reads cannot make them disagree.
+fn branch_now(repo: &std::path::Path, base: &str, tip: &str) -> BranchNow {
+    let pinned = repo.exists().then(|| git::git(repo, &["rev-parse", &format!("{base}^{{commit}}"), &format!("{tip}^{{commit}}")]));
+    let Some(Ok(pinned)) = pinned else { return BranchNow::default() };
+    let Some((base, tip)) = pinned.split_once('\n') else { return BranchNow::default() };
     let commits = parse_commits(
-        git::git(repo, &["log", "--no-merges", "--format=%h\t%s", "-n", "20", &format!("{base}..{branch}")]).unwrap_or_default(),
+        git::git(repo, &["log", "--no-merges", "--format=%h\t%s", "-n", "20", &format!("{base}..{tip}")]).unwrap_or_default(),
     );
-    let diffstat = git::git(repo, &["diff", "--stat", &format!("{base}...{branch}")]).unwrap_or_default();
+    let diffstat = git::git(repo, &["diff", "--stat", &format!("{base}...{tip}")]).unwrap_or_default();
     BranchNow { commits, diffstat }
 }
 
@@ -832,6 +837,8 @@ pub struct CardDetail {
     /// Resolved gates for this card's current revision, in fixed cost order.
     pub gates: Vec<Gate>,
     pub branch: BranchNow,
+    /// Uncommitted edits, per file, in a running Work job's worktree.
+    pub uncommitted: Vec<git::FileStat>,
     /// All revisions across the card's history that wrote files in `$WC_ORCH_OUTPUTS`, oldest first.
     pub output_revisions: Vec<OutputRevision>,
     /// Every lifecycle event, oldest first.
@@ -880,9 +887,23 @@ pub fn card(store: &Store, id: &str) -> Result<CardDetail> {
         .map(|(_, other)| other.id.clone())
         .collect();
     let repo = std::path::Path::new(&view.queue.policy.repo);
-    let branch = match &state.stage {
-        Stage::Done { landed: Some(commit), .. } => landed_now(repo, commit),
-        _ => branch_now(repo, &view.queue.policy.base_branch, &task.branch_name()),
+    // Once the current revision lands, base contains it and only the landed commit still shows it.
+    // Otherwise the branch tip is resolved once: the committed list and a running worker's uncommitted
+    // files both read against it, and the committed list stands even when the worktree cannot be read.
+    let (branch, uncommitted) = match state.current_revision().and_then(|r| r.effects.landed.as_deref()) {
+        Some(commit) => (landed_now(repo, commit), Vec::new()),
+        None => match git::rev(repo, &format!("refs/heads/{}", task.branch_name())) {
+            Err(_) => (BranchNow::default(), Vec::new()),
+            Ok(tip) => {
+                let uncommitted = state
+                    .running
+                    .as_ref()
+                    .filter(|r| r.kind == JobKind::Work)
+                    .and_then(|r| read_worktree(store, &r.job, |dir, _| git::uncommitted_files(dir, &tip).ok()))
+                    .unwrap_or_default();
+                (branch_now(repo, &view.queue.policy.base_branch, &tip), uncommitted)
+            }
+        },
     };
     let journal = store.journal(id)?;
     let output_revisions = output_revisions(&journal);
@@ -905,6 +926,7 @@ pub fn card(store: &Store, id: &str) -> Result<CardDetail> {
         task: task.clone(),
         state: state.clone(),
         branch,
+        uncommitted,
     })
 }
 
@@ -957,7 +979,7 @@ mod tests {
         std::fs::write(root.join("a.txt"), "base\n").unwrap();
         g(&["add", "-A"]);
         g(&["commit", "-q", "-m", "base"]);
-        assert_eq!(branch_now(&root, "main", "orch/missing"), BranchNow::default());
+        assert_eq!(branch_now(&root, "main", "refs/heads/orch/missing"), BranchNow::default());
 
         g(&["checkout", "-q", "-b", "orch/c1"]);
         std::fs::write(root.join("a.txt"), "base\nchange\n").unwrap();
@@ -967,7 +989,7 @@ mod tests {
         // Dirty main worktree must not break reading orch/c1.
         std::fs::write(root.join("a.txt"), "uncommitted on main\n").unwrap();
 
-        let b = branch_now(&root, "main", "orch/c1");
+        let b = branch_now(&root, "main", "refs/heads/orch/c1");
         assert_eq!(b.commits.len(), 1);
         assert_eq!(b.commits[0].1, "First change");
         assert!(b.diffstat.contains("a.txt"), "{}", b.diffstat);
@@ -977,7 +999,7 @@ mod tests {
         g(&["merge", "--no-ff", "-q", "-m", "Merge orch/c1", "orch/c1"]);
         let merged = g(&["rev-parse", "--short", "HEAD"]).trim().to_string();
         g(&["branch", "-d", "orch/c1"]);
-        assert_eq!(branch_now(&root, "main", "orch/c1"), BranchNow::default());
+        assert_eq!(branch_now(&root, "main", "refs/heads/orch/c1"), BranchNow::default());
         let l = landed_now(&root, &merged);
         assert_eq!(l.commits.len(), 1);
         assert_eq!(l.commits[0].1, "First change");
