@@ -420,6 +420,10 @@
   .sep { grid-column: 1 / -1; height: 1px; background: var(--line-soft); margin: 4px 0; }
   .contract { display: grid; gap: 12px; }
   .contract > div { padding-left: 12px; border-left: 2px solid var(--line); }
+  .brief-edit { display: flex; flex-direction: column; gap: 8px; }
+  .brief-edit[hidden] { display: none; }
+  .brief-edit label { font-size: 12px; color: var(--muted); }
+  .brief-acts { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
   .stop-zone { margin-top: 32px; padding-top: 16px; border-top: 1px solid #3a2228; display: flex; gap: 12px; align-items: center; }
   .stop-zone p { margin: 0; font-size: 12px; color: var(--muted); flex: 1; }
   .jobs { display: flex; flex-direction: column; }
@@ -1545,9 +1549,71 @@ function nowHtml(c, byId) {
   return `<div class="status"><div class="status-head">${word}</div>${trackHtml(c)}${liveHtml(c, byId)}<div class="facts-line">${facts.join('')}</div></div>`;
 }
 
+function briefHtml(t, s, data) {
+  const canEdit = Boolean(data.can_edit_brief);
+  const briefText = data.brief;
+  const hasBody = Boolean(briefText.trim());
+  const right = canEdit
+    ? `<button type="button" id="editBriefBtn" onclick="toggleBriefEdit(true)">Edit</button>`
+    : '<span class="att-note">stop card to edit</span>';
+  let body = '';
+  if (hasBody) body += md(briefText, true);
+  if (s.answers.length) body += `<div class="sub">Your replies, binding on the worker and reviewer</div>${s.answers.map(a => `<div class="callout you">${md(a)}</div>`).join('')}`;
+  if (t.design_ref) body += `<div class="sub">Design reference</div>${md(t.design_ref)}`;
+  if (t.deletes || t.proof) {
+    body += `<div class="sub">Done means</div><div class="contract">
+      ${t.deletes ? `<div><span class="callout-k">Deleted</span>${md(t.deletes)}</div>` : ''}
+      ${t.proof ? `<div><span class="callout-k">Proven by</span>${md(t.proof)}</div>` : ''}
+    </div>`;
+  }
+  if (s.backlog.length) body += `<div class="sub">Backlog from review</div>${md(s.backlog.map(b => `- ${b}`).join('\n'))}`;
+  if (!body) body = '<div class="att-note">No details yet</div>';
+  const editor = canEdit ? `<form id="briefEdit" class="brief-edit" hidden data-id="${esc(t.id)}" onsubmit="saveBrief(event, this.dataset.id)">
+    <label for="briefTitle">Title</label>
+    <input id="briefTitle" name="title" value="${esc(t.title)}" placeholder="What should happen?" required />
+    <label for="briefBody">Details</label>
+    <textarea id="briefBody" name="brief" rows="6" placeholder="Details or instructions (optional)">${esc(briefText)}</textarea>
+    <div class="brief-acts">
+      <button type="button" onclick="toggleBriefEdit(false)">Cancel</button>
+      <button type="submit" class="primary">Save</button>
+    </div>
+  </form>` : '';
+  return `<section class="sec" id="cardBrief"><div class="sec-head"><h3>Brief</h3>${right}</div><div id="briefView">${body}</div>${editor}</section>`;
+}
+function toggleBriefEdit(editing) {
+  const view = document.getElementById('briefView');
+  const form = document.getElementById('briefEdit');
+  const btn = document.getElementById('editBriefBtn');
+  if (!view || !form) return;
+  if (!editing) form.reset();
+  view.hidden = editing;
+  form.hidden = !editing;
+  if (btn) btn.hidden = editing;
+  if (editing) form.elements.brief.focus();
+}
+async function saveBrief(ev, id) {
+  ev.preventDefault();
+  const f = ev.target;
+  const titleEl = f.elements.title;
+  const title = titleEl.value.trim();
+  if (!title) {
+    titleEl.focus();
+    toast('Title cannot be empty', 'err');
+    return;
+  }
+  const btn = f.querySelector('button[type=submit]');
+  if (await postAction('/api/brief/' + encodeURIComponent(id), { title, brief: f.elements.brief.value }, btn, true)) {
+    toggleBriefEdit(false);
+    if (openCardId === id) await openCard(id, true);
+    toast('Saved brief');
+  }
+}
+
 async function openCard(id, keepDraft) {
   const modal = document.getElementById('sheet');
   const draft = keepDraft && openCardId === id ? modal.querySelector('.grant textarea')?.value ?? null : null;
+  const briefForm = keepDraft && openCardId === id ? modal.querySelector('#briefEdit:not([hidden])') : null;
+  const briefDraft = briefForm ? { title: briefForm.elements.title.value, brief: briefForm.elements.brief.value } : null;
   const res = await fetch('/api/card/' + encodeURIComponent(id));
   if (res.status === 401) { location.reload(); return; }
   if (!res.ok) { toast(`Could not load ${id} (${res.status})`, 'err'); return; }
@@ -1573,23 +1639,8 @@ async function openCard(id, keepDraft) {
     html += `<section class="sec"><h3>For the worker's next turn</h3>${s.feedback.map(f => `<div class="callout warn">${md(f)}</div>`).join('')}</section>`;
   }
   html += `<section class="sec"><h3>History</h3>${historyHtml(data.journal, data.runs, data.feed, s.running && s.running.job)}</section>`;
-
-  let brief = '';
-  if (s.answers.length) brief += `<div class="sub">Your replies, binding on the worker and reviewer</div>${s.answers.map(a => `<div class="callout you">${md(a)}</div>`).join('')}`;
-  if (t.notes) brief += `<div class="sub">Notes</div>${md(t.notes)}`;
-  if (t.deletes || t.proof) {
-    brief += `<div class="sub">Done means</div><div class="contract">
-      ${t.deletes ? `<div><span class="callout-k">Deleted</span>${md(t.deletes)}</div>` : ''}
-      ${t.proof ? `<div><span class="callout-k">Proven by</span>${md(t.proof)}</div>` : ''}
-    </div>`;
-  }
-  if (s.backlog.length) brief += `<div class="sub">Backlog from review</div>${md(s.backlog.map(b => `- ${b}`).join('\n'))}`;
-  if (brief) html += `<section class="sec"><h3>Brief</h3>${brief}</section>`;
+  html += briefHtml(t, s, data);
   html += blockingHtml(c, data, byId);
-  if (data.spec) {
-    const waiting = c.column === 'queued' || c.column === 'you';
-    html += `<details class="sec"${waiting ? ' open' : ''}><summary>Spec</summary>${md(data.spec)}</details>`;
-  }
 
   let settings = '';
   if (s.stage !== 'done') {
@@ -1651,6 +1702,14 @@ async function openCard(id, keepDraft) {
     const ta = document.getElementById('sheetBody').querySelector('.grant textarea');
     if (ta) ta.value = draft;
   }
+  if (briefDraft) {
+    const f = document.getElementById('briefEdit');
+    if (f) {
+      f.elements.title.value = briefDraft.title;
+      f.elements.brief.value = briefDraft.brief;
+      toggleBriefEdit(true);
+    }
+  }
 }
 
 function rolesForm(r, url) {
@@ -1678,7 +1737,7 @@ async function saveRoles(ev, url) {
   await postAction(url, roles, f.querySelector('button'));
 }
 
-async function postAction(url, body, btn) {
+async function postAction(url, body, btn, keepOpen = false) {
   if (btn) btn.disabled = true;
   try {
     const res = await fetch(url, {
@@ -1688,7 +1747,7 @@ async function postAction(url, body, btn) {
     });
     if (res.status === 401) { location.reload(); return false; }
     if (!res.ok) { toast(`${url} failed: ${await errText(res)}`, 'err'); return false; }
-    if (btn && btn.closest('dialog')) btn.closest('dialog').close();
+    if (!keepOpen && btn && btn.closest('dialog')) btn.closest('dialog').close();
     await refresh();
     return true;
   } catch (e) {

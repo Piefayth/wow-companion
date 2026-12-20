@@ -168,9 +168,66 @@ impl Store {
         write_atomic(&self.root.join("queue.toml"), toml::to_string_pretty(q)?.as_bytes())
     }
 
+    pub fn spec_path(&self, id: &str) -> PathBuf {
+        self.root.join("specs").join(format!("{id}.md"))
+    }
+
+    /// The written spec file (`specs/<id>.md`) when it exists and is non-empty.
+    pub fn written_spec(&self, id: &str) -> Option<String> {
+        if !safe_segment(id) {
+            return None;
+        }
+        let text = fs::read_to_string(self.spec_path(id)).ok()?;
+        (!text.trim().is_empty()).then_some(text)
+    }
+
+    /// Editable brief body: `specs/<id>.md` when a written spec file exists, otherwise `task.notes`.
+    /// Single owner used by `CardDetail` and `commands::edit_brief`.
+    pub fn brief(&self, task: &Task) -> String {
+        if let Some(written) = self.written_spec(&task.id) {
+            return written.trim().to_string();
+        }
+        task.notes.as_deref().map(str::trim).unwrap_or("").to_string()
+    }
+
+    /// Overwrite or remove `specs/<id>.md` atomically, returning its prior bytes for rollback.
+    /// Caller holds `.lock`.
+    pub fn write_or_remove_spec_holding_lock(&self, id: &str, body: &str) -> Result<Option<Vec<u8>>> {
+        if !safe_segment(id) {
+            bail!("invalid card id {id:?}");
+        }
+        let path = self.spec_path(id);
+        let prev = fs::read(&path).ok();
+        let trimmed = body.trim();
+        if trimmed.is_empty() {
+            if path.exists() {
+                fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
+            }
+        } else {
+            write_atomic(&path, format!("{trimmed}\n").as_bytes())?;
+        }
+        Ok(prev)
+    }
+
+    /// Best-effort rollback of `specs/<id>.md` when persisting `queue.toml` fails afterward.
+    /// Caller holds `.lock`.
+    pub fn restore_spec_holding_lock(&self, id: &str, prev: Option<Vec<u8>>) {
+        if !safe_segment(id) {
+            return;
+        }
+        let path = self.spec_path(id);
+        match prev {
+            Some(bytes) => {
+                let _ = write_atomic(&path, &bytes);
+            }
+            None => {
+                let _ = fs::remove_file(&path);
+            }
+        }
+    }
+
     pub fn spec(&self, task: &Task) -> String {
-        let written = fs::read_to_string(self.root.join("specs").join(format!("{}.md", task.id))).unwrap_or_default();
-        if !written.trim().is_empty() {
+        if let Some(written) = self.written_spec(&task.id) {
             return written;
         }
         let mut s = format!("# {}\n", task.title);
@@ -297,7 +354,7 @@ impl Store {
         for p in [
             self.journal_path(id),
             self.root.join("feeds").join(format!("{id}.jsonl")),
-            self.root.join("specs").join(format!("{id}.md")),
+            self.spec_path(id),
         ] {
             let _ = fs::remove_file(p);
         }
@@ -714,6 +771,20 @@ fn clean_stem(filename: &str) -> String {
     if trimmed.is_empty() { "image".into() } else { trimmed.into() }
 }
 
+/// Stable digest of a card's title and spec, recorded on completed agent turns so a resumed
+/// session sees edits made to the brief since its last turn.
+pub fn spec_hash(title: &str, spec: &str) -> String {
+    let mut h = Sha1::new();
+    h.update(title.as_bytes());
+    h.update(b"\0");
+    h.update(spec.as_bytes());
+    let digest = h.finalize();
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7]
+    )
+}
+
 fn short_hash(bytes: &[u8]) -> String {
     let digest = Sha1::digest(bytes);
     format!("{:02x}{:02x}{:02x}", digest[0], digest[1], digest[2])
@@ -747,6 +818,7 @@ mod tests {
                 attachments: vec![],
                 outputs: vec![],
                 plan: None,
+                spec_hash: None,
             },
             tokens: 0,
         })?;

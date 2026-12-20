@@ -442,6 +442,7 @@ fn ready(w: &World, ids: &[&str]) {
                     attachments: vec![],
                     outputs: vec![],
                     plan: None,
+                    spec_hash: None,
                 },
                 tokens: 0,
             },
@@ -458,6 +459,7 @@ fn ready(w: &World, ids: &[&str]) {
                     },
                     session: None,
                     attachments: vec![],
+                    spec_hash: None,
                 },
                 tokens: 0,
             },
@@ -1373,5 +1375,83 @@ fn in_flight_work_reports_live_file_changes_before_and_after_commit() {
     let rev = &v.states[0].current_revision().unwrap().revision;
     assert_eq!(rev.ahead, 2, "mid-turn commit + orchestrator WIP commit");
     assert_eq!(rev.diff, DiffStat { files: 2, added: 6, removed: 1 }, "final revision persists committed diffstat");
+    let _ = fs::remove_dir_all(&w.root);
+}
+
+#[test]
+fn editing_brief_reaches_resumed_worker_and_reviewer() {
+    let mut t = card("c1", "P1");
+    t.title = "Original title".into();
+    t.notes = Some("Original brief".into());
+    t.roles.reviewer = Some("claude".into());
+    let w = world("edit-brief-resumed", vec![t], |p| p.tries = 5);
+
+    struct PromptRecorder {
+        prompts: Mutex<Vec<(String, Option<String>, String)>>,
+    }
+    impl Agents for PromptRecorder {
+        fn run(&self, req: &Request, _: &mut dyn FnMut(&Progress)) -> anyhow::Result<Report> {
+            let mut log = self.prompts.lock().unwrap();
+            let role_calls = log.iter().filter(|(w, _, _)| w == req.worker).count();
+            log.push((req.worker.to_string(), req.resume.map(String::from), req.prompt.to_string()));
+            drop(log);
+            if req.worker == "claude" {
+                let verdict = if role_calls < 2 {
+                    r#"{"verdict":"must_fix","summary":"needs tweak","must_fix":["adjust detail"]}"#
+                } else {
+                    r#"{"verdict":"approve","summary":"looks good"}"#
+                };
+                Ok(Report { session: Some("rev-c1".into()), last_message: verdict.into(), ..Default::default() })
+            } else {
+                write_commit(req.dir, &format!("round-{role_calls}.txt"), "ok\n");
+                Ok(Report { session: Some("work-c1".into()), last_message: format!("round {role_calls}"), ..Default::default() })
+            }
+        }
+    }
+
+    let agents = PromptRecorder { prompts: Mutex::new(Vec::new()) };
+    let mut launcher = Inline { agents: &agents, crash: vec![], jobs: vec![] };
+
+    // Step through Work 1 -> Check 1 -> Review 1 (must_fix) so both worker and reviewer hold sessions.
+    for _ in 0..3 {
+        runner::tick(&w.store, &mut launcher, None).unwrap();
+    }
+    assert_eq!(*stage(&View::read(&w.store).unwrap(), "c1"), Stage::Work);
+
+    // Edit the brief while idle in Stage::Work before round 2 launches.
+    commands::edit_brief(&w.store, "c1", Some("Updated title"), Some("Updated requirement")).unwrap();
+
+    // Settle the rest: Work 2 -> Check 2 -> Review 2 (must_fix, no further brief edit) -> Work 3 -> Check 3 -> Review 3 (approve) -> Merge -> Done.
+    let v = settle(&w, &mut launcher);
+    assert!(matches!(stage(&v, "c1"), Stage::Done { landed: Some(_), .. }), "{:?}", stage(&v, "c1"));
+
+    let log = agents.prompts.lock().unwrap();
+    let work_prompts: Vec<_> = log.iter().filter(|(w, _, _)| w != "claude").collect();
+    let rev_prompts: Vec<_> = log.iter().filter(|(w, _, _)| w == "claude").collect();
+    assert_eq!(work_prompts.len(), 3, "expected 3 work rounds: {work_prompts:?}");
+    assert_eq!(rev_prompts.len(), 3, "expected 3 review rounds: {rev_prompts:?}");
+
+    // Round 1 (fresh): saw original brief.
+    assert!(work_prompts[0].1.is_none());
+    assert!(work_prompts[0].2.contains("Original brief"));
+    assert!(rev_prompts[0].1.is_none());
+    assert!(rev_prompts[0].2.contains("Original brief"));
+
+    // Round 2 (resumed after brief edit): both worker and reviewer receive Updated spec.
+    assert_eq!(work_prompts[1].1.as_deref(), Some("work-c1"));
+    assert!(work_prompts[1].2.contains("## Updated spec") && work_prompts[1].2.contains("Updated requirement") && work_prompts[1].2.contains("Updated title"), "{}", work_prompts[1].2);
+    assert_eq!(rev_prompts[1].1.as_deref(), Some("rev-c1"));
+    assert!(rev_prompts[1].2.contains("## Updated spec") && rev_prompts[1].2.contains("Updated requirement") && rev_prompts[1].2.contains("Updated title"), "{}", rev_prompts[1].2);
+
+    // Round 3 (resumed with NO further brief edit): neither repeats Updated spec.
+    assert_eq!(work_prompts[2].1.as_deref(), Some("work-c1"));
+    assert!(!work_prompts[2].2.contains("## Updated spec"), "unchanged brief must not repeat: {}", work_prompts[2].2);
+    assert_eq!(rev_prompts[2].1.as_deref(), Some("rev-c1"));
+    assert!(!rev_prompts[2].2.contains("## Updated spec"), "unchanged brief must not repeat: {}", rev_prompts[2].2);
+
+    // Merge commit reflects the updated title.
+    let merge_msg = git(&w.repo, &["log", "-1", "--format=%s"]).unwrap();
+    assert!(merge_msg.contains("Updated title"), "{merge_msg}");
+
     let _ = fs::remove_dir_all(&w.root);
 }
