@@ -841,18 +841,14 @@ WC.KeptEvents("HarvestChecklist/Home", {
 	if event == "UNIT_QUEST_LOG_CHANGED" and unit and unit ~= "player" then return end
 	List.questRev = List.questRev + 1
 end)
-local function homeCurrent(model)
+local function homeCurrent(model, picks)
 	local map, x, y = player()
 	local haul, minutes = session()
 	if model.map ~= map or model.x ~= x or model.y ~= y or model.haul ~= haul or model.minutes ~= minutes
 		or model.me ~= Fmt.me() or model.quests ~= List.questRev
 		or model.mapsReady ~= Store.mapsReady() or model.claimsFailed ~= Store.claimsFailed()
 		or model.ready ~= C.Ready() then return false end
-	local picks = FX.HomePicks()
-	if not map then return samePicks(model.picks, picks) end
-	local source = model.services
-	if not source then return false end
-	return current(source, map) and samePicks(model.picks, picks)
+	return samePicks(model.picks, picks) and (not map or current(model.services, map))
 end
 function List.homeItems(ent, loading, prevItems)
 	local reader = Store.reader()
@@ -1327,6 +1323,8 @@ local function buildModel(ent, links, prevItems)
 	return result
 end
 function List.prepare(ent,links,reader)
+	-- A newly mounted Home has a fixed layout. Leave its scan to the scheduler.
+	local openingHome = not reader.place and ent.place.kind == "home"
 	local q = reader.request
 	local sameEnt = reader.place == ent
 	if not q or not sameEnt or not matches(q,ent,links) then
@@ -1362,13 +1360,14 @@ function List.prepare(ent,links,reader)
 		q.last = res
 		return res
 	end
-	if home and q.last and not next(q.last.awaited or {}) and homeCurrent(q.last) then
+	local picks = home and FX.HomePicks()
+	if home and q.last and not next(q.last.awaited or {}) and homeCurrent(q.last, picks) then
 		reader.awaited = q.last.awaited or {}
 		return q.last
 	end
 	local kept = ent.prepared
 	if kept and not matches(kept.input,ent,links) then kept = nil end
-	if home and kept and not kept.waiting and not next(kept.awaited) and homeCurrent(kept) then
+	if home and kept and not kept.waiting and not next(kept.awaited) and homeCurrent(kept, picks) then
 		q.last, ent.homeFacts = kept, kept.homeFacts
 		return kept
 	end
@@ -1379,8 +1378,7 @@ function List.prepare(ent,links,reader)
 			local input = snapshot(ent,links)
 			local job = Store.want(reader,slot,0,function()
 				local map = place.set=="zone" and place.arg or place.set=="nearby" and input.map
-				-- Home already has a usable layout. Give its service scan one turn per frame.
-				C.Checkpoint.Slice(home and Store.warmPace or Store.pace)
+				C.Checkpoint.Slice(openingHome and Store.warmPace or Store.pace)
 				local side,id = (place.key or ""):match("^(%a+):(%d+)$")
 				if map then FX.posting("byMap",map,Store.pace)
 				elseif side=="quest" then FX.posting("byQuest",tonumber(id),Store.pace)
@@ -1405,12 +1403,12 @@ function List.prepare(ent,links,reader)
 	end
 	-- A dependency can change between staging and the paint that consumes it.
 	local function readyResult()
-		return q.result and (home and homeCurrent(q.result) or not home and q.revision == reader.revision)
+		return q.result and (home and homeCurrent(q.result, picks) or not home and q.revision == reader.revision)
 	end
 	local ready = readyResult()
 	if not ready and not q.failed then
 		ensureJob()
-		if not home and Store.step(slot) then ready = readyResult() end
+		if not openingHome and Store.step(slot) then ready = readyResult() end
 	end
 	if ready then
 		q.last,q.result,q.held = q.result,nil,nil
@@ -1427,15 +1425,15 @@ function List.prepare(ent,links,reader)
 			awaited = {}, wants = { items = {}, spells = {}, quests = {}, npcs = {} } }
 	end
 	local fallback = q.last or kept or q.held
+	if home and (not fallback or not samePicks(fallback.picks, picks)) then
+		-- A changed tile must be selectable even while its distances are pending.
+		fallback = Store.read(reader, List.homeItems, ent, true)
+		fallback.awaited = {}
+		q.held = fallback
+	end
 	if fallback then
 		reader.awaited = fallback.awaited or reader.awaited
 		return fallback
-	end
-	if place.kind == "home" then
-		q.skeleton = q.skeleton or Store.read(reader, List.homeItems, ent, true)
-		q.skeleton.awaited = q.skeleton.awaited or {}
-		reader.awaited = q.skeleton.awaited
-		return q.skeleton
 	end
 	return Fmt.placeholder({ items = { coldField(ent) }, chips = staticChips(place), chip = ent.filter or "all",
 		waiting = true, pendingModel = true, awaited = {}, wants = { items = {}, spells = {}, quests = {}, npcs = {} } })

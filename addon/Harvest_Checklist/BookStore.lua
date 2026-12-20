@@ -2600,12 +2600,13 @@ do
 		return d and d.warmed == true or false
 	end
 	function Store.eachWarmedPlace(fn)
-		-- Pin preallocation consumes the zone's completed rows. Resolving
-		-- the map again here would reopen cold records during Home's scan.
-		local d = Store.during
-		if not (d and d.warmed) then return end
-		for _, row in pairs(d.rows) do
-			if row.placed then fn(row.e, row.placed) end
+		local map, d = Store.warmedMap, Store.during
+		if not (map and d and d.warmed) then return end
+		for _, e in ipairs(FX.forMap(map) or {}) do
+			if e.maps[map] then
+				local p, pending = resolvePlace(e, map, nil, false, false)
+				if p and not pending then fn(e, p) end
+			end
 		end
 	end
 	local function cacheRow(d, e, map, p, x, y)

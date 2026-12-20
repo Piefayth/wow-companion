@@ -159,9 +159,22 @@ fn cold_home() {
             end
             assert(not u.waiting and not u.model.waiting and u.model.services and u.model.map == 1451)
             assert(rows.paintedSelected().entry.key == "home:here")
+            local selected = rows.paintedSelected()
+            WC.Pages.ShowTab("Chat")
+            WC.Pages.ShowTab("Compendium")
+            assert(not u.waiting and rows.paintedSelected() == selected, "warm return relaid Home")
             for stop, slot in ipairs(rows.slotOf()) do
                 if slot.top < rows.viewH() then assert(rows.painted()[stop]:IsVisible()) end
             end
+            WC.Pages.ShowTab("Chat")
+            c.BookIndex.SetHomePick(1, "pet")
+            WC.Pages.ShowTab("Compendium")
+            assert(c.BookStore.pending(u.reader.model) and u.model.picks[1].key == "pet")
+            c.BookIndex.SetHomePick(1, "riding")
+            w.BookRedraw()
+            assert(u.model.picks[1].key == "riding", "stale service tile during refresh")
+            WaitForScreen(function() return u.waiting or u.model.waiting or c.BookStore.pending("Compendium paint") end, 1/60, 120)
+            assert(u.model.services and u.model.picks[1].key == "riding")
             "#,
         );
         s.clean();

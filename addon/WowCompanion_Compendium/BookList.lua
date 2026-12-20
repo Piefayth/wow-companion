@@ -812,8 +812,8 @@ local function viewport(first,last)
 	C.BookStore.follow("lookahead",1,list)
 end
 local function homeGrid()
-	local reader = getReader()
-	return top().place.kind == "home" and not C.BookIndex.asked(reader and reader.search)
+	local field = st.items[1]
+	return field and field.key == "home:find" and not field.asked
 end
 local function visibleSlot(s, at)
 	return s and s.top + s.h > at and s.top < at + Rows.viewH()
@@ -831,11 +831,7 @@ local function fill(through)
 		if not through or s.stop == through then break end
 	end
 end
-C.BookStore.registerLoader("rows", {
-	words = "Drawing rows",
-	pending = function(_, reader) return reader == getReader() and st.pending ~= nil end,
-	progress = function() return 0, 0 end,
-})
+function Rows.pending() return st.pending ~= nil end
 function Rows.reserve()
 	if st.pending then
 		fill()

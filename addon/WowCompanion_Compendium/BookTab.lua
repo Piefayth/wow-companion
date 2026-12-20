@@ -306,7 +306,7 @@ local function updateWait(ent, drawn)
 		if not words and drawn and UI.model and UI.model.failed then UI.wait:Cancel()
 		else UI.wait:Update(ent, words and d or nil, measured and t or 0, words, stage, stages, drawn, measured) end
 	end
-	UI.waiting = fg
+	UI.waiting = fg or Rows.pending()
 	UI.reader.log(fg)
 	return fg, words ~= nil
 end
