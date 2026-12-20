@@ -1,4 +1,4 @@
-local M, secureHandlers, explicitFrames, allWidgets = ...
+local M, secureHandlers, explicitFrames, allWidgets, targetUnit = ...
 -- The engine's own state for a frame lives off the frame's Lua fields, as the game keeps it in C:
 -- a Lua field on a frame is an addon's write (or Blizzard's), never the engine's.
 local state=setmetatable({},{__mode="k"})
@@ -63,6 +63,8 @@ function M:UnregisterEvent(k) if events[self] then events[self][k]=nil end end
 function M:UnregisterAllEvents() events[self]=nil end
 function M:IsEventRegistered(k) return not not (events[self] and events[self][k]) end
 local function event(k,...)
+    if k=="GROUP_ROSTER_UPDATE" or k=="PLAYER_TARGET_CHANGED" or k=="UNIT_PET"
+        or k=="PLAYER_REGEN_ENABLED" or k=="PLAYER_REGEN_DISABLED" then model.refresh() end
     local list=listeners[k]
     if not list then return end
     for i=1,#list do
@@ -168,6 +170,7 @@ function M:SetParent(f)
 end
 function M:Show() self:SetShown(true) end
 function M:Hide() self:SetShown(false) end
+function M:SetAlphaFromBoolean(on,yes,no) self:SetAlpha(on and yes or no) end
 for _,axis in ipairs({"Horizontal","Vertical"}) do
     local key=axis.."Scroll"
     local set,get=M["Set"..key],M["Get"..key]
@@ -294,29 +297,14 @@ end
 function M:IsEnabled() return not own(self)._disabled end
 function M:Enable() self:SetEnabled(true) end
 function M:Disable() self:SetEnabled(false) end
-local buttons={LeftButton="1",RightButton="2",MiddleButton="3"}
-local function attribute(f,button,name)
-    return f:GetAttribute(name..(buttons[button] or button)) or f:GetAttribute(name)
-end
 function M:Click(button,down)
     if not self:IsEnabled() then return end
     button=button or "LeftButton"
     trigger(self,"PreClick",button,down)
-    local action=tostring(attribute(self,button,"type") or ""):lower()
-    local fires=not not down==(self:GetAttribute("useOnKeyDown")==true)
-    if fires and action=="macro" and SIM_PRESS(self) then
-        for line in (attribute(self,button,"macrotext") or ""):gmatch("[^\r\n]+") do
-            local code=line:match("^/run%s+(.+)") or line:match("^/script%s+(.+)")
-            if code then assert(loadstring(code))() end
-        end
-    elseif fires and action=="click" then
-        local target=attribute(self,button,"clickbutton")
-        if target then target:Click(button,false) end
-    end
     trigger(self,"OnClick",button,down)
     trigger(self,"PostClick",button,down)
 end
-attach,dispatch=secureHandlers(M)
+attach,dispatch=secureHandlers(M,targetUnit)
 local function create(kind,name,parent,template)
     parent=resolve(parent)
     local f=new(kind,name,parent,template~=nil and SIM_PROTECTED_TEMPLATE(template))
@@ -532,12 +520,31 @@ function M:CreateAnimationGroup()
         table.insert(sequence,a)
         return a
     end
-    function group:Stop() self:SetScript("OnUpdate",nil) end
+    local looping,initial
+    function group:SetLooping(mode) looping=mode=="REPEAT" end
+    function group:Stop()
+        self:SetScript("OnUpdate",nil)
+        if initial then
+            for dest,alpha in pairs(initial) do dest:SetAlpha(alpha) end
+            initial=nil
+        end
+    end
     function group:Play()
+        self:Stop()
         table.sort(sequence,function(a,b) return a.Order<b.Order end)
+        local duration=0
+        if looping then
+            initial={}
+            for _,a in ipairs(sequence) do
+                local dest=a.Target or target
+                initial[dest]=dest:GetAlpha()
+                duration=duration+a.Duration
+            end
+        end
         local elapsed=0
         self:SetScript("OnUpdate",function(g,dt)
             elapsed=elapsed+dt
+            if duration>0 then elapsed=elapsed%duration end
             local t=elapsed
             for _,a in ipairs(sequence) do
                 local dest=a.Target or target
@@ -627,4 +634,4 @@ end
 
 model=SIM_INSTALL_SECURITY(M,explicitFrames,take("Protect"),allWidgets)
 return {tick=tick,pendingTimer=pendingTimer,resetTime=resetTime,event=event,trigger=trigger,click=click,mouse=mouse,keyboard=keyboard,
-    guard=model.guard,secure=model.arm,combat=model.combat}
+    guard=model.guard,secure=model.arm}

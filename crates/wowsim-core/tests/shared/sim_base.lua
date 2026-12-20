@@ -158,12 +158,6 @@ C_IncomingSummon = {
 function IsFlying() return false end
 function IsActiveBattlefieldArena() return false end
 function GetAchievementNumCriteria() return 0 end
-function RegisterUnitWatch(frame, asState)
-	if frame then frame._unitWatch = { asState = not not asState } end
-end
-function UnregisterUnitWatch(frame)
-	if frame then frame._unitWatch = nil end
-end
 InputDeviceIconSetManager = {
 	_callbacks = {},
 	GetIconForKey = function(_, key) return "Interface\\Buttons\\UI-Quickslot2" end,

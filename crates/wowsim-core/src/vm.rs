@@ -491,7 +491,9 @@ impl Simulator {
                 ffi::load_host_chunk(l, include_bytes!("secure.lua"), "@secure.lua")?;
                 ffi::lua_pushcfunction(l, api::protected_frames);
                 ffi::lua_pushcfunction(l, api::all_frames);
-                ffi::pcall(l, 4, 1)?;
+                ffi::load_host_chunk(l, include_bytes!("units.lua"), "@units.lua")?;
+                ffi::pcall(l, 0, 1)?;
+                ffi::pcall(l, 5, 1)?;
                 ffi::lua_getfield(l, -1, c"event".as_ptr());
                 ffi::lua_setfield(l, LUA_GLOBALSINDEX, c"FIRE".as_ptr());
                 ffi::lua_getfield(l, -1, c"trigger".as_ptr());
@@ -831,7 +833,6 @@ impl Simulator {
 
     pub fn combat(&mut self, active: bool) -> Result<()> {
         self.tree_mut().world.combat = active;
-        self.dispatch(c"combat", ())?;
         self.event(
             if active {
                 "PLAYER_REGEN_DISABLED"

@@ -79,7 +79,7 @@ function SecureActionButton_OnClick(self, inputButton, down, isKeyPress, isSecur
 	local actionType = secureAttr(self, "type", suffix)
 	if not actionType or actionType == "" then return false end
 	if actionType == "macro" then
-		if not SIM_PRESS(self) then return false end
+		if not SIM_PRESS(self, actionType) then return false end
 		local macro = secureAttr(self, "macro", suffix)
 		if macro then
 			RunMacro(macro, button)
@@ -638,9 +638,6 @@ local methods = {
 			rel, relPoint, x, y = a2, a3 or point, a4 or 0, a5 or 0
 		end
 		if type(rel) == "string" then rel = _G[rel] end
-		if s.isProtected and type(rel) == "table" and rel.kind == "Texture" then
-			error("Protected frame " .. tostring(s.name or s.kind) .. " cannot anchor to a Texture!", 2)
-		end
 		s.allPoints = nil
 		for i = #s.points, 1, -1 do
 			if s.points[i][1] == point then table.remove(s.points, i) end

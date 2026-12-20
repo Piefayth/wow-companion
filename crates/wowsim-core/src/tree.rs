@@ -160,6 +160,7 @@ pub struct Spec {
     pub fill: Option<NodeId>,
     pub range: [f32; 3],
     pub vertical: bool,
+    pub reverse_fill: bool,
     pub atlas_size: Pair,
     pub text: Text,
 }
@@ -177,6 +178,7 @@ impl Default for Spec {
             fill: None,
             range: [0., 1., 0.],
             vertical: false,
+            reverse_fill: false,
             atlas_size: [0.; 2],
             text: Text::default(),
         }

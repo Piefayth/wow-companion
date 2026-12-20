@@ -1,4 +1,4 @@
--- Solo player and host APIs. Inventory and services live in inventory.lua.
+-- World APIs. Unit identity and targeting live in units.lua.
 local function empty() end
 local function no() return false end
 local function zero() return 0 end
@@ -410,6 +410,10 @@ SMART_NAV_INPUT_DIRECTION={
     LEFT={x=-1,y=0,dirKey="left"},RIGHT={x=1,y=0,dirKey="right"},
 }
 SmartNavigation={UpdateParent=empty,targets={},IsForbidden=function() return false end,GetCurrentButton=function(self) return self.currentButton end}
+local navAlpha=1
+function SmartNavigation:GetAlpha() return navAlpha end
+function SmartNavigation:SetAlpha(alpha) navAlpha=alpha end
+CreateFrame("Frame","GamepadMainActionBarFramePageUnitFriendlyTargetingActionBar",UIParent,"SecureFrameTemplate"):Hide()
 function SmartNavigation:SetTargetButtonForFrame(frame,btn) self.targets[frame]=btn end
 function SmartNavigation:AttemptClose(frame) frame:Hide() end
 function SmartNavigation_MarkFrameFocusable(f) if f then f.smartNavigationCanFocus=true end end
@@ -634,18 +638,14 @@ Minimap:SetPoint("TOPRIGHT")
 DEFAULT_CHAT_FRAME={AddMessage=function(_,text) print(text) end}
 SlashCmdList,UIPanelWindows,UISpecialFrames,StaticPopupDialogs,SOUNDKIT={},{},{},{},{}
 NUM_BAG_SLOTS,BACKPACK_CONTAINER,MAX_PARTY_MEMBERS=4,0,4
-function UnitExists(u) return u=="player" end
-function UnitName(u) if UnitExists(u) then return "Thrall" end end
-UnitFullName=UnitName
 function GetRealmName() return "Dreamscythe" end
 GetNormalizedRealmName=GetRealmName
-function UnitGUID(u) if UnitExists(u) then return "Player-1-00000001" end end
 function UnitClass() return "Shaman","SHAMAN",7 end
+RAID_CLASS_COLORS={SHAMAN=CreateColor(0,0.44,0.87)}
 function UnitRace() return "Orc","Orc",2 end
 function UnitFactionGroup() return "Horde","Horde" end
 function UnitLevel() return 60 end
 function UnitSex() return 2 end
-UnitIsPlayer=UnitExists
 UnitAffectingCombat=InCombatLockdown
 function GetZoneText() local map=maps[PlayerPosition()] return map and map.name or "" end
 GetRealZoneText,GetSubZoneText=GetZoneText,GetZoneText
@@ -684,7 +684,6 @@ function GetBindingAction(key) return keyBindings[key] or "" end
 function SetOverrideBinding() end
 function IsKeyDown() return false end
 function IsModifiedClick() return false end
-GetNumGroupMembers,GetNumSubgroupMembers=zero,zero
 GetNumFactions,GetNumSkillLines,GetNumQuestLogEntries,GetNumSpellTabs,GetNumBindings=zero,zero,zero,zero,zero
 local shift,ctrl,alt=false,false,false
 function SetModifiers(s,c,a) shift,ctrl,alt=s,c,a end
@@ -693,7 +692,7 @@ function IsControlKeyDown() return ctrl end
 function IsAltKeyDown() return alt end
 function IsModifierKeyDown() return shift or ctrl or alt end
 function GetMouseFoci() return {GetMouseFocus()} end
-IsInGroup,IsInRaid,IsLoggedIn,IsInGuild,IsPlayerMoving=no,no,no,no,no
+IsLoggedIn,IsInGuild,IsPlayerMoving=no,no,no
 function IsInInstance() return false,"none" end
 local dead=false
 function SetDead(value)
@@ -711,13 +710,15 @@ function UnitHealthMax(u) return UnitExists(u) and 4200 or 0 end
 function UnitPower(u) return UnitExists(u) and 3600 or 0 end
 function UnitPowerMax(u) return UnitExists(u) and 3600 or 0 end
 function UnitPowerType() return 0,"MANA",0,0,1 end
+local mana=CreateColor(0,0,1)
+PowerBarColor={[0]=mana,MANA=mana}
+C_IncomingSummon={HasIncomingSummon=no}
 UnitIsConnected=UnitExists
-function UnitIsUnit(a,b) return a~=nil and a==b and UnitExists(a) end
 function UnitReaction(a,b) if UnitExists(a) and UnitExists(b) then return 5 end end
 function UnitClassification() return "normal" end
 function UnitCreatureType(u) if UnitExists(u) then return "Humanoid",7 end end
 UnitPlayerControlled=UnitExists
-UnitIsTapDenied,UnitInRaid,UnitHasVehicleUI,UnitTargetsVehicleInRaidUI,UnitHasIncomingResurrection=no,no,no,no,no
+UnitIsTapDenied,UnitHasIncomingResurrection=no,no
 function UnitInRange(u) return UnitExists(u),UnitExists(u) end
 UnitThreatSituation,UnitPhaseReason,UnitGetIncomingHeals,UnitGetTotalAbsorbs,UnitGetTotalHealAbsorbs=empty,empty,zero,zero,zero
 function UnitGroupRolesAssigned() return "NONE" end
@@ -737,8 +738,7 @@ function GetNumMacros() return 0,0 end
 CreateMacro,DeleteMacro,PickupAction,PickupMacro,PlaceAction=zero,empty,empty,empty,empty
 GetShapeshiftForm,GetNumShapeshiftForms,GetShapeshiftFormInfo=zero,zero,empty
 GetFlyoutInfo,GetFlyoutSlotInfo=empty,empty
-function SecureCmdOptionParse(s) return s end
 SpellCanTargetItem=no
-RegisterUnitWatch,SetRaidTargetIconTexture,GetRaidTargetIndex,GetReadyCheckStatus=empty,empty,empty,empty
+SetRaidTargetIconTexture,GetRaidTargetIndex,GetReadyCheckStatus=empty,empty,empty
 issecretvalue,issecrettable=no,no
 PlaySound,PlaySoundFile,StopSound,ClearOverrideBindings,SetOverrideBindingClick=empty,empty,empty,empty,empty

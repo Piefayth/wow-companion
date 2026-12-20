@@ -320,6 +320,7 @@ macro_rules! prop_bool {
 prop_bool!(set_ignore_parent_scale, is_ignoring_parent_scale, ignore_parent_scale);
 prop_number!(set_scale, get_scale, scale);
 prop_bool!(set_clips_children, get_clips_children, clip);
+prop_bool!(set_reverse_fill, get_reverse_fill, reverse_fill);
 prop_number!(set_vertical_scroll, get_vertical_scroll, scroll[1]);
 prop_number!(set_horizontal_scroll, get_horizontal_scroll, scroll[0]);
 prop_number!(set_value, get_value, range[2]);
@@ -1519,6 +1520,8 @@ pub(crate) unsafe fn install(l: *mut lua_State) {
             (c"SetOrientation", set_orientation),
             (c"FillRaw", fill_raw),
             (c"GetStatusBarTexture", get_status_bar_texture),
+            (c"SetReverseFill", set_reverse_fill),
+            (c"GetReverseFill", get_reverse_fill),
             (c"EnableMouse", enable_mouse),
             (c"IsMouseOver", is_mouse_over),
             (c"SetHitRectInsets", set_hit_rect_insets),

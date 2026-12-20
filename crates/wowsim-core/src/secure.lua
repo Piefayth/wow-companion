@@ -1,6 +1,6 @@
 -- Each owner has its own restricted globals. A snippet can reach frames only
 -- through handles, including when it fires an ordinary (unprivileged) script.
-local m = ...
+local m, targetUnit = ...
 local frames, handles, methods = {}, {}, {}
 local mt = {__index=methods}
 local function handle(f)
@@ -11,9 +11,8 @@ local function handle(f)
     end
     return handles[f]
 end
-local setShown, setAttribute = m.SetShown, m.SetAttribute
-function methods:Show() setShown(frames[self], true) end
-function methods:Hide() setShown(frames[self], false) end
+function methods:Show() m.SetShown(frames[self], true) end
+function methods:Hide() m.SetShown(frames[self], false) end
 function methods:GetParent() return handle(m.GetParent(frames[self])) end
 function methods:GetFrameRef(k) return handle(m.GetFrameRef(frames[self], k)) end
 local function scalar(v)
@@ -21,11 +20,20 @@ local function scalar(v)
     if t=="string" or t=="number" or t=="boolean" then return v end
 end
 function methods:GetAttribute(k) return scalar(m.GetAttribute(frames[self], k)) end
-function methods:SetAttribute(k,v) setAttribute(frames[self], k, scalar(v)) end
-for _,name in ipairs({"GetName","IsShown","IsVisible","ClearBindings","SetBindingClick","SetAlpha","GetAlpha"}) do
+function methods:SetAttribute(k,v) m.SetAttribute(frames[self], k, scalar(v)) end
+-- RestrictedFrames.lua accepts a protected relative handle, never a global frame name.
+function methods:SetPoint(point,relative,...)
+    local to = frames[relative]
+    assert(to and m.IsProtected(to), "Invalid relative frame handle")
+    m.SetPoint(frames[self],point,to,...)
+end
+for _,name in ipairs({"GetName","IsShown","IsVisible","ClearBindings","SetBindingClick","SetAlpha","GetAlpha",
+    "GetRect","ClearAllPoints","GetFrameLevel"}) do
     methods[name] = function(self,...) return m[name](frames[self],...) end
 end
 local globals = {
+    strlen=string.len, strsub=string.sub, strfind=string.find,
+    GetGamePadState=function() return C_GamePad.GetDeviceMappedState() end,
     PlayerInCombat=InCombatLockdown, type=type, tonumber=tonumber, tostring=tostring,
     pairs=pairs, ipairs=ipairs, select=select, unpack=unpack, assert=assert, error=error,
     min=math.min, max=math.max, floor=math.floor, abs=math.abs, newtable=function(...) return {...} end,
@@ -55,7 +63,48 @@ function methods:RunAttribute(name,...)
 end
 function SecureHandlerSetFrameRef(f,k,v) f:SetFrameRef(k,v) end
 function SecureHandlerExecute(owner,body) run(owner,owner,"...",body) end
+
+-- SecureTemplates.lua resolves the modified attributes inside the wrapped OnClick.
+local buttons = {LeftButton="1",RightButton="2",MiddleButton="3"}
+local function attribute(f,button,name)
+    local suffix = buttons[button] or button:match("^Button(%d+)$") or "-"..button
+    local prefix = (IsAltKeyDown() and "alt-" or "")..(IsControlKeyDown() and "ctrl-" or "")..
+        (IsShiftKeyDown() and "shift-" or "")
+    return m.GetAttribute(f,prefix..name..suffix) or m.GetAttribute(f,"*"..name..suffix)
+        or m.GetAttribute(f,prefix..name) or m.GetAttribute(f,"*"..name) or m.GetAttribute(f,name)
+end
+local function macro(text)
+    for line in text:gmatch("[^\r\n]+") do
+        local code = line:match("^/run%s+(.+)") or line:match("^/script%s+(.+)")
+        if code then assert(loadstring(code))() end
+        -- SlashCommands.lua CLICK. A macro cannot click another macro (M 2026-12-06).
+        local click = line:match("^/click%s+(.+)")
+        local args = click and SecureCmdOptionParse(click)
+        if args then
+            local name,button,edge = args:match("^(%S+)%s*(%S*)%s*(%S*)$")
+            local to = _G[name]
+            if button == "" then button = "LeftButton" end
+            if type(to) == "userdata" and to:IsObjectType("Button") and attribute(to,button,"type") ~= "macro" then
+                to:Click(button,edge == "1" or edge == "true")
+            end
+        end
+    end
+end
+local function action(f,button,down)
+    if (down == true) ~= (m.GetAttribute(f,"useOnKeyDown") == true) then return end
+    local kind = attribute(f,button,"type")
+    if kind == "macro" and SIM_PRESS(f,kind) then
+        macro(attribute(f,button,"macrotext") or "")
+    elseif kind == "target" and SIM_PRESS(f,kind) then
+        targetUnit(attribute(f,button,"unit"),attribute(f,button,"toggleForVehicle"))
+    elseif kind == "click" then
+        local to = attribute(f,button,"clickbutton")
+        if to then to:Click(button,false) end
+    end
+end
 local templates = {
+    SecureActionButtonTemplate={OnClick=action},
+    SecureUnitButtonTemplate={OnClick=action},
     SecureHandlerClickTemplate={OnClick="_onclick"},
     SecureHandlerShowHideTemplate={OnShow="_onshow",OnHide="_onhide"},
     SecureHandlerStateTemplate={OnAttributeChanged="_onstate-"},
@@ -93,7 +142,9 @@ local function dispatch(f, script, fn, ...)
         end
     end
     local key = handlers[f] and handlers[f][script]
-    if key == "_onstate-" then
+    if key == action then
+        action(f,...)
+    elseif key == "_onstate-" then
         local name,value = ...
         local state = name:match("^state%-(.+)")
         local body = state and m.GetAttribute(f,key..state)

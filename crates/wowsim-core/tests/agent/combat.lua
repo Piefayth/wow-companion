@@ -321,7 +321,7 @@ LOCKDOWN = false
 RESTRICTED[Enum.AddOnRestrictionType.Combat] = false
 FIRE("PLAYER_REGEN_ENABLED")
 FIRE("ADDON_RESTRICTION_STATE_CHANGED", Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionState.Inactive)
-SIM_SECURITY.combat()
+SIM_SECURITY.refresh()
 local function settleWindowKeys()
     for _ = 1, 60 do
         tickWindowKeys(0.05)

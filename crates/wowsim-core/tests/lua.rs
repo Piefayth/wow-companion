@@ -222,6 +222,207 @@ fn combat_and_hardware_boundaries() -> Result<()> {
 }
 
 #[test]
+fn secure_group_boundaries() -> Result<()> {
+    let mut sim = simulator();
+    sim.exec(
+        r#"
+        local holder = CreateFrame("Frame")
+        local cell = CreateFrame("Button","Cell",holder,"SecureUnitButtonTemplate")
+        cell:SetPoint("CENTER",holder)
+        local picture = holder:CreateTexture("Picture")
+        local label = holder:CreateFontString()
+        local function refused(fn,...)
+            local ok,err = pcall(fn,...)
+            assert(not ok and err:find("Cannot anchor protected frames to regions",1,true))
+        end
+        refused(cell.SetPoint,cell,"CENTER","Picture")
+        refused(holder.SetAllPoints,holder,label)
+        assert(select(2,cell:GetPoint())==holder and holder:GetNumPoints()==0)
+        CreateFrame("Frame",nil,holder):SetAllPoints(picture)
+        label:SetPoint("LEFT",picture,"RIGHT")
+
+        cell:SetAttribute("*type1","target")
+        cell:SetAttribute("unit","party1")
+        RegisterUnitWatch(cell)
+        assert(UnitWatchRegistered(cell) and not cell:IsShown() and cell:GetAttribute("statehidden"))
+        cell:SetAttribute("unit","player")
+        assert(cell:IsShown())
+        cell:SetAttribute("unit","party1")
+        cell:SetScript("OnShow",function() assert(not issecure()) end)
+        local state = CreateFrame("Frame","State",nil,"SecureHandlerStateTemplate")
+        state:SetAttribute("unit","target")
+        RegisterUnitWatch(state,true)
+        assert(state:GetAttribute("state-unitexists")==false and state:IsShown())
+        RegisterStateDriver(state,"mode","[combat,group:party] party; [group:raid] raid; [nogroup] solo; other")
+        assert(state:GetAttribute("state-mode")=="solo")
+        local macro=CreateFrame("Button","Relay",nil,"SecureActionButtonTemplate")
+        macro:SetAttribute("type","macro")
+        macro:SetAttribute("macrotext","/click Relay\n/click [group:party] Cell")
+        "#,
+    )?;
+    sim.combat(true)?;
+    sim.exec(
+        r#"
+        SetRoster("party",{1,2})
+        assert(Cell:IsShown() and State:GetAttribute("state-mode")=="party")
+        Cell:Click()
+        assert(not UnitExists("target") and SIM_REFUSED[#SIM_REFUSED]=="press: Cell target")
+        Cell:Hide()
+        assert(Cell:IsShown() and SIM_REFUSED[#SIM_REFUSED]:find("ADDON_ACTION_BLOCKED"))
+        "#,
+    )?;
+    sim.pad("Relay", false)?;
+    sim.exec(
+        r#"
+        assert(UnitIsUnit("target","party1") and State:GetAttribute("state-unitexists"))
+        SetRoster("raid",{1},{2})
+        assert(State:GetAttribute("state-mode")=="raid" and not Cell:IsShown())
+        "#,
+    )?;
+    sim.combat(false)?;
+    sim.exec("UnregisterUnitWatch(Cell) SetRoster('party',{1,2}) assert(not Cell:IsShown())")
+}
+
+#[test]
+fn secure_group_cursor() -> Result<()> {
+    let mut sim = simulator();
+    let root = wowsim_core::offline::addon();
+    for (addon, files) in [
+        ("SimpleController", vec!["Core.lua".into(), "Keys.lua".into()]),
+        ("SimpleController_Bars", vec!["Model.lua".into(), "API.lua".into()]),
+        (
+            "SimpleController_Group",
+            wowsim_core::boot::parse(
+                &wowsim_core::record::read_addon_string(
+                    &root.join("SimpleController_Group/SimpleController_Group.toc"),
+                )
+                .unwrap(),
+            )
+            .files,
+        ),
+    ] {
+        sim.exec("ns={}")?;
+        for file in files {
+            let src = wowsim_core::record::read_addon_string(&root.join(addon).join(&file)).unwrap();
+            sim.exec_named(
+                &format!("local function load(...)\n{src}\nend load('{addon}', ns)"),
+                &format!("@{addon}/{file}"),
+            )?;
+        }
+        sim.exec(&format!("{addon} = ns"))?;
+    }
+    sim.exec(
+        r#"
+        local bars = SimpleController_Bars
+        bar = GamepadMainActionBarFramePageUnitFriendlyTargetingActionBar
+        bar:SetFrameLevel(bars.ACTIVE_LEVEL)
+        local keys = CreateFrame("Frame",nil,UIParent,"SecureHandlerBaseTemplate")
+        keys:SetAttribute("cb-step",SimpleController.STEP)
+        keys:SetAttribute("cb-pick",SimpleController.PICK)
+        keys:SetAttribute("cb-hear",bars.HEAR)
+        keys:SetAttribute("cb-count",0)
+        keys:SetAttribute("cb-kinds","s")
+        keys:SetFrameRef("shows1",bar)
+        bars.OnGroupCursor(function(f) keys:SetFrameRef("group",f) end)
+        local consume = CreateFrame("Button","Consume")
+        consume:SetScript("OnClick",function() used=(used or 0)+1 end)
+        for i=1,4 do
+            local b=CreateFrame("Button",SimpleController.KEYS[i],UIParent,"SecureActionButtonTemplate")
+            b:RegisterForClicks("AnyDown","AnyUp")
+            b:SetAttribute("type","macro")
+            b:SetAttribute("cb-friendly",1)
+            b:SetAttribute("cb-consume","/click Consume LeftButton")
+            b:SetFrameRef("bar1",bar)
+            b:SetFrameRef("keys",keys)
+            SecureHandlerWrapScript(b,"OnClick",keys,bars.FireSnippet(i,1))
+        end
+        FIRE("PLAYER_LOGIN")
+        party,raid,ring=SimpleControllerGroupParty,SimpleControllerGroupRaid,SimpleControllerGroupRing
+        function visible(p,r)
+            assert(party:IsShown()==(p>0) and raid:IsShown()==(r>0))
+            local cells=SimpleController_Group.Cells()
+            assert(#cells==45)
+            for i,c in ipairs(cells) do
+                assert(c:IsVisible()==(i<=p or i>5 and i<=5+r),c.unit)
+                assert(c:IsShown()==UnitExists(c.unit),c.unit)
+            end
+        end
+        function selected(c,n)
+            assert(used==n and UnitIsUnit("target",c.unit) and c.mark:GetAlpha()==1)
+            assert(ring:IsVisible() and select(2,ring:GetPoint(1))==c and select(2,ring:GetPoint(2))==c)
+            assert(ring:GetNumPoints()==2 and ring:GetLeft()==c:GetLeft()-6 and ring:GetRight()==c:GetRight()+6)
+            assert(ring:GetTop()==c:GetTop()+6 and ring:GetBottom()==c:GetBottom()-6)
+        end
+        visible(0,0)
+        SetRoster("party",{1,2,3})
+        visible(3,0)
+        local heal=SimpleControllerGroupParty1.healAbsorb
+        heal:SetValue(heal:GetWidth())
+        assert(heal:GetStatusBarTexture():GetRight()==heal:GetRight())
+        bar:Show()
+        "#,
+    )?;
+    sim.tick(1.1)?;
+    sim.exec("assert(SmartNavigation:GetAlpha()==0)")?;
+    sim.pad("PADDDOWN", true)?;
+    sim.pad("PADDDOWN", false)?;
+    sim.exec("selected(SimpleControllerGroupParty1,1)")?;
+    sim.combat(true)?;
+    sim.pad("PADDDOWN", true)?;
+    sim.exec(
+        r#"
+        selected(SimpleControllerGroupParty2,2)
+        SetRoster("party",{1,3,2,4,5})
+        visible(5,0)
+        assert(UnitIsUnit("target","party2"))
+        SetRoster("party",{1,3})
+        visible(2,0)
+        SetRoster("raid",{2,1,3,4,5},{6})
+        visible(0,6)
+        assert(UnitIsUnit("player","raid2") and GetNumGroupMembers()==6)
+        "#,
+    )?;
+    sim.pad("PADDRIGHT", true)?;
+    sim.exec("selected(SimpleControllerGroupRaid1,3)")?;
+    sim.pad("PADDDOWN", true)?;
+    sim.exec("selected(SimpleControllerGroupRaid6,4)")?;
+    sim.pad("PADDUP", true)?;
+    sim.exec("selected(SimpleControllerGroupRaid1,5)")?;
+    sim.pad("PADDLEFT", true)?;
+    sim.exec(
+        r#"
+        selected(SimpleControllerGroupRaid5,6)
+        SetVehicleUI("player",true,true)
+        assert(SimpleControllerGroupRaid2.shown=="raidpet2")
+        "#,
+    )?;
+    sim.pad("PADDRIGHT", true)?;
+    sim.pad("PADDRIGHT", true)?;
+    sim.exec(
+        r#"
+        selected(SimpleControllerGroupRaid2,8)
+        SIM_SECURE(bar.Hide,bar)
+        assert(not ring:IsVisible() and UnitIsUnit("target","player") and SmartNavigation:GetAlpha()==1)
+        "#,
+    )?;
+    sim.pad("SimpleControllerGroupRaid2", false)?;
+    sim.exec(
+        r#"
+        assert(UnitIsUnit("target","pet") and not UnitIsUnit("target","player"))
+        local groups = {}
+        for i=1,40,5 do groups[#groups+1]={i,i+1,i+2,i+3,i+4} end
+        SetRoster("raid",unpack(groups))
+        visible(0,40)
+        SetRoster()
+        visible(0,0)
+        assert(#SIM_REFUSED==0,SIM_REFUSED[1])
+        "#,
+    )?;
+    sim.combat(false)?;
+    sim.exec("SetRoster('party',{1,2}) visible(2,0)")
+}
+
+#[test]
 fn companion_pages_and_real_taint_audit() -> Result<()> {
     let mut tree = tree();
     let build = wowsim_core::installation::build().unwrap();
