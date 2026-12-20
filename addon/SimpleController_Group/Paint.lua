@@ -107,6 +107,8 @@ function P.icons(c)
 	local unit = c.unit
 	local role = UnitGroupRolesAssigned(unit)
 	if not secret(role) and role and ROLE[role] then c.role:SetAtlas(ROLE[role]) c.role:Show() else c.role:Hide() end
+	local leader = UnitIsGroupLeader(unit)
+	c.leader:SetShown(not secret(leader) and leader)
 	local i = GetRaidTargetIndex(unit)
 	if not secret(i) and i then SetRaidTargetIconTexture(c.marker, i) c.marker:Show() else c.marker:Hide() end
 	local r = GetReadyCheckStatus(unit)
@@ -159,11 +161,16 @@ local function cellsOf(u)
 	return out
 end
 
+local ICON_EVENTS = {
+	PARTY_LEADER_CHANGED = true, PLAYER_ROLES_ASSIGNED = true, RAID_TARGET_UPDATE = true,
+	READY_CHECK = true, READY_CHECK_CONFIRM = true, READY_CHECK_FINISHED = true,
+}
+
 function G.StartPainting(isOn, fadeStrays)
 	local f = CreateFrame('Frame')
 	for e in pairs(ON) do f:RegisterEvent(e) end
-	for _, e in ipairs({ 'GROUP_ROSTER_UPDATE', 'PLAYER_TARGET_CHANGED', 'RAID_TARGET_UPDATE',
-		'PLAYER_ROLES_ASSIGNED', 'READY_CHECK', 'READY_CHECK_CONFIRM', 'READY_CHECK_FINISHED',
+	for e in pairs(ICON_EVENTS) do f:RegisterEvent(e) end
+	for _, e in ipairs({ 'GROUP_ROSTER_UPDATE', 'PLAYER_TARGET_CHANGED',
 		'PLAYER_REGEN_ENABLED', 'PLAYER_ENTERING_WORLD' }) do f:RegisterEvent(e) end
 	f:SetScript('OnEvent', function(_, event, u)
 		local parts = ON[event]
@@ -177,7 +184,7 @@ function G.StartPainting(isOn, fadeStrays)
 		elseif event == 'PLAYER_TARGET_CHANGED' then
 			for _, c in ipairs(G.Cells()) do if exists(c.unit) then P.target(c) end end
 			G.SyncCursor()
-		elseif event == 'RAID_TARGET_UPDATE' or event == 'PLAYER_ROLES_ASSIGNED' or event:match('^READY_CHECK') then
+		elseif ICON_EVENTS[event] then
 			for _, c in ipairs(G.Cells()) do if exists(c.unit) then P.icons(c) end end
 			if event == 'READY_CHECK_FINISHED' then
 				C_Timer.After(5, function() for _, c in ipairs(G.Cells()) do c.ready:Hide() end end)

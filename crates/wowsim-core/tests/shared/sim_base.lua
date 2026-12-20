@@ -138,7 +138,6 @@ function GetThreatStatusColor(status)
 end
 function UnitGroupRolesAssigned() return "NONE" end
 function GetRaidTargetIndex() return nil end
-function UnitIsGroupLeader() return false end
 function UnitIsGroupAssistant() return false end
 function GetReadyCheckStatus() return nil end
 function UnitHasIncomingResurrection() return false end

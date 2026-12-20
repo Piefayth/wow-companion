@@ -113,7 +113,8 @@ fn run(specs: &BTreeMap<String, V>, roots: &[&str], ui: bool, script: &str) {
 }
 
 fn platform(specs: &BTreeMap<String, V>, roots: &[&str], ui: bool) -> Simulator {
-    let mut sim=platform::platform();
+    let mut sim = platform::platform();
+    wowsim_core::offline::public_player(&mut sim).unwrap();
     let bliz=&*UI;
     for file in include_str!("shared_templates.txt").lines() {
         let path = bliz.join(file);
@@ -277,6 +278,7 @@ controller.EachActionButton(function(button)
 end)
 assert(built)
 assert(SimpleControllerKeyboard~=nil and SimpleControllerRing~=nil and SimpleControllerBagsFrame~=nil)
+assert(not SimpleControllerGroupParty1.leader:IsShown())
 Clean()"#).unwrap();
     sim.exec(include_str!("forbidden_trade.lua")).unwrap();
 }
