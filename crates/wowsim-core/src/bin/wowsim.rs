@@ -79,6 +79,12 @@ impl Session<'_> {
         self.sim.tree_mut().solve();
         Ok(())
     }
+    // Auction fixtures keep server deadlines armed while the player can use the screen.
+    fn settle_ui(&mut self) -> Result<()> {
+        self.sim.exec("WaitForScreen()")?;
+        self.sim.tree_mut().solve();
+        Ok(())
+    }
     fn wait_until(&mut self, dt: f64, limit: u64, cond: &str) -> Result<()> {
         for _ in 0..limit {
             self.sim.tick(dt)?;

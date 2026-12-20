@@ -1,17 +1,14 @@
 local C = HarvestChecklist
 local Cl, UI = C.Claims, WowCompanionCompendium.BookUI
 local problems = {}
-local function frames(n)
-	for _ = 1, n do TICK(0.1) end
+local function open(place)
+	UI.push(place)
+	UNTIL(function() return not UI.motion:IsActive() end, 0.1, 60, nil, place.id)
 end
 Cl.Ids = function(kind) return IDS[kind] or {} end
 C.Read()
 BOOKPAGE:Show()
-for _ = 1, 4000 do
-	frames(1)
-	if C.BookStore.claimsReady() and C.Ready() then break end
-end
-if not C.BookStore.claimsReady() then problems[#problems + 1] = "the claims were never folded" end
+UNTIL(function() return C.BookStore.claimsReady() and C.Ready() end, 0.1, 4000, nil, "claims folded")
 local book = C.BookStore.catalogue
 local SRC, NAV = PROVIDED.itemSource, PROVIDED.nav
 -- a thing's page and every page of it a level down (its drops' list, How we know): a door's page reads
@@ -38,8 +35,7 @@ for _, key in ipairs(SHOW) do
 		if SRC and side == "item" then SRC.sources(id) end
 		if SRC and side == "npc" then SRC.npc(id) SRC.npcName(id) PROVIDED.compendium.thing("npc", id) end
 		if SRC and side == "object" and SRC.object then SRC.object(id) end
-		UI.push(C.BookPlaces.thing(key))
-		frames(2)
+		open(C.BookPlaces.thing(key))
 		if side == "item" then drawn(key, {}) end
 		while WowCompanionCompendium.BookNav:Depth() > 1 do UI.pop() end
 	end)
@@ -61,8 +57,7 @@ for _, field in ipairs({ "taxis", "pois", "graveyards", "entrances" }) do
 end
 for _, place in ipairs(places) do
 	local ok, err = pcall(function()
-		UI.push(place)
-		frames(2)
+		open(place)
 		while WowCompanionCompendium.BookNav:Depth() > 1 do UI.pop() end
 	end)
 	if not ok then problems[#problems + 1] = tostring(place.id) .. ": " .. tostring(err) end

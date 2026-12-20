@@ -127,8 +127,7 @@ assert(WC.SmartNavPointer() == nil)
 
 -- FocusArt.Sync under forbidden SmartNavigation must bail cleanly and preserve saved art
 WC.FocusArt.Sync()
-Tick(1 / 60, 4)
-Clean()
+Settle()
 assert(chatBound == nil, "OPENCHAT must not bind while SmartNavigation is forbidden")
 assert(SimpleControllerKeyboard.Writable(tradeMoneyBox) == false)
 assert(SimpleControllerKeyboard.Writable(tradeChild) == false)
@@ -165,15 +164,13 @@ local standIn = WC.StandIn({
     show = function() standInShown = true end,
 })
 standIn.Opened()
-Tick(1 / 60, 3)
-Clean()
+Settle(nil, function() return standInShown and standIn.Standing() end)
 assert(standInShown, "StandIn should still show its tab when SmartNavigation.Pointer is forbidden")
 assert(standIn.Standing(), "StandIn should report standing after Opened")
 standInOpen = false
 standInFrame:Hide()
 standIn.Closed()
-Tick(1 / 60, 2)
-Clean()
+Settle(nil, function() return not standIn.Standing() end)
 assert(not standIn.Standing(), "StandIn should clear standing after Closed")
 
 -- Scenario B: Player accepts trade and the forbidden confirmation popup
@@ -193,8 +190,7 @@ secureSetShown(confirmDialog, confirmChildren, true)
 GetCurrentKeyBoardFocus = function() return confirmDialog.CoverFrame end
 nav.currentButton = confirmDialog.Button1
 WC.FocusArt.Sync()
-Tick(1 / 60, 4)
-Clean()
+Settle()
 assert(chatBound == nil, "OPENCHAT must stay unbound while trade confirmation popup is shown")
 SimpleControllerKeyboard.Toggle()
 assert(not SimpleControllerKeyboardFrame:IsShown(), "keyboard must not open on trade confirmation popup")
@@ -204,8 +200,7 @@ assert(not SimpleControllerKeyboardFrame:IsShown(), "keyboard must not open on t
 GetCurrentKeyBoardFocus = function() return nil end
 nav.currentButton = nil
 WC.FocusArt.Sync()
-Tick(1 / 60, 4)
-Clean()
+Settle()
 assert(chatBound == nil, "OPENCHAT must stay unbound while forbidden SmartNavigation persists on popup")
 
 -- WC.Pointed with the forbidden confirmation popup under the mouse returns nil cleanly
@@ -246,8 +241,7 @@ assert(math.abs(r - 1) < 1e-4 and math.abs(g - 0.9) < 1e-4 and math.abs(b - 0.4)
 
 -- Hiding SmartNavigation restores OPENCHAT binding
 nav:Hide()
-Tick(1 / 60, 4)
-Clean()
+Settle(nil, function() return chatBound == "PADLSHOULDER" end)
 assert(chatBound == "PADLSHOULDER", "OPENCHAT should restore once SmartNavigation hides")
 
 -- Clean teardown: unwatch ourWin and restore all globals to their prior values

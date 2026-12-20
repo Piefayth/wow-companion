@@ -14,7 +14,9 @@ for i = #M.pins, 1, -1 do M.pins[i], M.shadows[i], M.pinMeta[i] = nil, nil, nil 
 M.pinWarm.warmedFor = nil
 inFight = true
 for _, l in ipairs(S.zoneWarmListeners) do l.fn(S.warmedMap) end
-for i = 1, 30 do TICK(.05, true) end
+local before = WC.WorkStats.frames
+UNTIL(function() return WC.WorkStats.frames > before end, .05, 30, true, "combat scheduler turn")
+assert(WC.Scheduled(M.pinWarm), "combat must keep the pin warm queued")
 assert(#M.pins == 0, "pin prewarm must not run during combat, got " .. #M.pins)
 -- Out of combat, background slices create all hidden pre-laid pins.
 inFight = false
@@ -45,7 +47,8 @@ local doneEarly = M.pinWarm.step(1)
 debugprofilestop = origStop
 assert(not doneEarly and #M.pins == 1, "expected exactly 1 pin before interruption, got " .. #M.pins)
 BOOKPAGE:Hide()
-for i = 1, 10 do TICK(.05, true) end
+assert(not WC.Scheduled(M.pinWarm), "hiding must cancel the pin warm")
+SETTLE(.05, 200, true)
 assert(#M.pins == 1 and M.pinWarm.warmedFor == nil,
     "interrupted pin warm should clear warmedFor without creating hidden pins, pins=" .. #M.pins)
 BOOKPAGE:Show()

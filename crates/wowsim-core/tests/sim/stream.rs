@@ -57,24 +57,28 @@ fn combat_stream() {
         s.lua("assert(InCombatLockdown()) Stage()");
         let mut peak = 0;
         let mut frame_peak = 0;
-        let mut settled = None;
-        for i in 1..=120 {
+        let mut delivered = None;
+        let mut settled = false;
+        for _ in 1..=120 {
             let before = s.lua("return debug.instructions()").as_i64().unwrap();
             s.frames(1);
             let row =
                 s.lua("local n=debug.instructions() local _,ms=WC.Perf.Used('Link stream') return {n,ms,Delivered()}");
             frame_peak = frame_peak.max(row[0].as_i64().unwrap() - before);
             peak = peak.max((row[1].as_f64().unwrap() * 131072.) as i64);
-            if let Some(at) = settled {
+            if delivered.is_some() {
                 assert_eq!(row[2], true);
-                if i >= at + 2 {
+            }
+            if row[2] == true {
+                let screen = s.lua("return ScreenFingerprint()");
+                if delivered.as_ref() == Some(&screen) {
+                    settled = true;
                     break;
                 }
-            } else if row[2] == true {
-                settled = Some(i);
+                delivered = Some(screen);
             }
         }
-        assert!(settled.is_some_and(|at| at < 120));
+        assert!(settled, "stream delivery did not stabilize");
         assert!(
             0 < peak && peak <= frame_peak && frame_peak <= 1000 * 131072 / 60,
             "{peak} {frame_peak}"

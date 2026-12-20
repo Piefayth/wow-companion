@@ -7,13 +7,7 @@ mod world;
 
 impl Session<'_> {
     fn settle(&mut self) {
-        // Transactions can be awaiting a server reply. Drain the UI before the next input.
-        self.lua(r#"local host = debug.getregistry()
-host.settle.run({
-    step = function(_, dt) host.dispatch.tick(dt) end,
-    pending = host.settle.pending,
-    state = ScreenFingerprint,
-})"#);
+        self.settle_ui().unwrap();
         self.clean();
     }
     fn hardware(&mut self, code: &str) {

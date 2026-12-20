@@ -26,7 +26,11 @@ function guide(mouse)
     assert(label=="Guide me" and not held,label)
     for _,v in ipairs({"Guide me","Stop guiding"}) do
         if mouse then click(verb(v)) else assert(pad().squareLabel()==v); tap("Square") end
-        frames(3)
+        local nextLabel = v == "Guide me" and "Stop guiding" or "Guide me"
+        waitFor(function()
+            if mouse then return verb(nextLabel) end
+            return pad().squareLabel() == nextLabel
+        end)
         if v=="Guide me" then
             assert(WC.Aim.Key("compendium")==key)
             local name,target,active=W.BookGuide.label()
@@ -48,7 +52,8 @@ function choose(key)
     assert(R.selectedItem().key==key,key)
 end
 function waitFor(fn)
-    for i=1,120 do if fn() then return end frames(1) end
+    for i=1,120 do if fn() then return end frame() end
+    if fn() then return end
     error("Compendium timeout")
 end
 function settled() waitFor(function() return not loading() end) end

@@ -80,11 +80,5 @@ pub fn connected<T>(
 }
 pub fn deliver(s: &mut Session) -> Result<()> {
     s.sim.call_global_noargs("Stage")?;
-    for _ in 0..80 {
-        s.tick(0.05, 1)?;
-        if s.sim.eval_json("return Delivered()", "@link", &V::Null)? == true {
-            return Ok(());
-        }
-    }
-    Err("stream did not settle".into())
+    s.wait_until(0.05, 80, "return Delivered()")
 }

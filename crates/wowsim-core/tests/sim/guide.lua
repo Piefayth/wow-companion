@@ -15,7 +15,7 @@ local pages={{P.thing("npc:15174"),nil},
 for _,mouse in ipairs({false,true}) do
     Mode(mouse)
     for _,row in ipairs(pages) do
-        open(row[1]);frames(3);settled()
+        open(row[1]);settled()
         if row[2] then choose(row[2]) end
         guide(mouse)
     end
