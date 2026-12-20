@@ -349,17 +349,17 @@ end
 function ENTER_COMBAT_LATE(withDriver)
 	LOCKDOWN, RESTRICTED[COMBAT_RESTRICTION] = true, true
 	FIRE("PLAYER_REGEN_DISABLED")
-	if withDriver then SIM_SECURITY.combat() end
+	if withDriver then SIM_SECURITY.refresh() end
 end
 function ENTER_COMBAT()
 	FIRE("ADDON_RESTRICTION_STATE_CHANGED", Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionState.Activating)
 	LOCKDOWN, RESTRICTED[COMBAT_RESTRICTION] = true, true
 	FIRE("PLAYER_REGEN_DISABLED")
-	SIM_SECURITY.combat()
+	SIM_SECURITY.refresh()
 end
 function LEAVE_COMBAT()
 	LOCKDOWN, RESTRICTED[COMBAT_RESTRICTION] = false, false
-	SIM_SECURITY.combat()
+	SIM_SECURITY.refresh()
 	FIRE("PLAYER_REGEN_ENABLED")
 	FIRE("ADDON_RESTRICTION_STATE_CHANGED", Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionState.Inactive)
 end

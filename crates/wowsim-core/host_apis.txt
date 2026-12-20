@@ -149,6 +149,7 @@ C_GossipInfo.GetActiveQuests
 C_GossipInfo.GetAvailableQuests
 C_GossipInfo.GetNumOptions
 C_GossipInfo.GetOptions
+C_IncomingSummon.HasIncomingSummon
 C_InputInterfaceStyle.GetCurrentStyle
 C_Item.DoesItemExist
 C_Item.DoesItemExistByID
@@ -677,10 +678,12 @@ SetMouseMode
 SetOverrideBinding
 SetOverrideBindingClick
 SetRaidTargetIconTexture
+SetRoster
 SetSendMailCOD
 SetSendMailMoney
 SetSendMailShowing
 SetUIPanelAttribute
+SetVehicleUI
 Settings.CreateCheckbox
 Settings.RegisterAddOnCategory
 Settings.RegisterAddOnSetting
@@ -688,8 +691,10 @@ Settings.RegisterCanvasLayoutCategory
 Settings.RegisterVerticalLayoutCategory
 ShowUIPanel
 SmartNavigation.AttemptClose
+SmartNavigation.GetAlpha
 SmartNavigation.GetCurrentButton
 SmartNavigation.IsForbidden
+SmartNavigation.SetAlpha
 SmartNavigation.SetTargetButtonForFrame
 SmartNavigation.UpdateParent
 SmartNavigation_AddIgnoreInputNavigationOverride
@@ -759,9 +764,11 @@ UnitReaction
 UnitSex
 UnitTargetsVehicleInRaidUI
 UnitThreatSituation
+UnitWatchRegistered
 UnitXP
 UnitXPMax
 UnregisterStateDriver
+UnregisterUnitWatch
 WOWSIM_WALL_MS
 abs
 assert

@@ -1,4 +1,4 @@
-local M, widgets, secureHandlers, explicitFrames, allWidgets, secrets, declaration = ...
+local M, widgets, secureHandlers, allWidgets, units, secrets, declaration = ...
 -- The engine's own state for a frame lives off the frame's Lua fields, as the game keeps it in C:
 -- a Lua field on a frame is an addon's write (or Blizzard's), never the engine's.
 local state=setmetatable({},{__mode="k"})
@@ -143,12 +143,17 @@ function M:GetRight() local l,_,w=rect(self) return l+w end
 function M:GetCenter() local l,b,w,h=rect(self) return l+w/2,b+h/2 end
 local function resolve(f) if type(f)=="string" then return _G[f] end return f end
 local point,all=take("PointRaw"),take("AllRaw")
+local function relative(self,f)
+    local to=resolve(f) or self:GetParent()
+    if to and M.IsObjectType(to,"LayeredRegion") then model.anchorToRegion(self) end
+    return to
+end
 function M:SetPoint(p,f,r,x,y)
     if type(f)=="number" then f,r,x,y=nil,nil,f,r
     elseif type(r)=="number" then r,x,y=nil,r,x end
-    point(self,p,resolve(f) or self:GetParent(),r or p,x or 0,y or 0)
+    point(self,p,relative(self,f),r or p,x or 0,y or 0)
 end
-function M:SetAllPoints(f) all(self,resolve(f) or self:GetParent()) end
+function M:SetAllPoints(f) all(self,relative(self,f)) end
 function M:GetChildren() return self:Children(false) end
 function M:GetRegions() return self:Children(true) end
 function M:GetNumChildren() return select("#",self:GetChildren()) end
@@ -169,6 +174,7 @@ function M:SetParent(f)
 end
 function M:Show() self:SetShown(true) end
 function M:Hide() self:SetShown(false) end
+function M:SetAlphaFromBoolean(on,yes,no) self:SetAlpha(on and yes or no) end
 for _,axis in ipairs({"Horizontal","Vertical"}) do
     local key=axis.."Scroll"
     local set,get=M["Set"..key],M["Get"..key]
@@ -278,18 +284,18 @@ local classes={}
 local function class(name,base,...)
     classes[name]={base=base and assert(classes[base],base),interfaces={...}}
 end
-class("ScriptRegion",nil,"SimpleObjectAPI","SimpleFrameScriptObjectAPI",
-    "SimpleScriptRegionAPI","SimpleScriptRegionResizingAPI")
-class("Region","ScriptRegion","SimpleRegionAPI")
-class("TextureBase","Region","SimpleTextureBaseAPI")
-for _,entry in ipairs(widgets) do
-    class(unpack(entry))
-    classes[entry[1]].name=entry[1]
-end
+-- Frame reports Region too (tests/client/forever_1601_golden.json), but
+-- SimpleRegionAPI belongs only to the drawable regions.
+class("Region",nil,"SimpleObjectAPI","SimpleFrameScriptObjectAPI")
+class("ScriptRegion","Region","SimpleScriptRegionAPI","SimpleScriptRegionResizingAPI")
+class("LayeredRegion","ScriptRegion","SimpleRegionAPI")
+class("TextureBase","LayeredRegion","SimpleTextureBaseAPI")
+for _,entry in ipairs(widgets) do class(unpack(entry)) end
 function M:IsObjectType(k)
+    local wanted=classes[k]
     local c=classes[self:GetObjectType()]
     while c do
-        if c.name and c.name==k then return true end
+        if c==wanted then return true end
         c=c.base
     end
     return false
@@ -306,9 +312,7 @@ local function inherited(owners)
         return rule or c.base and resolve(c.base)
     end
     local methods={}
-    for kind,c in pairs(classes) do
-        if c.name then methods[kind]=resolve(c) end
-    end
+    for _,entry in ipairs(widgets) do methods[entry[1]]=resolve(classes[entry[1]]) end
     return methods
 end
 function M:GetDebugName() return self:GetName() or tostring(self) end
@@ -330,25 +334,10 @@ end
 function M:IsEnabled() return not own(self)._disabled end
 function M:Enable() self:SetEnabled(true) end
 function M:Disable() self:SetEnabled(false) end
-local buttons={LeftButton="1",RightButton="2",MiddleButton="3"}
-local function attribute(f,button,name)
-    return f:GetAttribute(name..(buttons[button] or button)) or f:GetAttribute(name)
-end
 function M:Click(button,down)
     if not self:IsEnabled() then return end
     button=button or "LeftButton"
     trigger(self,"PreClick",button,down)
-    local action=tostring(attribute(self,button,"type") or ""):lower()
-    local fires=not not down==(self:GetAttribute("useOnKeyDown")==true)
-    if fires and action=="macro" and SIM_PRESS(self) then
-        for line in (attribute(self,button,"macrotext") or ""):gmatch("[^\r\n]+") do
-            local code=line:match("^/run%s+(.+)") or line:match("^/script%s+(.+)")
-            if code then assert(loadstring(code))() end
-        end
-    elseif fires and action=="click" then
-        local target=attribute(self,button,"clickbutton")
-        if target then target:Click(button,false) end
-    end
     trigger(self,"OnClick",button,down)
     trigger(self,"PostClick",button,down)
 end
@@ -567,12 +556,31 @@ function M:CreateAnimationGroup()
         table.insert(sequence,a)
         return a
     end
-    function group:Stop() self:SetScript("OnUpdate",nil) end
+    local looping,initial
+    function group:SetLooping(mode) looping=mode=="REPEAT" end
+    function group:Stop()
+        self:SetScript("OnUpdate",nil)
+        if initial then
+            for dest,alpha in pairs(initial) do dest:SetAlpha(alpha) end
+            initial=nil
+        end
+    end
     function group:Play()
+        self:Stop()
         table.sort(sequence,function(a,b) return a.Order<b.Order end)
+        local duration=0
+        if looping then
+            initial={}
+            for _,a in ipairs(sequence) do
+                local dest=a.Target or target
+                initial[dest]=dest:GetAlpha()
+                duration=duration+a.Duration
+            end
+        end
         local elapsed=0
         self:SetScript("OnUpdate",function(g,dt)
             elapsed=elapsed+dt
+            if duration>0 then elapsed=elapsed%duration end
             local t=elapsed
             for _,a in ipairs(sequence) do
                 local dest=a.Target or target
@@ -660,10 +668,10 @@ local function keyboard(key,text)
     end
 end
 
-model=SIM_INSTALL_SECURITY(M,explicitFrames,take("Protect"),allWidgets)
+model=SIM_INSTALL_SECURITY(M,take("Protect"),allWidgets)
 local install,combat
-install,combat,event=secrets(declaration,M,inherited,model.combat,event)
-attach,dispatch=secureHandlers(M)
+install,combat,event=secrets(declaration,M,inherited,model.refresh,event)
+attach,dispatch=secureHandlers(M,units(model.refresh))
 local function guard()
     model.guard()
     install()
