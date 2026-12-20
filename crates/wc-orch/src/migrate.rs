@@ -302,7 +302,7 @@ fn convert_journal(card: &str, text: &str, repo: &Path, base_tip: &str) -> Resul
                                 .with_context(|| format!("card {card} job {job}: invalid rev-list count {count:?}"))?
                         };
                         current_rev = Some(job.clone());
-                        Outcome::Revision { session, head, ahead, summary, attachments, outputs, plan: None }
+                        Outcome::Revision { session, head, ahead, summary, attachments, outputs, plan: None, spec_hash: None }
                     }
                     OldOutcome::AgentFailed { session, reason } => Outcome::AgentFailed { session, reason },
                     OldOutcome::Passed { base, head } => {
@@ -317,6 +317,7 @@ fn convert_journal(card: &str, text: &str, repo: &Path, base_tip: &str) -> Resul
                             verdict: Verdict::Pass { judged, summary: String::new(), backlog: vec![] },
                             session: None,
                             attachments: vec![],
+                            spec_hash: None,
                         }
                     }
                     OldOutcome::Failed { report, log } => {
@@ -336,6 +337,7 @@ fn convert_journal(card: &str, text: &str, repo: &Path, base_tip: &str) -> Resul
                             },
                             session: None,
                             attachments: vec![],
+                            spec_hash: None,
                         }
                     }
                     OldOutcome::BaseBroken { base, report, log } => Outcome::BaseBroken { base, report, log },
@@ -352,6 +354,7 @@ fn convert_journal(card: &str, text: &str, repo: &Path, base_tip: &str) -> Resul
                             verdict: Verdict::Pass { judged, summary, backlog },
                             session,
                             attachments,
+                            spec_hash: None,
                         }
                     }
                     OldOutcome::MustFix { session, summary, items, backlog, attachments } => {
@@ -374,9 +377,10 @@ fn convert_journal(card: &str, text: &str, repo: &Path, base_tip: &str) -> Resul
                             },
                             session,
                             attachments,
+                            spec_hash: None,
                         }
                     }
-                    OldOutcome::NoVerdict { session, text, attachments } => Outcome::NoVerdict { session, text, attachments },
+                    OldOutcome::NoVerdict { session, text, attachments } => Outcome::NoVerdict { session, text, attachments, spec_hash: None },
                     OldOutcome::Landed { commit } => Outcome::Merged { commit, after_merge: false },
                     OldOutcome::MergeFailed { size, report, log } => Outcome::MergeFailed { size, report, log },
                 };

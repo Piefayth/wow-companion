@@ -298,6 +298,8 @@ pub enum Outcome {
         outputs: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         plan: Option<ActionPlan>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spec_hash: Option<String>,
     },
     /// The agent exited badly (a crash, a refusal for quota, a bad flag).
     AgentFailed { session: Option<Session>, reason: String },
@@ -310,6 +312,8 @@ pub enum Outcome {
         session: Option<Session>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spec_hash: Option<String>,
     },
     /// A check failed, and on base at `base` the same check (choosing its work from the card's
     /// change) fails too, or base cannot build its tools: `report` is base's failure.
@@ -321,6 +325,8 @@ pub enum Outcome {
         text: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spec_hash: Option<String>,
     },
     /// The merge effect landed onto base at `commit`. `after_merge` records whether
     /// `policy.after_merge` was non-empty at landing time so history never depends on later policy
@@ -465,13 +471,16 @@ pub struct Tally {
 }
 
 /// One agent role's session memory on a card (shared by worker and reviewer): which session lives
-/// in which slot, how many player answers it has heard, and which attachments it has seen.
+/// in which slot, how many player answers it has heard, which attachments it has seen, and the
+/// digest of the last brief it saw.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct SessionMemory {
     pub session: Option<(Session, String)>,
     pub told: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub seen_attachments: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_spec: Option<String>,
 }
 
 impl SessionMemory {
@@ -479,18 +488,29 @@ impl SessionMemory {
         if let (Some(s), Some(slot)) = (session, slot) {
             if self.session.as_ref().is_some_and(|(old, _)| old != s) {
                 self.seen_attachments.clear();
+                self.seen_spec = None;
             }
             self.session = Some((s.clone(), slot.clone()));
         }
     }
 
-    fn record_turn(&mut self, session: &Option<Session>, slot: &Option<String>, told: usize, attachments: &[String]) {
+    fn record_turn(
+        &mut self,
+        session: &Option<Session>,
+        slot: &Option<String>,
+        told: usize,
+        attachments: &[String],
+        spec_hash: Option<&str>,
+    ) {
         self.told = told;
         self.remember(session, slot);
         for name in attachments {
             if !self.seen_attachments.contains(name) {
                 self.seen_attachments.push(name.clone());
             }
+        }
+        if let Some(h) = spec_hash {
+            self.seen_spec = Some(h.to_string());
         }
     }
 
@@ -504,6 +524,10 @@ impl SessionMemory {
             .filter(|name| !resumed || !self.seen_attachments.contains(name))
             .map(String::as_str)
             .collect()
+    }
+
+    fn spec_changed(&self, current_hash: &str, resumed: bool) -> bool {
+        resumed && self.seen_spec.as_deref() != Some(current_hash)
     }
 
     fn resumable(&self, agent: &str) -> Option<(&str, &str)> {
@@ -840,10 +864,10 @@ impl TaskState {
 
     fn finish(&mut self, rules: &Rules, job: &str, outcome: &Outcome) {
         match outcome {
-            Outcome::Revision { session, head, ahead, summary, attachments, outputs, plan } => {
+            Outcome::Revision { session, head, ahead, summary, attachments, outputs, plan, spec_hash } => {
                 // Only a turn that ended surely read its prompt; a lost or failed one hears the
-                // answers and sees the attachments again.
-                self.worker_session.record_turn(session, &self.slot, self.answers.len(), attachments);
+                // answers, sees the attachments, and sees the updated brief again.
+                self.worker_session.record_turn(session, &self.slot, self.answers.len(), attachments, spec_hash.as_deref());
                 self.last_work_job = Some(job.to_string());
                 let rev = Revision {
                     id: job.to_string(),
@@ -885,9 +909,9 @@ impl TaskState {
                 }
                 self.spend(stage, format!("The agent run ended early: {reason}"));
             }
-            Outcome::Vote { gate, revision, verdict, session, attachments } => {
+            Outcome::Vote { gate, revision, verdict, session, attachments, spec_hash } => {
                 if *gate == Gate::Review {
-                    self.review_session.record_turn(session, &self.slot, self.answers.len(), attachments);
+                    self.review_session.record_turn(session, &self.slot, self.answers.len(), attachments, spec_hash.as_deref());
                 }
                 let matches_current = self.revisions.last().is_some_and(|r| r.revision.id == *revision);
                 if !matches_current {
@@ -926,8 +950,8 @@ impl TaskState {
                 self.slot = None;
                 self.stage = Stage::BaseBroken { base: base.clone(), report: format!("{report}\n(full output: {log})") };
             }
-            Outcome::NoVerdict { session, attachments, .. } => {
-                self.review_session.record_turn(session, &self.slot, self.answers.len(), attachments);
+            Outcome::NoVerdict { session, attachments, spec_hash, .. } => {
+                self.review_session.record_turn(session, &self.slot, self.answers.len(), attachments, spec_hash.as_deref());
                 self.spend(Stage::Gate { gate: Gate::Review }, "The reviewer gave no verdict and no tries are left.".into());
             }
             Outcome::Merged { commit, after_merge } => {
@@ -1040,6 +1064,11 @@ impl TaskState {
         self.worker_session.attachments_for(current, resumed)
     }
 
+    /// Whether the brief changed since the resumed worker session last saw it.
+    pub fn spec_changed(&self, current_hash: &str, resumed: bool) -> bool {
+        self.worker_session.spec_changed(current_hash, resumed)
+    }
+
     /// The session `worker` can resume and the slot it lives in. A card handed to another
     /// worker starts that worker fresh.
     pub fn resumable(&self, worker: &str) -> Option<(&str, &str)> {
@@ -1054,6 +1083,11 @@ impl TaskState {
     /// The attachments a review job gives its reviewer: all in a new session, unseen ones in a resumed one.
     pub fn review_attachments_for<'a>(&self, current: &'a [String], resumed: bool) -> Vec<&'a str> {
         self.review_session.attachments_for(current, resumed)
+    }
+
+    /// Whether the brief changed since the resumed reviewer session last saw it.
+    pub fn review_spec_changed(&self, current_hash: &str, resumed: bool) -> bool {
+        self.review_session.spec_changed(current_hash, resumed)
     }
 
     /// The reviewer session `reviewer` can resume and the slot it lives in.
@@ -1149,6 +1183,7 @@ mod tests {
             attachments: vec![],
             outputs,
             plan,
+            spec_hash: None,
         }
     }
 
@@ -1172,6 +1207,7 @@ mod tests {
                     verdict: Verdict::Pass { judged: judged(), summary: String::new(), backlog: vec![] },
                     session: None,
                     attachments: vec![],
+                    spec_hash: None,
                 },
                 Outcome::Vote {
                     gate: Gate::Checks,
@@ -1186,6 +1222,7 @@ mod tests {
                     },
                     session: None,
                     attachments: vec![],
+                    spec_hash: None,
                 },
                 Outcome::BaseBroken { base: "b".into(), report: "x".into(), log: "l".into() },
             ],
@@ -1196,6 +1233,7 @@ mod tests {
                     verdict: Verdict::Pass { judged: judged(), summary: "ok".into(), backlog: vec![] },
                     session: s(),
                     attachments: vec![],
+                    spec_hash: None,
                 },
                 Outcome::Vote {
                     gate: Gate::Review,
@@ -1210,8 +1248,9 @@ mod tests {
                     },
                     session: s(),
                     attachments: vec![],
+                    spec_hash: None,
                 },
-                Outcome::NoVerdict { session: s(), text: "?".into(), attachments: vec![] },
+                Outcome::NoVerdict { session: s(), text: "?".into(), attachments: vec![], spec_hash: None },
                 Outcome::AgentFailed { session: None, reason: "crash".into() },
             ],
             JobKind::Merge => {
@@ -1469,6 +1508,7 @@ mod tests {
                                         verdict: Verdict::Pass { judged: Judged { base: "b0".into(), head: "h1".into() }, summary: String::new(), backlog: vec![] },
                                         session: None,
                                         attachments: vec![],
+                                        spec_hash: None,
                                     },
                                     JobKind::Review => Outcome::Vote {
                                         gate: Gate::Review,
@@ -1476,6 +1516,7 @@ mod tests {
                                         verdict: Verdict::Pass { judged: Judged { base: "b0".into(), head: "h1".into() }, summary: "good".into(), backlog: vec![] },
                                         session: None,
                                         attachments: vec![],
+                                        spec_hash: None,
                                     },
                                     JobKind::Merge => Outcome::Merged { commit: "m1".into(), after_merge },
                                     JobKind::AfterMerge => Outcome::AfterMerged { ok: true, output: "ok".into(), log: "l".into() },
@@ -1528,6 +1569,7 @@ mod tests {
                 verdict: Verdict::Pass { judged: Judged { base: "b0".into(), head: "h1".into() }, summary: String::new(), backlog: vec![] },
                 session: None,
                 attachments: vec![],
+                spec_hash: None,
             },
             tokens: 0,
         });
@@ -1542,6 +1584,7 @@ mod tests {
                 verdict: Verdict::Pass { judged: Judged { base: "b0".into(), head: "h1".into() }, summary: "ok".into(), backlog: vec![] },
                 session: None,
                 attachments: vec![],
+                spec_hash: None,
             },
             tokens: 0,
         });
@@ -1571,6 +1614,7 @@ mod tests {
                 verdict: Verdict::Pass { judged: Judged { base: "b0".into(), head: "h2".into() }, summary: String::new(), backlog: vec![] },
                 session: None,
                 attachments: vec![],
+                spec_hash: None,
             },
             tokens: 0,
         });
@@ -1583,6 +1627,7 @@ mod tests {
                 verdict: Verdict::Pass { judged: Judged { base: "b0".into(), head: "h2".into() }, summary: "ok2".into(), backlog: vec![] },
                 session: None,
                 attachments: vec![],
+                spec_hash: None,
             },
             tokens: 0,
         });
@@ -1635,6 +1680,7 @@ mod tests {
                 verdict: Verdict::Pass { judged: Judged { base: "b0".into(), head: "h1".into() }, summary: String::new(), backlog: vec![] },
                 session: None,
                 attachments: vec![],
+                spec_hash: None,
             },
             tokens: 0,
         });
@@ -1678,7 +1724,7 @@ mod tests {
                 Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-2".into() },
                 Event::Finished {
                     job: "j1".into(),
-                    outcome: Outcome::Revision { session: w_sess, head: "h1".into(), ahead: 1, summary: "v1".into(), attachments: vec![], outputs: vec![], plan: None },
+                    outcome: Outcome::Revision { session: w_sess, head: "h1".into(), ahead: 1, summary: "v1".into(), attachments: vec![], outputs: vec![], plan: None, spec_hash: None },
                     tokens: 0,
                 },
                 Event::Launched { job: "j2".into(), kind: JobKind::Check, slot: "slot-2".into() },
@@ -1690,6 +1736,7 @@ mod tests {
                         verdict: Verdict::Pass { judged: Judged { base: "b0".into(), head: "h1".into() }, summary: String::new(), backlog: vec![] },
                         session: None,
                         attachments: vec![],
+                        spec_hash: None,
                     },
                     tokens: 0,
                 },
@@ -1702,6 +1749,7 @@ mod tests {
                         verdict: Verdict::Pass { judged: Judged { base: "b0".into(), head: "h1".into() }, summary: "good".into(), backlog: vec!["later".into()] },
                         session: r_sess,
                         attachments: vec![],
+                        spec_hash: None,
                     },
                     tokens: 0,
                 },

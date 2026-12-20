@@ -54,6 +54,10 @@ pub struct JobCard {
     /// Script filename inside `outputs/<id>/<revision_id>/` for `JobKind::Apply`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub apply_script: Option<String>,
+    /// Digest of `(title, spec)` shown to this Work/Review job, recorded on completion so resumed
+    /// sessions detect subsequent brief edits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spec_hash: Option<String>,
 }
 
 /// Claim the job for this process: only while every card still has it running, and under the
@@ -165,7 +169,7 @@ fn work(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) 
     let summary = clip(report.last_message.trim(), 2000);
     let plan = read_action_plan(&outputs_dir, &outputs, &summary);
     let outcome = match report.failure {
-        None => Outcome::Revision { session, head, ahead, summary, attachments, outputs, plan },
+        None => Outcome::Revision { session, head, ahead, summary, attachments, outputs, plan, spec_hash: card.spec_hash.clone() },
         Some(reason) => Outcome::AgentFailed { session, reason },
     };
     Ok((outcome, report.tokens))
@@ -198,7 +202,7 @@ fn review(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive
         .unwrap_or_else(|| git::rev(&dir, &job.policy.base_branch).unwrap_or_default());
     let revision = card.revision_id.as_deref().unwrap_or_default();
     let outcome = match report.failure {
-        None => prompts::verdict(&report.last_message, revision, Judged { base, head }, session, attachments),
+        None => prompts::verdict(&report.last_message, revision, Judged { base, head }, session, attachments, card.spec_hash.clone()),
         Some(reason) => Outcome::AgentFailed { session, reason },
     };
     Ok((outcome, report.tokens))
@@ -277,6 +281,7 @@ fn check(store: &Store, job: &JobSpec, live: &mut SlotLive) -> Result<Outcome> {
         },
         session: None,
         attachments: Vec::new(),
+        spec_hash: None,
     };
     if let Err(conflict) = git::sync(&dir, base)? {
         return Ok(fail(conflict, log));
@@ -295,6 +300,7 @@ fn check(store: &Store, job: &JobSpec, live: &mut SlotLive) -> Result<Outcome> {
             },
             session: None,
             attachments: Vec::new(),
+            spec_hash: None,
         });
     };
     // The step that failed, on base alone (after the tool build it needs), still choosing its

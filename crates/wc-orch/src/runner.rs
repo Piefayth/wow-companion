@@ -223,6 +223,12 @@ pub fn tick(store: &Store, launcher: &mut dyn Launcher, hold: Option<&str>) -> R
                 if card.state.next_job() != Some(launch.kind) || !schedule::unmet_blockers(card, &cards).is_empty() {
                     return Ok(false);
                 }
+                if let Some(planned_hash) = job.cards.iter().find(|c| &c.id == id).and_then(|c| c.spec_hash.as_deref()) {
+                    let cur_spec = store.spec(card.task);
+                    if crate::store::spec_hash(&card.task.title, &cur_spec) != planned_hash {
+                        return Ok(false);
+                    }
+                }
             }
             for id in &launch.tasks {
                 store.record_holding_lock(id, Event::Launched { job: job.id.clone(), kind: launch.kind, slot: launch.slot.clone() })?;
@@ -254,6 +260,8 @@ fn describe(store: &Store, view: &View, launch: &schedule::Launch) -> Result<Job
             .filter(|(_, slot)| *slot == launch.slot)
             .map(|(id, _)| id.to_string());
             let spec = store.spec(task);
+            let spec_hash = matches!(launch.kind, JobKind::Work | JobKind::Review)
+                .then(|| crate::store::spec_hash(&task.title, &spec));
             let all_attachments: Vec<String> = store.attachments(&task.id).into_iter().map(|a| a.name).collect();
             let att_dir = store.attachments_dir(&task.id);
             let attachments: Vec<PathBuf> = match launch.kind {
@@ -263,8 +271,14 @@ fn describe(store: &Store, view: &View, launch: &schedule::Launch) -> Result<Job
             };
             let outputs_dir = store.outputs_dir(&task.id, &job_id);
             let prompt = match launch.kind {
-                JobKind::Work => prompts::work(task, &spec, state, &policy.base_branch, &policy.checks, &attachments, &outputs_dir, resume.is_some()),
-                JobKind::Review => prompts::review(task, &spec, state, &attachments, &policy.base_branch, resume.is_some()),
+                JobKind::Work => {
+                    let changed = spec_hash.as_deref().is_some_and(|h| state.spec_changed(h, resume.is_some()));
+                    prompts::work(task, &spec, state, &policy.base_branch, &policy.checks, &attachments, &outputs_dir, resume.is_some(), changed)
+                }
+                JobKind::Review => {
+                    let changed = spec_hash.as_deref().is_some_and(|h| state.review_spec_changed(h, resume.is_some()));
+                    prompts::review(task, &spec, state, &attachments, &policy.base_branch, resume.is_some(), changed)
+                }
                 JobKind::Check | JobKind::Merge | JobKind::AfterMerge | JobKind::Apply => String::new(),
             };
             let seed_outputs_from = (launch.kind == JobKind::Work).then(|| state.last_work_job.clone()).flatten();
@@ -282,6 +296,7 @@ fn describe(store: &Store, view: &View, launch: &schedule::Launch) -> Result<Job
                 revision_id: cur_rev.map(|r| r.revision.id.clone()),
                 judged: state.checks_judged().cloned(),
                 apply_script: cur_rev.and_then(|r| r.revision.plan.as_ref()).map(|p| p.script.clone()),
+                spec_hash,
             }
         })
         .collect();
