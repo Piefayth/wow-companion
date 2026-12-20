@@ -89,7 +89,6 @@ fn item_tables() {
 }
 #[test]
 fn source_ownership() {
-    use rayon::prelude::*;
     fn collect(path: &Path, out: &mut Vec<std::path::PathBuf>) {
         for file in fs::read_dir(path).unwrap() {
             let path = file.unwrap().path();
@@ -120,7 +119,7 @@ fn source_ownership() {
     for top in ["addon", "src", "tools", "crates"] {
         collect(&Path::new(ROOT).join(top), &mut files);
     }
-    files.par_iter().for_each(|path| {
+    wc_tickets::par_for_each(&files, usize::MAX, |path| {
         let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
         let project = path.strip_prefix(ROOT).unwrap();
         let bytes = wowsim_core::record::read_addon(path).unwrap();

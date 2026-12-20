@@ -1,4 +1,8 @@
 //! Replay real shop visits and adversarial wall/deck scenes.
+
+#[macro_use]
+extern crate wc_tickets;
+
 use std::path::PathBuf;
 
 use wc_nav::geometry::TILE;

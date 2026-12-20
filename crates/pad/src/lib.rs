@@ -19,6 +19,10 @@
 //! or none (`pad=` unset: a keyboard-and-mouse player), has nothing set until
 //! pressed. Rumble is the DualSense's output report 0x02, XInputSetState on Xbox.
 
+#[cfg(test)]
+#[macro_use]
+extern crate wc_tickets;
+
 use std::{
     fmt, io, thread,
     time::{Duration, Instant},

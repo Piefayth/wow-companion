@@ -1,0 +1,10 @@
+# `#[test]` for every test in the repository: the test holds a CPU ticket while it runs.
+[package]
+name = "wc-tickets-macros"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+
+[lib]
+proc-macro = true

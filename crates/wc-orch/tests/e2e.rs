@@ -1,5 +1,9 @@
 //! The whole engine against a real git repository: the real runner, scheduler, journal and job
 //! executors, with scripted agents and a check that fails while a `BUG` file exists.
+
+#[macro_use]
+extern crate wc_tickets;
+
 use std::{
     fs,
     path::{Path, PathBuf},
