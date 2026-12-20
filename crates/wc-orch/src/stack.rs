@@ -161,8 +161,7 @@ pub fn supervise(store: &Store, build: &Path, opts: &Options) -> Result<()> {
     let mut nudged = SystemTime::UNIX_EPOCH;
     loop {
         thread::sleep(Duration::from_secs(3));
-        // A new build: stage and pre-flight BEFORE touching any running child. A broken or
-        // unmigrated build is refused so the working stack stays up.
+        // Stage and preflight the new build before touching any running child.
         if let Some(t) = build_stamp(build)
             && Some(t) != started_build
             && rejected_build != Some(t)

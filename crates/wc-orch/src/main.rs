@@ -6,7 +6,6 @@ use wc_orch::{
     agent::{clip, first_line},
     commands, exec,
     machine::{EffectKind, Stage},
-    migrate,
     model::{CardId, Gate},
     os, panel, runner, serve, shot,
     stack::{self, Options},
@@ -212,8 +211,6 @@ enum Cmd {
         #[arg(long, default_value_t = 15)]
         timeout_secs: u64,
     },
-    /// One-shot migration of journals and queue.toml onto revisions, votes and effects.
-    Migrate,
     #[command(hide = true)]
     Supervise {
         #[arg(long)]
@@ -368,15 +365,6 @@ fn main() -> Result<()> {
         Cmd::Shot { out, width, height, hash, fixture, url, full_page, wait_ms, timeout_secs } => {
             let opts = shot::ShotOptions { out, width, height, hash, fixture, url, full_page, wait_ms, timeout_secs };
             shot::run(&store.root, std::path::Path::new(&policy()?.repo), opts)?;
-        }
-        Cmd::Migrate => {
-            let r = migrate::run(&store)?;
-            println!(
-                "migrated {} journal(s) ({} events){}",
-                r.journals,
-                r.events,
-                if r.queue_updated { " and updated queue.toml" } else { "" }
-            );
         }
     }
     Ok(())
