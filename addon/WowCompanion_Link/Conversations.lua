@@ -113,7 +113,6 @@ function WC.Conversations.ModelTitle(agent)
 end
 
 function WC.Conversations.ModelName(agent)
-	if not agent then return "Not reported" end
 	local name = agent.short or agent.cli
 	if agent.model == "" and agent.label then name = agent.label .. " " .. name end
 	name = WC.Clip(name:gsub("|", "||"), 20)

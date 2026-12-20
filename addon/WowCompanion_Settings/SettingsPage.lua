@@ -758,8 +758,7 @@ local function withdraw(section, key)
 			if e.frame then
 				if padLit == e.frame then Page.PadBlur() end
 				e.frame:Hide()
-				-- Conversation buttons and dropdowns can be rebound. Discard all
-				-- references to the withdrawn definition, including menu actions.
+				-- Reuse the control after clearing the withdrawn row's actions.
 				if row.kind == "button" or row.kind == "dropdown" then
 					local pool = spare[row.kind] or {}
 					spare[row.kind] = pool
