@@ -553,13 +553,16 @@ impl Status {
     }
 }
 
-fn worktree_changes(store: &Store, job_id: &str) -> Option<WorktreeChanges> {
-    // The launch policy fixes the pool and base even if queue.toml changes mid-turn.
+/// Read a running Work job's worktree. The launch policy fixes the pool and base even if
+/// queue.toml changes mid-turn; a stop or slot reuse during the read invalidates the result.
+fn read_worktree<T>(store: &Store, job_id: &str, read: impl FnOnce(&Path, &str) -> Option<T>) -> Option<T> {
     let job = JobSpec::read(&store.job_path(job_id)).ok()?;
-    let dir = Path::new(&job.policy.pool).join(&job.slot);
-    let changes = git::worktree_changes(&dir, &job.policy.base_branch).ok()?;
-    // A stop or slot reuse during the diff invalidates the result.
-    (!changes.is_empty() && store.slot_live(&job.slot)?.job == job_id).then_some(changes)
+    let value = read(&Path::new(&job.policy.pool).join(&job.slot), &job.policy.base_branch)?;
+    (store.slot_live(&job.slot)?.job == job_id).then_some(value)
+}
+
+fn worktree_changes(store: &Store, job_id: &str) -> Option<WorktreeChanges> {
+    read_worktree(store, job_id, |dir, base| git::worktree_changes(dir, base).ok().filter(|c| !c.is_empty()))
 }
 
 impl CardStatus {
@@ -753,8 +756,8 @@ pub fn status(store: &Store, hold: Option<String>) -> Result<Status> {
     })
 }
 
-/// Read-only view of the card's branch against base right now (empty before the first commit or
-/// after landing deletes the branch).
+/// Read-only view of the card's commits and diffstat: its branch against base, or the landed
+/// commit once the current revision lands (empty before the first commit).
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 pub struct BranchNow {
     /// Non-merge commits ahead of base, newest first: `(short hash, subject)`.
@@ -832,6 +835,8 @@ pub struct CardDetail {
     /// Resolved gates for this card's current revision, in fixed cost order.
     pub gates: Vec<Gate>,
     pub branch: BranchNow,
+    /// Uncommitted edits, per file, in a running Work job's worktree.
+    pub uncommitted: Vec<git::FileStat>,
     /// All revisions across the card's history that wrote files in `$WC_ORCH_OUTPUTS`, oldest first.
     pub output_revisions: Vec<OutputRevision>,
     /// Every lifecycle event, oldest first.
@@ -880,10 +885,16 @@ pub fn card(store: &Store, id: &str) -> Result<CardDetail> {
         .map(|(_, other)| other.id.clone())
         .collect();
     let repo = std::path::Path::new(&view.queue.policy.repo);
-    let branch = match &state.stage {
-        Stage::Done { landed: Some(commit), .. } => landed_now(repo, commit),
-        _ => branch_now(repo, &view.queue.policy.base_branch, &task.branch_name()),
+    // Once the current revision lands, base contains it and only the landed commit still shows it.
+    let branch = match state.current_revision().and_then(|r| r.effects.landed.as_deref()) {
+        Some(commit) => landed_now(repo, commit),
+        None => branch_now(repo, &view.queue.policy.base_branch, &task.branch_name()),
     };
+    let uncommitted = match &state.running {
+        Some(r) if r.kind == JobKind::Work => read_worktree(store, &r.job, |dir, _| git::uncommitted_files(dir).ok()),
+        _ => None,
+    }
+    .unwrap_or_default();
     let journal = store.journal(id)?;
     let output_revisions = output_revisions(&journal);
     let produced = state.produced();
@@ -905,6 +916,7 @@ pub fn card(store: &Store, id: &str) -> Result<CardDetail> {
         task: task.clone(),
         state: state.clone(),
         branch,
+        uncommitted,
     })
 }
 

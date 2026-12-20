@@ -1139,6 +1139,10 @@ fn failed_after_merge_blocks_apply_and_goes_to_decide_until_granted() {
     assert!(!w.repo.join("applied.txt").exists(), "apply must never run when after-merge fails");
     let kinds: Vec<JobKind> = l.jobs.iter().map(|(k, _)| *k).collect();
     assert_eq!(kinds, vec![JobKind::Work, JobKind::Check, JobKind::Merge, JobKind::AfterMerge]);
+    // Landed but not Done: the card view still shows what landed, not an empty diff against the moved base.
+    let detail = commands::card(&w.store, "amfail").unwrap();
+    assert_eq!(detail.branch.commits.len(), 1, "{:?}", detail.branch);
+    assert!(detail.branch.diffstat.contains("code.txt"), "{}", detail.branch.diffstat);
 
     // Fix the after-merge command and grant with no answer -> retries AfterMerge, then runs Apply -> Done.
     w.store

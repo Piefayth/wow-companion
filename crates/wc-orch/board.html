@@ -396,6 +396,10 @@
   .commits { list-style: none; margin: 0; padding: 8px 12px; border-top: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 4px; }
   .commits li { display: flex; gap: 8px; align-items: baseline; font-size: 12px; color: #c8d3e4; }
   .commits code { flex: none; font-size: 11px; color: var(--blue-t); }
+  .commits span { min-width: 0; overflow-wrap: anywhere; }
+  .commits .diff { margin-left: auto; flex: none; }
+  .fold-k { border-top: 1px solid var(--line-soft); padding: 8px 12px 0; font-size: 11px; color: var(--amber-t); }
+  .fold-k + .commits { border-top: 0; }
   .rounds { list-style: none; margin: 0 0 16px; padding: 8px 12px; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--sunk); display: flex; flex-direction: column; gap: 6px; }
   .rounds li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 12px; color: var(--muted); }
   .rounds .rn { flex: none; font-family: var(--mono); font-size: 11px; color: var(--faint); min-width: 20px; }
@@ -1013,27 +1017,28 @@ function applyResultHtml(applied) {
   const body = applied.output ? `<pre class="out-code">${esc(applied.output)}</pre>` : '';
   return `<div class="callout ${tone}" data-to="action"><span class="callout-k">${title}</span>${body}</div>`;
 }
-// The card's commits, diffstat and live uncommitted edits in one fold: where the face's commit and change rows lead.
-function codeChangesHtml(branch, c, open) {
-  const u = cardChanges(c).uncommitted;
-  if (!branch.commits.length && !branch.diffstat && !u) return '';
+// The card's commits, diffstat and uncommitted files in one fold: where the face's commit and change rows lead.
+function codeChangesHtml(data, open) {
+  const branch = data.branch, u = data.uncommitted;
+  if (!branch.commits.length && !branch.diffstat && !u.length) return '';
   const statLine = esc((branch.diffstat || '').trim().split('\n').pop().trim())
-    || (branch.commits.length ? plural(branch.commits.length, 'commit') : `${plural(u.files, 'file')} uncommitted`);
+    || (branch.commits.length ? plural(branch.commits.length, 'commit') : `${plural(u.length, 'file')} uncommitted`);
   const list = branch.commits.length
     ? `<ul class="commits">${branch.commits.map(([h, sub]) => `<li><code>${esc(h)}</code><span>${esc(sub)}</span></li>`).join('')}</ul>`
     : '';
   const stat = branch.diffstat ? `<pre>${esc(branch.diffstat)}</pre>` : '';
-  const dirty = u ? `<div class="fold-lines"><code>${plural(u.files, 'file')} uncommitted in the worktree ${diffDeltaHtml(u)}</code></div>` : '';
+  const dirty = u.length
+    ? `<div class="fold-k">Uncommitted</div><ul class="commits">${u.map(f => `<li><span>${esc(f.path)}</span>${diffDeltaHtml(f)}</li>`).join('')}</ul>`
+    : '';
   return `<details class="fold" data-to="code"${open ? ' open' : ''}><summary><em><b>Code changes</b></em><span>${statLine}</span></summary>${list}${stat}${dirty}</details>`;
 }
 function standingsHtml(data, c) {
   const s = data.state, t = data.task;
   const cur = currentRev(s);
-  const branch = data.branch || { commits: [], diffstat: '' };
   const outRevs = data.output_revisions || [];
   const gates = data.gates || [];
 
-  const code = codeChangesHtml(branch, c, false);
+  const code = codeChangesHtml(data, false);
   if (!cur && !outRevs.length && !code) return '';
 
   // Action plan front-and-centre whenever an action card has a plan waiting or done.
@@ -1052,7 +1057,7 @@ function standingsHtml(data, c) {
     if (planHtml && !s.applied) out += planHtml;
     if (summary) out += `<div class="summary-box">${md(summary)}</div>`;
     if (outRevs.length) out += outputsBlockHtml(t.id, outRevs);
-    out += codeChangesHtml(branch, c, true);
+    out += codeChangesHtml(data, true);
     return out ? `<section class="sec"><h3>Outcome</h3><div class="stand">${out}</div></section>` : '';
   }
 
@@ -1064,14 +1069,14 @@ function standingsHtml(data, c) {
       out += `<div class="summary-box"><span class="callout-k">Worker summary</span>${md(cur.summary)}</div>`;
     }
     if (outRevs.length) out += outputsBlockHtml(t.id, outRevs);
-    out += codeChangesHtml(branch, c, true);
+    out += codeChangesHtml(data, true);
     return out ? `<section class="sec"><h3>Ready for you</h3><div class="stand">${out}</div></section>` : '';
   }
 
   // Active / Decide / Parked cards: show current progress directly from current revision + votes.
   const rows = [];
   const p = data.produced || {};
-  if (!branch.commits.length && p.change && cur && cur.head) {
+  if (!data.branch.commits.length && p.change && cur && cur.head) {
     rows.push(['Branch', `At <code>${esc(String(cur.head).slice(0, 9))}</code>`]);
   }
   const runningKind = s.running && s.running.kind;
@@ -1645,7 +1650,26 @@ async function saveBrief(ev, id) {
   }
 }
 
-// `to` names a `data-to` section to open and scroll to.
+// Hold `target` just below the sticky sheet header until the player scrolls, touches or types, so
+// previews loading above it (output files, images) cannot push it out of view.
+let unpinSheet = null;
+function pinSheetTo(target) {
+  unpinSheet?.();
+  const modal = document.getElementById('sheet'), head = modal.querySelector('.sh-head');
+  const stops = ['wheel', 'touchstart', 'pointerdown', 'keydown', 'close'];
+  const ro = new ResizeObserver(() => {
+    if (!target.isConnected) return unpinSheet();
+    modal.scrollTop += target.getBoundingClientRect().top - head.getBoundingClientRect().bottom - 12;
+  });
+  unpinSheet = () => {
+    ro.disconnect();
+    for (const e of stops) modal.removeEventListener(e, unpinSheet);
+    unpinSheet = null;
+  };
+  for (const e of stops) modal.addEventListener(e, unpinSheet, { passive: true });
+  ro.observe(document.getElementById('sheetBody'));
+}
+// `to` names a `data-to` section to open and pin in view.
 async function openCard(id, keepDraft, to) {
   const modal = document.getElementById('sheet');
   const draft = keepDraft && openCardId === id ? modal.querySelector('.grant textarea')?.value ?? null : null;
@@ -1738,7 +1762,7 @@ async function openCard(id, keepDraft, to) {
   const target = to && document.querySelector(`#sheetBody [data-to="${to}"]`);
   if (target) {
     if (target.tagName === 'DETAILS') target.open = true;
-    target.scrollIntoView({ block: 'start' });
+    pinSheetTo(target);
   }
   if (draft !== null) {
     const ta = document.getElementById('sheetBody').querySelector('.grant textarea');
