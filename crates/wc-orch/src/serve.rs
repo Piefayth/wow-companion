@@ -1105,7 +1105,7 @@ mod tests {
                 tokens: 0,
             },
             Event::Launched { job: "j3".into(), kind: JobKind::Merge, slot: "merge".into() },
-            Event::Finished { job: "j3".into(), outcome: Outcome::Merged { commit: "abc1234".into(), contribution: "abc1234".into(), after_merge: false }, tokens: 0 },
+            Event::Finished { job: "j3".into(), outcome: Outcome::Merged { commit: "abc1234".into(), contribution: "abc1234".into(), setup: Default::default() }, tokens: 0 },
         ] {
             store.record(&id, e).unwrap();
         }

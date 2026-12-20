@@ -329,7 +329,7 @@ fn describe(store: &Store, policy: &Policy, launch: &schedule::Launch, cards: &[
             if cards.iter().any(|c| c.state.landing() != Some(target)) {
                 bail!("setup batch spans different landings");
             }
-            Input::AfterMerge { ids: launch.tasks.clone(), target: target.into() }
+            Input::AfterMerge { ids: launch.tasks.clone(), target: target.into(), setup: revision()?.effects.setup.clone() }
         }
         JobKind::Apply => {
             let r = revision()?;
@@ -405,7 +405,7 @@ mod tests {
         for i in 0..3 {
             let job = JobSpec {
                 id: i.to_string(), priority: 0, slot: "after-merge".into(), policy: Policy::default(),
-                input: Input::AfterMerge { ids: vec!["done".parse()?], target: String::new() },
+                input: Input::AfterMerge { ids: vec!["done".parse()?], target: String::new(), setup: Default::default() },
             };
             launcher.launch(&store, &job)?;
         }
