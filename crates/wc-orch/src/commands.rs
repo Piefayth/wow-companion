@@ -1,8 +1,9 @@
 //! What the player can do to cards, from the CLI or the board, and what they can see.
 use crate::{
     agent::kill_tree,
+    exec::JobSpec,
     git,
-    machine::{Event, JobKind, Outcome, Produced, Stage, TaskState},
+    machine::{Event, JobKind, Outcome, Produced, Stage, TaskState, WorktreeChanges},
     model::{DEFAULT_WORKER, Gate, PRIORITIES, QueueFile, Roles, Task},
     runner::View,
     schedule,
@@ -534,11 +535,46 @@ pub struct CardStatus {
     /// Open cards currently held back by this card (inverse of `blocked_by`).
     pub blocks: Vec<String>,
     pub spent: Spent,
-    pub live: Option<SlotLive>,
+    pub live: Option<Live>,
     /// The running job's own latest `said` message, if any.
     pub said: Option<String>,
     /// Number of images attached to the card.
     pub attachments: usize,
+}
+
+/// Only the job's progress lives on disk. The board adds the diff to its own response.
+#[derive(Serialize)]
+pub struct Live {
+    #[serde(flatten)]
+    pub progress: SlotLive,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changes: Option<WorktreeChanges>,
+}
+
+impl Status {
+    /// Inspect independent Work slots concurrently, only for consumers of the file counts.
+    pub fn with_worktree_changes(mut self, store: &Store) -> Self {
+        std::thread::scope(|scope| {
+            for card in &mut self.cards {
+                let (Some(r), Some(live)) = (&card.state.running, &mut card.live) else { continue };
+                if r.kind == JobKind::Work {
+                    scope.spawn(move || {
+                        live.changes = worktree_changes(store, &r.job);
+                    });
+                }
+            }
+        });
+        self
+    }
+}
+
+fn worktree_changes(store: &Store, job_id: &str) -> Option<WorktreeChanges> {
+    // The launch policy fixes the pool and base even if queue.toml changes mid-turn.
+    let job = JobSpec::read(&store.job_path(job_id)).ok()?;
+    let dir = Path::new(&job.policy.pool).join(&job.slot);
+    let changes = git::worktree_changes(&dir, &job.policy.base_branch).ok()?;
+    // A stop or slot reuse during the diff invalidates the result.
+    (!changes.is_empty() && store.slot_live(&job.slot)?.job == job_id).then_some(changes)
 }
 
 impl CardStatus {
@@ -700,7 +736,9 @@ pub fn status(store: &Store, hold: Option<String>) -> Result<Status> {
                 waiting: plan.waiting.remove(&task.id),
                 blocked_by,
                 blocks: card_blocks,
-                live: state.running.as_ref().and_then(|r| store.slot_live(&r.slot).filter(|l| l.job == r.job)),
+                live: state.running.as_ref()
+                    .and_then(|r| store.slot_live(&r.slot).filter(|l| l.job == r.job))
+                    .map(|progress| Live { progress, changes: None }),
                 said: state.running.as_ref().and_then(|r| store.latest_said(&task.id, &r.job)),
                 attachments: store.attachments(&task.id).len(),
                 produced,

@@ -8,7 +8,7 @@
 //! - `outputs/<id>/<job>/*`: one Work job's output files, seeded from the card's previous Work
 //!   job and frozen when the job ends.
 use crate::{
-    machine::{Event, Rules, TaskState, WorktreeChanges},
+    machine::{Event, Rules, TaskState},
     model::{Policy, QueueFile, Task},
 };
 use anyhow::{Context, Result, bail};
@@ -115,9 +115,6 @@ pub struct SlotLive {
     pub total: Option<u32>,
     #[serde(default)]
     pub last_line: String,
-    /// Live worktree file-change numbers sampled during a `Work` job (before and after commits).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub changes: Option<WorktreeChanges>,
 }
 
 pub fn now() -> u64 {

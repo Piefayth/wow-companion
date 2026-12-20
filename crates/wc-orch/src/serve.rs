@@ -75,7 +75,7 @@ impl Board {
             None => {
                 let store = self.store()?;
                 let hold = crate::os::resource_hold(std::path::Path::new(&store.queue()?.policy.pool));
-                Ok(serde_json::to_vec(&commands::status(&store, hold)?)?)
+                Ok(serde_json::to_vec(&commands::status(&store, hold)?.with_worktree_changes(&store))?)
             }
         }
     }
@@ -423,7 +423,7 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
 
 /// Server-sent events: the status whenever it changes, and a keepalive every ten seconds.
 fn events(stream: &mut TcpStream, board: &Board) -> Result<()> {
-    let _ = stream.set_read_timeout(None);
+    stream.set_read_timeout(Some(Duration::from_secs(1)))?;
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
     stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nX-Accel-Buffering: no\r\n\r\n")?;
     let (mut last, mut quiet) = (Vec::new(), 0u32);
@@ -444,7 +444,12 @@ fn events(stream: &mut TcpStream, board: &Board) -> Result<()> {
         if sent.and_then(|()| stream.flush()).is_err() {
             return Ok(());
         }
-        thread::sleep(Duration::from_secs(1));
+        // SSE has no inbound messages. Wait for disconnect between snapshots so a quiet
+        // board stops inspecting worktrees as soon as its viewer leaves.
+        match stream.read(&mut [0]) {
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            _ => return Ok(()),
+        }
     }
 }
 
