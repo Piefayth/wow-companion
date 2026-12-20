@@ -4,7 +4,7 @@ use crate::{
     exec::{self, JobCard, JobSpec},
     git,
     machine::{Event, JobKind, Stage, TaskState},
-    model::{QueueFile, Task},
+    model::{CardId, QueueFile, Task},
     prompts,
     schedule::{self, Card, Plan},
     store::Store,
@@ -86,10 +86,10 @@ impl View {
 }
 
 /// Open cards (neither done nor archived) that list `id` in `depends_on`.
-pub(crate) fn open_dependents(store: &Store, queue: &QueueFile, id: &str) -> Result<Vec<String>> {
+pub(crate) fn open_dependents(store: &Store, queue: &QueueFile, id: &CardId) -> Result<Vec<CardId>> {
     let mut waiting = Vec::new();
     for other in &queue.tasks {
-        if other.id == id || !other.depends_on.iter().any(|d| d == id) {
+        if &other.id == id || !other.depends_on.contains(id) {
             continue;
         }
         let st = store.state(other, &queue.policy)?;
@@ -103,10 +103,10 @@ pub(crate) fn open_dependents(store: &Store, queue: &QueueFile, id: &str) -> Res
 /// Permanently remove a non-running card (queue entry, journal, feed, spec, attachments, outputs)
 /// and delete its git branch unless it is `base_branch`, shared with another remaining card, or
 /// checked out.
-pub fn delete(store: &Store, id: &str) -> Result<()> {
+pub fn delete(store: &Store, id: &CardId) -> Result<()> {
     store.locked(|| {
         let mut queue = store.queue()?;
-        let Some(pos) = queue.tasks.iter().position(|t| t.id == id) else {
+        let Some(pos) = queue.tasks.iter().position(|t| &t.id == id) else {
             bail!("no card {id}");
         };
         let state = store.state(&queue.tasks[pos], &queue.policy)?;
@@ -134,7 +134,7 @@ pub fn delete(store: &Store, id: &str) -> Result<()> {
 }
 
 /// Permanently delete archived cards whose archive timestamp is older than `policy.archive_days`.
-pub fn sweep_archived(store: &Store, now_ts: u64) -> Result<Vec<String>> {
+pub fn sweep_archived(store: &Store, now_ts: u64) -> Result<Vec<CardId>> {
     let queue = store.queue()?;
     if queue.policy.archive_days == 0 {
         return Ok(Vec::new());

@@ -4,7 +4,7 @@ use crate::{
     agent::{self, Agents, Request, clip, first_line},
     git,
     machine::{APPLY_SCRIPT, ActionPlan, ApplyResult, DiffStat, Event, JobKind, Judged, Outcome, Session, Verdict},
-    model::{Gate, Policy},
+    model::{CardId, Gate, Policy},
     prompts,
     store::{SlotLive, Store, now},
 };
@@ -31,7 +31,7 @@ pub struct JobSpec {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JobCard {
-    pub id: String,
+    pub id: CardId,
     pub title: String,
     pub branch: String,
     pub worker: String,
