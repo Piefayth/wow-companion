@@ -1,5 +1,8 @@
--- Blizzard_AuraContainer: custom slot setup and the owner of the last full
--- aura rebuild. Individual aura data and incremental UNIT_AURA updates are not modelled.
+-- Forever 1.60.1 (71346), Blizzard_AuraContainer.xml:16 binds OnShow_Intrinsic,
+-- which calls UpdateAllAuras on every show (Blizzard_AuraContainer.lua:71-74).
+-- Custom containers inherit the managed full rebuild (Blizzard_CustomAuraContainer.lua:575,
+-- Blizzard_ManagedAuraContainer.lua:63-68). We record its owner at request time.
+-- A visible slot changing occupants gets no OnShow. Individual auras and UNIT_AURA are unmodelled.
 -- Blizzard_AuraContainerShared.lua allocates a batch even for a one-icon limit.
 local guardMethods, forbid = ...
 local batchSize = 10
