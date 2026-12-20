@@ -194,9 +194,10 @@ fn appended_prompt(settings: &wow_companion_settings::Settings, session: &Sessio
             .unwrap_or_else(|_| "(none yet: player/findings.md does not exist)".to_string()),
     );
     if mode >= Mode::Dev {
-        text.push_str("\n\n# Development\n\nRead `agent/code.md` and `docs/game-code-rules.md` before writing modules, changing game state with Lua, or editing the addon or companion.\n\
-            Save engineering and UI rules in `player/dev-profile.md`.\n\
-            To send a fix or an improvement back to the developers, CONTRIBUTING.md says how.");
+        let code = std::fs::read_to_string(wow_companion_settings::home().join("agent/code.md"))?;
+        let (intro, _) = code.split_once("\n## ").ok_or_else(|| io::Error::other("missing sections in agent/code.md"))?;
+        text.push_str("\n\n");
+        text.push_str(intro.trim_end());
         if let Ok(dev) = std::fs::read_to_string(player.join("dev-profile.md")) {
             text.push_str("\n\n# The player's developer & UI profile (player/dev-profile.md)\n\n");
             text.push_str(dev.trim_end());

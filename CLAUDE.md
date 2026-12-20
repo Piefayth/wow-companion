@@ -1,7 +1,8 @@
 # WoW Companion
 
 Voice and agent control for World of Warcraft: Forever, played on a controller.
-This file is the lean root briefing for developers (in-game agents never load it). Detailed subsystem truth lives in directory-scoped `CLAUDE.md` files and each part's entry-file header; the ownership map and hard boundaries are in `docs/architecture.md`.
+Before changing the repo, read [Development and Changing the companion](agent/code.md) for the shared card workflow. In-game developer agents receive that file's opening directly.
+Detailed subsystem rules live in directory-scoped `CLAUDE.md` files and each part's entry-file header. The ownership map and hard boundaries are in `docs/architecture.md`.
 
 ## Global non-negotiables
 
@@ -28,7 +29,7 @@ This file is the lean root briefing for developers (in-game agents never load it
 - **Tests:** `wc-dev verify --suite <name> [-- <test filter>]` (`wc-dev verify --help` lists names). WoWSim selects individual tests from orch’s base records. Filtered runs are uncached.
 - **Builds:** `wc-dev cargo build` · Player companion build: `wc-dev companion` (`target/companion/wow-companion.exe`)
 - **Fault planting:** `wc-dev plant <patch>... -- wc-dev verify --suite <name> -- <test filter>`
-- **Orchestration:** `wc-orch status | grant | stop | enqueue | priority | pause | resume | down` (`crates/wc-orch`, state in `S:\wc-orch\`; **never run `wc-orch up` or host the stack from an agent shell** — if the stack is stopped, report it to Sean so he can run `wc-orch up` from a normal shell or sign in again); CPU tickets: `wc-tickets status`; bundle install: `wc-dev install`
+- **CPU tickets:** `wc-tickets status` · Bundle install: `wc-dev install`
 - **Python tools:** `python -I tools/guard.py tools/<script>.py`
 
 ## Where the rest lives (read on demand)
