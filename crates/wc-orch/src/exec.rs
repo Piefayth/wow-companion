@@ -1,6 +1,7 @@
 //! Executors submit results. Only after exit can the store save Work and close a reservation.
 #[path = "../../wc-dev/src/verify/receipt.rs"]
 mod receipt;
+use crate::model::Setup;
 use receipt::Receipt;
 
 use crate::{
@@ -38,7 +39,12 @@ pub enum Input {
     Check { id: CardId, revision: String, head: String },
     Review { turn: Turn, revision: String, judged: Judged },
     Merge { members: Vec<Member> },
-    AfterMerge { ids: Vec<CardId>, target: String },
+    AfterMerge {
+        ids: Vec<CardId>,
+        target: String,
+        #[serde(flatten)]
+        setup: Setup,
+    },
     Apply { id: CardId, revision: String, outputs: Outputs, target: String },
 }
 
@@ -236,7 +242,7 @@ pub fn main(store: &Store, job_path: &Path, agents: &dyn Agents) -> Result<()> {
         Input::Review { turn, revision, judged } => review(store, job, turn, revision, judged, agents, &mut live)
             .map(|(o, tokens)| Some(Submission::Finished(o, tokens))),
         Input::Merge { members } => merge(store, job, members, &mut live).map(|o| o.and_then(finished)),
-        Input::AfterMerge { target, .. } => after_merge(store, job, target, &mut live).map(finished),
+        Input::AfterMerge { target, setup, .. } => after_merge(store, job, target, setup, &mut live).map(finished),
         Input::Apply { id, revision, outputs, target } => Ok(finished(apply(store, job, id, revision, outputs, target, &mut live))),
     }.inspect_err(|e| {
         for id in job.ids() {
@@ -492,6 +498,11 @@ fn merge(store: &Store, job: &JobSpec, members: &[Member], live: &mut SlotLive) 
         Some(candidate)
     };
     git::verify_tree(&dir, &to)?;
+    let setup = Setup::select(&job.policy, |paths| {
+        let mut args = vec!["diff", "--name-only", "--no-renames", &from, &to, "--"];
+        args.extend(paths.iter().map(String::as_str));
+        Ok(!git::git(&dir, &args)?.is_empty())
+    })?;
     let result = store.locked(|writer| {
         if !owns(writer, job)? {
             return Ok(());
@@ -503,7 +514,7 @@ fn merge(store: &Store, job: &JobSpec, members: &[Member], live: &mut SlotLive) 
         let contributions = members.iter().zip(commits).map(|(c, commit)| Contribution {
             id: c.id.clone(), branch: c.branch.clone(), head: c.head.clone(), commit,
         }).collect();
-        writer.land(&job.policy, &job.id, &from, contributions)
+        writer.land(&job.policy, &job.id, &from, setup, contributions)
     });
     Ok(result.err().map(|e| failed(format!("Landing failed: {e:#}"))))
 }
@@ -517,7 +528,7 @@ fn verify_checkout(job: &JobSpec, target: &str) -> Result<()> {
     git::verify_tree(&repo, target)
 }
 
-fn after_merge(store: &Store, job: &JobSpec, target: &str, live: &mut SlotLive) -> Result<Outcome> {
+fn after_merge(store: &Store, job: &JobSpec, target: &str, setup: &Setup, live: &mut SlotLive) -> Result<Outcome> {
     let repo = repo(job);
     let log = store.log_path(&job.id).to_string_lossy().into_owned();
     let mut outputs = Vec::new();
@@ -528,7 +539,7 @@ fn after_merge(store: &Store, job: &JobSpec, target: &str, live: &mut SlotLive) 
     if let Err(output) = verify() {
         return Ok(Outcome::AfterMerged { ok: false, output, log });
     }
-    for cmd in &job.policy.after_merge {
+    for cmd in setup.commands(&job.policy) {
         let result = run_logged(store, job, &repo, cmd, live).and_then(|out| verify().map(|()| out));
         match result {
             Ok(out) => outputs.push(out),

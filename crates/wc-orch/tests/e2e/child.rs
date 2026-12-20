@@ -1,5 +1,5 @@
-//! Run the executor in a child of this test binary. Only the scripted agent
-//! stays in the parent, where it can make assertions against the live store.
+//! Subprocesses for the real executor and its blocking setup command.
+//! The scripted agent stays in the parent to inspect the live store.
 use super::*;
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -37,6 +37,15 @@ impl Agents for Script {
 fn executor() -> Result<()> {
     let store = Store::open(env::var_os("WC_TEST_STORE").context("store")?.into())?;
     exec::main(&store, &store.job_path(&env::var("WC_TEST_JOB")?), &Script)
+}
+
+#[test]
+#[ignore = "setup subprocess held until the executor is stopped"]
+fn hold_setup() -> Result<()> {
+    let port: u16 = fs::read_to_string("marker")?.trim().parse()?;
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+    stream.read_exact(&mut [0])?;
+    anyhow::bail!("setup released without stopping the executor")
 }
 
 fn respond(mut input: impl Read, mut out: impl Write, agents: &dyn Agents, line: &str) -> Result<()> {

@@ -2,6 +2,7 @@
 //! The engine never writes a card's progress here; progress lives only in the card's journal.
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 mod card_id;
 pub use card_id::CardId;
@@ -46,9 +47,9 @@ pub struct Policy {
     pub tool_dir: String,
     /// Ordered gates on the synchronized tree, with resolved {base} and {head} commits.
     pub checks: Vec<Vec<String>>,
-    /// Commands run in the main checkout as the after-merge effect after every merge (before any
-    /// `apply.ps1` runs).
-    pub after_merge: Vec<Vec<String>>,
+    /// Commands run in order in the main checkout before Apply.
+    #[serde(deserialize_with = "after_merge_commands")]
+    pub after_merge: Vec<AfterMerge>,
     /// Who works and reviews a card the player adds (`enqueue`).
     pub new_cards: Roles,
 }
@@ -70,9 +71,65 @@ impl Default for Policy {
                 vec!["wc-dev".into(), "lint".into()],
                 ["wc-dev", "verify", "--changed", "--base", "{base}", "--head", "{head}"].map(String::from).to_vec(),
             ],
-            after_merge: vec![ps1("crates/wc-dev/bootstrap.ps1")],
+            after_merge: vec![],
             new_cards: Roles::default(),
         }
+    }
+}
+
+/// A command array runs on every landing. A conditional command needs at least one Git pathspec.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum AfterMerge {
+    Always(Vec<String>),
+    WhenChanged { run: Vec<String>, when_changed: Vec<String> },
+}
+
+fn after_merge_commands<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec<AfterMerge>, D::Error> {
+    let commands = Vec::<AfterMerge>::deserialize(input)?;
+    for (index, command) in commands.iter().enumerate() {
+        if let AfterMerge::WhenChanged { when_changed, .. } = command && when_changed.is_empty() {
+            return Err(serde::de::Error::custom(format!("after_merge[{index}].when_changed needs at least one Git pathspec")));
+        }
+    }
+    Ok(commands)
+}
+
+/// Record the conditions satisfied by the landing so a retry can use repaired commands.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Setup {
+    #[serde(default, rename = "after_merge", skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) always: bool,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) matched: BTreeSet<Vec<String>>,
+}
+
+impl Setup {
+    pub(crate) fn select(policy: &Policy, changed: impl Fn(&[String]) -> Result<bool>) -> Result<Self> {
+        let mut setup = Self::default();
+        for entry in &policy.after_merge {
+            match entry {
+                AfterMerge::Always(_) => setup.always = true,
+                AfterMerge::WhenChanged { when_changed, .. } => {
+                    if changed(when_changed)? {
+                        setup.matched.insert(when_changed.clone());
+                    }
+                }
+            }
+        }
+        Ok(setup)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        !self.always && self.matched.is_empty()
+    }
+
+    pub(crate) fn commands<'a>(&'a self, policy: &'a Policy) -> impl Iterator<Item = &'a Vec<String>> {
+        policy.after_merge.iter().filter_map(|entry| match entry {
+            AfterMerge::Always(run) if self.always => Some(run),
+            AfterMerge::WhenChanged { run, when_changed } if self.matched.contains(when_changed) => Some(run),
+            _ => None,
+        })
     }
 }
 
@@ -214,6 +271,16 @@ pub fn agents() -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queue_rejects_empty_after_merge_filters() {
+        let parse = |paths: &str| toml::from_str::<QueueFile>(&format!(
+            r#"policy.after_merge = [["prepare"], {{ run = ["publish"], when_changed = {paths} }}]"#
+        ));
+        let error = parse("[]").unwrap_err();
+        assert!(error.message().contains("after_merge[1].when_changed"), "{error}");
+        assert_eq!(parse(r#"["assets/"]"#).unwrap().policy.after_merge.len(), 2);
+    }
 
     #[test]
     fn roles_keep_only_efforts_their_models_take_and_review_choices_need_a_reviewer() {

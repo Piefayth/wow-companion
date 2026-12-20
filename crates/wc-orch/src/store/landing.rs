@@ -4,7 +4,7 @@ use crate::{
     atomic_file::write_atomic,
     git::{self, Land},
     machine::{Event, Outcome},
-    model::{CardId, Policy},
+    model::{CardId, Policy, Setup},
 };
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -23,7 +23,8 @@ pub(crate) struct Landing {
     pub job: String,
     repo: PathBuf,
     base: String,
-    after_merge: bool,
+    #[serde(flatten)]
+    setup: Setup,
     push: bool,
     // Full contribution commits in merge order. The last is the exact target.
     members: Vec<Contribution>,
@@ -75,7 +76,8 @@ impl Landing {
                 Land::Landed => Event::Finished {
                     job,
                     outcome: Outcome::Merged {
-                        commit: self.target()?.into(), contribution: member.commit.clone(), after_merge: self.after_merge,
+                        commit: self.target()?.into(), contribution: member.commit.clone(),
+                        setup: self.setup.clone(),
                     },
                     tokens: 0,
                 },
@@ -117,13 +119,13 @@ impl Writer<'_> {
         Ok(())
     }
 
-    pub(crate) fn land(&self, policy: &Policy, job: &str, from: &str, members: Vec<Contribution>) -> Result<()> {
+    pub(crate) fn land(&self, policy: &Policy, job: &str, from: &str, setup: Setup, members: Vec<Contribution>) -> Result<()> {
         if let Some(pending) = self.pending_landing()? {
             bail!("pending landing {} owns the checkout", pending.job);
         }
         let pending = Landing {
             job: job.into(), repo: PathBuf::from(&policy.repo), base: policy.base_branch.clone(),
-            after_merge: !policy.after_merge.is_empty(), push: policy.push, members,
+            setup, push: policy.push, members,
         };
         let target = pending.target()?;
         for member in &pending.members {

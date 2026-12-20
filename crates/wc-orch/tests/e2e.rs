@@ -18,7 +18,7 @@ use wc_orch::{
     exec::{self, JobSpec},
     git::git,
     machine::{JobKind, Stage},
-    model::{CardId, Policy, QueueFile, Task},
+    model::{AfterMerge, CardId, Policy, QueueFile, Task},
     runner::{self, Launcher, View},
     store::Store,
 };
@@ -83,7 +83,6 @@ fn world(name: &str, tasks: Vec<Task>, tune: impl FnOnce(&mut Policy)) -> World 
             // Passes only once `{base}` has become the resolved base commit.
             ["git", "rev-parse", "--verify", "-q", "{base}"].map(String::from).to_vec(),
         ],
-        after_merge: vec![],
         ..Policy::default()
     };
     tune(&mut policy);
@@ -489,16 +488,66 @@ fn failed_stop_keeps_the_claim_and_a_stale_creation_time_spares_the_live_process
 }
 
 #[test]
+fn after_merge_filters_run_once_in_policy_order_for_the_whole_landing() -> anyhow::Result<()> {
+    for dir in ["addon", "addon-tools"] {
+        let steps = vec![
+            AfterMerge::Always(vec!["cmd".into(), "/C".into(), "echo setup>>marker".into()]),
+            AfterMerge::WhenChanged {
+                run: vec!["cmd".into(), "/C".into(), "echo install>>marker".into()],
+                when_changed: vec!["assets/".into(), "addon/".into()],
+            },
+        ];
+        let w = world(&format!("install-{dir}"), vec![card("a", "P1"), card("b", "P1")], |p| {
+            p.after_merge.push(steps[0].clone());
+        });
+        w.store.edit_queue(|queue| {
+            queue.policy.after_merge.push(steps[1].clone());
+            Ok(())
+        })?;
+        let agents = Scripted {
+            calls: Mutex::default(),
+            act: |id, req, _| {
+                if id == "a" {
+                    fs::create_dir(req.dir.join(dir)).unwrap();
+                    write_commit(req.dir, &format!("{dir}/file"), "first");
+                } else {
+                    write_commit(req.dir, "notes.md", "last");
+                }
+                worked(id)
+            },
+        };
+        let mut driver = Driver { agents: &agents, crash: vec![], jobs: vec![] };
+        for _ in 0..4 { tick(&w.store, &mut driver)?; }
+        let running = w.store.state(&card_id("a"))?.running.unwrap();
+        assert_eq!(running.kind, JobKind::AfterMerge);
+        let job: JobSpec = serde_json::from_slice(&fs::read(w.store.job_path(&running.job))?)?;
+        assert_eq!(job.ids(), [&card_id("a"), &card_id("b")]);
+        assert_eq!(job.policy.after_merge, steps);
+        let exec::Input::AfterMerge { setup, .. } = job.input else { unreachable!() };
+        for id in ["a", "b"] {
+            assert_eq!(w.store.state(&card_id(id))?.current_revision().unwrap().effects.setup, setup);
+        }
+        let view = settle(&w, &mut driver);
+        assert!(view.states.iter().all(|s| matches!(s.stage, Stage::Done { .. })));
+        let marker = fs::read_to_string(w.repo.join("marker"))?;
+        let mut expected = vec!["setup"];
+        if dir == "addon" { expected.push("install"); }
+        assert_eq!(marker.lines().collect::<Vec<_>>(), expected);
+        fs::remove_dir_all(&w.root)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn stopping_shared_setup_after_a_marker_requires_inspection_for_every_member() -> anyhow::Result<()> {
     use std::{io::Read, net::TcpListener, sync::mpsc, time::Duration};
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
+    let test_exe = std::env::current_exe()?.to_string_lossy().into_owned();
     let w = world("stop-setup", vec![card("a", "P1"), card("b", "P1")], |p| {
         p.after_merge = vec![
-            vec!["cmd".into(), "/C".into(), "echo started>>marker".into()],
-            vec!["powershell".into(), "-NoProfile".into(), "-Command".into(), format!(
-                "$c = [Net.Sockets.TcpClient]::new('127.0.0.1', {port}); $c.GetStream().ReadByte()"
-            )],
+            AfterMerge::Always(vec!["cmd".into(), "/C".into(), format!("echo {port} >>marker")]),
+            AfterMerge::Always(vec![test_exe, "--ignored".into(), "--exact".into(), "child::hold_setup".into()]),
         ];
     });
     ready(&w, &["a", "b"]);
@@ -530,7 +579,9 @@ fn stopping_shared_setup_after_a_marker_requires_inspection_for_every_member() -
         assert_eq!(card.state.tally.after_merges, 1);
         assert!(card.state.running.is_none());
     }
-    assert_eq!(fs::read_to_string(w.repo.join("marker"))?.lines().count(), 1);
+    let marker = fs::read_to_string(w.repo.join("marker"))?;
+    assert_eq!(marker.lines().map(str::trim).collect::<Vec<_>>(), [port.to_string()]);
+    fs::remove_dir_all(&w.root)?;
     Ok(())
 }
 
@@ -1851,7 +1902,7 @@ fn combined_change_outputs_and_action_runs_gates_merge_after_merge_and_apply_in_
 
     let w = world("all-deliv", vec![t], |p| {
         // Effect #2 (after-merge command) writes a marker file in the main checkout before Apply runs.
-        p.after_merge = vec![vec!["cmd".into(), "/C".into(), "echo after-merge-ok > after_merge_marker.txt".into()]];
+        p.after_merge = vec![AfterMerge::Always(vec!["cmd".into(), "/C".into(), "echo after-merge-ok > after_merge_marker.txt".into()])];
     });
 
     struct AllAgent;
@@ -1917,7 +1968,10 @@ fn failed_after_merge_blocks_apply_and_goes_to_decide_until_granted() {
     use wc_orch::model::Gate;
     let t = card("amfail", "P0");
     let w = world("fail-after-merge", vec![t], |p| {
-        p.after_merge = vec![vec!["cmd".into(), "/C".into(), "echo bootstrap broken && exit 1".into()]];
+        p.after_merge = vec![AfterMerge::WhenChanged {
+            run: vec!["cmd".into(), "/C".into(), "echo bootstrap broken && exit 1".into()],
+            when_changed: vec!["code.txt".into()],
+        }];
     });
     struct ActAgent;
     impl Agents for ActAgent {
@@ -1951,7 +2005,10 @@ fn failed_after_merge_blocks_apply_and_goes_to_decide_until_granted() {
     let later = git(&w.repo, &["rev-parse", "main"]).unwrap();
     w.store
         .edit_queue(|q| {
-            q.policy.after_merge = vec![vec!["cmd".into(), "/C".into(), "echo ok > setup.txt".into()]];
+            q.policy.after_merge = vec![AfterMerge::WhenChanged {
+                run: vec!["cmd".into(), "/C".into(), "echo ok > setup.txt".into()],
+                when_changed: vec!["code.txt".into()],
+            }];
             Ok(())
         })
         .unwrap();
@@ -1971,7 +2028,7 @@ fn failed_after_merge_blocks_apply_and_goes_to_decide_until_granted() {
     commands::grant(&w.store, &card_id("amfail"), None).unwrap();
     let v3 = settle(&w, &mut l);
     assert!(matches!(stage(&v3, "amfail"), Stage::Done { landed: Some(_), applied: Some(a) } if a.ok), "{:?}", stage(&v3, "amfail"));
-    assert!(w.repo.join("applied.txt").exists());
+    assert!(w.repo.join("setup.txt").exists() && w.repo.join("applied.txt").exists());
     let kinds: Vec<JobKind> = l.jobs.iter().map(|(k, _)| *k).collect();
     assert_eq!(kinds, vec![
         JobKind::Work, JobKind::Check, JobKind::Merge,
@@ -2010,6 +2067,10 @@ fn merge_reuses_checks_for_the_same_base_and_head() {
     let marker = std::env::temp_dir().join(format!("wc-orch-fastpath-count-{}.txt", std::process::id()));
     let _ = fs::remove_file(&marker);
     let w = world("fastpath", vec![card("fp", "P0")], |p| {
+        p.after_merge = vec![AfterMerge::WhenChanged {
+            run: vec!["cmd".into(), "/C".into(), "exit 1".into()],
+            when_changed: vec!["other/".into()],
+        }];
         p.checks = vec![vec!["cmd".into(), "/C".into(), format!("echo run >> {}", marker.display())]];
     });
     let agents = Scripted {
@@ -2022,6 +2083,7 @@ fn merge_reuses_checks_for_the_same_base_and_head() {
     let mut l = Driver { agents: &agents, crash: vec![], jobs: vec![] };
     let v = settle(&w, &mut l);
     assert!(matches!(stage(&v, "fp"), Stage::Done { landed: Some(_), .. }));
+    assert!(!l.jobs.iter().any(|(kind, _)| *kind == JobKind::AfterMerge));
     let runs = fs::read_to_string(&marker).unwrap().lines().count();
     assert_eq!(runs, 1, "check ran once during Check and was skipped by Merge fast path");
 
@@ -2029,7 +2091,7 @@ fn merge_reuses_checks_for_the_same_base_and_head() {
     commands::assign(&w.store, &card_id("fp"), &wc_orch::model::Roles { reviewer: Some("claude".into()), ..Default::default() }).unwrap();
     w.store
         .edit_queue(|q| {
-            q.policy.after_merge = vec![vec!["cmd".into(), "/C".into(), "echo late".into()]];
+            q.policy.after_merge = vec![AfterMerge::Always(vec!["cmd".into(), "/C".into(), "echo late".into()])];
             Ok(())
         })
         .unwrap();

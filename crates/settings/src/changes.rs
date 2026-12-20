@@ -85,25 +85,32 @@ impl Install {
     fn open_in(root: &Path, data: &Path, names: &[String]) -> io::Result<Self> {
         let lock = crate::lock_file(&data.join("changes.lock"))?;
         for name in names { destination(root, name)?; }
-        if plain(root)? {
-            for dir in owned(root)? {
-                if names.iter().any(|n| dir.file_name().unwrap().eq_ignore_ascii_case(std::ffi::OsStr::new(n)) && dir != root.join(n)) {
-                    return Err(io::Error::other(format!("Addon name differs in case: {}", dir.display())));
-                }
-                check_tree(&dir)?;
-            }
-        }
+        plain(root)?;
         fs::create_dir_all(root)?;
         let root = root.canonicalize()?;
+        let existing = owned(&root)?;
+        let mut planned = std::collections::HashMap::new();
+        for name in names {
+            if planned.insert(name.to_ascii_lowercase(), name).is_some() {
+                return Err(io::Error::other(format!("Duplicate addon name: {name}")));
+            }
+        }
+        for dir in &existing {
+            let name = dir.file_name().unwrap();
+            if planned.get(&name.to_string_lossy().to_ascii_lowercase()).is_some_and(|n| name != n.as_str()) {
+                return Err(io::Error::other(format!("Addon name differs in case: {}", dir.display())));
+            }
+            check_tree(dir)?;
+        }
         let path = data.join("changes.txt");
         let mut text = optional(&path)?;
         let before = text.len();
         if !roots_in(&text).contains(&root) {
             text.push_str(&format!("root\t{}\n", root.display()));
         }
-        let known = save_owners(&text);
-        for folder in owned(&root)?.into_iter().chain(names.iter().map(|name| root.join(name))) {
-            if !known.contains(&folder) {
+        let mut known = save_owners(&text);
+        for folder in existing.into_iter().chain(names.iter().map(|name| root.join(name))) {
+            if known.insert(folder.clone()) {
                 text.push_str(&format!("save\t{}\n", folder.display()));
             }
         }
@@ -145,6 +152,7 @@ impl Install {
     }
 
     pub fn retire(&self, written: &[PathBuf]) -> io::Result<()> {
+        let written: std::collections::HashSet<_> = written.iter().collect();
         for folder in owned(&self.root)? {
             if !written.contains(&folder) {
                 fs::rename(&folder, self.stage()?)?;
