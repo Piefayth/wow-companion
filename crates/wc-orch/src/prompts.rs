@@ -126,7 +126,7 @@ pub fn work(
          Before ending a code-change turn, run `wc-dev lint` and `wc-dev verify --changed --base {base}`. After merging `{base}`, the orchestrator runs {checks} and reuses recorded passes whose inputs are unchanged. Any failure comes back to you in this same session.\n\
          \x20 - **Files for the player to view** (reports, designs, research, screenshots, benchmarks, interactive HTML): write them into `${OUTPUTS_ENV}` (`{out_path}`). \
          They are shown on the board; if you make no commits on the branch, nothing is checked or merged.\n\
-         \x20 - **Action to run for the player** (migrations, installs, cleanup, machine or repo side effects): write an executable PowerShell script `${OUTPUTS_ENV}\\{APPLY_SCRIPT}` (`{out_path}\\{APPLY_SCRIPT}`) and describe in plain language what it will do in your closing message. \
+         \x20 - **Action to run for the player** (migrations, installs, cleanup, machine or repo side effects): write an executable PowerShell script `${OUTPUTS_ENV}\\{APPLY_SCRIPT}` (`{out_path}\\{APPLY_SCRIPT}`) and describe in plain language what it will do in your closing message. Reference companion files in this output directory via `$PSScriptRoot`. \
          **Do NOT perform the action yourself** — the card waits for the player's OK, then the engine runs `{APPLY_SCRIPT}` from the main checkout.\n",
         checks = checks_line(checks),
     ));
@@ -173,7 +173,7 @@ pub fn review(
             String::new()
         };
         return format!(
-            "You review card `{id}` ({title}) again after the worker's fixes. Its branch is checked out here and has passed its checks.\n\
+            "You review card `{id}` ({title}) again after the worker's fixes. The checked commit is here at detached HEAD.\n\
              Inspect the new changes with `{diff_cmd}` (and any file you need). Do not edit anything.\n\
              {updated_spec}{images}{answers}{prior}{VERDICT_REPLY}",
             id = task.id,
@@ -181,7 +181,7 @@ pub fn review(
         );
     }
     format!(
-        "You review card `{id}` ({title}). Its branch is checked out here and has passed its checks.\n\
+        "You review card `{id}` ({title}). The checked commit is here at detached HEAD.\n\
          Read the change yourself with `git diff {base}...HEAD` (and any file you need). Do not edit anything.\n\
          \n## Spec\n{spec}\n{images}{answers}{prior}\
          \n## The bar\n\
@@ -254,15 +254,14 @@ pub fn verdict(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::machine::{GateVote, Revision, RevisionState, Rules};
+    use crate::machine::{GateVote, Revision, RevisionState};
 
     fn task(player: bool) -> Task {
         Task { id: "c1".into(), title: "Card".into(), player, ..Default::default() }
     }
 
     fn state(feedback: &[&str], answers: &[&str]) -> TaskState {
-        let r = Rules { tries: 1, max_batch: 1, has_reviewer: false, player: false };
-        let mut s = TaskState::new(&r);
+        let mut s = TaskState::new(1);
         s.feedback = feedback.iter().map(|f| f.to_string()).collect();
         s.answers = answers.iter().map(|a| a.to_string()).collect();
         s
@@ -324,15 +323,15 @@ mod tests {
     #[test]
     fn follow_up_review_derives_incremental_diff_from_prior_vote() {
         let mut s = state(&[], &["Only touch Path.lua"]);
-        let mut r1 = RevisionState::new(Revision {
-            id: "rev1".into(),
+        let mut r1 = RevisionState::new("rev1".into(), Revision {
+            branch: "orch/c1".into(), base: "b0".into(), spec_hash: None, requirements: Default::default(),
             session: None,
             head: "abc1234".into(),
             ahead: 1,
             diff: Default::default(),
             summary: String::new(),
             attachments: vec![],
-            outputs: vec![],
+            outputs: Default::default(),
             plan: None,
         });
         r1.votes.insert(

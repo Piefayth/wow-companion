@@ -7,7 +7,7 @@ use crate::{
     model::{DEFAULT_WORKER, Gate, PRIORITIES, QueueFile, Roles, Task},
     runner::View,
     schedule,
-    store::{self, Attachment, Entry, FeedLine, MAX_ATTACHMENT_BYTES, SlotLive, Store, attachment_mimes},
+    store::{Attachment, Entry, FeedLine, MAX_ATTACHMENT_BYTES, SlotLive, Store, attachment_mimes},
 };
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
@@ -17,11 +17,14 @@ use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 /// feedback, or done with feedback) with a fresh budget. Checked and recorded atomically under `.lock`.
 pub fn grant(store: &Store, id: &str, answer: Option<String>) -> Result<()> {
     store.locked(|| {
-        let (_, state) = card_of(store, id)?;
-        if let Err(why) = state.can_grant(answer.as_deref()) {
+        let queue = store.queue()?;
+        if !queue.tasks.iter().any(|t| t.id == id) {
+            bail!("no card {id}");
+        }
+        if let Err(why) = store.state(id)?.can_grant(answer.as_deref()) {
             bail!("{id} {why}");
         }
-        store.record_holding_lock(id, Event::Granted { answer })
+        store.record_holding_lock(id, Event::Granted { tries: queue.policy.tries, answer })
     })
 }
 
@@ -49,7 +52,7 @@ pub fn archive(store: &Store, id: &str) -> Result<()> {
         let Some(task) = queue.tasks.iter().find(|t| t.id == id) else {
             bail!("no card {id}");
         };
-        let state = store.state(task, &queue.policy)?;
+        let state = store.state(&task.id)?;
         if state.is_done() {
             bail!("{id} is already done");
         }
@@ -81,7 +84,7 @@ pub fn stop(store: &Store, id: &str) -> Result<()> {
     let policy = &queue.policy;
     store.locked(|| {
         let mut tokens = 0;
-        if let Some(r) = store.state(&task, policy)?.running {
+        if let Some(r) = store.state(&task.id)?.running {
             if let Some(pid) = store.claimed_pid(&r.job) {
                 kill_tree(pid);
             }
@@ -90,7 +93,7 @@ pub fn stop(store: &Store, id: &str) -> Result<()> {
             }
             store.clear_slot_live(&r.slot, &r.job);
             for other in queue.tasks.iter().filter(|t| t.id != id) {
-                if store.state(other, policy)?.running.is_some_and(|o| o.job == r.job) {
+                if store.state(&other.id)?.running.is_some_and(|o| o.job == r.job) {
                     store.record_holding_lock(&other.id, Event::Released { job: r.job.clone() })?;
                 }
             }
@@ -152,6 +155,8 @@ pub fn enqueue(
         if parked {
             // Record `Stopped` while still holding `.lock` so the runner never launches it.
             store.record_holding_lock(&id, Event::Stopped { tokens: 0 })?;
+        } else {
+            store.record_holding_lock(&id, Event::Granted { tries: q.policy.tries, answer: None })?;
         }
         Ok(id)
     })
@@ -182,7 +187,7 @@ fn check_blocker(store: &Store, queue: &QueueFile, blocker: &str) -> Result<()> 
     let Some(task) = queue.tasks.iter().find(|t| t.id == blocker) else {
         bail!("no card {blocker}");
     };
-    require_open(blocker, &store.state(task, &queue.policy)?)
+    require_open(blocker, &store.state(&task.id)?)
 }
 
 fn depends_on_reaches(tasks: &[Task], start: &str, target: &str) -> bool {
@@ -226,8 +231,8 @@ pub fn add_blocker(store: &Store, id: &str, blocker: &str) -> Result<()> {
         let Some(blocker_pos) = q.tasks.iter().position(|t| t.id == blocker) else {
             bail!("no card {blocker}");
         };
-        let state = store.state(&q.tasks[pos], &q.policy)?;
-        let blocker_state = store.state(&q.tasks[blocker_pos], &q.policy)?;
+        let state = store.state(&q.tasks[pos].id)?;
+        let blocker_state = store.state(&q.tasks[blocker_pos].id)?;
         validate_link(&q.tasks, pos, &state, blocker_pos, &blocker_state)?;
         if !q.tasks[pos].depends_on.iter().any(|d| d == blocker) {
             q.tasks[pos].depends_on.push(blocker.to_string());
@@ -245,7 +250,7 @@ pub fn remove_blocker(store: &Store, id: &str, blocker: &str) -> Result<()> {
         let Some(pos) = q.tasks.iter().position(|t| t.id == id) else {
             bail!("no card {id}");
         };
-        require_open(id, &store.state(&q.tasks[pos], &q.policy)?)?;
+        require_open(id, &store.state(&q.tasks[pos].id)?)?;
         let before = q.tasks[pos].depends_on.len();
         q.tasks[pos].depends_on.retain(|d| d != blocker);
         if q.tasks[pos].depends_on.len() == before {
@@ -330,7 +335,7 @@ pub fn edit_brief(store: &Store, id: &str, title: Option<&str>, brief: Option<&s
         let Some(pos) = q.tasks.iter().position(|t| t.id == id) else {
             bail!("no card {id}");
         };
-        let state = store.state(&q.tasks[pos], &q.policy)?;
+        let state = store.state(&q.tasks[pos].id)?;
         can_edit_brief(&state)?;
         if let Some(ref t) = new_title {
             q.tasks[pos].title.clone_from(t);
@@ -408,12 +413,23 @@ pub fn set_priority(store: &Store, id: &str, priority: &str) -> Result<()> {
     })
 }
 
-/// Change who works and reviews a card (`Roles::apply`). It holds from the card's next job; a new
-/// worker starts a fresh session, since only the worker holding a session can resume it.
+/// Assignment applies to future Work turns and their revisions.
 pub fn assign(store: &Store, id: &str, change: &Roles) -> Result<()> {
     store.edit_queue(|q| match q.tasks.iter_mut().find(|t| t.id == id) {
         Some(t) => t.roles.apply(change),
         None => bail!("no card {id}"),
+    })
+}
+
+/// Explicitly adopt the current reviewer settings for one pending gate.
+pub fn update_review(store: &Store, id: &str, revision: &str) -> Result<()> {
+    store.locked(|| {
+        let (task, state) = card_of(store, id)?;
+        if !state.can_change_review(revision) {
+            bail!("{id} has no idle review pending for revision {revision}");
+        }
+        let reviewer = crate::machine::Requirements::from(&task).reviewer;
+        store.record_holding_lock(id, Event::ReviewChanged { revision: revision.into(), reviewer })
     })
 }
 
@@ -445,7 +461,7 @@ fn card_of(store: &Store, id: &str) -> Result<(Task, TaskState)> {
     let Some(task) = q.tasks.iter().find(|t| t.id == id) else {
         bail!("no card {id}");
     };
-    Ok((task.clone(), store.state(task, &q.policy)?))
+    Ok((task.clone(), store.state(&task.id)?))
 }
 
 #[derive(Serialize)]
@@ -672,7 +688,7 @@ pub fn runs(journal: &[Entry]) -> Vec<Run> {
                 }
                 continue;
             }
-            Event::Granted { .. } | Event::Approved { .. } | Event::Archived => continue,
+            Event::Granted { .. } | Event::ReviewChanged { .. } | Event::Approved { .. } | Event::Archived => continue,
         };
         if let Some(r) = open(&mut runs, job) {
             (r.end, r.ended, r.outcome) = (Some(e.ts), Some(ended), outcome);
@@ -695,7 +711,6 @@ pub fn status(store: &Store, hold: Option<String>) -> Result<Status> {
     let view = View::read(store)?;
     let paused = store.paused();
     let mut plan = view.plan(paused, hold.as_deref());
-    let policy = &view.queue.policy;
     let valid_blockers: Vec<String> = view
         .queue
         .tasks
@@ -725,7 +740,7 @@ pub fn status(store: &Store, hold: Option<String>) -> Result<Status> {
         .map(|((task, state), blocked_by)| {
             let journal = store.journal(&task.id).unwrap_or_default();
             let produced = state.produced();
-            let gates = state.gates(&store::rules(&task, policy));
+            let gates = state.gates();
             let card_blocks = blocks.remove(&task.id).unwrap_or_default();
             CardStatus {
                 column: column(&state),
@@ -793,23 +808,12 @@ fn branch_now(repo: &std::path::Path, base: &str, tip: &str) -> BranchNow {
     BranchNow { commits, diffstat }
 }
 
-fn landed_now(repo: &std::path::Path, commit: &str) -> BranchNow {
-    if !repo.exists() || !git::git_ok(repo, &["rev-parse", "--verify", "--quiet", &format!("{commit}^{{commit}}")]) {
-        return BranchNow::default();
-    }
-    let commits = if git::git_ok(repo, &["rev-parse", "--verify", "--quiet", &format!("{commit}^2")]) {
-        parse_commits(
-            git::git(repo, &["log", "--no-merges", "--format=%h\t%s", "-n", "20", &format!("{commit}^1..{commit}^2")])
-                .unwrap_or_default(),
-        )
-    } else {
-        parse_commits(git::git(repo, &["log", "--format=%h\t%s", "-n", "1", commit]).unwrap_or_default())
-    };
-    let diffstat = if git::git_ok(repo, &["rev-parse", "--verify", "--quiet", &format!("{commit}^1")]) {
-        git::git(repo, &["diff", "--stat", &format!("{commit}^1"), commit]).unwrap_or_default()
-    } else {
-        git::git(repo, &["show", "--stat", "--format=", commit]).unwrap_or_default()
-    };
+fn landed_now(repo: &Path, commit: &str) -> BranchNow {
+    let commits = parse_commits(
+        git::git(repo, &["log", "--no-merges", "--format=%h\t%s", "-n", "20", &format!("{commit}^1..{commit}^2")])
+            .unwrap_or_default(),
+    );
+    let diffstat = git::git(repo, &["diff", "--stat", &format!("{commit}^1"), commit]).unwrap_or_default();
     BranchNow { commits, diffstat }
 }
 
@@ -825,8 +829,8 @@ fn output_revisions(journal: &[Entry]) -> Vec<OutputRevision> {
     journal
         .iter()
         .filter_map(|e| match &e.event {
-            Event::Finished { job, outcome: Outcome::Revision { outputs, .. }, .. } if !outputs.is_empty() => {
-                Some(OutputRevision { job: job.clone(), ts: e.ts, files: outputs.clone() })
+            Event::Finished { job, outcome: Outcome::Revision(r), .. } if !r.outputs.is_empty() => {
+                Some(OutputRevision { job: job.clone(), ts: e.ts, files: r.outputs.keys().cloned().collect() })
             }
             _ => None,
         })
@@ -897,28 +901,29 @@ pub fn card(store: &Store, id: &str) -> Result<CardDetail> {
         .map(|(_, other)| other.id.clone())
         .collect();
     let repo = std::path::Path::new(&view.queue.policy.repo);
-    // Once the current revision lands, base contains it and only the landed commit still shows it.
-    // Otherwise the branch tip is resolved once: the committed list and a running worker's uncommitted
-    // files both read against it, and the committed list stands even when the worktree cannot be read.
-    let (branch, uncommitted) = match state.current_revision().and_then(|r| r.effects.landed.as_deref()) {
-        Some(commit) => (landed_now(repo, commit), Vec::new()),
-        None => match git::rev(repo, &format!("refs/heads/{}", task.branch_name())) {
-            Err(_) => (BranchNow::default(), Vec::new()),
-            Ok(tip) => {
-                let uncommitted = state
-                    .running
-                    .as_ref()
-                    .filter(|r| r.kind == JobKind::Work)
-                    .and_then(|r| read_worktree(store, &r.job, |dir, _| git::uncommitted_files(dir, &tip).ok()))
-                    .unwrap_or_default();
-                (branch_now(repo, &view.queue.policy.base_branch, &tip), uncommitted)
-            }
-        },
+    // A running worker can advance its branch. A published revision has its own fixed diff.
+    let work = state.running.as_ref().filter(|r| r.kind == JobKind::Work);
+    let (branch, uncommitted) = if let Some(r) = state.current_revision().filter(|_| work.is_none()) {
+        let branch = if let Some(commit) = &r.effects.contribution {
+            landed_now(repo, commit)
+        } else if let Some(pair) = state.checks_judged() {
+            branch_now(repo, &pair.base, &pair.head)
+        } else {
+            branch_now(repo, &r.revision.base, &r.revision.head)
+        };
+        (branch, Vec::new())
+    } else if let Ok(tip) = git::rev(repo, &format!("refs/heads/{}", task.branch_name())) {
+        let uncommitted = work
+            .and_then(|r| read_worktree(store, &r.job, |dir, _| git::uncommitted_files(dir, &tip).ok()))
+            .unwrap_or_default();
+        (branch_now(repo, &view.queue.policy.base_branch, &tip), uncommitted)
+    } else {
+        (BranchNow::default(), Vec::new())
     };
     let journal = store.journal(id)?;
     let output_revisions = output_revisions(&journal);
     let produced = state.produced();
-    let gates = state.gates(&store::rules(task, &view.queue.policy));
+    let gates = state.gates();
     Ok(CardDetail {
         brief: store.brief(task),
         can_edit_brief: can_edit_brief(state).is_ok(),
@@ -952,14 +957,14 @@ mod tests {
         let launched = |job: &str, kind| Event::Launched { job: job.into(), kind, slot: "slot-1".into() };
         let journal = [
             at(10, launched("1", JobKind::Work)),
-            at(70, Event::Finished { job: "1".into(), outcome: Outcome::Revision { session: None, head: "h".into(), ahead: 1, diff: Default::default(), summary: String::new(), attachments: vec![], outputs: vec![], plan: None, spec_hash: None }, tokens: 120_000 }),
+            at(70, Event::Finished { job: "1".into(), outcome: Outcome::Revision(crate::machine::Revision { branch: "orch/test".into(), base: "b".into(), requirements: Default::default(), session: None, head: "h".into(), ahead: 1, diff: Default::default(), summary: String::new(), attachments: vec![], outputs: Default::default(), plan: None, spec_hash: None }), tokens: 120_000 }),
             at(80, launched("2", JobKind::Check)),
             at(100, Event::Lost { job: "2".into(), tokens: 15_000 }),
             at(105, launched("2b", JobKind::Work)),
             at(125, Event::Stopped { tokens: 30_000 }),
             // Late/unmatched Finished still counts its tokens without adding time.
             at(126, Event::Finished { job: "stale".into(), outcome: Outcome::AgentFailed { session: None, reason: "late".into() }, tokens: 5_000 }),
-            at(130, Event::Granted { answer: None }),
+            at(130, Event::Granted { tries: 3, answer: None }),
             at(140, launched("3", JobKind::Check)),
         ];
         let s = Spent::of(&journal);
@@ -1007,7 +1012,7 @@ mod tests {
         // Once landed and the branch is deleted, landed_now reads the same commits and diffstat from the merge commit.
         g(&["checkout", "--", "a.txt"]);
         g(&["merge", "--no-ff", "-q", "-m", "Merge orch/c1", "orch/c1"]);
-        let merged = g(&["rev-parse", "--short", "HEAD"]).trim().to_string();
+        let merged = g(&["rev-parse", "HEAD"]);
         g(&["branch", "-d", "orch/c1"]);
         assert_eq!(branch_now(&root, "main", "refs/heads/orch/c1"), BranchNow::default());
         let l = landed_now(&root, &merged);
@@ -1094,9 +1099,8 @@ mod tests {
 
     #[test]
     fn can_attach_allows_only_idle_stages_whose_next_run_reaches_the_worker() {
-        use crate::machine::{EffectKind, Rules, Running};
-        let r = Rules { tries: 3, max_batch: 4, has_reviewer: true, player: false };
-        let mut s = TaskState::new(&r);
+        use crate::machine::{EffectKind, Running};
+        let mut s = TaskState::new(3);
         for ok in [
             Stage::Work,
             Stage::Gate { gate: Gate::Player },
@@ -1144,9 +1148,8 @@ mod tests {
 
     #[test]
     fn can_block_allows_non_slotted_open_cards_and_refuses_in_flight_archived_and_done() {
-        use crate::machine::{EffectKind, Rules, Running};
-        let r = Rules { tries: 3, max_batch: 4, has_reviewer: true, player: false };
-        let mut s = TaskState::new(&r);
+        use crate::machine::{EffectKind, Running};
+        let mut s = TaskState::new(3);
         for ok in [
             Stage::Work,
             Stage::Gate { gate: Gate::Player },
@@ -1228,7 +1231,7 @@ mod tests {
 
         let done = enqueue(&store, "Done Card", "P2", None, &[], &[], false, false).unwrap();
         store.record(&done, Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() }).unwrap();
-        store.record(&done, Event::Finished { job: "j1".into(), outcome: Outcome::Revision { session: None, head: "h".into(), ahead: 1, diff: Default::default(), summary: String::new(), attachments: vec![], outputs: vec![], plan: None, spec_hash: None }, tokens: 0 }).unwrap();
+        store.record(&done, Event::Finished { job: "j1".into(), outcome: Outcome::Revision(crate::machine::Revision { branch: "orch/test".into(), base: "b".into(), requirements: Default::default(), session: None, head: "h".into(), ahead: 1, diff: Default::default(), summary: String::new(), attachments: vec![], outputs: Default::default(), plan: None, spec_hash: None }), tokens: 0 }).unwrap();
         store.record(&done, Event::Launched { job: "j2".into(), kind: JobKind::Check, slot: "slot-1".into() }).unwrap();
         store.record(&done, Event::Finished {
             job: "j2".into(),
@@ -1243,7 +1246,7 @@ mod tests {
             tokens: 0,
         }).unwrap();
         store.record(&done, Event::Launched { job: "j3".into(), kind: JobKind::Merge, slot: "merge".into() }).unwrap();
-        store.record(&done, Event::Finished { job: "j3".into(), outcome: Outcome::Merged { commit: "abc".into(), after_merge: false }, tokens: 0 }).unwrap();
+        store.record(&done, Event::Finished { job: "j3".into(), outcome: Outcome::Merged { commit: "abc".into(), contribution: "abc".into(), after_merge: false }, tokens: 0 }).unwrap();
         assert!(add_blocker(&store, &c, &done).is_err());
         assert!(add_blocker(&store, &done, &c).is_err());
 
@@ -1297,7 +1300,7 @@ mod tests {
         let store = Store::open(root.clone()).unwrap();
         let id = enqueue(&store, "Fix crash", "P1", None, &[], &[], false, false).unwrap();
         store.record(&id, Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() }).unwrap();
-        store.record(&id, Event::Finished { job: "j1".into(), outcome: Outcome::Revision { session: None, head: "h".into(), ahead: 1, diff: Default::default(), summary: String::new(), attachments: vec![], outputs: vec![], plan: None, spec_hash: None }, tokens: 0 }).unwrap();
+        store.record(&id, Event::Finished { job: "j1".into(), outcome: Outcome::Revision(crate::machine::Revision { branch: "orch/test".into(), base: "b".into(), requirements: Default::default(), session: None, head: "h".into(), ahead: 1, diff: Default::default(), summary: String::new(), attachments: vec![], outputs: Default::default(), plan: None, spec_hash: None }), tokens: 0 }).unwrap();
         store.record(&id, Event::Launched { job: "j2".into(), kind: JobKind::Check, slot: "slot-1".into() }).unwrap();
         store.record(&id, Event::Finished {
             job: "j2".into(),
@@ -1312,7 +1315,7 @@ mod tests {
             tokens: 0,
         }).unwrap();
         store.record(&id, Event::Launched { job: "j3".into(), kind: JobKind::Merge, slot: "merge".into() }).unwrap();
-        store.record(&id, Event::Finished { job: "j3".into(), outcome: Outcome::Merged { commit: "abc1234".into(), after_merge: false }, tokens: 0 }).unwrap();
+        store.record(&id, Event::Finished { job: "j3".into(), outcome: Outcome::Merged { commit: "abc1234".into(), contribution: "abc1234".into(), after_merge: false }, tokens: 0 }).unwrap();
         assert_eq!(column(&card_of(&store, &id).unwrap().1), Column::Done);
 
         // Done cards cannot be archived (which would bypass the feedback-required reopen rule).
@@ -1332,7 +1335,7 @@ mod tests {
 
     #[test]
     fn edit_brief_updates_notes_and_written_spec_rolls_back_and_enforces_stage_rules() {
-        use crate::machine::{EffectKind, Rules, Running};
+        use crate::machine::{EffectKind, Running};
         let root = std::env::temp_dir().join(format!("wc-orch-edit-brief-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let store = Store::open(root.clone()).unwrap();
@@ -1397,8 +1400,7 @@ mod tests {
         assert_eq!(det.brief, "");
 
         // Stage rules match require_worker_editable.
-        let r = Rules { tries: 3, max_batch: 4, has_reviewer: true, player: false };
-        let mut s = TaskState::new(&r);
+        let mut s = TaskState::new(3);
         for ok in [
             Stage::Work,
             Stage::Gate { gate: Gate::Player },

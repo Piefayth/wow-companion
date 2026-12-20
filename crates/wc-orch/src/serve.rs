@@ -867,6 +867,8 @@ mod tests {
         fs::create_dir_all(dir.join("sub")).unwrap();
         fs::write(dir.join("sub").join("chart.png"), png).unwrap();
         fs::write(dir.join(".secret"), "hidden").unwrap();
+        crate::store::tests::publish(&store, "c1", "j1").unwrap();
+        fs::write(dir.join("report.md"), "replacement").unwrap();
 
         let split = |raw: Vec<u8>| -> (String, Vec<u8>) {
             let sep = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
@@ -924,17 +926,18 @@ mod tests {
                 "research-ui",
                 Event::Finished {
                     job: "j1".into(),
-                    outcome: Outcome::Revision {
+                    outcome: Outcome::Revision(crate::machine::Revision {
+                        branch: task.branch_name(), base: "b".into(), requirements: (&task).into(),
                         session: None,
                         head: "h".into(),
                         ahead: 0,
                         diff: Default::default(),
                         summary: "done".into(),
                         attachments: vec![],
-                        outputs: vec!["report.md".into()],
+                        outputs: [("report.md".into(), "digest".into())].into(),
                         plan: None,
                         spec_hash: None,
-                    },
+                    }),
                     tokens: 0,
                 },
             )
@@ -977,7 +980,7 @@ mod tests {
             Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() },
             Event::Finished {
                 job: "j1".into(),
-                outcome: Outcome::Revision { session: None, head: "h".into(), ahead: 1, diff: Default::default(), summary: "v1".into(), attachments: vec![], outputs: vec![], plan: None, spec_hash: None },
+                outcome: Outcome::Revision(crate::machine::Revision { branch: "orch/test".into(), base: "b".into(), requirements: Default::default(), session: None, head: "h".into(), ahead: 1, diff: Default::default(), summary: "v1".into(), attachments: vec![], outputs: Default::default(), plan: None, spec_hash: None }),
                 tokens: 0,
             },
             Event::Launched { job: "j2".into(), kind: JobKind::Check, slot: "slot-1".into() },
@@ -994,7 +997,7 @@ mod tests {
                 tokens: 0,
             },
             Event::Launched { job: "j3".into(), kind: JobKind::Merge, slot: "merge".into() },
-            Event::Finished { job: "j3".into(), outcome: Outcome::Merged { commit: "abc1234".into(), after_merge: false }, tokens: 0 },
+            Event::Finished { job: "j3".into(), outcome: Outcome::Merged { commit: "abc1234".into(), contribution: "abc1234".into(), after_merge: false }, tokens: 0 },
         ] {
             store.record("c1", e).unwrap();
         }

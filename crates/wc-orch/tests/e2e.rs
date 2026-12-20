@@ -77,7 +77,7 @@ fn world(name: &str, tasks: Vec<Task>, tune: impl FnOnce(&mut Policy)) -> World 
         tool_dir: String::new(),
         checks: vec![
             ["cmd", "/C", "if exist BUG (exit 1) else (exit 0)"].map(String::from).to_vec(),
-            // Passes only once `{base}` has become the real base branch.
+            // Passes only once `{base}` has become the resolved base commit.
             ["git", "rev-parse", "--verify", "-q", "{base}"].map(String::from).to_vec(),
         ],
         after_merge: vec![],
@@ -133,9 +133,10 @@ struct Inline<'a> {
 
 impl Launcher for Inline<'_> {
     fn launch(&mut self, store: &Store, job: &JobSpec) -> anyhow::Result<()> {
-        self.jobs.push((job.kind, job.cards.iter().map(|c| c.id.clone()).collect()));
-        if !self.crash.contains(&job.kind) {
-            exec::run(store, job, self.agents)?;
+        let job: JobSpec = serde_json::from_slice(&fs::read(store.job_path(&job.id))?)?;
+        self.jobs.push((job.kind(), job.ids().into_iter().map(String::from).collect()));
+        if !self.crash.contains(&job.kind()) {
+            exec::run(store, &job, self.agents)?;
         }
         Ok(())
     }
@@ -325,7 +326,7 @@ fn stopping_a_running_worker_keeps_its_edits_and_frees_its_slot() {
     let mut l = Inline { agents: &agents, crash: vec![JobKind::Work], jobs: vec![] };
     runner::tick(&w.store, &mut l, None).unwrap();
     let pool = w.root.join("pool");
-    let dir = wc_orch::git::prepare(&w.repo, &pool, "slot-1", "main", Some("orch/s")).unwrap();
+    let dir = wc_orch::git::prepare_work(&w.repo, &pool, "slot-1", "main", "orch/s").unwrap();
     fs::write(dir.join("half-done.txt"), "wip\n").unwrap();
 
     commands::stop(&w.store, "s").unwrap();
@@ -342,7 +343,7 @@ fn the_card_view_keeps_a_running_workers_commits_when_its_worktree_is_unreadable
     // The work job is running but never publishes its slot progress, so its worktree cannot be read.
     let mut l = Inline { agents: &agents, crash: vec![JobKind::Work], jobs: vec![] };
     runner::tick(&w.store, &mut l, None).unwrap();
-    let dir = wc_orch::git::prepare(&w.repo, &w.root.join("pool"), "slot-1", "main", Some("orch/u")).unwrap();
+    let dir = wc_orch::git::prepare_work(&w.repo, &w.root.join("pool"), "slot-1", "main", "orch/u").unwrap();
     write_commit(&dir, "done.txt", "done\n");
     fs::write(dir.join("half-done.txt"), "wip\n").unwrap();
     assert!(w.store.slot_live("slot-1").is_none());
@@ -446,27 +447,31 @@ fn ready(w: &World, ids: &[&str]) {
         machine::{Event, Judged, Outcome, Verdict},
         model::Gate,
     };
+    let queue = w.store.queue().unwrap();
     for (i, id) in ids.iter().enumerate() {
+        let task = queue.tasks.iter().find(|t| t.id == *id).unwrap();
         let slot = format!("slot-{}", i + 1);
-        let dir = wc_orch::git::prepare(&w.repo, &w.root.join("pool"), &slot, "main", Some(&format!("orch/{id}"))).unwrap();
+        let dir = wc_orch::git::prepare_work(&w.repo, &w.root.join("pool"), &slot, "main", &format!("orch/{id}")).unwrap();
         write_commit(&dir, &format!("{id}.txt"), "ok\n");
         let head = git(&dir, &["rev-parse", "HEAD"]).unwrap();
         git(&dir, &["checkout", "-q", "--detach"]).unwrap();
         for e in [
+            Event::Granted { tries: queue.policy.tries, answer: None },
             Event::Launched { job: format!("w-{id}"), kind: JobKind::Work, slot: slot.clone() },
             Event::Finished {
                 job: format!("w-{id}"),
-                outcome: Outcome::Revision {
+                outcome: Outcome::Revision(wc_orch::machine::Revision {
+                    branch: task.branch_name(), base: git(&w.repo, &["rev-parse", "main"]).unwrap(), requirements: task.into(),
                     session: None,
                     head: head.clone(),
                     ahead: 1,
                     diff: Default::default(),
                     summary: String::new(),
                     attachments: vec![],
-                    outputs: vec![],
+                    outputs: Default::default(),
                     plan: None,
                     spec_hash: None,
-                },
+                }),
                 tokens: 0,
             },
             Event::Launched { job: format!("c-{id}"), kind: JobKind::Check, slot },
@@ -536,6 +541,209 @@ fn a_card_stopped_during_its_merge_never_lands() {
     assert_eq!(git(&w.repo, &["rev-parse", "main"]).unwrap(), base, "a stopped card landed");
 }
 
+mod recorded {
+    use super::*;
+    use wc_orch::model::{Gate, Roles};
+
+    fn reviewer(name: &str) -> Roles {
+        Roles { reviewer: Some(name.into()), ..Default::default() }
+    }
+
+    #[test]
+    fn rejection_and_running_fix_survive_assignment_and_budget_edits() {
+        let mut t = card("fix", "P0");
+        t.roles = reviewer("claude");
+        let w = world("role-edit", vec![t], |p| p.tries = 3);
+        let agents = Scripted {
+            calls: Mutex::new(Vec::new()),
+            act: |id, req, _| {
+                if req.worker == "claude" {
+                    return Report { last_message: r#"{"verdict":"must_fix","must_fix":["broken"]}"#.into(), ..Default::default() };
+                }
+                write_commit(req.dir, "fix.txt", "first");
+                worked(id)
+            },
+        };
+        let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
+        for _ in 0..3 {
+            runner::tick(&w.store, &mut l, None).unwrap();
+        }
+        l.crash.push(JobKind::Work);
+        runner::tick(&w.store, &mut l, None).unwrap();
+        let before = w.store.state("fix").unwrap();
+        assert_eq!(before.running.as_ref().unwrap().kind, JobKind::Work);
+        assert_eq!(before.slot.as_deref(), Some("slot-1"));
+        assert_eq!(before.last_review_vote().unwrap().fail_items(), ["broken"]);
+        assert_eq!(before.remaining, 1);
+        commands::assign(&w.store, "fix", &reviewer("")).unwrap();
+        w.store.edit_queue(|q| { q.policy.tries = 1; Ok(()) }).unwrap();
+        let fresh = View::read(&w.store).unwrap();
+        assert_eq!(fresh.states[0], before);
+        assert!(fresh.plan(false, None).launches.is_empty());
+        commands::stop(&w.store, "fix").unwrap();
+        commands::grant(&w.store, "fix", None).unwrap();
+        w.store.edit_queue(|q| { q.policy.tries = 9; Ok(()) }).unwrap();
+        assert_eq!(w.store.state("fix").unwrap().remaining, 0);
+        let _ = fs::remove_dir_all(&w.root);
+    }
+
+    #[test]
+    fn pending_review_changes_only_by_revision_scoped_command() {
+        let mut t = card("review", "P0");
+        t.roles = reviewer("claude");
+        let w = world("review-change", vec![t], |_| {});
+        ready(&w, &["review"]);
+        commands::assign(&w.store, "review", &reviewer("")).unwrap();
+        assert_eq!(w.store.state("review").unwrap().reviewer().unwrap().agent, "claude");
+        assert!(commands::update_review(&w.store, "review", "stale").is_err());
+        commands::update_review(&w.store, "review", "w-review").unwrap();
+        commands::assign(&w.store, "review", &reviewer("agy")).unwrap();
+        let state = w.store.state("review").unwrap();
+        assert_eq!(state.gates(), [Gate::Checks]);
+        assert_eq!(state.next_job(), Some(JobKind::Merge));
+        let _ = fs::remove_dir_all(&w.root);
+    }
+
+    #[test]
+    fn moving_base_in_post_merge_hook_cannot_certify_the_new_combination() {
+        let w = world("sync-barrier", vec![card("sync", "P0")], |_| {});
+        let runs = w.root.join("checked.txt");
+        let script = w.root.join("record-pair.cmd");
+        fs::write(&script, "@echo off\r\n>>\"%~dp0checked.txt\" echo %1 %2\r\n").unwrap();
+        w.store.edit_queue(|q| {
+            q.policy.checks = vec![vec!["cmd".into(), "/C".into(), script.to_string_lossy().into(), "{base}".into(), "{head}".into()]];
+            Ok(())
+        }).unwrap();
+        let agents = Scripted {
+            calls: Mutex::new(Vec::new()),
+            act: |id, req, _| { write_commit(req.dir, "change.txt", "work"); worked(id) },
+        };
+        let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
+        runner::tick(&w.store, &mut l, None).unwrap();
+        write_commit(&w.repo, "first.txt", "before sync");
+        let b0 = git(&w.repo, &["rev-parse", "HEAD"]).unwrap();
+        write_commit(&w.repo, "next.txt", "after sync");
+        let b1 = git(&w.repo, &["rev-parse", "HEAD"]).unwrap();
+        git(&w.repo, &["reset", "--hard", &b0]).unwrap();
+        // Git waits for post-merge before returning from sync.
+        let hook = w.repo.join(".git/hooks/post-merge");
+        fs::write(&hook, format!(r#"#!/bin/sh
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+unset $(git rev-parse --local-env-vars)
+git -C "$common/.." reset --hard {b1}
+"#)).unwrap();
+        runner::tick(&w.store, &mut l, None).unwrap();
+        fs::remove_file(hook).unwrap();
+        assert_eq!(git(&w.repo, &["rev-parse", "HEAD"]).unwrap(), b1);
+        let checked = w.store.state("sync").unwrap().checks_judged().unwrap().clone();
+        assert_eq!(checked.base, b0);
+        let v = settle(&w, &mut l);
+        let landed = v.states[0].landing().unwrap();
+        assert!(w.repo.join("next.txt").exists() && w.repo.join("change.txt").exists());
+        let lines = fs::read_to_string(runs).unwrap();
+        assert_eq!(lines.lines().collect::<Vec<_>>(), [format!("{b0} {}", checked.head), format!("{b1} {landed}")]);
+        let _ = fs::remove_dir_all(&w.root);
+    }
+
+    #[test]
+    fn branch_replacement_needs_fresh_votes_and_deletion_never_creates_an_empty_landing() {
+        for delete in [false, true] {
+            let mut t = card("move", "P0");
+            t.roles = reviewer("claude");
+            t.player = true;
+            let w = world(&format!("branch-{delete}"), vec![t], |_| {});
+            let agents = Scripted {
+                calls: Mutex::new(Vec::new()),
+                act: |id, req, n| {
+                    if req.worker == "claude" {
+                        assert!(req.dir.join("original.txt").exists());
+                        assert!(git(req.dir, &["branch", "--show-current"]).unwrap().is_empty());
+                        return Report { last_message: r#"{"verdict":"approve"}"#.into(), ..Default::default() };
+                    }
+                    if n == 0 {
+                        write_commit(req.dir, "original.txt", "work");
+                    }
+                    worked(id)
+                },
+            };
+            let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
+            runner::tick(&w.store, &mut l, None).unwrap();
+            let original = w.store.state("move").unwrap().current_revision().unwrap().revision.head.clone();
+            if delete {
+                git(&w.repo, &["branch", "-D", "orch/move"]).unwrap();
+            }
+            let v = settle(&w, &mut l);
+            assert_eq!(v.states[0].checks_judged().unwrap().head, original);
+            let revision = &v.states[0].current_revision().unwrap().id;
+            commands::approve(&w.store, "move", revision).unwrap();
+            if !delete {
+                git(&w.repo, &["checkout", "orch/move"]).unwrap();
+                write_commit(&w.repo, "extra.txt", "unapproved");
+                git(&w.repo, &["checkout", "main"]).unwrap();
+            }
+            runner::tick(&w.store, &mut l, None).unwrap();
+            assert_eq!(w.store.state("move").unwrap().stage, Stage::Work);
+            assert!(!w.repo.join("original.txt").exists() && !w.repo.join("extra.txt").exists());
+            if delete {
+                assert!(git(&w.repo, &["rev-parse", "--verify", "refs/heads/orch/move"]).is_err());
+            } else {
+                let again = settle(&w, &mut l);
+                assert_eq!(again.states[0].stage, Stage::Gate { gate: Gate::Player });
+                assert_ne!(&again.states[0].current_revision().unwrap().id, revision);
+                assert_eq!(again.states[0].tally.reviews, 2);
+                assert!(commands::approve(&w.store, "move", revision).is_err());
+            }
+            let _ = fs::remove_dir_all(&w.root);
+        }
+    }
+
+    #[test]
+    fn action_uses_only_published_files_and_requires_the_approved_checkout() {
+        let agents = Scripted {
+            calls: Mutex::new(Vec::new()),
+            act: |id, req, _| {
+                let out = req.outputs_dir.unwrap();
+                fs::create_dir(out.join("lib")).unwrap();
+                fs::write(out.join("lib/value"), "approved").unwrap();
+                fs::write(out.join("apply.ps1"), r#"Get-Content "$PSScriptRoot/lib/value" | Set-Content marker"#).unwrap();
+                worked(id)
+            },
+        };
+        for case in ["edited", "corrupt", "missing", "other-branch", "moved", "dirty"] {
+            let w = world(&format!("action-{case}"), vec![card("act", "P0")], |_| {});
+            let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
+            let v = settle(&w, &mut l);
+            let rev = v.states[0].current_revision().unwrap();
+            commands::approve(&w.store, "act", &rev.id).unwrap();
+            let out = w.store.outputs_dir("act", &rev.id);
+            let blob = w.store.outputs_card_dir("act").join(".objects").join(&rev.revision.outputs["lib/value"]);
+            match case {
+                "edited" => {
+                    fs::write(out.join("apply.ps1"), "'replacement' | Set-Content marker").unwrap();
+                    fs::write(out.join("lib/value"), "replacement").unwrap();
+                    assert!(w.store.read_output("act", &rev.id, "apply.ps1").unwrap().0.starts_with(b"Get-Content"));
+                    assert_eq!(w.store.read_output("act", &rev.id, "lib/value").unwrap().0, b"approved");
+                }
+                "corrupt" => fs::write(blob, "replacement").unwrap(),
+                "missing" => fs::remove_file(blob).unwrap(),
+                "other-branch" => { git(&w.repo, &["checkout", "-b", "other"]).unwrap(); }
+                "moved" => write_commit(&w.repo, "later", "new landing"),
+                "dirty" => fs::write(w.repo.join("shared.txt"), "local changes").unwrap(),
+                _ => unreachable!(),
+            }
+            let result = settle(&w, &mut l);
+            if case == "edited" {
+                assert!(result.states[0].is_done(), "{:?}", result.states[0].stage);
+                assert_eq!(fs::read_to_string(w.repo.join("marker")).unwrap().trim(), "approved");
+            } else {
+                assert!(matches!(result.states[0].stage, Stage::Decide { .. }), "{case}");
+                assert!(!w.repo.join("marker").exists(), "{case}");
+            }
+            let _ = fs::remove_dir_all(&w.root);
+        }
+    }
+}
+
 /// Write a check command that commits `file` on `main` in `w.repo` the first time it runs,
 /// simulating an outside landing while a merge batch is being checked.
 fn write_move_base_check(w: &World, file: &str, body: &str) -> Vec<String> {
@@ -581,6 +789,14 @@ fn a_moved_base_during_merge_checks_retries_the_merge_without_spending_a_try() {
         assert_eq!(v.states[i].remaining, before[i], "{id} spent a try on moved base");
         assert_eq!(v.states[i].tally.lost, 0);
         assert_eq!(v.states[i].tally.merges, 2);
+        let detail = commands::card(&w.store, id).unwrap();
+        assert_eq!(detail.branch.commits.iter().map(|(_, s)| s.clone()).collect::<Vec<_>>(), [format!("{id}.txt")]);
+        assert!(detail.branch.diffstat.contains(&format!("{id}.txt")));
+        assert!(detail.branch.diffstat.contains("1 file changed"), "{}", detail.branch.diffstat);
+        let tip = git(&w.repo, &["rev-parse", "main"]).unwrap();
+        assert_eq!(detail.state.landing(), Some(tip.as_str()));
+        let own = git(&w.repo, &["rev-parse", if i == 0 { "main^1" } else { "main" }]).unwrap();
+        assert_eq!(detail.state.current_revision().unwrap().effects.contribution.as_ref(), Some(&own));
         let journal = w.store.journal(id).unwrap();
         assert!(journal.iter().any(|e| matches!(e.event, Event::Released { .. })), "{id} missing Released");
         assert!(
@@ -701,7 +917,7 @@ fn worker_and_reviewer_summaries_are_saved_in_the_journal() {
     assert!(matches!(stage(&v, "sum"), Stage::Done { landed: Some(_), .. }), "{:?}", stage(&v, "sum"));
     let detail = commands::card(&w.store, "sum").unwrap();
     let worked = detail.journal.iter().find_map(|e| match &e.event {
-        Event::Finished { outcome: Outcome::Revision { summary, .. }, .. } => Some(summary.as_str()),
+        Event::Finished { outcome: Outcome::Revision(r), .. } => Some(r.summary.as_str()),
         _ => None,
     });
     let approved = detail.journal.iter().find_map(|e| match &e.event {
@@ -958,10 +1174,10 @@ fn report_card_ends_with_outputs_and_no_merge_without_any_upfront_choice() {
     assert_eq!(git(&w.repo, &["rev-parse", "main"]).unwrap(), base_before);
 
     let job_v1 = v.states[0].last_work_job.clone().expect("recorded last_work_job");
-    assert_eq!(w.store.list_outputs("inv", &job_v1), vec!["mockup.html", "report.md"]);
+    assert_eq!(v.states[0].current_revision().unwrap().revision.outputs.keys().collect::<Vec<_>>(), vec!["mockup.html", "report.md"]);
     let detail_v1 = commands::card(&w.store, "inv").unwrap();
     let recorded_v1 = detail_v1.journal.iter().rev().find_map(|e| match &e.event {
-        Event::Finished { outcome: Outcome::Revision { outputs, .. }, .. } => Some(outputs.clone()),
+        Event::Finished { outcome: Outcome::Revision(r), .. } => Some(r.outputs.keys().cloned().collect::<Vec<_>>()),
         _ => None,
     });
     assert_eq!(recorded_v1, Some(vec!["mockup.html".to_string(), "report.md".to_string()]));
@@ -976,7 +1192,7 @@ fn report_card_ends_with_outputs_and_no_merge_without_any_upfront_choice() {
     assert_ne!(job_v2, job_v1);
     assert_eq!(w.store.read_output("inv", &job_v1, "report.md").unwrap().0, b"# Findings v1\n");
     assert_eq!(w.store.read_output("inv", &job_v2, "report.md").unwrap().0, b"# Findings v2\nWith chart.\n");
-    assert_eq!(w.store.list_outputs("inv", &job_v2), vec!["chart.png", "mockup.html", "report.md"]);
+    assert_eq!(v2.states[0].current_revision().unwrap().revision.outputs.keys().collect::<Vec<_>>(), vec!["chart.png", "mockup.html", "report.md"]);
 
     let log = turns.lock().unwrap();
     assert_eq!(log.len(), 3);
@@ -1036,6 +1252,7 @@ fn reopening_a_done_card_cuts_a_fresh_branch_from_base_and_lands_again() {
     assert!(!git(&w.repo, &["branch"]).unwrap().contains("orch/a"));
 
     write_commit(&w.repo, "other.txt", "unrelated change\n");
+    let reopened_base = git(&w.repo, &["rev-parse", "HEAD"]).unwrap();
 
     assert!(commands::grant(&w.store, "a", None).is_err());
     assert!(commands::grant(&w.store, "a", Some("   ".into())).is_err());
@@ -1060,7 +1277,7 @@ fn reopening_a_done_card_cuts_a_fresh_branch_from_base_and_lands_again() {
     assert_eq!((calls[3].0, calls[3].1.as_deref()), (true, Some("sess-rev")));
     assert_eq!(calls[3].2, vec![shot.name]);
     assert!(calls[3].3.contains("handle empty list edge case"));
-    assert!(calls[3].3.contains("git diff main...HEAD"), "reopened review must diff against base: {}", calls[3].3);
+    assert!(calls[3].3.contains(&format!("git diff {reopened_base}...HEAD")), "reopened review must diff against base: {}", calls[3].3);
 
     let detail = commands::card(&w.store, "a").unwrap();
     assert!(detail.branch.diffstat.contains("a.txt") && !detail.branch.diffstat.contains("other.txt"), "{}", detail.branch.diffstat);
@@ -1113,10 +1330,10 @@ fn combined_change_outputs_and_action_runs_gates_merge_after_merge_and_apply_in_
     assert!(!w.repo.join("schema.txt").exists(), "nothing merged before player OK");
     assert!(!w.repo.join("applied.txt").exists(), "nothing applied before player OK");
     let cur = v1.states[0].current_revision().unwrap();
-    assert_eq!(cur.revision.outputs, vec!["apply.ps1", "report.md"]);
+    assert_eq!(cur.revision.outputs.keys().collect::<Vec<_>>(), vec!["apply.ps1", "report.md"]);
     assert!(cur.revision.plan.as_ref().unwrap().description.contains("after_merge_marker.txt"));
 
-    let rev_id = cur.revision.id.clone();
+    let rev_id = cur.id.clone();
     assert!(commands::approve(&w.store, "mig", "wrong-rev").is_err(), "stale approval refused");
     commands::approve(&w.store, "mig", &rev_id).unwrap();
 
@@ -1126,6 +1343,7 @@ fn combined_change_outputs_and_action_runs_gates_merge_after_merge_and_apply_in_
     };
     assert!(app.ok && app.output.contains("Migration applied cleanly"), "{app:?}");
     assert_eq!(app.at, commit, "apply ran at the exact landed commit");
+    assert_eq!(commit, git(&w.repo, &["rev-parse", "HEAD"]).unwrap());
     assert!(w.repo.join("applied.txt").exists());
     let kinds: Vec<JobKind> = l.jobs.iter().map(|(k, _)| *k).collect();
     assert_eq!(
@@ -1159,7 +1377,7 @@ fn failed_after_merge_blocks_apply_and_goes_to_decide_until_granted() {
     let mut l = Inline { agents: &ActAgent, crash: vec![], jobs: vec![] };
     let v1 = settle(&w, &mut l);
     assert_eq!(*stage(&v1, "amfail"), Stage::Gate { gate: Gate::Player });
-    let rev_id = v1.states[0].current_revision().unwrap().revision.id.clone();
+    let rev_id = v1.states[0].current_revision().unwrap().id.clone();
     commands::approve(&w.store, "amfail", &rev_id).unwrap();
 
     // AfterMerge fails -> Decide; Apply MUST NOT have run!
@@ -1173,19 +1391,28 @@ fn failed_after_merge_blocks_apply_and_goes_to_decide_until_granted() {
     assert_eq!(detail.branch.commits.len(), 1, "{:?}", detail.branch);
     assert!(detail.branch.diffstat.contains("code.txt"), "{}", detail.branch.diffstat);
 
-    // Fix the after-merge command and grant with no answer -> retries AfterMerge, then runs Apply -> Done.
+    // An intervening landing must block even a repaired setup on a blank grant.
+    let original = git(&w.repo, &["rev-parse", "main"]).unwrap();
+    write_commit(&w.repo, "later.txt", "another landing");
+    let later = git(&w.repo, &["rev-parse", "main"]).unwrap();
     w.store
         .edit_queue(|q| {
-            q.policy.after_merge = vec![vec!["cmd".into(), "/C".into(), "echo ok".into()]];
+            q.policy.after_merge = vec![vec!["cmd".into(), "/C".into(), "echo ok > setup.txt".into()]];
             Ok(())
         })
         .unwrap();
+    commands::grant(&w.store, "amfail", None).unwrap();
+    let blocked = settle(&w, &mut l);
+    assert!(matches!(stage(&blocked, "amfail"), Stage::Decide { reason } if reason.contains(&original) && reason.contains(&later)));
+    assert!(!w.repo.join("setup.txt").exists() && !w.repo.join("applied.txt").exists());
+
+    git(&w.repo, &["reset", "--hard", &original]).unwrap();
     commands::grant(&w.store, "amfail", None).unwrap();
     let v3 = settle(&w, &mut l);
     assert!(matches!(stage(&v3, "amfail"), Stage::Done { landed: Some(_), applied: Some(a) } if a.ok), "{:?}", stage(&v3, "amfail"));
     assert!(w.repo.join("applied.txt").exists());
     let kinds: Vec<JobKind> = l.jobs.iter().map(|(k, _)| *k).collect();
-    assert_eq!(kinds, vec![JobKind::Work, JobKind::Check, JobKind::Merge, JobKind::AfterMerge, JobKind::AfterMerge, JobKind::Apply]);
+    assert_eq!(kinds, vec![JobKind::Work, JobKind::Check, JobKind::Merge, JobKind::AfterMerge, JobKind::AfterMerge, JobKind::AfterMerge, JobKind::Apply]);
     let _ = fs::remove_dir_all(&w.root);
 }
 
@@ -1205,7 +1432,7 @@ fn failed_apply_goes_to_decide_without_retrying() {
     let mut l = Inline { agents: &BadApplyAgent, crash: vec![], jobs: vec![] };
     let v1 = settle(&w, &mut l);
     assert_eq!(*stage(&v1, "badact"), Stage::Gate { gate: Gate::Player });
-    let rev_id = v1.states[0].current_revision().unwrap().revision.id.clone();
+    let rev_id = v1.states[0].current_revision().unwrap().id.clone();
     commands::approve(&w.store, "badact", &rev_id).unwrap();
     let v2 = settle(&w, &mut l);
     assert!(matches!(stage(&v2, "badact"), Stage::Decide { reason } if reason.contains("partial work")), "{:?}", stage(&v2, "badact"));
@@ -1234,7 +1461,8 @@ fn merge_reuses_checks_for_the_same_base_and_head() {
     let runs = fs::read_to_string(&marker).unwrap().lines().count();
     assert_eq!(runs, 1, "check ran once during Check and was skipped by Merge fast path");
 
-    // Replay must still show the same landing after a policy edit.
+    // A newly assigned reviewer cannot reopen a landing.
+    commands::assign(&w.store, "fp", &wc_orch::model::Roles { reviewer: Some("claude".into()), ..Default::default() }).unwrap();
     w.store
         .edit_queue(|q| {
             q.policy.after_merge = vec![vec!["cmd".into(), "/C".into(), "echo late".into()]];
@@ -1243,6 +1471,7 @@ fn merge_reuses_checks_for_the_same_base_and_head() {
         .unwrap();
     let v_after = View::read(&w.store).unwrap();
     assert_eq!(stage(&v_after, "fp"), stage(&v, "fp"));
+    assert_eq!(v_after.states, v.states);
     let _ = fs::remove_file(&marker);
     let _ = fs::remove_dir_all(&w.root);
 }
@@ -1285,7 +1514,7 @@ fn stopped_and_lost_runs_count_their_tokens() {
     }
     impl Launcher for Resilient<'_> {
         fn launch(&mut self, store: &Store, job: &JobSpec) -> anyhow::Result<()> {
-            self.jobs.push(job.kind);
+            self.jobs.push(job.kind());
             let _ = exec::run(store, job, self.agents);
             Ok(())
         }
@@ -1335,8 +1564,8 @@ fn player_ok_flag_gates_both_code_changes_and_outputs_before_finishing() {
     assert_eq!(*stage(&v1, "rep-ok"), Stage::Gate { gate: Gate::Player });
     assert!(!w.repo.join("code.txt").exists(), "code change waits for OK before merging");
 
-    let code_rev = v1.states[0].current_revision().unwrap().revision.id.clone();
-    let rep_rev = v1.states[1].current_revision().unwrap().revision.id.clone();
+    let code_rev = v1.states[0].current_revision().unwrap().id.clone();
+    let rep_rev = v1.states[1].current_revision().unwrap().id.clone();
     commands::approve(&w.store, "code-ok", &code_rev).unwrap();
     commands::approve(&w.store, "rep-ok", &rep_rev).unwrap();
 

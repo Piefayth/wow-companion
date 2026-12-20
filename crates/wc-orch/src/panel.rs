@@ -240,13 +240,12 @@ fn clip(s: &str, limit: usize) -> String {
 mod tests {
     use super::*;
     use crate::{
-        machine::{Rules, TaskState},
+        machine::TaskState,
         model::Task,
     };
 
     fn card(id: &str, stage: Stage, slot: Option<&str>, since: u64) -> CardStatus {
-        let r = Rules { tries: 3, max_batch: 4, has_reviewer: false, player: false };
-        let mut state = TaskState::new(&r);
+        let mut state = TaskState::new(3);
         state.stage = stage;
         state.slot = slot.map(String::from);
         CardStatus {

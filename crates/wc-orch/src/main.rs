@@ -139,7 +139,9 @@ enum Cmd {
         brief_file: Option<PathBuf>,
     },
     Priority { id: String, priority: String },
-    /// Which agents, models and efforts work and review a card.
+    /// Adopt the assigned reviewer (or no review) for an idle pending revision.
+    UpdateReview { id: String, revision: String },
+    /// Set agents, models and efforts for future revisions.
     Assign {
         id: String,
         #[command(flatten)]
@@ -298,7 +300,7 @@ fn main() -> Result<()> {
                 None => commands::card(&store, &id)?
                     .state
                     .current_revision()
-                    .map(|r| r.revision.id.clone())
+                    .map(|r| r.id.clone())
                     .with_context(|| format!("{id} has no revision to approve"))?,
             };
             commands::approve(&store, &id, &rev)?;
@@ -339,6 +341,7 @@ fn main() -> Result<()> {
             commands::edit_brief(&store, &id, title.as_deref(), brief.as_deref())?;
         }
         Cmd::Priority { id, priority } => commands::set_priority(&store, &id, &priority)?,
+        Cmd::UpdateReview { id, revision } => commands::update_review(&store, &id, &revision)?,
         Cmd::Assign { id, roles } => commands::assign(&store, &id, &roles.into())?,
         Cmd::Defaults { roles } => commands::set_defaults(&store, &roles.into())?,
         Cmd::Slots { n } => commands::set_slots(&store, n)?,

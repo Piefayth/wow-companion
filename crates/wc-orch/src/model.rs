@@ -41,7 +41,7 @@ pub struct Policy {
     pub prepare: Vec<String>,
     /// Inside a worktree, where `prepare` puts the tools; first on the PATH of agents and checks.
     pub tool_dir: String,
-    /// Commands a branch must pass, in order. `{base}` is replaced by the base branch and `{head}`
+    /// Commands a branch must pass, in order. `{base}` is replaced by the resolved base commit and `{head}`
     /// by the commit under judgment, so a check judges that change and nothing else. A failing
     /// card is checked again on base with the same `{head}`, which tells its fault from base's.
     pub checks: Vec<Vec<String>>,
@@ -170,7 +170,7 @@ impl Roles {
     }
 }
 
-fn ps1(script: &str) -> Vec<String> {
+pub(crate) fn ps1(script: &str) -> Vec<String> {
     ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script].map(String::from).to_vec()
 }
 

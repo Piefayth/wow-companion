@@ -5,15 +5,16 @@
 //! - `jobs/<job>.json`: the runner, describing one job for the process that runs it.
 //! - `slots/<slot>.json`: the job running in that slot, while it runs.
 //! - `logs/<job>.log`: a job's full command output.
-//! - `outputs/<id>/<job>/*`: one Work job's output files, seeded from the card's previous Work
-//!   job and frozen when the job ends.
+//! - `outputs/<id>/<job>/`: Work's scratch copy. Published files live under `.objects`
+//!   and are named by the digests in the revision.
 use crate::{
-    machine::{Event, Rules, TaskState},
-    model::{Policy, QueueFile, Task},
+    machine::{APPLY_SCRIPT, ActionPlan, Event, Outcome, Outputs, TaskState},
+    model::{QueueFile, Task},
 };
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
+use sha2::Sha256;
 use std::{
     fs::{self, File, OpenOptions},
     io::Write,
@@ -119,15 +120,6 @@ pub struct SlotLive {
 
 pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
-}
-
-pub fn rules(task: &Task, policy: &Policy) -> Rules {
-    Rules {
-        tries: policy.tries,
-        max_batch: policy.max_batch,
-        has_reviewer: task.roles.reviewer.is_some(),
-        player: task.player,
-    }
 }
 
 impl Store {
@@ -251,9 +243,9 @@ impl Store {
             .collect()
     }
 
-    pub fn state(&self, task: &Task, policy: &Policy) -> Result<TaskState> {
-        let entries = self.journal(&task.id)?;
-        Ok(TaskState::fold(&rules(task, policy), entries.iter().map(|e| &e.event)))
+    pub fn state(&self, id: &str) -> Result<TaskState> {
+        let entries = self.journal(id)?;
+        Ok(TaskState::fold(entries.iter().map(|e| &e.event)))
     }
 
     pub fn record(&self, id: &str, event: Event) -> Result<()> {
@@ -368,62 +360,93 @@ impl Store {
         self.outputs_card_dir(id).join(job)
     }
 
-    /// Create a fresh outputs directory for `(id, job)`, seeded with a copy of `seed_from_job`'s
-    /// outputs when present.
-    pub fn prepare_outputs_dir(&self, id: &str, job: &str, seed_from_job: Option<&str>) -> Result<PathBuf> {
+    /// Each turn starts from the previous publication, even after a reopen.
+    pub fn prepare_outputs_dir(&self, id: &str, job: &str, seed: Option<&str>) -> Result<PathBuf> {
         if !safe_segment(id) || !safe_segment(job) {
             bail!("invalid outputs path");
         }
         let dir = self.outputs_dir(id, job);
-        fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
-        if let Some(prev) = seed_from_job
-            && safe_segment(prev)
-            && prev != job
-        {
-            let prev_dir = self.outputs_dir(id, prev);
-            if prev_dir.is_dir() {
-                copy_outputs_tree(&prev_dir, &dir)?;
-            }
+        fs::create_dir_all(self.outputs_card_dir(id))?;
+        fs::create_dir(&dir)?;
+        if let Some(prev) = seed {
+            self.restore(id, &self.publication(id, prev)?, &dir)?;
         }
         Ok(dir)
     }
 
-    /// Sorted relative paths (using `/`) of every regular non-hidden file under
-    /// `outputs/<id>/<job>/`. Symlinks are skipped.
-    pub fn list_outputs(&self, id: &str, job: &str) -> Vec<String> {
+    /// Capture each file once. Only the manifest in a completed Work event publishes it.
+    pub fn capture_outputs(&self, id: &str, job: &str, summary: &str) -> Result<(Outputs, Option<ActionPlan>)> {
         if !safe_segment(id) || !safe_segment(job) {
-            return Vec::new();
+            bail!("invalid outputs path");
         }
-        let root = self.outputs_dir(id, job);
-        if !root.is_dir() {
-            return Vec::new();
-        }
-        let mut out = Vec::new();
-        collect_outputs(&root, &root, &mut out);
-        out.sort();
-        out
+        let dir = self.outputs_dir(id, job);
+        let objects = self.outputs_card_dir(id).join(".objects");
+        fs::create_dir_all(&objects)?;
+        let mut files = Outputs::new();
+        let mut plan = None;
+        visit_outputs(&dir, &mut |path| {
+            let name = path.strip_prefix(&dir)?.to_str().context("non-UTF8 output")?.replace('\\', "/");
+            let bytes = fs::read(path)?;
+            if name == APPLY_SCRIPT && !summary.trim().is_empty() && !std::str::from_utf8(&bytes)?.trim().is_empty() {
+                plan = Some(ActionPlan { description: summary.to_owned() });
+            }
+            let hash = content_hash(&bytes);
+            let object = objects.join(&hash);
+            if !object.exists() {
+                write_atomic(&object, &bytes)?;
+            }
+            files.insert(name, hash);
+            Ok(())
+        })?;
+        Ok((files, plan))
     }
 
-    /// Read one output file and its MIME type; rejects traversal, hidden segments, and symlinks
-    /// escaping `outputs/<id>/<job>/`.
-    pub fn read_output(&self, id: &str, job: &str, rel_path: &str) -> Result<(Vec<u8>, &'static str)> {
-        if !safe_segment(id) || !safe_segment(job) || rel_path.is_empty() || rel_path.contains(['\\', '\0']) {
+    fn publication(&self, id: &str, job: &str) -> Result<Outputs> {
+        if !safe_segment(id) || !safe_segment(job) {
             bail!("invalid output path");
         }
-        let mut joined = self.outputs_dir(id, job);
-        for seg in rel_path.split('/') {
-            if !safe_segment(seg) {
+        self.journal(id)?.into_iter().find_map(|entry| match entry.event {
+            Event::Finished { job: j, outcome: Outcome::Revision(r), .. } if j == job => Some(r.outputs),
+            _ => None,
+        }).context("no published outputs")
+    }
+
+    fn object(&self, id: &str, hash: &str) -> Result<Vec<u8>> {
+        if !safe_segment(id) || !safe_segment(hash) {
+            bail!("invalid output object");
+        }
+        let bytes = fs::read(self.outputs_card_dir(id).join(".objects").join(hash))?;
+        if content_hash(&bytes) != hash {
+            bail!("published output {hash} is corrupt");
+        }
+        Ok(bytes)
+    }
+
+    fn restore(&self, id: &str, files: &Outputs, dir: &Path) -> Result<()> {
+        for (name, hash) in files {
+            if !name.split('/').all(safe_segment) {
                 bail!("invalid output path");
             }
-            joined.push(seg);
+            let path = dir.join(name);
+            fs::create_dir_all(path.parent().context("missing output directory")?)?;
+            fs::write(path, self.object(id, hash)?)?;
         }
-        let base = fs::canonicalize(self.outputs_dir(id, job)).with_context(|| format!("missing outputs for {id}/{job}"))?;
-        let target = fs::canonicalize(&joined).with_context(|| format!("missing output {id}/{job}/{rel_path}"))?;
-        if !target.starts_with(&base) || !target.is_file() {
-            bail!("invalid output path");
+        Ok(())
+    }
+
+    pub fn action_dir(&self, id: &str, files: &Outputs) -> Result<tempfile::TempDir> {
+        if !files.contains_key(APPLY_SCRIPT) {
+            bail!("approved action has no {APPLY_SCRIPT}");
         }
-        let bytes = fs::read(&target).with_context(|| format!("reading output {id}/{job}/{rel_path}"))?;
-        Ok((bytes, output_mime(rel_path)))
+        let dir = tempfile::tempdir_in(self.outputs_card_dir(id))?;
+        self.restore(id, files, dir.path())?;
+        Ok(dir)
+    }
+
+    pub fn read_output(&self, id: &str, job: &str, name: &str) -> Result<(Vec<u8>, &'static str)> {
+        let files = self.publication(id, job)?;
+        let hash = files.get(name).context("missing output")?;
+        Ok((self.object(id, hash)?, output_mime(name)))
     }
 
     pub fn attachments_dir(&self, id: &str) -> PathBuf {
@@ -667,45 +690,24 @@ fn output_mime(name: &str) -> &'static str {
     }
 }
 
-fn copy_outputs_tree(src: &Path, dst: &Path) -> Result<()> {
-    for entry in fs::read_dir(src).with_context(|| format!("reading {}", src.display()))? {
+fn content_hash(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn visit_outputs(dir: &Path, capture: &mut impl FnMut(&Path) -> Result<()>) -> Result<()> {
+    for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let ft = entry.file_type()?;
-        let Some(name) = entry.file_name().to_str().map(String::from) else { continue };
-        if !safe_segment(&name) {
+        if !safe_segment(entry.file_name().to_str().context("non-UTF8 output")?) {
             continue;
         }
-        let to = dst.join(&name);
         if ft.is_dir() {
-            fs::create_dir_all(&to)?;
-            copy_outputs_tree(&entry.path(), &to)?;
+            visit_outputs(&entry.path(), capture)?;
         } else if ft.is_file() {
-            fs::copy(entry.path(), &to)?;
+            capture(&entry.path())?;
         }
     }
     Ok(())
-}
-
-fn collect_outputs(root: &Path, dir: &Path, out: &mut Vec<String>) {
-    let Ok(entries) = fs::read_dir(dir) else { return };
-    for entry in entries.flatten() {
-        let Ok(ft) = entry.file_type() else { continue };
-        let Some(name) = entry.file_name().to_str().map(String::from) else { continue };
-        if !safe_segment(&name) {
-            continue;
-        }
-        let path = entry.path();
-        if ft.is_dir() {
-            collect_outputs(root, &path, out);
-        } else if ft.is_file()
-            && let Ok(rel) = path.strip_prefix(root)
-        {
-            let parts: Vec<&str> = rel.components().filter_map(|c| c.as_os_str().to_str()).collect();
-            if !parts.is_empty() {
-                out.push(parts.join("/"));
-            }
-        }
-    }
 }
 
 fn attachment_seq(name: &str) -> Option<u32> {
@@ -788,9 +790,9 @@ fn short_hash(bytes: &[u8]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use crate::machine::{JobKind, Outcome, Stage};
+    use crate::machine::{JobKind, Stage};
 
     pub fn temp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("wc-orch-{name}-{}", std::process::id()));
@@ -801,25 +803,24 @@ mod tests {
     #[test]
     fn the_journal_is_the_state() -> Result<()> {
         let store = Store::open(temp("journal"))?;
-        let task = Task { id: "a".into(), title: "A".into(), ..Default::default() };
-        let policy = Policy::default();
         store.record("a", Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() })?;
         store.record("a", Event::Finished {
             job: "1".into(),
-            outcome: Outcome::Revision {
+            outcome: Outcome::Revision(crate::machine::Revision {
+                branch: "orch/a".into(), base: "b".into(), requirements: Default::default(),
                 session: None,
                 head: "h".into(),
                 ahead: 1,
                 diff: crate::machine::DiffStat::default(),
                 summary: String::new(),
                 attachments: vec![],
-                outputs: vec![],
+                outputs: Default::default(),
                 plan: None,
                 spec_hash: None,
-            },
+            }),
             tokens: 0,
         })?;
-        assert_eq!(store.state(&task, &policy)?.stage, Stage::Gate { gate: crate::model::Gate::Checks });
+        assert_eq!(store.state("a")?.stage, Stage::Gate { gate: crate::model::Gate::Checks });
         assert_eq!(store.journal("a")?.len(), 2);
         assert!(store.journal("missing")?.is_empty());
         Ok(())
@@ -938,6 +939,18 @@ mod tests {
         Ok(())
     }
 
+    pub(crate) fn publish(store: &Store, id: &str, job: &str) -> Result<Vec<String>> {
+        let (outputs, plan) = store.capture_outputs(id, job, "description")?;
+        let names = outputs.keys().cloned().collect();
+        let revision = crate::machine::Revision {
+            branch: format!("orch/{id}"), base: "base".into(), requirements: Default::default(),
+            session: None, head: "head".into(), ahead: 0, diff: Default::default(),
+            summary: "description".into(), attachments: vec![], outputs, plan, spec_hash: None,
+        };
+        store.record(id, Event::Finished { job: job.into(), outcome: Outcome::Revision(revision), tokens: 0 })?;
+        Ok(names)
+    }
+
     #[test]
     fn outputs_seed_list_read_and_guard_paths() -> Result<()> {
         let store = Store::open(temp("outputs"))?;
@@ -946,13 +959,13 @@ mod tests {
         fs::create_dir_all(j1.join("sub"))?;
         fs::write(j1.join("sub").join("shot.png"), b"\x89PNG\r\n\x1a\npng")?;
         fs::write(j1.join(".hidden"), "ignored")?;
-        assert_eq!(store.list_outputs("c1", "job-1"), vec!["report.md", "sub/shot.png"]);
+        assert_eq!(publish(&store, "c1", "job-1")?, vec!["report.md", "sub/shot.png"]);
 
         // Seeding job-2 copies job-1's files and keeps job-1 frozen when job-2 edits them.
         let j2 = store.prepare_outputs_dir("c1", "job-2", Some("job-1"))?;
         fs::write(j2.join("report.md"), "# v2\n")?;
         fs::write(j2.join("demo.html"), "<h1>hi</h1>")?;
-        assert_eq!(store.list_outputs("c1", "job-2"), vec!["demo.html", "report.md", "sub/shot.png"]);
+        assert_eq!(publish(&store, "c1", "job-2")?, vec!["demo.html", "report.md", "sub/shot.png"]);
         assert_eq!(store.read_output("c1", "job-1", "report.md")?, (b"# v1\n".to_vec(), "text/markdown; charset=utf-8"));
         assert_eq!(store.read_output("c1", "job-2", "report.md")?, (b"# v2\n".to_vec(), "text/markdown; charset=utf-8"));
         assert_eq!(store.read_output("c1", "job-2", "demo.html")?, (b"<h1>hi</h1>".to_vec(), "text/html; charset=utf-8"));

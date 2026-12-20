@@ -4,9 +4,8 @@
 //! - **Revisions** are immutable Work outcomes identified by their job id; each Work job produces
 //!   commits (`ahead > 0`), player-facing files in `$WC_ORCH_OUTPUTS`, and/or an `apply.ps1` plan
 //!   (an empty run or incomplete `apply.ps1` spends a try back to Work).
-//! - **Gates** (`checks`, `review`, `player`), derived from the revision (plus `rules.has_reviewer`
-//!   and `rules.player`) in fixed cost order, cast votes naming the revision they judged. A new
-//!   revision starts with no votes; an `apply.ps1` plan always requires `Gate::Player`.
+//! - **Gates** follow the requirements recorded by Work. A new revision starts without votes.
+//!   An action always requires the player's OK.
 //! - **Effects** (`merge` when `ahead > 0`, after-merge commands when owed, then `apply` when
 //!   `plan` is present), run once every gate has passed, finishing in `Done`.
 //!
@@ -29,9 +28,9 @@ pub const APPLY_SCRIPT: &str = "apply.ps1";
 pub enum JobKind {
     /// The worker agent produces a revision (commits, outputs, and/or action plan).
     Work,
-    /// The branch is synced with base and checked against the policy's checks.
+    /// Check synchronizes a detached revision with a resolved base commit.
     Check,
-    /// A reviewer agent inspects the branch and casts a vote.
+    /// A reviewer inspects the checked commit and casts a vote.
     Review,
     /// The card is merged with others onto base, checked, and landed.
     Merge,
@@ -57,11 +56,37 @@ pub struct Session {
     pub id: String,
 }
 
-/// The plan an `action` card produces: an executable `apply.ps1` in `$WC_ORCH_OUTPUTS` plus the
-/// worker's plain-language description of what it will do.
+/// The exact reviewer selected for this revision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reviewer {
+    pub agent: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Requirements {
+    pub reviewer: Option<Reviewer>,
+    pub player: bool,
+}
+
+impl From<&crate::model::Task> for Requirements {
+    fn from(task: &crate::model::Task) -> Self {
+        let roles = &task.roles;
+        Self {
+            player: task.player,
+            reviewer: roles.reviewer.as_ref().map(|agent| Reviewer {
+                agent: agent.clone(), model: roles.review_model.clone(), effort: roles.review_effort.clone(),
+            }),
+        }
+    }
+}
+
+/// Published relative paths and their SHA-256 content identifiers.
+pub type Outputs = BTreeMap<String, String>;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActionPlan {
-    pub script: String,
     pub description: String,
 }
 
@@ -76,7 +101,7 @@ pub struct Judged {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApplyResult {
     pub revision: JobId,
-    /// Commit checked out in the main repo when `apply.ps1` ran (the landed commit or base tip).
+    /// Required checkout commit, including when verification stopped the action.
     pub at: String,
     pub ok: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -203,7 +228,10 @@ impl WorktreeChanges {
 /// An immutable snapshot produced by one completed Work job, identified by that job's id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Revision {
-    pub id: JobId,
+    pub branch: String,
+    pub base: String,
+    pub requirements: Requirements,
+    pub spec_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<Session>,
     pub head: String,
@@ -216,8 +244,8 @@ pub struct Revision {
     pub summary: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub outputs: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub outputs: Outputs,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<ActionPlan>,
 }
@@ -236,19 +264,15 @@ impl Produced {
         self.change || self.outputs || self.action
     }
 
-    /// Gates required for what was produced, in fixed cost order (`Checks < Review < Player`).
-    /// Single owner of gate derivation:
-    /// - commits (`change`) → `Checks`, plus `Review` when `rules.has_reviewer`;
-    /// - `apply.ps1` plan (`action`) or `rules.player` → `Player`.
-    pub fn gates(self, rules: &Rules) -> BTreeSet<Gate> {
+    fn gates(self, requirements: &Requirements) -> BTreeSet<Gate> {
         let mut out = BTreeSet::new();
         if self.change {
             out.insert(Gate::Checks);
-            if rules.has_reviewer {
+            if requirements.reviewer.is_some() {
                 out.insert(Gate::Review);
             }
         }
-        if self.action || rules.player {
+        if self.action || requirements.player {
             out.insert(Gate::Player);
         }
         out
@@ -258,10 +282,9 @@ impl Produced {
 impl Revision {
     /// Derive what this revision produced (the single owner used by the engine, panel, and board).
     pub fn produced(&self) -> Produced {
-        let script = self.plan.as_ref().map_or(APPLY_SCRIPT, |p| p.script.as_str());
         Produced {
             change: self.ahead > 0,
-            outputs: self.outputs.iter().any(|f| f != script && f != APPLY_SCRIPT),
+            outputs: self.outputs.keys().any(|f| f != APPLY_SCRIPT),
             action: self.plan.is_some(),
         }
     }
@@ -270,6 +293,9 @@ impl Revision {
 /// Completed (and pending) effects for a revision.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct EffectsState {
+    /// This card's merge commit. The shared landing tip is the checkout for effects.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contribution: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub landed: Option<String>,
     /// True when the `Merged` event owed after-merge commands at landing time.
@@ -285,6 +311,7 @@ pub struct EffectsState {
 /// Constructing a new `RevisionState` starts with empty `votes` and empty `effects` by construction.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RevisionState {
+    pub id: JobId,
     #[serde(flatten)]
     pub revision: Revision,
     pub votes: BTreeMap<Gate, GateVote>,
@@ -292,8 +319,16 @@ pub struct RevisionState {
 }
 
 impl RevisionState {
-    pub fn new(revision: Revision) -> Self {
-        Self { revision, votes: BTreeMap::new(), effects: EffectsState::default() }
+    pub fn new(id: JobId, revision: Revision) -> Self {
+        Self { id, revision, votes: BTreeMap::new(), effects: EffectsState::default() }
+    }
+
+    pub fn apply_target(&self) -> Option<&str> {
+        if self.revision.produced().change {
+            self.effects.landed.as_deref()
+        } else {
+            Some(&self.revision.base)
+        }
     }
 
     pub fn vote(&self, gate: Gate) -> Option<&GateVote> {
@@ -309,24 +344,7 @@ impl RevisionState {
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum Outcome {
     /// The worker ended its turn and produced an immutable revision (identified by the job id).
-    Revision {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        session: Option<Session>,
-        head: String,
-        ahead: u32,
-        #[serde(default, skip_serializing_if = "DiffStat::is_empty")]
-        diff: DiffStat,
-        #[serde(default, skip_serializing_if = "String::is_empty")]
-        summary: String,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        attachments: Vec<String>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        outputs: Vec<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        plan: Option<ActionPlan>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        spec_hash: Option<String>,
-    },
+    Revision(Revision),
     /// The agent exited badly (a crash, a refusal for quota, a bad flag).
     AgentFailed { session: Option<Session>, reason: String },
     /// A machine gate (Check or Review) cast its vote on `revision`.
@@ -354,11 +372,10 @@ pub enum Outcome {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spec_hash: Option<String>,
     },
-    /// The merge effect landed onto base at `commit`. `after_merge` records whether
-    /// `policy.after_merge` was non-empty at landing time so history never depends on later policy
-    /// edits.
+    /// The member's merge commit and the shared checkout for setup and Apply.
     Merged {
         commit: String,
+        contribution: String,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         after_merge: bool,
     },
@@ -379,7 +396,7 @@ pub enum Outcome {
 impl Outcome {
     fn fits(&self, kind: JobKind) -> bool {
         match self {
-            Self::Revision { .. } => kind == JobKind::Work,
+            Self::Revision(_) => kind == JobKind::Work,
             Self::AgentFailed { .. } => matches!(kind, JobKind::Work | JobKind::Review),
             Self::Vote { gate: Gate::Checks, .. } | Self::BaseBroken { .. } => kind == JobKind::Check,
             Self::Vote { gate: Gate::Review, .. } | Self::NoVerdict { .. } => kind == JobKind::Review,
@@ -398,9 +415,10 @@ fn is_zero(n: &u64) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
-    /// A human opens the card again with a fresh budget, optionally telling the worker something
-    /// (required when revising at `Gate::Player` or reopening `Done`).
-    Granted { answer: Option<String> },
+    /// Start the initial budget or grant another one with optional feedback.
+    Granted { tries: u32, answer: Option<String> },
+    /// Explicitly adopt a different reviewer for this pending revision.
+    ReviewChanged { revision: JobId, reviewer: Option<Reviewer> },
     /// A human OKs the revision waiting at `Gate::Player`. Ignored unless it names the current revision.
     Approved { revision: JobId },
     /// A human stops the card; the running job is killed and its result ignored.
@@ -565,6 +583,8 @@ impl SessionMemory {
 pub struct TaskState {
     #[serde(flatten)]
     pub stage: Stage,
+    /// Zero until the first grant is journaled.
+    pub budget: u32,
     /// Tries left in this grant.
     pub remaining: u32,
     pub running: Option<Running>,
@@ -588,29 +608,18 @@ pub struct TaskState {
     /// The latest completed Work job across cycles, used to seed the next Work job's `$WC_ORCH_OUTPUTS`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_work_job: Option<JobId>,
-    /// Most cards this card may be merged with; halves on each failed batch.
+    /// Retry ceiling after a failed merge. The scheduler applies the current policy cap.
     pub batch_limit: usize,
     pub backlog: Vec<String>,
     pub tally: Tally,
 }
 
-/// Fixed for a card while its journal is folded.
-#[derive(Debug, Clone)]
-pub struct Rules {
-    pub tries: u32,
-    pub max_batch: usize,
-    /// Card has a reviewer assigned (adds `Gate::Review` when a revision has commits).
-    pub has_reviewer: bool,
-    /// Player asked to OK the card before running effects or finishing (`task.player`).
-    pub player: bool,
-}
-
 impl TaskState {
-    /// A card with no journal: waiting for its first work job, which costs its first try.
-    pub fn new(rules: &Rules) -> Self {
+    pub fn new(tries: u32) -> Self {
         Self {
             stage: Stage::Work,
-            remaining: rules.tries.max(1) - 1,
+            budget: tries,
+            remaining: tries.saturating_sub(1),
             running: None,
             slot: None,
             worker_session: SessionMemory::default(),
@@ -620,16 +629,16 @@ impl TaskState {
             revisions: Vec::new(),
             work_reason: WorkReason::Implement,
             last_work_job: None,
-            batch_limit: rules.max_batch.max(1),
+            batch_limit: usize::MAX,
             backlog: Vec::new(),
             tally: Tally::default(),
         }
     }
 
-    pub fn fold<'a>(rules: &Rules, events: impl IntoIterator<Item = &'a Event>) -> Self {
-        let mut s = Self::new(rules);
+    pub fn fold<'a>(events: impl IntoIterator<Item = &'a Event>) -> Self {
+        let mut s = Self::new(0);
         for e in events {
-            s.apply(rules, e);
+            s.apply(e);
         }
         s
     }
@@ -644,9 +653,17 @@ impl TaskState {
         self.current_revision().map_or(Produced::default(), |r| r.revision.produced())
     }
 
-    /// Resolved gates for this card, derived through the single owner `Produced::gates`.
-    pub fn gates(&self, rules: &Rules) -> Vec<Gate> {
-        self.produced().gates(rules).into_iter().collect()
+    pub fn gates(&self) -> Vec<Gate> {
+        let Some(r) = self.current_revision() else { return Vec::new() };
+        r.revision.produced().gates(&r.revision.requirements).into_iter().collect()
+    }
+
+    pub fn reviewer(&self) -> Option<&Reviewer> {
+        self.current_revision()?.revision.requirements.reviewer.as_ref()
+    }
+
+    pub fn landing(&self) -> Option<&str> {
+        self.current_revision()?.effects.landed.as_deref()
     }
 
     /// The `(base, head)` pair judged by the current revision's passing checks vote.
@@ -697,13 +714,13 @@ impl TaskState {
         let Some(cur) = self.current_revision() else {
             return Err("has no revision to approve");
         };
-        if cur.revision.id != revision {
+        if cur.id != revision {
             return Err("has moved on to a newer revision; refresh and review the latest one");
         }
         Ok(())
     }
 
-    /// Ok when `Event::Granted { answer }` reopens/revises the card with a fresh budget.
+    /// Validate a request to reopen or revise.
     pub fn can_grant(&self, answer: Option<&str>) -> Result<(), &'static str> {
         let openable = matches!(
             self.stage,
@@ -727,7 +744,13 @@ impl TaskState {
         Ok(())
     }
 
-    pub fn apply(&mut self, rules: &Rules, event: &Event) {
+    pub fn can_change_review(&self, revision: &str) -> bool {
+        self.running.is_none()
+            && matches!(self.stage, Stage::Gate { gate: Gate::Checks | Gate::Review })
+            && self.current_revision().is_some_and(|r| r.id == revision)
+    }
+
+    pub fn apply(&mut self, event: &Event) {
         match event {
             Event::Approved { revision } => {
                 if self.can_approve(revision).is_err() {
@@ -736,10 +759,17 @@ impl TaskState {
                 if let Some(cur) = self.revisions.last_mut() {
                     cur.votes.insert(Gate::Player, GateVote::PlayerApproved);
                 }
-                self.advance(rules);
+                self.advance();
             }
-            Event::Granted { answer } => {
-                if self.can_grant(answer.as_deref()).is_err() {
+            Event::ReviewChanged { revision, reviewer } => {
+                if self.can_change_review(revision) {
+                    self.revisions.last_mut().expect("pending revision").revision.requirements.reviewer.clone_from(reviewer);
+                    self.advance();
+                }
+            }
+            Event::Granted { tries, answer } => {
+                let initial = self.budget == 0 && self.stage == Stage::Work && self.tally.work == 0;
+                if !initial && self.can_grant(answer.as_deref()).is_err() {
                     return;
                 }
                 let answered = answer.as_deref().map(str::trim).filter(|a| !a.is_empty());
@@ -782,8 +812,8 @@ impl TaskState {
                     }
                     _ => {}
                 }
-                self.remaining = rules.tries.max(1) - 1;
-                self.batch_limit = rules.max_batch.max(1);
+                self.budget = (*tries).max(1);
+                self.remaining = self.budget - 1;
                 self.answers.extend(answered.map(String::from));
                 if answered.is_some() {
                     self.work_reason = WorkReason::Answer;
@@ -792,7 +822,7 @@ impl TaskState {
                     if let Some(cur) = self.revisions.last_mut() {
                         cur.effects.after_merge_ok = None;
                     }
-                    self.advance(rules);
+                    self.advance();
                     return;
                 }
                 // A base break was never the worker's fault: the card goes straight back to its
@@ -876,7 +906,7 @@ impl TaskState {
                     self.spend(stage, format!("The {kind:?} job reported an outcome for another kind of job."));
                     return;
                 }
-                self.finish(rules, job, outcome);
+                self.finish(job, outcome);
             }
         }
     }
@@ -888,26 +918,13 @@ impl TaskState {
         self.running.take().map(|r| r.kind)
     }
 
-    fn finish(&mut self, rules: &Rules, job: &str, outcome: &Outcome) {
+    fn finish(&mut self, job: &str, outcome: &Outcome) {
         match outcome {
-            Outcome::Revision { session, head, ahead, diff, summary, attachments, outputs, plan, spec_hash } => {
-                // Only a turn that ended surely read its prompt; a lost or failed one hears the
-                // answers, sees the attachments, and sees the updated brief again.
-                self.worker_session.record_turn(session, &self.slot, self.answers.len(), attachments, spec_hash.as_deref());
+            Outcome::Revision(rev) => {
+                self.worker_session.record_turn(&rev.session, &self.slot, self.answers.len(), &rev.attachments, rev.spec_hash.as_deref());
                 self.last_work_job = Some(job.to_string());
-                let rev = Revision {
-                    id: job.to_string(),
-                    session: session.clone(),
-                    head: head.clone(),
-                    ahead: *ahead,
-                    diff: *diff,
-                    summary: summary.clone(),
-                    attachments: attachments.clone(),
-                    outputs: outputs.clone(),
-                    plan: plan.clone(),
-                };
                 let produced = rev.produced();
-                let incomplete_action = rev.outputs.iter().any(|f| f == APPLY_SCRIPT) && !produced.action;
+                let incomplete_action = rev.outputs.contains_key(APPLY_SCRIPT) && !produced.action;
                 let missing = if incomplete_action {
                     Some("You wrote `apply.ps1` in $WC_ORCH_OUTPUTS, but either the script is empty or your closing message had no plain-language description of what it will do.")
                 } else if !produced.any() {
@@ -915,15 +932,14 @@ impl TaskState {
                 } else {
                     None
                 };
-                // Pushing a fresh RevisionState guarantees empty votes and empty effects by construction.
-                self.revisions.push(RevisionState::new(rev));
+                self.revisions.push(RevisionState::new(job.into(), rev.clone()));
                 if let Some(msg) = missing {
                     self.work_reason = WorkReason::Retry;
                     self.feedback.push(msg.into());
                     self.spend(Stage::Work, format!("{msg}\nNo tries are left."));
                     return;
                 }
-                self.advance(rules);
+                self.advance();
             }
             Outcome::AgentFailed { session, reason } => {
                 let stage = self.stage.clone();
@@ -940,7 +956,8 @@ impl TaskState {
                 if *gate == Gate::Review {
                     self.review_session.record_turn(session, &self.slot, self.answers.len(), attachments, spec_hash.as_deref());
                 }
-                let matches_current = self.revisions.last().is_some_and(|r| r.revision.id == *revision);
+                let matches_current = self.current_revision().is_some_and(|r| r.id == *revision)
+                    && (*gate != Gate::Review || verdict.judged() == self.checks_judged());
                 if !matches_current {
                     let stage = self.stage.clone();
                     self.spend(stage, format!("A {gate:?} vote arrived for stale revision {revision}."));
@@ -952,7 +969,7 @@ impl TaskState {
                 match verdict {
                     Verdict::Pass { backlog, .. } => {
                         self.backlog.extend(backlog.iter().cloned());
-                        self.advance(rules);
+                        self.advance();
                     }
                     Verdict::Fail { items, report, log, backlog, .. } => {
                         self.backlog.extend(backlog.iter().cloned());
@@ -981,12 +998,13 @@ impl TaskState {
                 self.review_session.record_turn(session, &self.slot, self.answers.len(), attachments, spec_hash.as_deref());
                 self.spend(Stage::Gate { gate: Gate::Review }, "The reviewer gave no verdict and no tries are left.".into());
             }
-            Outcome::Merged { commit, after_merge } => {
+            Outcome::Merged { commit, contribution, after_merge } => {
                 if let Some(cur) = self.revisions.last_mut() {
                     cur.effects.landed = Some(commit.clone());
+                    cur.effects.contribution = Some(contribution.clone());
                     cur.effects.after_merge_owed = *after_merge;
                 }
-                self.advance(rules);
+                self.advance();
             }
             Outcome::MergeFailed { size, report, log } => {
                 if *size > 1 && self.batch_limit > 1 {
@@ -1004,7 +1022,7 @@ impl TaskState {
                     cur.effects.after_merge_ok = Some(*ok);
                 }
                 if *ok {
-                    self.advance(rules);
+                    self.advance();
                 } else {
                     // Base has already moved; stop in Decide so the player inspects before any
                     // subsequent Apply runs or before retrying after-merge.
@@ -1015,11 +1033,13 @@ impl TaskState {
                 }
             }
             Outcome::Applied(result) => {
-                let matches_current = self.revisions.last().is_some_and(|r| r.revision.id == result.revision);
+                let matches_current = self.current_revision().is_some_and(|r| {
+                    r.id == result.revision && Some(result.at.as_str()) == r.apply_target()
+                });
                 if !matches_current {
                     self.slot = None;
                     self.stage = Stage::Decide {
-                        reason: format!("Apply reported a result for revision {}, which is not current.", result.revision),
+                        reason: format!("Unexpected Apply result for revision {} at {}.", result.revision, result.at),
                     };
                     return;
                 }
@@ -1027,7 +1047,7 @@ impl TaskState {
                     cur.effects.applied = Some(result.clone());
                 }
                 if result.ok {
-                    self.advance(rules);
+                    self.advance();
                 } else {
                     // A failed apply goes to Decide, never back to the worker: a side effect may
                     // have half-happened and must not be retried unseen.
@@ -1044,13 +1064,13 @@ impl TaskState {
     }
 
     /// Advance the current revision to the next unsatisfied gate, the next unrun effect, or `Done`.
-    fn advance(&mut self, rules: &Rules) {
+    fn advance(&mut self) {
         let Some(rev) = self.revisions.last() else {
             self.stage = Stage::Work;
             return;
         };
         let produced = rev.revision.produced();
-        for gate in produced.gates(rules) {
+        for gate in self.gates() {
             if !rev.has_pass(gate) {
                 if gate == Gate::Player {
                     self.slot = None;
@@ -1060,7 +1080,7 @@ impl TaskState {
             }
         }
         if produced.change && rev.effects.landed.is_none() {
-            self.batch_limit = rules.max_batch.max(1);
+            self.batch_limit = usize::MAX;
             self.stage = Stage::Effect { effect: EffectKind::Merge };
             return;
         }
@@ -1138,18 +1158,15 @@ impl TaskState {
 mod tests {
     use super::*;
 
-    fn rules_for(player: bool, has_reviewer: bool) -> Rules {
-        Rules { tries: 3, max_batch: 4, has_reviewer, player }
+    fn rules_for(player: bool, review: bool) -> Requirements {
+        Requirements {
+            player,
+            reviewer: review.then(|| Reviewer { agent: "claude".into(), model: None, effort: None }),
+        }
     }
 
-    fn all_rules() -> Vec<Rules> {
-        let mut out = Vec::new();
-        for player in [false, true] {
-            for has_reviewer in [false, true] {
-                out.push(rules_for(player, has_reviewer));
-            }
-        }
-        out
+    fn all_rules() -> [Requirements; 4] {
+        [rules_for(false, false), rules_for(false, true), rules_for(true, false), rules_for(true, true)]
     }
 
     /// Every non-empty combination of `(has_change, has_outputs, has_action)` a Work run can produce.
@@ -1163,7 +1180,7 @@ mod tests {
         (true, true, true),
     ];
 
-    fn produced_outcome(change: bool, outputs: bool, action: bool) -> Outcome {
+    fn produced_outcome(r: &Requirements, change: bool, outputs: bool, action: bool) -> Outcome {
         let mut files = Vec::new();
         if outputs {
             files.push("report.md".into());
@@ -1171,7 +1188,7 @@ mod tests {
         if action {
             files.push(APPLY_SCRIPT.into());
         }
-        rev_outcome(u32::from(change), files, action.then(sample_plan))
+        rev_outcome(r, u32::from(change), files, action.then(sample_plan))
     }
 
     /// Machine progress between releases, ordered by tries, stage, batch limit and idleness.
@@ -1195,34 +1212,37 @@ mod tests {
     }
 
     fn sample_plan() -> ActionPlan {
-        ActionPlan { script: APPLY_SCRIPT.into(), description: "Run migration".into() }
+        ActionPlan { description: "Run migration".into() }
     }
 
-    fn rev_outcome(ahead: u32, outputs: Vec<String>, plan: Option<ActionPlan>) -> Outcome {
-        Outcome::Revision {
+    fn rev_outcome(r: &Requirements, ahead: u32, outputs: Vec<String>, plan: Option<ActionPlan>) -> Outcome {
+        Outcome::Revision(Revision {
+            branch: "orch/test".into(),
+            base: "b".into(),
+            requirements: r.clone(),
             session: Some(Session { worker: "codex".into(), id: "sess".into() }),
             head: "h1".into(),
             ahead,
             diff: DiffStat::default(),
             summary: "did work".into(),
             attachments: vec![],
-            outputs,
+            outputs: outputs.into_iter().map(|f| (f, "digest".into())).collect(),
             plan,
             spec_hash: None,
-        }
+        })
     }
 
-    fn outcomes(kind: JobKind, rev_id: &str) -> Vec<Outcome> {
+    fn outcomes(rules: &Requirements, kind: JobKind, rev_id: &str) -> Vec<Outcome> {
         let s = || Some(Session { worker: "codex".into(), id: "sess".into() });
         let judged = || Judged { base: "b".into(), head: "h1".into() };
         match kind {
             JobKind::Work => {
                 let mut work = vec![
-                    rev_outcome(0, vec![], None),
-                    rev_outcome(0, vec![APPLY_SCRIPT.into()], None),
+                    rev_outcome(rules, 0, vec![], None),
+                    rev_outcome(rules, 0, vec![APPLY_SCRIPT.into()], None),
                     Outcome::AgentFailed { session: s(), reason: "quota".into() },
                 ];
-                work.extend(PRODUCED_COMBOS.iter().map(|&(c, o, a)| produced_outcome(c, o, a)));
+                work.extend(PRODUCED_COMBOS.iter().map(|&(c, o, a)| produced_outcome(rules, c, o, a)));
                 work
             }
             JobKind::Check => vec![
@@ -1280,8 +1300,8 @@ mod tests {
             ],
             JobKind::Merge => {
                 let mut v = vec![
-                    Outcome::Merged { commit: "c".into(), after_merge: false },
-                    Outcome::Merged { commit: "c".into(), after_merge: true },
+                    Outcome::Merged { commit: "c".into(), contribution: "c".into(), after_merge: false },
+                    Outcome::Merged { commit: "c".into(), contribution: "c".into(), after_merge: true },
                 ];
                 for size in 1..=4 {
                     v.push(Outcome::MergeFailed { size, report: "x".into(), log: "l".into() });
@@ -1299,19 +1319,22 @@ mod tests {
         }
     }
 
-    fn seed_revision_for_stage(rules: &Rules, stage: &Stage) -> Option<RevisionState> {
+    fn seed_revision_for_stage(rules: &Requirements, stage: &Stage) -> Option<RevisionState> {
         if *stage == Stage::Work {
             return None;
         }
-        let mut r = RevisionState::new(Revision {
-            id: "rev-1".into(),
+        let mut r = RevisionState::new("rev-1".into(), Revision {
+            branch: "orch/test".into(),
+            base: "b".into(),
+            spec_hash: None,
+            requirements: rules.clone(),
             session: None,
             head: "h1".into(),
             ahead: 1,
             diff: DiffStat::default(),
             summary: "ok".into(),
             attachments: vec![],
-            outputs: vec!["report.md".into(), APPLY_SCRIPT.into()],
+            outputs: ["report.md", APPLY_SCRIPT].map(|f| (f.into(), "digest".into())).into(),
             plan: Some(sample_plan()),
         });
         let gates = r.revision.produced().gates(rules);
@@ -1346,7 +1369,7 @@ mod tests {
         Some(r)
     }
 
-    fn all_states(rules: &Rules) -> Vec<TaskState> {
+    fn all_states(rules: &Requirements) -> Vec<TaskState> {
         let mut stages = vec![
             Stage::Work,
             Stage::Gate { gate: Gate::Checks },
@@ -1354,15 +1377,15 @@ mod tests {
             Stage::Effect { effect: EffectKind::AfterMerge },
             Stage::Effect { effect: EffectKind::Apply },
         ];
-        if rules.has_reviewer {
+        if rules.reviewer.is_some() {
             stages.push(Stage::Gate { gate: Gate::Review });
         }
         let mut out = Vec::new();
         for stage in stages {
-            for remaining in 0..rules.tries {
-                for batch_limit in 1..=rules.max_batch {
+            for remaining in 0..3 {
+                for batch_limit in 1..=4 {
                     for running in [false, true] {
-                        let mut s = TaskState::new(rules);
+                        let mut s = TaskState::new(3);
                         s.stage = stage.clone();
                         s.remaining = remaining;
                         s.batch_limit = batch_limit;
@@ -1384,7 +1407,7 @@ mod tests {
         out
     }
 
-    fn machine_events(s: &TaskState) -> Vec<Event> {
+    fn machine_events(rules: &Requirements, s: &TaskState) -> Vec<Event> {
         let Some(running) = &s.running else {
             return vec![Event::Launched { job: "j".into(), kind: s.next_job().unwrap(), slot: "slot-1".into() }];
         };
@@ -1394,9 +1417,9 @@ mod tests {
             events.push(Event::Released { job: job.clone() });
         }
         // Include mismatched outcomes too. The fold must make progress even on a bad result.
-        let rev_id = s.current_revision().map_or("rev-1", |r| r.revision.id.as_str());
+        let rev_id = s.current_revision().map_or("rev-1", |r| r.id.as_str());
         for kind in [JobKind::Work, JobKind::Check, JobKind::Review, JobKind::Merge, JobKind::AfterMerge, JobKind::Apply] {
-            for outcome in outcomes(kind, rev_id) {
+            for outcome in outcomes(rules, kind, rev_id) {
                 events.push(Event::Finished { job: job.clone(), outcome, tokens: 0 });
             }
         }
@@ -1409,9 +1432,9 @@ mod tests {
             let mut covered = BTreeSet::new();
             for s in all_states(&rules) {
                 let before = rank(&s).unwrap();
-                for event in machine_events(&s) {
+                for event in machine_events(&rules, &s) {
                     let mut t = s.clone();
-                    t.apply(&rules, &event);
+                    t.apply(&event);
                     if matches!(event, Event::Released { .. }) {
                         assert_eq!(t, TaskState { running: None, ..s.clone() });
                         assert_eq!(t.next_job(), Some(JobKind::Merge));
@@ -1440,12 +1463,12 @@ mod tests {
         let rules = rules_for(true, true);
         for s in all_states(&rules) {
             for e in [
-                Event::Finished { job: "other".into(), outcome: Outcome::Merged { commit: "c".into(), after_merge: false }, tokens: 0 },
+                Event::Finished { job: "other".into(), outcome: Outcome::Merged { commit: "c".into(), contribution: "c".into(), after_merge: false }, tokens: 0 },
                 Event::Lost { job: "other".into(), tokens: 0 },
                 Event::Released { job: "other".into() },
             ] {
                 let mut t = s.clone();
-                t.apply(&rules, &e);
+                t.apply(&e);
                 assert_eq!(t, s);
             }
         }
@@ -1457,7 +1480,7 @@ mod tests {
         for s in all_states(&rules).into_iter().filter(|s| s.running.is_none()) {
             for kind in [JobKind::Work, JobKind::Check, JobKind::Review, JobKind::Merge, JobKind::AfterMerge, JobKind::Apply] {
                 let mut t = s.clone();
-                t.apply(&rules, &Event::Launched { job: "j".into(), kind, slot: "slot-1".into() });
+                t.apply(&Event::Launched { job: "j".into(), kind, slot: "slot-1".into() });
                 assert_eq!(t.running.is_some(), s.next_job() == Some(kind));
             }
         }
@@ -1468,7 +1491,7 @@ mod tests {
         for rules in all_rules() {
             for &(change, outputs, action) in PRODUCED_COMBOS {
                 use Gate::*;
-                let expected: &[Gate] = match (change, rules.has_reviewer, action || rules.player) {
+                let expected: &[Gate] = match (change, rules.reviewer.is_some(), action || rules.player) {
                     (false, _, false) => &[],
                     (false, _, true) => &[Player],
                     (true, false, false) => &[Checks],
@@ -1477,7 +1500,7 @@ mod tests {
                     (true, true, true) => &[Checks, Review, Player],
                 };
                 for after_merge in [false, true] {
-                    let mut s = TaskState::new(&rules);
+                    let mut s = TaskState::new(3);
                     let mut seq = 0u32;
                     let mut visited = Vec::new();
                     loop {
@@ -1494,8 +1517,8 @@ mod tests {
                             }
                             Stage::Gate { gate: Gate::Player } => {
                                 assert!(!s.holds_slot(), "player gate releases worktree slot");
-                                let rev = s.current_revision().unwrap().revision.id.clone();
-                                s.apply(&rules, &Event::Approved { revision: rev });
+                                let rev = s.current_revision().unwrap().id.clone();
+                                s.apply(&Event::Approved { revision: rev });
                             }
                             _ => {
                                 if matches!(s.stage, Stage::Effect { .. }) {
@@ -1504,10 +1527,10 @@ mod tests {
                                 seq += 1;
                                 let job = format!("j{seq}");
                                 let kind = s.next_job().expect("expected job");
-                                s.apply(&rules, &Event::Launched { job: job.clone(), kind, slot: "slot-1".into() });
-                                let rev_id = s.current_revision().map_or(job.as_str(), |r| r.revision.id.as_str()).to_string();
+                                s.apply(&Event::Launched { job: job.clone(), kind, slot: "slot-1".into() });
+                                let rev_id = s.current_revision().map_or(job.as_str(), |r| r.id.as_str()).to_string();
                                 let outcome = match kind {
-                                    JobKind::Work => produced_outcome(change, outputs, action),
+                                    JobKind::Work => produced_outcome(&rules, change, outputs, action),
                                     JobKind::Check => Outcome::Vote {
                                         gate: Gate::Checks,
                                         revision: rev_id,
@@ -1524,13 +1547,13 @@ mod tests {
                                         attachments: vec![],
                                         spec_hash: None,
                                     },
-                                    JobKind::Merge => Outcome::Merged { commit: "m1".into(), after_merge },
+                                    JobKind::Merge => Outcome::Merged { commit: "m1".into(), contribution: "m1".into(), after_merge },
                                     JobKind::AfterMerge => Outcome::AfterMerged { ok: true, output: "ok".into(), log: "l".into() },
-                                    JobKind::Apply => Outcome::Applied(ApplyResult { revision: rev_id, at: "m1".into(), ok: true, output: "applied".into(), log: "l".into() }),
+                                    JobKind::Apply => Outcome::Applied(ApplyResult { revision: rev_id, at: if change { "m1" } else { "b" }.into(), ok: true, output: "applied".into(), log: "l".into() }),
                                 };
-                                s.apply(&rules, &Event::Finished { job, outcome, tokens: 0 });
+                                s.apply(&Event::Finished { job, outcome, tokens: 0 });
                                 if kind == JobKind::Work {
-                                    assert_eq!(s.gates(&rules), expected, "{rules:?} ({change},{outputs},{action})");
+                                    assert_eq!(s.gates(), expected, "{rules:?} ({change},{outputs},{action})");
                                 }
                             }
                         }
@@ -1546,18 +1569,18 @@ mod tests {
         let r = rules_for(false, false);
 
         // Producing nothing spends a try and returns to Work.
-        let mut s = TaskState::new(&r);
+        let mut s = TaskState::new(3);
         let before = s.remaining;
-        s.apply(&r, &Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() });
-        s.apply(&r, &Event::Finished { job: "j1".into(), outcome: rev_outcome(0, vec![], None), tokens: 0 });
+        s.apply(&Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() });
+        s.apply(&Event::Finished { job: "j1".into(), outcome: rev_outcome(&r, 0, vec![], None), tokens: 0 });
         assert_eq!(s.stage, Stage::Work);
         assert_eq!(s.remaining, before - 1);
         assert!(s.feedback[0].contains("produced nothing"), "{:?}", s.feedback);
 
         // Writing apply.ps1 without a valid plan (empty script or missing description) spends a try.
-        let mut s2 = TaskState::new(&r);
-        s2.apply(&r, &Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() });
-        s2.apply(&r, &Event::Finished { job: "j1".into(), outcome: rev_outcome(0, vec![APPLY_SCRIPT.into()], None), tokens: 0 });
+        let mut s2 = TaskState::new(3);
+        s2.apply(&Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() });
+        s2.apply(&Event::Finished { job: "j1".into(), outcome: rev_outcome(&r, 0, vec![APPLY_SCRIPT.into()], None), tokens: 0 });
         assert_eq!(s2.stage, Stage::Work);
         assert_eq!(s2.remaining, before - 1);
         assert!(s2.feedback[0].contains("apply.ps1"), "{:?}", s2.feedback);
@@ -1566,11 +1589,11 @@ mod tests {
     #[test]
     fn stale_player_ok_is_ignored_and_new_revision_clears_votes() {
         let r = rules_for(true, true);
-        let mut s = TaskState::new(&r);
-        s.apply(&r, &Event::Launched { job: "rev1".into(), kind: JobKind::Work, slot: "slot-1".into() });
-        s.apply(&r, &Event::Finished { job: "rev1".into(), outcome: rev_outcome(1, vec![], None), tokens: 0 });
-        s.apply(&r, &Event::Launched { job: "c1".into(), kind: JobKind::Check, slot: "slot-1".into() });
-        s.apply(&r, &Event::Finished {
+        let mut s = TaskState::new(3);
+        s.apply(&Event::Launched { job: "rev1".into(), kind: JobKind::Work, slot: "slot-1".into() });
+        s.apply(&Event::Finished { job: "rev1".into(), outcome: rev_outcome(&r, 1, vec![], None), tokens: 0 });
+        s.apply(&Event::Launched { job: "c1".into(), kind: JobKind::Check, slot: "slot-1".into() });
+        s.apply(&Event::Finished {
             job: "c1".into(),
             outcome: Outcome::Vote {
                 gate: Gate::Checks,
@@ -1584,8 +1607,8 @@ mod tests {
         });
         assert_eq!(s.checks_judged(), Some(&Judged { base: "b0".into(), head: "h1".into() }));
 
-        s.apply(&r, &Event::Launched { job: "r1".into(), kind: JobKind::Review, slot: "slot-1".into() });
-        s.apply(&r, &Event::Finished {
+        s.apply(&Event::Launched { job: "r1".into(), kind: JobKind::Review, slot: "slot-1".into() });
+        s.apply(&Event::Finished {
             job: "r1".into(),
             outcome: Outcome::Vote {
                 gate: Gate::Review,
@@ -1601,21 +1624,21 @@ mod tests {
 
         // Stale approval naming another revision is ignored.
         let before = s.clone();
-        s.apply(&r, &Event::Approved { revision: "rev0".into() });
+        s.apply(&Event::Approved { revision: "rev0".into() });
         assert_eq!(s, before);
 
         // Revise with feedback -> new revision has NO votes by construction!
-        s.apply(&r, &Event::Granted { answer: Some("tweak copy".into()) });
+        s.apply(&Event::Granted { tries: 3, answer: Some("tweak copy".into()) });
         assert_eq!(s.stage, Stage::Work);
-        s.apply(&r, &Event::Launched { job: "rev2".into(), kind: JobKind::Work, slot: "slot-1".into() });
-        s.apply(&r, &Event::Finished { job: "rev2".into(), outcome: rev_outcome(2, vec![], None), tokens: 0 });
+        s.apply(&Event::Launched { job: "rev2".into(), kind: JobKind::Work, slot: "slot-1".into() });
+        s.apply(&Event::Finished { job: "rev2".into(), outcome: rev_outcome(&r, 2, vec![], None), tokens: 0 });
         assert!(s.current_revision().unwrap().votes.is_empty(), "new revision starts with no votes");
         assert_eq!(s.checks_judged(), None);
         assert_eq!(s.stage, Stage::Gate { gate: Gate::Checks });
 
         // Even after rev2 reaches Player gate, an OK naming rev1 is still ignored; rev2 advances.
-        s.apply(&r, &Event::Launched { job: "c2".into(), kind: JobKind::Check, slot: "slot-1".into() });
-        s.apply(&r, &Event::Finished {
+        s.apply(&Event::Launched { job: "c2".into(), kind: JobKind::Check, slot: "slot-1".into() });
+        s.apply(&Event::Finished {
             job: "c2".into(),
             outcome: Outcome::Vote {
                 gate: Gate::Checks,
@@ -1627,8 +1650,8 @@ mod tests {
             },
             tokens: 0,
         });
-        s.apply(&r, &Event::Launched { job: "r2".into(), kind: JobKind::Review, slot: "slot-1".into() });
-        s.apply(&r, &Event::Finished {
+        s.apply(&Event::Launched { job: "r2".into(), kind: JobKind::Review, slot: "slot-1".into() });
+        s.apply(&Event::Finished {
             job: "r2".into(),
             outcome: Outcome::Vote {
                 gate: Gate::Review,
@@ -1640,28 +1663,28 @@ mod tests {
             },
             tokens: 0,
         });
-        s.apply(&r, &Event::Approved { revision: "rev1".into() });
+        s.apply(&Event::Approved { revision: "rev1".into() });
         assert_eq!(s.stage, Stage::Gate { gate: Gate::Player });
-        s.apply(&r, &Event::Approved { revision: "rev2".into() });
+        s.apply(&Event::Approved { revision: "rev2".into() });
         assert_eq!(s.stage, Stage::Effect { effect: EffectKind::Merge });
     }
 
     #[test]
     fn failed_or_lost_apply_goes_to_decide_never_back_to_worker() {
         let r = rules_for(false, false);
-        let mut s = TaskState::new(&r);
-        s.apply(&r, &Event::Launched { job: "rev1".into(), kind: JobKind::Work, slot: "slot-1".into() });
-        s.apply(&r, &Event::Finished { job: "rev1".into(), outcome: rev_outcome(0, vec![APPLY_SCRIPT.into()], Some(sample_plan())), tokens: 0 });
-        s.apply(&r, &Event::Approved { revision: "rev1".into() });
+        let mut s = TaskState::new(3);
+        s.apply(&Event::Launched { job: "rev1".into(), kind: JobKind::Work, slot: "slot-1".into() });
+        s.apply(&Event::Finished { job: "rev1".into(), outcome: rev_outcome(&r, 0, vec![APPLY_SCRIPT.into()], Some(sample_plan())), tokens: 0 });
+        s.apply(&Event::Approved { revision: "rev1".into() });
         assert_eq!(s.stage, Stage::Effect { effect: EffectKind::Apply });
         assert_eq!(s.remaining, 2, "plenty of tries left");
 
         // Failed apply goes directly to Decide even with tries remaining.
         let mut failed = s.clone();
-        failed.apply(&r, &Event::Launched { job: "a1".into(), kind: JobKind::Apply, slot: "apply".into() });
-        failed.apply(&r, &Event::Finished {
+        failed.apply(&Event::Launched { job: "a1".into(), kind: JobKind::Apply, slot: "apply".into() });
+        failed.apply(&Event::Finished {
             job: "a1".into(),
-            outcome: Outcome::Applied(ApplyResult { revision: "rev1".into(), at: "b0".into(), ok: false, output: "SQL error".into(), log: "a1.log".into() }),
+            outcome: Outcome::Applied(ApplyResult { revision: "rev1".into(), at: "b".into(), ok: false, output: "SQL error".into(), log: "a1.log".into() }),
             tokens: 0,
         });
         assert!(matches!(&failed.stage, Stage::Decide { reason } if reason.contains("SQL error")), "{:?}", failed.stage);
@@ -1669,19 +1692,19 @@ mod tests {
 
         // Lost apply also goes directly to Decide.
         let mut lost = s.clone();
-        lost.apply(&r, &Event::Launched { job: "a1".into(), kind: JobKind::Apply, slot: "apply".into() });
-        lost.apply(&r, &Event::Lost { job: "a1".into(), tokens: 0 });
+        lost.apply(&Event::Launched { job: "a1".into(), kind: JobKind::Apply, slot: "apply".into() });
+        lost.apply(&Event::Lost { job: "a1".into(), tokens: 0 });
         assert!(matches!(lost.stage, Stage::Decide { .. }));
     }
 
     #[test]
     fn after_merge_effect_runs_between_merge_and_apply_and_failure_goes_to_decide() {
         let r = rules_for(false, false);
-        let mut s = TaskState::new(&r);
-        s.apply(&r, &Event::Launched { job: "rev1".into(), kind: JobKind::Work, slot: "slot-1".into() });
-        s.apply(&r, &Event::Finished { job: "rev1".into(), outcome: rev_outcome(1, vec![APPLY_SCRIPT.into()], Some(sample_plan())), tokens: 0 });
-        s.apply(&r, &Event::Launched { job: "c1".into(), kind: JobKind::Check, slot: "slot-1".into() });
-        s.apply(&r, &Event::Finished {
+        let mut s = TaskState::new(3);
+        s.apply(&Event::Launched { job: "rev1".into(), kind: JobKind::Work, slot: "slot-1".into() });
+        s.apply(&Event::Finished { job: "rev1".into(), outcome: rev_outcome(&r, 1, vec![APPLY_SCRIPT.into()], Some(sample_plan())), tokens: 0 });
+        s.apply(&Event::Launched { job: "c1".into(), kind: JobKind::Check, slot: "slot-1".into() });
+        s.apply(&Event::Finished {
             job: "c1".into(),
             outcome: Outcome::Vote {
                 gate: Gate::Checks,
@@ -1693,32 +1716,32 @@ mod tests {
             },
             tokens: 0,
         });
-        s.apply(&r, &Event::Approved { revision: "rev1".into() });
+        s.apply(&Event::Approved { revision: "rev1".into() });
         assert_eq!(s.stage, Stage::Effect { effect: EffectKind::Merge });
 
         // Merging with `after_merge: false` skips AfterMerge regardless of current policy.
         let mut no_am = s.clone();
-        no_am.apply(&r, &Event::Launched { job: "m1".into(), kind: JobKind::Merge, slot: "merge".into() });
-        no_am.apply(&r, &Event::Finished { job: "m1".into(), outcome: Outcome::Merged { commit: "m1".into(), after_merge: false }, tokens: 0 });
+        no_am.apply(&Event::Launched { job: "m1".into(), kind: JobKind::Merge, slot: "merge".into() });
+        no_am.apply(&Event::Finished { job: "m1".into(), outcome: Outcome::Merged { commit: "m1".into(), contribution: "m1".into(), after_merge: false }, tokens: 0 });
         assert_eq!(no_am.stage, Stage::Effect { effect: EffectKind::Apply });
 
         // Merging with `after_merge: true` records the owed effect on the journal event.
-        s.apply(&r, &Event::Launched { job: "m1".into(), kind: JobKind::Merge, slot: "merge".into() });
-        s.apply(&r, &Event::Finished { job: "m1".into(), outcome: Outcome::Merged { commit: "m1".into(), after_merge: true }, tokens: 0 });
+        s.apply(&Event::Launched { job: "m1".into(), kind: JobKind::Merge, slot: "merge".into() });
+        s.apply(&Event::Finished { job: "m1".into(), outcome: Outcome::Merged { commit: "m1".into(), contribution: "m1".into(), after_merge: true }, tokens: 0 });
         assert_eq!(s.stage, Stage::Effect { effect: EffectKind::AfterMerge });
 
         // Failed after-merge goes to Decide, never running Apply or retrying unseen.
         let mut failed = s.clone();
-        failed.apply(&r, &Event::Launched { job: "am1".into(), kind: JobKind::AfterMerge, slot: "after-merge".into() });
-        failed.apply(&r, &Event::Finished { job: "am1".into(), outcome: Outcome::AfterMerged { ok: false, output: "bootstrap failed".into(), log: "am1.log".into() }, tokens: 0 });
+        failed.apply(&Event::Launched { job: "am1".into(), kind: JobKind::AfterMerge, slot: "after-merge".into() });
+        failed.apply(&Event::Finished { job: "am1".into(), outcome: Outcome::AfterMerged { ok: false, output: "bootstrap failed".into(), log: "am1.log".into() }, tokens: 0 });
         assert!(matches!(&failed.stage, Stage::Decide { reason } if reason.contains("bootstrap failed")));
         assert_eq!(failed.current_revision().unwrap().effects.after_merge_ok, Some(false));
 
         // Grant without answer retries AfterMerge; succeeding advances to Apply.
-        failed.apply(&r, &Event::Granted { answer: None });
+        failed.apply(&Event::Granted { tries: 3, answer: None });
         assert_eq!(failed.stage, Stage::Effect { effect: EffectKind::AfterMerge });
-        failed.apply(&r, &Event::Launched { job: "am2".into(), kind: JobKind::AfterMerge, slot: "after-merge".into() });
-        failed.apply(&r, &Event::Finished { job: "am2".into(), outcome: Outcome::AfterMerged { ok: true, output: "ok".into(), log: "am2.log".into() }, tokens: 0 });
+        failed.apply(&Event::Launched { job: "am2".into(), kind: JobKind::AfterMerge, slot: "after-merge".into() });
+        failed.apply(&Event::Finished { job: "am2".into(), outcome: Outcome::AfterMerged { ok: true, output: "ok".into(), log: "am2.log".into() }, tokens: 0 });
         assert_eq!(failed.stage, Stage::Effect { effect: EffectKind::Apply });
     }
 
@@ -1728,12 +1751,12 @@ mod tests {
         let w_sess = Some(Session { worker: "codex".into(), id: "w1".into() });
         let r_sess = Some(Session { worker: "claude".into(), id: "r1".into() });
         let mut s = TaskState::fold(
-            &r,
             &[
+                Event::Granted { tries: 3, answer: None },
                 Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-2".into() },
                 Event::Finished {
                     job: "j1".into(),
-                    outcome: Outcome::Revision { session: w_sess, head: "h1".into(), ahead: 1, diff: DiffStat::default(), summary: "v1".into(), attachments: vec![], outputs: vec![], plan: None, spec_hash: None },
+                    outcome: Outcome::Revision(crate::machine::Revision { branch: "orch/test".into(), base: "b".into(), requirements: r, session: w_sess, head: "h1".into(), ahead: 1, diff: DiffStat::default(), summary: "v1".into(), attachments: vec![], outputs: Default::default(), plan: None, spec_hash: None }),
                     tokens: 0,
                 },
                 Event::Launched { job: "j2".into(), kind: JobKind::Check, slot: "slot-2".into() },
@@ -1763,7 +1786,7 @@ mod tests {
                     tokens: 0,
                 },
                 Event::Launched { job: "j4".into(), kind: JobKind::Merge, slot: "merge".into() },
-                Event::Finished { job: "j4".into(), outcome: Outcome::Merged { commit: "m1".into(), after_merge: false }, tokens: 0 },
+                Event::Finished { job: "j4".into(), outcome: Outcome::Merged { commit: "m1".into(), contribution: "m1".into(), after_merge: false }, tokens: 0 },
             ],
         );
         assert_eq!(s.stage, Stage::Done { landed: Some("m1".into()), applied: None });
@@ -1772,11 +1795,11 @@ mod tests {
         assert!(s.can_grant(Some("fix empty input")).is_ok());
 
         let before = s.clone();
-        s.apply(&r, &Event::Granted { answer: None });
-        s.apply(&r, &Event::Granted { answer: Some(" \t\n ".into()) });
+        s.apply(&Event::Granted { tries: 3, answer: None });
+        s.apply(&Event::Granted { tries: 3, answer: Some(" \t\n ".into()) });
         assert_eq!(s, before);
 
-        s.apply(&r, &Event::Granted { answer: Some("fix empty input".into()) });
+        s.apply(&Event::Granted { tries: 3, answer: Some("fix empty input".into()) });
         assert_eq!(s.stage, Stage::Work);
         assert_eq!(s.remaining, 2);
         assert_eq!(s.work_reason, WorkReason::Answer);
@@ -1792,42 +1815,41 @@ mod tests {
     #[test]
     fn a_base_break_frees_the_slot_and_a_grant_rechecks_or_hands_the_answer_to_the_worker() {
         let r = rules_for(false, false);
-        let mut s = TaskState::new(&r);
+        let mut s = TaskState::new(3);
         for e in [
             Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() },
-            Event::Finished { job: "1".into(), outcome: rev_outcome(1, vec![], None), tokens: 0 },
+            Event::Finished { job: "1".into(), outcome: rev_outcome(&r, 1, vec![], None), tokens: 0 },
             Event::Launched { job: "2".into(), kind: JobKind::Check, slot: "slot-1".into() },
             Event::Finished { job: "2".into(), outcome: Outcome::BaseBroken { base: "b".into(), report: "x".into(), log: "l".into() }, tokens: 0 },
         ] {
-            s.apply(&r, &e);
+            s.apply(&e);
         }
         assert_eq!(s.slot, None);
         let mut recheck = s.clone();
-        recheck.apply(&r, &Event::Granted { answer: None });
+        recheck.apply(&Event::Granted { tries: 3, answer: None });
         assert_eq!((recheck.stage, recheck.slot), (Stage::Gate { gate: Gate::Checks }, None));
-        s.apply(&r, &Event::Granted { answer: Some("drop the shim".into()) });
+        s.apply(&Event::Granted { tries: 3, answer: Some("drop the shim".into()) });
         assert_eq!(s.stage, Stage::Work);
     }
 
     #[test]
     fn a_failed_batch_shrinks_until_the_card_merges_alone_and_release_spends_nothing() {
-        let r = rules_for(false, false);
-        let mut s = TaskState::new(&r);
+        let mut s = TaskState::new(3);
         s.slot = Some("slot-1".into());
         s.stage = Stage::Effect { effect: EffectKind::Merge };
-        s.apply(&r, &Event::Launched { job: "m".into(), kind: JobKind::Merge, slot: "merge".into() });
+        s.apply(&Event::Launched { job: "m".into(), kind: JobKind::Merge, slot: "merge".into() });
         let before = (s.remaining, s.tally.lost);
-        s.apply(&r, &Event::Released { job: "m".into() });
+        s.apply(&Event::Released { job: "m".into() });
         assert_eq!((s.stage.clone(), s.running.clone(), (s.remaining, s.tally.lost)), (Stage::Effect { effect: EffectKind::Merge }, None, before));
         assert_eq!(s.slot.as_deref(), Some("slot-1"));
 
         let mut sizes = Vec::new();
         for n in 0..3 {
             let job = format!("m{n}");
-            s.apply(&r, &Event::Launched { job: job.clone(), kind: JobKind::Merge, slot: "merge".into() });
-            let size = s.batch_limit;
+            s.apply(&Event::Launched { job: job.clone(), kind: JobKind::Merge, slot: "merge".into() });
+            let size = s.batch_limit.min(4);
             sizes.push(size);
-            s.apply(&r, &Event::Finished { job, outcome: Outcome::MergeFailed { size, report: "r".into(), log: "l".into() }, tokens: 0 });
+            s.apply(&Event::Finished { job, outcome: Outcome::MergeFailed { size, report: "r".into(), log: "l".into() }, tokens: 0 });
         }
         assert_eq!(sizes, vec![4, 2, 1]);
         assert_eq!(s.stage, Stage::Work);
@@ -1838,26 +1860,26 @@ mod tests {
     #[test]
     fn stop_parks_from_anywhere_but_done_and_ignores_late_results() {
         let r = rules_for(false, false);
-        let mut s = TaskState::new(&r);
-        s.apply(&r, &Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() });
-        s.apply(&r, &Event::Stopped { tokens: 0 });
+        let mut s = TaskState::new(3);
+        s.apply(&Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() });
+        s.apply(&Event::Stopped { tokens: 0 });
         assert_eq!(s.stage, Stage::Parked);
         let parked = s.clone();
-        s.apply(&r, &Event::Finished { job: "1".into(), outcome: rev_outcome(1, vec![], None), tokens: 0 });
+        s.apply(&Event::Finished { job: "1".into(), outcome: rev_outcome(&r, 1, vec![], None), tokens: 0 });
         assert_eq!(s, parked);
 
-        let mut done = TaskState::new(&r);
+        let mut done = TaskState::new(3);
         done.stage = Stage::Done { landed: Some("c".into()), applied: None };
-        done.apply(&r, &Event::Stopped { tokens: 0 });
+        done.apply(&Event::Stopped { tokens: 0 });
         assert!(done.is_done());
-        done.apply(&r, &Event::Archived);
+        done.apply(&Event::Archived);
         assert!(done.is_done(), "done cards cannot be archived to bypass reopen");
     }
 
     #[test]
     fn event_tokens_round_trip_and_older_entries_default_to_zero() {
-        let old_fin: Event = serde_json::from_str(r#"{"event":"finished","job":"1","outcome":{"outcome":"merged","commit":"abc"}}"#).unwrap();
-        assert_eq!(old_fin, Event::Finished { job: "1".into(), outcome: Outcome::Merged { commit: "abc".into(), after_merge: false }, tokens: 0 });
+        let old_fin: Event = serde_json::from_str(r#"{"event":"finished","job":"1","outcome":{"outcome":"merged","commit":"abc","contribution":"abc"}}"#).unwrap();
+        assert_eq!(old_fin, Event::Finished { job: "1".into(), outcome: Outcome::Merged { commit: "abc".into(), contribution: "abc".into(), after_merge: false }, tokens: 0 });
         assert!(!serde_json::to_string(&old_fin).unwrap().contains("tokens"));
         assert!(!serde_json::to_string(&old_fin).unwrap().contains("after_merge"));
 
