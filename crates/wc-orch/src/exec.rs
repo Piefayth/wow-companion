@@ -447,6 +447,7 @@ fn merge(store: &Store, job: &JobSpec, members: &[Member], live: &mut SlotLive) 
         return Ok(Some(failed(failure)));
     }
     git::verify_tree(&dir, &to)?;
+    let install_addons = !git::git(&dir, &["diff", "--name-only", &from, &to, "--", "addon/"])?.is_empty();
     let result = store.locked(|writer| {
         if !owns(writer, job)? {
             return Ok(());
@@ -454,7 +455,7 @@ fn merge(store: &Store, job: &JobSpec, members: &[Member], live: &mut SlotLive) 
         let contributions = members.iter().zip(commits).map(|(c, commit)| Contribution {
             id: c.id.clone(), branch: c.branch.clone(), head: c.head.clone(), commit,
         }).collect();
-        writer.land(&job.policy, &job.id, &from, contributions)
+        writer.land(&job.policy, &job.id, &from, install_addons, contributions)
     });
     Ok(result.err().map(|e| failed(format!("Landing failed: {e:#}"))))
 }

@@ -956,7 +956,7 @@ mod tests {
                 tokens: 0,
             })?;
             w.record(id, Event::Launched { job: "j3".into(), kind: JobKind::Merge, slot: "merge".into() })?;
-            w.record(id, Event::Finished { job: "j3".into(), outcome: Outcome::Merged { commit: commit.into(), contribution: commit.into(), after_merge: false }, tokens: 0 })?;
+            w.record(id, Event::Finished { job: "j3".into(), outcome: Outcome::Merged { commit: commit.into(), contribution: commit.into(), after_merge: false, install_addons: false }, tokens: 0 })?;
             Ok(())
         }).unwrap();
     }

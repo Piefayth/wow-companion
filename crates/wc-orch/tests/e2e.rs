@@ -481,6 +481,39 @@ fn failed_stop_keeps_the_claim_and_a_stale_creation_time_spares_the_live_process
 }
 
 #[test]
+fn only_a_landing_that_changes_addons_schedules_one_install_after_setup() -> anyhow::Result<()> {
+    for dir in ["addon", "src"] {
+        let setup = vec!["git".to_owned(), "status".to_owned()];
+        let w = world(&format!("install-{dir}"), vec![card("a", "P1"), card("b", "P1")], |p| {
+            p.after_merge = vec![setup.clone()];
+        });
+        let agents = Scripted {
+            calls: Mutex::default(),
+            act: |id, req, _| {
+                if id == "a" {
+                    fs::create_dir(req.dir.join(dir)).unwrap();
+                    write_commit(req.dir, &format!("{dir}/file"), "first");
+                } else {
+                    write_commit(req.dir, "notes.md", "last");
+                }
+                worked(id)
+            },
+        };
+        // Inspect the real executor request before it can run a player install.
+        let mut driver = Driver { agents: &agents, crash: vec![JobKind::AfterMerge], jobs: vec![] };
+        for _ in 0..4 { tick(&w.store, &mut driver)?; }
+        let running = w.store.state(&card_id("a"))?.running.unwrap();
+        assert_eq!(running.kind, JobKind::AfterMerge);
+        let job: JobSpec = serde_json::from_slice(&fs::read(w.store.job_path(&running.job))?)?;
+        assert_eq!(job.ids(), [&card_id("a"), &card_id("b")]);
+        let mut expected = vec![setup];
+        if dir == "addon" { expected.push(vec!["wc-dev".into(), "install".into()]); }
+        assert_eq!(job.policy.after_merge, expected);
+    }
+    Ok(())
+}
+
+#[test]
 fn stopping_shared_setup_after_a_marker_requires_inspection_for_every_member() -> anyhow::Result<()> {
     use std::{io::Read, net::TcpListener, sync::mpsc, time::Duration};
     let listener = TcpListener::bind("127.0.0.1:0")?;

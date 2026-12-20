@@ -24,6 +24,7 @@ pub(crate) struct Landing {
     repo: PathBuf,
     base: String,
     after_merge: bool,
+    install_addons: bool,
     push: bool,
     // Full contribution commits in merge order. The last is the exact target.
     members: Vec<Contribution>,
@@ -75,7 +76,8 @@ impl Landing {
                 Land::Landed => Event::Finished {
                     job,
                     outcome: Outcome::Merged {
-                        commit: self.target()?.into(), contribution: member.commit.clone(), after_merge: self.after_merge,
+                        commit: self.target()?.into(), contribution: member.commit.clone(),
+                        after_merge: self.after_merge, install_addons: self.install_addons,
                     },
                     tokens: 0,
                 },
@@ -117,13 +119,13 @@ impl Writer<'_> {
         Ok(())
     }
 
-    pub(crate) fn land(&self, policy: &Policy, job: &str, from: &str, members: Vec<Contribution>) -> Result<()> {
+    pub(crate) fn land(&self, policy: &Policy, job: &str, from: &str, install_addons: bool, members: Vec<Contribution>) -> Result<()> {
         if let Some(pending) = self.pending_landing()? {
             bail!("pending landing {} owns the checkout", pending.job);
         }
         let pending = Landing {
             job: job.into(), repo: PathBuf::from(&policy.repo), base: policy.base_branch.clone(),
-            after_merge: !policy.after_merge.is_empty(), push: policy.push, members,
+            after_merge: !policy.after_merge.is_empty(), install_addons, push: policy.push, members,
         };
         let target = pending.target()?;
         for member in &pending.members {

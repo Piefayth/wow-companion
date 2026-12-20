@@ -275,6 +275,7 @@ fn describe(store: &Store, policy: &Policy, launch: &schedule::Launch, cards: &[
         let dir = store.attachments_dir(&id);
         names.into_iter().map(|n| dir.join(n)).collect::<Vec<_>>()
     };
+    let mut policy = policy.clone();
     let input = match launch.kind {
         JobKind::Work => {
             let (spec, spec_hash, names) = brief();
@@ -329,6 +330,9 @@ fn describe(store: &Store, policy: &Policy, launch: &schedule::Launch, cards: &[
             if cards.iter().any(|c| c.state.landing() != Some(target)) {
                 bail!("setup batch spans different landings");
             }
+            if revision()?.effects.install_addons {
+                policy.after_merge.push(vec!["wc-dev".into(), "install".into()]);
+            }
             Input::AfterMerge { ids: launch.tasks.clone(), target: target.into() }
         }
         JobKind::Apply => {
@@ -342,7 +346,7 @@ fn describe(store: &Store, policy: &Policy, launch: &schedule::Launch, cards: &[
             }
         }
     };
-    Ok(JobSpec { id: job_id, priority, slot: launch.slot.clone(), input, policy: policy.clone() })
+    Ok(JobSpec { id: job_id, priority, slot: launch.slot.clone(), input, policy })
 }
 
 fn new_job_id() -> String {
