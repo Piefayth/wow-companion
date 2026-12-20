@@ -1,4 +1,4 @@
-local M, secureHandlers, explicitFrames, allWidgets, secrets, declaration = ...
+local M, widgets, secureHandlers, explicitFrames, allWidgets, secrets, declaration = ...
 -- The engine's own state for a frame lives off the frame's Lua fields, as the game keeps it in C:
 -- a Lua field on a frame is an addon's write (or Blizzard's), never the engine's.
 local state=setmetatable({},{__mode="k"})
@@ -272,10 +272,44 @@ function M:Insert(v)
 end
 function M:SetNumber(v) self:SetText(v) end
 function M:GetNumber() return tonumber(self:GetText()) or 0 end
+-- Common interfaces belong to abstract bases. Concrete types and their
+-- parents come from the native NewWidget registry, in base-first order.
+local classes={}
+local function class(name,base,...)
+    classes[name]={base=base and assert(classes[base],base),interfaces={...}}
+end
+class("ScriptRegion",nil,"SimpleObjectAPI","SimpleFrameScriptObjectAPI",
+    "SimpleScriptRegionAPI","SimpleScriptRegionResizingAPI")
+class("Region","ScriptRegion","SimpleRegionAPI")
+class("TextureBase","Region","SimpleTextureBaseAPI")
+for _,entry in ipairs(widgets) do
+    class(unpack(entry))
+    classes[entry[1]].name=entry[1]
+end
 function M:IsObjectType(k)
-    local kind=self:GetObjectType()
-    return kind==k or k=="Button" and (kind=="CheckButton" or kind=="ItemButton") or
-        k=="Frame" and kind~="Texture" and kind~="Line" and kind~="FontString"
+    local c=classes[self:GetObjectType()]
+    while c do
+        if c.name and c.name==k then return true end
+        c=c.base
+    end
+    return false
+end
+local function inherited(owners)
+    local function resolve(c)
+        local rule
+        for _,api in ipairs(c.interfaces) do
+            if owners[api] then
+                assert(not rule,"ambiguous method on "..api)
+                rule=owners[api]
+            end
+        end
+        return rule or c.base and resolve(c.base)
+    end
+    local methods={}
+    for kind,c in pairs(classes) do
+        if c.name then methods[kind]=resolve(c) end
+    end
+    return methods
 end
 function M:GetDebugName() return self:GetName() or tostring(self) end
 function M:IsForbidden() return false end
@@ -628,7 +662,7 @@ end
 
 model=SIM_INSTALL_SECURITY(M,explicitFrames,take("Protect"),allWidgets)
 local install,combat
-install,combat,event=secrets(declaration,M,model.combat,event)
+install,combat,event=secrets(declaration,M,inherited,model.combat,event)
 attach,dispatch=secureHandlers(M)
 local function guard()
     model.guard()

@@ -133,35 +133,58 @@ fn secret_restrictions() -> Result<()> {
         assert(count==12)
         f:UnregisterAllEvents()
         assert(C_Secrets.HasSecretRestrictions())
-        assert(not C_Secrets.ShouldCooldownsBeSecret())
-        SIM_RESTRICT(K.Map,true)
         local function unknown(fn,...)
             local ok,err=pcall(fn,...)
-            assert(not ok and err:find("unmeasured") and err:find("Map"),err)
+            local context=R.IsAddOnRestrictionActive(K.Map) and "Map" or "none"
+            assert(not ok and err:find("unmeasured") and err:find(context),err)
         end
         unknown(C_Secrets.ShouldCooldownsBeSecret)
         unknown(C_Spell.GetSpellCooldown,1)
-        SIM_MEASURE_SECRET("SecretWhenCooldownsRestricted",true)
-        assert(C_Secrets.ShouldCooldownsBeSecret() and C_Secrets.ShouldSpellCooldownBeSecret(1))
+        unknown(UnitGUID,"player")
+        unknown(UnitHealthMax,"player")
+        SIM_MEASURE_SECRET({}, "SecretWhenCooldownsRestricted",false,1)
+        unknown(C_Secrets.ShouldCooldownsBeSecret)
+        SIM_RESTRICT(K.Map,true)
+        unknown(C_Secrets.ShouldCooldownsBeSecret)
+        unknown(C_Spell.GetSpellCooldown,1)
+        SIM_MEASURE_SECRET({"Map"}, "ShouldCooldownsBeSecret",true)
+        assert(C_Secrets.ShouldCooldownsBeSecret())
+        unknown(C_Spell.GetSpellCooldown,1)
+        SIM_MEASURE_SECRET({"Map"}, "SecretWhenCooldownsRestricted",true,1)
+        unknown(C_Secrets.ShouldSpellCooldownBeSecret,1)
+        SIM_MEASURE_SECRET({"Map"}, "ShouldSpellCooldownBeSecret",true,1)
+        assert(C_Secrets.ShouldSpellCooldownBeSecret(1))
+        unknown(C_Secrets.ShouldActionCooldownBeSecret,1)
+        unknown(C_Secrets.ShouldSpellCooldownBeSecret,2)
+        unknown(C_Spell.GetSpellCooldown,2)
         local cd=C_Spell.GetSpellCooldown(1)
         assert(issecretvalue(cd.startTime) and issecretvalue(cd.duration) and cd.isEnabled==true)
-        SIM_MEASURE_SECRET("SecretWhenUnitComparisonRestricted",true,"player","target")
+        SIM_MEASURE_SECRET({"Map"}, "SecretWhenUnitComparisonRestricted",true,"player","target")
         unknown(C_Secrets.ShouldUnitComparisonBeSecret,"player","party1")
         unknown(UnitIsUnit,"party1","target")
+        unknown(C_Secrets.ShouldUnitComparisonBeSecret,"player","target")
+        SIM_MEASURE_SECRET({"Map"}, "ShouldUnitComparisonBeSecret",true,"player","target")
         assert(C_Secrets.ShouldUnitComparisonBeSecret("player","target"))
         local same=UnitIsUnit("player","target")
         assert(issecretvalue(same) and not pcall(function() if same then return true end end))
-        assert(not C_Secrets.ShouldUnitHealthMaxBeSecret("player") and not issecretvalue(UnitHealthMax("player")))
-        SIM_MEASURE_SECRET("SecretWhenUnitIdentityRestricted",false,"party2")
+        unknown(C_Secrets.ShouldUnitHealthMaxBeSecret,"player")
+        unknown(UnitHealthMax,"player")
+        SIM_MEASURE_SECRET({"Map"}, "SecretWhenUnitIdentityRestricted",false,"party2")
+        assert(not issecretvalue(UnitClass("party2")))
+        SIM_MEASURE_SECRET({"Map"}, "ShouldUnitIdentityBeSecret",false,"party2")
         assert(not C_Secrets.ShouldUnitIdentityBeSecret("party2"))
-        SIM_MEASURE_SECRET("SecretWhenUnitIdentityRestricted",true,"target")
+        SIM_MEASURE_SECRET({"Map"}, "SecretWhenUnitIdentityRestricted",true,"target")
+        SIM_MEASURE_SECRET({"Map"}, "ShouldUnitIdentityBeSecret",true,"target")
         assert(C_Secrets.ShouldUnitIdentityBeSecret("target") and issecretvalue(UnitClass("target")))
         unknown(UnitClass,"party1")
         assert(select('#',UnitGUID("party1"))==0)
-        assert(not pcall(SIM_MEASURE_SECRET,"SecretWhenUnitIdentityRestricted",false,"target"))
-        assert(not C_Secrets.ShouldUnitIdentityBeSecret("player") and not issecretvalue(UnitGUID("player")))
+        assert(not pcall(SIM_MEASURE_SECRET,{"Map"},"SecretWhenUnitIdentityRestricted",false,"target"))
+        unknown(C_Secrets.ShouldUnitIdentityBeSecret,"player")
+        unknown(UnitGUID,"player")
         SIM_RESTRICT(K.Encounter,true)
         unknown(C_Secrets.ShouldCooldownsBeSecret)
+        SIM_MEASURE_SECRET({"Encounter","Map"}, "ShouldCooldownsBeSecret",false)
+        assert(not C_Secrets.ShouldCooldownsBeSecret())
         SIM_RESTRICT(K.Encounter,false)
         assert(C_Secrets.ShouldCooldownsBeSecret())
         SIM_RESTRICT(K.Map,false)
@@ -181,7 +204,7 @@ fn secret_restrictions() -> Result<()> {
             count=count+1
         end)
         SIM_RESTRICT(K.Chat,true)
-        SIM_MEASURE_SECRET("SecretInChatMessagingLockdown",true)
+        SIM_MEASURE_SECRET({"Chat"}, "SecretInChatMessagingLockdown",true,"hi","name","Common")
         FIRE("CHAT_MSG_SAY","hi","name","Common")
         assert(count==14)
     "#)?;
@@ -193,6 +216,10 @@ fn secret_restrictions() -> Result<()> {
 #[test]
 fn secret_widgets() -> Result<()> {
     simulator().exec(r#"
+        local function refused(name,...)
+            local ok,err=pcall(...)
+            assert(not ok and err:find(name.." cannot accept a secret argument",1,true),err)
+        end
         local bar=CreateFrame("StatusBar",nil,UIParent)
         bar:SetSize(50,30)
         bar:SetPoint("CENTER")
@@ -201,19 +228,29 @@ fn secret_widgets() -> Result<()> {
         bar:SetMinMaxValues(0,hp)
         bar:SetValue(hp)
         assert(issecretvalue(bar:GetValue()))
-        assert(not pcall(bar.SetValue,bar,1,secretwrap(0)))
+        local ok,err=pcall(bar.SetValue,bar,1,secretwrap(0))
+        assert(not ok and err:find("SetValue argument 2 must never be secret"),err)
         local button=CreateFrame("Button")
-        assert(not pcall(button.Click,button,secretwrap("LeftButton")))
-        assert(not pcall(SIM_SECURE,button.Click,button,secretwrap("LeftButton")))
+        refused("Click",button.Click,button,secretwrap("LeftButton"))
+        refused("Click",SIM_SECURE,button.Click,button,secretwrap("LeftButton"))
         local slider=CreateFrame("Slider")
-        assert(not pcall(slider.SetValue,slider,hp))
+        refused("SetValue",slider.SetValue,slider,hp)
+        local box=CreateFrame("CheckButton")
+        assert(box:IsObjectType("Button") and box:IsObjectType("Frame"))
+        refused("Click",box.Click,box,secretwrap("LeftButton"))
+        refused("SetChecked",box.SetChecked,box,secretwrap(false))
+        local line=bar:CreateLine()
+        assert(not line:IsObjectType("Frame"))
+        SIM_SECRET_ANCHOR(line,true)
+        assert(issecretvalue(line:GetSize()))
         local label=bar:CreateFontString()
         label:SetText(hp)
         assert(issecretvalue(label:GetText()))
-        assert(not pcall(bar.SetWidth,bar,hp))
+        refused("SetWidth",bar.SetWidth,bar,hp)
         SIM_SECURE(bar.SetWidth,bar,secretwrap(80))
         assert(bar:GetWidth()==80)
-        assert(not pcall(UnitExists,secretwrap("player")))
+        refused("UnitExists",UnitExists,secretwrap("player"))
+        refused("GetAtlasInfo",C_Texture.GetAtlasInfo,secretwrap("atlas"))
         SIM_RESTRICT(Enum.AddOnRestrictionType.Combat,true)
         assert(not bar:IsAnchoringSecret() and not issecretvalue(bar:GetWidth()))
         SIM_SECRET_ANCHOR(bar,true)
@@ -391,6 +428,7 @@ fn companion_pages_and_real_taint_audit() -> Result<()> {
     )
     .unwrap();
     let mut sim = wowsim_core::pack::simulator(tree, Assets::default(), &[])?;
+    wowsim_core::offline::public_player(&mut sim)?;
     let names = sim.boot(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon"))?;
     assert!(names.contains(&"Harvest_Checklist".into()));
     assert!(names.contains(&"WowCompanion_Window".into()));
@@ -746,6 +784,7 @@ fn setting_controls_step_and_report_changes() -> Result<()> {
 #[test]
 fn full_companion_boot_arena_restore_is_byte_exact() -> Result<()> {
     let mut full = simulator();
+    wowsim_core::offline::public_player(&mut full)?;
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon");
     full.boot(&root)?;
     full.exec_named(include_str!("../src/session.lua"), "@session.lua")?;
@@ -1026,6 +1065,7 @@ fn extra_addon_folders_load_beside_root_and_reject_invalid_paths() -> Result<()>
 
     let res = (|| -> Result<()> {
         let mut sim = simulator();
+        wowsim_core::offline::public_player(&mut sim)?;
         let names = sim.boot_with(&addon_root, std::slice::from_ref(&archive), 1, None)?;
         let arch_pos = names
             .iter()

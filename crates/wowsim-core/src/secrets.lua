@@ -1,12 +1,12 @@
 -- Generated declarations come from pack/documentation.lua. SIM_RESTRICT(kind,
--- on) changes the client state. SIM_MEASURE_SECRET(predicate, answer, ...)
--- records evidence in that state, optionally for an exact argument tuple.
+-- on) changes the client state. SIM_MEASURE_SECRET({"Combat"}, name, answer,
+-- ...) supplies an observation for exactly that restriction set and tuple.
 -- SIM_SECRET_ANCHOR(frame, on) supplies the object's anchoring information.
 --
 -- Unmeasured and intentionally outside the model: tostring and other library
 -- conversions, propagation through arbitrary library calls, engine policies
 -- assigning secret anchors, and per-spell or power overrides without samples.
-local declaration, M, drivers, dispatch = ...
+local declaration, M, inherited, drivers, dispatch = ...
 local kinds, states = declaration("kinds"), declaration("states")
 local predicates = declaration("predicates")
 local hasSecrets, consume, wrap, secure = hasanysecretvalues, SIM_CONSUME, secretwrap, issecure
@@ -22,7 +22,14 @@ C_RestrictedActions = {
     IsAddOnRestrictionActive = active,
 }
 
-local context, observations = "none", {}
+local function contextOf(restrictions)
+    local current = {}
+    for id=0,#names do
+        if restrictions[id] == states.Active then current[#current+1] = names[id].."="..states.Active end
+    end
+    return #current==0 and "none" or table.concat(current, ",")
+end
+local context, observations = contextOf(state), {}
 local function transition(k, on)
     assert(names[k] and type(on) == "boolean" and state[k] ~= states.Activating)
     if active(k) == on then return end
@@ -32,11 +39,7 @@ local function transition(k, on)
         if not ok then state[k] = states.Inactive error(err, 0) end
         state[k] = states.Active
     end
-    local current = {}
-    for id=0,#names do
-        if active(id) then current[#current+1] = names[id].."="..states.Active end
-    end
-    context = #current==0 and "none" or table.concat(current, ",")
+    context = contextOf(state)
     if not on then dispatch("ADDON_RESTRICTION_STATE_CHANGED", k, state[k]) end
     if k == kinds.Combat then
         drivers()
@@ -52,15 +55,18 @@ local function same(sample, ...)
     for i=1,sample.n do if sample[i] ~= select(i, ...) then return false end end
     return true
 end
-function SIM_MEASURE_SECRET(key, answer, ...)
+function SIM_MEASURE_SECRET(restrictions, key, answer, ...)
     assert(predicates[key] and type(answer) == "boolean")
-    local samples = observations[context] or {}
-    observations[context] = samples
+    local observed = {}
+    for _,name in ipairs(restrictions) do observed[assert(kinds[name], name)] = states.Active end
+    local at = contextOf(observed)
+    local samples = observations[at] or {}
+    observations[at] = samples
     local rows = samples[key] or {}
     samples[key] = rows
     for _,row in ipairs(rows) do
         if same(row, ...) then
-            assert(row.answer == answer, "conflicting observations for "..key.." under "..context)
+            assert(row.answer == answer, "conflicting observations for "..key.." under "..at)
             return
         end
     end
@@ -73,36 +79,20 @@ local function predicate(key, ...)
     if key == "SecretWhenAnchoringSecret" then return M.IsAnchoringSecret(...) end
     local rows = observations[context] and observations[context][key]
     if rows then
-        local general
         for _,row in ipairs(rows) do
             if same(row, ...) then return row.answer end
-            if row.n == 0 then general = row.answer end
         end
-        if general ~= nil then return general end
     end
-    if context == "none" and not rows then return false end
-    -- SecretPredicatesDocumentation excludes player-controlled units from
-    -- identity and max-health secrecy independently of the restriction mix.
-    if (key == "SecretWhenUnitIdentityRestricted" or key == "SecretWhenUnitHealthMaxRestricted")
-        and UnitPlayerControlled((...)) then return false end
     error("WoWSim: unknown secret predicate "..key.." under "..context.." (unmeasured)", 3)
 end
 
--- The Should queries describe the predicate families. The slot, spell and
--- unit variants have distinct names in SecretPredicateAPIDocumentation.
-local family = {
-    ActionCooldown="Cooldowns", SpellBookItemCooldown="Cooldowns", SpellCooldown="Cooldowns",
-    SpellAura="UnitAura", UnitAuraIndex="UnitAura", UnitAuraInstance="UnitAura", UnitAuraSlot="UnitAura",
-    UnitSpellCasting="UnitSpellCast", TotemSpell="TotemSlot",
-}
+-- Blizzard declares no link between a Should query and a return annotation.
+-- Each needs its own observation.
 C_Secrets = {HasSecretRestrictions=function() return true end}
 for name in pairs(declaration("functions", "C_Secrets")) do
-    local query = name:match("^Should(.+)BeSecret$")
-    if query then
-        local subject = family[query] or query
-        local key = "SecretWhen"..subject..(subject=="TotemSlot" and "Secret" or "Restricted")
-        assert(predicates[key], name)
-        C_Secrets[name] = function(...) return predicate(key, ...) end
+    if name:match("^Should") then
+        predicates[name] = true
+        C_Secrets[name] = function(...) return predicate(name, ...) end
     end
 end
 
@@ -186,26 +176,11 @@ local function bind(name, fn, r)
     end
 end
 
--- WoWSim has one method table. Resolve the documented owner once per
--- concrete widget type, including the shared region and frame interfaces.
 local function widgets()
     local kindOf = M.GetObjectType
-    local function lookup(owners, kind)
-        local region = kind=="Texture" or kind=="FontString" or kind=="Line"
-        return owners["Simple"..kind.."API"] or owners["FrameAPI"..kind]
-            or (kind=="CheckButton" or kind=="ItemButton") and owners.SimpleButtonAPI
-            or (kind=="Line" or kind=="Texture") and owners.SimpleTextureBaseAPI
-            or kind=="GameTooltip" and owners.FrameAPITooltip
-            or region and owners.SimpleRegionAPI or not region and owners.SimpleFrameAPI
-            or owners.SimpleScriptRegionResizingAPI or owners.SimpleScriptRegionAPI
-            or owners.SimpleObjectAPI or owners.SimpleFrameScriptObjectAPI
-    end
-    local function method(name, fn, owners)
-        local cache = {}
+    local function method(name, fn, rules)
         return function(self, ...)
-            local kind = kindOf(self)
-            local r = cache[kind]
-            if r == nil then r = lookup(owners, kind) or false cache[kind] = r end
+            local r = rules[kindOf(self)]
             if not r then return fn(self, ...) end
             if (r.args or r.public) and hasSecrets(...) then
                 check(r, name, ...)
@@ -221,7 +196,8 @@ local function widgets()
     end
     for name, fn in pairs(M) do
         local owners = declaration("methods", name)
-        if owners and next(owners) then M[name] = method(name, fn, owners) end
+        local rules = owners and inherited(owners)
+        if rules and next(rules) then M[name] = method(name, fn, rules) end
     end
 end
 local function install()

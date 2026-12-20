@@ -83,7 +83,7 @@ function SecretRules()
             r.results={}
             for i,v in ipairs(values) do r.results[i]=field(v) end
         end
-        if next(r) or f.Name:match("^Should.*BeSecret$") then dst[name]=r end
+        if next(r) or dst==rules.functions.C_Secrets then dst[name]=r end
     end
     for _,doc in ipairs(docs) do
         for _,f in ipairs(doc.Functions or {}) do

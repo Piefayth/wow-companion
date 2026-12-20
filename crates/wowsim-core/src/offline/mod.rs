@@ -3,15 +3,23 @@ pub mod arrow;
 pub mod reload;
 use crate::{assets::Assets, lua_ffi::Result, text::Fonts, tree::Tree, vm::Simulator};
 use serde_json::{Value, json};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    sync::LazyLock,
-};
+use std::{fs, path::Path};
 
 pub fn addon() -> &'static Path {
-    static ADDON: LazyLock<PathBuf> = LazyLock::new(|| crate::pack::worktree().join("addon"));
-    &ADDON
+    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../addon"))
+}
+
+/// Synthetic character for scenarios requiring a public name, identity and
+/// walking speed at login. Other units and restriction sets stay unmeasured.
+pub fn public_player(sim: &mut Simulator) -> Result<()> {
+    sim.exec_host(
+        r#"
+        SIM_MEASURE_SECRET({}, "SecretWhenUnitIdentityRestricted", false, "player")
+        SIM_MEASURE_SECRET({}, "SecretWhenUnitNameIdentityRestricted", false, "player")
+        SIM_MEASURE_SECRET({}, "SecretWhenUnitStatsRestricted", false, "player")
+        "#,
+        "@public_player",
+    )
 }
 
 pub fn simulator() -> Result<Simulator> {

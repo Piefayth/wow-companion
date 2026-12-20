@@ -61,8 +61,8 @@ fn stream_with_unit_stats(stats: bool) {
             end
         "#,
         );
+        s.lua(&format!("SIM_MEASURE_SECRET({{'Combat'}},'SecretWhenUnitStatsRestricted',{stats},'player')"));
         s.sim.combat(true).unwrap();
-        s.lua(&format!("SIM_MEASURE_SECRET('SecretWhenUnitStatsRestricted',{stats})"));
         s.lua("assert(InCombatLockdown()) Stage()");
         let mut peak = 0;
         let mut frame_peak = 0;

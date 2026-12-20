@@ -438,6 +438,7 @@ click(verb("Guide me"))"#,
         s.input(false);
         s.tap("Back");
         s.guide();
+        s.public_identity_in_combat();
         s.sim.combat(true).unwrap();
         s.settle();
         s.guide();

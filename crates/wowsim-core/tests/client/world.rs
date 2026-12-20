@@ -53,7 +53,8 @@ fn toc_and_dependencies() {
         ["First", "Second"]
     );
     sim.exec(
-        r#"local A, player = C_AddOns, UnitGUID("player")
+        r#"SIM_MEASURE_SECRET({}, "SecretWhenUnitIdentityRestricted",false,"player")
+local A, player = C_AddOns, UnitGUID("player")
 assert(table.concat(LOAD_LOG, ",") == "First,Second")
 A.DisableAddOn("Header")
 assert(A.DoesAddOnExist("Header") and A.GetAddOnEnableState("Header") == 0)
@@ -618,6 +619,7 @@ C.journal.tx.restored=true"#);
 #[test]
 fn errands_nav_combat() {
     session(&root(), &[], |s| {
+        s.public_identity_in_combat();
         s.do_op(json!({"op":"boot"}));
         s.sim.tree_mut().world.position = (1454, 0.545, 0.65 - 0.1 / 935.);
         s.lua(

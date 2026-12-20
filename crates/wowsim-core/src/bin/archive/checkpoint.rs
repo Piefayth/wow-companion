@@ -13,6 +13,7 @@ fn open(saves: BTreeMap<String, Vec<u8>>, width: f32) -> Result<Simulator> {
         },
     )]);
     let mut sim = client(maps, "1.60.1.71427", &root, &[], saves)?;
+    sim.exec("SIM_MEASURE_SECRET({}, 'SecretWhenUnitIdentityRestricted', false, 'player')")?;
     sim.load_addon("Harvest")?;
     Ok(sim)
 }

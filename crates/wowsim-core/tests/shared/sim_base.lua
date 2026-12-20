@@ -16,9 +16,6 @@ if not EnumerateFrames then
 	end
 end
 
-canaccesstable = canaccessvalue
-canaccessobject = canaccessobject or function() return true end
-
 -- WoW's Lua 5.1 engine forwards extra arguments through xpcall(fn, err, ...), unlike stock Lua 5.1.
 do
 	local raw_xpcall = xpcall
@@ -1711,7 +1708,6 @@ do
 		return names[id] or "Normal", gtype, (id == 2 or id == 15), false, (id == 16 or id == 23), false, nil, false, 5
 	end
 end
-function C_Secrets.CanCompareUnitTokens() return true end
 C_NamePlate = { GetNamePlateForUnit = function() return nil end }
 C_NamePlateManager = { IsNamePlateUnitBehindCamera = function() return false end }
 

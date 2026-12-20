@@ -88,6 +88,7 @@ FIX(16.35,.02)
 UNITS.npc.controlled=true
 FIRE("MERCHANT_SHOW")
 WAIT=false
+SIM_MEASURE_SECRET({}, "SecretWhenUnitIdentityRestricted",false,"Player-1",one.guid)
 FIRE("PARTY_KILL","Player-1",one.guid)
 FIRE("PLAYER_LOGOUT")
 return lines
