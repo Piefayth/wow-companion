@@ -17,6 +17,7 @@ use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 /// feedback, or done with feedback) with a fresh budget. Checked and recorded atomically under `.lock`.
 pub fn grant(store: &Store, id: &CardId, answer: Option<String>) -> Result<()> {
     store.locked(|store| {
+        store.check_landing(id)?;
         let queue = store.queue()?;
         if !queue.tasks.iter().any(|t| &t.id == id) {
             bail!("no card {id}");
@@ -48,6 +49,7 @@ pub fn approve(store: &Store, id: &CardId, revision: &str) -> Result<()> {
 /// `policy.archive_days` pass unless restored first.
 pub fn archive(store: &Store, id: &CardId) -> Result<()> {
     store.locked(|store| {
+        store.check_landing(id)?;
         let view = View::read(store)?;
         let state = view.state(id)?;
         if state.is_done() {
@@ -75,6 +77,7 @@ pub fn delete(store: &Store, id: &CardId) -> Result<()> {
 /// Under the lock, so the job can neither claim itself nor record a result meanwhile.
 pub fn stop(store: &Store, id: &CardId) -> Result<()> {
     store.locked(|store| {
+        store.check_landing(id)?;
         let queue = store.queue()?;
         let policy = &queue.policy;
         let task = queue.tasks.iter().find(|t| &t.id == id).with_context(|| format!("no card {id}"))?;

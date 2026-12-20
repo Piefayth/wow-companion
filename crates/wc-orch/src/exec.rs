@@ -1,5 +1,5 @@
 //! One job, run in its own process: it claims the job, does it, and records the one result.
-//! An error records nothing; the runner then finds the process gone and records `Lost`.
+//! After a crash the runner reconciles pending landings before accounting for lost jobs.
 use crate::{
     agent::{self, Agents, Request, clip, first_line},
     git,
@@ -92,6 +92,9 @@ impl JobSpec {
 
 impl Writer<'_> {
     pub(crate) fn claim(&self, job: &JobSpec, pid: u32) -> Result<bool> {
+        if job.kind() == JobKind::Merge && self.pending_landing()?.is_some() {
+            return Ok(false);
+        }
         if !owns(self, job)? {
             return Ok(false);
         }
@@ -99,8 +102,11 @@ impl Writer<'_> {
         Ok(true)
     }
 
-    fn complete(&self, job: &JobSpec, outcome: Option<(Outcome, u64)>) -> Result<()> {
-        if let Some((outcome, tokens)) = outcome && owns(self, job)? {
+    fn complete(&self, job: &JobSpec, outcome: Outcome, tokens: u64) -> Result<()> {
+        if job.kind() == JobKind::Merge && self.pending_landing()?.is_some() {
+            bail!("landing {} needs recovery", job.id);
+        }
+        if owns(self, job)? {
             for id in job.ids() {
                 self.record(id, Event::Finished { job: job.id.clone(), outcome: outcome.clone(), tokens })?;
             }
@@ -162,7 +168,10 @@ pub fn run(store: &Store, job: &JobSpec, agents: &dyn Agents) -> Result<()> {
             job.feed(store, id, "error", format!("{:?} job failed: {e:#}", job.kind()));
         }
     })?;
-    store.locked(|writer| writer.complete(job, outcome))
+    if let Some((outcome, tokens)) = outcome {
+        store.locked(|writer| writer.complete(job, outcome, tokens))?;
+    }
+    Ok(())
 }
 
 /// Whether every card still has this job running.
@@ -385,25 +394,9 @@ fn merge(store: &Store, job: &JobSpec, members: &[Member], live: &mut SlotLive) 
         writer.land(&job.policy, &job.id, &from, contributions).map(Some)
     });
     match result {
-        Ok(Some(git::Land::Landed)) => {}
-        Ok(Some(git::Land::BaseMoved)) => {
-            for c in members {
-                job.feed(store, &c.id, "info", format!("{base} moved while the batch was being checked; retrying merge on the new {base}"));
-            }
-            return Ok(None);
-        }
+        Ok(Some((landing, result))) => landing.finish(store, result)?,
         Ok(None) => return Ok(None),
         Err(e) => return Ok(Some(failed(format!("Landing failed: {e:#}")))),
-    }
-    for c in members {
-        job.feed(store, &c.id, "done", format!("Landed on {base} at {to}"));
-    }
-    if job.policy.push
-        && let Err(e) = git::git(&repo, &["push", "-q", "origin", &format!("{to}:refs/heads/{base}")])
-    {
-        for c in members {
-            job.feed(store, &c.id, "warn", format!("Landed but not pushed: {e:#}"));
-        }
     }
     Ok(None)
 }

@@ -67,13 +67,15 @@ pub struct View {
     pub queue: QueueFile,
     pub states: Vec<TaskState>,
     journals: Vec<Vec<Entry>>,
+    landing: Option<String>,
 }
 
 impl View {
     pub fn read(store: &Store) -> Result<Self> {
         let queue = store.queue()?;
         let (states, journals) = queue.tasks.iter().map(|t| store.snapshot(&t.id)).unzip();
-        Ok(Self { queue, states, journals })
+        let landing = store.pending_landing()?.map(|p| p.job);
+        Ok(Self { queue, states, journals, landing })
     }
 
     pub(crate) fn into_histories(self) -> (Policy, impl Iterator<Item = (Task, TaskState, Vec<Entry>)>) {
@@ -87,7 +89,7 @@ impl View {
     }
 
     pub fn plan(&self, paused: bool, hold: Option<&str>) -> Plan {
-        schedule::plan(&self.cards(), &self.queue.policy, paused, hold)
+        schedule::plan(&self.cards(), &self.queue.policy, paused, hold, self.landing.as_deref())
     }
 
     pub(crate) fn state(&self, id: &CardId) -> Result<&TaskState> {
@@ -116,6 +118,7 @@ impl Writer<'_> {
     fn remove(&self, view: &mut View, pos: usize) -> Result<()> {
         let task = &view.queue.tasks[pos];
         let id = &task.id;
+        self.check_landing(id)?;
         if view.state(id)?.running.is_some() {
             bail!("{id} is running; stop it first");
         }
@@ -137,9 +140,12 @@ impl Writer<'_> {
         let others = view.journals.iter().enumerate().filter(|(i, _)| *i != pos).flat_map(|(_, entries)| entries);
         self.remove_artifacts(id, &view.journals[pos], others)?;
         let removed = view.queue.tasks.remove(pos);
+        if let Err(e) = self.write_queue(&view.queue) {
+            view.queue.tasks.insert(pos, removed);
+            return Err(e);
+        }
         view.states.remove(pos);
         view.journals.remove(pos);
-        self.write_queue(&view.queue)?;
         self.remove_journal(&removed.id)
     }
 
@@ -155,7 +161,16 @@ impl Writer<'_> {
                 && let Some(archive) = view.journals[pos].iter().rev().find(|e| matches!(e.event, Event::Archived))
                 && archive.ts > 0 && now.saturating_sub(archive.ts) >= lifetime
             {
-                self.remove(&mut view, pos)?;
+                let id = view.queue.tasks[pos].id.clone();
+                if let Err(e) = self.remove(&mut view, pos) {
+                    let message = format!("Archive expiry failed for {id}: {e:#}");
+                    eprintln!("[wc-orch] {message}");
+                    if view.queue.tasks.get(pos).is_some_and(|t| t.id == id)
+                        && self.feed_tail(&id, 1).last().is_none_or(|f| f.msg != message)
+                    {
+                        self.feed(&id, None, "error", message);
+                    }
+                }
             }
         }
         Ok(view)
@@ -185,9 +200,12 @@ fn sweep_tmp(store: &Writer, max_age: std::time::Duration) {
 }
 
 pub fn tick(store: &Store, launcher: &mut dyn Launcher, hold: Option<&str>) -> Result<()> {
+    // An executor can still be pushing outside the lock. Only take over once it has exited.
+    let recovery = store.locked(|w| Ok(w.pending_landing()?.filter(|p| !launcher.alive(w, &p.job))))?;
+    let recovered = recovery.map_or(Ok(()), |pending| pending.recover(store));
     let jobs = store.locked(|writer| writer.reserve(launcher, hold))?;
     // Each reservation already owns its slot. One failed spawn must not strand the others.
-    jobs.into_iter().map(|job| launcher.launch(store, &job?)).fold(Ok(()), Result::and)
+    jobs.into_iter().map(|job| launcher.launch(store, &job?)).fold(recovered, Result::and)
 }
 
 impl Writer<'_> {
@@ -196,7 +214,7 @@ impl Writer<'_> {
         let mut view = self.sweep_archived(crate::store::now())?;
         for (task, state) in view.queue.tasks.iter().zip(&mut view.states) {
             let Some(r) = state.active_job() else { continue };
-            if !launcher.alive(self, &r.job) {
+            if view.landing.as_ref() != Some(&r.job) && !launcher.alive(self, &r.job) {
                 let tokens = self.slot_live(&r.slot).filter(|l| l.job == r.job).map_or(0, |l| l.tokens);
                 self.release(&r.slot, &r.job)?;
                 self.record(&task.id, Event::Lost { job: r.job.clone(), tokens })?;
@@ -204,16 +222,13 @@ impl Writer<'_> {
             }
         }
         let cards = view.cards();
-        let plan = schedule::plan(&cards, &view.queue.policy, self.paused(), hold);
+        let plan = view.plan(self.paused(), hold);
         Ok(plan.launches.iter().map(|launch| {
             let batch: Vec<_> = launch.tasks.iter().map(|id| {
                 cards.iter().find(|c| &c.task.id == id).expect("scheduled card")
             }).collect();
             let job = describe(self, &view.queue.policy, launch, &batch)?;
-            for id in job.ids() {
-                self.record(id, Event::Launched { job: job.id.clone(), kind: job.kind(), slot: job.slot.clone() })?;
-            }
-            crate::atomic_file::write_atomic(&self.job_path(&job.id), &serde_json::to_vec(&job)?)?;
+            self.publish_job(&job.id, job.kind(), &job.slot, job.ids(), &serde_json::to_vec(&job)?)?;
             Ok(job)
         }).collect())
     }

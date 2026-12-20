@@ -1,5 +1,5 @@
 //! One main checkout, one pending landing. Journals remain the record of completed work.
-use super::Writer;
+use super::{Store, Writer};
 use crate::{
     atomic_file::write_atomic,
     git::{self, Land},
@@ -19,11 +19,12 @@ pub(crate) struct Contribution {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Landing {
-    job: String,
+pub(crate) struct Landing {
+    pub job: String,
     repo: PathBuf,
     base: String,
     after_merge: bool,
+    push: bool,
     // Full contribution commits in merge order. The last is the exact target.
     members: Vec<Contribution>,
 }
@@ -33,7 +34,39 @@ impl Landing {
         self.members.last().map(|m| m.commit.as_str()).context("empty landing")
     }
 
-    fn finish(&self, writer: &Writer, result: Land) -> Result<()> {
+    pub fn recover(self, store: &Store) -> Result<()> {
+        let result = git::landing_status(&self.repo, &self.base, self.target()?)?;
+        self.finish(store, result)
+    }
+
+    /// Retain the checkout claim through the push. A retry pushes the same full commit
+    /// even if another Git writer has since advanced the local branch.
+    pub fn finish(self, store: &Store, result: Land) -> Result<()> {
+        store.locked(|writer| self.settle(writer, result))?;
+        let base = &self.base;
+        let target = self.target()?;
+        let warning = (result == Land::Landed && self.push)
+            .then(|| git::git(&self.repo, &["push", "-q", "origin", &format!("{target}:refs/heads/{base}")]))
+            .and_then(Result::err)
+            .map(|e| format!("Landed but not pushed: {e:#}"));
+        store.locked(|writer| {
+            writer.release(crate::schedule::MERGE_SLOT, &self.job)?;
+            let (kind, message) = match result {
+                Land::Landed => ("done", format!("Landed on {base} at {target}")),
+                Land::BaseMoved => ("info", format!("{base} moved while the batch was being checked; retrying merge on the new {base}")),
+            };
+            for member in &self.members {
+                writer.feed(&member.id, Some(&self.job), kind, &message);
+                if let Some(warning) = &warning {
+                    writer.feed(&member.id, Some(&self.job), "warn", warning);
+                }
+            }
+            fs::remove_file(writer.landing_path())?;
+            Ok(())
+        })
+    }
+
+    fn settle(&self, writer: &Writer, result: Land) -> Result<()> {
         for member in &self.members {
             if writer.state(&member.id)?.active_job().is_none_or(|r| r.job != self.job) {
                 continue;
@@ -57,32 +90,41 @@ impl Landing {
                 let _ = git::git_ok(&self.repo, &["update-ref", "-d", &reference, &member.head]);
             }
         }
-        fs::remove_file(writer.landing_path())?;
         Ok(())
     }
 }
 
-impl Writer<'_> {
+impl Store {
     fn landing_path(&self) -> PathBuf {
         self.root.join("landing.json")
     }
 
-    /// Run before any writer can stop, delete, declare a job lost or retry a merge.
-    pub(super) fn reconcile_landing(&self) -> Result<()> {
+    pub(crate) fn pending_landing(&self) -> Result<Option<Landing>> {
         let bytes = match fs::read(self.landing_path()) {
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
             result => result?,
         };
-        let pending: Landing = serde_json::from_slice(&bytes)?;
-        let result = git::landing_status(&pending.repo, &pending.base, pending.target()?)?;
-        pending.finish(self, result)?;
-        self.release(crate::schedule::MERGE_SLOT, &pending.job)
+        Ok(Some(serde_json::from_slice(&bytes)?))
+    }
+}
+
+impl Writer<'_> {
+    pub(crate) fn check_landing(&self, id: &CardId) -> Result<()> {
+        if let Some(pending) = self.pending_landing()?
+            && pending.members.iter().any(|m| m.id == *id)
+        {
+            bail!("{id} belongs to pending landing {}", pending.job);
+        }
+        Ok(())
     }
 
-    pub(crate) fn land(&self, policy: &Policy, job: &str, from: &str, members: Vec<Contribution>) -> Result<Land> {
+    pub(crate) fn land(&self, policy: &Policy, job: &str, from: &str, members: Vec<Contribution>) -> Result<(Landing, Land)> {
+        if let Some(pending) = self.pending_landing()? {
+            bail!("pending landing {} owns the checkout", pending.job);
+        }
         let pending = Landing {
             job: job.into(), repo: PathBuf::from(&policy.repo), base: policy.base_branch.clone(),
-            after_merge: !policy.after_merge.is_empty(), members,
+            after_merge: !policy.after_merge.is_empty(), push: policy.push, members,
         };
         let target = pending.target()?;
         for member in &pending.members {
@@ -101,7 +143,6 @@ impl Writer<'_> {
                 }
             },
         };
-        pending.finish(self, result)?;
-        Ok(result)
+        Ok((pending, result))
     }
 }

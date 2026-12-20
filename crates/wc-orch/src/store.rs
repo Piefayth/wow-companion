@@ -12,7 +12,7 @@ pub(crate) use landing::Contribution;
 
 use crate::{
     atomic_file::write_atomic,
-    machine::{APPLY_SCRIPT, ActionPlan, Event, Outcome, Outputs, Stage, TaskState},
+    machine::{APPLY_SCRIPT, ActionPlan, Event, JobKind, Outcome, Outputs, Stage, TaskState},
     model::{CardId, QueueFile, Task},
 };
 use anyhow::{Context, Result, bail};
@@ -21,7 +21,7 @@ use sha1::{Digest, Sha1};
 use sha2::Sha256;
 use std::{
     fs::{self, File, OpenOptions},
-    io::{BufRead, BufReader, ErrorKind, Write},
+    io::{BufRead, BufReader, ErrorKind, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
@@ -153,9 +153,7 @@ impl Store {
     pub fn locked<T>(&self, f: impl FnOnce(&Writer<'_>) -> Result<T>) -> Result<T> {
         let file = OpenOptions::new().create(true).truncate(false).write(true).open(self.root.join(".lock"))?;
         file.lock()?;
-        let writer = Writer(self);
-        writer.reconcile_landing()?;
-        f(&writer)
+        f(&Writer(self))
     }
 
     fn queue_path(&self) -> PathBuf {
@@ -546,10 +544,39 @@ impl Writer<'_> {
         }
     }
 
-    pub fn record(&self, id: &CardId, event: Event) -> Result<()> {
+    fn journal_line(event: Event) -> Result<String> {
         let mut line = serde_json::to_string(&Entry { ts: now(), event })?;
         line.push('\n');
-        append(&self.journal_path(id), &line)
+        Ok(line)
+    }
+
+    pub fn record(&self, id: &CardId, event: Event) -> Result<()> {
+        append(&self.journal_path(id), &Self::journal_line(event)?)
+    }
+
+    /// Every launch follows a grant. Acquire all existing journals before publishing,
+    /// keeping their original lengths so even a short write can be rolled back.
+    pub(crate) fn publish_job(&self, job: &str, kind: JobKind, slot: &str, ids: Vec<&CardId>, bytes: &[u8]) -> Result<()> {
+        let line = Self::journal_line(Event::Launched { job: job.into(), kind, slot: slot.into() })?;
+        let mut journals = Vec::with_capacity(ids.len());
+        for id in ids {
+            let mut file = OpenOptions::new().write(true).open(self.journal_path(id))
+                .with_context(|| format!("reserving {id} for job {job}"))?;
+            let end = file.seek(SeekFrom::End(0))?;
+            journals.push((file, end));
+        }
+        let path = self.job_path(job);
+        write_atomic(&path, bytes)?;
+        for i in 0..journals.len() {
+            if let Err(e) = journals[i].0.write_all(line.as_bytes()) {
+                for (file, end) in &journals[..=i] {
+                    file.set_len(*end)?;
+                }
+                remove_file(path)?;
+                return Err(e).with_context(|| format!("recording job {job}"));
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn feed(&self, id: &CardId, job: Option<&str>, kind: &str, msg: impl Into<String>) {

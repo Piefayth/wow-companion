@@ -582,7 +582,68 @@ fn a_card_stopped_during_its_merge_never_lands() {
 
 mod writer {
     use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
     use wc_orch::{exec::Input, machine::{Event, Outcome}, model::Roles};
+
+    #[test]
+    fn failed_expiry_reports_the_card_and_still_reaps_and_launches() -> anyhow::Result<()> {
+        let w = world("blocked-expiry", vec![card("old", "P1"), card("other", "P1")], |p| p.archive_days = 1);
+        let store = &w.store;
+        let (old, other) = (card_id("old"), card_id("other"));
+        let agents = Scripted { calls: Mutex::default(), act: |id: &str, _: &Request, _| worked(id) };
+        let mut launcher = Inline { agents: &agents, crash: vec![JobKind::Work], jobs: vec![] };
+        runner::tick(store, &mut launcher, None)?;
+        let job = store.state(&old)?.running.unwrap().job;
+        commands::stop(store, &old)?;
+        commands::archive(store, &old)?;
+        let mut journal = store.journal(&old)?;
+        journal.last_mut().unwrap().ts -= 86_400;
+        let lines: String = journal.iter().map(|e| format!("{}\n", serde_json::to_string(e).unwrap())).collect();
+        fs::write(store.journal_path(&old), lines)?;
+        let log = store.log_path(&job);
+        fs::write(&log, "busy")?;
+        let busy = fs::OpenOptions::new().read(true).share_mode(1).open(&log)?;
+        runner::tick(store, &mut launcher, None)?;
+        assert_eq!(store.state(&old)?.stage, Stage::Archived);
+        let failure = &store.feed_tail(&old, 1)[0];
+        assert_eq!(failure.kind, "error");
+        assert!(failure.msg.contains(&job));
+        assert_eq!(store.state(&other)?.tally.lost, 1);
+        assert_eq!(launcher.jobs.len(), 3);
+        assert_eq!(launcher.jobs.last().unwrap().1, ["other"]);
+        drop(busy);
+        runner::tick(store, &mut launcher, None)?;
+        assert!(!log.exists());
+        assert!(!store.journal_path(&old).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_reservation_leaves_both_members_idle_with_their_original_budget() -> anyhow::Result<()> {
+        let w = world("blocked-batch", vec![card("a", "P1"), card("b", "P1")], |_| {});
+        ready(&w, &["a", "b"]);
+        let store = &w.store;
+        let agents = Scripted { calls: Mutex::default(), act: |id: &str, _: &Request, _| worked(id) };
+        let mut launcher = Inline { agents: &agents, crash: vec![JobKind::Merge], jobs: vec![] };
+        let before = View::read(store)?.states;
+        let busy = fs::OpenOptions::new().read(true).share_mode(1).open(store.journal_path(&card_id("b")))?;
+        assert!(runner::tick(store, &mut launcher, None).is_err());
+        drop(busy);
+        assert_eq!(View::read(store)?.states, before);
+        let jobs = store.root.join("jobs");
+        fs::remove_dir(&jobs)?;
+        assert!(runner::tick(store, &mut launcher, None).is_err());
+        assert_eq!(View::read(store)?.states, before);
+        assert!(launcher.jobs.is_empty());
+        fs::create_dir(jobs)?;
+        runner::tick(store, &mut launcher, None)?;
+        assert_eq!(launcher.jobs, [(JobKind::Merge, vec!["a".to_string(), "b".to_string()])]);
+        for (now, old) in View::read(store)?.states.iter().zip(before) {
+            assert_eq!(now.remaining, old.remaining);
+            assert_eq!(now.tally.lost, 0);
+        }
+        Ok(())
+    }
 
     #[test]
     fn one_failed_spawn_does_not_strand_other_reservations() -> anyhow::Result<()> {
@@ -650,7 +711,10 @@ mod writer {
 
     #[test]
     fn interrupted_landing_finishes_only_missing_members_before_retry() -> anyhow::Result<()> {
-        let w = world("landing", vec![card("a", "P1"), card("b", "P1")], |_| {});
+        let w = world("landing", vec![card("a", "P1"), card("b", "P1")], |p| p.push = true);
+        let origin = w.root.join("origin.git");
+        git(&w.repo, &["init", "--bare", origin.to_str().unwrap()])?;
+        git(&w.repo, &["remote", "add", "origin", origin.to_str().unwrap()])?;
         ready(&w, &["a", "b"]);
         let agents = Scripted { calls: Mutex::default(), act: |id: &str, _: &Request, _| worked(id) };
         let mut launcher = Inline { agents: &agents, crash: vec![JobKind::Merge], jobs: vec![] };
@@ -670,10 +734,33 @@ mod writer {
         let first = git(&w.repo, &["rev-parse", "main^1"])?;
         assert_eq!(w.store.state(&a)?.landing(), Some(target.as_str()));
         assert_eq!(w.store.state(&b)?.running.unwrap().job, job_id);
+        assert!(git(&origin, &["rev-parse", "--verify", "refs/heads/main"]).is_err());
+        fs::rename(w.repo.join(".git"), w.root.join("unavailable"))?;
+        w.store.locked(|writer| writer.set_paused(true))?;
+        assert!(w.store.paused());
+        w.store.locked(|writer| writer.set_paused(false))?;
+        w.store.edit_queue(|q| { q.policy.push = false; Ok(()) })?;
+        let other = commands::enqueue(&w.store, "other", "P1", None, &[], &[], true, false)?;
+        commands::grant(&w.store, &other, None)?;
+        assert!(commands::stop(&w.store, &a).is_err());
+        assert!(commands::delete(&w.store, &a).is_err());
+        launcher.crash.push(JobKind::Work);
+        assert!(runner::tick(&w.store, &mut launcher, None).is_err());
+        assert_eq!(w.store.state(&b)?.running.unwrap().job, job_id);
+        assert_eq!(launcher.jobs.last().unwrap().1, ["other"]);
+        commands::stop(&w.store, &other)?;
+        fs::rename(w.root.join("unavailable"), w.repo.join(".git"))?;
+        commands::delete(&w.store, &other)?;
         write_commit(&w.repo, "later.txt", "later");
         runner::tick(&w.store, &mut launcher, None)?;
-        assert_eq!(launcher.jobs.len(), 1);
+        assert_eq!(launcher.jobs, [
+            (JobKind::Merge, vec!["a".to_string(), "b".to_string()]),
+            (JobKind::Work, vec!["other".to_string()]),
+        ]);
+        assert_eq!(git(&origin, &["rev-parse", "refs/heads/main"])?, target);
         for (id, expected) in [(&a, &first), (&b, &target)] {
+            let feed = w.store.feed_tail(id, 10);
+            assert_eq!(feed.iter().filter(|f| f.msg == format!("Landed on main at {target}")).count(), 1);
             let entries = w.store.journal(id)?;
             let merged: Vec<_> = entries.iter().filter_map(|e| match &e.event {
                 Event::Finished { outcome: Outcome::Merged { commit, contribution, .. }, .. } => Some((commit, contribution)),
@@ -710,7 +797,6 @@ mod writer {
             fs::write(path, "private")?;
         }
         // Keep a real file open without FILE_SHARE_DELETE.
-        use std::os::windows::fs::OpenOptionsExt;
         let blocked = fs::OpenOptions::new().read(true).share_mode(1).open(&files[3])?;
         let error = commands::delete(store, &id).unwrap_err();
         assert!(error.to_string().contains(&job));
