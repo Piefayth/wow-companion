@@ -127,6 +127,7 @@ pub enum Scope {
     Debug,
 }
 
+#[derive(Debug)]
 pub struct Retired(PathBuf);
 
 impl Retired {
@@ -134,8 +135,8 @@ impl Retired {
         directory(&self.0) && plain(&self.0.join("owned")).is_some_and(|m| m.is_file())
     }
 
-    pub fn remove(self) -> Result<(), Self> {
-        self.delete().map_err(|_| self)
+    pub fn remove(self) -> Result<(), (Self, io::Error)> {
+        self.delete().map_err(|error| (self, error))
     }
 
     fn delete(&self) -> io::Result<()> {

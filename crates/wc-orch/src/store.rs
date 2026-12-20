@@ -622,22 +622,28 @@ impl Writer<'_> {
         Ok(())
     }
 
+    fn release_path(&self, slot: &str) -> PathBuf {
+        self.slot_path(slot).with_extension("released")
+    }
+
     pub(crate) fn return_worktree(&self, slot: &str) {
-        if safe_segment(slot) {
-            let _ = File::create_new(self.slot_path(slot).with_extension("released"));
+        if safe_segment(slot) && let Err(e) = File::create_new(self.release_path(slot))
+            && e.kind() != ErrorKind::AlreadyExists
+        {
+            eprintln!("[wc-orch] recording release of {slot}: {e}");
         }
     }
 
-    pub(crate) fn take_releases(&self) -> Vec<String> {
+    pub(crate) fn releases(&self) -> Vec<String> {
         fs::read_dir(self.root.join("slots")).into_iter().flatten().flatten().filter_map(|entry| {
             let name = entry.file_name().into_string().ok()?;
             let slot = name.strip_suffix(".released")?;
-            if !safe_segment(slot) {
-                return None;
-            }
-            fs::remove_file(entry.path()).ok()?;
-            Some(slot.into())
+            safe_segment(slot).then(|| slot.into())
         }).collect()
+    }
+
+    pub(crate) fn acknowledge_release(&self, slot: &str) -> Result<()> {
+        remove_file(self.release_path(slot))
     }
 
     pub(crate) fn log(&self, job: &str, lines: &str) -> Result<()> {

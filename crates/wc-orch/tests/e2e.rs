@@ -370,13 +370,24 @@ fn stopping_a_running_worker_keeps_its_edits_and_frees_its_slot() -> anyhow::Res
     commands::stop(&w.store, &card_id("s"))?;
     runner.tick(&w.store, &mut driver, held)?;
     assert!(inc.exists());
+    drop(runner);
     drop(reader);
+    let mut runner = runner::Runner::default();
     runner.tick(&w.store, &mut driver, held)?;
     assert!(debug.exists() && !inc.exists());
     fs::create_dir(&inc)?;
     runner.tick(&w.store, &mut driver, held)?;
     assert!(inc.exists(), "an idle tick is not a second release");
     drop(runner);
+    let checkout = wc_build_cache::Checkout::linked(&w.repo, &dir).unwrap();
+    assert!(checkout.pending().is_empty());
+    // Simulate an interruption after the rename, followed by a fresh build.
+    checkout.release(wc_build_cache::Scope::Incremental, &mut Vec::new())?;
+    assert_eq!(checkout.pending().len(), 1);
+    fs::create_dir(&inc)?;
+    runner::Runner::default().tick(&w.store, &mut driver, held)?;
+    assert!(checkout.pending().is_empty());
+    assert!(inc.exists(), "restart must not retire an unmarked slot");
     let v = View::read(&w.store).unwrap();
     assert_eq!(*stage(&v, "s"), Stage::Parked);
     assert!(!v.states[0].holds_slot());

@@ -203,7 +203,7 @@ fn sweep_tmp(store: &Writer, max_age: std::time::Duration) {
 
 #[derive(Default)]
 pub struct Runner {
-    cleanup: cleanup::Cleanup,
+    cleanup: Option<cleanup::Cleanup>,
 }
 
 impl Runner {
@@ -214,15 +214,17 @@ impl Runner {
             Ok((!w.executor_alive(&p.job)?).then_some(p))
         })?;
         let recovered = recovery.map_or(Ok(()), |pending| pending.recover(store));
-        let jobs = store.locked(|writer| writer.reserve(&mut self.cleanup, probe))?;
-        self.cleanup.run();
+        let ready = self.cleanup.as_ref().is_none_or(cleanup::Cleanup::ready);
+        let (jobs, work) = store.locked(|writer| writer.reserve(ready, probe))?;
+        let cleanup = self.cleanup.get_or_insert_with(|| work.recover());
+        let cleaned = cleanup.run(store, work);
         // Each reservation already owns its slot. One failed spawn must not strand the others.
-        jobs.into_iter().map(|job| launcher.launch(store, &job?)).fold(recovered, Result::and)
+        jobs.into_iter().map(|job| launcher.launch(store, &job?)).fold(recovered.and(cleaned), Result::and)
     }
 }
 
 impl Writer<'_> {
-    fn reserve(&self, cleanup: &mut cleanup::Cleanup, probe: impl FnOnce(&Path) -> Option<crate::os::Hold>) -> Result<Vec<Result<JobSpec>>> {
+    fn reserve(&self, ready: bool, probe: impl FnOnce(&Path) -> Option<crate::os::Hold>) -> Result<(Vec<Result<JobSpec>>, cleanup::Work)> {
         sweep_tmp(self, std::time::Duration::from_secs(2 * 3600));
         let mut view = self.sweep_archived(crate::store::now())?;
         let mut jobs = Vec::new();
@@ -239,9 +241,8 @@ impl Writer<'_> {
         if changed {
             view = View::snapshot(self, view.queue)?;
         }
-        let ready = cleanup.ready();
         let hold = probe(Path::new(&view.queue.policy.pool));
-        cleanup.prepare(&view, self.take_releases(), ready && matches!(hold, Some(crate::os::Hold::Pool(_))));
+        let pressure = ready && matches!(hold, Some(crate::os::Hold::Pool(_)));
         let reason = hold.map(crate::os::Hold::reason);
         let cards = view.cards();
         let plan = view.plan(self.paused(), reason.as_deref());
@@ -253,7 +254,7 @@ impl Writer<'_> {
             self.publish_job(&job.id, job.kind(), &job.slot, job.ids(), &serde_json::to_vec(&job)?)?;
             Ok(job)
         }));
-        Ok(jobs)
+        Ok((jobs, cleanup::Work::prepare(view, self.releases(), pressure)))
     }
 }
 

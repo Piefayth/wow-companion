@@ -1,19 +1,60 @@
-//! The runner consumes releases before launching the next jobs. Only detached
-//! directories cross into the deletion thread.
+//! Each reservation carries its policy and the writer's outstanding releases.
+//! Only detached directories cross into the deletion thread.
 use super::View;
-use crate::schedule::{MERGE_SLOT, slot_names};
-use std::{collections::BTreeSet, path::PathBuf, thread::{self, JoinHandle}};
+use crate::{model::Policy, schedule::{MERGE_SLOT, slot_names}, store::Store};
+use anyhow::Result;
+use std::{path::Path, thread::{self, JoinHandle}};
 use wc_build_cache::{Checkout, Retired, Scope};
 
-#[derive(Default)]
-pub(super) struct Cleanup {
-    repo: PathBuf,
-    pool: PathBuf,
-    released: BTreeSet<String>,
-    recover: Vec<String>,
+pub(super) struct Work {
+    policy: Policy,
+    released: Vec<String>,
     evict: Vec<String>,
+}
+
+impl Work {
+    pub(super) fn prepare(view: View, mut released: Vec<String>, pressure: bool) -> Self {
+        let policy = view.queue.policy;
+        let mut evict = if pressure { slots(&policy) } else { Vec::new() };
+        if !released.is_empty() || pressure {
+            for state in view.states {
+                if state.holds_slot() && let Some(slot) = &state.slot {
+                    released.retain(|s| s != slot);
+                }
+                if let Some(job) = state.running {
+                    released.retain(|s| s != &job.slot);
+                    evict.retain(|s| s != &job.slot);
+                }
+            }
+            if view.landing.is_some() {
+                released.retain(|s| s != MERGE_SLOT);
+                evict.retain(|s| s != MERGE_SLOT);
+            }
+        }
+        Self { policy, released, evict }
+    }
+
+    fn checkout(&self, name: &str) -> Option<Checkout> {
+        Checkout::linked(Path::new(&self.policy.repo), &Path::new(&self.policy.pool).join(name))
+    }
+
+    /// Startup only resumes deletions of previously detached builds.
+    pub(super) fn recover(&self) -> Cleanup {
+        let pending = slots(&self.policy).iter().filter_map(|slot| self.checkout(slot))
+            .flat_map(|checkout| checkout.pending()).collect();
+        Cleanup { pending, worker: None }
+    }
+}
+
+fn slots(policy: &Policy) -> Vec<String> {
+    let mut slots = slot_names(policy);
+    slots.push(MERGE_SLOT.into());
+    slots
+}
+
+pub(super) struct Cleanup {
     pending: Vec<Retired>,
-    worker: Option<JoinHandle<Vec<Retired>>>,
+    worker: Option<JoinHandle<()>>,
 }
 
 impl Cleanup {
@@ -22,52 +63,19 @@ impl Cleanup {
         self.worker.as_ref().is_none_or(JoinHandle::is_finished)
     }
 
-    /// Only store state here. Startup and a low-space hold are the only reasons
-    /// to look beyond the slots handed back by the writer.
-    pub(super) fn prepare(&mut self, view: &View, releases: Vec<String>, pressure: bool) {
-        let policy = &view.queue.policy;
-        if self.pool != PathBuf::from(&policy.pool) || self.repo != PathBuf::from(&policy.repo) {
-            self.pool = policy.pool.clone().into();
-            self.repo = policy.repo.clone().into();
-            self.recover = slots(view);
-            self.released = self.recover.iter().cloned().collect();
-        }
-        self.released.extend(releases);
-        if pressure {
-            self.evict = slots(view);
-        }
-        if self.released.is_empty() && self.evict.is_empty() {
-            return;
-        }
-        for state in &view.states {
-            if state.holds_slot() && let Some(slot) = &state.slot {
-                self.released.remove(slot);
-            }
-            if let Some(job) = &state.running {
-                self.released.remove(&job.slot);
-                self.evict.retain(|slot| slot != &job.slot);
+    pub(super) fn run(&mut self, store: &Store, work: Work) -> Result<()> {
+        // A busy checkout or a crash before acknowledgement leaves the marker for the next tick.
+        let mut retired = Vec::new();
+        for slot in &work.released {
+            if let Some(c) = work.checkout(slot)
+                && c.release(Scope::Incremental, &mut self.pending).is_ok()
+            {
+                retired.push(slot);
             }
         }
-        if view.landing.is_some() {
-            self.released.remove(MERGE_SLOT);
-            self.evict.retain(|slot| slot != MERGE_SLOT);
-        }
-    }
-
-    pub(super) fn run(&mut self) {
-        let checkout = |name: &str| Checkout::linked(&self.repo, &self.pool.join(name));
-        for slot in self.recover.drain(..) {
-            if let Some(c) = checkout(&slot) {
-                self.pending.extend(c.pending());
-            }
-        }
-        self.released.retain(|slot| {
-            let Some(c) = checkout(slot) else { return false };
-            c.release(Scope::Incremental, &mut self.pending).is_err()
-        });
         if self.pending.is_empty() {
-            for slot in self.evict.drain(..) {
-                if let Some(c) = checkout(&slot)
+            for slot in &work.evict {
+                if let Some(c) = work.checkout(slot)
                     && c.release(Scope::Debug, &mut self.pending).is_ok()
                     && !self.pending.is_empty()
                 {
@@ -75,26 +83,21 @@ impl Cleanup {
                 }
             }
         }
-        self.evict.clear();
-        if !self.ready() {
-            return;
+        if self.ready() && !self.pending.is_empty() {
+            let batches = std::mem::take(&mut self.pending);
+            self.worker = Some(thread::Builder::new().spawn(move || {
+                for batch in batches {
+                    if let Err((batch, error)) = batch.remove() {
+                        eprintln!("[wc-orch] deleting {batch:?}: {error}. Will retry on restart.");
+                    }
+                }
+            })?);
         }
-        if let Some(worker) = self.worker.take() {
-            self.pending.extend(worker.join().unwrap_or_default());
+        if !retired.is_empty() {
+            store.locked(|writer| retired.into_iter().try_for_each(|slot| writer.acknowledge_release(slot)))?;
         }
-        if !self.pending.is_empty() {
-            let work = std::mem::take(&mut self.pending);
-            self.worker = thread::Builder::new().spawn(move || {
-                work.into_iter().filter_map(|batch| batch.remove().err()).collect()
-            }).ok();
-        }
+        Ok(())
     }
-}
-
-fn slots(view: &View) -> Vec<String> {
-    let mut slots = slot_names(&view.queue.policy);
-    slots.push(MERGE_SLOT.into());
-    slots
 }
 
 impl Drop for Cleanup {

@@ -57,6 +57,28 @@ fn shared_builds_exclude_retirement_and_recovery_only_deletes_old_data() -> io::
 }
 
 #[test]
+fn blocked_deletion_preserves_the_error_and_the_batch_for_restart() -> io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let repo = tempfile::tempdir()?;
+    let (slot, checkout) = linked(repo.path())?;
+    cargo(&slot)?;
+    let mut batches = Vec::new();
+    checkout.release(Scope::Incremental, &mut batches)?;
+    let marker = slot.join("target/wc-retired/0/owned");
+    let reader = fs::OpenOptions::new().read(true).share_mode(1).open(marker)?;
+    let (batch, error) = batches.pop().unwrap().remove().unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(32)); // ERROR_SHARING_VIOLATION
+    drop(batch);
+    drop(reader);
+    let mut pending = checkout.pending();
+    assert_eq!(pending.len(), 1);
+    pending.pop().unwrap().remove().unwrap();
+    assert!(checkout.pending().is_empty());
+    Ok(())
+}
+
+#[test]
 fn pressure_retires_one_verified_debug_build_at_a_time() -> io::Result<()> {
     let repo = tempfile::tempdir()?;
     let (slot, checkout) = linked(repo.path())?;
