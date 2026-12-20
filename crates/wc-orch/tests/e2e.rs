@@ -336,6 +336,25 @@ fn stopping_a_running_worker_keeps_its_edits_and_frees_its_slot() {
 }
 
 #[test]
+fn the_card_view_keeps_a_running_workers_commits_when_its_worktree_is_unreadable() {
+    let w = world("unreadable-worktree", vec![card("u", "P1")], |_| {});
+    let agents = Scripted { calls: Mutex::new(Vec::new()), act: |id: &str, _: &Request, _| worked(id) };
+    // The work job is running but never publishes its slot progress, so its worktree cannot be read.
+    let mut l = Inline { agents: &agents, crash: vec![JobKind::Work], jobs: vec![] };
+    runner::tick(&w.store, &mut l, None).unwrap();
+    let dir = wc_orch::git::prepare(&w.repo, &w.root.join("pool"), "slot-1", "main", Some("orch/u")).unwrap();
+    write_commit(&dir, "done.txt", "done\n");
+    fs::write(dir.join("half-done.txt"), "wip\n").unwrap();
+    assert!(w.store.slot_live("slot-1").is_none());
+
+    let detail = commands::card(&w.store, "u").unwrap();
+    assert_eq!(detail.branch.commits.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>(), ["done.txt"]);
+    assert!(detail.branch.diffstat.contains("done.txt"), "{}", detail.branch.diffstat);
+    assert!(detail.uncommitted.is_empty(), "{:?}", detail.uncommitted);
+    let _ = fs::remove_dir_all(&w.root);
+}
+
+#[test]
 fn a_failed_push_still_lands() {
     let w = world("push", vec![card("p", "P1")], |p| p.push = true);
     let agents = Scripted { calls: Mutex::new(Vec::new()), act: |id: &str, req: &Request, _| {
@@ -1149,6 +1168,10 @@ fn failed_after_merge_blocks_apply_and_goes_to_decide_until_granted() {
     assert!(!w.repo.join("applied.txt").exists(), "apply must never run when after-merge fails");
     let kinds: Vec<JobKind> = l.jobs.iter().map(|(k, _)| *k).collect();
     assert_eq!(kinds, vec![JobKind::Work, JobKind::Check, JobKind::Merge, JobKind::AfterMerge]);
+    // Landed but not Done: the card view still shows what landed, not an empty diff against the moved base.
+    let detail = commands::card(&w.store, "amfail").unwrap();
+    assert_eq!(detail.branch.commits.len(), 1, "{:?}", detail.branch);
+    assert!(detail.branch.diffstat.contains("code.txt"), "{}", detail.branch.diffstat);
 
     // Fix the after-merge command and grant with no answer -> retries AfterMerge, then runs Apply -> Done.
     w.store
@@ -1350,6 +1373,11 @@ fn in_flight_work_reports_live_file_changes_before_and_after_commit() {
             let board = plain.with_worktree_changes(self.0);
             let dirty = DiffStat { files: 2, added: 5, removed: 1 };
             assert_eq!(board.cards[0].live.as_ref().unwrap().changes, Some(WorktreeChanges { commits: 0, total: dirty, uncommitted: dirty }));
+            // The card view names those files before the first commit.
+            let files = |d: &commands::CardDetail| d.uncommitted.iter().map(|f| (f.path.clone(), f.added, f.removed)).collect::<Vec<_>>();
+            let before = commands::card(self.0, "c1")?;
+            assert!(before.branch.commits.is_empty(), "{:?}", before.branch);
+            assert_eq!(files(&before), [("fresh.txt".to_string(), 3, 0), ("shared.txt".to_string(), 2, 1)]);
 
             let index = req.dir.join(git(req.dir, &["rev-parse", "--git-path", "index"])?);
             let saved = index.with_extension("saved");
@@ -1376,6 +1404,11 @@ fn in_flight_work_reports_live_file_changes_before_and_after_commit() {
                 uncommitted: DiffStat { files: 1, added: 1, removed: 0 },
             };
             assert_eq!(live["changes"], serde_json::to_value(mixed)?);
+            // The card view reads the worktree's commit and its remaining edit against one HEAD.
+            let after = commands::card(self.0, "c1")?;
+            assert_eq!(after.branch.commits.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>(), ["mid-turn"]);
+            assert!(after.branch.diffstat.contains("fresh.txt") && after.branch.diffstat.contains("shared.txt"), "{}", after.branch.diffstat);
+            assert_eq!(files(&after), [("shared.txt".to_string(), 1, 0)]);
 
             Ok(Report { session: Some("sess-c1".into()), last_message: "done".into(), tokens: 2500, ..Default::default() })
         }

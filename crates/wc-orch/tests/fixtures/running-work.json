@@ -63,6 +63,7 @@
       "said": null,
       "attachments": 0,
       "branch": { "commits": [], "diffstat": "" },
+      "uncommitted": [],
       "output_revisions": [
         { "job": "j-mig-1", "ts": 1797643100, "files": ["apply.ps1"] }
       ],
@@ -141,6 +142,7 @@
         "commits": [["9a4c11e", "Add typed agent progress lines"]],
         "diffstat": " crates/wc-orch/src/agent.rs | 142 ++++++++++++++++++++++\n 1 file changed, 142 insertions(+)"
       },
+      "uncommitted": [{ "path": "crates/wc-orch/src/exec.rs", "added": 26, "removed": 14 }],
       "output_revisions": [],
       "brief": "Parse index entries without panicking on missing keys.",
       "can_edit_brief": false,
@@ -205,6 +207,7 @@
       "said": null,
       "attachments": 0,
       "branch": { "commits": [], "diffstat": "" },
+      "uncommitted": [],
       "output_revisions": [
         { "job": "j-concept-1", "ts": 1797642800, "files": ["notes.md", "concept.html"] }
       ],
