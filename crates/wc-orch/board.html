@@ -190,9 +190,13 @@
   .c-out li + li { border-top: 1px solid var(--line-soft); }
   .c-out .o { display: flex; align-items: center; gap: 10px; width: 100%; height: 44px; padding: 0 16px; box-sizing: border-box;
     background: none; border: 0; border-radius: 0; color: var(--text); font: inherit; font-weight: 400; text-align: left; }
-  .c-out .o b { font-weight: 600; font-variant-numeric: tabular-nums; }
-  .c-out .o span { color: var(--muted); }
-  .c-out .o code { margin-left: auto; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .c-out .o b { font-weight: 600; font-variant-numeric: tabular-nums; flex: none; }
+  .c-out .o > span { color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .c-out .o code { margin-left: auto; flex: none; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .diff { font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; display: inline-flex; gap: 6px; }
+  .c-out .o .diff { margin-left: auto; flex: none; }
+  .diff .add { color: var(--green-t); }
+  .diff .del { color: var(--red-t); }
   .c-out .o svg { flex: none; }
   .c-out button.o::after { content: ""; margin-left: auto; width: 6px; height: 6px; border: solid var(--blue-t); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
   .cs.act { display: flex; flex-direction: row; align-items: center; gap: 8px; padding: 12px 16px; margin: 0; }
@@ -416,6 +420,10 @@
   .sep { grid-column: 1 / -1; height: 1px; background: var(--line-soft); margin: 4px 0; }
   .contract { display: grid; gap: 12px; }
   .contract > div { padding-left: 12px; border-left: 2px solid var(--line); }
+  .brief-edit { display: flex; flex-direction: column; gap: 8px; }
+  .brief-edit[hidden] { display: none; }
+  .brief-edit label { font-size: 12px; color: var(--muted); }
+  .brief-acts { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
   .stop-zone { margin-top: 32px; padding-top: 16px; border-top: 1px solid #3a2228; display: flex; gap: 12px; align-items: center; }
   .stop-zone p { margin: 0; font-size: 12px; color: var(--muted); flex: 1; }
   .jobs { display: flex; flex-direction: column; }
@@ -1306,24 +1314,59 @@ function metaHtml(c) {
 }
 const OUT_ICON = {
   commits: 'M6 1.5v3M6 7.5v3M6 4.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3',
+  changes: 'M6 2v4M4 4h4M4 9.5h4',
   files: 'M3 1.5h4l2 2v7H3zM7 1.5v2h2',
   action: 'M3.5 2l6 4l-6 4z',
 };
 const outIcon = (kind, tint) => `<svg width="16" height="16" viewBox="0 0 12 12" fill="none" stroke="${tint}" stroke-width="1.2" aria-hidden="true"><path d="${OUT_ICON[kind]}"></path></svg>`;
-// What the current revision produced, one row per kind.
+function hasDiff(d) {
+  return Boolean(d && (d.files || d.added || d.removed));
+}
+function diffDeltaHtml(d) {
+  if (!d) return '';
+  const parts = [];
+  if (d.added) parts.push(`<span class="add">+${d.added}</span>`);
+  if (d.removed) parts.push(`<span class="del">-${d.removed}</span>`);
+  return parts.length ? `<span class="diff">${parts.join(' ')}</span>` : '';
+}
+function cardChanges(c) {
+  const s = c.state, r = currentRev(s);
+  const live = c.live && c.live.changes;
+  const commits = live ? (live.commits || 0) : (r ? (r.ahead || 0) : 0);
+  const total = live ? live.total : (r && r.diff ? r.diff : null);
+  const uncommitted = live ? live.uncommitted : null;
+  const dirty = hasDiff(uncommitted);
+  return { commits, total: hasDiff(total) ? total : null, uncommitted: dirty ? uncommitted : null, dirty };
+}
+function cardChangeLabel(ch) {
+  const d = ch.total || ch.uncommitted;
+  const f = d.files;
+  const u = ch.uncommitted ? ch.uncommitted.files : 0;
+  if (!ch.dirty) return f === 1 ? 'file changed' : 'files changed';
+  if (!ch.commits) return f === 1 ? 'file uncommitted' : 'files uncommitted';
+  if (!ch.total) return u === 1 ? 'file reverted' : 'files reverted';
+  return `${f === 1 ? 'file' : 'files'} · ${u === f ? 'uncommitted' : `${u} uncommitted`}`;
+}
+// Live worktree changes (before and after commits) and what the current revision produced, one row per kind.
 function outputsHtml(c) {
   const s = c.state, r = currentRev(s);
-  if (!r) return '';
+  const ch = cardChanges(c);
+  if (!r && !ch.commits && !ch.total && !ch.uncommitted) return '';
   const tint = s.stage === 'done' ? 'var(--green-t)' : 'var(--blue-t)', rows = [];
-  if (r.ahead) {
+  if (ch.commits) {
     const ref = s.landed && s.landed !== 'unknown' ? `<code>${esc(String(s.landed).slice(0, 9))}</code>` : '';
-    rows.push(`<div class="o">${outIcon('commits', tint)}<b>${r.ahead}</b><span>${r.ahead === 1 ? 'commit' : 'commits'}</span>${ref}</div>`);
+    rows.push(`<div class="o">${outIcon('commits', tint)}<b>${ch.commits}</b><span>${ch.commits === 1 ? 'commit' : 'commits'}</span>${ref}</div>`);
   }
-  if (r.outputs && r.outputs.length) {
+  if (ch.total || ch.uncommitted) {
+    const d = ch.total || ch.uncommitted;
+    const changeTint = ch.dirty ? 'var(--amber-t)' : tint;
+    rows.push(`<div class="o">${outIcon('changes', changeTint)}<b>${d.files}</b><span>${cardChangeLabel(ch)}</span>${diffDeltaHtml(d)}</div>`);
+  }
+  if (r && r.outputs && r.outputs.length) {
     const n = r.outputs.length;
     rows.push(`<button class="o" onclick="openCard('${esc(c.task.id)}')">${outIcon('files', tint)}<b>${n}</b><span>${n === 1 ? 'file' : 'files'}</span></button>`);
   }
-  if (r.plan) rows.push(`<div class="o">${outIcon('action', 'var(--amber-t)')}<b>1</b><span>action</span><code>apply.ps1</code></div>`);
+  if (r && r.plan) rows.push(`<div class="o">${outIcon('action', 'var(--amber-t)')}<b>1</b><span>action</span><code>apply.ps1</code></div>`);
   return rows.length ? `<ul class="c-out">${rows.map(x => `<li>${x}</li>`).join('')}</ul>` : '';
 }
 function faceActionsHtml(c) {
@@ -1495,14 +1538,82 @@ function nowHtml(c, byId) {
     facts.push(`<span>for <b>${fmtDur(now() - l.started_at)}</b></span>`);
     if (l.turns) facts.push(`<span>${plural(l.turns, 'turn')}</span>`);
     if (l.tokens) facts.push(`<span><b>${fmtTokens(l.tokens)}</b> tokens</span>`);
+    const ch = cardChanges(c);
+    if (ch.total || ch.uncommitted) {
+      const d = ch.total || ch.uncommitted;
+      const delta = diffDeltaHtml(d);
+      facts.push(`<span><b>${d.files}</b> ${cardChangeLabel(ch)}${delta ? ` ${delta}` : ''}</span>`);
+    }
   } else facts.push(`<span>for <b>${fmtDur(now() - c.since)}</b></span>`);
   facts.push(`<span>${plural(s.remaining, 'try', 'tries')} left</span>`);
   return `<div class="status"><div class="status-head">${word}</div>${trackHtml(c)}${liveHtml(c, byId)}<div class="facts-line">${facts.join('')}</div></div>`;
 }
 
+function briefHtml(t, s, data) {
+  const canEdit = Boolean(data.can_edit_brief);
+  const briefText = data.brief;
+  const hasBody = Boolean(briefText.trim());
+  const right = canEdit
+    ? `<button type="button" id="editBriefBtn" onclick="toggleBriefEdit(true)">Edit</button>`
+    : '<span class="att-note">stop card to edit</span>';
+  let body = '';
+  if (hasBody) body += md(briefText, true);
+  if (s.answers.length) body += `<div class="sub">Your replies, binding on the worker and reviewer</div>${s.answers.map(a => `<div class="callout you">${md(a)}</div>`).join('')}`;
+  if (t.design_ref) body += `<div class="sub">Design reference</div>${md(t.design_ref)}`;
+  if (t.deletes || t.proof) {
+    body += `<div class="sub">Done means</div><div class="contract">
+      ${t.deletes ? `<div><span class="callout-k">Deleted</span>${md(t.deletes)}</div>` : ''}
+      ${t.proof ? `<div><span class="callout-k">Proven by</span>${md(t.proof)}</div>` : ''}
+    </div>`;
+  }
+  if (s.backlog.length) body += `<div class="sub">Backlog from review</div>${md(s.backlog.map(b => `- ${b}`).join('\n'))}`;
+  if (!body) body = '<div class="att-note">No details yet</div>';
+  const editor = canEdit ? `<form id="briefEdit" class="brief-edit" hidden data-id="${esc(t.id)}" onsubmit="saveBrief(event, this.dataset.id)">
+    <label for="briefTitle">Title</label>
+    <input id="briefTitle" name="title" value="${esc(t.title)}" placeholder="What should happen?" required />
+    <label for="briefBody">Details</label>
+    <textarea id="briefBody" name="brief" rows="6" placeholder="Details or instructions (optional)">${esc(briefText)}</textarea>
+    <div class="brief-acts">
+      <button type="button" onclick="toggleBriefEdit(false)">Cancel</button>
+      <button type="submit" class="primary">Save</button>
+    </div>
+  </form>` : '';
+  return `<section class="sec" id="cardBrief"><div class="sec-head"><h3>Brief</h3>${right}</div><div id="briefView">${body}</div>${editor}</section>`;
+}
+function toggleBriefEdit(editing) {
+  const view = document.getElementById('briefView');
+  const form = document.getElementById('briefEdit');
+  const btn = document.getElementById('editBriefBtn');
+  if (!view || !form) return;
+  if (!editing) form.reset();
+  view.hidden = editing;
+  form.hidden = !editing;
+  if (btn) btn.hidden = editing;
+  if (editing) form.elements.brief.focus();
+}
+async function saveBrief(ev, id) {
+  ev.preventDefault();
+  const f = ev.target;
+  const titleEl = f.elements.title;
+  const title = titleEl.value.trim();
+  if (!title) {
+    titleEl.focus();
+    toast('Title cannot be empty', 'err');
+    return;
+  }
+  const btn = f.querySelector('button[type=submit]');
+  if (await postAction('/api/brief/' + encodeURIComponent(id), { title, brief: f.elements.brief.value }, btn, true)) {
+    toggleBriefEdit(false);
+    if (openCardId === id) await openCard(id, true);
+    toast('Saved brief');
+  }
+}
+
 async function openCard(id, keepDraft) {
   const modal = document.getElementById('sheet');
   const draft = keepDraft && openCardId === id ? modal.querySelector('.grant textarea')?.value ?? null : null;
+  const briefForm = keepDraft && openCardId === id ? modal.querySelector('#briefEdit:not([hidden])') : null;
+  const briefDraft = briefForm ? { title: briefForm.elements.title.value, brief: briefForm.elements.brief.value } : null;
   const res = await fetch('/api/card/' + encodeURIComponent(id));
   if (res.status === 401) { location.reload(); return; }
   if (!res.ok) { toast(`Could not load ${id} (${res.status})`, 'err'); return; }
@@ -1528,23 +1639,8 @@ async function openCard(id, keepDraft) {
     html += `<section class="sec"><h3>For the worker's next turn</h3>${s.feedback.map(f => `<div class="callout warn">${md(f)}</div>`).join('')}</section>`;
   }
   html += `<section class="sec"><h3>History</h3>${historyHtml(data.journal, data.runs, data.feed, s.running && s.running.job)}</section>`;
-
-  let brief = '';
-  if (s.answers.length) brief += `<div class="sub">Your replies, binding on the worker and reviewer</div>${s.answers.map(a => `<div class="callout you">${md(a)}</div>`).join('')}`;
-  if (t.notes) brief += `<div class="sub">Notes</div>${md(t.notes)}`;
-  if (t.deletes || t.proof) {
-    brief += `<div class="sub">Done means</div><div class="contract">
-      ${t.deletes ? `<div><span class="callout-k">Deleted</span>${md(t.deletes)}</div>` : ''}
-      ${t.proof ? `<div><span class="callout-k">Proven by</span>${md(t.proof)}</div>` : ''}
-    </div>`;
-  }
-  if (s.backlog.length) brief += `<div class="sub">Backlog from review</div>${md(s.backlog.map(b => `- ${b}`).join('\n'))}`;
-  if (brief) html += `<section class="sec"><h3>Brief</h3>${brief}</section>`;
+  html += briefHtml(t, s, data);
   html += blockingHtml(c, data, byId);
-  if (data.spec) {
-    const waiting = c.column === 'queued' || c.column === 'you';
-    html += `<details class="sec"${waiting ? ' open' : ''}><summary>Spec</summary>${md(data.spec)}</details>`;
-  }
 
   let settings = '';
   if (s.stage !== 'done') {
@@ -1606,6 +1702,14 @@ async function openCard(id, keepDraft) {
     const ta = document.getElementById('sheetBody').querySelector('.grant textarea');
     if (ta) ta.value = draft;
   }
+  if (briefDraft) {
+    const f = document.getElementById('briefEdit');
+    if (f) {
+      f.elements.title.value = briefDraft.title;
+      f.elements.brief.value = briefDraft.brief;
+      toggleBriefEdit(true);
+    }
+  }
 }
 
 function rolesForm(r, url) {
@@ -1633,7 +1737,7 @@ async function saveRoles(ev, url) {
   await postAction(url, roles, f.querySelector('button'));
 }
 
-async function postAction(url, body, btn) {
+async function postAction(url, body, btn, keepOpen = false) {
   if (btn) btn.disabled = true;
   try {
     const res = await fetch(url, {
@@ -1643,7 +1747,7 @@ async function postAction(url, body, btn) {
     });
     if (res.status === 401) { location.reload(); return false; }
     if (!res.ok) { toast(`${url} failed: ${await errText(res)}`, 'err'); return false; }
-    if (btn && btn.closest('dialog')) btn.closest('dialog').close();
+    if (!keepOpen && btn && btn.closest('dialog')) btn.closest('dialog').close();
     await refresh();
     return true;
   } catch (e) {
