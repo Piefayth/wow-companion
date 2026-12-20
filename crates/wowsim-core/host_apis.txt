@@ -671,6 +671,7 @@ SetBindingClick
 SetBuildInfo
 SetCVar
 SetDead
+SetGroupLeader
 SetInboxCOD
 SetItemRef
 SetModifiers
@@ -747,6 +748,7 @@ UnitIsConnected
 UnitIsDead
 UnitIsDeadOrGhost
 UnitIsGhost
+UnitIsGroupLeader
 UnitIsPVP
 UnitIsPlayer
 UnitIsTapDenied

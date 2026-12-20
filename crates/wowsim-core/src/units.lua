@@ -1,9 +1,10 @@
 -- SetRoster("party", {1, 2}) or SetRoster("raid", {2, 1}, {3, 4}) in subgroup
--- order. SetRoster() leaves. IDs follow members across slots, negated for vehicles.
+-- order. SetRoster() leaves. SetGroupLeader(token) follows the member across slots.
+-- Vehicles use the negated member ID.
 local refresh = ...
 local player = 1
 local slots, raid, vehicles = {player=player,pet=-player}, {}, {}
-local count, subgroup, target = 0, 0
+local count, subgroup, target, leader = 0, 0
 
 local function id(token)
     if token == "target" then return target end
@@ -16,6 +17,7 @@ function UnitIsUnit(a,b)
     return n ~= nil and n == id(b)
 end
 function UnitIsPlayer(token) return (id(token) or 0) > 0 end
+function UnitIsGroupLeader(token) return leader ~= nil and id(token) == leader end
 function UnitInRaid(token) return raid[id(token)] end
 function IsInRaid() return raid[player] ~= nil end
 function IsInGroup() return count > 0 end
@@ -46,6 +48,14 @@ function SetVehicleUI(token, on, targetInRaid)
     end
 end
 
+function SetGroupLeader(token)
+    local n = assert(slots[token])
+    assert(count > 0 and n > 0)
+    if leader == n then return end
+    leader = n
+    FIRE("PARTY_LEADER_CHANGED")
+end
+
 function SetRoster(kind, ...)
     local groups = {...}
     local members, indices = {player=player,pet=-player}, {}
@@ -72,6 +82,7 @@ function SetRoster(kind, ...)
         end
     end
     assert(not kind or indices[player])
+    if not indices[leader] then leader = nil end
     slots, raid, count, subgroup = members, kind == "raid" and indices or {}, size, others
     refresh()
     FIRE("GROUP_ROSTER_UPDATE")

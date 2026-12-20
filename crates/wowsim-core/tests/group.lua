@@ -100,6 +100,17 @@ function visible(p,r)
     end
 end
 
+function crown(unit)
+    for _,c in ipairs(cells) do
+        local icon=c.leader
+        assert(icon:IsVisible()==(c.unit==unit),c.unit)
+        if c.unit==unit then
+            assert(icon:GetParent()==c.over and icon:GetAtlas()=="UI-HUD-UnitFrame-Player-Group-LeaderIcon")
+            assert(icon:GetLeft()>c.role:GetRight() and icon:GetRight()<math.min(c.marker:GetLeft(),c.ready:GetLeft()))
+        end
+    end
+end
+
 local presses=0
 function selected(c)
     presses=presses+1
@@ -131,9 +142,12 @@ local function painted(c)
     assert(issecretvalue(c:GetAlpha()) and c:GetAlpha()==1,u)
     assert(issecretvalue(c.mark:GetAlpha()) and c.mark:GetAlpha()==(UnitIsUnit(u,"target") and 1 or 0),u)
 end
-function repaint(p,r)
+function repaint(p,r,leader)
     visible(p,r)
     assert(InCombatLockdown())
+    SetGroupLeader(leader)
+    assert(issecretvalue(UnitIsGroupLeader(leader)))
+    crown()
     for _,c in ipairs(cells) do
         if c:IsVisible() then
             for _,s in ipairs({c.health,c.heal,c.absorb,c.healAbsorb,c.power}) do s:SetValue(1) end

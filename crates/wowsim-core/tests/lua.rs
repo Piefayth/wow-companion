@@ -632,6 +632,8 @@ fn secure_group_cursor() -> Result<()> {
         visible(0,0)
         SetRoster("party",{1,2,3})
         visible(3,0)
+        SetGroupLeader("player")
+        crown("player")
         local heal=SimpleControllerGroupParty1.healAbsorb
         heal:SetValue(heal:GetWidth())
         assert(heal:GetStatusBarTexture():GetRight()==heal:GetRight())
@@ -645,13 +647,19 @@ fn secure_group_cursor() -> Result<()> {
     press(&mut sim, "DOWN", "Party2")?;
     sim.exec(
         r#"
+        SetGroupLeader("party1")
+        crown("party1")
         SetRoster("party",{1,3,2,4,5})
         visible(5,0)
+        crown("party2")
         assert(UnitIsUnit("target","party2"))
         SetRoster("party",{1,3})
         visible(2,0)
+        crown()
         SetRoster("raid",{2,1,3,4,5},{6})
         visible(0,6)
+        SetGroupLeader("raid6")
+        crown("raid6")
         assert(UnitIsUnit("player","raid2") and GetNumGroupMembers()==6)
         "#,
     )?;
@@ -659,7 +667,12 @@ fn secure_group_cursor() -> Result<()> {
     press(&mut sim, "DOWN", "Raid6")?;
     press(&mut sim, "UP", "Raid1")?;
     press(&mut sim, "LEFT", "Raid5")?;
-    sim.exec("SetVehicleUI('player',true,true) vehicle(2,'raidpet2','raid2')")?;
+    sim.exec(r#"
+        SetVehicleUI("player",true,true)
+        vehicle(2,"raidpet2","raid2")
+        SetGroupLeader("raid2")
+        crown("raid2")
+    "#)?;
     press(&mut sim, "RIGHT", "Raid1")?;
     press(&mut sim, "RIGHT", "Raid2")?;
     sim.exec(
@@ -688,16 +701,19 @@ fn secure_group_cursor() -> Result<()> {
         visible(0,0)
         SetRoster("party",{1,2})
         visible(2,0)
+        SetGroupLeader("player")
+        crown("player")
 
         SIM_RESTRICT(K.Map,true)
         SetRoster("party",{1,2,3,4,5})
         visible(5,0)
+        crown()
         bar:Show()
     "#)?;
     press(&mut sim, "DOWN", "Party1")?;
     sim.exec("SIM_RESTRICT(K.Encounter,true)")?;
     sim.combat(true)?;
-    sim.exec("repaint(5,0)")?;
+    sim.exec("repaint(5,0,'party1')")?;
     press(&mut sim, "DOWN", "Party2")?;
     sim.exec("clean()")?;
     sim.combat(false)?;
@@ -711,7 +727,7 @@ fn secure_group_cursor() -> Result<()> {
         visible(0,40)
     "#)?;
     sim.combat(true)?;
-    sim.exec("repaint(0,40)")?;
+    sim.exec("repaint(0,40,'raid40')")?;
     press(&mut sim, "RIGHT", "Raid1")?;
     press(&mut sim, "UP", "Raid36")?;
     press(&mut sim, "LEFT", "Raid40")?;
