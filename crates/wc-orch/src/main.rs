@@ -239,7 +239,7 @@ fn main() -> Result<()> {
         Cmd::Status { json } => {
             let s = commands::status(&store, os::resource_hold(std::path::Path::new(&policy()?.pool)))?;
             if json {
-                println!("{}", serde_json::to_string_pretty(&s)?);
+                println!("{}", serde_json::to_string_pretty(&s.with_worktree_changes(&store))?);
                 return Ok(());
             }
             let cpu = s.tickets.as_ref().map_or_else(|| "CPU idle".into(), |t| format!("CPU {} of {} tickets", t.held, t.budget));

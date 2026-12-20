@@ -558,6 +558,40 @@ function fmtDur(secs) {
   if (h) return `${h}h ${m}m`;
   return m ? `${m}m ${String(s).padStart(2, '0')}s` : `${s}s`;
 }
+let tickTimer = null;
+function liveDurHtml(since, base = 0) {
+  const s = Number(since) || 0;
+  const b = Number(base) || 0;
+  if (!s) return b ? fmtDur(b) : '0s';
+  return `<time data-since="${s}"${b ? ` data-base="${b}"` : ''}></time>`;
+}
+function tickTimers() {
+  const t = now();
+  let any = false;
+  for (const el of document.querySelectorAll('time[data-since]')) {
+    any = true;
+    const txt = fmtDur((Number(el.dataset.base) || 0) + Math.max(0, t - Number(el.dataset.since)));
+    if (el.textContent !== txt) el.textContent = txt;
+  }
+  for (const el of document.querySelectorAll('time[data-until]')) {
+    any = true;
+    const left = Number(el.dataset.until) - t;
+    const txt = left <= 0 ? 'Expires on next tick' : `Deletes in ${fmtDur(left)}`;
+    if (el.textContent !== txt) el.textContent = txt;
+  }
+  scheduleTick(any);
+}
+function scheduleTick(hasTimers) {
+  clearTimeout(tickTimer);
+  tickTimer = null;
+  if (document.hidden) return;
+  if (hasTimers === undefined) hasTimers = Boolean(document.querySelector('time[data-since],time[data-until]'));
+  if (!hasTimers) return;
+  tickTimer = setTimeout(() => {
+    tickTimer = null;
+    tickTimers();
+  }, 1000 - (Date.now() % 1000) + 20);
+}
 function fmtBytes(n) {
   if (!n) return '';
   if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' MB';
@@ -706,9 +740,11 @@ function trackHtml(c) {
   }
   return `<div class="track" style="--n:${Math.max(4, steps.length)}">${steps.map((id, i) => {
     const st = STEPS[id];
-    const secs = st.kind ? ((c.spent && c.spent[st.kind]) || 0) + (s.running && s.running.kind === st.kind && c.live ? now() - c.live.started_at : 0) : 0;
+    const spent = st.kind ? ((c.spent && c.spent[st.kind]) || 0) : 0;
+    const live = Boolean(st.kind && s.running && s.running.kind === st.kind && c.live && c.live.started_at);
+    const dur = live ? liveDurHtml(c.live.started_at, spent) : (spent ? fmtDur(spent) : '');
     const runs = s.tally?.[st.tally];
-    const meta = secs || runs > 1 ? `<i>${secs ? fmtDur(secs) : ''}${runs > 1 ? ` ×${runs}` : ''}</i>` : '';
+    const meta = dur || runs > 1 ? `<i>${dur}${runs > 1 ? ` ×${runs}` : ''}</i>` : '';
     return `<span class="tk ${standing(id, i)}">${esc(st.label)}${meta}</span>`;
   }).join('')}</div>`;
 }
@@ -844,9 +880,9 @@ function runHtml(r) {
   const lines = v.summary ? r.lines.filter(l => l.kind !== 'info') : r.lines;
   body.push(linesHtml(lines));
   const by = r.lines.find(l => l.kind === 'phase');
-  const secs = (r.end ?? now()) - r.ts;
+  const dur = r.now ? liveDurHtml(r.ts) : fmtDur((r.end ?? now()) - r.ts);
   return `<li class="ev ${tone}">
-    <div class="ev-head"><span class="ev-name">${esc(JOB_NAME[r.kind] || r.kind)}</span><span class="ev-out">${esc(out)}</span><span class="ev-when">${fmtTs(r.ts)} · ${fmtDur(secs)}</span></div>
+    <div class="ev-head"><span class="ev-name">${esc(JOB_NAME[r.kind] || r.kind)}</span><span class="ev-out">${esc(out)}</span><span class="ev-when">${fmtTs(r.ts)} · ${dur}</span></div>
     ${by ? `<div class="ev-by">${esc(by.msg)}</div>` : ''}
     ${body.join('') ? `<div class="ev-body">${body.join('')}</div>` : ''}
   </li>`;
@@ -862,7 +898,7 @@ function roundsHtml(spans, running) {
   const chip = r => {
     const o = r.o || {};
     const name = JOB_NAME[r.kind] || r.kind;
-    const dur = fmtDur((r.end ?? now()) - r.ts);
+    const dur = r.now ? liveDurHtml(r.ts) : fmtDur((r.end ?? now()) - r.ts);
     let label = name, tone = '';
     if (r.now) { label = `${name} running`; tone = 'now'; }
     else if (r.ended === 'lost') { label = `${name} lost`; tone = 'bad'; }
@@ -1240,6 +1276,7 @@ function render(st) {
   document.querySelector('.tab.you').classList.toggle('alert', cols.you.some(needsYou));
   if (document.getElementById('addBar').classList.contains('open')) renderStagedBlockers();
   applyTab();
+  tickTimers();
 }
 
 function patchColumn(host, items) {
@@ -1413,12 +1450,13 @@ function renderCard(c, byId) {
     return `<article class="row" ${open}><div class="title">${esc(t.title)}</div>${metaHtml(c)}</article>`;
   }
   const [word, tone] = faceStage(c);
-  const secs = spentTotal(c) + (c.live ? now() - c.live.started_at : 0);
+  const spent = spentTotal(c);
+  const dur = c.live && c.live.started_at ? liveDurHtml(c.live.started_at, spent) : (spent ? fmtDur(spent) : '');
   const tokens = ((c.spent && c.spent.tokens) || 0) + ((c.live && c.live.tokens) || 0);
   const cls = asks ? (isPlayerGate(s) ? 'card ok-ask' : 'card alert') : 'card';
   return `<article class="${cls}" ${open}>
     <div class="c-head ${tone}">
-      <div class="c-top">${priHtml(t.priority)}<span class="st">${esc(word)}</span><span class="t">${[secs ? fmtDur(secs) : '', tokens ? `${fmtTokens(tokens)} tokens` : ''].filter(Boolean).join(' · ')}</span></div>
+      <div class="c-top">${priHtml(t.priority)}<span class="st">${esc(word)}</span><span class="t">${[dur, tokens ? `${fmtTokens(tokens)} tokens` : ''].filter(Boolean).join(' · ')}</span></div>
       <div class="title">${esc(t.title)}</div>
       <div class="c-id">${esc(t.id)}</div>
       ${trackHtml(c)}
@@ -1442,12 +1480,15 @@ function showSheet(title, html, keepScroll) {
   document.getElementById('sheetBody').innerHTML = html;
   if (!modal.open) modal.showModal();
   modal.scrollTop = prevTop;
+  tickTimers();
 }
 document.getElementById('sheet').addEventListener('close', () => {
   settingsOpen = false;
   openCardId = null;
   openCardCanAttach = false;
   openCardOutputs = null;
+  document.getElementById('sheetBody').innerHTML = '';
+  scheduleTick();
 });
 function openLightbox(src, name, bytes) {
   const size = bytes ? ` · ${fmtBytes(bytes)}` : '';
@@ -1470,10 +1511,9 @@ function attachmentsHtml(id, list, canAttach) {
   return `<section class="sec" id="cardImages"><div class="sec-head"><h3>Images${list.length ? `<small>${list.length}</small>` : ''}</h3>${right}</div>${thumbs}</section>`;
 }
 
-function archiveExpiry(c, days) {
+function archiveExpiryHtml(c, days) {
   if (!days) return 'Kept until deleted';
-  const left = (c.since || now()) + days * 86400 - now();
-  return left <= 0 ? 'Expires on next tick' : `Deletes in ${fmtDur(left)}`;
+  return `<time data-until="${(c.since || now()) + days * 86400}"></time>`;
 }
 
 let settingsOpen = false;
@@ -1494,7 +1534,7 @@ function openSettings(keepScroll) {
   if (archived.length) {
     html += `<section class="sec"><h3>Archived <small>${archived.length}</small></h3><div class="jobs">${archived.map(c =>
       `<div class="row" onclick="openCard('${esc(c.task.id)}')"><div class="title">${esc(c.task.title)}</div>
-        <div class="meta">${priHtml(c.task.priority)}<span class="id">${esc(c.task.id)}</span><span class="state s-quiet">${esc(archiveExpiry(c, st.archive_days))}</span></div></div>`
+        <div class="meta">${priHtml(c.task.priority)}<span class="id">${esc(c.task.id)}</span><span class="state s-quiet">${archiveExpiryHtml(c, st.archive_days)}</span></div></div>`
     ).join('')}</div></section>`;
   }
   html += `<section class="sec"><h3>New cards</h3>${rolesForm(st.new_cards, '/api/defaults')}</section>`;
@@ -1516,7 +1556,7 @@ function nowHtml(c, byId) {
     return `<div class="status${ask ? ' ask' : ''}"><div class="status-head">${label}<span>${plural(s.remaining, 'try', 'tries')} left</span></div>${youHtml(c, false)}${grantHtml(c)}</div>`;
   }
   if (c.column === 'archived') {
-    return `<div class="status"><div class="status-head">Archived<span>${esc(archiveExpiry(c, STATE.archive_days))}</span></div>${grantHtml(c)}</div>`;
+    return `<div class="status"><div class="status-head">Archived<span>${archiveExpiryHtml(c, STATE.archive_days)}</span></div>${grantHtml(c)}</div>`;
   }
   if (c.column === 'done') {
     const meta = [];
@@ -1535,7 +1575,7 @@ function nowHtml(c, byId) {
   const facts = [];
   if (c.live) {
     const l = c.live;
-    facts.push(`<span>for <b>${fmtDur(now() - l.started_at)}</b></span>`);
+    facts.push(`<span>for <b>${liveDurHtml(l.started_at)}</b></span>`);
     if (l.turns) facts.push(`<span>${plural(l.turns, 'turn')}</span>`);
     if (l.tokens) facts.push(`<span><b>${fmtTokens(l.tokens)}</b> tokens</span>`);
     const ch = cardChanges(c);
@@ -1544,7 +1584,7 @@ function nowHtml(c, byId) {
       const delta = diffDeltaHtml(d);
       facts.push(`<span><b>${d.files}</b> ${cardChangeLabel(ch)}${delta ? ` ${delta}` : ''}</span>`);
     }
-  } else facts.push(`<span>for <b>${fmtDur(now() - c.since)}</b></span>`);
+  } else facts.push(`<span>for <b>${liveDurHtml(c.since)}</b></span>`);
   facts.push(`<span>${plural(s.remaining, 'try', 'tries')} left</span>`);
   return `<div class="status"><div class="status-head">${word}</div>${trackHtml(c)}${liveHtml(c, byId)}<div class="facts-line">${facts.join('')}</div></div>`;
 }
@@ -1674,7 +1714,7 @@ async function openCard(id, keepDraft) {
   if (s.running || s.slot) facts.push(['Slot', esc(s.running ? s.running.slot : s.slot), true]);
   if (t.lane) facts.push(['Lane', esc(t.lane), true]);
   facts.push(['Branch', esc(t.branch || `orch/${t.id}`), true]);
-  if (c.since) facts.push(['Since', `${fmtTs(c.since)} · ${fmtDur(now() - c.since)} ago`]);
+  if (c.since) facts.push(['Since', `${fmtTs(c.since)} · ${liveDurHtml(c.since)} ago`]);
   settings += `<div class="sub">Details</div>${fieldsHtml(facts)}`;
   html += `<section class="sec"><h3>Settings</h3>${settings}</section>`;
 
@@ -1979,30 +2019,35 @@ document.addEventListener('paste', ev => {
   }
 });
 async function refresh() {
+  if (document.hidden) return;
   const res = await fetch('/api/state');
   if (res.status === 401) { location.reload(); return; }
   if (res.ok) render(await res.json());
 }
 
-function connectSSE() {
-  const es = new EventSource('/api/events');
-  es.onmessage = ev => {
-    try { render(JSON.parse(ev.data)); } catch {}
-  };
-  es.onerror = () => {
-    document.body.classList.add('offline');
-    es.close();
-    setTimeout(connectSSE, 2000);
-  };
-}
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 const LINK = new URLSearchParams(location.hash.slice(1));
 if (LINK.get('tab')) pickedTab = LINK.get('tab');
-refresh().then(() => {
-  if (LINK.has('settings')) openSettings();
-  else if (LINK.get('open')) openCard(LINK.get('open'));
-});
-connectSSE();
+let events, reconnect;
+function watchBoard() {
+  clearTimeout(reconnect);
+  events?.close();
+  if (document.hidden) return scheduleTick();
+  tickTimers();
+  events = new EventSource('/api/events');
+  events.onmessage = ev => {
+    const first = !STATE;
+    render(JSON.parse(ev.data));
+    if (first && LINK.has('settings')) openSettings();
+    else if (first && LINK.get('open')) openCard(LINK.get('open'));
+  };
+  events.onerror = () => {
+    document.body.classList.add('offline');
+    events.close();
+    reconnect = setTimeout(watchBoard, 2000);
+  };
+}
+document.addEventListener('visibilitychange', watchBoard);
+watchBoard();
 </script>
 </body>
 </html>

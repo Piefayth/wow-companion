@@ -16,7 +16,6 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::mpsc,
-    time::{Duration, Instant},
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -87,7 +86,10 @@ pub fn run(store: &Store, job: &JobSpec, agents: &dyn Agents) -> Result<()> {
         return Ok(());
     }
     let mut live = SlotLive { job: job.id.clone(), pid: std::process::id(), started_at: now(), ..Default::default() };
-    store.set_slot_live(&job.slot, &live);
+    // Work publishes only after checkout, when this slot can be inspected for the new job.
+    if job.kind != JobKind::Work {
+        store.set_slot_live(&job.slot, &live);
+    }
     let outcome = match job.kind {
         JobKind::Work => work(store, job, agents, &mut live).map(Some),
         JobKind::Check => check(store, job, &mut live).map(|o| Some((o, 0))),
@@ -150,17 +152,9 @@ fn attachment_names(card: &JobCard) -> Vec<String> {
     card.attachments.iter().filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).collect()
 }
 
-fn sample_worktree_changes(dir: &Path, base: &str, live: &mut SlotLive) {
-    live.changes = match git::worktree_changes(dir, base) {
-        Ok(changes) => (!changes.is_empty()).then_some(changes),
-        Err(_) => None,
-    };
-}
-
 fn work(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) -> Result<(Outcome, u64)> {
     let card = &job.cards[0];
     let dir = worktree(job, Some(&card.branch))?;
-    sample_worktree_changes(&dir, &job.policy.base_branch, live);
     store.set_slot_live(&job.slot, live);
     // A branch that breaks its own tools still gets its worker, who can fix them.
     if let Err(e) = prepare(store, job, &dir, live) {
@@ -247,8 +241,6 @@ fn run_agent(
         last_message: &last_message,
     };
     store.feed(&card.id, Some(&job.id), "phase", format!("{worker}{}", if resume.is_some() { ", resumed session" } else { "" }));
-    let track_changes = job.kind == JobKind::Work;
-    let mut last_sampled: Option<Instant> = None;
     let report = agents.run(&req, &mut |p| {
         live.turns = p.turns;
         live.tokens = p.tokens;
@@ -257,20 +249,10 @@ fn run_agent(
             store.feed(&card.id, Some(&job.id), line.kind(), line.text());
             live.last_line = line.live();
         }
-        if track_changes {
-            let edited = matches!(p.line, Some(agent::Line::Edited(_)));
-            if edited || last_sampled.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
-                sample_worktree_changes(dir, &job.policy.base_branch, live);
-                last_sampled = Some(Instant::now());
-            }
-        }
         store.set_slot_live(&job.slot, live);
     })?;
     live.turns = report.turns;
     live.tokens = report.tokens;
-    if track_changes {
-        sample_worktree_changes(dir, &job.policy.base_branch, live);
-    }
     store.set_slot_live(&job.slot, live);
     store.feed(
         &card.id, Some(&job.id),
@@ -629,31 +611,17 @@ fn resolve(prog: &str, tools: Option<&Path>) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(prog))
 }
 
-/// Entry for `wc-orch exec <job.json>`.
-pub fn main(store: &Store, job_path: &Path) -> Result<()> {
-    let job: JobSpec = serde_json::from_str(&std::fs::read_to_string(job_path)?)?;
-    if job.cards.is_empty() {
-        bail!("job {} has no cards", job.id);
+impl JobSpec {
+    pub(crate) fn read(path: &Path) -> Result<Self> {
+        let job: Self = serde_json::from_slice(&std::fs::read(path)?)?;
+        if job.cards.is_empty() {
+            bail!("job {} has no cards", job.id);
+        }
+        Ok(job)
     }
-    run(store, &job, &agent::Cli)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::machine::WorktreeChanges;
-
-    #[test]
-    fn sample_worktree_changes_clears_stale_snapshot_on_git_error() {
-        let mut live = SlotLive {
-            changes: Some(WorktreeChanges {
-                commits: 1,
-                total: DiffStat { files: 2, added: 10, removed: 1 },
-                uncommitted: DiffStat::default(),
-            }),
-            ..Default::default()
-        };
-        sample_worktree_changes(Path::new("nonexistent-worktree-dir"), "main", &mut live);
-        assert!(live.changes.is_none());
-    }
+/// Entry for `wc-orch exec <job.json>`.
+pub fn main(store: &Store, job_path: &Path) -> Result<()> {
+    run(store, &JobSpec::read(job_path)?, &agent::Cli)
 }
