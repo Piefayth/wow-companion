@@ -464,6 +464,10 @@ impl Store {
     }
 }
 
+pub(crate) fn output_schema_path(last_message: &Path) -> PathBuf {
+    last_message.with_extension("schema.json")
+}
+
 fn remove_file(path: PathBuf) -> Result<()> {
     match fs::remove_file(&path) {
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
@@ -485,7 +489,9 @@ impl Writer<'_> {
                 bail!("invalid job or slot in journal of {id}");
             }
             self.clear_claim(slot, job)?;
-            remove_file(self.last_message_path(job))?;
+            let last_message = self.last_message_path(job);
+            remove_file(output_schema_path(&last_message))?;
+            remove_file(last_message)?;
             remove_file(self.job_path(job))?;
             if !shared.contains(job.as_str()) {
                 remove_file(self.log_path(job))?;

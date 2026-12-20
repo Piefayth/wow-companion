@@ -2,7 +2,7 @@
 //! as Neon), resumable by session id, with its stream turned into progress lines and usage.
 use crate::{
     model::agents,
-    store::{civil, now},
+    store::{civil, now, output_schema_path},
 };
 use anyhow::{Context, Result};
 use std::{
@@ -23,6 +23,7 @@ pub struct Request<'a> {
     pub effort: Option<&'a str>,
     pub dir: &'a Path,
     pub prompt: &'a str,
+    pub output_schema: Option<&'a str>,
     pub resume: Option<&'a str>,
     /// Image files attached to this turn.
     pub attachments: &'a [PathBuf],
@@ -130,6 +131,11 @@ fn build_command(req: &Request) -> Result<Command> {
                 c.arg("--image").arg(img);
             }
             c.args(["--json", "--dangerously-bypass-approvals-and-sandbox", "-o"]).arg(req.last_message);
+            if let Some(schema) = req.output_schema {
+                let path = output_schema_path(req.last_message);
+                fs::write(&path, schema).with_context(|| format!("writing {}", path.display()))?;
+                c.arg("--output-schema").arg(path);
+            }
             if let Some(m) = &model {
                 c.args(["-m", m]);
             }
@@ -164,6 +170,9 @@ fn build_command(req: &Request) -> Result<Command> {
             if let Some(id) = req.resume {
                 c.args(["--resume", id]);
             }
+            if let Some(schema) = req.output_schema {
+                c.args(["--json-schema", schema]);
+            }
             c
         }
         "agy" => {
@@ -181,6 +190,9 @@ fn build_command(req: &Request) -> Result<Command> {
             }
             if let Some(id) = req.resume {
                 c.args(["--conversation", id]);
+            }
+            if let Some(schema) = req.output_schema {
+                c.args(["--json-schema", schema]);
             }
             c
         }
@@ -451,7 +463,9 @@ impl Agy {
                 if r["conversation_id"].as_str() != self.conversation.as_deref() {
                     return None;
                 }
-                if self.last_text.trim().is_empty() {
+                if r["structured_output"].is_object() {
+                    self.last_text = r["structured_output"].to_string();
+                } else if self.last_text.trim().is_empty() {
                     self.last_text = r["response"].as_str().unwrap_or_default().to_string();
                 }
                 if r["status"] != "SUCCESS" {
@@ -509,6 +523,10 @@ impl Claude {
                             let name = block["name"].as_str().unwrap_or("tool");
                             let input = &block["input"];
                             let parsed = match name {
+                                "StructuredOutput" => {
+                                    self.last_text = input.to_string();
+                                    Line::Said(self.last_text.clone())
+                                }
                                 n if agent_catalog::is_edit_tool("claude", n) => {
                                     let target = input["file_path"]
                                         .as_str()
@@ -546,7 +564,9 @@ impl Claude {
             "result" => {
                 self.final_turns = v["num_turns"].as_u64().map(|n| n as u32).filter(|&n| n > 0);
                 self.final_tokens = Some(claude_tokens(&v["usage"])).filter(|&n| n > 0);
-                if let Some(r) = v["result"].as_str() {
+                if v["structured_output"].is_object() {
+                    self.last_text = v["structured_output"].to_string();
+                } else if let Some(r) = v["result"].as_str() {
                     self.last_text = r.to_string();
                 }
                 None
@@ -755,6 +775,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn structured_results_replace_narration_only_for_the_root_agent() {
+        let mut claude = Stream::Claude(Claude::default());
+        claude.parse(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Checking"}]}}"#);
+        let tool = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"StructuredOutput","input":{"answer":1}}]}}"#;
+        assert_eq!(claude.parse(tool), Some(Line::Said(r#"{"answer":1}"#.into())));
+        assert_eq!(claude.last_text(), r#"{"answer":1}"#);
+        claude.parse(r#"{"type":"assistant","parent_tool_use_id":"sub","message":{"content":[{"type":"tool_use","name":"StructuredOutput","input":{"answer":2}}]}}"#);
+        assert_eq!(claude.last_text(), r#"{"answer":1}"#);
+        claude.parse(r#"{"type":"result","result":"prose","structured_output":{"answer":3}}"#);
+        assert_eq!(claude.last_text(), r#"{"answer":3}"#);
+
+        let mut agy = Stream::Agy(Agy::default());
+        agy.parse(r#"{"event":"init","conversation_id":"root"}"#);
+        agy.parse(r#"{"event":"step_update","step_update":{"conversation_id":"root","step_type":"agent_response","state":"DONE","text_delta":"Checking"}}"#);
+        agy.parse(r#"{"event":"result","result":{"conversation_id":"sub","status":"SUCCESS","structured_output":{"answer":2}}}"#);
+        assert_eq!(agy.last_text(), "Checking");
+        let result = r#"{"event":"result","result":{"conversation_id":"root","status":"SUCCESS","response":"prose","structured_output":{"answer":3}}}"#;
+        assert_eq!(agy.parse(result), Some(Line::Said(r#"{"answer":3}"#.into())));
+        assert_eq!(agy.last_text(), r#"{"answer":3}"#);
+    }
+
+    #[test]
     fn claude_stream_gives_typed_lines_session_and_final_usage() {
         let mut s = Stream::Claude(Claude::default());
         let long = "Checking the CASC index reader in crates/wowsim-core/src/casc.rs so we can map every file key cleanly.\nNext I will run the parser unit tests and inspect any remaining mismatches.";
@@ -888,6 +930,7 @@ mod tests {
                 effort: None,
                 dir: &dir,
                 prompt,
+                output_schema: None,
                 resume,
                 attachments: &[],
                 outputs_dir: None,
@@ -920,6 +963,37 @@ mod tests {
     }
 
     #[test]
+    fn commands_enforce_only_requested_schemas_on_fresh_and_resumed_turns() {
+        let dir = tempfile::tempdir().unwrap();
+        let schema = r#"{"type":"object"}"#;
+        for worker in ["codex", "claude", "agy"] {
+            for resume in [None, Some("session")] {
+                let last_message = dir.path().join(format!("{worker}-{}.txt", resume.is_some()));
+                let path = output_schema_path(&last_message);
+                let req = Request {
+                    worker, resume, dir: dir.path(), prompt: "hi", last_message: &last_message,
+                    output_schema: None, model: None, effort: None, attachments: &[],
+                    outputs_dir: None, path_first: None, temp_dir: None,
+                };
+                let plain = build_command(&req).unwrap();
+                assert!(!plain.get_args().any(|a| a == "--output-schema" || a == "--json-schema"));
+                assert!(!path.exists());
+
+                let cmd = build_command(&Request { output_schema: Some(schema), ..req }).unwrap();
+                let args = cmd.get_args().collect::<Vec<_>>();
+                if worker == "codex" {
+                    assert_eq!(args[3] == "resume", resume.is_some());
+                    assert!(args.windows(2).any(|a| a[0] == "--output-schema" && a[1] == path));
+                    assert_eq!(fs::read_to_string(path).unwrap(), schema);
+                } else {
+                    assert!(args.windows(2).any(|a| a[0] == "--json-schema" && a[1] == schema));
+                    assert!(!path.exists());
+                }
+            }
+        }
+    }
+
+    #[test]
     fn build_command_gives_each_agent_its_model_and_effort() {
         let dir = Path::new(r"S:\wc-pool\slot-1");
         let args = |worker: &str, model: Option<&str>, effort: Option<&str>| -> Vec<String> {
@@ -929,6 +1003,7 @@ mod tests {
                 effort,
                 dir,
                 prompt: "hi",
+                output_schema: None,
                 resume: None,
                 attachments: &[],
                 outputs_dir: None,
@@ -971,6 +1046,7 @@ mod tests {
                 effort: None,
                 dir,
                 prompt: "hi",
+                output_schema: None,
                 resume,
                 attachments,
                 outputs_dir,
