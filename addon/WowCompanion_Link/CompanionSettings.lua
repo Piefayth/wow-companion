@@ -19,10 +19,19 @@ local LET_GO = { LeftButton = true, RightButton = true, ESCAPE = true }
 local MODIFIER = { LSHIFT = true, RSHIFT = true, LCTRL = true, RCTRL = true, LALT = true, RALT = true }
 
 local UNREAD = "The companion did not read it."
+local K = WC.Kept("Link/CompanionSettings")
 local function settings() return WC.Link.Settings() end
+local function reported(key)
+	local slot = K.modes[key]
+	if slot then
+		local agent = WC.Conversations.Agent(slot)
+		return agent and agent.mode
+	end
+	local now = settings()
+	return now and now[key]
+end
 local function refresh() if WC.SettingsPage.Refresh then WC.SettingsPage.Refresh() end end
 
-local K = WC.Kept("Link/CompanionSettings")
 K.pending, K.errors = K.pending or {}, K.errors or {}
 function K.apply(key, value, capture)
 	local edit = { value = value }
@@ -37,7 +46,7 @@ function K.apply(key, value, capture)
 		if K.pending[key] ~= edit then return end
 		if not ok then return failed(receipt and receipt.refused or UNREAD) end
 		-- A no-op has no new status to confirm it.
-		if settings() and settings()[key] == value then
+		if reported(key) == value then
 			K.pending[key], K.errors[key] = nil, nil
 			return refresh()
 		end
@@ -168,13 +177,12 @@ bus:On("COMPANION_HEARD", function(heard)
 	refresh()
 end)
 bus:On("COMPANION_STATUS", function(inbox)
-	local now = type(inbox.settings) == "table" and inbox.settings or {}
 	for key, edit in pairs(K.pending) do
-		if now[key] == edit.value then
+		if reported(key) == edit.value then
 			K.pending[key], K.errors[key] = nil, nil
 		end
 	end
-	if now.agents then WC.AfterCombat(K.syncLiveEdits) end
+	if inbox.settings and inbox.settings.agents then WC.AfterCombat(K.syncModes) end
 	refresh()
 end)
 bus:On("COMPANION_ANSWER", function(inbox)
@@ -199,6 +207,7 @@ function K.bind(key)
 end
 if K.page == WC.SettingsPage then return end
 K.page = WC.SettingsPage
+K.modes = {}
 
 local function unavailable()
 	return WC.Link.Status().error or WC.Link.Unheard()
@@ -224,8 +233,7 @@ local function note(key, what)
 	return function()
 		local edit = K.pending[key]
 		if edit then
-			local now = settings()
-			local actual = now and now[key]
+			local actual = reported(key)
 			return (K.errors[key] or "Applying...") .. (actual and (" Current: " .. actual .. ".") or "")
 		end
 		return K.errors[key] or (type(what) == "function" and what() or what)
@@ -263,8 +271,7 @@ end
 
 -- ── values ─────────────────────────────────────────────────────────────────
 local function current(key)
-	local now = settings()
-	return K.pending[key] and K.pending[key].value or now and now[key]
+	return K.pending[key] and K.pending[key].value or reported(key)
 end
 local function valueRow(key, order, label, what, options, section)
 	WC.SettingsPage.Add({
@@ -302,23 +309,23 @@ valueRow("mic", 112, "Microphone", "The input the companion listens on.",
 	end)
 
 -- Keep each dropdown mounted across reorders and read its position from the current tab list.
-local LIVE_EDITS, mounted = "Live addon edits", {}
-function K.syncLiveEdits()
-	for slot, key in pairs(mounted) do
+local MODES = "Conversation modes"
+function K.syncModes()
+	for key, slot in pairs(K.modes) do
 		if not WC.Conversations.Index(slot) then
-			WC.SettingsPage.Remove(LIVE_EDITS, key)
-			mounted[slot] = nil
+			WC.SettingsPage.Remove(MODES, key)
+			K.modes[key] = nil
 		end
 	end
 	for _, slot in ipairs(WC.Conversations.List()) do
-		if not mounted[slot] then
-			local key = WC.Conversations.DevLoadKey(slot)
-			mounted[slot] = key
+		local key = WC.Conversations.ModeKey(slot)
+		if not K.modes[key] then
+			K.modes[key] = slot
 			valueRow(key, function() return 120 + (WC.Conversations.Index(slot) or 0) end,
 				function() return WC.Conversations.Label(slot) end,
-				"Allow this conversation to run its edited addon files in the current game session. Applies at its next request.",
-				function() return { "off", "on" } end, LIVE_EDITS)
+				"Player helps with the game. Dev adds coding instructions and tools. Live also allows addon edits in this session.",
+				WC.Conversations.Modes, MODES)
 		end
 	end
 end
-K.syncLiveEdits()
+K.syncModes()

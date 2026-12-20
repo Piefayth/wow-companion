@@ -64,17 +64,10 @@ end
 local page = CreateFrame("Frame", "WowCompanionSettingsPage", UIParent)
 page:Hide()
 
--- Three wells (WC.Style.Well), as the Chat tab is made of wells: the section
--- names down the left on the dark stone, the settings on the light stone, the
--- focused row's note under them on the dark (its name in gold), so the note
--- has a place of its own. To the page's edges; fixed while the rows scroll.
-local SEAM = WC.Style.SEAM
-local TITLE_TOP, TEXT_GAP, FOOT_PAD = 10, 4, 2
-local FOOT = TITLE_TOP + TEXT_GAP + FOOT_PAD + 3 * WC.Style.SIZE.row
+local SEAM, PAD, TEXT_GAP = WC.Style.SEAM, WC.Style.PANEL_PAD, 4
 local band = CreateFrame("Frame", nil, page)
 onFit(function() band:SetPoint("BOTTOMLEFT", SPINE - 2, 0) end)
 band:SetPoint("BOTTOMRIGHT", 0, 0)
-band:SetHeight(FOOT)
 WC.Style.PageRock(page)
 local function well(which, left, top, right, bottom, shade)
 	local t = WC.Style.Well(page, which, shade)
@@ -91,10 +84,9 @@ onFit(function()
 	names:SetPoint("BOTTOMRIGHT", page, "BOTTOMLEFT", SPINE - 2 - SEAM, 0)
 	settings:SetPoint("TOPLEFT", page, "TOPLEFT", SPINE - 2, 0)
 end)
--- a setting's name and the note's title in LABEL; the section names in HEAD (WC.Style.Heading)
 local LABEL = WC.Style.LABEL
 local bandName = band:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
-bandName:SetPoint("TOPLEFT", LABEL_X, -TITLE_TOP) -- on the rows' names' line, LABEL_X and EDGE (both 12) from the note's sides
+bandName:SetPoint("TOPLEFT", LABEL_X, -PAD)
 bandName:SetPoint("RIGHT", -EDGE, 0)
 bandName:SetJustifyH("LEFT")
 bandName:SetTextColor(unpack(LABEL))
@@ -103,28 +95,39 @@ bandText:SetPoint("TOPLEFT", bandName, "BOTTOMLEFT", 0, -TEXT_GAP)
 bandText:SetPoint("RIGHT", -EDGE, 0)
 bandText:SetWordWrap(true)
 bandText:SetJustifyH("LEFT")
-bandText:SetJustifyV("TOP")
-bandText:SetTextColor(1, 1, 1)
 -- a row's label or note: a string, or a function for one that changes
 local function textOf(v)
 	if type(v) == "function" then return v() end
 	return v
 end
--- with no row under the cursor, the band is empty. Which section the cursor is in (nil: none)
--- is told on the bus, SETTINGS_WHERE: the Companion window's header says it.
 local described
-local function describe(row)
-	described = row
-	WC.Send("SETTINGS_WHERE", row and (row.section or "General"))
-	if row and row.text then
-		bandName:SetText(textOf(row.label))
-		local why = row.off and row.off()
-		bandText:SetText(why and (WC.Style.BAD .. why .. "|r\n" .. textOf(row.text)) or textOf(row.text))
-	else
+local function showNote(row)
+	if not (row and row.text) then
 		bandName:SetText("")
 		bandText:SetText("")
+		return
 	end
-	band:SetHeight(math.max(FOOT, math.ceil(bandName:GetStringHeight() + bandText:GetStringHeight()) + TITLE_TOP + TEXT_GAP + FOOT_PAD))
+	local why = row.off and row.off()
+	local text = textOf(row.text)
+	bandName:SetText(textOf(row.label))
+	bandText:SetText(why and (WC.Style.BAD .. why .. "|r\n" .. text) or text)
+end
+
+-- Measure with the displayed strings after the column widths settle. Moving the
+-- cursor between short and long notes must leave the scroll viewport still.
+local function fitNotes()
+	local height = 0
+	for _, e in ipairs(rows) do
+		showNote(e.row)
+		height = math.max(height, bandName:GetStringHeight() + bandText:GetStringHeight())
+	end
+	band:SetHeight(2 * PAD + TEXT_GAP + math.ceil(height))
+	showNote(described)
+end
+local function describe(row)
+	described = row
+	WC.Send("SETTINGS_WHERE", row and row.section)
+	showNote(row)
 end
 
 -- the rows and section names above it, in a scroll frame the controller's
@@ -676,6 +679,7 @@ local function makeRows()
 end
 local function layout()
 	fit()
+	fitNotes()
 	local y, section, open, count = 6, nil, nil, 0
 	-- a section's band from the divider over it to the one under it
 	local function close(bottom)
@@ -726,7 +730,6 @@ local function readFacts()
 	for _, e in ipairs(rows) do
 		if e.frame and e.frame.readFact then WC.Safely("a settings fact", e.frame.readFact) end
 	end
-	if described and described.kind == "fact" then describe(described) end
 end
 local function populate()
 	makeRows()
@@ -812,7 +815,9 @@ page:SetScript("OnUpdate", function(_, elapsed)
 	if since < 1 then return end
 	since = 0
 	collectFacts()
-	if sections then readFacts() else arrange() end
+	if not sections then return arrange() end
+	readFacts()
+	fitNotes()
 end)
 -- how many rows were added (wowsim load-all --again asks it: a second run adds none)
 function Page.Count() return #rows end

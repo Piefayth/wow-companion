@@ -1,8 +1,7 @@
 //! Developer-only MCP surface (`wow_companion_dev`, served by `wow-companion mcp --dev`).
-//! Kept strictly separate from the player-facing `wow_companion` server: normal player
-//! conversations never see these schemas or tools, and every call enforces the same
-//! `settings_page::dev_permission` boundary as `wow-companion dev-load`.
+//! Discovery and dispatch both check the current conversation mode.
 
+use crate::conversation::Mode;
 use super::{Call, LIMIT, flag, result, run_tool};
 use serde_json::{Map, Value, json};
 use std::{io, path::Path, process::Command, time::Duration};
@@ -80,8 +79,8 @@ fn definition(&(name, tool): &(&str, DevTool)) -> Value {
     }})
 }
 
-pub(crate) fn tools() -> Value {
-    json!({"tools":TOOLS.iter().map(definition).collect::<Vec<_>>()})
+pub(crate) fn tools(mode: Mode) -> Value {
+    json!({"tools":TOOLS.iter().filter(|(_, tool)| mode >= tool.required()).map(definition).collect::<Vec<_>>()})
 }
 
 fn non_empty_string(args: &mut Map<String, Value>, key: &str) -> io::Result<Option<String>> {
@@ -203,9 +202,12 @@ fn argv(tool: DevTool, mut args: Map<String, Value>) -> io::Result<Vec<String>> 
 }
 
 impl DevTool {
-    /// Enforce the developer permission boundary and validate arguments without running.
+    fn required(self) -> Mode {
+        if self == Self::DevLoad { Mode::Live } else { Mode::Dev }
+    }
+
     pub(crate) fn prepare(self, arguments: Value) -> io::Result<Call> {
-        crate::settings_page::dev_permission(&Settings::load())?;
+        self.required().require(&Settings::load())?;
         let Value::Object(args) = arguments else {
             return Err(io::Error::other("Expected tool arguments"));
         };
@@ -295,7 +297,7 @@ mod tests {
 
     #[test]
     fn every_dev_tool_has_strict_schema_and_distinct_server() {
-        let list = tools();
+        let list = tools(Mode::Live);
         let arr = list["tools"].as_array().unwrap();
         assert_eq!(arr.len(), TOOLS.len());
         for entry in arr {

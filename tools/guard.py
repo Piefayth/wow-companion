@@ -250,9 +250,8 @@ def _has_dev_permission():
 
 
 def _enforce_player_guardrail(args):
-    """Launcher guardrail for player conversations (WOW_COMPANION_SLOT set without active
-    dev_load): allow scripts under tools/ directly, and consult Rust's authoritative
-    dev-permission check before allowing -c, -m, or paths outside tools/.
+    """Allow shipped scripts directly. Ask the companion for Dev or Live mode
+    before allowing -c, -m, or paths outside tools/ in a conversation.
     This is a guardrail, not a hard security boundary: while agent clients retain shell
     execution for operations lacking MCP tools, a hard boundary requires host-level
     execution limits."""

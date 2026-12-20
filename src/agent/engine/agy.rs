@@ -51,7 +51,7 @@ use std::{fs, io, io::Read as _, process::Command};
 
 use serde_json::{json, Value};
 
-use super::{Ended, Engine, Reader, Turn, say::Say};
+use super::{Conversation, Ended, Engine, Mode, Reader, Turn, say::Say};
 use crate::{agent::{Progress, Tool, describe as d}, runs::Ending};
 
 pub(super) struct Agy;
@@ -97,12 +97,19 @@ impl Engine for Agy {
         false
     }
 
+    // AGY freezes MCP servers when it creates a thread. Reuse only a thread
+    // whose prompt and tools were issued for this mode.
+    fn resume(&self, slot: &str, mode: Mode) -> io::Result<Conversation> {
+        let state = Conversation::load(self.name(), slot)?;
+        Ok(if matches!(state.agy_prompt, Some((prior, ..)) if prior == mode) { state } else { Conversation::default() })
+    }
+
     fn start(&self, turn: &mut Turn) -> io::Result<(Command, String)> {
         let program = wow_companion_settings::platform::find_program("agy")
             .ok_or_else(|| io::Error::other("the agy command is not on PATH: install the Antigravity CLI and sign in"))?;
         let agents = turn.folder.join(".agents");
         fs::create_dir_all(agents.join("agents"))?;
-        fs::write(agents.join("agents").join(format!("{AGENT}.md")), definition(turn.exe, turn.dev))?;
+        fs::write(agents.join("agents").join(format!("{AGENT}.md")), definition(turn.exe, turn.mode >= Mode::Dev))?;
         fs::write(agents.join("hooks.json"), hooks(&turn.exe.display().to_string(), turn.slot, turn.turns).to_string())?;
         let schema = turn.folder.join("reply.json");
         fs::write(&schema, crate::agent::schema().to_string())?;
@@ -208,10 +215,10 @@ fn stdin(turn: &mut Turn) -> io::Result<String> {
     let rules = format!("{}\n\nFor run_command use toolSummary if available. Otherwise, in CommandLine: {}",
         fs::read_to_string(turn.rules)?.trim_end(), d::PURPOSE);
     let appended = fs::read_to_string(turn.appended)?;
-    let hashes = [hash_hex(rules.trim_end()), hash_hex(&stable_appended(appended.trim_end()))];
-    let previous = turn.state.prompt_hashes.replace(hashes.clone());
-    let send_rules = previous.as_ref().is_none_or(|old| old[0] != hashes[0]);
-    let send_appended = previous.as_ref().is_none_or(|old| old[1] != hashes[1]);
+    let stamp = (turn.mode, hash_hex(rules.trim_end()), hash_hex(&stable_appended(appended.trim_end())));
+    let send_rules = turn.state.agy_prompt.as_ref().is_none_or(|old| old.1 != stamp.1);
+    let send_appended = turn.state.agy_prompt.as_ref().is_none_or(|old| old.2 != stamp.2);
+    turn.state.agy_prompt = Some(stamp);
     let mut sys = Vec::new();
     if send_rules {
         sys.push(rules.trim_end());
@@ -749,7 +756,6 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
 });
 "#;
 
-    /// The child: L2 on agy, asked twice, a compaction, then started over.
     #[test]
     #[ignore = "run by a_conversation_on_agy_runs_and_keeps_its_own_thread, in a process of its own"]
     fn agy_conversation_driven() {
@@ -758,7 +764,6 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         }
         let dir = wow_companion_settings::made_dir().unwrap();
         fs::write(dir.join("settings.toml"), "agent_cli_l2 = \"agy\"\nagent_model_l2 = \"gemini-4-neon\"\nagent_effort_l2 = \"low\"\nthink_l2 = \"m-think\"\n").unwrap();
-        use crate::conversation::Conversation;
         let claude = Conversation { thread: Some("claude-thread".into()), ..Default::default() };
         claude.save("claude", "l2").unwrap();
         let context = "-- WowCompanion context, 2026-12-01 10:00:00\n== character ==\nDruid 22".to_string();
@@ -779,11 +784,14 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             assert_eq!(other.finish(&run, |_| {}, || false).unwrap().unwrap().say, "hello");
             crate::runs::finished(job);
         }
-        // a thinking round with changed appended setup must not poison the conversation's stamp
         wow_companion_settings::Settings::update(|settings| {
-            settings.set("dev_load_l2", "on");
+            settings.set("mode_l2", "live");
             Ok(())
         }).unwrap();
+        let live = l2.start(219, 0, "<player>enable live</player>", Some(context.clone())).unwrap();
+        l2.finish(&live, |_| {}, || false).unwrap().unwrap();
+        crate::runs::finished(219);
+        // Thinking must not advance the conversation's prompt stamps.
         l2.setup = "SETUP-CHANGED".into();
         let think = l2.start_thinking(220, "<companion>ponder</companion>", "after thinking").unwrap();
         assert_eq!(l2.finish(&think, |_| {}, || false).unwrap().unwrap().say, "hello");
@@ -793,7 +801,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         assert_eq!(l2.finish(&run, |_| {}, || false).unwrap().unwrap().say, "hello");
         crate::runs::finished(221);
         let state = Conversation::load("agy", "l2").unwrap();
-        assert!(state.rules_seen.is_some() && state.prompt_hashes.is_some());
+        assert!(state.rules_seen.is_some() && state.agy_prompt.is_some());
         assert_eq!(state.thread.as_deref(), Some("c-new"));
         let compact = l2.start(23, 0, crate::jobs::COMPACT, None).err().unwrap().to_string();
         assert_eq!(compact, "agy cannot compact a conversation: start it over instead");
@@ -804,10 +812,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         println!("<<<DRIVEN>>>");
     }
 
-    /// A conversation set to agy runs on it from end to end through `Session`, as agent.rs's `execution`
-    /// drives one: its rules, profile and request on stdin, the model asked for, its own
-    /// thread kept and resumed, the character told once, a compaction refused, and starting
-    /// over forgets agy's thread and leaves `claude -p`'s. Needs node on PATH.
+    /// AGY resumes within a mode, starts fresh on a mode change and leaves Claude's thread alone.
     #[cfg(windows)]
     #[test]
     fn a_conversation_on_agy_runs_and_keeps_its_own_thread() {
@@ -816,15 +821,17 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         let printed = String::from_utf8_lossy(&out.stdout);
         assert!(printed.contains("<<<DRIVEN>>>"), "{printed}\n{}", String::from_utf8_lossy(&out.stderr));
         let seen: Vec<Value> = fs::read_to_string(own.bin.join("seen.jsonl")).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
-        assert_eq!(seen.len(), 4);
+        assert_eq!(seen.len(), 5);
         let argv = |at: usize| -> Vec<String> { seen[at]["argv"].as_array().unwrap().iter().map(|arg| arg.as_str().unwrap().to_string()).collect() };
         let after = |at: usize, flag: &str| argv(at).iter().position(|arg| arg == flag).map(|i| argv(at)[i + 1].clone());
         assert_eq!(after(0, "--model").as_deref(), Some("gemini-4-neon-low"));
-        assert_eq!(after(2, "--model").as_deref(), Some("m-think"));
-        assert_eq!(after(3, "--model").as_deref(), Some("gemini-4-neon-low"));
+        assert_eq!(after(3, "--model").as_deref(), Some("m-think"));
+        assert_eq!(after(4, "--model").as_deref(), Some("gemini-4-neon-low"));
         assert_eq!(after(0, "--agent").as_deref(), Some(AGENT));
         assert_eq!(after(0, "--conversation"), None);
         assert_eq!(after(1, "--conversation").as_deref(), Some("c-new"));
+        assert_eq!(after(2, "--conversation"), None, "Live needs a new server configuration");
+        assert_eq!(after(4, "--conversation").as_deref(), Some("c-new"));
         let add_dirs: Vec<String> = argv(0)
             .windows(2)
             .filter_map(|w| (w[0] == "--add-dir").then(|| w[1].clone()))
@@ -839,15 +846,16 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         };
         let rules = fs::read_to_string(own.home.join("agent").join("rules.md")).unwrap();
         assert!(told(0).starts_with(&format!("<system>\n{}", rules.trim_end())), "the rules go on the first request");
-        assert!(told(0).contains(d::PURPOSE) && told(2).contains(d::PURPOSE));
+        assert!(told(0).contains(d::PURPOSE) && told(2).contains(d::PURPOSE) && told(3).contains(d::PURPOSE));
         assert!(told(0).contains("# The player's profile") && told(0).contains("SETUP"));
         assert!(!told(1).contains("<system>"), "unchanged rules and profile are not resent on resumed turns");
         assert!(told(0).contains("<character>\n") && told(0).ends_with("<player>hi</player>"));
         assert!(!told(1).contains("<character>\n") && told(1).ends_with("<player>again</player>"), "the character told once");
-        assert!(told(2).contains("SETUP-CHANGED"), "thinking round gets the updated appended context");
+        assert!(told(2).contains(rules.trim_end()) && told(2).contains("<character>"));
+        assert!(told(3).contains("SETUP-CHANGED"), "thinking round gets the updated appended context");
         assert!(!told(0).contains("tools/preview.py") && !told(1).contains("tools/preview.py"));
-        assert!(told(2).contains("tools/preview.py") && told(3).contains("tools/preview.py"));
-        assert!(told(3).contains("SETUP-CHANGED") && !told(3).contains(rules.trim_end()),
+        assert!(told(2).contains("tools/preview.py") && told(3).contains("tools/preview.py") && told(4).contains("tools/preview.py"));
+        assert!(told(4).contains("SETUP-CHANGED") && !told(4).contains(rules.trim_end()),
             "resumed turn after thinking resends changed appended context without resending unchanged rules");
         let _ = fs::remove_dir_all(&own.root);
     }
@@ -926,7 +934,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
                 turns,
                 folder: &folder,
                 exe: &exe,
-                dev: false,
+                mode: crate::conversation::Mode::Player,
             };
             let (mut agy, stdin) = Agy.start(&mut turn).unwrap();
             let mut child = agy

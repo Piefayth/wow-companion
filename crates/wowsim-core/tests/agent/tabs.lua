@@ -12,7 +12,7 @@ local command
 WC.Strip.Post = function(cmd) assert(cmd.kind=="set") command=cmd end
 local function add(slot, pin)
     table.insert(settings.agents, {slot=slot, name="Tab "..slot, pin=pin, cli="one", model=slot,
-        short=slot, full=slot, rank=1, icon="Sun", devLoad="off"})
+        short=slot, full=slot, rank=1, icon="Sun", mode="player"})
 end
 for _, slot in ipairs({"main","l1","l2","r1","r2","quick"}) do add(slot, slot ~= "main" and slot or "") end
 local function status(created, restored)
@@ -37,7 +37,7 @@ status()
 do
     win.SelectTab("Settings")
     local page = WC.Kept("SettingsPage")
-    local section = "Live addon edits"
+    local section = "Conversation modes"
     local function check()
         local i, target = 0, nil
         local lines = WC.Pages.Resolve("settings:"..section).lines
@@ -46,7 +46,8 @@ do
             if e.row.section==section then
                 i=i+1
                 local agent=settings.agents[i]
-                assert(e.row.key=="dev_load_"..agent.slot and lines[i+1].text==agent.name)
+                assert(e.row.key=="mode_"..agent.slot and lines[i+1].text==agent.name)
+                assert(e.row.get()==agent.mode)
                 if i==2 then assert(e.y and e.frame:IsVisible()) end
                 if agent.slot=="l1" then target=e end
             end
@@ -59,7 +60,7 @@ do
     WC.SettingsPage.ScrollTo(section)
     WC.SettingsPage.PadMove(0,1)
     local selected=page.padIdent
-    assert(selected==section..":dev_load_l1")
+    assert(selected==section..":mode_l1")
     settings.agents[2],settings.agents[3]=settings.agents[3],settings.agents[2]
     status()
     assert(check()==original and selected==page.padIdent)
@@ -70,11 +71,12 @@ do
         table.insert(settings.agents,3,removed)
         status()
         assert(check().frame==frame)
-        set("on")
+        set("live")
         assert(not command, "a retired edit reached a rebound control")
     end
-    check().row.set("on")
-    assert(command.field=="dev_load_l1" and command.value=="on")
+    check().row.set("dev")
+    assert(command.field=="mode_l1" and command.value=="dev")
+    settings.agents[3].mode=command.value
     command=nil
     settings.agents[2],settings.agents[3]=settings.agents[3],settings.agents[2]
     status()
@@ -117,8 +119,21 @@ settings.nextSlot="c10"
 status("c9")
 assert(WowCompanion_ViewSlot()=="c9" and win.convButtons.c9 and win.modelBadge.agent.model=="c9")
 assert(win:GetAttribute("convCount")==15)
-assert(WC.ConvMenu.Open() and WCConvMenu.list[2][1]:find("Model") and WCConvMenu.list[3][1]=="Rename")
+assert(WC.ConvMenu.Open() and WCConvMenu.list[2][1]:find("Model") and WCConvMenu.list[3][1]=="Mode · Player" and WCConvMenu.list[4][1]=="Rename")
 choose("Use Tab c9")
+for i, choice in ipairs({"Dev", "Live", "Player"}) do
+    local current = ({"Player", "Dev", "Live"})[i]
+    pad("PAD4")
+    choose("Conversation")
+    choose("Mode · "..current)
+    assert(#WCConvMenu.list==3 and WCConvMenu.sel==i and WCConvMenu.list[i][1]:find(current))
+    choose(choice)
+    assert(command.field=="mode_c9" and command.value==choice:lower())
+    assert(WC.Conversations.Agent("c9").mode==current:lower(), "only status confirms a mode change")
+    settings.agents[#settings.agents].mode=command.value
+    status()
+    assert(WC.Conversations.Agent("c9").mode==command.value and WC.Conversations.Agent("").mode=="player")
+end
 settings.catalog = {
     {cli="one",label="Example",preferred="high",models={
         {id="",short="Default",efforts={"low","high"}}, {id="solo",short="Solo",efforts={"low","high"}},
