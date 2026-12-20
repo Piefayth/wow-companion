@@ -137,7 +137,7 @@ function G.Full(c)
 	if not exists(c.unit) then return end
 	c.shown = shown(c)
 	P.name(c) P.health(c) P.target(c) P.range(c) P.status(c) P.power(c) P.aggro(c) P.icons(c) P.center(c)
-	G.AuraUnit(c)
+	G.RefreshAuras(c)
 end
 function G.PaintAll() for _, c in ipairs(G.Cells()) do G.Full(c) end end
 
