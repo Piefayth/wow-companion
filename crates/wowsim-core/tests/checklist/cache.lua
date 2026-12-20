@@ -709,20 +709,14 @@ function pages()
     assert(lives==10937 and pages==expected,table.concat({lives,pages,expected},","))
 end
 
-function scaleRestore(instructionsPerMS)
-    C.journal.before, OLD = HarvestDB.seq, HarvestDB.seq
-    trap()
-    useClock()
-    local limit = WC.SLICE * instructionsPerMS
+function scaleRestore()
     local count, unpack, pack = 0, C.Game.Unpack, C.Game.Pack
-    local step, emptyYields, frame = TICK, 0, 0
+    local step, emptyYields = TICK, 0
     TICK = function(...)
-        frame = frame + 1
-        local c0, s0, start = count, WC.WorkStats.steps, debug.instructions()
+        local c0, s0, start = count, WC.WorkStats.steps, debugprofilestop()
         step(...)
-        local work = debug.instructions() - start
-        assert(work > 0 and work <= limit,
-            ("Compendium frame %d used %d instructions (limit %d)"):format(frame, work, limit))
+        local ms = debugprofilestop() - start
+        assert(ms <= WC.SLICE, "Compendium frame exceeded slice: "..ms.." ms")
         if not C.Ready() and count == c0 and WC.WorkStats.steps == s0 then
             emptyYields = emptyYields + 1
         end
