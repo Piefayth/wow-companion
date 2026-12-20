@@ -443,6 +443,8 @@ pub enum Stage {
         applied: Option<ApplyResult>,
     },
     Decide { reason: String },
+    /// Only a prefix of the journal could be read. Its resource claims stand until recovery.
+    Broken { reason: String },
     /// Base fails the card's checks without it. Nothing an agent does helps; once base is fixed,
     /// a grant checks the card again (or hands it to its worker, when the grant says something).
     BaseBroken { base: String, report: String },
@@ -662,6 +664,11 @@ impl TaskState {
         self.revisions.iter().rev().find_map(|r| r.vote(Gate::Review))
     }
 
+    /// A launch in a broken journal still reserves resources, but cannot be resolved.
+    pub fn active_job(&self) -> Option<&Running> {
+        self.running.as_ref().filter(|_| !matches!(self.stage, Stage::Broken { .. }))
+    }
+
     /// The job this card needs next, if it needs one and none is running.
     pub fn next_job(&self) -> Option<JobKind> {
         if self.running.is_some() {
@@ -675,14 +682,14 @@ impl TaskState {
             Stage::Effect { effect: EffectKind::Merge } => Some(JobKind::Merge),
             Stage::Effect { effect: EffectKind::AfterMerge } => Some(JobKind::AfterMerge),
             Stage::Effect { effect: EffectKind::Apply } => Some(JobKind::Apply),
-            Stage::Done { .. } | Stage::Decide { .. } | Stage::BaseBroken { .. } | Stage::Parked | Stage::Archived => None,
+            Stage::Done { .. } | Stage::Decide { .. } | Stage::BaseBroken { .. } | Stage::Broken { .. } | Stage::Parked | Stage::Archived => None,
         }
     }
 
     /// True while the card owns its slot's worktree (including while landing its effects).
     pub fn holds_slot(&self) -> bool {
         self.slot.is_some()
-            && matches!(self.stage, Stage::Work | Stage::Gate { gate: Gate::Checks | Gate::Review } | Stage::Effect { .. })
+            && matches!(self.stage, Stage::Work | Stage::Gate { gate: Gate::Checks | Gate::Review } | Stage::Effect { .. } | Stage::Broken { .. })
     }
 
     pub fn is_done(&self) -> bool {
@@ -727,7 +734,7 @@ impl TaskState {
         Ok(())
     }
 
-    pub fn apply(&mut self, rules: &Rules, event: &Event) {
+    fn apply(&mut self, rules: &Rules, event: &Event) {
         match event {
             Event::Approved { revision } => {
                 if self.can_approve(revision).is_err() {
@@ -1189,6 +1196,7 @@ mod tests {
             | Stage::Decide { .. }
             | Stage::BaseBroken { .. }
             | Stage::Parked
+            | Stage::Broken { .. }
             | Stage::Archived => return None,
         };
         Some((s.remaining, pos, s.batch_limit, u8::from(s.running.is_none())))

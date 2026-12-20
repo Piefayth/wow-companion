@@ -9,7 +9,7 @@
 //!   job and frozen when the job ends.
 use crate::{
     atomic_file::write_atomic,
-    machine::{Event, Rules, TaskState},
+    machine::{Event, Rules, Stage, TaskState},
     model::{CardId, Policy, QueueFile, Task},
 };
 use anyhow::{Context, Result, bail};
@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use std::{
     fs::{self, File, OpenOptions},
-    io::Write,
+    io::{BufRead, BufReader, ErrorKind, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
@@ -244,27 +244,67 @@ impl Store {
         s
     }
 
-    pub fn journal(&self, id: &CardId) -> Result<Vec<Entry>> {
-        let Ok(text) = fs::read_to_string(self.journal_path(id)) else {
-            return Ok(Vec::new());
+    /// Keep each complete record before the first failure for the board. A writer always
+    /// terminates a record with a newline, even when the JSON itself is complete.
+    fn read_journal(&self, id: &CardId, entries: &mut Vec<Entry>) -> Result<()> {
+        let file = match File::open(self.journal_path(id)) {
+            Ok(file) => file,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(e) => bail!("journal of {id}: {e}"),
         };
-        text.lines()
-            .filter(|l| !l.trim().is_empty())
-            .map(|l| serde_json::from_str(l).with_context(|| format!("journal of {id}: {l}")))
-            .collect()
+        let mut reader = BufReader::new(file);
+        let mut line = String::new();
+        loop {
+            let n = entries.len() + 1;
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) if entries.is_empty() => bail!("journal of {id} is empty"),
+                Ok(0) => return Ok(()),
+                Ok(_) if !line.ends_with('\n') => bail!("journal of {id}, line {n}: truncated record (missing newline)"),
+                Ok(_) => {}
+                Err(e) => bail!("journal of {id}, line {n}: {e}"),
+            }
+            match serde_json::from_str(&line) {
+                Ok(entry) => entries.push(entry),
+                Err(e) if e.is_eof() => bail!("journal of {id}, line {n}: truncated JSON ({e})"),
+                Err(e) => bail!("journal of {id}, line {n}: {e}"),
+            }
+        }
+    }
+
+    pub fn journal(&self, id: &CardId) -> Result<Vec<Entry>> {
+        let mut entries = Vec::new();
+        self.read_journal(id, &mut entries)?;
+        Ok(entries)
+    }
+
+    pub(crate) fn snapshot(&self, task: &Task, policy: &Policy) -> (TaskState, Vec<Entry>) {
+        let mut entries = Vec::new();
+        let result = self.read_journal(&task.id, &mut entries);
+        let mut state = TaskState::fold(&rules(task, policy), entries.iter().map(|e| &e.event));
+        if let Err(e) = result {
+            state.stage = Stage::Broken { reason: e.to_string() };
+        }
+        (state, entries)
     }
 
     pub fn state(&self, task: &Task, policy: &Policy) -> Result<TaskState> {
-        let entries = self.journal(&task.id)?;
-        Ok(TaskState::fold(&rules(task, policy), entries.iter().map(|e| &e.event)))
+        let (state, _) = self.snapshot(task, policy);
+        if let Stage::Broken { reason } = state.stage {
+            bail!(reason);
+        }
+        Ok(state)
     }
 
     pub fn record(&self, id: &CardId, event: Event) -> Result<()> {
-        self.locked(|| self.record_holding_lock(id, event))
+        self.locked(|| {
+            self.journal(id)?;
+            self.record_holding_lock(id, event)
+        })
     }
 
-    /// For callers already inside `locked`.
-    pub fn record_holding_lock(&self, id: &CardId, event: Event) -> Result<()> {
+    /// Caller holds the lock and has checked the journal before appending.
+    pub(crate) fn record_holding_lock(&self, id: &CardId, event: Event) -> Result<()> {
         let mut line = serde_json::to_string(&Entry { ts: now(), event })?;
         line.push('\n');
         append(&self.journal_path(id), &line)
@@ -808,7 +848,48 @@ mod tests {
         })?;
         assert_eq!(store.state(&task, &policy)?.stage, Stage::Gate { gate: crate::model::Gate::Checks });
         assert_eq!(store.journal(&task.id)?.len(), 2);
-        assert!(store.journal(&"missing".parse()?)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn journal_only_absence_means_new() -> Result<()> {
+        let store = Store::open(temp("broken-journal"))?;
+        let task = Task::new("sample".parse()?, "Sample");
+        let policy = Policy::default();
+        let id = &task.id;
+        let path = store.journal_path(id);
+        assert!(store.journal(id)?.is_empty());
+        assert_eq!(store.state(&task, &policy)?, TaskState::new(&rules(&task, &policy)));
+
+        fs::create_dir(&path)?;
+        assert!(store.state(&task, &policy).unwrap_err().to_string().contains("journal of sample"));
+        fs::remove_dir(&path)?;
+        fs::write(&path, [])?;
+        assert!(store.journal(id).unwrap_err().to_string().contains("empty"));
+        fs::remove_file(&path)?;
+
+        store.record(id, Event::Stopped { tokens: 23 })?;
+        let prefix = fs::read(&path)?;
+        for (tail, cause) in [
+            (&b"\xff\n"[..], "UTF-8"),
+            (b"{\"ts\":", "truncated"),
+            (b"{\"ts\":\n", "truncated JSON"),
+            (b"{\"ts\":1,\"event\":\"archived\"}", "missing newline"),
+            (b"bad\n", "expected"),
+        ] {
+            let bytes = [prefix.as_slice(), tail].concat();
+            fs::write(&path, &bytes)?;
+            let reason = store.journal(id).unwrap_err().to_string();
+            assert!(reason.contains("journal of sample, line 2") && reason.contains(cause), "{reason}");
+            assert_eq!(store.state(&task, &policy).unwrap_err().to_string(), reason);
+            let (state, entries) = store.snapshot(&task, &policy);
+            assert_eq!(state.stage, Stage::Broken { reason });
+            assert_eq!(state.next_job(), None);
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].event, Event::Stopped { tokens: 23 });
+            assert!(store.record(id, Event::Archived).is_err());
+            assert_eq!(fs::read(&path)?, bytes);
+        }
         Ok(())
     }
 

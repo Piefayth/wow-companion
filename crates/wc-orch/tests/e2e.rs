@@ -497,6 +497,39 @@ fn ready(w: &World, ids: &[&str]) {
 }
 
 #[test]
+fn broken_journal_keeps_its_slot_lane_and_main_checkout_until_repaired() -> anyhow::Result<()> {
+    use wc_orch::{machine::Event, schedule::MERGE_SLOT};
+
+    let lane = |id| Task { lane: Some("shared".into()), ..card(id, "P1") };
+    let w = world("broken", vec![lane("a"), lane("b"), card("c", "P1")], |_| {});
+    ready(&w, &["a"]);
+    let id = card_id("a");
+    w.store.record(&id, Event::Launched { job: "m".into(), kind: JobKind::Merge, slot: MERGE_SLOT.into() })?;
+    let path = w.store.journal_path(&id);
+    let prefix = fs::read(&path)?;
+    let damaged = [prefix.as_slice(), b"\xff"].concat();
+    fs::write(&path, &damaged)?;
+
+    let agents = Scripted { calls: Mutex::new(Vec::new()), act: |id: &str, req: &Request, _| {
+        assert_eq!(id, "c");
+        assert!(req.dir.ends_with("slot-2"));
+        write_commit(req.dir, "c.txt", "ok\n");
+        worked(id)
+    } };
+    let mut launcher = Inline { agents: &agents, crash: vec![], jobs: vec![] };
+    let view = settle(&w, &mut launcher);
+    assert!(matches!(stage(&view, "a"), Stage::Broken { .. }));
+    assert_eq!(fs::read(&path)?, damaged);
+    let waiting = view.plan(false, None).waiting;
+    assert_eq!(waiting[&card_id("b")], "lane shared is used by a");
+    assert_eq!(waiting[&card_id("c")], "next merge");
+
+    fs::write(path, prefix)?;
+    assert_eq!(View::read(&w.store)?.states[0].active_job().unwrap().job, "m");
+    Ok(())
+}
+
+#[test]
 fn stopping_one_card_of_a_merge_batch_costs_the_others_nothing() {
     let w = world("batch-stop", vec![card("a", "P1"), card("b", "P1")], |_| {});
     ready(&w, &["a", "b"]);
