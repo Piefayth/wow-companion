@@ -429,6 +429,7 @@ fn secure_group_boundaries() -> Result<()> {
         cell:SetPoint("CENTER",holder)
         local picture = holder:CreateTexture("Picture")
         local label = holder:CreateFontString()
+        assert(holder:IsObjectType("Region") and picture:IsObjectType("Region") and not picture:IsObjectType("Frame"))
         local function refused(fn,...)
             local ok,err = pcall(fn,...)
             assert(not ok and err:find("Cannot anchor protected frames to regions",1,true))

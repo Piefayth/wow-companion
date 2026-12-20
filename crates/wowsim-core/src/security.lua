@@ -142,14 +142,12 @@ end
 M.CanChangeAttribute = M.CanChangeProtectedState
 
 -- M 2026-11-28 (FloatingChatFrame): invalid even for a secure caller, before layout changes.
-local function anchor(f, to)
-	if to and not M.IsObjectType(to, "Frame") and M.IsObjectType(to, "Region")
-		and M.IsObjectType(f, "Frame") and protected(f) then
+local function anchorToRegion(f)
+	if M.IsObjectType(f, "Frame") and protected(f) then
 		local reason = "Cannot anchor protected frames to regions"
 		SIM_REFUSED[#SIM_REFUSED + 1] = reason
 		error(reason, 3)
 	end
-	return to
 end
 
 -- SecureStateDriver.lua writes both driver and watch results through the secure manager.
@@ -451,6 +449,6 @@ local function arm(engine)
 		return false, "Addon"
 	end
 end
-return { guard = guard, arm = arm, refresh = refresh, anchor = anchor, dialog = dialog,
+return { guard = guard, arm = arm, refresh = refresh, anchorToRegion = anchorToRegion, dialog = dialog,
 	driven = function(f) return drivers[f] ~= nil end }
 end

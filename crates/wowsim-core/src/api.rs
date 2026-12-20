@@ -159,7 +159,7 @@ const WIDGETS: &[(Kind, &str, Option<&str>)] = {
         (Cooldown, "Frame", Some("FrameAPICooldown")),
         (GameTooltip, "Frame", Some("FrameAPITooltip")),
         (Texture, "TextureBase", Some("SimpleTextureAPI")),
-        (FontString, "Region", Some("SimpleFontStringAPI")),
+        (FontString, "LayeredRegion", Some("SimpleFontStringAPI")),
         (Line, "TextureBase", Some("SimpleLineAPI")),
     ]
 };

@@ -143,12 +143,17 @@ function M:GetRight() local l,_,w=rect(self) return l+w end
 function M:GetCenter() local l,b,w,h=rect(self) return l+w/2,b+h/2 end
 local function resolve(f) if type(f)=="string" then return _G[f] end return f end
 local point,all=take("PointRaw"),take("AllRaw")
+local function relative(self,f)
+    local to=resolve(f) or self:GetParent()
+    if to and M.IsObjectType(to,"LayeredRegion") then model.anchorToRegion(self) end
+    return to
+end
 function M:SetPoint(p,f,r,x,y)
     if type(f)=="number" then f,r,x,y=nil,nil,f,r
     elseif type(r)=="number" then r,x,y=nil,r,x end
-    point(self,p,model.anchor(self,resolve(f) or self:GetParent()),r or p,x or 0,y or 0)
+    point(self,p,relative(self,f),r or p,x or 0,y or 0)
 end
-function M:SetAllPoints(f) all(self,model.anchor(self,resolve(f) or self:GetParent())) end
+function M:SetAllPoints(f) all(self,relative(self,f)) end
 function M:GetChildren() return self:Children(false) end
 function M:GetRegions() return self:Children(true) end
 function M:GetNumChildren() return select("#",self:GetChildren()) end
@@ -279,10 +284,12 @@ local classes={}
 local function class(name,base,...)
     classes[name]={base=base and assert(classes[base],base),interfaces={...}}
 end
-class("ScriptRegion",nil,"SimpleObjectAPI","SimpleFrameScriptObjectAPI",
-    "SimpleScriptRegionAPI","SimpleScriptRegionResizingAPI")
-class("Region","ScriptRegion","SimpleRegionAPI")
-class("TextureBase","Region","SimpleTextureBaseAPI")
+-- Frame reports Region too (tests/client/forever_1601_golden.json), but
+-- SimpleRegionAPI belongs only to the drawable regions.
+class("Region",nil,"SimpleObjectAPI","SimpleFrameScriptObjectAPI")
+class("ScriptRegion","Region","SimpleScriptRegionAPI","SimpleScriptRegionResizingAPI")
+class("LayeredRegion","ScriptRegion","SimpleRegionAPI")
+class("TextureBase","LayeredRegion","SimpleTextureBaseAPI")
 for _,entry in ipairs(widgets) do class(unpack(entry)) end
 function M:IsObjectType(k)
     local wanted=classes[k]

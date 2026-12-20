@@ -299,16 +299,22 @@ for _, sn in ipairs({
 	"OnCursorChanged", "OnInputLanguageChanged", "OnArrowPressed",
 }) do KNOWN_SCRIPTS[sn] = true end
 
+local function isType(kind, base)
+	while kind do
+		if kind == base then return true end
+		kind = OBJECT_PARENTS[kind]
+	end
+	return false
+end
+-- Frames are regions too. Only non-frame regions need the anchor check.
+local CANONICAL_KINDS, layered = {}, {}
+for kind in pairs(OBJECT_PARENTS) do
+	CANONICAL_KINDS[kind:lower()] = kind
+	layered[kind] = isType(kind, "Region") and not isType(kind, "Frame")
+end
 local methods = {
 	GetObjectType = function(s) return s.kind end,
-	IsObjectType = function(s, k)
-		local cur = s.kind
-		while cur do
-			if cur == k then return true end
-			cur = OBJECT_PARENTS[cur]
-		end
-		return false
-	end,
+	IsObjectType = function(s, k) return isType(s.kind, k) end,
 	IsForbidden = function(s) return s.forbidden == true end,
 	SetForbidden = function(s) s.forbidden = true end,
 	GetName = function(s) return s.name end,
@@ -638,7 +644,7 @@ local methods = {
 			rel, relPoint, x, y = a2, a3 or point, a4 or 0, a5 or 0
 		end
 		if type(rel) == "string" then rel = _G[rel] end
-		SIM_SECURITY.anchor(s, rel)
+		if rel and layered[rel.kind] then SIM_SECURITY.anchorToRegion(s) end
 		s.allPoints = nil
 		for i = #s.points, 1, -1 do
 			if s.points[i][1] == point then table.remove(s.points, i) end
@@ -658,7 +664,7 @@ local methods = {
 	end,
 	SetAllPoints = function(s, to)
 		local target = (type(to) == "table" and to) or (type(to) == "string" and _G[to]) or s.parent
-		SIM_SECURITY.anchor(s, target)
+		if target and layered[target.kind] then SIM_SECURITY.anchorToRegion(s) end
 		s.allPoints = to or true
 		s.points = {
 			{ "TOPLEFT", target, "TOPLEFT", 0, 0 },
@@ -1631,8 +1637,6 @@ local SCROLLING_MSG_METHODS = setmetatable({
 	ScrollToBottom = function(s) s:SetScrollOffset(0) end,
 }, { __index = methods })
 local ScrollingMsgMT = { __index = SCROLLING_MSG_METHODS }
-local CANONICAL_KINDS = {}
-for k in pairs(OBJECT_PARENTS) do CANONICAL_KINDS[k:lower()] = k end
 function CreateFrame(kind, name, parent, template)
 	if type(kind) == "string" then kind = CANONICAL_KINDS[kind:lower()] or kind end
 	if type(parent) == "string" then parent = _G[parent] end
