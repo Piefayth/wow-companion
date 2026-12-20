@@ -1,4 +1,8 @@
 //! Input identity, measured places, closures, and gaps.
+
+#[macro_use]
+extern crate wc_tickets;
+
 use std::path::PathBuf;
 
 use wc_nav::{bake, harness};

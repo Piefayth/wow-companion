@@ -1,4 +1,8 @@
 //! Closest reachable approach (`T.Approach`, `Plan.lua`, `T.Locate`, `Arrow.lua`).
+
+#[macro_use]
+extern crate wc_tickets;
+
 use std::collections::HashSet;
 use std::path::PathBuf;
 

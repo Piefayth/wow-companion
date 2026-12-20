@@ -1,5 +1,10 @@
 //! Portable scene, text and software renderer. Only the lua feature embeds a native VM.
 //! Supply fonts and images as bytes. All positions are bottom-left UI coordinates.
+
+#[cfg(test)]
+#[macro_use]
+extern crate wc_tickets;
+
 #[cfg(feature = "lua")]
 mod alloc;
 #[cfg(feature = "lua")]

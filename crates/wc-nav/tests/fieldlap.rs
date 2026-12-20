@@ -1,4 +1,8 @@
 //! Exercise installed `FieldLap.lua` against two HUDs in Lua 5.1.
+
+#[macro_use]
+extern crate wc_tickets;
+
 use mlua::Table;
 use std::path::PathBuf;
 

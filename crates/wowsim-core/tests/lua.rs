@@ -1,4 +1,8 @@
 #![cfg(feature = "lua")]
+
+#[macro_use]
+extern crate wc_tickets;
+
 use serde_json::Value as Json;
 #[path = "shared/taint.rs"]
 mod taint;

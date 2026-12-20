@@ -4,6 +4,10 @@
 //! stays in the game; this is for the first run and for changing hardware.
 #![windows_subsystem = "windows"]
 
+#[cfg(test)]
+#[macro_use]
+extern crate wc_tickets;
+
 mod game;
 mod look;
 mod models;

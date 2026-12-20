@@ -1,3 +1,6 @@
+#[macro_use]
+extern crate wc_tickets;
+
 use mlua::{Lua, LuaSerdeExt};
 use serde_json::{Value, json};
 use std::{

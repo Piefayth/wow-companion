@@ -22,3 +22,6 @@ tar = "0.4"
 bzip2 = "0.6"
 # what `transcribe` and the `claude` CLI answer, read as JSON
 serde_json = "1"
+
+[dev-dependencies]
+wc-tickets = { path = "../wc-tickets" }

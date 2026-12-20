@@ -1,4 +1,8 @@
 //! Real stdio clients.
+
+#[macro_use]
+extern crate wc_tickets;
+
 #[path = "support/casc.rs"]
 mod storage_fixture;
 use serde_json::{Value, json};

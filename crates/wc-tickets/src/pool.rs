@@ -15,19 +15,22 @@ pub struct Want {
     pub priority: u8,
 }
 
+use std::collections::BTreeMap;
+
 pub type Id = u64;
 
 #[derive(Debug)]
 pub struct Pool {
     budget: u32,
-    held: u32,
+    /// What each granted request holds until it is released.
+    held: BTreeMap<Id, u32>,
     queue: Vec<(u8, Id, Want)>,
     next: Id,
 }
 
 impl Pool {
     pub fn new(budget: u32) -> Self {
-        Self { budget: budget.max(1), held: 0, queue: Vec::new(), next: 0 }
+        Self { budget: budget.max(1), held: BTreeMap::new(), queue: Vec::new(), next: 0 }
     }
 
     pub fn budget(&self) -> u32 {
@@ -35,7 +38,12 @@ impl Pool {
     }
 
     pub fn held(&self) -> u32 {
-        self.held
+        self.held.values().sum()
+    }
+
+    /// Each granted request still held, with its tickets.
+    pub fn holding(&self) -> impl Iterator<Item = (Id, u32)> + '_ {
+        self.held.iter().map(|(&id, &n)| (id, n))
     }
 
     pub fn waiting(&self) -> usize {
@@ -55,13 +63,13 @@ impl Pool {
     pub fn grant(&mut self) -> Vec<(Id, u32)> {
         let mut out = Vec::new();
         while let Some(&(_, id, want)) = self.queue.first() {
-            let free = self.budget.saturating_sub(self.held);
+            let free = self.budget.saturating_sub(self.held());
             let min = want.min.clamp(1, self.budget);
             if free < min {
                 break;
             }
             let n = want.max.max(min).min(free);
-            self.held += n;
+            self.held.insert(id, n);
             self.queue.remove(0);
             out.push((id, n));
         }
@@ -73,8 +81,9 @@ impl Pool {
         self.queue.retain(|(_, i, _)| *i != id);
     }
 
-    pub fn release(&mut self, n: u32) {
-        self.held = self.held.saturating_sub(n);
+    /// A granted request gave its tickets back.
+    pub fn release(&mut self, id: Id) {
+        self.held.remove(&id);
     }
 
     /// A smaller budget takes effect as holders release; nothing held is taken away.
@@ -100,7 +109,8 @@ mod tests {
         assert_eq!(p.held(), 10);
         let c = p.ask(want(1, 1, 1));
         assert!(p.grant().is_empty());
-        p.release(4);
+        assert_eq!(p.holding().collect::<Vec<_>>(), vec![(a, 4), (b, 6)]);
+        p.release(a);
         assert_eq!(p.grant(), vec![(c, 1)]);
     }
 
@@ -113,10 +123,12 @@ mod tests {
         let p0_a = p.ask(want(1, 1, 1));
         let p0_b = p.ask(want(1, 1, 1));
         let mut order = Vec::new();
-        let _ = first;
+        let mut holder = first;
         for _ in 0..3 {
-            p.release(1);
-            order.extend(p.grant().into_iter().map(|(id, _)| id));
+            p.release(holder);
+            let next = p.grant();
+            holder = next[0].0;
+            order.extend(next.into_iter().map(|(id, _)| id));
         }
         assert_eq!(order, vec![p0_a, p0_b, late_p1]);
     }
@@ -129,10 +141,9 @@ mod tests {
         let big = p.ask(want(8, 8, 1));
         let behind = p.ask(want(1, 1, 1));
         assert!(p.grant().is_empty(), "2 free, the big one needs 8 and nobody jumps it");
-        let _ = small;
-        p.release(6);
+        p.release(small);
         assert_eq!(p.grant(), vec![(big, 8)]);
-        p.release(8);
+        p.release(big);
         assert_eq!(p.grant(), vec![(behind, 1)]);
     }
 
@@ -152,8 +163,7 @@ mod tests {
         let one = p.ask(want(1, 1, 1));
         p.cancel(big);
         p.set_budget(2);
-        p.release(4);
-        let _ = hog;
+        p.release(hog);
         assert_eq!(p.grant(), vec![(one, 1)]);
         assert_eq!(p.held(), 1);
         p.set_budget(6);
@@ -174,7 +184,7 @@ mod tests {
         };
         for _ in 0..200 {
             let mut p = Pool::new(1 + rand(12) as u32);
-            let mut holding: Vec<u32> = Vec::new();
+            let mut holding: Vec<(Id, u32)> = Vec::new();
             let mut asked: Vec<Id> = Vec::new();
             for _ in 0..300 {
                 match rand(4) {
@@ -183,8 +193,7 @@ mod tests {
                         asked.push(p.ask(want(min, min + rand(8) as u32, rand(3) as u8)));
                     }
                     1 if !holding.is_empty() => {
-                        let n = holding.swap_remove(rand(holding.len() as u64) as usize);
-                        p.release(n);
+                        p.release(holding.swap_remove(rand(holding.len() as u64) as usize).0);
                     }
                     2 if !asked.is_empty() => p.cancel(asked.swap_remove(rand(asked.len() as u64) as usize)),
                     3 => p.set_budget(1 + rand(12) as u32),
@@ -194,12 +203,13 @@ mod tests {
                 let before = p.held();
                 for (id, n) in p.grant() {
                     asked.retain(|a| *a != id);
-                    holding.push(n);
+                    holding.push((id, n));
                 }
                 if p.held() > before {
                     assert!(p.held() <= budget, "granted past the budget");
                 }
-                assert_eq!(p.held(), holding.iter().sum::<u32>());
+                holding.sort();
+                assert_eq!(p.holding().collect::<Vec<_>>(), holding);
             }
         }
     }

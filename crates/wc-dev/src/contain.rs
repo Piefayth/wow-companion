@@ -336,7 +336,7 @@ fn apply_build_env(
         .env("SCCACHE_ALLOW_INCREMENTAL", "1");
 }
 
-/// Cargo's target runner for this machine's binaries: test binaries run under `wc-tickets tests`.
+/// Cargo's target runner for every binary Cargo runs here (tests, doctests, `run`): `wc-tickets tests`.
 const RUNNER_ENV: &str = "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER";
 
 /// High, unallocated port band for `sccache` servers (away from Windows/IANA services like 4800

@@ -1,4 +1,9 @@
 //! Contained developer commands, verification, Lua checks and repository graphs. Run from the checkout root.
+
+#[cfg(test)]
+#[macro_use]
+extern crate wc_tickets;
+
 macro_rules! re {
     ($pattern:literal) => {{
         static RE: std::sync::LazyLock<regex::Regex> =
