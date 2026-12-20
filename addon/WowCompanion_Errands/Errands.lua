@@ -371,16 +371,17 @@ local function checkDone(done)
 	end
 	if allHold(done) then return "already done now: it would vanish at once" end
 end
--- each open errand's conditions told of an event; true when a TICK still looks
+-- A live condition can change its displayed progress before it completes.
+-- A handler reports whether it needs a check (including the reach tick).
 local function tell(event)
-	local looking = false
+	local check = false
 	for _, e in ipairs(E.List()) do
 		for name, c in pairs(e.done) do
 			local f = KIND[name] and KIND[name].on and KIND[name].on[event]
-			if type(f) == "function" and f(c, event) then looking = true end
+			if f == true or type(f) == "function" and f(c, event) then check = true end
 		end
 	end
-	return looking
+	return check
 end
 
 local measured = WC.Kept("Errands/Measured")
@@ -447,12 +448,10 @@ end
 E.OnChanged(drawPins)
 
 -- the agent's calls ------------------------------------------------------------------
--- the list holding it, its index there, the errand
 local function find(what)
-	for _, list in ipairs(E.Lists()) do
-		for i, e in ipairs(list) do
-			if e.id == what or (type(what) == "string" and e.text:lower():find(what:lower(), 1, true)) then return list, i, e end
-		end
+	local text = type(what) == "string" and what:lower()
+	for i, e in ipairs(E.All()) do
+		if e.id == what or (text and e.text:lower():find(text, 1, true)) then return e, i end
 	end
 end
 local function checkPlan(e)
@@ -510,7 +509,7 @@ function E.Add(e)
 	local item = E.Insert({ added = time(), text = e.text, note = e.note, place = e.place,
 		done = e.done,
 		plan = e.plan, step = e.step, after = e.after, needs = e.needs, due = e.due,
-		everyone = e.everyone and true or nil }, e.everyone)
+		everyone = e.everyone and true or nil })
 	invalidate(item)
 	E.Resolve(item)
 	E.RouteChanged(item.plan)
@@ -518,9 +517,9 @@ function E.Add(e)
 	return item.id
 end
 function E.Remove(what)
-	local list, i = find(what)
-	if not list then return nil, "no errand like " .. tostring(what) end
-	local e = table.remove(list, i)
+	local e, i = find(what)
+	if not e then return nil, "no errand like " .. tostring(what) end
+	E.Delete(i)
 	forget(e)
 	invalidate(e)
 	if WC.Aim.Holds("errands", e.id) then WC.Aim.Release("errands") end
@@ -529,7 +528,7 @@ function E.Remove(what)
 	return true
 end
 function E.Edit(what, fields)
-	local _, _, e = find(what)
+	local e = find(what)
 	if not e then return nil, "no errand like " .. tostring(what) end
 	if type(fields) ~= "table" then return nil, "nothing to change" end
 	local why = checkPlace(fields.place) or checkDue(fields.due)
@@ -595,18 +594,17 @@ local function sweep()
 end
 -- A saved macro has no terms the errand can safely act on. Drop open orders in that shape.
 local function dropMacroTerms()
-	for _, list in ipairs(E.Lists()) do
-		for i = #list, 1, -1 do
-			local e = list[i]
-			local d = e.done or {}
-			local stale = e.press
-				or d.posted and not (num(d.posted.each) and num(d.posted.length))
-			if stale and not e.doneAt then
-				forget(e)
-				invalidate(e)
-				table.remove(list, i)
-				WC.Say(("Errand dropped, its terms were a macro's (add it again): %s"):format(e.text))
-			end
+	local list = E.All()
+	for i = #list, 1, -1 do
+		local e = list[i]
+		local d = e.done or {}
+		local stale = e.press
+			or d.posted and not (num(d.posted.each) and num(d.posted.length))
+		if stale and not e.doneAt then
+			forget(e)
+			invalidate(e)
+			E.Delete(i)
+			WC.Say(("Errand dropped, its terms were a macro's (add it again): %s"):format(e.text))
 		end
 	end
 end
@@ -622,12 +620,11 @@ WC.KeptEvents("Errands/Watch", events, function(_, event)
 	if event == "AUCTION_HOUSE_SHOW" or event == "AUCTION_HOUSE_CLOSED" then return E.Visit() end
 	local ok = pcall(function()
 		if event == "PLAYER_LOGIN" then dropMacroTerms() end
-		tell(event)
+		local progress = tell(event)
 		if event == "ZONE_CHANGED_NEW_AREA" or event == "PLAYER_LOGIN" then
 			for _, e in ipairs(E.List()) do E.Resolve(e) end
 		end
-		local changed = sweep()
-		if changed or event == "PLAYER_LOGIN" or event == "BAG_UPDATE_DELAYED" or event:find("^ZONE_CHANGED") then
+		if sweep() or progress or event == "PLAYER_LOGIN" or event == "BAG_UPDATE_DELAYED" or event:find("^ZONE_CHANGED") then
 			if event == "PLAYER_LOGIN" then C_Timer.After(2, E.Changed) else E.Changed() end
 		end
 	end)

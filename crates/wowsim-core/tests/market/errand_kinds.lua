@@ -86,8 +86,12 @@ want("a level reached", pending("level"), false)
 told("an errand added", function() WC.Errands.Add{ text = 'told', done = { level = 30 } } end)
 told("an errand edited", function() WC.Errands.Edit('told', { text = 'told again' }) end)
 told("an errand removed", function() WC.Errands.Remove('told again') end)
-WC.Errands.Add{ text = 'done soon', done = { level = 30 } }
+local soon = assert(E.Add{ text = 'done soon', done = { level = 30 } })
+local membership = E.All()
+told("progress before completion", function() LEVEL = 29 SCRIPTS.OnEvent(nil, 'PLAYER_LEVEL_UP') end)
+assert(E.State(E.Get(soon)).count == '29/30' and not E.Get(soon).doneAt)
 told("an errand done", function() LEVEL = 30 SCRIPTS.OnEvent(nil, 'PLAYER_LEVEL_UP') end)
+assert(E.All() == membership and E.Get(soon).doneAt)
 for _, m in ipairs(MODULES) do if m.Enable then m:Enable() end end
 do
 MEAT = WC.Errands.Add{ text = 'Buy 200 Big Bear Meat', done = { bought = { item = 3730, count = 200, limit = 149, house = 'Horde' } } }
@@ -116,23 +120,21 @@ do
 SAID = {}
 local say = WC.Say
 WC.Say = function(text) SAID[#SAID + 1] = text end
-local items = WowCompanionErrandsDB.account.items
-items[#items + 1] = { id = 9001, added = 0, text = 'Old buy', done = { bought = { item = 3730, count = 5, got = 0 } },
+local buy = E.Insert{ everyone = true, added = 0, text = 'Old buy', done = { bought = { item = 3730, count = 5, got = 0 } },
 	press = { label = 'Buy', macro = '/run old_buy()' } }
-items[#items + 1] = { id = 9002, added = 0, text = 'Old post', done = { posted = { item = 25, count = 3, got = 0 } } }
-items[#items + 1] = { id = 9003, added = 0, text = 'Old collect', done = { have = { item = 25, count = 9 } },
+local post = E.Insert{ everyone = true, added = 0, text = 'Old post', done = { posted = { item = 25, count = 3, got = 0 } } }
+local collect = E.Insert{ everyone = true, added = 0, text = 'Old collect', done = { have = { item = 25, count = 9 } },
 	press = { label = 'Collect', macro = '/run old_collect()' } }
 WC.Mail = { Open = function() return true end }
-local E = WC.Errands
-local send = assert(E.Add{ text = 'Send the old buy', needs = 9001, done = { sent = { to = 'Bank Alt', money = 1 } },
+local send = assert(E.Add{ text = 'Send the old buy', needs = buy.id, done = { sent = { to = 'Bank Alt', money = 1 } },
     place = { nearest = 'mailbox' } })
 assert(E.State(E.Get(send)).need == 'Wait')
 SCRIPTS.OnEvent(nil, 'PLAYER_LOGIN')
 local state = E.State(E.Get(send))
-assert(state.need == 'Wait' and not state.press and state.words:find('9001'), 'missing buy released its send')
+assert(state.need == 'Wait' and not state.press and state.words == 'Missing errand ' .. buy.id, 'missing buy released its send')
+want("old macro errands dropped", E.Get(buy.id) == nil and E.Get(post.id) == nil and E.Get(collect.id) == nil, true)
 WC.Say = say
 end
-want("old macro errands dropped", (WC.Errands.Get(9001) == nil) and (WC.Errands.Get(9002) == nil) and (WC.Errands.Get(9003) == nil), true)
 table.sort(SAID)
 want("drops",SAID,{"Errand dropped, its terms were a macro's (add it again): Old buy","Errand dropped, its terms were a macro's (add it again): Old collect","Errand dropped, its terms were a macro's (add it again): Old post"})
 WC.Errands.Pressing(WC.Errands.Get(MEAT))

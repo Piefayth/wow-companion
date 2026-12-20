@@ -12,8 +12,6 @@ function X.SetTool(t) K.tool = t end
 local function T() return WC.Trade end
 local function Mk() return WC.Market end
 local function money(c) return WC.Style.Money(c or 0) end
-local function ago(t) return t and WC.Style.Ago(t) or "never read" end
-X.ago = ago
 local function house() return Mk().Open() or Mk().Home() end
 local function open() return Mk().Open() ~= nil end
 -- an item's name and what is known with it (WC.Item: the game's, else the packed one, else asked; a
@@ -505,10 +503,9 @@ local function progress()
 	local done, total, stage, stages = X.Reading()
 	if done then return done, total, nil, stage, stages end
 end
--- the newest read's age, said once ("56 min ago"; "never read")
-local function readAge()
+local function catalogueHead(t)
 	local scan = Mk().Latest(house())
-	return scan and ago(scan.taken) or "never read"
+	return money(GetMoney()), scan and t.Ago(scan.taken) or "never read"
 end
 -- Only the selection still visible on the next frame asks for a new book.
 -- AH_LOOK redraws the page when another request finishes.
@@ -655,7 +652,7 @@ local function listPlace(id, title, set, viewed)
 		if now.rows then shown = now end
 		return now
 	end
-	place = { id = id, title = title, lists = true, head = function() return money(GetMoney()), readAge() end,
+	place = { id = id, title = title, lists = true, head = catalogueHead,
 	views = viewed and function()
 		local m = current()
 		if not (m and m.rows and m.items) then return nil end
@@ -938,7 +935,7 @@ local function history(h, id)
 	return reads
 end
 
--- At the house the preview's prices come only from the highlighted item's search.
+-- The preview shows a dated scan only away from the house.
 function X.Preview(tool, id, lines)
 	lines = lines or {}
 	if not id then X.StopInspecting(); return tool:Lines(lines) end
@@ -957,7 +954,7 @@ function X.Preview(tool, id, lines)
 	else
 		local scan = Mk().Latest(h)
 		if scan then
-			lines[#lines + 1] = { kind = "head", text = "LAST SCAN", value = ago(scan.taken) }
+			lines[#lines + 1] = { kind = "head", text = "LAST SCAN", value = tool.Ago(scan.taken) }
 			rungs, bidOnly = B.FromScan(scan.items[id])
 		end
 	end
@@ -1403,7 +1400,7 @@ function X.front.enter() K.frontView = "browse" end
 function X.front.views()
 	if X.query == "" then return { chips = frontViews, chosen = K.frontView, pick = function(key) K.frontView = key end } end
 end
-function X.front.head() return money(GetMoney()), readAge() end
+X.front.head = catalogueHead
 function X.front.clear(tool)
 	if X.query == "" then return end
 	return { words = "Clear", fn = function()

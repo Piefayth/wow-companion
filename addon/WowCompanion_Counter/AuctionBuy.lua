@@ -304,14 +304,14 @@ function B.Posts(house)
 	return active, sold, nil, asking, expected, read
 end
 
-function B.PostSummary(house)
+function B.PostSummary(house, ago)
 	local up, sold, status, _, _, read = B.Posts(house)
 	if status then return status end
 	local parts = {}
 	if #up > 0 then parts[#parts + 1] = ("%d up"):format(#up) end
 	if #sold > 0 then parts[#parts + 1] = ("%d sold"):format(#sold) end
 	local words = #parts > 0 and table.concat(parts, ", ") or "none"
-	if read and not WC.Market.Open() then words = words .. " (" .. WC.Style.Ago(read.at) .. ")" end
+	if read and not WC.Market.Open() then words = words .. " (" .. ago(read.at) .. ")" end
 	return words, #up
 end
 

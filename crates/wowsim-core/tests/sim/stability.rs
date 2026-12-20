@@ -24,6 +24,17 @@ fn stability(test: impl FnOnce(&mut Session)) {
     });
 }
 #[test]
+fn tool_tabs() {
+    session(&root(), &[], |s| {
+        s.do_op(json!({"op":"boot"}));
+        s.sim
+            .exec_host("TICK=debug.getregistry().dispatch.tick", "@tick")
+            .unwrap();
+        s.lua(include_str!("tool_tabs.lua"));
+        s.audit_client();
+    })
+}
+#[test]
 fn settings_descriptions() {
     session(&root(), &[], |s| {
         s.do_op(json!({"op":"boot"}));
