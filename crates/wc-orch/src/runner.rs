@@ -133,8 +133,8 @@ pub fn delete(store: &Store, id: &str) -> Result<()> {
     })
 }
 
-/// Permanently delete archived cards whose archive timestamp is older than `policy.archive_days`.
-pub fn sweep_archived(store: &Store, now_ts: u64) -> Result<Vec<String>> {
+/// Delete cards once they have been archived for `policy.archive_days` days.
+pub(crate) fn sweep_archived(store: &Store, now_ts: u64) -> Result<Vec<String>> {
     let queue = store.queue()?;
     if queue.policy.archive_days == 0 {
         return Ok(Vec::new());

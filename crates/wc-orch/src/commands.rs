@@ -71,11 +71,6 @@ pub fn delete(store: &Store, id: &str) -> Result<()> {
     crate::runner::delete(store, id)
 }
 
-/// Permanently delete archived cards whose archive timestamp is older than `policy.archive_days`.
-pub fn sweep_archived(store: &Store, now_ts: u64) -> Result<Vec<String>> {
-    crate::runner::sweep_archived(store, now_ts)
-}
-
 /// Park a card. Its running job's whole process tree dies first, and a worker's uncommitted
 /// edits are committed to the branch, so the slot is free and nothing is lost when it is reused.
 /// The other cards of a killed merge batch are released to their next merge.
@@ -1072,15 +1067,16 @@ mod tests {
         assert!(archive(&store, "dep").is_err());
         assert!(delete(&store, "dep").is_err());
 
-        // Archive `old`, restore it, then archive it again and sweep past 14 days.
+        // Restore and re-archive, then sweep either side of the expiry boundary.
         archive(&store, "old").unwrap();
         assert_eq!(column(&card_of(&store, "old").unwrap().1), Column::Archived);
         grant(&store, "old", None).unwrap();
         assert_eq!(column(&card_of(&store, "old").unwrap().1), Column::Queued);
         archive(&store, "old").unwrap();
         let archived_at = store.journal("old").unwrap().last().unwrap().ts;
-        assert!(sweep_archived(&store, archived_at + 13 * 86_400).unwrap().is_empty());
-        assert_eq!(sweep_archived(&store, archived_at + 14 * 86_400).unwrap(), vec!["old".to_string()]);
+        let expires = archived_at + 14 * 86_400;
+        assert!(crate::runner::sweep_archived(&store, expires - 1).unwrap().is_empty());
+        assert_eq!(crate::runner::sweep_archived(&store, expires).unwrap(), ["old"]);
         assert!(!store.outputs_card_dir("old").exists(), "archive sweep removes outputs dir");
         assert!(!git::git_ok(&repo, &["rev-parse", "--verify", "--quiet", "refs/heads/orch/old"]));
 

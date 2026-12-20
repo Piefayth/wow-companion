@@ -1190,12 +1190,10 @@ fn failed_after_merge_blocks_apply_and_goes_to_decide_until_granted() {
 }
 
 #[test]
-fn failed_apply_goes_to_decide_without_retrying_and_merge_fast_path_uses_judged_pair() {
+fn failed_apply_goes_to_decide_without_retrying() {
     use wc_orch::model::Gate;
 
-    // Part 1: Failed apply goes straight to Decide even with tries left (no upfront choice needed).
-    let act = card("badact", "P0");
-    let w = world("fail-apply", vec![act], |p| p.tries = 5);
+    let w = world("fail-apply", vec![card("badact", "P0")], |p| p.tries = 5);
     struct BadApplyAgent;
     impl Agents for BadApplyAgent {
         fn run(&self, req: &Request, _: &mut dyn FnMut(&Progress)) -> anyhow::Result<Report> {
@@ -1214,11 +1212,13 @@ fn failed_apply_goes_to_decide_without_retrying_and_merge_fast_path_uses_judged_
     assert_eq!(v2.states[0].remaining, 4, "failed apply never retries or spends tries");
     assert_eq!(l.jobs.len(), 2, "only Work + Apply ran: {:?}", l.jobs);
     let _ = fs::remove_dir_all(&w.root);
+}
 
-    // Part 2: Merge fast path skips re-running checks when the checks vote's judged pair matches base + head.
+#[test]
+fn merge_reuses_checks_for_the_same_base_and_head() {
     let marker = std::env::temp_dir().join(format!("wc-orch-fastpath-count-{}.txt", std::process::id()));
     let _ = fs::remove_file(&marker);
-    let w2 = world("fastpath", vec![card("fp", "P0")], |p| {
+    let w = world("fastpath", vec![card("fp", "P0")], |p| {
         p.checks = vec![vec!["cmd".into(), "/C".into(), format!("echo run >> {}", marker.display())]];
     });
     let agents = Scripted {
@@ -1228,22 +1228,23 @@ fn failed_apply_goes_to_decide_without_retrying_and_merge_fast_path_uses_judged_
             worked(id)
         },
     };
-    let mut l2 = Inline { agents: &agents, crash: vec![], jobs: vec![] };
-    let v3 = settle(&w2, &mut l2);
-    assert!(matches!(stage(&v3, "fp"), Stage::Done { landed: Some(_), .. }));
+    let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
+    let v = settle(&w, &mut l);
+    assert!(matches!(stage(&v, "fp"), Stage::Done { landed: Some(_), .. }));
     let runs = fs::read_to_string(&marker).unwrap().lines().count();
     assert_eq!(runs, 1, "check ran once during Check and was skipped by Merge fast path");
-    // Adding policy.after_merge later must never pull an already-landed card out of Done.
-    w2.store
+
+    // Replay must still show the same landing after a policy edit.
+    w.store
         .edit_queue(|q| {
             q.policy.after_merge = vec![vec!["cmd".into(), "/C".into(), "echo late".into()]];
             Ok(())
         })
         .unwrap();
-    let v_after = View::read(&w2.store).unwrap();
-    assert!(matches!(stage(&v_after, "fp"), Stage::Done { landed: Some(_), .. }));
+    let v_after = View::read(&w.store).unwrap();
+    assert_eq!(stage(&v_after, "fp"), stage(&v, "fp"));
     let _ = fs::remove_file(&marker);
-    let _ = fs::remove_dir_all(&w2.root);
+    let _ = fs::remove_dir_all(&w.root);
 }
 
 #[test]

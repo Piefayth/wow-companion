@@ -440,7 +440,7 @@ fn after_merge(store: &Store, job: &JobSpec, live: &mut SlotLive) -> Result<Outc
     }
     let mut outputs = Vec::new();
     for cmd in cmds {
-        match run_logged(store, job, &repo, cmd, Some(live)) {
+        match run_logged(store, job, &repo, cmd, live) {
             Ok(out) => {
                 if !out.trim().is_empty() {
                     outputs.push(out.trim().to_string());
@@ -485,7 +485,7 @@ fn apply(store: &Store, job: &JobSpec, live: &mut SlotLive) -> Result<Outcome> {
         "-File".into(),
         script_path.to_string_lossy().into_owned(),
     ];
-    let res = match run_logged(store, job, &repo, &cmd, Some(live)) {
+    let res = match run_logged(store, job, &repo, &cmd, live) {
         Ok(output) => {
             store.feed(&card.id, Some(&job.id), "done", format!("Applied {script_name} at {at}"));
             ApplyResult { revision: rev_id, at, ok: true, output: clip(output.trim(), 2000), log }
@@ -511,7 +511,7 @@ fn prepare(store: &Store, job: &JobSpec, dir: &Path, live: &mut SlotLive) -> std
     if job.policy.prepare.is_empty() {
         return Ok(());
     }
-    run_logged(store, job, dir, &job.policy.prepare, Some(live)).map(|_| ())
+    run_logged(store, job, dir, &job.policy.prepare, live).map(|_| ())
 }
 
 /// The tree's tool build (when the policy has one), then the checks judging `head`.
@@ -523,18 +523,17 @@ fn steps(job: &JobSpec, head: &str) -> Vec<Vec<String>> {
 
 /// Run `steps` in order up to the first that fails: its index and report.
 fn run_steps(store: &Store, job: &JobSpec, dir: &Path, steps: &[Vec<String>], live: &mut SlotLive) -> Option<(usize, String)> {
-    steps.iter().enumerate().find_map(|(i, c)| run_logged(store, job, dir, c, Some(&mut *live)).err().map(|e| (i, e)))
+    steps.iter().enumerate().find_map(|(i, c)| run_logged(store, job, dir, c, live).err().map(|e| (i, e)))
 }
 
-/// Run one command in `dir` with the checkout's tools first on PATH, appending its output to the
-/// job's log and, given the job's live line, showing its progress there. `Ok` holds the tail of
-/// stdout/stderr; `Err` holds the command line and the end of its output.
+/// Run with the checkout's tools first on PATH, log output and publish live progress.
+/// Return the output tail, including the command line on failure.
 fn run_logged(
     store: &Store,
     job: &JobSpec,
     dir: &Path,
     command: &[String],
-    mut live: Option<&mut SlotLive>,
+    live: &mut SlotLive,
 ) -> std::result::Result<String, String> {
     let shown = command.join(" ");
     let result = (|| -> Result<(bool, Vec<String>)> {
@@ -573,17 +572,13 @@ fn run_logged(
             });
         }
         drop(tx);
-        if let Some(live) = live.as_deref_mut() {
-            live.last_line = format!("$ {shown}");
-            store.set_slot_live(&job.slot, live);
-        }
+        live.last_line = format!("$ {shown}");
+        store.set_slot_live(&job.slot, live);
         let mut tail: Vec<String> = Vec::new();
         for line in rx {
             writeln!(log, "{line}")?;
             let t = line.trim_start();
-            if let Some(live) = live.as_deref_mut()
-                && ["ok ", "same ", "FAIL ", "blocked "].iter().any(|p| t.starts_with(p))
-            {
+            if ["ok ", "same ", "FAIL ", "blocked "].iter().any(|p| t.starts_with(p)) {
                 live.done = Some(live.done.unwrap_or(0) + 1);
                 live.last_line = clip(t, 120);
                 store.set_slot_live(&job.slot, live);
