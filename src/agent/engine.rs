@@ -586,6 +586,7 @@ mod tests {
             time, date = os.time, os.date
             local events = {}
             WowCompanionAgentDB = {}
+            C_AddOns = {GetNumAddOns=function() return 0 end}
             handlers = {}
             WC = {Style={PANEL_PAD=0}, Chords={}, Row={}, Saved=noop, Kept=function() return {} end,
                 RowOwner=noop, RowCross=noop, ChildFrame=CreateFrame, Problem=error,

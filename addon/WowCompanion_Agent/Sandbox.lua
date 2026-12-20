@@ -96,8 +96,8 @@ end
 --      while any function a chunk defined is on the stack, whoever called it (every chunk is
 --      compiled under the one name the stack shows): a module's listener on the bus hears a
 --      press of the player's and still cannot act in it.
---    - Agent code cannot replace Core's gate (WC.Sealed) or reach our saved globals
---      and save registrations. A module keeps its own data through WC.Settings.
+--    - Agent code cannot replace Core's gate (WC.Sealed), reach any addon's saved
+--      globals or register saves. A module keeps its own data through WC.Settings.
 --    What it does not hold (none met in an agent's code; each takes setting out to do it):
 --    - A function of ours handed over raw, with no agent function round it, to something this
 --      file does not wrap, runs as our own code: a query is then sent, and inside a press of the
@@ -132,37 +132,17 @@ end
 -- every login, which is as close to the agent writing its own addon as the client
 -- allows without a restart (new addon folders are only seen at launch).
 
--- Generated from our .toc files by wc-dev lint, including optional and per-character saves.
-local SAVED = {
-	HarvestCharacterDB = true,
-	HarvestChecklistDB = true,
-	HarvestDB = true,
-	SimpleControllerBagsDB = true,
-	SimpleControllerBarsDB = true,
-	SimpleControllerGroupDB = true,
-	SimpleControllerKeyboardDB = true,
-	SimpleControllerSpinDB = true,
-	SimpleControllerWheelsDB = true,
-	WowCompanionAgentDB = true,
-	WowCompanionAimDB = true,
-	WowCompanionBagsDB = true,
-	WowCompanionBuffsDB = true,
-	WowCompanionCounterDB = true,
-	WowCompanionDB = true,
-	WowCompanionErrandsDB = true,
-	WowCompanionFontsDB = true,
-	WowCompanionGroundDB = true,
-	WowCompanionLinkDB = true,
-	WowCompanionLootDB = true,
-	WowCompanionMarketDB = true,
-	WowCompanionModulesDB = true,
-	WowCompanionNavBind = true,
-	WowCompanionNavDrops = true,
-	WowCompanionNavKnown = true,
-	WowCompanionPanelsDB = true,
-	WowCompanionPinsDB = true,
-	WowCompanionWindowDB = true,
-}
+-- Reserve names even before a load-on-demand addon creates its globals.
+local SAVED = {}
+local addonCount = C_AddOns.GetNumAddOns()
+for _, field in ipairs({ "SavedVariables", "SavedVariablesPerCharacter" }) do
+	for i = 1, addonCount do
+		local names = C_AddOns.GetAddOnMetadata(i, field)
+		if names then
+			for name in names:gmatch("[^,%s]+") do SAVED[name] = true end
+		end
+	end
+end
 
 local function private(name)
 	return name == "AgentStore" or name == "Saved"

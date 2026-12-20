@@ -163,7 +163,7 @@ refused, so circle is bound the same way (measured 2026-11-27).
   when it is loaded (`if Polestar then`, or the owner's own API), and our addons declare in their
   .toc every addon they read (`wc-dev check-deps`, the player's rule of 2026-12-04: clean module
   separation, no cycles, nothing depended on that could be done without). The sandbox refuses
-  our account and character saves by name in both Lua steps and modules. A module keeps its
+  every installed addon's account and character saves by name in Lua steps and modules. A module keeps its
   data in `WC.Settings("ModuleName", defaults)`.
 - **Look before calling.** `docs/api-surface.md` and `.tsv` give every
   function, C_ member and widget method a tier and its terms (protected, press only, out of combat, secret

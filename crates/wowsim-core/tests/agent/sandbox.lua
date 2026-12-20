@@ -1,4 +1,12 @@
 WowCompanionAgentDB = {}
+local manifests = {
+	{ SavedVariables = "WowCompanionAgentDB, OtherLedger" },
+	{ SavedVariablesPerCharacter = "OtherNotes, OtherJournal" },
+}
+C_AddOns = {
+	GetNumAddOns = function() return #manifests end,
+	GetAddOnMetadata = function(i, field) return manifests[i][field] end,
+}
 made = {}
 local bus = {}
 WC = { Saved = function() end, Kept = function() return {} end,

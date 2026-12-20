@@ -308,23 +308,6 @@ fn external(word: &str) -> Option<&str> {
 }
 
 impl Addons {
-    /// Generate the sandbox's private names from the same manifests as the dependency check.
-    pub fn check_sandbox(&self, sources: &Sources) -> Result<()> {
-        let path = Path::new("addon/WowCompanion_Agent/Sandbox.lua");
-        let names: Set = self.parts.values().flat_map(|a| a.saves.iter().cloned()).collect();
-        let mut block = String::from("local SAVED = {\n");
-        for name in names {
-            block.push_str(&format!("\t{name} = true,\n"));
-        }
-        block.push('}');
-        anyhow::ensure!(
-            sources.get(path).is_some_and(|s| s.replace("\r\n", "\n").contains(&block)),
-            "Update {} with the block generated from the addon manifests:\n{block}",
-            path.display()
-        );
-        Ok(())
-    }
-
     pub fn violations(&self, parsed: &Analyses) -> Set {
         // Only globals and direct WC members cross addon boundaries.
         let mut names = Graph::new();
