@@ -153,6 +153,11 @@ impl Msg {
         (self.kind() == Some("receipt")).then(|| self.string("key")).flatten()
     }
 
+    pub(crate) fn releases_preview(&self) -> bool {
+        self.fields.iter().any(|(key, value)| key == "dev_load" && matches!(value,
+            Value::Map(fields) if fields.iter().any(|(k, v)| k == "release" && *v == Value::Bool(true))))
+    }
+
     pub(crate) fn launch_of(&self) -> Option<(&str, u64, u32)> {
         let Value::Map(fields) = &self.fields.iter().find(|(k, _)| k == "for")?.1 else { return None };
         let mut slot = None;

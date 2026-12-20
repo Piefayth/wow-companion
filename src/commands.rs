@@ -8,6 +8,7 @@ use std::{io, path::{Path, PathBuf}};
 use wow_companion_settings::Settings;
 use wow_companion_voice as voice;
 
+use crate::conversation::Mode;
 use crate::{agent, backups, context, doctor, hook, install, lifecycle, requests, restart, strip, watcher};
 
 type Run = fn(&[String]) -> Option<io::Result<()>>;
@@ -67,7 +68,7 @@ const COMMANDS: &[Command] = &[
         matches!(a, [flag] if flag == "--dev").then(crate::mcp::serve_dev)
     }),
     command("dev-permission", "", "exit 0 when developer execution is allowed for this environment", |a| {
-        a.is_empty().then(|| Settings::read().and_then(|s| crate::settings_page::dev_permission(&s)))
+        a.is_empty().then(|| Settings::read().and_then(|s| Mode::Dev.require(&s)))
     }),
     command("items", "[--] <id|name>... | compare | summary | list | pack | snapshot | effects | resolve | availability | table-path | build | bake-build", "Forever item facts, stats, comparisons, pack and client DB2 tables", |a| {
         Some(crate::items::command(a))
@@ -82,7 +83,7 @@ const COMMANDS: &[Command] = &[
     command("chatshot", "IMAGE NAME [X0 Y0 X1 Y1] [--max WIDTH]", "prepare a chat texture and print its markup", |a| Some(crate::chatshot::command(a))),
     command("perf", "[report | startup | reset | plans | bench]", "read live Lua timings", |a| Some(crate::diagnostics::perf(a))),
     command("triage", "[--live] [--sv-only] [--sv-dir DIR] [--json]", "inspect the daemon, saves and live diagnostics", |a| {
-        Some(crate::settings_page::dev_permission(&Settings::load()).and_then(|()| crate::diagnostics::triage(a)).map(|text| println!("{text}")))
+        Some(Mode::Dev.require(&Settings::load()).and_then(|()| crate::diagnostics::triage(a)).map(|text| println!("{text}")))
     }),
     command("hairlines", "[--keep shot.png]", "measure the live game's one-pixel borders and dividers", |a| Some(crate::diagnostics::hairlines(a))),
     command("houselog", "[visits] [--unanswered]", "inspect saved auction house visits", |a| Some(crate::diagnostics::houselog(a))),
@@ -262,12 +263,17 @@ pub(crate) fn dispatch(args: &[String]) -> Option<io::Result<()>> {
 
 /// The usage text for commands available to this caller.
 pub(crate) fn usage() -> String {
-    usage_for(crate::dev_load::permission(&Settings::load()).is_ok())
+    usage_for(Mode::caller(&Settings::load()))
 }
 
-fn usage_for(can_load: bool) -> String {
-    let is_dev = |c: &Command| matches!(c.name,"hairlines" | "triage" | "dev-load" | "sim-stream" | "harvest-archive" | "harvest-pull") || (c.name == "mcp" && c.args == "--dev");
-    let forms: Vec<_> = COMMANDS.iter().filter(|c| !is_dev(c) || can_load)
+fn usage_for(mode: Mode) -> String {
+    let required = |c: &Command| match c.name {
+        "dev-load" => Mode::Live,
+        "hairlines" | "triage" | "sim-stream" | "harvest-archive" | "harvest-pull" => Mode::Dev,
+        "mcp" if c.args == "--dev" => Mode::Dev,
+        _ => Mode::Player,
+    };
+    let forms: Vec<_> = COMMANDS.iter().filter(|c| mode >= required(c))
         .map(|c| (format!("{} {}", c.name, c.args).trim_end().to_string(), c.help)).collect();
     let width = forms.iter().map(|(form, _)| form.len()).max().unwrap_or(0);
     let mut out = String::from("usage: wow-companion <command> [args]\n");
@@ -283,7 +289,7 @@ mod tests {
 
     #[test]
     fn every_form_is_in_the_developers_usage() {
-        let usage = usage_for(true);
+        let usage = usage_for(Mode::Live);
         for c in COMMANDS {
             assert!(usage.contains(&format!("  {} {}", c.name, c.args).trim_end().to_string()), "{} missing", c.name);
         }

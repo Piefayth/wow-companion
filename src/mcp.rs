@@ -256,7 +256,9 @@ fn reply(line: &str, dev: bool) -> Option<Value> {
                 "instructions":instructions})
         }
         "ping" => json!({}),
-        "tools/list" => if dev { dev::tools() } else { tools() },
+        "tools/list" => if dev {
+            dev::tools(crate::conversation::Mode::caller(&wow_companion_settings::Settings::load()))
+        } else { tools() },
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or_default();
             let arguments = args.unwrap_or_else(|| json!({}));
@@ -302,7 +304,7 @@ pub(crate) fn serve() -> io::Result<()> {
 }
 
 pub(crate) fn serve_dev() -> io::Result<()> {
-    crate::settings_page::dev_permission(&wow_companion_settings::Settings::load())?;
+    crate::conversation::Mode::Dev.require(&wow_companion_settings::Settings::load())?;
     run(io::stdin().lock(), io::stdout().lock(), true)
 }
 

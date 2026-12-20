@@ -16,7 +16,7 @@ use wow_companion_settings::Settings;
 
 use super::{Progress, Session, Spoken};
 use crate::{
-    conversation::{Catalog, Conversation, selection},
+    conversation::{Catalog, Conversation, Mode, selection},
     runs::{Ending, Followed, Output, Phase, Run},
     turn::{ROUND_ENV, draft},
 };
@@ -44,6 +44,9 @@ pub(super) trait Engine: Sync {
     fn differences(&self) -> &'static str;
     /// Whether it compacts a conversation when asked (the message is then COMPACT).
     fn compacts(&self) -> bool;
+    fn resume(&self, slot: &str, _mode: Mode) -> io::Result<Conversation> {
+        Conversation::load(self.name(), slot)
+    }
     /// The process for one round, and what goes on its stdin.
     fn start(&self, turn: &mut Turn) -> io::Result<(Command, String)>;
     /// Replay one round on the thread it was asked to resume.
@@ -84,8 +87,7 @@ pub(super) struct Turn<'a> {
     pub(super) folder: &'a Path,
     /// The executable for this round's hooks and strip reader.
     pub(super) exe: &'a Path,
-    /// Developer conversation (`dev_load` on): also expose `wow_companion_dev` MCP tools.
-    pub(super) dev: bool,
+    pub(super) mode: Mode,
 }
 
 impl Turn<'_> {
@@ -108,7 +110,7 @@ impl Turn<'_> {
             crate::mcp::SERVER.into(),
             serde_json::json!({"command":self.exe,"args":["mcp"],"env":env}),
         );
-        if self.dev {
+        if self.mode >= Mode::Dev {
             map.insert(
                 crate::mcp::DEV_SERVER.into(),
                 serde_json::json!({"command":self.exe,"args":["mcp","--dev"],"env":env}),
@@ -307,15 +309,16 @@ impl Session {
         if !thinking && said == crate::jobs::COMPACT && !chosen.engine.compacts() {
             return Err(io::Error::other(format!("{name} cannot compact a conversation: start it over instead")));
         }
+        let mode = Mode::for_slot(file, &self.slot);
         let (mut state, rules, message) = if thinking {
             (Conversation::default(), "think.md", said.to_owned())
         } else {
             let mut state = if self.slot == super::SCRATCH_SLOT { Conversation::default() }
-                else { Conversation::load(name, &self.slot)? };
-            let message = self.message(said, context, name, &mut state)?;
+                else { chosen.engine.resume(&self.slot, mode)? };
+            let message = self.message(said, context, name, mode, &mut state)?;
             (state, "rules.md", message)
         };
-        let appended = super::appended_prompt(file, self, &mut state.notes)?;
+        let appended = super::appended_prompt(file, self, mode, &mut state.notes)?;
         let rules = wow_companion_settings::home().join("agent").join(rules);
         let runs = match &self.command { Some(work) => work.dir.clone(), None => crate::runs::folder(job)? };
         let made_runs = !runs.exists();
@@ -360,7 +363,7 @@ impl Session {
                 turns: super::TURNS,
                 folder: &folder,
                 exe: &exe,
-                dev: crate::settings_page::dev_load(file, &self.slot),
+                mode,
             })?;
             command.env(wow_companion_settings::AGENT_SLOT, &self.slot);
             command.env_remove(draft::LAUNCH);
@@ -508,7 +511,7 @@ pub(super) fn tail(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::Session;
+    use super::{Mode, Session};
 
     pub(super) const PANEL_FIRST: &str = r#"{"panel":{"sections":[{"kind":"compare","items":["npc:11735"],"metrics":["level"]}"#;
     pub(super) const PANEL_REST: &str = r#",{"kind":"actions","buttons":[{"label":"Look","to":"item:8170"}]}]},"say":"Ready","steps":[]}"#;
@@ -611,7 +614,7 @@ mod tests {
         "#).eval().unwrap();
         let mut session = Session::resumed_slot("l1");
         session.command = Some(crate::runs::Workspace { id: job, dir: dir.0.clone() });
-        let prompt = session.message("next", Some(export), super::DEFAULT.name(), &mut Default::default()).unwrap();
+        let prompt = session.message("next", Some(export), super::DEFAULT.name(), Mode::Player, &mut Default::default()).unwrap();
         assert!(prompt.contains("steps run"));
         let context = std::fs::read_to_string(session.file("character", "txt").unwrap()).unwrap();
         assert!(context.contains(&format!("panel: panel exceeds {} wire bytes", wire::PANEL)), "{context}");
@@ -764,7 +767,6 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             }
         }
         child.env(wow_companion_settings::SOURCE_EXE, own.home.join("wow-companion.exe"));
-        // its own user folder too: no developer's ~/.claude/CLAUDE.md in its prompts (agent.rs player_rules)
         child.env("USERPROFILE", &own.root).env("HOME", &own.root);
         let out = child.env(OWN, "1").env("LOCALAPPDATA", &own.local).env("PATH", &path).output().unwrap();
         // a child that never ran says nothing at all: its exit code is the only word (the release's
@@ -820,13 +822,14 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         let submit = |words| ledger::submit(ledger::Submission::Automatic, "r1", Sender::Player, words).unwrap();
         let lead = submit("start");
         ledger::begin("r1").unwrap().unwrap();
-        let edit = crate::wire::ask(crate::wire::Ask::Lease { owner: "test".into(), release: false }, "test", 30, Some(("r1", lead, 1))).unwrap();
+        let [renew, release] = [false, true].map(|release| crate::wire::ask(
+            crate::wire::Ask::Lease { owner: "test".into(), release }, "test", 30, Some(("r1", lead, 1))).unwrap());
         let settings = wow_companion_settings::made_dir().unwrap().join("settings.toml");
-        std::fs::write(&settings, "dev_load_r1 = \"on\"\n").unwrap();
-        assert!(crate::strip::authorized(&edit));
-        std::fs::write(&settings, "dev_load_r1 = \"off\"\n").unwrap();
-        assert!(!crate::strip::authorized(&edit));
-        std::fs::write(&settings, "dev_load_r1 = \"on\"\n").unwrap();
+        for mode in ["live", "dev", "player", "live"] {
+            std::fs::write(&settings, format!("mode_r1 = \"{mode}\"\n")).unwrap();
+            assert_eq!(crate::strip::authorized(&renew), mode == "live");
+            assert!(crate::strip::authorized(&release));
+        }
         let first = submit("change one");
         let ticket = submit("change two");
         let dir = crate::runs::folder(lead).unwrap();
@@ -858,7 +861,8 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         ledger::accept_fixture(Line::new("r1", "claude", "combined"), lead, &ids).unwrap().unwrap();
         for id in [lead, first, ticket] { assert_eq!(ledger::state("r1", id).unwrap(), State::Answered); }
         assert_eq!(ledger::state("r1", late).unwrap(), State::Queued);
-        assert!(!crate::strip::authorized(&edit));
+        assert!(!crate::strip::authorized(&renew));
+        assert!(!crate::strip::authorized(&release));
         assert!(matches!(ledger::begin("r1").unwrap(), Some(ledger::Work::Launch { lead, .. }) if lead == late));
         println!("joined once");
     }
@@ -1010,44 +1014,42 @@ if (resume < 0) {
         let exe = home().join("wow-companion.exe");
         let tools = crate::mcp::tools();
         assert_eq!(tools["tools"].as_array().unwrap().len(), 18);
-        let tools_bytes = serde_json::to_vec(tools["tools"].as_array().unwrap())
-            .unwrap()
-            .len();
+        let player_bytes = serde_json::to_vec(&tools["tools"]).unwrap().len();
         let mut broken = Vec::new();
+        let settings = Settings::read().unwrap();
         println!("engine mode     part    actual    limit    delta");
-        for (name, caps) in [
-            ("claude", [(22828, 81788), (4175, 63201), (24042, 83002)]),
-            ("codex", [(23026, 89870), (4373, 71283), (24240, 91084)]),
-            ("agy", [(23054, 82014), (4401, 63427), (24268, 83228)]),
+        for (name, player, thinking_caps) in [
+            ("claude", (22339, 81299), (4153, 63179)),
+            ("codex", (22537, 89381), (4351, 71261)),
+            ("agy", (22565, 81525), (4379, 63405)),
         ] {
-            for (mode, (prompt_cap, total_cap)) in
-                ["normal", "thinking", "dev-load"].into_iter().zip(caps)
-            {
-                let thinking = mode == "thinking";
-                let mut settings = Settings::read().unwrap();
-                settings.set(
-                    "dev_load_main",
-                    if mode == "dev-load" { "on" } else { "off" },
-                );
+            for (mode, thinking, prompt_extra, tools_extra) in [
+                (Mode::Player, false, 0, 0),
+                (Mode::Player, true, 0, 0),
+                (Mode::Dev, false, 318, 1566),
+                (Mode::Live, false, 1532, 2128),
+            ] {
+                let (prompt_cap, total_cap) = if thinking { thinking_caps } else { player };
                 let mut state = super::Conversation::default();
                 let mut session = Session::resumed();
-                session.setup = "game: Game\nAddOns: AddOns\nsaved variables: Saves\nthis project: Project\nhelper: Helper".into();
+                session.setup = "game: Game\nAddOns: AddOns\nsaved variables: Saves\nhelper: Helper".into();
                 let message = if thinking {
                     "hello".into()
                 } else {
-                    session.message("hello", None, name, &mut state).unwrap()
+                    session.message("hello", None, name, mode, &mut state).unwrap()
                 };
                 let rules =
                     home()
                         .join("agent")
                         .join(if thinking { "think.md" } else { "rules.md" });
                 let appended =
-                    super::super::appended_prompt(&settings, &session, &mut state.notes).unwrap();
-                // Only the two temporary paths and checkout line endings vary.
+                    super::super::appended_prompt(&settings, &session, mode, &mut state.notes).unwrap();
+                // Normalize temporary paths and checkout line endings.
                 for file in [&rules, &appended] {
                     let text = fs::read_to_string(file)
                         .unwrap()
                         .replace("\r\n", "\n")
+                        .replace(&home().display().to_string(), "Project")
                         .replace(
                             &crate::data::notes_file("").unwrap().display().to_string(),
                             "player/notes-main.md",
@@ -1078,7 +1080,7 @@ if (resume < 0) {
                         turns: super::super::TURNS,
                         folder: &folder,
                         exe: &exe,
-                        dev: mode == "dev-load",
+                        mode,
                     })
                     .unwrap();
                 let frames: Vec<Value> = stdin
@@ -1116,21 +1118,25 @@ if (resume < 0) {
                     }
                     _ => unreachable!(),
                 };
-                if has_dev_mcp != (mode == "dev-load") {
+                let tools_bytes = player_bytes + if has_dev_mcp {
+                    serde_json::to_vec(&crate::mcp::dev::tools(mode)["tools"]).unwrap().len()
+                } else { 0 };
+                let mode = if thinking { "thinking" } else { mode.name() };
+                if has_dev_mcp != (tools_extra > 0) {
                     broken.push(format!("{name} {mode}: dev MCP attached {has_dev_mcp}"));
                 }
                 assert!(schema.is_object());
                 let reply_bytes = serde_json::to_vec(&schema).unwrap().len();
                 let total_bytes = prompt_bytes + reply_bytes + tools_bytes;
                 for (part, actual, limit) in [
-                    ("prompt", prompt_bytes, prompt_cap),
+                    ("prompt", prompt_bytes, prompt_cap + prompt_extra),
                     (
                         "schema",
                         reply_bytes,
                         if name == "codex" { 25661 } else { 17777 },
                     ),
-                    ("tools", tools_bytes, 41254),
-                    ("total", total_bytes, total_cap),
+                    ("tools", tools_bytes, 41254 + tools_extra),
+                    ("total", total_bytes, total_cap + prompt_extra + tools_extra),
                 ] {
                     let line = format!(
                         "{name:6} {mode:8} {part:6} {actual:8} {limit:8} {:+8}",
@@ -1177,20 +1183,39 @@ if (resume < 0) {
             }
         }
         let mut session = Session::resumed_slot("");
-        for (value, enabled) in [("", false), ("on", true), ("off", false)] {
-            wow_companion_settings::Settings::update(|settings| {
-                settings.set("dev_load_l1", "on");
-                settings.set("dev_load_main", value);
+        session.setup = super::super::setup(&home.join("Game/Interface/AddOns"));
+        let player = crate::data::dir().unwrap();
+        fs::create_dir_all(&player).unwrap();
+        fs::write(player.join("dev-profile.md"), "UI preferences").unwrap();
+        let rules = std::path::PathBuf::from(std::env::var_os("USERPROFILE").unwrap()).join(".claude");
+        fs::create_dir_all(&rules).unwrap();
+        for (value, dev, live) in [("", false, false), ("dev", true, false), ("live", true, true), ("player", false, false)] {
+            let settings = wow_companion_settings::Settings::update(|settings| {
+                settings.set("mode_l1", "live");
+                settings.set("mode_main", value);
                 Ok(())
             }).unwrap();
+            let mode = Mode::for_slot(&settings, "");
             let mut state = super::Conversation { rules_seen: Some(std::time::UNIX_EPOCH), ..Default::default() };
-            let request = session.message("hello", None, "claude", &mut state).unwrap();
-            assert!(request.contains("agent/code.md"));
+            let request = session.message("hello", None, "claude", mode, &mut state).unwrap();
+            assert_eq!(request.contains("agent/code.md"), dev);
             hidden(&request);
-            let appended = fs::read_to_string(appended_prompt(&wow_companion_settings::Settings::read().unwrap(), &session, &mut state.notes).unwrap()).unwrap();
-            for rules in ["rules.md", "think.md"] {
-                let prompt = format!("{}\n{appended}\n{request}", fs::read_to_string(topics.join(rules)).unwrap());
-                if enabled {
+            let mut prompt = || fs::read_to_string(appended_prompt(&settings, &session, mode, &mut state.notes).unwrap()).unwrap();
+            if value == "dev" {
+                assert!(prompt().contains("UI preferences"), "developer profile without home rules");
+                fs::write(rules.join("CLAUDE.md"), "Standing instructions").unwrap();
+            }
+            let appended = prompt();
+            for file in ["rules.md", "think.md"] {
+                let prompt = format!("{}\n{appended}", fs::read_to_string(topics.join(file)).unwrap());
+                for term in ["code.md", "docs/game-code-rules.md", "CONTRIBUTING.md", "this project:", "dev-profile.md", "UI preferences",
+                             "# The player's standing rules for work", "Standing instructions"] {
+                    assert_eq!(prompt.contains(term), dev, "{value}: {term}");
+                }
+                for term in ["player/profile.md", "player/findings.md", "# Your notes", "character.txt", "AddOns:", "saved variables:", "helper:"] {
+                    assert!(prompt.contains(term), "{value}: {term}");
+                }
+                if live {
                     assert_eq!(prompt.matches(&topic).count(), 1);
                 } else {
                     hidden(&prompt);
