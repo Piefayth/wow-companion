@@ -315,7 +315,7 @@ pub struct RevisionState {
     pub revision: Revision,
     pub votes: BTreeMap<Gate, GateVote>,
     #[serde(skip)]
-    review_rejection: Option<String>,
+    review_rejection: Option<(Session, String)>,
     pub effects: EffectsState,
 }
 
@@ -359,8 +359,7 @@ pub enum Outcome {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session: Option<Session>,
         text: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        reason: Option<String>,
+        reason: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -689,7 +688,9 @@ impl TaskState {
     }
 
     pub fn review_rejection(&self) -> Option<&str> {
-        self.current_revision()?.review_rejection.as_deref()
+        let (author, reason) = self.current_revision()?.review_rejection.as_ref()?;
+        let (session, _) = self.review_session.session.as_ref()?;
+        (author == session).then_some(reason)
     }
 
     /// A launch in a broken journal still reserves resources, but cannot be resolved.
@@ -1018,7 +1019,7 @@ impl TaskState {
             Outcome::NoVerdict { session, reason, attachments, spec_hash, .. } => {
                 self.review_session.record_turn(session, &self.slot, self.answers.len(), attachments, spec_hash.as_deref());
                 if let Some(cur) = self.revisions.last_mut() {
-                    cur.review_rejection.clone_from(reason);
+                    cur.review_rejection = session.clone().map(|author| (author, reason.clone()));
                 }
                 self.spend(Stage::Gate { gate: Gate::Review }, "The reviewer gave no verdict and no tries are left.".into());
             }
@@ -1320,7 +1321,7 @@ mod tests {
                     attachments: vec![],
                     spec_hash: None,
                 },
-                Outcome::NoVerdict { session: s(), text: "?".into(), reason: Some("expected value".into()), attachments: vec![], spec_hash: None },
+                Outcome::NoVerdict { session: s(), text: "?".into(), reason: "expected value".into(), attachments: vec![], spec_hash: None },
                 Outcome::AgentFailed { session: None, reason: "crash".into() },
             ],
             JobKind::Merge => {
@@ -1620,7 +1621,7 @@ mod tests {
         for reason in ["expected value", "missing field `verdict`"] {
             let outcome = Outcome::NoVerdict {
                 session: Some(Session { worker: "claude".into(), id: "r".into() }),
-                text: "?".into(), reason: Some(reason.into()), attachments: vec![], spec_hash: None,
+                text: "?".into(), reason: reason.into(), attachments: vec![], spec_hash: None,
             };
             s.apply(&Event::Launched { job: "r".into(), kind: JobKind::Review, slot: "slot".into() });
             s.apply(&Event::Finished { job: "r".into(), outcome, tokens: 0 });
@@ -1629,6 +1630,13 @@ mod tests {
             assert_eq!(s.review_rejection(), Some(reason));
             assert_eq!(s.last_review_vote(), None);
         }
+        let mut replaced = s.clone();
+        replaced.apply(&Event::Launched { job: "other".into(), kind: JobKind::Review, slot: "new-slot".into() });
+        let session = Some(Session { worker: "claude".into(), id: "other".into() });
+        let outcome = Outcome::AgentFailed { session, reason: "interrupted".into() };
+        replaced.apply(&Event::Finished { job: "other".into(), outcome, tokens: 0 });
+        assert_eq!(replaced.review_resumable("claude"), Some(("other", "new-slot")));
+        assert_eq!(replaced.review_rejection(), None);
         let fix = outcomes(&rules, JobKind::Review, "rev-1").into_iter()
             .find(|o| matches!(o, Outcome::Vote { verdict: Verdict::Fail { .. }, .. })).unwrap();
         s.apply(&Event::Launched { job: "fix".into(), kind: JobKind::Review, slot: "slot".into() });

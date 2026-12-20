@@ -58,7 +58,11 @@ fn prior_review_section(state: &TaskState) -> String {
             s.push_str(&format!("- {item}\n"));
         }
     }
-    s.push_str("Verify the prior `must_fix` items. Leave previously accepted code alone unless this revision broke it.\n");
+    s.push_str(
+        "Scope rule: verify each prior `must_fix` item and judge the new changes since the last review. \
+         Do not promote prior `backlog` items to `must_fix`, and do not reopen untouched code that already \
+         passed earlier review unless the new changes broke it.\n",
+    );
     s
 }
 
@@ -156,14 +160,14 @@ pub fn review(
         String::new()
     };
     let reply = ReviewDecision::instructions();
-    let instruction = if let Some(reason) = state.review_rejection() {
-        let retry = format!("The previous reply was rejected. The reported error was `{reason}`.\n\
-                             No worker ran and HEAD has not changed. Return only a valid verdict for this revision.");
-        if resumed {
-            return format!("{intro}\n{retry}\n{brief}{images}{answers}{reply}");
-        }
-        format!("{retry}\nThe unchanged revision is based on `{base}`.")
-    } else if resumed && let Some(j) = state.last_review_vote().and_then(|v| v.judged()) {
+    if resumed && let Some(reason) = state.review_rejection() {
+        return format!(
+            "{intro}\nYour previous reply was rejected. The reported error was `{reason}`.\n\
+             No worker ran and HEAD has not changed. Return only a valid verdict for this revision.\n\
+             {brief}{images}{answers}{reply}"
+        );
+    }
+    let instruction = if resumed && let Some(j) = state.last_review_vote().and_then(|v| v.judged()) {
         format!("Inspect the new changes with `git diff {}..HEAD` (and any file you need).", j.head)
     } else {
         format!("Read the change yourself with `git diff {base}...HEAD` (and any file you need).")
@@ -253,7 +257,7 @@ pub fn verdict(
             backlog,
         },
         Err(reason) => return Outcome::NoVerdict {
-            session, text: crate::agent::clip(text, 2000), reason: Some(reason), attachments, spec_hash,
+            session, text: crate::agent::clip(text, 2000), reason, attachments, spec_hash,
         },
     };
     Outcome::Vote { gate: Gate::Review, revision: revision.into(), verdict, session, attachments, spec_hash }
@@ -377,7 +381,8 @@ mod tests {
             assert!(!p.contains("worker's fixes") && !p.contains("git diff") && !p.contains("new changes"), "{p}");
             assert!(p.contains("UPDATED") && !p.contains("Only touch Path.lua"), "{p}");
             let fresh = review(&task(false), "SPEC", &s, &[], "base123", false, "hash");
-            assert!(fresh.contains(reason) && fresh.contains("base123") && fresh.contains("Only touch Path.lua"), "{fresh}");
+            assert!(fresh.contains("git diff base123...HEAD") && fresh.contains("## Spec\nSPEC") && fresh.contains("Only touch Path.lua"), "{fresh}");
+            assert!(!fresh.contains(reason) && !fresh.contains("previous reply") && !fresh.contains("HEAD has not changed"), "{fresh}");
         }
     }
 
@@ -391,6 +396,7 @@ mod tests {
         assert!(resumed.contains("git diff abc1234..HEAD"), "{resumed}");
         assert!(resumed.contains("Hold one record instead of writing twice"));
         assert!(resumed.contains("Pre-existing Journal seam"));
+        assert!(resumed.contains("Do not promote prior `backlog` items to `must_fix`"));
         assert!(!resumed.contains("SPEC"));
         assert!(!resumed.contains("Only touch Path.lua"));
 

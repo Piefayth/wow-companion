@@ -1558,7 +1558,9 @@ fn attached_images_reach_worker_resumed_worker_and_reviewer() {
     let _ = fs::remove_dir_all(&w.root);
 }
 
-/// A malformed follow-up retries the same review even when an earlier revision has a vote.
+/// Only reviews receive the schema. The reviewer resumes with the incremental diff and prior
+/// `must_fix` and `backlog` items. A rejected reply resumes that session with the error alone,
+/// without another worker run or a new diff.
 #[test]
 fn follow_up_review_resumes_reviewer_session_with_prior_context() {
     let mut t = card("revpersist", "P1");
