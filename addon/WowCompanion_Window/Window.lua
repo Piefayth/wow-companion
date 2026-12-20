@@ -63,22 +63,21 @@ if not K.facts then
 	fact(1009, "Combat", "In a fight, changes wait until it ends.", function()
 		return InCombatLockdown() and S.BAD .. "yes|r " .. S.GREY .. "(changes wait until it ends)|r" or "no"
 	end)
-	-- under it a row a problem, newest first, each made as the list grows (it never
-	-- shrinks: WC.Problem keeps the newest 30), out of a fight: a row is made with a parent
-	local made = 0
-	local function problemRows()
-		while made < #WC.Problems() and not InCombatLockdown() do
-			made = made + 1
-			local i = made
-			local function at() local p = WC.Problems()[i] return p and date("%H:%M", p.at) or "" end
-			local function said() local p = WC.Problems()[i] return p and S.BAD .. p.text .. "|r" or "" end
-			fact(1010 + i, at, said, said, "problem_" .. i)
-		end
-	end
-	fact(1010, "Problems", "The problems said in chat (each once), newest first, kept through reloads; each is a row below.", function()
-		problemRows()
+	local problemsOrder = 1010
+	fact(problemsOrder, "Problems", "The problems said in chat (each once), newest first, kept through reloads; each is a row below.", function()
 		local n = #WC.Problems()
 		return n == 0 and S.GOOD .. "none|r" or tostring(n)
+	end)
+	-- Each row follows a position in the newest-first history, even when it is full.
+	local made = 0
+	WC.Module("SettingsProblems"):On("SETTINGS_FACTS", function(add)
+		for i = made + 1, #WC.Problems() do
+			local function at() local p = WC.Problems()[i] return p and date("%H:%M", p.at) or "" end
+			local function said() local p = WC.Problems()[i] return p and S.BAD .. p.text .. "|r" or "" end
+			add({ kind = "fact", section = "Status", order = problemsOrder + i,
+				key = "problem_" .. i, label = at, text = said, value = said })
+			made = i
+		end
 	end)
 end
 
