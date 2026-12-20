@@ -47,32 +47,17 @@ pub(crate) fn with_default_pack<T>(f: impl FnOnce(&pack::Pack) -> T) -> T {
     DEFAULT_PACK.with(|cell| f(cell.get_or_init(|| pack::Pack::load(&root(), &[]).unwrap())))
 }
 
-/// Cap concurrent heavy simulator VMs inside the `--bin wowsim` test process, scaling with
-/// `RUST_TEST_THREADS` (set by `wc-tickets`) up to 8 (~1.6 GiB peak, well under wc-dev's 4 GiB cap).
-pub(crate) fn vm_budget() -> usize {
-    static BUDGET: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| {
-        std::env::var("RUST_TEST_THREADS")
-            .ok()
-            .and_then(|s| s.parse::<usize>().ok())
-            .filter(|&n| n > 0)
-            .unwrap_or_else(|| {
-                std::thread::available_parallelism()
-                    .map(usize::from)
-                    .unwrap_or(4)
-            })
-            .clamp(1, 8)
-    });
-    *BUDGET
-}
+/// Most heavy simulator VMs alive at once in one test process (~1.6 GiB peak, well under wc-dev's
+/// 4 GiB cap). How many run is the CPU tickets' to bound (`wc_tickets`).
+pub(crate) const VMS: usize = 8;
 
 fn vm_permit() -> VmPermit {
-    let limit = vm_budget();
     if VM_HELD.with(|held| held.get()) {
         return VmPermit(false);
     }
     let (lock, cvar) = &*VM_LIMIT;
     let mut active = lock.lock().unwrap_or_else(|e| e.into_inner());
-    while *active >= limit {
+    while *active >= VMS {
         active = cvar.wait(active).unwrap_or_else(|e| e.into_inner());
     }
     *active += 1;

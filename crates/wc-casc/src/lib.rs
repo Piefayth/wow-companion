@@ -2,6 +2,11 @@
 //!
 //! Reads `.build.info` beside the game's folders (product `wowf`, Forever), the build config,
 //! the sixteen local index files (`Data/data/*.idx`), the encoding file, and the root file.
+
+#[cfg(test)]
+#[macro_use]
+extern crate wc_tickets;
+
 use anyhow::{Context, Result, bail, ensure};
 use flate2::read::ZlibDecoder;
 use md5::{Digest as Md5Digest, Md5};

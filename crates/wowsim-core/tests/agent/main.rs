@@ -1,4 +1,8 @@
 #![cfg(feature = "lua")]
+
+#[macro_use]
+extern crate wc_tickets;
+
 #[path = "../shared/game.rs"]
 mod game;
 use game::{Game, addon, read};

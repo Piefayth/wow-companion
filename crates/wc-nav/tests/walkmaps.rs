@@ -1,5 +1,9 @@
 //! Walking mesh rules on synthetic scenes, byte round-trips, `Walk.lua` reader, `GroundRead`,
 //! Shard limits and shipped maps.
+
+#[macro_use]
+extern crate wc_tickets;
+
 use mlua::{Function, Lua, Table, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;

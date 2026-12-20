@@ -1,5 +1,4 @@
 use super::*;
-use rayon::prelude::*;
 #[test]
 fn widths_and_scroll() {
     let src = addon("WowCompanion_Window/Window.lua");
@@ -71,7 +70,7 @@ fn titles_and_focus() {
             }
         }
     }
-    files.par_iter().for_each(|p| {
+    wc_tickets::par_for_each(&files, usize::MAX, |p| {
         let text = wowsim_core::record::read_addon_string(p).unwrap();
         for name in registration.captures_iter(&text) {
             let title = Regex::new(&format!(

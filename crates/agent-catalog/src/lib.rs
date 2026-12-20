@@ -2,6 +2,11 @@
 //! orchestrator's cards alike.
 
 /// A model whose selectable variants encode effort in the model ID.
+
+#[cfg(test)]
+#[macro_use]
+extern crate wc_tickets;
+
 #[derive(Clone, Copy)]
 pub struct Variants {
     pub label: &'static str,

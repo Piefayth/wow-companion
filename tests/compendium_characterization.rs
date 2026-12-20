@@ -4,6 +4,10 @@
 //! and Decision 5.5) for deliberate updates in Step 7. That it catches the fixes of K9a-K9c is
 //! proved by `wc-dev plant tools/plants/compendium_characterization/rust -- wc-dev cargo
 //! test --locked --test compendium_characterization -- --nocapture`.
+
+#[macro_use]
+extern crate wc_tickets;
+
 use serde_json::{Map, Value, json};
 use std::{
     fs,

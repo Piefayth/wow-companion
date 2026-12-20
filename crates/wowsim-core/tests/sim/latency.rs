@@ -1,5 +1,5 @@
 use super::*;
-use crate::tests::{mirror, prepared, root, session, vm_budget, with_default_pack};
+use crate::tests::{VMS, mirror, prepared, root, session, with_default_pack};
 
 fn fresh(pack: &pack::Pack, id: &str) -> [V; 2] {
     prepared(pack, |s| {
@@ -19,26 +19,23 @@ fn frame_budget() {
     assert_eq!(cases["home.search"].ops, [json!({"op":"key","key":"f"})]);
     let mut ids: Vec<_> = cases.keys().collect();
     ids.sort_by_key(|id| blake3::hash(id.as_bytes()).as_bytes().to_owned());
-    let workers = vm_budget();
-    std::thread::scope(|scope| {
-        for batch in ids.chunks(ids.len().div_ceil(workers)) {
-            scope.spawn(move || {
-                with_default_pack(|pack| {
-                    prepared(pack, |s| {
-                        boot(s, true, &[], None).unwrap();
-                        let snap = s.sim.snapshot();
-                        for &id in batch {
-                            s.sim.restore(&snap);
-                            let trace = cases[id].replay(s, true, false, false).unwrap();
-                            for (phase, out) in ["cold", "warm"].into_iter().zip(&trace) {
-                                let summary = Summary::new(out);
-                                assert_eq!(summary.physics(), Vec::<String>::new(), "{id} {phase}");
-                            }
-                        }
-                    })
-                })
-            });
-        }
+    // One booted VM per batch, restored to its snapshot before each scenario.
+    let batches: Vec<_> = ids.chunks(ids.len().div_ceil(VMS)).collect();
+    wc_tickets::par_for_each(&batches, VMS, |batch| {
+        with_default_pack(|pack| {
+            prepared(pack, |s| {
+                boot(s, true, &[], None).unwrap();
+                let snap = s.sim.snapshot();
+                for &id in batch.iter() {
+                    s.sim.restore(&snap);
+                    let trace = cases[id].replay(s, true, false, false).unwrap();
+                    for (phase, out) in ["cold", "warm"].into_iter().zip(&trace) {
+                        let summary = Summary::new(out);
+                        assert_eq!(summary.physics(), Vec::<String>::new(), "{id} {phase}");
+                    }
+                }
+            })
+        })
     });
 }
 

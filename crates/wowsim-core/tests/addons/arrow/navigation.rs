@@ -86,7 +86,6 @@ fn corpse() -> Result<()> {
 
 #[test]
 fn stability() -> Result<()> {
-    use rayon::prelude::*;
     enum Job {
         DropRing,
         Pinned(&'static str),
@@ -102,7 +101,7 @@ fn stability() -> Result<()> {
         Job::Mesh("transit"),
         Job::Mesh("ghost_plan"),
     ];
-    jobs.into_par_iter().try_for_each(|job| match job {
+    wc_tickets::par_try_for_each(&jobs, usize::MAX, |job| match job {
         Job::DropRing => case(&mut hud()?, "drop_ring"),
         Job::Pinned(name) => {
             let mut sim = mesh()?;
@@ -118,7 +117,6 @@ fn stability() -> Result<()> {
 
 #[test]
 fn transport() -> Result<()> {
-    use rayon::prelude::*;
     enum Job {
         Case(&'static str),
         Entrances,
@@ -129,7 +127,7 @@ fn transport() -> Result<()> {
         Job::Case("ghost_tram"),
         Job::Entrances,
     ];
-    jobs.into_par_iter().try_for_each(|job| match job {
+    wc_tickets::par_try_for_each(&jobs, usize::MAX, |job| match job {
         Job::Case(name) => case(&mut mesh()?, name),
         Job::Entrances => {
             let manifest: serde_json::Value =
@@ -141,7 +139,6 @@ fn transport() -> Result<()> {
 
 #[test]
 fn sliced_plans() -> Result<()> {
-    use rayon::prelude::*;
     enum Job {
         Script(&'static str, &'static str),
         Paced,
@@ -151,7 +148,7 @@ fn sliced_plans() -> Result<()> {
         Job::Script("region", include_str!("region.lua")),
         Job::Paced,
     ];
-    jobs.into_par_iter().try_for_each(|job| match job {
+    wc_tickets::par_try_for_each(&jobs, usize::MAX, |job| match job {
         Job::Script(name, script) => {
             let mut sim = mesh()?;
             sim.exec("debugprofilestop=CPU_MS")?;
