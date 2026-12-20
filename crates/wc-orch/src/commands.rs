@@ -770,14 +770,16 @@ fn parse_commits(out: String) -> Vec<(String, String)> {
     out.lines().filter_map(|l| l.split_once('\t').map(|(h, s)| (h.to_string(), s.to_string()))).collect()
 }
 
-fn branch_now(repo: &std::path::Path, base: &str, branch: &str) -> BranchNow {
-    if !repo.exists() || !git::git_ok(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]) {
-        return BranchNow::default();
-    }
+/// Commits and diffstat from `base` to `tip` (empty when either is missing), both resolved once so
+/// a commit or base move between the two reads cannot make them disagree.
+fn branch_now(repo: &std::path::Path, base: &str, tip: &str) -> BranchNow {
+    let pinned = repo.exists().then(|| git::git(repo, &["rev-parse", &format!("{base}^{{commit}}"), &format!("{tip}^{{commit}}")]));
+    let Some(Ok(pinned)) = pinned else { return BranchNow::default() };
+    let Some((base, tip)) = pinned.split_once('\n') else { return BranchNow::default() };
     let commits = parse_commits(
-        git::git(repo, &["log", "--no-merges", "--format=%h\t%s", "-n", "20", &format!("{base}..{branch}")]).unwrap_or_default(),
+        git::git(repo, &["log", "--no-merges", "--format=%h\t%s", "-n", "20", &format!("{base}..{tip}")]).unwrap_or_default(),
     );
-    let diffstat = git::git(repo, &["diff", "--stat", &format!("{base}...{branch}")]).unwrap_or_default();
+    let diffstat = git::git(repo, &["diff", "--stat", &format!("{base}...{tip}")]).unwrap_or_default();
     BranchNow { commits, diffstat }
 }
 
@@ -886,15 +888,20 @@ pub fn card(store: &Store, id: &str) -> Result<CardDetail> {
         .collect();
     let repo = std::path::Path::new(&view.queue.policy.repo);
     // Once the current revision lands, base contains it and only the landed commit still shows it.
-    let branch = match state.current_revision().and_then(|r| r.effects.landed.as_deref()) {
-        Some(commit) => landed_now(repo, commit),
-        None => branch_now(repo, &view.queue.policy.base_branch, &task.branch_name()),
+    // A running worker's commits and uncommitted files are both read against one pinned HEAD.
+    let landed = state.current_revision().and_then(|r| r.effects.landed.as_deref());
+    let running_work = state.running.as_ref().filter(|r| r.kind == JobKind::Work);
+    let (branch, uncommitted) = match (landed, running_work) {
+        (Some(commit), _) => (landed_now(repo, commit), Vec::new()),
+        (None, Some(r)) => read_worktree(store, &r.job, |dir, base| {
+            let head = git::rev(dir, "HEAD").ok()?;
+            Some((branch_now(dir, base, &head), git::uncommitted_files(dir, &head).ok()?))
+        })
+        .unwrap_or_default(),
+        (None, None) => {
+            (branch_now(repo, &view.queue.policy.base_branch, &format!("refs/heads/{}", task.branch_name())), Vec::new())
+        }
     };
-    let uncommitted = match &state.running {
-        Some(r) if r.kind == JobKind::Work => read_worktree(store, &r.job, |dir, _| git::uncommitted_files(dir).ok()),
-        _ => None,
-    }
-    .unwrap_or_default();
     let journal = store.journal(id)?;
     let output_revisions = output_revisions(&journal);
     let produced = state.produced();
@@ -969,7 +976,7 @@ mod tests {
         std::fs::write(root.join("a.txt"), "base\n").unwrap();
         g(&["add", "-A"]);
         g(&["commit", "-q", "-m", "base"]);
-        assert_eq!(branch_now(&root, "main", "orch/missing"), BranchNow::default());
+        assert_eq!(branch_now(&root, "main", "refs/heads/orch/missing"), BranchNow::default());
 
         g(&["checkout", "-q", "-b", "orch/c1"]);
         std::fs::write(root.join("a.txt"), "base\nchange\n").unwrap();
@@ -979,7 +986,7 @@ mod tests {
         // Dirty main worktree must not break reading orch/c1.
         std::fs::write(root.join("a.txt"), "uncommitted on main\n").unwrap();
 
-        let b = branch_now(&root, "main", "orch/c1");
+        let b = branch_now(&root, "main", "refs/heads/orch/c1");
         assert_eq!(b.commits.len(), 1);
         assert_eq!(b.commits[0].1, "First change");
         assert!(b.diffstat.contains("a.txt"), "{}", b.diffstat);
@@ -989,7 +996,7 @@ mod tests {
         g(&["merge", "--no-ff", "-q", "-m", "Merge orch/c1", "orch/c1"]);
         let merged = g(&["rev-parse", "--short", "HEAD"]).trim().to_string();
         g(&["branch", "-d", "orch/c1"]);
-        assert_eq!(branch_now(&root, "main", "orch/c1"), BranchNow::default());
+        assert_eq!(branch_now(&root, "main", "refs/heads/orch/c1"), BranchNow::default());
         let l = landed_now(&root, &merged);
         assert_eq!(l.commits.len(), 1);
         assert_eq!(l.commits[0].1, "First change");

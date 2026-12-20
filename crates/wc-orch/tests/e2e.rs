@@ -1348,6 +1348,11 @@ fn in_flight_work_reports_live_file_changes_before_and_after_commit() {
             let board = plain.with_worktree_changes(self.0);
             let dirty = DiffStat { files: 2, added: 5, removed: 1 };
             assert_eq!(board.cards[0].live.as_ref().unwrap().changes, Some(WorktreeChanges { commits: 0, total: dirty, uncommitted: dirty }));
+            // The card view names those files before the first commit.
+            let files = |d: &commands::CardDetail| d.uncommitted.iter().map(|f| (f.path.clone(), f.added, f.removed)).collect::<Vec<_>>();
+            let before = commands::card(self.0, "c1")?;
+            assert!(before.branch.commits.is_empty(), "{:?}", before.branch);
+            assert_eq!(files(&before), [("fresh.txt".to_string(), 3, 0), ("shared.txt".to_string(), 2, 1)]);
 
             let index = req.dir.join(git(req.dir, &["rev-parse", "--git-path", "index"])?);
             let saved = index.with_extension("saved");
@@ -1374,6 +1379,11 @@ fn in_flight_work_reports_live_file_changes_before_and_after_commit() {
                 uncommitted: DiffStat { files: 1, added: 1, removed: 0 },
             };
             assert_eq!(live["changes"], serde_json::to_value(mixed)?);
+            // The card view reads the worktree's commit and its remaining edit against one HEAD.
+            let after = commands::card(self.0, "c1")?;
+            assert_eq!(after.branch.commits.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>(), ["mid-turn"]);
+            assert!(after.branch.diffstat.contains("fresh.txt") && after.branch.diffstat.contains("shared.txt"), "{}", after.branch.diffstat);
+            assert_eq!(files(&after), [("shared.txt".to_string(), 1, 0)]);
 
             Ok(Report { session: Some("sess-c1".into()), last_message: "done".into(), tokens: 2500, ..Default::default() })
         }

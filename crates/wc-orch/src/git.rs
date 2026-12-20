@@ -142,12 +142,13 @@ fn parse_numstat(out: &str) -> Result<DiffStat> {
     }))
 }
 
-/// Per-file uncommitted edits in a worktree relative to `HEAD` (staged, unstaged, and untracked
-/// non-ignored files), read without touching the worktree's real index.
-pub fn uncommitted_files(dir: &Path) -> Result<Vec<FileStat>> {
+/// Per-file edits in a worktree beyond `head` (staged, unstaged, and untracked non-ignored files),
+/// read without touching the worktree's real index. Pass a resolved commit, not `HEAD`, so a
+/// concurrent commit shows here instead of vanishing between this and the caller's other reads.
+pub fn uncommitted_files(dir: &Path, head: &str) -> Result<Vec<FileStat>> {
     let index_path = git_ro(dir, &["rev-parse", "--git-path", "index"])?;
     let index = temp_index_with_untracked(dir, &dir.join(index_path))?;
-    parse_numstat_files(&run_git(dir, true, Some(&index.0), &["diff", "--numstat", "HEAD"])?)
+    parse_numstat_files(&run_git(dir, true, Some(&index.0), &["diff", "--numstat", head])?)
 }
 
 /// A clean worktree at `pool/slot`, on `branch` (created from `base` when new), or detached at
@@ -333,10 +334,13 @@ mod tests {
         assert_eq!(pre.total, DiffStat { files: 4, added: 4, removed: 1 });
         assert_eq!(pre.uncommitted, pre.total);
         // The same edits per file, before any commit.
+        let before_commit = rev(&repo, "HEAD").unwrap();
+        let first_edits =
+            [("base.txt", 2, 1), ("empty.txt", 0, 0), ("pic.bin", 0, 0), ("sub/new.rs", 2, 0)].map(|(p, a, r)| (p.to_string(), a, r));
         let paths = |files: Vec<FileStat>| files.into_iter().map(|f| (f.path, f.added, f.removed)).collect::<Vec<_>>();
         assert_eq!(
-            paths(uncommitted_files(&repo).unwrap()),
-            [("base.txt", 2, 1), ("empty.txt", 0, 0), ("pic.bin", 0, 0), ("sub/new.rs", 2, 0)].map(|(p, a, r)| (p.to_string(), a, r))
+            paths(uncommitted_files(&repo, &before_commit).unwrap()),
+            first_edits
         );
 
         // Stage the new file and verify no double-counting.
@@ -352,7 +356,10 @@ mod tests {
         assert_eq!(after_commit.commits, 1);
         assert_eq!(after_commit.total, DiffStat { files: 4, added: 4, removed: 1 });
         assert_eq!(after_commit.uncommitted, DiffStat::default());
-        assert_eq!(uncommitted_files(&repo).unwrap(), []);
+        assert_eq!(uncommitted_files(&repo, &rev(&repo, "HEAD").unwrap()).unwrap(), []);
+        // Read against the head resolved before the commit, the committed files still show, so a
+        // reader pinned to that head never sees them vanish from both its lists.
+        assert_eq!(paths(uncommitted_files(&repo, &before_commit).unwrap()), first_edits);
         assert_eq!(diff_stat(&repo, "main", "HEAD").unwrap(), after_commit.total);
 
         // Advance main with an unrelated commit; merge-base diff must ignore it.
@@ -369,7 +376,7 @@ mod tests {
         assert_eq!(mixed.commits, 1);
         assert_eq!(mixed.total, DiffStat { files: 5, added: 7, removed: 1 });
         assert_eq!(mixed.uncommitted, DiffStat { files: 2, added: 3, removed: 0 });
-        assert_eq!(paths(uncommitted_files(&repo).unwrap()), [("base.txt".to_string(), 1, 0), ("extra.txt".to_string(), 2, 0)]);
+        assert_eq!(paths(uncommitted_files(&repo, &rev(&repo, "HEAD").unwrap()).unwrap()), [("base.txt".to_string(), 1, 0), ("extra.txt".to_string(), 2, 0)]);
 
         // Real git index is untouched (untracked `extra.txt` stays untracked, not intent-to-add).
         assert_eq!(git(&repo, &["ls-files", "--others", "--exclude-standard"]).unwrap(), "extra.txt");
