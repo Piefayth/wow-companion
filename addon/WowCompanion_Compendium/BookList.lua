@@ -811,9 +811,8 @@ local function viewport(first,last)
 	end
 	C.BookStore.follow("lookahead",1,list)
 end
-local function homeGrid()
-	local field = st.items[1]
-	return field and field.key == "home:find" and not field.asked
+function Rows.beginViewport()
+	if not st.rowPool[1] then st.pending = {} end
 end
 local function visibleSlot(s, at)
 	return s and s.top + s.h > at and s.top < at + Rows.viewH()
@@ -837,7 +836,7 @@ function Rows.reserve()
 		fill()
 		local pointed = Rows.pointerRow()
 		Rows.hover(pointed and pointed.stop)
-	elseif not homeGrid() then
+	else
 		-- Allow a partial row at both edges while waiting for a list.
 		local i = #st.rowPool + 1
 		if i <= floor(Rows.viewH() / ROW_H) + 2 then makeRow(i):Hide() end
@@ -848,10 +847,10 @@ function Rows.paint()
 	local lo, hi = st.vscroll, st.vscroll + h
 	Rows.layTo(hi + 1, hi + h)
 	local slots, items = st.slots, st.items
-	-- Only the first viewport grows the pool in slices. Scrolling or resizing
-	-- must paint every newly visible stop, including the rest of a tile line.
-	local continuing = st.pending and st.pending.W == st.rowsLaid.W and st.paintedTop == lo and st.paintedHeight == h
-	local filling = (not st.rowPool[1] or continuing) and homeGrid()
+	-- A new page, scroll or reflow needs its entire viewport immediately.
+	local pending = st.pending
+	local filling = pending and (not pending.W or pending.W == st.rowsLaid.W and pending.page == top()
+		and pending.query == top().query and st.paintedTop == lo and st.paintedHeight == h)
 	st.pending = nil
 	wipe(st.painted)
 	st.fade:SetShown(hi < st.total - 1)
@@ -885,8 +884,8 @@ function Rows.paint()
 			if it.heading and nextSlot and nextSlot.top >= hi and s.top >= lo then break end
 			if it.heading or it.note then nh = nh + 1 else nr = nr + 1 end
 			first,last = first or s.item,s.item
-			if filling and s.stop and it.kind ~= "field" and not st.rowPool[nr] then
-				st.pending = st.pending or { W = st.rowsLaid.W }
+			if filling and nr > 1 and not (it.heading or it.note or st.rowPool[nr]) then
+				st.pending = st.pending or { W = st.rowsLaid.W, page = top(), query = top().query }
 				st.pending[nr] = s
 			else
 				paintItem(it, s, nh, nr)

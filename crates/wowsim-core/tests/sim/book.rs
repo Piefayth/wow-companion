@@ -140,6 +140,7 @@ fn cold_home() {
             WaitForScreen(function() return not c.BookStore.zoneWarmed() end, 1/60, 600)
             local w = WowCompanionCompendium
             local u, rows = w.BookUI, w.BookList
+            local function waiting() return u.waiting or u.model.waiting or c.BookStore.pending("Compendium paint") end
             WC.Pages.ShowTab("Compendium")
             assert(rows.paintedSelected().entry.key == "home:find")
             assert(#rows.pool() == 1 and #rows.stops() > 1, "Home built its row pool on the press")
@@ -155,7 +156,7 @@ fn cold_home() {
                 debug.getregistry().dispatch.tick(1/60)
                 assert(#rows.pool() <= count + 1, "Home grew by more than one button in a frame")
                 count = #rows.pool()
-                if not (u.waiting or u.model.waiting or c.BookStore.pending("Compendium paint")) then break end
+                if not waiting() then break end
             end
             assert(not u.waiting and not u.model.waiting and u.model.services and u.model.map == 1451)
             assert(rows.paintedSelected().entry.key == "home:here")
@@ -166,6 +167,21 @@ fn cold_home() {
             for stop, slot in ipairs(rows.slotOf()) do
                 if slot.top < rows.viewH() then assert(rows.painted()[stop]:IsVisible()) end
             end
+            local prior = u.model
+            WC.Pages.ShowTab("Chat")
+            FIRE("QUEST_LOG_UPDATE")
+            WC.Pages.ShowTab("Compendium")
+            assert(c.BookStore.pending(u.reader.model) and rows.paintedSelected() == selected)
+            WaitForScreen(waiting, 1/60, 120)
+            assert(u.model.quests ~= prior.quests and u.model.services == prior.services)
+
+            WC.Pages.ShowTab("Chat")
+            c.BookStore.onRecord({kind="vendor", npc=15174, map=1451, x=518, y=391, rows={}}, 1, "test")
+            WC.Pages.ShowTab("Compendium")
+            assert(c.BookStore.pending(u.reader.model))
+            WaitForScreen(waiting, 1/60, 120)
+            assert(u.model.services and u.model.services ~= prior.services, "stale service candidates")
+
             WC.Pages.ShowTab("Chat")
             c.BookIndex.SetHomePick(1, "pet")
             WC.Pages.ShowTab("Compendium")
@@ -173,7 +189,7 @@ fn cold_home() {
             c.BookIndex.SetHomePick(1, "riding")
             w.BookRedraw()
             assert(u.model.picks[1].key == "riding", "stale service tile during refresh")
-            WaitForScreen(function() return u.waiting or u.model.waiting or c.BookStore.pending("Compendium paint") end, 1/60, 120)
+            WaitForScreen(waiting, 1/60, 120)
             assert(u.model.services and u.model.picks[1].key == "riding")
 
             Resize("530x254")

@@ -311,7 +311,7 @@ local function updateWait(ent, drawn)
 	return fg, words ~= nil
 end
 UI.draws = UI.draws or 0
-local function modelFor(ent)
+local function modelFor(ent, pace)
 	-- Only consume updates that preceded this read. More can arrive while it yields.
 	wipe(touched)
 	UI.drawnMap, UI.drawnX, UI.drawnY = player()
@@ -328,7 +328,7 @@ local function modelFor(ent)
 		local canOpen = Pages and Pages.CanOpen
 		links = { quote = MK.currentVisit(), buy = canOpen and canOpen("buy", id), sell = canOpen and canOpen("selling", id) }
 	end
-	return List.prepare(ent,links,UI.reader)
+	return List.prepare(ent,links,UI.reader,pace)
 end
 
 local function publish(ent, model, items, stop, facts)
@@ -436,7 +436,15 @@ local draw = WC.Perf.Wrap("Compendium", function()
 	cancelPaint()
 	if not (UI.page and UI.page:IsVisible()) then return end
 	local ent = nav:Top()
-	local model = Store.press(modelFor, ent)
+	local model
+	if not UI.reader.place and ent.place.kind == "home" and not FX.asked() then
+		-- Home's stops are known before the distances. Mount without an
+		-- inline work slice and let the viewport grow alongside the scan.
+		model = modelFor(ent, Store.warmPace)
+		Rows.beginViewport()
+	else
+		model = Store.press(modelFor, ent)
+	end
 	cancelPaint()
 	publish(ent, model)
 end)
@@ -1103,7 +1111,8 @@ function UI.bindPage(p)
 	UI.since = UI.since or 0
 	local function foreground()
 		Map.refreshLive()
-		if UI.waiting and not Store.spent() and UI.reservedFrame ~= WC.WorkStats.frames then
+		-- A complete viewport needs no spare buttons while its facts refresh.
+		if (Rows.pending() or UI.model and UI.model.placeholder) and not Store.spent() and UI.reservedFrame ~= WC.WorkStats.frames then
 			UI.reservedFrame = WC.WorkStats.frames
 			Rows.reserve()
 		end

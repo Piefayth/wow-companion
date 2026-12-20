@@ -467,29 +467,25 @@ end
 -- Keep one map's candidates, including the entries that own their solved
 -- claims. Position changes only affect the ranking of those candidates.
 local services
-local function entityRev(e)
-	return B.EntityRev(e.npc and "npc" or "object", e.npc or e.object)
-end
 local function include(s, e)
 	local dep = s.entities[e]
 	if not dep then
-		dep = {rev=entityRev(e), claims=e.claims, pos=e.positionRev}
+		local rev, pos = Store.entryRevision(e)
+		dep = {rev=rev, claims=e.claims, pos=pos}
 		s.entities[e] = dep
 	end
 	return dep
 end
--- A cached catalogue entry can fault in an entire checkpoint block. Slice
--- the scan while building candidates, then validate atomically at publication.
-local function current(s, map, pace)
+local function current(s, map)
 	local mine, shipped = C.Fused.Packs()
 	if not s or s.map ~= map or s.gen ~= B.Gen() or s.pack ~= C.Claims.Generation()
 		or s.mine ~= mine or s.shipped ~= shipped
 		or s.facts ~= C.Facts() or s.names ~= C.NpcChangeRevision() or s.members ~= FX.mapRevision(map)
 		or s.geometry ~= C.Map(map) or s.art ~= R.MapArtID(map) or s.faction ~= R.PlayerFaction() then return false end
 	for e, dep in pairs(s.entities) do
-		if pace then pace() end
-		if dep.rev ~= entityRev(e) or dep.claims ~= e.claims or dep.pos ~= e.positionRev then return false end
-		if dep.evidence and dep.evidence ~= C.Places.EvidenceRev(s.facts, e.npc or -e.object, map) then return false end
+		local rev, pos = Store.entryRevision(e)
+		if dep.rev ~= rev or dep.claims ~= e.claims or dep.pos ~= pos then return false end
+		if dep.evidence and not dep.evidence() then return false end
 	end
 	return true
 end
@@ -499,10 +495,7 @@ local function samePicks(a,b)
 	return true
 end
 local function candidates(map, picks)
-	local cached = services
-	if cached and (cached.all or samePicks(cached.picks, picks)) and current(cached, map, C.Checkpoint.Pace) then
-		return cached
-	end
+	if services and (services.all or samePicks(services.picks,picks)) and current(services, map) then return services end
 	local mine, shipped = C.Fused.Packs()
 	local s = {map=map, gen=B.Gen(), pack=C.Claims.Generation(), mine=mine, shipped=shipped, facts=C.Facts(),
 		names=C.NpcChangeRevision(), members=FX.mapRevision(map), faction=R.PlayerFaction(),
@@ -520,7 +513,7 @@ local function candidates(map, picks)
 		if Fmt.otherSide(Fmt.npcSide(e)) then return end
 		local hints = FX.serviceHints(e, b)
 		if next(hints) then
-			if e.maps[map] then dep.evidence = C.Places.EvidenceRev(s.facts, id, map) end
+			if e.maps[map] then dep.evidence = C.Places.WatchEvidence(s.facts, id, map) end
 			s.hints[#s.hints+1] = {e=e, keys=hints, place=Store.reference(map, b.points[map])}
 		end
 	end, C.Checkpoint.Pace)
@@ -533,7 +526,7 @@ local function answers(s, e)
 	if not dep.answers then
 		if B.QuestsAt(e) and B.Holds(e, "all") then s.givers[#s.givers+1] = e end
 		dep.answers = FX.answersOf(e, s.picks)
-		if next(dep.answers) then dep.evidence = C.Places.EvidenceRev(s.facts, e.npc or -e.object, s.map) end
+		if not dep.evidence and next(dep.answers) then dep.evidence = C.Places.WatchEvidence(s.facts, e.npc or -e.object, s.map) end
 	end
 	return dep.answers
 end
@@ -859,7 +852,8 @@ function List.homeItems(ent, loading, prevItems)
 	local state, settledAll, partial = nearestState(loading, pmap, px)
 	local available = not loading and pmap and C.Ready()
 	local picks = FX.HomePicks()
-	local by, source = List.nearestAll(not available and {} or nil, picks)
+	local by, source
+	if available then by, source = List.nearestAll(nil, picks) end
 	local known = available and Store.mapsReady()
 	local todo, log, me = 0, List.questRev, Fmt.me()
 	if known then
@@ -886,7 +880,7 @@ function List.homeItems(ent, loading, prevItems)
 	out[headIndex] = true
 	local here, tileFinding = 0, false
 	for slot, p in ipairs(picks) do
-		local r = by[p.key]
+		local r = by and by[p.key] or {}
 		local tile = serviceRow(p, r, state, settledAll, partial, slot)
 		if r.finding then tileFinding = true end
 		if tile.e then here = here + 1 end
@@ -1322,9 +1316,7 @@ local function buildModel(ent, links, prevItems)
 	result.awaited, result.wants = reader.awaited, wants
 	return result
 end
-function List.prepare(ent,links,reader)
-	-- A newly mounted Home has a fixed layout. Leave its scan to the scheduler.
-	local openingHome = not reader.place and ent.place.kind == "home"
+function List.prepare(ent,links,reader,pace)
 	local q = reader.request
 	local sameEnt = reader.place == ent
 	if not q or not sameEnt or not matches(q,ent,links) then
@@ -1367,7 +1359,7 @@ function List.prepare(ent,links,reader)
 	end
 	local kept = ent.prepared
 	if kept and not matches(kept.input,ent,links) then kept = nil end
-	if home and kept and not kept.waiting and not next(kept.awaited) and homeCurrent(kept, picks) then
+	if home and kept and kept ~= q.last and not kept.waiting and not next(kept.awaited) and homeCurrent(kept, picks) then
 		q.last, ent.homeFacts = kept, kept.homeFacts
 		return kept
 	end
@@ -1378,7 +1370,7 @@ function List.prepare(ent,links,reader)
 			local input = snapshot(ent,links)
 			local job = Store.want(reader,slot,0,function()
 				local map = place.set=="zone" and place.arg or place.set=="nearby" and input.map
-				C.Checkpoint.Slice(openingHome and Store.warmPace or Store.pace)
+				C.Checkpoint.Slice(pace or Store.pace)
 				local side,id = (place.key or ""):match("^(%a+):(%d+)$")
 				if map then FX.posting("byMap",map,Store.pace)
 				elseif side=="quest" then FX.posting("byQuest",tonumber(id),Store.pace)
@@ -1408,7 +1400,7 @@ function List.prepare(ent,links,reader)
 	local ready = readyResult()
 	if not ready and not q.failed then
 		ensureJob()
-		if not openingHome and Store.step(slot) then ready = readyResult() end
+		if Store.step(slot) then ready = readyResult() end
 	end
 	if ready then
 		q.last,q.result,q.held = q.result,nil,nil
