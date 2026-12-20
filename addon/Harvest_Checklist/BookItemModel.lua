@@ -72,7 +72,7 @@ function Item.craftSections(id)
 	local p, crafts = Src.Professions(), Store.book.crafts
 	for _, spell in ipairs(crafts and p.RecipesMaking and p.RecipesMaking[id] or {}) do
 		C.Checkpoint.Pace()
-		local per = crafts[spell]
+		local per = C.Checkpoint.Fetch(crafts, spell)
 		if per then
 			local name = R.SpellName(spell) or p.Recipes[spell][1]
 			local function ranks(c) return c.lo and (c.lo == c.hi and tostring(c.lo) or ("%d-%d"):format(c.lo, c.hi)) or "" end

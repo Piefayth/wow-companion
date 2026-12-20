@@ -43,6 +43,7 @@ fn runtime(journal: bool) -> Result<Simulator> {
         "Harvest_Checklist/Sources",
         "Harvest_Checklist/Places",
         "Harvest_Checklist/Claims",
+        "Harvest_Checklist/Checkpoint",
         "Harvest_Checklist/Book",
         "Harvest_Checklist/Find",
         "Harvest_Checklist/BookIndex",

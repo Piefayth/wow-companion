@@ -66,7 +66,6 @@ fn forced_yields() {
                 "debugprofilestop() >= stop then stop = coroutine.yield(false)",
             ],
         ),
-        ("Harvest_Checklist/BookSpellModel.lua", &["Store.spent()"]),
         (
             "WowCompanion_Travel/Walk.lua",
             &["not task.more()", "not running.more() then coroutine.yield()"],

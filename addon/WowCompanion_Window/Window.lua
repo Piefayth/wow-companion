@@ -517,9 +517,10 @@ local function buildTabs(frame)
 		frame.UpdateTabCombat()
 		if chosenTab then WC.FocusArt.Dress(frame, chosenTab.plaque) end
 		for _, name in ipairs(names) do
-			pages[name]:SetShown(name == id)
+			if name ~= id then pages[name]:Hide() end
 		end
 		frame.placeRoom()
+		if pages[id] then pages[id]:Show() end
 		WC.WindowKeys.AimPage(frame)
 	end
 
