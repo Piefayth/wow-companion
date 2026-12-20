@@ -15,9 +15,9 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, Mutex},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// The board page.
@@ -122,11 +122,35 @@ pub fn spawn(board: Board) -> Result<u16> {
     Ok(port)
 }
 
+const REFRESH: Duration = Duration::from_secs(1);
+
+#[derive(Default)]
+struct Snapshots(Mutex<Option<(Instant, Arc<[u8]>)>>);
+
+impl Snapshots {
+    /// The first viewer due for a refresh builds it. No viewers means no work.
+    fn get(&self, board: &Board) -> Result<Arc<[u8]>> {
+        let mut latest = self.0.lock().unwrap();
+        if let Some((at, bytes)) = &*latest && at.elapsed() < REFRESH {
+            return Ok(bytes.clone());
+        }
+        let bytes: Arc<[u8]> = board.status_json()?.into();
+        *latest = Some((Instant::now(), bytes.clone()));
+        Ok(bytes)
+    }
+
+    fn invalidate(&self) {
+        *self.0.lock().unwrap() = None;
+    }
+}
+
 fn accept(listener: TcpListener, board: Arc<Board>) {
+    let snapshots = Arc::new(Snapshots::default());
     for stream in listener.incoming().flatten() {
         let board = Arc::clone(&board);
+        let snapshots = snapshots.clone();
         thread::spawn(move || {
-            let _ = handle(stream, &board);
+            let _ = handle(stream, &board, &snapshots);
         });
     }
 }
@@ -237,7 +261,7 @@ fn list<T: serde::de::DeserializeOwned>(v: &serde_json::Value, key: &str) -> Res
     }
 }
 
-fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
+fn handle(mut stream: TcpStream, board: &Board, snapshots: &Snapshots) -> Result<()> {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let mut reader = BufReader::new(stream.try_clone()?);
     let Some(head) = read_head(&mut reader)? else {
@@ -302,14 +326,18 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
     let err_json = |stream: &mut TcpStream, e: anyhow::Error| {
         respond(stream, "400 Bad Request", "application/json", serde_json::json!({ "error": format!("{e:#}") }).to_string().as_bytes())
     };
+    let changed = |stream: &mut TcpStream, body: &[u8]| {
+        snapshots.invalidate();
+        respond(stream, "200 OK", "application/json", body)
+    };
     let done = |stream: &mut TcpStream, r: Result<()>| match r {
-        Ok(()) => respond(stream, "200 OK", "application/json", br#"{"ok":true}"#),
+        Ok(()) => changed(stream, br#"{"ok":true}"#),
         Err(e) => err_json(stream, e),
     };
     match (head.method.as_str(), route) {
         ("GET", _) if page => checkout_file(&mut stream, board, BOARD_HTML, "text/html; charset=utf-8"),
-        ("GET", _) if head.path == "/api/state" => respond(&mut stream, "200 OK", "application/json", &board.status_json()?),
-        ("GET", _) if head.path == "/api/events" => events(&mut stream, board),
+        ("GET", _) if head.path == "/api/state" => respond(&mut stream, "200 OK", "application/json", &snapshots.get(board)?),
+        ("GET", _) if head.path == "/api/events" => events(&mut stream, board, snapshots),
         ("GET", Some(("card", raw))) => {
             let id = match CardId::try_from(percent_decode(raw)) {
                 Ok(id) => id,
@@ -338,16 +366,16 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
                 Err(_) => respond_with(&mut stream, "404 Not Found", "application/json", "no-store", &csp, br#"{"error":"not found"}"#),
             }
         }
-        ("POST", _) if head.path == "/api/pause" => done(&mut stream, board.store().and_then(|s| s.set_paused(true))),
-        ("POST", _) if head.path == "/api/resume" => done(&mut stream, board.store().and_then(|s| s.set_paused(false))),
+        ("POST", _) if head.path == "/api/pause" => done(&mut stream, board.store().and_then(|s| s.locked(|w| w.set_paused(true)))),
+        ("POST", _) if head.path == "/api/resume" => done(&mut stream, board.store().and_then(|s| s.locked(|w| w.set_paused(false)))),
         ("POST", _) if is_upload => {
             let name = head.query.as_deref().and_then(|q| form_field(q, "name")).unwrap_or_else(|| "image".into());
             let res = match route {
                 Some((_, raw)) => board.on_card(raw, |s, id| commands::attach(s, id, &name, &body)),
-                None => board.store().and_then(|s| s.stage_attachment(&name, &body)),
+                None => board.store().and_then(|s| s.locked(|w| w.stage_attachment(&name, &body))),
             };
             match res {
-                Ok(att) => respond(&mut stream, "200 OK", "application/json", serde_json::json!({ "ok": true, "attachment": att }).to_string().as_bytes()),
+                Ok(att) => changed(&mut stream, serde_json::json!({ "ok": true, "attachment": att }).to_string().as_bytes()),
                 Err(e) => err_json(&mut stream, e),
             }
         }
@@ -401,7 +429,7 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
                     )
                 })();
                 match res {
-                    Ok(id) => respond(&mut stream, "200 OK", "application/json", serde_json::json!({ "ok": true, "id": id }).to_string().as_bytes()),
+                    Ok(id) => changed(&mut stream, serde_json::json!({ "ok": true, "id": id }).to_string().as_bytes()),
                     Err(e) => err_json(&mut stream, e),
                 }
             }
@@ -411,13 +439,13 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
 }
 
 /// Server-sent events: the status whenever it changes, and a keepalive every ten seconds.
-fn events(stream: &mut TcpStream, board: &Board) -> Result<()> {
-    stream.set_read_timeout(Some(Duration::from_secs(1)))?;
+fn events(stream: &mut TcpStream, board: &Board, snapshots: &Snapshots) -> Result<()> {
+    stream.set_read_timeout(Some(REFRESH))?;
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
     stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nX-Accel-Buffering: no\r\n\r\n")?;
-    let (mut last, mut quiet) = (Vec::new(), 0u32);
+    let (mut last, mut quiet) = (Arc::<[u8]>::default(), 0u32);
     loop {
-        let now = board.status_json()?;
+        let now = snapshots.get(board)?;
         let sent = if now != last {
             let line = String::from_utf8_lossy(&now).replace(['\r', '\n'], " ");
             last = now;
@@ -595,7 +623,7 @@ mod tests {
         let sibling = "c1".parse()?;
         let png = b"\x89PNG\r\n\x1a\nsibling";
         let image = commands::attach(&store, &sibling, "sibling.png", png)?;
-        let dir = store.prepare_outputs_dir(&sibling, "j1", None)?;
+        let dir = store.locked(|w| w.prepare_outputs_dir(&sibling, "j1", None))?;
         fs::write(dir.join("report.md"), "sibling")?;
         assert!(store.read_output(&sibling, "j1", "report.md").is_err());
         store.publish_fixture(&sibling, "j1")?;
@@ -736,6 +764,21 @@ mod tests {
         assert!(store.paused());
     }
 
+    #[test]
+    fn board_viewers_share_one_snapshot_until_refresh() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("state.json");
+        std::fs::write(&path, b"[]")?;
+        let board = Board { root: dir.path().into(), repo: dir.path().into(), token: None, fixture: Some(path.clone()) };
+        let snapshots = Snapshots::default();
+        let first = snapshots.get(&board)?;
+        std::fs::write(&path, b"[1]")?;
+        assert!(Arc::ptr_eq(&first, &snapshots.get(&board)?));
+        snapshots.invalidate();
+        assert_eq!(&*snapshots.get(&board)?, b"[1]");
+        Ok(())
+    }
+
     /// The board's fixture offers the catalog's agents exactly as the live status does.
     #[test]
     fn the_board_fixture_offers_the_catalogs_agents() {
@@ -782,25 +825,27 @@ mod tests {
         };
         let c1 = "c1".parse().unwrap();
         let c2 = "c2".parse().unwrap();
-        // c1: prior review verdict + running work job with `said` behind >8 commands and edits.
-        store.record(&c1, Event::Launched { job: "rev-1".into(), kind: JobKind::Review, slot: "slot-1".into() }).unwrap();
-        store.record(&c1, Event::Finished { job: "rev-1".into(), outcome: must_fix("w0", "fix it", "x"), tokens: 0 }).unwrap();
-        store.feed(&c1, Some("rev-1"), "info", "Reviewer verdict: must_fix");
-        store.record(&c1, Event::Launched { job: "work-2".into(), kind: JobKind::Work, slot: "slot-1".into() }).unwrap();
-        store.feed(&c1, Some("work-2"), "said", "First thought");
-        store.feed(&c1, Some("work-2"), "said", "Fixing the bug now");
-        store.feed(&c1, Some("work-2"), "edited", "crates/wc-orch/src/agent.rs");
-        for i in 0..10 {
-            store.feed(&c1, Some("work-2"), "ran", format!("cmd {i}"));
-        }
-        // c2: prior review verdict + running work job that has not spoken yet.
-        store.record(&c2, Event::Launched { job: "rev-old".into(), kind: JobKind::Review, slot: "slot-2".into() }).unwrap();
-        store.record(&c2, Event::Finished { job: "rev-old".into(), outcome: must_fix("w0", "old", "y"), tokens: 0 }).unwrap();
-        store.feed(&c2, Some("rev-old"), "info", "Old reviewer verdict");
-        store.feed(&c2, Some("rev-old"), "said", "Old reviewer narration");
-        store.record(&c2, Event::Launched { job: "work-fresh".into(), kind: JobKind::Work, slot: "slot-2".into() }).unwrap();
-        store.feed(&c2, Some("work-fresh"), "ran", "git status");
-
+        store.locked(|w| {
+            // c1: prior review verdict + running work job with `said` behind >8 commands and edits.
+            w.record(&c1, Event::Launched { job: "rev-1".into(), kind: JobKind::Review, slot: "slot-1".into() })?;
+            w.record(&c1, Event::Finished { job: "rev-1".into(), outcome: must_fix("w0", "fix it", "x"), tokens: 0 })?;
+            w.feed(&c1, Some("rev-1"), "info", "Reviewer verdict: must_fix");
+            w.record(&c1, Event::Launched { job: "work-2".into(), kind: JobKind::Work, slot: "slot-1".into() })?;
+            w.feed(&c1, Some("work-2"), "said", "First thought");
+            w.feed(&c1, Some("work-2"), "said", "Fixing the bug now");
+            w.feed(&c1, Some("work-2"), "edited", "crates/wc-orch/src/agent.rs");
+            for i in 0..10 {
+                w.feed(&c1, Some("work-2"), "ran", format!("cmd {i}"));
+            }
+            // c2: prior review verdict + running work job that has not spoken yet.
+            w.record(&c2, Event::Launched { job: "rev-old".into(), kind: JobKind::Review, slot: "slot-2".into() })?;
+            w.record(&c2, Event::Finished { job: "rev-old".into(), outcome: must_fix("w0", "old", "y"), tokens: 0 })?;
+            w.feed(&c2, Some("rev-old"), "info", "Old reviewer verdict");
+            w.feed(&c2, Some("rev-old"), "said", "Old reviewer narration");
+            w.record(&c2, Event::Launched { job: "work-fresh".into(), kind: JobKind::Work, slot: "slot-2".into() })?;
+            w.feed(&c2, Some("work-fresh"), "ran", "git status");
+            Ok(())
+        }).unwrap();
         let state = get(port, "GET /api/state HTTP/1.1\r\n\r\n");
         let state: serde_json::Value = serde_json::from_str(state.split("\r\n\r\n").nth(1).unwrap()).unwrap();
         assert_eq!(state["cards"][0]["said"], "Fixing the bug now");
@@ -922,7 +967,7 @@ mod tests {
     #[test]
     fn outputs_route_sets_csp_on_every_response_and_guards_paths() {
         let (store, port) = board("outputs", None);
-        let dir = store.prepare_outputs_dir(&"c1".parse().unwrap(), "j1", None).unwrap();
+        let dir = store.locked(|w| w.prepare_outputs_dir(&"c1".parse().unwrap(), "j1", None)).unwrap();
         fs::write(dir.join("report.md"), "# Findings\nAll good.\n").unwrap();
         fs::write(dir.join("ui.html"), "<html><script>fetch('/api/pause')</script></html>").unwrap();
         let png = b"\x89PNG\r\n\x1a\nimg";

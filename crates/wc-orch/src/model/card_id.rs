@@ -34,7 +34,7 @@ impl FromStr for CardId {
 }
 
 impl CardId {
-    pub(crate) fn allocate(title: &str, taken: impl Fn(&Self) -> bool) -> Result<Self> {
+    pub(crate) fn allocate(title: &str, taken: impl Fn(&Self) -> Result<bool>) -> Result<Self> {
         let mut stem = title
             .split(|c: char| !c.is_ascii_alphanumeric())
             .filter(|word| !word.is_empty())
@@ -50,7 +50,7 @@ impl CardId {
             let suffix = if n == 1 { String::new() } else { format!("-{n}") };
             stem.truncate(MAX_STEM_LEN - suffix.len());
             let id = Self::try_from(format!("{}{suffix}", stem.trim_end_matches('-')))?;
-            if !taken(&id) {
+            if !taken(&id)? {
                 return Ok(id);
             }
             n += 1;
@@ -82,9 +82,9 @@ mod tests {
     fn card_ids_leave_room_for_collision_suffixes() -> Result<()> {
         let prefix = "a".repeat(MAX_STEM_LEN - 3);
         let title = format!("{prefix} bb");
-        let first = CardId::allocate(&title, |_| false)?;
+        let first = CardId::allocate(&title, |_| Ok(false))?;
         assert_eq!(first.as_str(), format!("{prefix}-bb"));
-        let second = CardId::allocate(&title, |id| id == &first)?;
+        let second = CardId::allocate(&title, |id| Ok(id == &first))?;
         assert_eq!(second.as_str(), format!("{prefix}-2"));
         Ok(())
     }
@@ -93,12 +93,12 @@ mod tests {
     fn card_ids_keep_usable_title_text() -> Result<()> {
         let prefix = "a".repeat(MAX_STEM_LEN - 1);
         let title = format!("{prefix} two three four five six");
-        assert_eq!(CardId::allocate(&title, |_| false)?.as_str(), prefix);
+        assert_eq!(CardId::allocate(&title, |_| Ok(false))?.as_str(), prefix);
         let long = "b".repeat(MAX_STEM_LEN + 1);
         assert!(long.parse::<CardId>().is_err());
-        assert_eq!(CardId::allocate(&long, |_| false)?.as_str(), &long[..MAX_STEM_LEN]);
-        assert_eq!(CardId::allocate("CON", |_| false)?.as_str(), "con-2");
-        assert_eq!(CardId::allocate("修正", |_| false)?.as_str(), "card");
+        assert_eq!(CardId::allocate(&long, |_| Ok(false))?.as_str(), &long[..MAX_STEM_LEN]);
+        assert_eq!(CardId::allocate("CON", |_| Ok(false))?.as_str(), "con-2");
+        assert_eq!(CardId::allocate("修正", |_| Ok(false))?.as_str(), "card");
         Ok(())
     }
 }
