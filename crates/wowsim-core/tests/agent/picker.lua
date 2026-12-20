@@ -127,24 +127,28 @@ settings.agents[1] = { slot="main", mode="player", cli="one", label="First", mod
 	short="Bright", effort="low", rank=1, icon="Sun" }
 WC.Send("COMPANION_STATUS", { settings=settings })
 assert(badge.agent.effort == "low" and not badge.children[4]:IsShown())
-win.SelectTab("Settings")
-assert(not badge:IsVisible(), "the Chat badge must stay off Settings")
-local main, other
-for _, entry in ipairs(WC.Kept("SettingsPage").rows) do
-	local r = entry.row
-	if r.key == "agent_model_main" then main = r end
-	if r.key == "agent_model_l1" then other = r end
-end
-assert(main.button() == "Bright (Low)" and other.button() == "custom-id (Auto)")
-assert(other.text():find("Second · custom-id", 1, true))
-other.onClick()
+WC.ConvMenu.More()
+menu.hits[row("Conversation")]:Click()
+assert(row("Model · Bright (Low)"))
+WC.ConvMenu.Close()
+WowCompanion_SetConversation("l1")
+WC.ConvMenu.More()
+menu.hits[row("Conversation")]:Click()
+menu.hits[row("Model · custom-id (Auto)")]:Click()
 assert(menu:IsShown() and menu.list[menu.sel][1]:find("custom%-id"))
 menu.hits[row("First · Bright")]:Click()
 menu.hits[row("High")]:Click()
-assert(STRIP_CMDS[4].kind == "set" and STRIP_CMDS[4].field == "agent_cli_l1" and STRIP_CMDS[4].value == "one bright high" and WowCompanion_ViewSlot() == "")
+assert(STRIP_CMDS[4].kind == "set" and STRIP_CMDS[4].field == "agent_cli_l1" and STRIP_CMDS[4].value == "one bright high" and WowCompanion_ViewSlot() == "l1")
+WowCompanion_SetConversation("")
 WC.ConvMenu.More()
 menu.hits[row("Conversation")]:Click()
 menu.hits[row("Mode · Player")]:Click()
 menu.hits[row("Live")]:Click()
 assert(STRIP_CMDS[5].field == "mode_main" and STRIP_CMDS[5].value == "live")
+win.SelectTab("Settings")
+assert(not badge:IsVisible(), "the Chat badge must stay off Settings")
+for _, entry in ipairs(WC.Kept("SettingsPage").rows) do
+	assert(entry.row.section ~= "Models" and not entry.row.key:match("^agent_model_"))
+end
+assert(#WC.Pages.Resolve("settings:Models").items == 0)
 return "ok"

@@ -17,7 +17,7 @@ Loaded automatically when working on `src/`. See root `CLAUDE.md` for global rul
   names its conversation by key. The writer fills up to six frames per publication and
   can finish a value across publications.
   Plain Talk targets Main. Tap a shoulder again to browse, then either shoulder to step.
-  Each slot's Model menu and Settings row edit `agent_cli_<key>`, `agent_model_<key>`
+  Each conversation's Model menu in Chat edits `agent_cli_<key>`, `agent_model_<key>`
   and `agent_effort_<key>` in settings.toml for the next request. Each engine resumes
   its own `conversation-<engine>-<key>.json`. L1+R1 by default is dictation into chat. Only the main conversation
   can `look`.

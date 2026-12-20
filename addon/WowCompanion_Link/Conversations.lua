@@ -17,6 +17,10 @@ end
 
 local C = WC.Conversations
 
+function C.ModeKey(slot)
+	return "mode_" .. C.Wire(slot)
+end
+
 -- Install one snapshot before notifying any status listeners. Each Talk hold
 -- keeps its own references to the list and shortcuts it started with.
 function C.Apply(settings)
@@ -53,32 +57,6 @@ function C.Index(slot)
 	for i, id in ipairs(C.list) do if slot == id then return i end end
 end
 
--- Each contributor owns one section. Keep its controls on reorder and bind
--- their order to the live directory, independent of status listener order.
-function C.SettingsRows(section, prefix, base, add)
-	local mounted = {}
-	local function sync()
-		for slot, key in pairs(mounted) do
-			if not C.Index(slot) then
-				WC.SettingsPage.Remove(section, key)
-				mounted[slot] = nil
-			end
-		end
-		for _, slot in ipairs(C.list) do
-			if not mounted[slot] then
-				local key = prefix .. C.Wire(slot)
-				mounted[slot] = key
-				add(slot, key, function() return base + (C.Index(slot) or 0) end)
-			end
-		end
-	end
-	sync()
-	WC.Module(prefix):On("COMPANION_STATUS", function(inbox)
-		if inbox.settings and inbox.settings.agents then WC.AfterCombat(sync) end
-	end)
-end
-
--- the name a player reads
 function WC.Conversations.Label(slot)
 	local a = C.Agent(slot)
 	return a and a.name or DEFAULTS[slot or ""] or tostring(slot)
@@ -107,7 +85,6 @@ function WC.Conversations.ModelTitle(agent)
 end
 
 function WC.Conversations.ModelName(agent)
-	if not agent then return "Not reported" end
 	local name = agent.short or agent.cli
 	if agent.model == "" and agent.label then name = agent.label .. " " .. name end
 	name = WC.Clip(name:gsub("|", "||"), 20)
@@ -126,7 +103,7 @@ function C.Edit(action, slot, arg)
 end
 
 function C.SetMode(slot, mode)
-	change("mode_" .. C.Wire(slot), mode)
+	change(C.ModeKey(slot), mode)
 end
 
 function C.SetAgent(slot, cli, model, effort)
