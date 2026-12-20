@@ -65,7 +65,205 @@ fn simulator() -> Simulator {
             bounds: Some((1, [-3680., -5083., 1338., 2274.])),
         },
     );
-    Simulator::new(tree, Assets::default(), &[]).unwrap()
+    wowsim_core::pack::simulator(tree, Assets::default(), &[]).unwrap()
+}
+
+#[test]
+fn secret_values_in_lua() -> Result<()> {
+    simulator().exec(r##"
+        local b, n, s, t = secretwrap(false, 7, "word", {})
+        assert(hasanysecretvalues(1, nil, b) and not hasanysecretvalues(false, nil, 7))
+        assert(issecretvalue(b) and issecretvalue(n) and issecretvalue(s) and issecrettable(t))
+        assert(not issecretvalue(false) and not issecretvalue(7) and not issecretvalue("word"))
+        assert(not canaccessvalue(b) and canaccessvalue(true))
+        local a = {n, b, s}
+        collectgarbage()
+        assert(issecretvalue(a[1]) and issecretvalue(a[2]) and issecretvalue(a[3]))
+        local function check(...)
+            assert(select("#", ...) == 4)
+            local one,two,three,four = ...
+            assert(one == nil and two == 7 and three == nil and four == nil)
+        end
+        check(scrubsecretvalues(b, 7, nil, s))
+        for _,expr in ipairs({
+            "if b then return 1 end", "return not b", "return b and 1", "return b or 1",
+            "return n == n", "return n ~= nil", "return 1 < n", "return n <= 2",
+            "return n+1", "return 2-n", "return n*2", "return 3/n", "return 3%n",
+            "return n^2", "return -n", "return s..'a'..'b'", "return #s", "return #t",
+            "return t[s]", "t[n] = 1", "return rawget(t,s)", "rawset(t,n,1)",
+            "return rawequal(s,s)", "for i=1,n do end", "assert(n)"
+        }) do
+            local fn=assert(loadstring("local b,n,s,t=... " .. expr))
+            local ok,err=pcall(fn,b,n,s,t)
+            assert(not ok and err:find("secret value"), expr)
+        end
+        SIM_SECURE(function(v)
+            assert(issecure() and canaccessvalue(v) and v + 1 == 8)
+            assert(not pcall(SIM_INSECURE,function() return v+1 end))
+            assert(issecure())
+        end, n)
+        assert(not issecure() and not canaccessvalue(n))
+    "##)
+}
+
+#[test]
+fn secret_restrictions() -> Result<()> {
+    let mut sim = simulator();
+    sim.exec(r#"
+        local K,S,R=Enum.AddOnRestrictionType,Enum.AddOnRestrictionState,C_RestrictedActions
+        local count=0
+        local f=CreateFrame("Frame")
+        f:RegisterEvent("ADDON_RESTRICTION_STATE_CHANGED")
+        f:SetScript("OnEvent",function(_,event,k,state)
+            assert(event=="ADDON_RESTRICTION_STATE_CHANGED")
+            count=count+1
+            assert(state==(count%2==1 and S.Activating or S.Inactive))
+            assert(R.GetAddOnRestrictionState(k)==state and not R.IsAddOnRestrictionActive(k))
+            assert(not InCombatLockdown())
+        end)
+        for _,k in pairs(K) do
+            assert(R.GetAddOnRestrictionState(k)==S.Inactive)
+            SIM_RESTRICT(k,true)
+            SIM_RESTRICT(k,true)
+            assert(R.IsAddOnRestrictionActive(k) and R.GetAddOnRestrictionState(k)==S.Active)
+            assert(InCombatLockdown()==(k==K.Combat))
+            assert(C_ChatInfo.InChatMessagingLockdown()==(k==K.Chat))
+            SIM_RESTRICT(k,false)
+        end
+        assert(count==12)
+        f:UnregisterAllEvents()
+        assert(C_Secrets.HasSecretRestrictions())
+        local function unknown(fn,...)
+            local ok,err=pcall(fn,...)
+            local context=R.IsAddOnRestrictionActive(K.Map) and "Map" or "none"
+            assert(not ok and err:find("unmeasured") and err:find(context),err)
+        end
+        unknown(C_Secrets.ShouldCooldownsBeSecret)
+        unknown(C_Spell.GetSpellCooldown,1)
+        unknown(UnitGUID,"player")
+        unknown(UnitHealthMax,"player")
+        SIM_MEASURE_SECRET({}, "SecretWhenCooldownsRestricted",false,1)
+        unknown(C_Secrets.ShouldCooldownsBeSecret)
+        SIM_RESTRICT(K.Map,true)
+        unknown(C_Secrets.ShouldCooldownsBeSecret)
+        unknown(C_Spell.GetSpellCooldown,1)
+        SIM_MEASURE_SECRET({"Map"}, "ShouldCooldownsBeSecret",true)
+        assert(C_Secrets.ShouldCooldownsBeSecret())
+        unknown(C_Spell.GetSpellCooldown,1)
+        SIM_MEASURE_SECRET({"Map"}, "SecretWhenCooldownsRestricted",true,1)
+        unknown(C_Secrets.ShouldSpellCooldownBeSecret,1)
+        SIM_MEASURE_SECRET({"Map"}, "ShouldSpellCooldownBeSecret",true,1)
+        assert(C_Secrets.ShouldSpellCooldownBeSecret(1))
+        unknown(C_Secrets.ShouldActionCooldownBeSecret,1)
+        unknown(C_Secrets.ShouldSpellCooldownBeSecret,2)
+        unknown(C_Spell.GetSpellCooldown,2)
+        local cd=C_Spell.GetSpellCooldown(1)
+        assert(issecretvalue(cd.startTime) and issecretvalue(cd.duration) and cd.isEnabled==true)
+        SIM_MEASURE_SECRET({"Map"}, "SecretWhenUnitComparisonRestricted",true,"player","target")
+        unknown(C_Secrets.ShouldUnitComparisonBeSecret,"player","party1")
+        unknown(UnitIsUnit,"party1","target")
+        unknown(C_Secrets.ShouldUnitComparisonBeSecret,"player","target")
+        SIM_MEASURE_SECRET({"Map"}, "ShouldUnitComparisonBeSecret",true,"player","target")
+        assert(C_Secrets.ShouldUnitComparisonBeSecret("player","target"))
+        local same=UnitIsUnit("player","target")
+        assert(issecretvalue(same) and not pcall(function() if same then return true end end))
+        unknown(C_Secrets.ShouldUnitHealthMaxBeSecret,"player")
+        unknown(UnitHealthMax,"player")
+        SIM_MEASURE_SECRET({"Map"}, "SecretWhenUnitIdentityRestricted",false,"party2")
+        assert(not issecretvalue(UnitClass("party2")))
+        SIM_MEASURE_SECRET({"Map"}, "ShouldUnitIdentityBeSecret",false,"party2")
+        assert(not C_Secrets.ShouldUnitIdentityBeSecret("party2"))
+        SIM_MEASURE_SECRET({"Map"}, "SecretWhenUnitIdentityRestricted",true,"target")
+        SIM_MEASURE_SECRET({"Map"}, "ShouldUnitIdentityBeSecret",true,"target")
+        assert(C_Secrets.ShouldUnitIdentityBeSecret("target") and issecretvalue(UnitClass("target")))
+        unknown(UnitClass,"party1")
+        assert(select('#',UnitGUID("party1"))==0)
+        assert(not pcall(SIM_MEASURE_SECRET,{"Map"},"SecretWhenUnitIdentityRestricted",false,"target"))
+        unknown(C_Secrets.ShouldUnitIdentityBeSecret,"player")
+        unknown(UnitGUID,"player")
+        SIM_RESTRICT(K.Encounter,true)
+        unknown(C_Secrets.ShouldCooldownsBeSecret)
+        SIM_MEASURE_SECRET({"Encounter","Map"}, "ShouldCooldownsBeSecret",false)
+        assert(not C_Secrets.ShouldCooldownsBeSecret())
+        SIM_RESTRICT(K.Encounter,false)
+        assert(C_Secrets.ShouldCooldownsBeSecret())
+        SIM_RESTRICT(K.Map,false)
+        assert(not issecretvalue(C_Spell.GetSpellCooldown(1).duration))
+        assert(issecretvalue(cd.duration))
+        f:RegisterEvent("UNIT_IN_RANGE_UPDATE")
+        f:SetScript("OnEvent",function(_,_,unit,inRange)
+            assert(issecretvalue(unit) and issecretvalue(inRange))
+            assert(not pcall(function() return not inRange end))
+            count=count+1
+        end)
+        FIRE("UNIT_IN_RANGE_UPDATE","party1",false)
+        assert(count==13)
+        f:RegisterEvent("CHAT_MSG_SAY")
+        f:SetScript("OnEvent",function(_,_,text,author,language)
+            assert(issecretvalue(text) and issecretvalue(author) and language=="Common")
+            count=count+1
+        end)
+        SIM_RESTRICT(K.Chat,true)
+        SIM_MEASURE_SECRET({"Chat"}, "SecretInChatMessagingLockdown",true,"hi","name","Common")
+        FIRE("CHAT_MSG_SAY","hi","name","Common")
+        assert(count==14)
+    "#)?;
+    sim.combat(true)?;
+    sim.exec("assert(InCombatLockdown() and C_RestrictedActions.IsAddOnRestrictionActive(Enum.AddOnRestrictionType.Combat))")?;
+    sim.combat(false)
+}
+
+#[test]
+fn secret_widgets() -> Result<()> {
+    simulator().exec(r#"
+        local function refused(name,...)
+            local ok,err=pcall(...)
+            assert(not ok and err:find(name.." cannot accept a secret argument",1,true),err)
+        end
+        local bar=CreateFrame("StatusBar",nil,UIParent)
+        bar:SetSize(50,30)
+        bar:SetPoint("CENTER")
+        local hp=UnitHealth("player")
+        assert(issecretvalue(hp))
+        bar:SetMinMaxValues(0,hp)
+        bar:SetValue(hp)
+        assert(issecretvalue(bar:GetValue()))
+        local ok,err=pcall(bar.SetValue,bar,1,secretwrap(0))
+        assert(not ok and err:find("SetValue argument 2 must never be secret"),err)
+        local button=CreateFrame("Button")
+        refused("Click",button.Click,button,secretwrap("LeftButton"))
+        refused("Click",SIM_SECURE,button.Click,button,secretwrap("LeftButton"))
+        local slider=CreateFrame("Slider")
+        refused("SetValue",slider.SetValue,slider,hp)
+        local box=CreateFrame("CheckButton")
+        assert(box:IsObjectType("Button") and box:IsObjectType("Frame"))
+        refused("Click",box.Click,box,secretwrap("LeftButton"))
+        refused("SetChecked",box.SetChecked,box,secretwrap(false))
+        local line=bar:CreateLine()
+        assert(not line:IsObjectType("Frame"))
+        SIM_SECRET_ANCHOR(line,true)
+        assert(issecretvalue(line:GetSize()))
+        local label=bar:CreateFontString()
+        label:SetText(hp)
+        assert(issecretvalue(label:GetText()))
+        refused("SetWidth",bar.SetWidth,bar,hp)
+        SIM_SECURE(bar.SetWidth,bar,secretwrap(80))
+        assert(bar:GetWidth()==80)
+        refused("UnitExists",UnitExists,secretwrap("player"))
+        refused("GetAtlasInfo",C_Texture.GetAtlasInfo,secretwrap("atlas"))
+        SIM_RESTRICT(Enum.AddOnRestrictionType.Combat,true)
+        assert(not bar:IsAnchoringSecret() and not issecretvalue(bar:GetWidth()))
+        SIM_SECRET_ANCHOR(bar,true)
+        assert(bar:IsAnchoringSecret())
+        for _,method in ipairs({"GetRect","GetCenter","GetSize","GetWidth","GetRight","GetPoint","IsMouseOver"}) do
+            local values={bar[method](bar)}
+            assert(#values>0,method)
+            for _,v in ipairs(values) do assert(issecretvalue(v),method) end
+        end
+        assert(not issecretvalue(UIParent:GetSize()))
+        SIM_SECRET_ANCHOR(bar,false)
+        assert(bar:GetWidth()==80)
+    "#)
 }
 
 #[test]
@@ -229,7 +427,8 @@ fn companion_pages_and_real_taint_audit() -> Result<()> {
         &wowsim_core::installation::gamedata(&build.version).unwrap(),
     )
     .unwrap();
-    let mut sim = Simulator::new(tree, Assets::default(), &[])?;
+    let mut sim = wowsim_core::pack::simulator(tree, Assets::default(), &[])?;
+    wowsim_core::offline::public_player(&mut sim)?;
     let names = sim.boot(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon"))?;
     assert!(names.contains(&"Harvest_Checklist".into()));
     assert!(names.contains(&"WowCompanion_Window".into()));
@@ -500,7 +699,7 @@ fn ambiguous_map_bounds_keep_the_parent() -> Result<()> {
             },
         );
     }
-    let mut sim = Simulator::new(tree, Assets::default(), &[])?;
+    let mut sim = wowsim_core::pack::simulator(tree, Assets::default(), &[])?;
     sim.exec(
         r#"
         local at=C_Map.GetMapInfoAtPosition
@@ -585,6 +784,7 @@ fn setting_controls_step_and_report_changes() -> Result<()> {
 #[test]
 fn full_companion_boot_arena_restore_is_byte_exact() -> Result<()> {
     let mut full = simulator();
+    wowsim_core::offline::public_player(&mut full)?;
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon");
     full.boot(&root)?;
     full.exec_named(include_str!("../src/session.lua"), "@session.lua")?;
@@ -865,6 +1065,7 @@ fn extra_addon_folders_load_beside_root_and_reject_invalid_paths() -> Result<()>
 
     let res = (|| -> Result<()> {
         let mut sim = simulator();
+        wowsim_core::offline::public_player(&mut sim)?;
         let names = sim.boot_with(&addon_root, std::slice::from_ref(&archive), 1, None)?;
         let arch_pos = names
             .iter()

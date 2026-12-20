@@ -6,6 +6,9 @@ mod workbench;
 mod world;
 
 impl Session<'_> {
+    fn public_identity_in_combat(&mut self) {
+        self.lua("SIM_MEASURE_SECRET({'Combat'}, 'SecretWhenUnitIdentityRestricted', false, 'player')");
+    }
     fn settle(&mut self) {
         self.settle_ui().unwrap();
         self.clean();

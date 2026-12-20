@@ -169,6 +169,7 @@ pub(crate) fn run(
             continue;
         }
         scenarios.push(with_session(&pack, |s| {
+            wowsim_core::offline::public_player(s.sim)?;
             s.run(&json!({"op":"boot"}))?;
             s.run(&json!({"op":"size","size":opts.size}))?;
             s.run(&json!({"op":"mode","mode":opts.mode}))?;

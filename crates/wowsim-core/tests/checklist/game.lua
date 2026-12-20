@@ -10,9 +10,10 @@ function RegisterStateDriver(frame, state, conditions)
 	frame.drivers[state] = conditions
 end
 GetPhysicalScreenSize = function() return 1920, 1080 end
-issecretvalue, IsXPUserDisabled = nil, nil
+IsXPUserDisabled = nil
 SLASH_CLEARTARGET1, SLASH_TARGET_EXACT1, SLASH_TARGET_MARKER1 = "/cleartarget", "/targetexact", "/tm"
 C_AreaPoiInfo.GetAreaPOIInfo = function(map, id) return { name = "Point " .. id } end
+SIM_MEASURE_SECRET({}, "SecretWhenUnitIdentityRestricted", false, "player")
 UnitClass = function() return "Warrior", "WARRIOR", 1 end
 UnitLevel = function() return 10 end
 BreakUpLargeNumbers = nil

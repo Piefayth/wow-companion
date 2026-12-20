@@ -1,4 +1,4 @@
-local M, secureHandlers, explicitFrames, allWidgets = ...
+local M, widgets, secureHandlers, explicitFrames, allWidgets, secrets, declaration = ...
 -- The engine's own state for a frame lives off the frame's Lua fields, as the game keeps it in C:
 -- a Lua field on a frame is an addon's write (or Blizzard's), never the engine's.
 local state=setmetatable({},{__mode="k"})
@@ -87,10 +87,11 @@ end
 function C_Timer.After(delay,fn) timer(delay,function() fn() end,1,fn) end
 function C_Timer.NewTimer(delay,fn) return timer(delay,fn,1) end
 C_Timer.NewTicker=timer
+local rect=M.GetRect
 local function resize(f)
     local s=sizes[f]
     if s and not s.busy then
-        local w,h=f:GetSize()
+        local _,_,w,h=rect(f)
         if s[1]~=w or s[2]~=h then
             s[1],s[2]=w,h
             s.busy=true
@@ -132,14 +133,14 @@ local setSize,setWidth,setHeight=take("SetSizeRaw"),take("SetWidthRaw"),take("Se
 function M:SetSize(w,h) setSize(self,w,h) resize(self) end
 function M:SetWidth(w) setWidth(self,w) resize(self) end
 function M:SetHeight(h) setHeight(self,h) resize(self) end
-function M:GetSize() local _,_,w,h=self:GetRect() return w,h end
-function M:GetWidth() local _,_,w=self:GetRect() return w end
-function M:GetHeight() local _,_,_,h=self:GetRect() return h end
-function M:GetLeft() return (self:GetRect()) end
-function M:GetBottom() local _,b=self:GetRect() return b end
-function M:GetTop() local _,b,_,h=self:GetRect() return b+h end
-function M:GetRight() local l,_,w=self:GetRect() return l+w end
-function M:GetCenter() local l,b,w,h=self:GetRect() return l+w/2,b+h/2 end
+function M:GetSize() local _,_,w,h=rect(self) return w,h end
+function M:GetWidth() local _,_,w=rect(self) return w end
+function M:GetHeight() local _,_,_,h=rect(self) return h end
+function M:GetLeft() return (rect(self)) end
+function M:GetBottom() local _,b=rect(self) return b end
+function M:GetTop() local _,b,_,h=rect(self) return b+h end
+function M:GetRight() local l,_,w=rect(self) return l+w end
+function M:GetCenter() local l,b,w,h=rect(self) return l+w/2,b+h/2 end
 local function resolve(f) if type(f)=="string" then return _G[f] end return f end
 local point,all=take("PointRaw"),take("AllRaw")
 function M:SetPoint(p,f,r,x,y)
@@ -195,9 +196,9 @@ for k,last in pairs({SetStartPoint=false,SetEndPoint=true}) do
 end
 function M:LockHighlight() self:HighlightRaw(true) end
 function M:UnlockHighlight() self:HighlightRaw(false) end
-local setValue=take("SetValue")
+local setValue,getValue=take("SetValue"),M.GetValue
 function M:SetValue(v)
-    if self:GetValue()~=v then
+    if getValue(self)~=v then
         setValue(self,v)
         trigger(self,"OnValueChanged",v,false)
     end
@@ -221,10 +222,11 @@ function M:GetStatusBarColor()
     return 1,1,1,1
 end
 local setText=take("SetTextRaw")
-M.GetText=take("GetTextRaw")
+local getText=take("GetTextRaw")
+M.GetText=getText
 function M:SetText(v)
     v=tostring(v or "")
-    if self:GetText()==v then return end
+    if getText(self)==v then return end
     setText(self,v)
     local k=self:GetObjectType()
     if k=="EditBox" then trigger(self,"OnTextChanged",false)
@@ -270,10 +272,44 @@ function M:Insert(v)
 end
 function M:SetNumber(v) self:SetText(v) end
 function M:GetNumber() return tonumber(self:GetText()) or 0 end
+-- Common interfaces belong to abstract bases. Concrete types and their
+-- parents come from the native NewWidget registry, in base-first order.
+local classes={}
+local function class(name,base,...)
+    classes[name]={base=base and assert(classes[base],base),interfaces={...}}
+end
+class("ScriptRegion",nil,"SimpleObjectAPI","SimpleFrameScriptObjectAPI",
+    "SimpleScriptRegionAPI","SimpleScriptRegionResizingAPI")
+class("Region","ScriptRegion","SimpleRegionAPI")
+class("TextureBase","Region","SimpleTextureBaseAPI")
+for _,entry in ipairs(widgets) do
+    class(unpack(entry))
+    classes[entry[1]].name=entry[1]
+end
 function M:IsObjectType(k)
-    local kind=self:GetObjectType()
-    return kind==k or k=="Button" and (kind=="CheckButton" or kind=="ItemButton") or
-        k=="Frame" and kind~="Texture" and kind~="Line" and kind~="FontString"
+    local c=classes[self:GetObjectType()]
+    while c do
+        if c.name and c.name==k then return true end
+        c=c.base
+    end
+    return false
+end
+local function inherited(owners)
+    local function resolve(c)
+        local rule
+        for _,api in ipairs(c.interfaces) do
+            if owners[api] then
+                assert(not rule,"ambiguous method on "..api)
+                rule=owners[api]
+            end
+        end
+        return rule or c.base and resolve(c.base)
+    end
+    local methods={}
+    for kind,c in pairs(classes) do
+        if c.name then methods[kind]=resolve(c) end
+    end
+    return methods
 end
 function M:GetDebugName() return self:GetName() or tostring(self) end
 function M:IsForbidden() return false end
@@ -316,7 +352,6 @@ function M:Click(button,down)
     trigger(self,"OnClick",button,down)
     trigger(self,"PostClick",button,down)
 end
-attach,dispatch=secureHandlers(M)
 local function create(kind,name,parent,template)
     parent=resolve(parent)
     local f=new(kind,name,parent,template~=nil and SIM_PROTECTED_TEMPLATE(template))
@@ -626,5 +661,12 @@ local function keyboard(key,text)
 end
 
 model=SIM_INSTALL_SECURITY(M,explicitFrames,take("Protect"),allWidgets)
+local install,combat
+install,combat,event=secrets(declaration,M,inherited,model.combat,event)
+attach,dispatch=secureHandlers(M)
+local function guard()
+    model.guard()
+    install()
+end
 return {tick=tick,pendingTimer=pendingTimer,resetTime=resetTime,event=event,trigger=trigger,click=click,mouse=mouse,keyboard=keyboard,
-    guard=model.guard,secure=model.arm,combat=model.combat}
+    guard=guard,secure=model.arm,combat=combat}

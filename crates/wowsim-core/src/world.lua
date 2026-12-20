@@ -215,8 +215,6 @@ Enum={UITextureVertex={TopLeft=1,BottomLeft=2,TopRight=3,BottomRight=4},BagIndex
 Enum.PlayerInteractionType={TradePartner=1,Merchant=5,Banker=8,GuildBanker=10,MailInfo=17,Auctioneer=21,Trainer=7,TaxiNode=6}
 Enum.TooltipDataLineType={QuestTitle=17}
 Enum.TooltipDataType={Item=0,Spell=1,Unit=2}
-Enum.AddOnRestrictionType={Combat=0,Encounter=1,ChallengeMode=2,PvPMatch=3,Map=4,Chat=5}
-Enum.AddOnRestrictionState={Inactive=0,Activating=1,Active=2}
 Enum.InputDeviceInterfaceType={Mkb=0,Gamepad=1}
 Enum.AuctionHouseSortOrder={Price=0,Name=1,Level=2,Bid=3,Buyout=4,TimeRemaining=5}
 Enum.ItemClass={Weapon=2,Armor=4,Recipe=9}
@@ -226,7 +224,6 @@ Enum.AuctionHouseNotification={BidPlaced=0,AuctionRemoved=1,AuctionWon=2,Auction
 Enum.AuctionStatus={Active=0,Sold=1}
 Enum.BankType={Character=0,Guild=1,Account=2}
 C_InputInterfaceStyle={GetCurrentStyle=function() return mouse and Enum.InputDeviceInterfaceType.Mkb or Enum.InputDeviceInterfaceType.Gamepad end}
-C_RestrictedActions={IsAddOnRestrictionActive=function(k) return k==Enum.AddOnRestrictionType.Combat and InCombatLockdown() end}
 NUM_TOTAL_EQUIPPED_BAG_SLOTS=4
 TooltipDataProcessor={AddTooltipPostCall=empty}
 Enum.FlightPathFaction={Neutral=0,Horde=1,Alliance=2}
@@ -620,7 +617,7 @@ GetNumActiveQuests,GetActiveTitle,GetActiveQuestID=zero,empty,zero
 GetNumAvailableQuests,GetAvailableQuestInfo=zero,empty
 GetNumQuestChoices,GetNumQuestItems,GetNumQuestRewards,GetQuestItemInfo=zero,zero,zero,empty
 GetRewardMoney,GetRewardXP,GetRewardSkillPoints=zero,zero,zero
-C_ChatInfo={RegisterAddonMessagePrefix=function() return true end,InChatMessagingLockdown=no}
+C_ChatInfo={RegisterAddonMessagePrefix=function() return true end}
 local cvars={uiScale="1",gamePadEnable="1",nameplateMaxDistance="45",Sound_EnableAllSound="1"}
 function GetCVar(k) return cvars[k] end
 function GetCVarBool(k) return cvars[k]=="1" end
@@ -740,5 +737,4 @@ GetFlyoutInfo,GetFlyoutSlotInfo=empty,empty
 function SecureCmdOptionParse(s) return s end
 SpellCanTargetItem=no
 RegisterUnitWatch,SetRaidTargetIconTexture,GetRaidTargetIndex,GetReadyCheckStatus=empty,empty,empty,empty
-issecretvalue,issecrettable=no,no
 PlaySound,PlaySoundFile,StopSound,ClearOverrideBindings,SetOverrideBindingClick=empty,empty,empty,empty,empty

@@ -1,3 +1,6 @@
+SIM_MEASURE_SECRET({}, "SecretWhenUnitIdentityRestricted", false, "player")
+SIM_MEASURE_SECRET({"Combat"}, "SecretWhenUnitIdentityRestricted", false, "player")
+SIM_MEASURE_SECRET({}, "SecretWhenUnitNameIdentityRestricted", false, "player")
 InputDeviceIconSetManager = {
     RegisterActiveInputDeviceIconSetUpdatedCallback = function() end,
     GetActiveInputDeviceIconSet = function() return "Generic" end,

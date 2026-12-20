@@ -267,8 +267,10 @@ impl Workbench<'_, '_, '_> {
         assert_eq!(self.pad("L2")["panel_focused"], false);
         self.go("compendium:home");
         let normal = self.frame();
+        self.main.public_identity_in_combat();
+        self.compare.public_identity_in_combat();
         self.post("combat", json!({"combat":true}));
-        assert!(self.main.sim.tree().world.combat);
+        self.main.sim.exec("assert(InCombatLockdown())").unwrap();
         assert!(self.frame() != normal);
         self.post("combat", json!({"combat":false}));
         for (size, w) in [("small", 560), ("medium", 760), ("large", 980)] {

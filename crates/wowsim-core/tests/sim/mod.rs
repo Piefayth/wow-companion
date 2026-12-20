@@ -76,7 +76,11 @@ pub(crate) fn session<T>(root_dir: &Path, extra: &[PathBuf], f: impl FnOnce(&mut
 }
 pub(crate) fn prepared<T>(pack: &pack::Pack, f: impl FnOnce(&mut Session) -> T) -> T {
     let _permit = vm_permit();
-    with_session(pack, |s| Ok(f(s))).unwrap()
+    with_session(pack, |s| {
+        wowsim_core::offline::public_player(s.sim)?;
+        Ok(f(s))
+    })
+    .unwrap()
 }
 
 impl Session<'_> {

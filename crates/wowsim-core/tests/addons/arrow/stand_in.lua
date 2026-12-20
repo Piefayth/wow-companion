@@ -1,3 +1,4 @@
+SIM_MEASURE_SECRET({}, "SecretWhenUnitIdentityRestricted",false,"player")
 local made = {}
 local function widget(kind)
 	local w = { kind = kind, shown = true, alpha = 1, text = nil, rotation = 0 }

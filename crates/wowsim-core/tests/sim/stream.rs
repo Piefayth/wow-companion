@@ -18,6 +18,14 @@ fn panel(rev: u64, first: usize, body: V) -> Vec<V> {
 }
 #[test]
 fn combat_stream() {
+    // Harvest samples GetUnitSpeed while the stream is in flight. Delivery
+    // must work for both answers to the unmeasured combat predicate.
+    for stats in [false, true] {
+        stream_with_unit_stats(stats);
+    }
+}
+
+fn stream_with_unit_stats(stats: bool) {
     let prep = panel(
         1,
         1,
@@ -53,6 +61,7 @@ fn combat_stream() {
             end
         "#,
         );
+        s.lua(&format!("SIM_MEASURE_SECRET({{'Combat'}},'SecretWhenUnitStatsRestricted',{stats},'player')"));
         s.sim.combat(true).unwrap();
         s.lua("assert(InCombatLockdown()) Stage()");
         let mut peak = 0;
