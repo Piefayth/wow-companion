@@ -535,12 +535,11 @@ fn stopping_shared_setup_after_a_marker_requires_inspection_for_every_member() -
     use std::{io::Read, net::TcpListener, sync::mpsc, time::Duration};
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
+    let test_exe = std::env::current_exe()?.to_string_lossy().into_owned();
     let w = world("stop-setup", vec![card("a", "P1"), card("b", "P1")], |p| {
         p.after_merge = vec![
-            AfterMerge::Always(vec!["cmd".into(), "/C".into(), "echo started>>marker".into()]),
-            AfterMerge::Always(vec!["powershell".into(), "-NoProfile".into(), "-Command".into(), format!(
-                "$c = [Net.Sockets.TcpClient]::new('127.0.0.1', {port}); $c.GetStream().ReadByte()"
-            )]),
+            AfterMerge::Always(vec!["cmd".into(), "/C".into(), format!("echo {port} >>marker")]),
+            AfterMerge::Always(vec![test_exe, "--ignored".into(), "--exact".into(), "child::hold_setup".into()]),
         ];
     });
     ready(&w, &["a", "b"]);
@@ -572,7 +571,9 @@ fn stopping_shared_setup_after_a_marker_requires_inspection_for_every_member() -
         assert_eq!(card.state.tally.after_merges, 1);
         assert!(card.state.running.is_none());
     }
-    assert_eq!(fs::read_to_string(w.repo.join("marker"))?.lines().count(), 1);
+    let marker = fs::read_to_string(w.repo.join("marker"))?;
+    assert_eq!(marker.lines().map(str::trim).collect::<Vec<_>>(), [port.to_string()]);
+    fs::remove_dir_all(&w.root)?;
     Ok(())
 }
 
