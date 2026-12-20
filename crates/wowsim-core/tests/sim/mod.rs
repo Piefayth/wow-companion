@@ -103,6 +103,14 @@ impl Session<'_> {
             .eval_json(code, "@session", &V::Null)
             .unwrap_or_else(|e| panic!("{code}: {e}"))
     }
+    fn page_ready(&mut self) {
+        self.wait_until(
+            1. / 60.,
+            600,
+            "local u=WowCompanionCompendium.BookUI return u.page:IsVisible() and u.model ~= nil and not (u.waiting or u.model.waiting or HarvestChecklist.BookStore.pending('Compendium paint'))",
+        )
+        .unwrap();
+    }
     fn frames(&mut self, n: u64) {
         self.tick(1. / 60., n).unwrap()
     }

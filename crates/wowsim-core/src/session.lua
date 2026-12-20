@@ -130,12 +130,17 @@ end
 local dispatch=debug.getregistry().dispatch
 local settle=debug.getregistry().settle
 function WaitSettled(dt, limit)
-    return settle.run({
+    local frames = settle.run({
         dt = dt,
         limit = limit,
         step = function(_, d) dispatch.tick(d) end,
-        extraState = ScreenFingerprint,
+        pending = function() return settle.pending() or dispatch.pendingTimer() end,
+        state = ScreenFingerprint,
     })
+    local d = Diagnostics()
+    assert(not d.errors[1], d.errors[1])
+    assert(not d.problems[1], d.problems[1])
+    return frames
 end
 function Live()
     local w=window()

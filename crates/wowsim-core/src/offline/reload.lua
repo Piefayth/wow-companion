@@ -119,8 +119,7 @@ local watch=function()
     end
 local jobs=function() local out = {} for slot, j in pairs(HarvestChecklist.BookStore.jobs) do out[#out+1] = slot .. (j.run and "*" or "") end
         table.sort(out) return table.concat(out, " ") end
-local last, errBase
-local minFrame = (not window and options.open) and 2 or 1
+local last
 local function stepFrame(i, dt)
     if not window and options.open and i==2 then
         RUN("the Companion window opened on the Compendium","open",function()
@@ -138,7 +137,6 @@ local function stepFrame(i, dt)
             end
         end)
     end
-    if i == minFrame then errBase = ERRCOUNT end
     FRAMENO=i
     local ms,ticks=Tick(dt)
     if options.thing and i>=2 then
@@ -156,21 +154,27 @@ local function stepFrame(i, dt)
         live=collectgarbage("count")
     end
 end
-local function extraState()
+local function pending()
+    if options.open and FRAMENO < 2 then return "opening window" end
+    for _, t in ipairs(TIMERS) do
+        if t.left and not t.cancelled then return "timer " .. HandlerLabel(t, t.fn) end
+    end
+    return debug.getregistry().settle.pending()
+end
+local function state()
     local active = 0
     for _, f in ipairs(UPDATERS) do
         if f.scripts.OnUpdate and f:IsVisible() then active = active + 1 end
     end
-    return table.concat({ #FRAMES, #HOOKS, active, options.thing and watch() or "" }, ":")
+    return table.concat({ #FRAMES, #HOOKS, active, ERRCOUNT, #WC.Problems() }, ":")
 end
-local settled
+local settled, loadErrors = nil, ERRCOUNT
 if settle then
     settled = debug.getregistry().settle.run({
-        dt = 1 / 60,
         limit = settle,
-        minFrame = minFrame,
+        pending = pending,
         step = stepFrame,
-        extraState = extraState,
+        state = state,
     })
 else
     for i = 1, frames do stepFrame(i, 1 / 60) end
@@ -180,9 +184,9 @@ SAMPLING=false
 collectgarbage("restart")
 if settle then
     metrics.settled_frame = settled
-    assert(ERRCOUNT == errBase, "runtime error during frames: " .. tostring(LASTERR))
-    local probs = WC and WC.Problems and WC.Problems()
-    assert(not probs or #probs == 0, probs and probs[1] and probs[1].text)
+    assert(ERRCOUNT == loadErrors, LASTERR)
+    local probs = WC.Problems()
+    assert(not probs[1], probs[1] and probs[1].text)
 end
 for key,c in pairs(LONGEST) do
     metrics["peak "..key]=c.ticks

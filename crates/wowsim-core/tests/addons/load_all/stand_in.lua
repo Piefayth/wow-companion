@@ -298,8 +298,8 @@ C_TooltipInfo = over("C_TooltipInfo", {
 	end,
 })
 C_Timer = {
-	After = function(s, fn) TIMERS[#TIMERS + 1] = { at = GAMETIME + (s or 0), fn = fn, n = 1 } end,
-	NewTimer = function(s, fn) local t = { at = GAMETIME + (s or 0), fn = fn, n = 1, Cancel = function(self) self.cancelled = true end } TIMERS[#TIMERS + 1] = t return t end,
+	After = function(s, fn) TIMERS[#TIMERS + 1] = { at = GAMETIME + (s or 0), fn = fn, left = 1 } end,
+	NewTimer = function(s, fn) local t = { at = GAMETIME + (s or 0), fn = fn, left = 1, Cancel = function(self) self.cancelled = true end } TIMERS[#TIMERS + 1] = t return t end,
 	NewTicker = function(s, fn, n)
 		local t = { every = s, at = GAMETIME + s, fn = fn, left = n, Cancel = function(self) self.cancelled = true end }
 		TIMERS[#TIMERS + 1] = t

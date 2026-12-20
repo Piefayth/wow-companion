@@ -9,13 +9,7 @@ WC = { Saved = function() end, House = { Here = function() return "Horde" end, C
 	Pressing = function() return true end }
 WowCompanionMarketDB = {}
 TIMERS = {}
-C_Timer = {
-	After = function(s, fn) if s > 1 then TIMEOUT = fn else TIMERS[#TIMERS + 1] = fn end end,
-	NewTimer = function(s, fn)
-		if s > 1 then TIMEOUT = fn else TIMERS[#TIMERS + 1] = fn end
-		return { Cancel = function() end }
-	end,
-}
+C_Timer = { After = function(s, fn) if s > 1 then TIMEOUT = fn else TIMERS[#TIMERS + 1] = fn end end }
 UnitName = function() return "Tester" end
 C_Map.GetBestMapForUnit = function() return nil end
 C_Item.GetItemInfoInstant = function(id) return id, nil, nil, nil, nil, id > 400 and 4 or 7 end

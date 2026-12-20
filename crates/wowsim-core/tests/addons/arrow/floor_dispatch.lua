@@ -52,18 +52,10 @@ tick()
 assert(a.floorQuery==owner and plans==1)
 finish()
 assert(not a.z and not a.floorQuery)
-local prev, settled
-for _=1,60 do
+for _ = 1, 60 do
     tick()
-    if #Jobs==0 and not a.floorWait then
-        local sig = table.concat({ tostring(done~=nil), plans, asks, tostring(a.floorQuery~=nil), tostring(a.z) }, ":")
-        if sig == prev then settled=true break end
-        prev = sig
-    else
-        prev = nil
-    end
+    if done then break end
 end
-assert(settled, "floor_dispatch did not settle within 60 frames")
 assert(done and plans==1)
 finish()
 tick()

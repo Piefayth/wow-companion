@@ -323,12 +323,10 @@ FIRE("PLAYER_REGEN_ENABLED")
 FIRE("ADDON_RESTRICTION_STATE_CHANGED", Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionState.Inactive)
 SIM_SECURITY.combat()
 local function settleWindowKeys()
-    local prev
     for _ = 1, 60 do
         tickWindowKeys(0.05)
-        local sig = table.concat({ COUNT_BINDINGS(win), tostring(EFFECTIVE_BUTTON("PAD1")), tostring(EFFECTIVE_BUTTON("PAD2")), tostring(WC.ConvMenu.Open()) }, ":")
-        if sig == prev then return end
-        prev = sig
+        if COUNT_BINDINGS(win) == 11 and EFFECTIVE_BUTTON("PAD1") == "WCWinCross"
+            and EFFECTIVE_BUTTON("PAD2") == "WCWinBack" then return end
     end
     error("window keys did not settle within 60 frames")
 end

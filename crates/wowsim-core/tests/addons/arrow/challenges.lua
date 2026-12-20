@@ -4,26 +4,18 @@ Maps[3000].north0, Maps[3000].west0 = 100, 0
 P.north, P.west, P.speed, P.run = 0, 0, 7, 7
 AIMX, AIMY = 100, 0
 local function settle()
-    local prev
-    for _ = 1, 60 do
+    SettleArrow(function()
         RunJobs(3)
         ARROW_FRAME:OnUpdate(1/60)
-        if #Jobs == 0 then
-            local _, x, y = WC.Arrow.At()
-            local r = ROUTES[#ROUTES]
-            local n = r and r.lines and #r.lines or 0
-            local texts = {}
-            for _, w in ipairs(Made) do
-                if w.kind == "FontString" then texts[#texts + 1] = tostring(rawget(w, "text")) end
-            end
-            local sig = table.concat({ tostring(x), tostring(y), n, table.concat(texts, "|"), #TRACES }, ":")
-            if sig == prev then return end
-            prev = sig
-        else
-            prev = nil
+    end, function()
+        local _, x, y = WC.Arrow.At()
+        local r = ROUTES[#ROUTES]
+        local state = { tostring(x), tostring(y), r and r.lines and #r.lines or 0, #TRACES }
+        for _, w in ipairs(Made) do
+            if w.kind == "FontString" then state[#state + 1] = tostring(rawget(w, "text")) end
         end
-    end
-    error("challenges did not settle within 60 frames")
+        return table.concat(state, "|")
+    end)
 end
 STEER_FN = function(walk, at, x, y)
     local p, q = walk.path[2], walk.path[3]

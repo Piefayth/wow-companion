@@ -4,6 +4,13 @@ WC.Has=function() return false end
 ARROW_FRAME.IsVisible=ARROW_FRAME.IsShown
 ARROW_FRAME.GetEffectiveAlpha=function(self) return self.alpha end
 local socket=Made[#Made-1]
+local function waitForHeight(accepted)
+    for _ = 1, 120 do
+        ARROW_FRAME:OnUpdate(1/60)
+        if accepted() then return end
+    end
+    error("height request never accepted")
+end
 local function state()
  for i=1,60 do local k,v=debug.getupvalue(WC.Arrow.Display,i);if k=='aim' then return v end end
 end
@@ -69,7 +76,7 @@ end
 
 do
 trip()
-local a;for i=1,60 do local k,v=debug.getupvalue(WC.Arrow.Display,i);if k=='aim' then a=v;break end end
+local a=state()
 a.want=nil;a.run=7;a.swim=4.72
 local tries,finish=0,nil
 WC.Travel={Footing=LAB_TRAVEL.Footing,Data={nodes={}},Locate=function(c,x,y,z) if z then return {c=c,a=0,p=0} end return nil,'floors' end,Steer=function(_,_,x,y) return x+10,y,10,false,1,1 end}
@@ -78,16 +85,7 @@ Harvest={Height=function(cb)
  if tries==1 then return false,'busy' end
  assert(not finish,'second height probe started');finish=cb;return true
 end}
-local prev, settled
-for _ = 1, 60 do
- ARROW_FRAME:OnUpdate(1/60)
- if not a.floorWait then
-  local sig = table.concat({ tries, tostring(finish~=nil), tostring(a.why), tostring(a.floorQuery~=nil) }, ":")
-  if sig == prev then settled = true break end
-  prev = sig
- else prev = nil end
-end
-assert(settled, "busy height retry did not settle")
+waitForHeight(function() return finish end)
 assert(tries==2 and finish and a.why=='floors')
 finish(30)
 ARROW_FRAME:OnUpdate(1/60)
@@ -98,7 +96,7 @@ end
 do
 -- 1. Interrupted height probe (cb(nil)) clears floorQuery and recovers after short backoff
 trip()
-local a;for i=1,60 do local k,v=debug.getupvalue(WC.Arrow.Display,i);if k=='aim' then a=v;break end end
+local a=state()
 a.want=nil;a.run=7;a.swim=4.72
 local calls,cb=0,nil
 WC.Travel={Footing=LAB_TRAVEL.Footing,Data={nodes={}},Locate=function(c,x,y,z) if z then return {c=c,a=0,p=0} end return nil,'floors' end,Steer=function(_,_,x,y) return x+10,y,10,false,1,1 end}
@@ -106,16 +104,7 @@ Harvest={Height=function(fn) calls=calls+1; cb=fn; return true end}
 ARROW_FRAME:OnUpdate(1/60)
 assert(calls==1 and cb and a.why=='floors')
 cb(nil) -- interrupted by combat / tracking change
-local prev, settled
-for _ = 1, 120 do
- ARROW_FRAME:OnUpdate(1/60)
- if not a.floorWait then
-  local sig = table.concat({ calls, tostring(cb~=nil), tostring(a.why), tostring(a.floorQuery~=nil) }, ":")
-  if sig == prev then settled = true break end
-  prev = sig
- else prev = nil end
-end
-assert(settled, "cb(nil) retry did not settle")
+waitForHeight(function() return calls >= 2 and cb end)
 assert(calls==2 and cb,'cb(nil) wedged resolveFloor permanently')
 cb(25)
 ARROW_FRAME:OnUpdate(1/60)
@@ -124,7 +113,7 @@ PROVIDED.release()
 
 -- 2. Transient non-busy rejection ("tracked.Corpse") does not wedge resolveFloor permanently
 trip()
-for i=1,60 do local k,v=debug.getupvalue(WC.Arrow.Display,i);if k=='aim' then a=v;break end end
+a=state()
 a.want=nil;a.run=7;a.swim=4.72
 local corpse=true; calls,cb=0,nil
 Harvest={Height=function(fn)
@@ -135,16 +124,7 @@ end}
 ARROW_FRAME:OnUpdate(1/60)
 assert(calls==1 and a.why=='floors')
 corpse=false
-local prev, settled
-for _ = 1, 120 do
- ARROW_FRAME:OnUpdate(1/60)
- if not a.floorWait then
-  local sig = table.concat({ calls, tostring(cb~=nil), tostring(a.why), tostring(a.floorQuery~=nil) }, ":")
-  if sig == prev then settled = true break end
-  prev = sig
- else prev = nil end
-end
-assert(settled, "tracked.Corpse retry did not settle")
+waitForHeight(function() return calls >= 2 and cb end)
 assert(calls==2 and cb,'tracked.Corpse wedged resolveFloor permanently')
 cb(25)
 ARROW_FRAME:OnUpdate(1/60)

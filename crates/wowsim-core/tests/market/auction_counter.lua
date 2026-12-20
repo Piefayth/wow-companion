@@ -1704,14 +1704,13 @@ OPEN = openWas
 local function frame()
 	for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
 end
-local function settleBg(limit, what)
-	limit = limit or 600
+local function settleBg(limit, what, step, complete)
 	local runner = WC.Kept("Background").runner
 	for _ = 1, limit do
-		frame()
-		if not runner:IsShown() and not tool.wait then return end
+		(step or frame)()
+		if not runner:IsShown() and not tool.wait and (not complete or complete()) then return end
 	end
-	error((what or "auction counter") .. " did not settle within " .. limit .. " frames")
+	error(what .. " did not settle within " .. limit .. " frames")
 end
 tool:Home()
 tool.chosen = "buying"
@@ -2136,23 +2135,14 @@ for _, mouse in ipairs({ false, true }) do
 		tool:Draw()
 		checkDrawRules(tool)
 		claimed(q)
-		local runner = WC.Kept("Background").runner
-		local settled
-		for _ = 1, 120 do
+		settleBg(120, "typing " .. q, function()
 			drew = false
 			local f0 = WORK_INSTRUCTIONS()
 			frame()
 			typingPeakFrame = math.max(typingPeakFrame, WORK_INSTRUCTIONS() - f0)
 			if drew then checkDrawRules(tool) end
 			claimed(q)
-			if not runner:IsShown() and not tool.wait then
-				if settled then break end
-				settled = true
-			else
-				settled = nil
-			end
-		end
-		assert(settled, "typing search did not settle for " .. q)
+		end)
 		if q == "bolt of c" then assert(#tool.items == 1 + 7001, "missing cloth results") end
 		if q == "bolt of cloth 1000" then assert(#tool.items == 1 + 100, "missing matching bolts") end
 	end
@@ -2198,14 +2188,7 @@ settleBg(600, "full shelf front")
 local function into(key)
 	tool.chosen = key
 	tool:Press()
-	-- A cached shelf publishes its replacement in the background without
-	-- showing a progress bar. Drain the same work queue for fresh and cached shelves.
-	local runner = WC.Kept("Background").runner
-	for _ = 1, 600 do
-		if not runner:IsShown() and not tool.wait then return end
-		frame()
-	end
-	error(key .. " never finished preparing its rows")
+	settleBg(600, key)
 end
 into("shelves")
 local classes = {}
@@ -2365,18 +2348,12 @@ for i = 1, 3 do
 	for _, fn in ipairs(BUS.AH_BROWSED or {}) do fn() end
 	refreshPeak = math.max(refreshPeak, measuredFrames(2))
 end
-local bars, emptied, remadeSettled = 0, 0, false
-local runner = WC.Kept("Background").runner
-for _ = 1, 600 do
+local bars, emptied = 0, 0
+settleBg(600, "browsed remake", function()
 	refreshPeak = math.max(refreshPeak, measuredFrames(1))
 	if tool:Top().progress(tool) then bars = bars + 1 end
 	if #tool.items == 0 then emptied = emptied + 1 end
-	if cat.ordered > ordered0 and not runner:IsShown() and not tool.wait then
-		remadeSettled = true
-		break
-	end
-end
-assert(remadeSettled, "browsed remake did not settle within 600 frames")
+end, function() return cat.ordered > ordered0 end)
 out.remade = ("%d bars, %d empty, sorted again %s, rows %s"):format(bars, emptied, tostring(cat.ordered > ordered0), tostring(#tool.items > 0))
 -- the house's answers joined while the orders are being sorted: the sort begun again on the items as
 -- they are, never finished over items changed under it (an item's cheapest may now be none)
@@ -2399,14 +2376,12 @@ end
 local viewBars, viewEmpty, firstRows = 0, 0, tool.items
 PAGE.pad.move(1, 0)
 local changed = false
-for _ = 1, 300 do
+settleBg(300, "view switch", function()
 	if tool:Top().progress(tool) then viewBars = viewBars + 1 end
 	if #tool.items == 0 then viewEmpty = viewEmpty + 1 end
 	if tool.items ~= firstRows and #tool.items > 0 then changed = true end
 	refreshPeak = math.max(refreshPeak, measuredFrames(1))
-	if changed and not runner:IsShown() and not tool.wait then break end
-end
-assert(changed, "view switch did not settle within 300 frames")
+end, function() return changed end)
 out.view_switch = ("%d bars, %d empty, %s"):format(viewBars, viewEmpty, changed and "the new view's rows came" or "the rows never changed")
 -- a scan kept while a list shows its rows: the new read is built and sorted behind them (no bar, never
 -- an empty page), then the list is the new read's (every list emptied for a bar while the new one was

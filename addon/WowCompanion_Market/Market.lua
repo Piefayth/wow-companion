@@ -40,9 +40,6 @@ local READ = 6 -- ms a frame of reading a scan's listings (2,000 a frame took 23
 
 local session = WC.Kept("Market/Market")
 local function endScan(state, why)
-	if session.work and session.work.timer then
-		session.work.timer:Cancel()
-	end
 	session.outcome = { state = state, reason = why, house = session.house, at = time() }
 	session.work = nil
 	if why then
@@ -487,7 +484,7 @@ local function receive(work)
 		items = {}, waiting = {}, versions = 1, total = total }
 	work.stage, work.done, work.of = 1, 0, total
 	-- Only local processing has a deadline. A silent send still owns the queue.
-	work.timer = C_Timer.NewTimer(COOLDOWN, function()
+	C_Timer.After(COOLDOWN, function()
 		if session.work == work then endScan("failed", "Incomplete scan") end
 	end)
 	read(work, scan, 0)

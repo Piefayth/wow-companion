@@ -156,19 +156,14 @@ function UNTIL(cond, limit, what)
 	end
 	error("mailbox timed out waiting for " .. (what or "condition"))
 end
-function SETTLE(limit)
-	local prev
-	for _ = 1, limit or 400 do
-		TICK(1)
-		if not PENDING and #LATE == 0 and WC.Mail.Taking() == nil then
-			local sig = table.concat({ #INBOX, MONEY, #CALLS, #SAID }, ":")
-			if sig == prev then return end
-			prev = sig
-		else
-			prev = nil
-		end
-	end
-	error("mailbox did not settle within " .. tostring(limit or 400) .. " frames")
+function SETTLE()
+	debug.getregistry().settle.run({
+		step = function() TICK() end,
+		pending = function()
+			if PENDING or #LATE > 0 or WC.Mail.Taking() then return "mail command" end
+		end,
+		state = function() return table.concat({ #INBOX, MONEY, #CALLS, #SAID }, ":") end,
+	})
 end
 function EVENTS()
 	for _, f in ipairs(FRAMES) do

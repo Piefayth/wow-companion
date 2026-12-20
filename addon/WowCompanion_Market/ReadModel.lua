@@ -177,14 +177,7 @@ function R.New(g)
 		end
 		notify(q.onDone, why)
 	end
-	local function cancelTimers(o)
-		if not o then return end
-		if o.waitTimer then o.waitTimer:Cancel() end
-		if o.answerTimer then o.answerTimer:Cancel() end
-		o.waitTimer, o.answerTimer = nil, nil
-	end
 	local function fail(o, why, reason)
-		cancelTimers(o)
 		if o.ended then return end
 		o.ended = true
 		if o.look then
@@ -204,10 +197,7 @@ function R.New(g)
 	-- Retirement precedes publication. After that point no deadline owns
 	-- these callers, so a broken client buffer must end them here.
 	local function answer(o, event, read, a, full)
-		if o then
-			cancelTimers(o)
-			queue.Done(o, event, a)
-		end
+		if o then queue.Done(o, event, a) end
 		local ok, err = pcall(read, o, a, full)
 		if not ok then
 			local why = "Cannot read auction results: " .. tostring(err)
@@ -219,16 +209,14 @@ function R.New(g)
 	local function ask(kind, o, run)
 		local previous = o.batch
 		if previous then
-			if o.waitTimer then o.waitTimer:Cancel() end
-			o.waitTimer = g.after(R.WAIT, function()
+			g.after(R.WAIT, function()
 				if o.batch == previous and queue.Remove(o) then fail(o, "Next batch not sent", "unsent") end
 			end)
 		end
 		queue.Add(kind, o, function(ah)
-			cancelTimers(o)
 			local batch = {}
 			o.batch = batch
-			o.answerTimer = g.after(R.ANSWER, function()
+			g.after(R.ANSWER, function()
 				if o.batch == batch and queue.Out(kind) == o then
 					fail(o, ("the house did not answer in %d s. Reopen it if still waiting."):format(R.ANSWER), "unanswered")
 				end
@@ -238,8 +226,7 @@ function R.New(g)
 	end
 
 	local function wait(o, why)
-		if o.waitTimer then o.waitTimer:Cancel() end
-		o.waitTimer = g.after(R.WAIT, function()
+		g.after(R.WAIT, function()
 			if not o.batch and (queue.Remove(o) or o.look and looking[o.look] == o) then fail(o, why, "unsent") end
 		end)
 	end
@@ -366,7 +353,6 @@ function R.New(g)
 			end
 		end
 		if o and full then
-			cancelTimers(o)
 			queue.Done(o, "OWNED_AUCTIONS_UPDATED")
 			if o == owned then owned = nil end
 		end

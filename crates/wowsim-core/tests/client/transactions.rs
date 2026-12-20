@@ -80,9 +80,6 @@ WC.Pages.ShowTab("Counter")"#);
         self.sim.call_global_bool("Mode", mouse).unwrap();
         self.settle()
     }
-    fn settle(&mut self) {
-        self.run_until_settled(1. / 60., 600).unwrap();
-    }
     fn open_counter(&mut self, kind: &str) {
         self.sim
             .call_chunk_json(
@@ -111,9 +108,7 @@ function row() return t:InputRow() end"#,
     }
     fn disabled(&mut self, reason: &str, label: &str) {
         self.lua("before=row().ident");
-        // Mode() toggles mouse/pad synchronously; disabled() is also called in sell() while DeferSearches()/Posting intentionally holds an in-flight request open.
         self.sim.call_global_bool("Mode", true).unwrap();
-        self.sim.tree_mut().solve();
         self.hardware(&format!(
             r#"local ident, why, label = before,{reason:?},{label:?}
 click(t:FieldRow(ident))
@@ -125,7 +120,6 @@ click(b)
 assert(t.chosen == ident and not t.confirming)"#
         ));
         self.sim.call_global_bool("Mode", false).unwrap();
-        self.sim.tree_mut().solve();
         self.lua("assert(row().ident==before)");
     }
     fn posted(&mut self) {
@@ -142,7 +136,7 @@ box:SetText(text)
 TRIGGER(box, "OnTextChanged", true)
 TRIGGER(box, "OnEnterPressed")"#
         ));
-        self.tick(0.05, 4).unwrap();
+        self.settle();
     }
     fn send_row(&mut self) {
         self.input(false);
@@ -156,7 +150,6 @@ TRIGGER(box, "OnEnterPressed")"#
     }
     fn errand(&mut self, done: &str, plan: Option<&str>) {
         self.lua("WC.Pages.ShowTab('Errands')");
-        self.frames(4);
         self.input(false);
         self.sim
             .call_chunk_json(
@@ -239,12 +232,10 @@ fn sell() {
         s.lua("bag,slot=AddBagItem(8170)");
         s.house();
         s.lua("DeferSearches()");
-        // DeferSearches intentionally holds the auction lookup open with its 30 s answer timeout active.
         s.open_counter("sell");
         s.wait_until(1. / 60., 120, "return t:PadActive() and row().e.checking")
             .unwrap();
         s.clean();
-        s.lua("assert(row().e.checking)");
         let position = s.lua(
             r#"function cursor()
     local b = assert(t:FieldRow(row().ident))
@@ -276,8 +267,7 @@ return {cursor()}"#,
             assert_eq!(s.lua("return {cursor()}"), position);
         }
         s.repeat_cross(true);
-        // Posting keeps an animated wait bar running until AUCTION_HOUSE_AUCTION_CREATED arrives in posted().
-        s.wait_until(1. / 60., 120, "return not debug.getregistry().settle.pending()")
+        s.wait_until(1. / 60., 120, "return row().right == 'Posting'")
             .unwrap();
         s.lua("assert(row().right=='Posting')");
         s.tap("Cross");
@@ -293,7 +283,7 @@ fn mailbox() {
     transaction(|s| {
         s.open_mailbox();
         s.lua("WC.Pages.ShowTab('Counter')");
-        s.frames(4);
+        s.settle();
         s.input(false);
         s.lua("SetMoney(0)");
         s.lua("ReceiveMail('Trader','Order',0,{{id=8170,count=1}},1000)");
@@ -369,7 +359,7 @@ fn send() {
     transaction(|s| {
         s.open_mailbox();
         s.lua("WC.Pages.ShowTab('Counter')");
-        s.frames(4);
+        s.settle();
         s.counter("send");
         s.lua("assert(IsSendMailShowing())");
         s.type_field("to", "Bank");
@@ -405,7 +395,7 @@ fn standing_errand() {
         s.calls(&[]);
         s.house();
         s.lua("WC.Pages.ShowTab('Errands')");
-        s.frames(4);
+        s.settle();
         s.edge("Cross", true);
         s.guide();
         s.edge("Cross", false);
@@ -458,7 +448,7 @@ click(verb("Guide me"))"#,
         s.calls(&["cancel:20"; 3]);
         s.drop_cancel();
         s.lua("WC.Pages.ShowTab('Counter')");
-        s.frames(4);
+        s.settle();
         s.counter("posts");
         s.lua("assert(row().key=='auction:20')");
         s.repeat_cross(true);

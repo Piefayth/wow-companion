@@ -1,15 +1,11 @@
 never_settles: a background job that never completes, hitting the hard settle frame limit
-Caught by addon_load::load_all and by the shared settle.run path (e.g. lua::companion_pages_and_real_taint_audit).
 
 Expect: did not settle within
 
 diff --git a/addon/WowCompanion_Errands/Errands.lua b/addon/WowCompanion_Errands/Errands.lua
-index 1111111..2222222 100644
 --- a/addon/WowCompanion_Errands/Errands.lua
 +++ b/addon/WowCompanion_Errands/Errands.lua
-@@ -1264,3 +1264,6 @@ if WC.Export and WC.Export.Section then
- 		end
- 	end)
+@@ -1266 +1266,4 @@
  end
 +WC.Background(function()
 +	return false

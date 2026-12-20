@@ -41,7 +41,8 @@ local function settleNearest()
             TICK(d, true)
             redraw()
         end,
-        extraState = function()
+        pending = debug.getregistry().settle.pending,
+        state = function()
             local r = LM.nearestAll().inn
             local a = S.answers["claim:npc:999999:" .. map]
             return table.concat({

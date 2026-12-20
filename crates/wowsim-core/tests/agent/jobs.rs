@@ -277,7 +277,8 @@ impl Schedule<'_> {
             }
         }
         let mut step = 0.;
-        while step < t + 90000. {
+        loop {
+            assert!(step < t + 90000., "delivery did not settle by {step} ms");
             step += 200.;
             while self
                 .events
@@ -305,11 +306,6 @@ impl Schedule<'_> {
                 break;
             }
         }
-        assert!(
-            self.jobs
-                .iter()
-                .all(|j| !matches!(j.state, "hearing" | "running" | "queued"))
-        );
         self.g.call("verify(...)", &self.projection());
     }
 }

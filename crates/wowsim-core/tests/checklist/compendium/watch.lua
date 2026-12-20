@@ -95,6 +95,7 @@ local function watch(key, hasShape, hasHeat, limit, reloaded, within)
 		if shape and not out.shape then out.shape = i end
 		if heat and not out.heat then out.heat = i end
 		if answered and (out.shape or not hasShape) and (out.heat or not hasHeat) and not working and not next(Store.jobs) then break end
+		if i == limit then problem("%s: map did not settle within %d frames", key, limit) end
 	end
 	out.answered = answered
 	local w = out.walks

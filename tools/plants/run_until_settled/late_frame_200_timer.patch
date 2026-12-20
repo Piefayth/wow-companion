@@ -1,15 +1,11 @@
 late_frame_200_timer: a one-shot C_Timer.After firing at frame 200 (200/60 s) and raising an error
-Caught by addon_load::load_all and by the shared settle.run path (e.g. lua::companion_pages_and_real_taint_audit).
 
 Expect: planted late timer failure at frame 200
 
 diff --git a/addon/WowCompanion_Errands/Errands.lua b/addon/WowCompanion_Errands/Errands.lua
-index 1111111..2222222 100644
 --- a/addon/WowCompanion_Errands/Errands.lua
 +++ b/addon/WowCompanion_Errands/Errands.lua
-@@ -1264,3 +1264,6 @@ if WC.Export and WC.Export.Section then
- 		end
- 	end)
+@@ -1266 +1266,4 @@
  end
 +C_Timer.After(200 / 60, function()
 +	error("planted late timer failure at frame 200")

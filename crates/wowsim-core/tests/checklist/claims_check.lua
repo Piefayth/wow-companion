@@ -677,9 +677,7 @@ WowCompanionCompendium.BookList.gauge = gauge
 WowCompanionCompendium.BookRedraw()
 while WowCompanionCompendium.BookNav:Depth() > 1 do UI.pop() end
 UI.push(C.BookPlaces.thing("item:159"))
-frames(2)
-SECTIONS_MADE("item:159")
-SETTLE(0.6, 600) -- (its ways made again for the draws that asked: each a slice at a time)
+SETTLE()
 -- its name, the page's title, in its quality's colour
 WowCompanionCompendium.BookRedraw()
 local title
@@ -710,8 +708,7 @@ do
 	WowCompanionCompendium.BookRedraw()
 	frames(1)
 	if not (asks == 1 and loads == 1) then problem("a draw of an item the game has not sent: asked what it is %d times, asked for it %d times", asks, loads) end
-	-- (its ways made again for that draw, a slice at a time, and the page drawn with them)
-	SETTLE(0.6, 600)
+	SETTLE()
 	-- the game's answer ends the wait: one it cannot send (ITEM_DATA_LOAD_RESULT, false) draws nothing
 	-- and asks nothing again (drawn, it was asked for and answered again, every 0.2 s); one that came
 	-- draws the page once
@@ -730,7 +727,7 @@ do
 	frames(1)
 	UI.pop()
 	UI.push(C.BookPlaces.thing("item:159"))
-	frames(2)
+	SETTLE()
 	if loads ~= 0 then problem("an item the game cannot send was asked for %d times more as its page was drawn and opened again", loads) end
 	-- Failed answers must not create a request loop in the index either.
 	do
@@ -757,7 +754,8 @@ do
 	end
 	CLOCK = CLOCK + 11000
 	WowCompanionCompendium.BookRedraw()
-	frames(1)
+	-- Let the retry's own page work finish before measuring the arrival.
+	SETTLE()
 	if loads ~= 1 then problem("item retry after cooldown made %d requests", loads) end
 	asks, loads = 0, 0
 	UNSENT = nil

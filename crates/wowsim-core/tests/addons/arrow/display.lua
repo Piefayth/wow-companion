@@ -183,29 +183,15 @@ end
 local function flight()
     return at(org.x,org.y) and words.text:match("fly to Thunder Bluff, Mulgore$")
 end
-local function runnableJobs()
-    for _, j in ipairs(Jobs) do
-        if not Fight or CombatJobs[j] then return true end
-    end
-    return false
-end
 local function settle(slice)
-    local prev, last
-    for _ = 1, 120 do
+    SettleArrow(function()
         step()
         RunJobs(slice)
+    end, function()
         local r = ROUTES[#ROUTES]
-        local drawn = r and r.lines and #r.lines or 0
-        local ang = shown() and string.format("%.6f", heading()) or ""
-        last = table.concat({ tostring(shown()), tostring(frame.alpha), ang, tostring(words.text), drawn, PLANS }, ":")
-        if not runnableJobs() then
-            if last == prev then return end
-            prev = last
-        else
-            prev = nil
-        end
-    end
-    error("arrow display did not settle within 120 frames: jobs=" .. #Jobs .. " last=" .. tostring(last))
+        return table.concat({ tostring(shown()), frame.alpha, shown() and heading() or "",
+            tostring(words.text), r and r.lines and #r.lines or 0, PLANS }, ":")
+    end)
 end
 local function target() impl.aim(3000,0,0,"Mulgore") end
 local function pending(why) assert(not shown() and words.text==why,words.text) end

@@ -46,22 +46,20 @@ local function tick()
     RunJobs()
 end
 local function settle()
-    local prev
+    SettleArrow(tick, function()
+        local r = ROUTES[#ROUTES]
+        return table.concat({
+            tostring(a.way and a.way.hx), tostring(a.way and a.way.walks),
+            tostring(a.none), tostring(words:GetText()), tostring(r and r.lines ~= false), tostring(FOOT),
+        }, ":")
+    end, function() return a.search or a.continue or a.pending or a.footing end)
+end
+local function retry()
     for _ = 1, 60 do
         tick()
-        if #Jobs == 0 and not (a.search or a.continue or a.pending or a.footing) then
-            local r = ROUTES[#ROUTES]
-            local sig = table.concat({
-                tostring(a.way ~= nil), tostring(a.way and a.way.hx), tostring(a.way and a.way.walks),
-                tostring(a.none), tostring(words:GetText()), tostring(r and r.lines ~= false), tostring(FOOT),
-            }, ":")
-            if sig == prev then return end
-            prev = sig
-        else
-            prev = nil
-        end
+        if reads >= 2 then return end
     end
-    error("footing_and_drawn did not settle within 60 frames")
+    error("unread footing was never retried")
 end
 PROVIDED.aim(3000, 0, 0, "Foot")
 for i = 1, 60 do local k, v = debug.getupvalue(WC.Arrow.Display, i); if k == "aim" then a = v; break end end
@@ -69,7 +67,7 @@ settle()
 assert(a.way and a.way.hx == 50 and ROUTES[#ROUTES].lines, "no way drawn")
 -- the ground let go under a way shown: loaded, and a load that ended with it still unread asked again
 FOOT, p.north = "unread", 10
-for i = 1, 4 do tick() end
+retry()
 assert(words:GetText() == "Finding direction..." and reads >= 2, words:GetText())
 READS = true
 settle()
@@ -91,7 +89,7 @@ for i = 1, 60 do local k, v = debug.getupvalue(WC.Arrow.Display, i); if k == "ai
 settle()
 assert(a.none == "no mapped footing here" and not a.way, tostring(a.none))
 FOOT, reads = "unread", 0
-for i = 1, 4 do tick() end
+retry()
 assert(reads >= 2, "an unread footing with no way was not asked again: " .. reads)
 outcome, READS = "walk", true
 settle()

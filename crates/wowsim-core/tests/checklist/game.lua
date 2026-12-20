@@ -138,7 +138,8 @@ function SETTLE(dt, limit, shown)
 		dt = dt or 0.6,
 		limit = limit,
 		step = function(_, d) TICK(d, shown) end,
-		extraState = function()
+		pending = debug.getregistry().settle.pending,
+		state = function()
 			local draws = WowCompanionCompendium and WowCompanionCompendium.BookUI and WowCompanionCompendium.BookUI.draws or 0
 			return draws .. ":" .. #(FRAMES or {})
 		end,

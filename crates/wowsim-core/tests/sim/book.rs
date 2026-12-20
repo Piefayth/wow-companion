@@ -12,8 +12,7 @@ fn book(cases: &[&str]) {
             function GetSubZoneText() return "Cenarion Hold" end
             FIRE("ZONE_CHANGED_NEW_AREA")
             Resize("medium") ShowUIPanel(WC.Window.Get()) WC.Pages.ShowTab("Compendium")
-            for i=1,4 do d.tick(1/60) end
-            Mode(false);frames(6)
+            Mode(false)
         "#,
                 "@book_setup.lua",
             )
@@ -21,6 +20,7 @@ fn book(cases: &[&str]) {
         s.clean();
         s.lua(include_str!("../client/controls.lua"));
         s.lua(include_str!("book.lua"));
+        s.page_ready();
         let snap = s.sim.snapshot();
         for case in cases {
             s.sim.restore(&snap);
@@ -116,7 +116,7 @@ fn back_in_combat() {
         U.push(P.thing("npc:15174"));settled()
         coroutine.yield("combat")
         assert(W.BookNav:Top().place.id=="thing:npc:15174")
-        WaitSettled(0.05, 120)
+        waitFor(function() return pad().circle and not WC.Mouse() end)
         assert(W.BookNav:Depth()==2 and pad().circle~=nil and WC.Mouse()==false)
         guide()
         step("Down","ref:Starts:quest:8307")
@@ -129,27 +129,27 @@ fn back_in_combat() {
 fn first_frame_tabs() {
     book(&[r#"
         warm()
-        Mode(true); frames(6)
-        WC.Pages.ShowTab("Chat"); frames(6)
+        Mode(true); WaitSettled(0.05)
+        WC.Pages.ShowTab("Chat"); WaitSettled(0.05)
         local d0 = U.draws
         WC.Pages.ShowTab("Compendium")
         local fp0 = ScreenFingerprint()
         assert(U.page:IsVisible() and not loading(), "mouse Chat -> Compendium should settle on press")
         assert(U.laidW == U.body:GetWidth() and U.laidH == U.body:GetHeight(), "body layout stale on press")
-        frames(6)
+        WaitSettled(0.05)
         assert(U.draws == d0 + 1, "unexpected post-press redraw after Chat -> Compendium: " .. (U.draws - d0))
         assert(ScreenFingerprint() == fp0, "screen changed after Chat -> Compendium press")
 
         local tx = HarvestChecklist.JournalTx()
         local wasRestored = tx and tx.restored
         if tx then tx.restored = true end
-        WC.Pages.ShowTab("Counter"); frames(6)
+        WC.Pages.ShowTab("Counter"); WaitSettled(0.05)
         d0 = U.draws
         WC.Pages.ShowTab("Compendium")
         fp0 = ScreenFingerprint()
         assert(not loading() and not HarvestChecklist.BookStore.pending("model:" .. tostring(U.reader)),
             "restored Counter -> Compendium(home) should settle on press")
-        frames(6)
+        WaitSettled(0.05)
         assert(U.draws == d0 + 1 and ScreenFingerprint() == fp0, "restored Home changed after press")
 
         open(P.list("zone", 1451, "Silithus")); settled()
@@ -158,16 +158,16 @@ fn first_frame_tabs() {
         assert(U.model.chip == "vendor" and not loading(), "zone chip all -> vendor should settle on press")
         frames(1)
         local fp1 = ScreenFingerprint()
-        frames(6)
+        WaitSettled(0.05)
         assert(U.draws == d0 + 1 and ScreenFingerprint() == fp1, "zone chip changed after first frame")
 
-        Mode(false); frames(6)
-        WC.Pages.ShowTab("Chat"); frames(6)
+        Mode(false); WaitSettled(0.05)
+        WC.Pages.ShowTab("Chat"); WaitSettled(0.05)
         d0 = U.draws
         WC.Pages.ShowTab("Compendium")
         fp0 = ScreenFingerprint()
         assert(not loading(), "controller Chat -> Compendium(zone) should settle on press")
-        frames(6)
+        WaitSettled(0.05)
         assert(U.draws == d0 + 1 and ScreenFingerprint() == fp0, "controller Chat -> Compendium changed after press")
         if tx then tx.restored = wasRestored end
     "#])

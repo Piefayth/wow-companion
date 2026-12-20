@@ -33,18 +33,9 @@ a, mode = WC.Arrow.Display()
 assert(mode == words and not WC.Arrow.At() and not PROVIDED.arrived(), mode)
 local before = plans
 Player.north = 655
-local prev, settled
-for _ = 1, 120 do
-    tick()
-    a, mode = WC.Arrow.Display()
-    if #Jobs == 0 and not (a.search or a.continue or a.pending or a.retryWait) then
-        local sig = table.concat({ plans, tostring(mode), tostring(WC.Arrow.At() ~= nil), tostring(PROVIDED.arrived()) }, ":")
-        if sig == prev then settled = true break end
-        prev = sig
-    else
-        prev = nil
-    end
-end
-assert(settled, "floor_unknown did not settle within 120 frames")
+SettleArrow(tick, function()
+    local _, current = WC.Arrow.Display()
+    return table.concat({ plans, tostring(current), tostring(WC.Arrow.At() ~= nil), tostring(PROVIDED.arrived()) }, ":")
+end, function() return a.search or a.continue or a.pending or a.retryWait end)
 a, mode = WC.Arrow.Display()
 assert(plans > before and mode == words and not PROVIDED.arrived(), "not planned again after a move")

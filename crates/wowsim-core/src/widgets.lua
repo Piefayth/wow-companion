@@ -99,7 +99,14 @@ local function resize(f)
         end
     end
 end
-local function getTimers() return timers end
+local function pendingTimer()
+    for _,t in ipairs(timers) do
+        if t.n and not t.cancelled then
+            local info=debug.getinfo(t.src,"S")
+            return "timer "..info.short_src..":"..info.linedefined
+        end
+    end
+end
 local function tick(dt)
     elapsed=elapsed+dt
     local list=listeners.OnUpdate or {}
@@ -619,5 +626,5 @@ local function keyboard(key,text)
 end
 
 model=SIM_INSTALL_SECURITY(M,explicitFrames,take("Protect"),allWidgets)
-return {tick=tick,timers=getTimers,resetTime=resetTime,event=event,trigger=trigger,click=click,mouse=mouse,keyboard=keyboard,
+return {tick=tick,pendingTimer=pendingTimer,resetTime=resetTime,event=event,trigger=trigger,click=click,mouse=mouse,keyboard=keyboard,
     guard=model.guard,secure=model.arm,combat=model.combat}

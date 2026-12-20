@@ -6,20 +6,18 @@ local nav, api, src = PROVIDED.nav, PROVIDED.compendium, PROVIDED.itemSource
 
 local function settle()
     S.sliceEnd = math.huge
-    local prev
-    for i = 1, 300 do
-        S.solve()
-        S.resolve()
-        TICK(0.05, true)
-        if S.claimsReady() and X.built and not next(S.jobs) then
-            local sig = (S.solves or 0) .. ":" .. tostring(X.built)
-            if sig == prev then return end
-            prev = sig
-        else
-            prev = nil
-        end
-    end
-    error("roles fixture did not settle within 300 frames")
+    debug.getregistry().settle.run({
+        limit = 300,
+        step = function()
+            S.solve()
+            S.resolve()
+            TICK(0.05, true)
+        end,
+        pending = function()
+            if not S.claimsReady() or not X.built or next(S.jobs) then return "claims or index" end
+        end,
+        state = function() return S.solves or 0 end,
+    })
 end
 
 -- Plant K3: NPC 54 (Corina Steele) observed in Harvest with repair=false

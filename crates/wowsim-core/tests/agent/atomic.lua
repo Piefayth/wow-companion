@@ -384,13 +384,11 @@ for i,delay in ipairs({.3,.04,0}) do
     frame(delay)
     if i==3 then offset=t.scroll:GetVerticalScrollRange()-18 end
     queued(job,17+i,("A follow-up "):rep(16))
-    local prev
     for _ = 1, 60 do
         frame(1/60)
-        local sig = offset .. ":" .. t.scroll:GetVerticalScrollRange() .. ":" .. tostring(t.height)
-        if sig == prev then break end
-        prev = sig
+        if not t.edit then break end
     end
+    assert(not t.edit, "follow-up did not finish scrolling")
     assert(offset==t.scroll:GetVerticalScrollRange(),
         ("follow-up %d left %.2f clipped"):format(i,t.scroll:GetVerticalScrollRange()-offset))
     start(job,23)

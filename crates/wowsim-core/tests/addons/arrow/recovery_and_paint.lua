@@ -28,19 +28,10 @@ local function tick(dt)
 end
 local a
 local function settle(dt)
-    local prev
-    for _ = 1, 60 do
-        tick(dt)
-        if #Jobs == 0 and not (a.search or a.continue or a.pending or a.retryWait) then
-            local r = ROUTES[#ROUTES]
-            local sig = table.concat({ plans, tostring(a.way ~= nil), tostring(a.way and a.way.hx), tostring(a.none), tostring(r and r.lines ~= false) }, ":")
-            if sig == prev then return end
-            prev = sig
-        else
-            prev = nil
-        end
-    end
-    error("recovery_and_paint did not settle within 60 frames")
+    SettleArrow(function() tick(dt) end, function()
+        local r = ROUTES[#ROUTES]
+        return table.concat({ plans, tostring(a.way and a.way.hx), tostring(a.none), tostring(r and r.lines ~= false) }, ":")
+    end, function() return a.search or a.continue or a.pending or a.retryWait end)
 end
 PROVIDED.aim(3000, 0, 0, "Rec")
 for i = 1, 60 do local k, v = debug.getupvalue(WC.Arrow.Display, i); if k == "aim" then a = v; break end end

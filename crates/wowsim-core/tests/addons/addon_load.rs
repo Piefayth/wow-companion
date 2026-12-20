@@ -2,7 +2,7 @@ use super::fixtures::{addon, install, simulator, spec};
 use serde_json::{Value, json};
 use std::{
     env, fs,
-    io::{self, Write},
+    io,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -230,15 +230,14 @@ fn load_all() -> Result<()> {
     const OTHER: &str = "WOWSIM_RELOAD_CHECKOUT";
     if let Some(dir) = env::var_os(OTHER) {
         let dir = PathBuf::from(dir);
-        let mut input: Value = serde_json::from_str(&io::read_to_string(io::stdin())?).unwrap();
-        let maps = input["maps"].take();
-        let names = input["names"].take();
+        let (names, maps): (Value, Value) =
+            serde_json::from_reader(io::stdin()).unwrap();
         let metrics = reload(&dir.join("addon"), None, Some(maps), || Ok(names))?;
         fs::write(dir.join("metrics.json"), metrics.to_string())?;
         return Ok(());
     }
     // Scan the client once while both processes read their own addon manifests.
-    let ui = std::thread::spawn(|| -> Result<(Value, Value)> { Ok((client_names()?, client_maps(None)?)) });
+    let ui = std::thread::spawn(|| -> Result<_> { Ok((client_names()?, client_maps(None)?)) });
     let checkout = Checkout::new()?;
     let mut child = Command::new(env::current_exe()?)
         .env(OTHER, &checkout.0)
@@ -246,11 +245,7 @@ fn load_all() -> Result<()> {
         .args(["--exact", "addon_load::load_all"])
         .spawn()?;
     let (names, maps) = ui.join().unwrap()?;
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(&serde_json::to_vec(&json!({"names": names, "maps": maps})).unwrap())?;
+    serde_json::to_writer(child.stdin.take().unwrap(), &(&names, &maps)).unwrap();
     let here = reload(addon(), None, Some(maps), || Ok(names));
     let status = child.wait()?;
     let here = here?;
