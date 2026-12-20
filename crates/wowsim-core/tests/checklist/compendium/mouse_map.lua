@@ -4,7 +4,7 @@ local e = stores.E
 MOUSE = true
 p:Show()
 WowCompanionCompendium.BookMode(1)
-for i=1,100 do p.scripts.OnUpdate(p, 0.6) end
+SETTLE(0.6, 300)
 local x, y = 100, 120
 local m = stores.frame()
 GetCursorPosition = function() return x, 300-y end

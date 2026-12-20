@@ -147,7 +147,7 @@ fn layerswap() {
             &specs(&dir, |n| n == "LayerSwap"),
             &["LayerSwap"],
             false,
-            "Slash('/ls') Tick(.1)",
+            "Slash('/ls') Settle(.1)",
         )
     }
 }
@@ -158,7 +158,7 @@ fn dungeonnav() {
             &specs(&dir, |n| n == "DungeonNav"),
             &["DungeonNav"],
             false,
-            "Slash('/dnav') Tick(.1) Click('Razorclaw the Butcher') Tick(.05) Click('3D') Tick(.05)",
+            "Slash('/dnav') Settle(.1) Click('Razorclaw the Butcher') Settle(.05) Click('3D') Settle(.05)",
         )
     }
 }
@@ -176,7 +176,7 @@ fn polestar() {
             &names,
             false,
             &format!(
-                "assert(C_AddOns.LoadAddOn('Polestar_Nav_Kalimdor')) assert(C_AddOns.LoadAddOn('Polestar_Guides_Horde')) Tick(.1) Click('{label}') Tick(.1)"
+                "assert(C_AddOns.LoadAddOn('Polestar_Nav_Kalimdor')) assert(C_AddOns.LoadAddOn('Polestar_Guides_Horde')) Settle(.1) Click('{label}') Settle(.1)"
             ),
         );
     }
@@ -192,8 +192,8 @@ fn auctionator() {
             AuctionHouseFrame:Show()
             Event("PLAYER_INTERACTION_MANAGER_FRAME_SHOW",Enum.PlayerInteractionType.Auctioneer)
             Event("AUCTION_HOUSE_SHOW")
-            Tick(.2) Clean()
-            for _,tab in ipairs({"Shopping","Selling","Cancelling"}) do Click(tab) Tick(.05) end
+            Settle(.2)
+            for _,tab in ipairs({"Shopping","Selling","Cancelling"}) do Click(tab) Settle(.05) end
         "#,
         )
     }
@@ -212,17 +212,18 @@ fn ellesmere() {
         &eager,
         true,
         r#"
-        Tick(.2,4) Clean()
         EllesmereUIDB = EllesmereUIDB or {}
         EllesmereUIDB.setupWizardDone=true
         EllesmereUI._setupWizardDue=nil
         EllesmereUI._setupWizardActive=nil
         SlashCmdList.EUIOPTIONS("")
-        Tick(.05,6)
+        Settle(.05,function() return C_AddOns.IsAddOnLoaded("EllesmereUIOptions") and EllesmereUI:IsShown() end)
         assert(C_AddOns.IsAddOnLoaded("EllesmereUIOptions"))
         assert(EllesmereUI:IsShown())
         for _,label in ipairs({"Cooldown Manager","Unit Frames"}) do
-            Click(label) Tick(.05,3) assert(EllesmereUI:GetActivePage()~=nil)
+            Click(label)
+            Settle(.05,function() return EllesmereUI:GetActivePage()~=nil end)
+            assert(EllesmereUI:GetActivePage()~=nil)
         end
     "#,
     )
@@ -236,11 +237,11 @@ fn elvui() {
             &["ElvUI_Libraries", "ElvUI"],
             true,
             r#"
-        Tick(.2,8)
+        Settle(.2,function() return ElvUI[1].Initialized end)
         assert(ElvUI[1].Initialized)
         Clean()
         Slash("/ec")
-        Tick(.2,5)
+        Settle(.2,function() return C_AddOns.IsAddOnLoaded("ElvUI_Options") and ElvUI[1].Libs.AceConfigDialog.OpenFrames.ElvUI end)
         assert(C_AddOns.IsAddOnLoaded("ElvUI_Options"))
         assert(ElvUI[1].Libs.AceConfigDialog.OpenFrames.ElvUI~=nil)
     "#,
@@ -266,7 +267,7 @@ fn companion_stack() {
         "@controller",
         &json!(sc),
     ).unwrap();
-    sim.exec(r#"Tick(.1)
+    sim.exec(r#"Settle(.1)
 local controller = C_AddOns.GetAddOnLocalTable("SimpleController")
 assert(controller.Needed())
 local built = false

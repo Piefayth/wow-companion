@@ -133,3 +133,24 @@ function SELECT(b)
 	if was and was.scripts.OnLeave then was.scripts.OnLeave(was) end
 	if b and b.scripts.OnEnter then b.scripts.OnEnter(b) end
 end
+function SETTLE(dt, limit, shown)
+	return debug.getregistry().settle.run({
+		dt = dt or 0.6,
+		limit = limit,
+		step = function(_, d) TICK(d, shown) end,
+		pending = debug.getregistry().settle.pending,
+		state = function()
+			local draws = WowCompanionCompendium and WowCompanionCompendium.BookUI and WowCompanionCompendium.BookUI.draws or 0
+			return draws .. ":" .. #(FRAMES or {})
+		end,
+	})
+end
+function UNTIL(cond, dt, limit, shown, what)
+	dt, limit = dt or 0.6, limit or 600
+	for frame = 1, limit do
+		if cond() then return frame - 1 end
+		TICK(dt, shown)
+	end
+	if cond() then return limit end
+	error((what or "condition") .. " did not settle within " .. limit .. " frames", 2)
+end

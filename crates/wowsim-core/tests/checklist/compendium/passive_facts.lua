@@ -1,9 +1,7 @@
 local c,p=HarvestChecklist,BOOKPAGE
 local u,n,S,R,PV,M=WowCompanionCompendium.BookUI,WowCompanionCompendium.BookNav,WC.Style,WowCompanionCompendium.BookList,WowCompanionCompendium.BookPreview,WowCompanionCompendium.BookMap
 p:Show()
-for i=1,150 do
-    TICK(0.6)
-end
+SETTLE(0.6, 300)
 local function inRun(slot)
     for _,run in ipairs(R.runs() or {}) do
         if slot.top>=run.top and slot.top+slot.h<=run.top+run.h then return true end

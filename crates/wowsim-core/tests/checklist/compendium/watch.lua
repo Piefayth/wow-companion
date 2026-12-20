@@ -25,10 +25,10 @@ VIEWS = function()
 	for i, mode in ipairs(WowCompanionCompendium.BookModes) do
 		if mode.set == "nearby" or mode.set == "todo" then
 			WowCompanionCompendium.BookMode(i)
-			for _ = 1, 3 do TICK(1 / 60, true) end
+			SETTLE(1 / 60, 120, true)
 			for k = 1, #WowCompanionCompendium.BookList.stops() do
 				WowCompanionCompendium.BookList.choose(k)
-				for _ = 1, 3 do TICK(1 / 60, true) end
+				SETTLE(1 / 60, 120, true)
 				check(("%s %s, row %d"):format(mode.set, tostring(mode.filter), k))
 			end
 		end
@@ -94,7 +94,8 @@ local function watch(key, hasShape, hasHeat, limit, reloaded, within)
 		end
 		if shape and not out.shape then out.shape = i end
 		if heat and not out.heat then out.heat = i end
-		if (out.shape or not hasShape) and (out.heat or not hasHeat) and i > 60 then break end
+		if answered and (out.shape or not hasShape) and (out.heat or not hasHeat) and not working and not next(Store.jobs) then break end
+		if i == limit then problem("%s: map did not settle within %d frames", key, limit) end
 	end
 	out.answered = answered
 	local w = out.walks

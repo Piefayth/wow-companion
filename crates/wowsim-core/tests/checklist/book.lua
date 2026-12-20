@@ -1,9 +1,7 @@
 local C = HarvestChecklist
 local page = BOOKPAGE
 local UI, nav, B = WowCompanionCompendium.BookUI, WowCompanionCompendium.BookNav, C.Book
-local function frames(n, dt)
-	for _ = 1, n do TICK(dt or 0.6) end
-end
+local function frame(dt) TICK(dt or 0.6) end
 local problems, views = {}, {}
 local function problem(...) problems[#problems + 1] = string.format(...) end
 -- the page is one stop that walks its own cursor: Blizzard's is held on it in every direction,
@@ -99,8 +97,8 @@ local function under() return WowCompanionCompendium.BookList.items()[WowCompani
 -- frames until what the page shows has arrived (bounded: a stalled queue fails)
 local function settle(where)
 	for _ = 1, 400 do
-		if not C.BookStore.finding() then frames(1) return end
-		frames(1)
+		if not C.BookStore.finding() then frame() return end
+		frame()
 	end
 	problem("%s: still finding after 400 frames", where)
 end
@@ -298,7 +296,7 @@ local function check(where, press)
 			page.pad.crossDown()
 		end
 		local it = nav:Top().place.id ~= id and nav:Under() and nav:Under().cursor
-		frames(1)
+		frame()
 		if nav:Top().place.id ~= id then
 			depthSeen = math.max(depthSeen, nav:Depth())
 			trail(where .. " > " .. C.BookPlaces.name(nav:Top().place))
@@ -306,7 +304,7 @@ local function check(where, press)
 			if not page.pad.circle then problem("%s: no circle back from %s", where, C.BookPlaces.name(nav:Top().place))
 			else
 				page.pad.circle()
-				frames(1)
+				frame()
 				if nav:Top().place.id ~= id then problem("%s: circle went to %s", where, nav:Top().place.id) end
 				local now = under()
 				if not MOUSE and not (now and now.key == it) then problem("%s: back, the cursor on %s, it went in through %s", where, tostring(now and now.key), tostring(it)) end
@@ -321,14 +319,14 @@ end
 -- the window, which has the controller's focus
 WINDOW = CreateFrame("Frame")
 page:Show()
-frames(3)
+SETTLE()
 -- the page at the three window sizes with the controller, the default with the mouse
 local SIZES = { { false, 740, 400 }, { false, 530, 254 }, { false, 950, 600 }, { true, 740, 400 } }
 local function size(w, h)
 	page.w, page.h = w, h
 	UI.page.host.head.w, UI.chipBar.w, UI.body.w, UI.body.h, UI.shift.w, UI.shift.h = w, w, w, h - 48, w, h - 48
 	UI.lay()
-	frames(1)
+	frame()
 end
 -- a list's chips: every one shown within its row (Style.Chips lays them on lines), the body under them
 local function chipsFit(where)
@@ -356,7 +354,7 @@ for _, pass in ipairs(SIZES) do
 	size(pass[2], pass[3])
 	for i = 1, #WowCompanionCompendium.BookModes do
 		WowCompanionCompendium.BookMode(i)
-		frames(1)
+		frame()
 		local where = ("%s %dx%d, %s"):format(MOUSE and "mouse" or "controller", pass[2], pass[3], bookSet() .. ":" .. tostring(nav:Top().filter))
 		check(where, pass[2] == 740)
 		chipsFit(where)
@@ -375,7 +373,7 @@ size(200, 400)
 local tallest = 0
 for i = 1, #WowCompanionCompendium.BookModes do
 	WowCompanionCompendium.BookMode(i)
-	frames(1)
+	frame()
 	tallest = math.max(tallest, chipsFit("narrow 200, " .. bookSet()) or 0)
 end
 if tallest <= WC.Style.CHIP_H then problem("narrow 200: no list's chips took a second line (%d tall)", tallest) end
@@ -394,15 +392,15 @@ do
 	end
 	for side, id in pairs(picks) do
 		UI.push(C.BookPlaces.thing(side .. "known:" .. id))
-		frames(1)
+		frame()
 		thingPage(side .. "known:" .. id)
-		for i = 1, #WowCompanionCompendium.BookList.stops() do WowCompanionCompendium.BookList.choose(i) frames(1) end
+		for i = 1, #WowCompanionCompendium.BookList.stops() do WowCompanionCompendium.BookList.choose(i) frame() end
 		while nav:Depth() > 1 do UI.pop() end
 	end
 end
 -- Home: the doors and the needs' tiles; across the tiles left and right, the doors up and down
 WowCompanionCompendium.BookMode(#WowCompanionCompendium.BookModes)
-frames(1)
+frame()
 settle("home")
 if nav:Depth() ~= 1 then problem("home: depth %d", nav:Depth()) end
 local tiles = 0
@@ -434,7 +432,7 @@ for _, b in ipairs(shown()) do
 				problem("home: the %s tile says %q with %s unchecked here", it.pick.key, tostring(it.right), tostring(near.e.npc or near.e.object))
 			end
 			WowCompanionCompendium.BookList.choose(b.stop)
-			frames(1)
+			frame()
 			local said = {}
 			for _, f in ipairs(WowCompanionCompendium.BookPreview.facts()) do if f.shown and f.text then said[#said + 1] = f.text end end
 			said = table.concat(said, "|")
@@ -495,14 +493,14 @@ end
 -- a trail too long for its band folds its middle, never the first or the current
 do
 	WowCompanionCompendium.BookMode(1)
-	frames(1)
+	frame()
 	for _ = 1, 3 do
 		for i = 1, #WowCompanionCompendium.BookList.stops() do
 			local it = WowCompanionCompendium.BookList.items()[WowCompanionCompendium.BookList.stops()[i]]
 			if it.dest and it.dest.place.id ~= nav:Top().place.id then
 				WowCompanionCompendium.BookList.choose(i)
 				page.pad.crossDown()
-				frames(1)
+				frame()
 				break
 			end
 		end
@@ -525,11 +523,11 @@ end
 -- Unwalked goes to the nearest unwalked ground, its band saying so; the fog drawn where any is
 do
 	WowCompanionCompendium.BookMode(1)
-	frames(1)
+	frame()
 	settle("map")
 	local listId = nav:Top().place.id
 	assert(BOOK_VERB(page, "Map"))()
-	frames(1)
+	frame()
 	if nav:Top().place.kind ~= "map" then problem("Nearby's Map entry did not open")
 	else
 		stopShown("the Map")
@@ -556,21 +554,21 @@ do
 			end
 			local key = WowCompanionCompendium.BookMap.chosen().key
 			page.pad.crossDown()
-			frames(1)
+			frame()
 			if nav:Top().place.kind ~= "thing" then problem("cross on the Map's thing opened no page") end
 			page.pad.circle()
-			frames(1)
+			frame()
 			if nav:Top().place.kind ~= "map" or WowCompanionCompendium.BookMap.chosen().key ~= key then problem("back to the Map, the thing chosen was lost") end
 			page.pad.circle()
-			frames(1)
+			frame()
 			if nav:Top().place.id ~= listId then problem("circle from the Map did not go back to the list") end
 			if not (under() and under().key == key) then problem("back from the Map, the list's cursor not on %s (on %s)", key, tostring(under() and under().key)) end
 			assert(BOOK_VERB(page, "Map"))()
-			frames(1)
+			frame()
 		end
 		if nav:Top().place.kind == "map" then
 			assert(BOOK_VERB(page, "Unwalked"))()
-			frames(1)
+			frame()
 			if WowCompanionCompendium.BookMap.ground() then
 				GROUNDED = true
 				local said
@@ -592,8 +590,7 @@ end
 -- running nothing (no work at rest)
 local E = WowCompanionCompendium.BookMap.E
 WowCompanionCompendium.BookMode(1)
-frames(2)
-settle("an ease")
+SETTLE()
 local a, b
 for i, idx in ipairs(WowCompanionCompendium.BookList.stops()) do
 	local it = WowCompanionCompendium.BookList.items()[idx]
@@ -663,13 +660,13 @@ if a then
 	while E.easing and n < 120 do tick() n = n + 1 end
 	if E.easing then problem("walking: the ease still running %d frames after the player stopped", n) end
 	C_Map.GetPlayerMapPosition = was
-	frames(2)
+	SETTLE()
 end
 -- The slide: a push comes in from the right, a pop from the left, over a few frames, ending still;
 -- a change of filter does not slide
 do
 	WowCompanionCompendium.BookMode(1)
-	frames(1)
+	frame()
 	local it
 	for i = 1, #WowCompanionCompendium.BookList.stops() do
 		if WowCompanionCompendium.BookList.items()[WowCompanionCompendium.BookList.stops()[i]].dest then WowCompanionCompendium.BookList.choose(i) it = true break end
@@ -694,15 +691,13 @@ do
 end
 -- A creature never seen before, recorded while the cursor is on a row: the cursor stays on it
 WowCompanionCompendium.BookMode(1)
-frames(1)
+frame()
 settle("a new creature")
 local it = under()
 if it and it.e then
 	local key = it.key
 	HARVEST_ON({ kind = "unit", via = "plate", npc = 990, level = 3, class = "normal", reaction = 2, map = MAP, x = 1, y = 1 })
-	frames(3)
-	settle("a new creature")
-	frames(2)
+	SETTLE()
 	local now = under()
 	if not (now and now.key == key) then problem("a new creature moved the cursor off %s", key) end
 	-- (a thing new to the list goes after the rows held)
@@ -719,7 +714,7 @@ for _ = 1, 10 do
 			for _ = 1, 5 do HARVEST_ON({ kind = "unit", via = "plate", npc = e.npc, map = MAP, x = 400, y = 600, reaction = 5 }) end
 		end
 	end
-	frames(1)
+	frame()
 end
 settle("churn")
 local solves = C.BookStore.solves - before
@@ -728,7 +723,7 @@ if solves > creatures * 11 + 5 then problem("churn: %s", CHURN) end
 -- A live record of every creature listed while the cursor is on a row: the rows before stay as
 -- they were, the cursor on its thing
 WowCompanionCompendium.BookMode(1)
-frames(1)
+frame()
 settle("live")
 if #WowCompanionCompendium.BookList.stops() > 0 then
 	WowCompanionCompendium.BookList.choose(#WowCompanionCompendium.BookList.stops())
@@ -738,7 +733,7 @@ if #WowCompanionCompendium.BookList.stops() > 0 then
 		local e = WowCompanionCompendium.BookList.items()[idx].e
 		if e and e.npc then HARVEST_ON({ kind = "unit", via = "plate", npc = e.npc, map = MAP, x = 400, y = 600, reaction = 5 }) end
 	end
-	frames(3)
+	SETTLE()
 	local now = table.concat(keys(), ",")
 	if now:sub(1, #was) ~= was then problem("a live record moved the list: %s, was %s", now, was) end
 	if under().key ~= cur then problem("a live record moved the cursor off %s", cur) end
@@ -751,7 +746,7 @@ local m = C.Map(MAP)
 local aimedOne
 for i = 1, #WowCompanionCompendium.BookModes do
 	WowCompanionCompendium.BookMode(i)
-	frames(1)
+	frame()
 	settle("an aim")
 	for s, idx in ipairs(WowCompanionCompendium.BookList.stops()) do
 		local r = WowCompanionCompendium.BookList.items()[idx]
@@ -768,7 +763,7 @@ if aimedOne then
 	local was = C_Map.GetPlayerMapPosition
 	local function stand(dx)
 		C_Map.GetPlayerMapPosition = function(map) if map == MAP then return { x = (s.x + dx) / m.w, y = s.y / m.h } end end
-		frames(2)
+		SETTLE()
 	end
 	-- Pins alone cannot certify a floor, even at the final spot.
 	stand(C.Places.WINDOW + 3)
@@ -780,12 +775,12 @@ if aimedOne then
 	for _, t in ipairs(SAID) do assert(not t:find("you're there", 1, true)) end
 	local arrived = WC.Aim.Arrived
 	WC.Aim.Arrived = function(owner, id) return owner=="compendium" and id==key end
-	frames(1)
+	frame()
 	WC.Aim.Arrived = arrived
 	assert(not WC.Aim.Holds("compendium", key) and SAID[#SAID]:find("you're there", 1, true))
 	C_Map.GetPlayerMapPosition = was
 	WC.Aim.Release("compendium")
-	frames(2)
+	SETTLE()
 elseif WEST then
 	problem("no spot to aim at")
 end
@@ -804,7 +799,7 @@ do
 	local was = C_Map.GetPlayerMapPosition
 	local function stand(x, y)
 		C_Map.GetPlayerMapPosition = function(map) if map == MAP then return { x = x / m.w, y = y / m.h } end end
-		frames(1)
+		frame()
 	end
 	local function said(pat)
 		for _, t in ipairs(SAID) do if t:find(pat) then return t end end
@@ -922,8 +917,8 @@ do
 						end
 						local function waitCrown()
 							for _ = 1, 40 do
-								frames(1)
-								if not (GD.cur and GD.cur.making) then frames(1) break end
+								frame()
+								if not (GD.cur and GD.cur.making) then frame() break end
 							end
 						end
 						GD.start({ e = e4, map = MAP, name = "Four" })
@@ -1038,10 +1033,10 @@ do
 			HARVEST_ON({ kind = "session", character = HarvestCharacterDB.id, start = "chunk", schema = 25, time = NOW })
 			HARVEST_ON({ kind = "trainer", npc = 13, map = MAP, x = sx / m.w * 1000, y = sy / m.h * 1000 })
 			NOW = NOW + 3600
-			frames(1)
+			frame()
 			if not GD.cur then problem("the guide let go on a record from before it began") end
 			HARVEST_ON({ kind = "trainer", npc = 13, map = MAP, x = sx / m.w * 1000, y = sy / m.h * 1000 })
-			frames(1)
+			frame()
 			if GD.cur or WC.Aim.Holds("compendium") then problem("the guide held on after the player opened the thing's window") end
 			if not said("Thirteen: you're there") then problem("the guide, the thing's window open, did not say so (said %s)", table.concat(SAID, " | ")) end
 		end
@@ -1050,7 +1045,7 @@ do
 	if WEST and (GUIDED or 0) < 2 then problem("the guide's area and spots were not both walked through") end
 	if WEST and (HEATED or 0) < 1 then problem("the guide never walked an area's heat") end
 	C_Map.GetPlayerMapPosition = was
-	frames(1)
+	frame()
 end
 -- A place drawn as its true shape (the player, 2026-12-04: "a true shape with optional heat map and
 -- borders opaque but inner translucent"): the chosen creature known by an area alone (planted 4)
@@ -1100,7 +1095,7 @@ do
 	local at
 	for i = 1, #WowCompanionCompendium.BookModes do
 		WowCompanionCompendium.BookMode(i)
-		frames(1)
+		frame()
 		settle("a shape")
 		for s, idx in ipairs(WowCompanionCompendium.BookList.stops()) do
 			local r = WowCompanionCompendium.BookList.items()[idx]
@@ -1112,7 +1107,7 @@ do
 		WowCompanionCompendium.BookList.choose(at)
 		-- its layers laid in the page's slice, a few frames
 		for _ = 1, 200 do
-			frames(1)
+			frame()
 			local n = SH.counts or {}
 			if (n.fills or 0) > 0 and (n.lines or 0) > 0 then break end
 		end
@@ -1131,7 +1126,7 @@ do
 			-- made in what is left of a frame's slice after the page's own work: frames at the game's pace
 			heat()
 			for _ = 1, 600 do
-				frames(1, 1 / 60)
+				frame(1 / 60)
 				if ((SH.counts or {}).heats or 0) > 0 then break end
 			end
 			if ((SH.counts or {}).heats or 0) == 0 then problem("Heat put no heat map over planted creature 4's area") end
@@ -1147,7 +1142,7 @@ do
 			end
 			assert(BOOK_VERB(page, "Heat") and not page.pad.stick)
 			heat()
-			frames(1)
+			frame()
 			if ((SH.counts or {}).heats or 0) ~= 0 then problem("Heat again left the heat map on") end
 		end
 	elseif WEST then
@@ -1194,16 +1189,16 @@ do
 		-- unmade in its answer and in the geometry the map draws (held strongly while the page asks for it)
 		for _, p in ipairs({ p7, C.BookStore.places["7:" .. MAP] or p7 }) do p.tiers, p.sure, p.weak = nil, nil, nil end
 		UI.push(C.BookPlaces.thing("npc:7"))
-		frames(1)
+		frame()
 		for s = 1, math.max(1, #WowCompanionCompendium.BookList.stops()) do
 			if #WowCompanionCompendium.BookList.stops() > 0 then WowCompanionCompendium.BookList.choose(s) end
 			local it = WowCompanionCompendium.BookList.items()[WowCompanionCompendium.BookList.stops()[s] or 0]
-			frames(1, 1 / 60)
+			frame(1 / 60)
 			local own = (it and it.e and it.map and it.e ~= e7) or WowCompanionCompendium.BookPreview.chart():IsShown()
 			if not own then
 				local shown = false
 				for _ = 1, 3000 do
-					frames(1, 1 / 60)
+					frame(1 / 60)
 					local pl = C.BookStore.placeOf(e7, MAP)
 					for _, w in ipairs(WowCompanionCompendium.BookMap.laid.want or {}) do
 						-- its Weakly ground drawn, or the map's one shape holding it (BookMap's WowCompanionCompendium.BookMap.WHERE)
@@ -1221,7 +1216,7 @@ do
 			if r == busy then table.remove(C.BookStore.loading.R, i) break end
 		end
 		page.pad.circle()
-		frames(2)
+		SETTLE()
 	end
 end
 -- Activate Home's Search row, then check indexed words, partial names, ranked results,
@@ -1238,15 +1233,15 @@ do
 		if not (UI.editor.typing and UI.editor.box:IsVisible()) then return problem("find: cannot type %q without the editor", text) end
 		UI.editor.box:SetText(text)
 		UI.editor.box.scripts.OnTextChanged(UI.editor.box)
-		frames(1)
+		frame()
 		local n = 0
 		while (FX.job or FX.regrow or not FX.built) and n < 400 do
 			if #WowCompanionCompendium.BookList.stops() < 1 then problem("find: typing %q emptied the list while it was scored", text) end
-			frames(1)
+			frame()
 			n = n + 1
 		end
 		if FX.job then problem("find: %q never finished scoring", text) end
-		frames(1)
+		frame()
 	end
 	local typedAt = 0
 	local worded = false
@@ -1255,14 +1250,14 @@ do
 		size(sz[1], sz[2])
 		SimpleControllerKeyboard = { Edit = function() error("Search opened the optional keyboard") end }
 		WowCompanionCompendium.BookMode(findMode)
-		frames(1)
+		frame()
 		settle("find")
 		local where = ("find %dx%d"):format(sz[1], sz[2])
 		local b = box()
 		if not b then problem("%s: no search row", where) break end
 		WowCompanionCompendium.BookList.choose(b.stop)
 		page.pad.crossDown()
-		frames(1)
+		frame()
 		if not (UI.editor.typing and UI.editor.box:IsVisible()) then problem("%s: Cross did not open the Search editor", where) break end
 		if bookSet() ~= "home" then problem("%s: the search pushed a place (%s)", where, tostring(bookSet())) end
 		local tried = 0
@@ -1309,26 +1304,26 @@ do
 		local kept = FX.query
 		-- the window closed with the box up: the box goes with its row, the words kept
 		page.shown = false
-		frames(1)
+		frame()
 		if UI.editor.typing or UI.editor.box.shown or FX.query ~= kept then problem("%s: the box stayed, or lost the words, when the window closed", where) end
 		page.shown = true
-		frames(1)
+		frame()
 		page.pad.crossDown()
 		if not UI.editor.typing then problem("%s: Search did not reopen for Enter", where) end
 		UI.editor.box.scripts.OnEnterPressed(UI.editor.box)
-		frames(1)
+		frame()
 		if UI.editor.typing or FX.query ~= kept or UI.editor.box.shown then problem("%s: letting the box go lost the words or left the box", where) end
 		if bookSet() ~= "home" then problem("%s: the matches are not on Home", where) end
 		if kept ~= "" then
 			page.pad.circle()
-			frames(1)
+			frame()
 			if FX.query ~= "" then problem("%s: circle left the words %q", where, FX.query) end
 			local doors
 			for _, it in ipairs(WowCompanionCompendium.BookList.items()) do if it.key == "home:here" then doors = true end end
 			if not doors then problem("%s: circle did not bring Home's own rows back", where) end
 		end
 		FX.search("")
-		frames(1)
+		frame()
 	end
 	if typedAt == 0 and next(FX.ix.entries) then problem("find: nothing typed") end
 	-- Native mouse entry also works without the optional keyboard.
@@ -1336,28 +1331,28 @@ do
 	MOUSE = true
 	size(740, 400)
 	WowCompanionCompendium.BookMode(findMode)
-	frames(1)
+	frame()
 	local b = box()
 	if not b then problem("find, mouse: no search row") else
 		b.scripts.OnClick(b, "LeftButton")
 		if not UI.editor.typing then problem("find, mouse: a click on the search row did not type") end
 		type_("a")
 		UI.editor.box.scripts.OnEscapePressed(UI.editor.box)
-		frames(1)
+		frame()
 		if UI.editor.typing or FX.query ~= "" then problem("find, mouse: Escape left %q", FX.query) end
 	end
 	MOUSE = false
-	frames(1)
+	frame()
 	-- the needs (Home's tiles): each a List of exactly what answers it; circle back to it
 	WowCompanionCompendium.BookMode(findMode)
-	frames(1)
+	frame()
 	local firstBefore = FX.HomePicks()[1].key
 	FX.SetHomePick(1, "battlemaster")
 	if FX.HomePicks()[1].key ~= firstBefore then problem("find: browse-only battlemaster entered Home nearest grid") end
 	for _, p in ipairs(FX.HOME_PICKS) do
 		FX.SetHomePick(1,p.key)
 		WowCompanionCompendium.BookMode(findMode)
-		frames(1)
+		frame()
 		local at
 		for s, idx in ipairs(WowCompanionCompendium.BookList.stops()) do if WowCompanionCompendium.BookList.items()[idx].pick == p then at = s end end
 		-- each thing answers a need yes, no, or is unchecked (a fact of it no record has said, Book's
@@ -1382,7 +1377,7 @@ do
 			WowCompanionCompendium.BookList.choose(at)
 			local key = under().key
 			page.pad.crossDown()
-			frames(1)
+			frame()
 			settle("pick " .. p.key)
 			local got, head = 0, nil
 			for _, r in ipairs(WowCompanionCompendium.BookList.items()) do
@@ -1401,7 +1396,7 @@ do
 			if got ~= n then problem("find: the %s need listed %d, %d answer it", p.key, got, n) end
 			if n > 0 then PICKED = (PICKED or 0) + 1 end
 			page.pad.circle()
-			frames(1)
+			frame()
 			if not (under() and under().key == key) then problem("find: back from the %s need, the cursor not on it", p.key) end
 		end
 	end
@@ -1419,7 +1414,7 @@ if WEST and not GROUNDED then problem("the Map never went to unwalked ground") e
 if WEST then
 	nav:Reset()
 	UI.push(C.BookPlaces.chart(101))
-	frames(1)
+	frame()
 	local said = {}
 	for _, f in ipairs(WowCompanionCompendium.BookPreview.facts()) do if f.shown then said[#said + 1] = f.text end end
 	local band = table.concat(said, " | ")
@@ -1437,14 +1432,14 @@ if WEST then
 	if not none and not WowCompanionCompendium.BookPreview.chart().shown then problem("the Chart: no chart drawn") end
 	stopShown("the Chart")
 	page.pad.circle()
-	frames(1)
+	frame()
 	if nav:Depth() ~= 1 then problem("the Chart: circle left the stack %d deep", nav:Depth()) end
 end
 if WEST then
 	local backed = 0
 	local from = { key = "test:selling", tab = "Auction", trail = { "Auction", "Sell" }, back = function() backed = backed + 1 end }
 	WowCompanionCompendium.OpenFrom(from, "npc:8")
-	frames(1)
+	frame()
 	local got = {}
 	for _, b in ipairs(UI.header.trail.buttons) do if b.shown then got[#got + 1] = b.text.text end end
 	local said = table.concat(got, " > ")
@@ -1453,13 +1448,13 @@ if WEST then
 	for _, p in ipairs(page.pad.prompts()) do if p[1] == "PAD2" then back = p[2] end end
 	if back ~= "Sell" then problem("a tool's link: circle says %s, not the tool's place", tostring(back)) end
 	page.pad.circle()
-	frames(1)
+	frame()
 	if backed ~= 1 or nav:Depth() ~= 1 then problem("a tool's link: circle handed back %d times, the stack %d deep", backed, nav:Depth()) end
 	-- a crumb of the tool's hands back too
 	WowCompanionCompendium.OpenFrom(from, "npc:8")
-	frames(1)
+	frame()
 	for _, b in ipairs(UI.header.trail.buttons) do if b.shown and b.text.text == "Auction" then b.scripts.OnClick(b) break end end
-	frames(1)
+	frame()
 	if backed ~= 2 or nav:Depth() ~= 1 then problem("a tool's link: its crumb handed back %d times in all, the stack %d deep", backed, nav:Depth()) end
 end
 page.shown = false

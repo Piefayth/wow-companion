@@ -26,14 +26,21 @@ local function tick(dt)
     ARROW_FRAME:OnUpdate(dt or 1/60)
     RunJobs()
 end
+local a
+local function settle(dt)
+    SettleArrow(function() tick(dt) end, function()
+        local r = ROUTES[#ROUTES]
+        return table.concat({ plans, tostring(a.way and a.way.hx), tostring(a.none), tostring(r and r.lines ~= false) }, ":")
+    end, function() return a.search or a.continue or a.pending or a.retryWait end)
+end
 PROVIDED.aim(3000, 0, 0, "Rec")
-for i = 1, 4 do tick() end
-local a; for i = 1, 60 do local k, v = debug.getupvalue(WC.Arrow.Display, i); if k == "aim" then a = v; break end end
+for i = 1, 60 do local k, v = debug.getupvalue(WC.Arrow.Display, i); if k == "aim" then a = v; break end end
+settle()
 assert(a.none == "no way" and plans == 1)
 -- 1. Moving onto another sample without stopping retries after rate-limit cooldown
 allowWay = true
 p.north = 2
-for i = 1, 4 do tick(0.5) end
+settle(0.5)
 assert(plans == 2 and a.way and a.way.hx == 50, "moving 'no way' did not recover without stopping")
 -- Withdraw the invalid line and republish it on rejoining.
 assert(a.way.line and a.way.line.from == true)
@@ -73,6 +80,6 @@ ARROW_FRAME:OnEvent("PLAYER_LEAVING_WORLD")
 tick()
 assert(not a.way)
 ARROW_FRAME:OnEvent("PLAYER_ENTERING_WORLD")
-for i = 1, 4 do tick() end
+settle()
 assert(plans > pBefore and a.way, "PLAYER_ENTERING_WORLD left loading latched true")
 PROVIDED.release()

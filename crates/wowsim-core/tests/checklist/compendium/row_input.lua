@@ -12,9 +12,7 @@ WC.Pointed = function(frames)
     end
 end
 p:Show(); WowCompanionCompendium.BookMode(1)
-for i=1,100 do
-    TICK(0.6)
-end
+SETTLE(0.6, 300)
 -- the lamp (b.isLit) is the controller's cursor or the thing the mouse selected (its preview's); every
 -- row has the faint hover light (Style.RowHover) (the player, 2026-12-08: a thing is selected by a
 -- click and stays lit, hover lights faintly; Open or a double-click goes in; a place is a door)

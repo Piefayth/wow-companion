@@ -21,7 +21,7 @@ fn chat(setup: &str, check: impl Fn(&mut Session, bool)) {
                 s.sim.event("LOADING_SCREEN_ENABLED", ())?;
                 s.sim.event("LOADING_SCREEN_DISABLED", ())?;
             }
-            s.tick(0.05, 12)?;
+            s.run_until_settled(0.05, 120)?;
             assert_eq!(s.lua("return WC.Stream.State().armed"), armed);
             check(s, armed);
             s.clean();

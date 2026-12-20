@@ -12,7 +12,7 @@ local function fire(b, ev, ...) local f = b:GetScript(ev) if f then f(b, ...) en
 MenuUtil = { CreateContextMenu = function(_, build)
 	build(nil, { CreateButton = function() end, CreateRadio = function() end, CreateTitle = function() end })
 end }
-frames(100)
+SETTLE(0.6, 300)
 local misses, doors = {}, 0
 local keys = {}
 for stop, b in pairs(rows.painted()) do

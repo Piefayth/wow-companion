@@ -48,7 +48,7 @@ local c=HarvestChecklist;local I=WowCompanionItems;local fx=c.BookIndex
         -- Compendium tab settles on item:424242 without waiting for global claimsDone
         BOOKPAGE:Show()
         WowCompanionCompendium.BookUI.push(c.BookPlaces.thing("item:424242"))
-        tick(10)
+        UNTIL(function() return not c.BookStore.finding() and not WowCompanionCompendium.BookUI.waiting end, 0.6, 120, nil, "item:424242")
         assert(not c.BookStore.finding() and not WowCompanionCompendium.BookUI.waiting, "Compendium tab item page settles without claimsDone")
         c.BookStore.claimWork = origClaim
         -- The panel and Compendium use the same counts. Harvest supplies the recorded bank date.

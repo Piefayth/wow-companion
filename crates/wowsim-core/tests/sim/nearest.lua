@@ -33,13 +33,30 @@ local r = LM.nearestAll().inn
 assert(r.finding and r.near.e.npc == 15174 and not r.best)
 collectgarbage("collect")
 redraw()
-for i=1,20 do
-    TICK(1/60,true)
-    redraw()
-    if i==10 then
-        assert(LM.nearestAll().inn.best.e == inn)
-        inn.positionRev = 2
-        collectgarbage("collect")
-    end
+local function settleNearest()
+    debug.getregistry().settle.run({
+        dt = 1 / 60,
+        limit = 120,
+        step = function(_, d)
+            TICK(d, true)
+            redraw()
+        end,
+        pending = debug.getregistry().settle.pending,
+        state = function()
+            local r = LM.nearestAll().inn
+            local a = S.answers["claim:npc:999999:" .. map]
+            return table.concat({
+                tostring(r and r.finding),
+                tostring(r and r.best and r.best.e and r.best.e.npc),
+                tostring(a and a.rev),
+            }, ":")
+        end,
+    })
 end
-assert(S.answers["claim:npc:999999:" .. map].rev == 2)
+settleNearest()
+assert(LM.nearestAll().inn.best and LM.nearestAll().inn.best.e == inn)
+inn.positionRev = 2
+collectgarbage("collect")
+settleNearest()
+local a = S.answers["claim:npc:999999:" .. map]
+assert(a and a.rev == 2)
