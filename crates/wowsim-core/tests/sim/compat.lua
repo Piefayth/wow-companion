@@ -27,8 +27,14 @@ function Clean()
     assert(#SIM_LUA_ERRORS==0,table.concat(SIM_LUA_ERRORS,"\n"))
     if WC and WC.Problems then local p=WC.Problems()[1] if p then error(p.text) end end
 end
-function Tick(dt,n)
-    for i=1,n or 1 do TICK(dt,true) end
+local settle=debug.getregistry().settle
+function Settle(dt, ready)
+    settle.run({
+        dt=dt,
+        step=function(_, d) TICK(d,true) Clean() end,
+        pending=function() return settle.pending() or (ready and not ready() and "addon UI") end,
+        state=function() return #FRAMES end,
+    })
 end
 function Slash(cmd)
     for key,v in pairs(_G) do
@@ -70,5 +76,4 @@ SIM_LOGGED_IN=true
 Event("VARIABLES_LOADED")
 Event("PLAYER_LOGIN")
 Event("PLAYER_ENTERING_WORLD",true,false)
-Tick(1/60,3)
-Clean()
+Settle()

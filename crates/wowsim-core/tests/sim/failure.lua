@@ -17,7 +17,10 @@ for _ = 1, 200 do
 end
 assert(sawWaitBar, "expected Reading records wait bar to become visible before failure")
 assert(UI.model and UI.model.failed, "expected model failure fallback")
-for _ = 1, 10 do TICK(0.05, true) end
+for _ = 1, 120 do
+    TICK(0.05, true)
+    if not UI.wait:Active() and not UI.wait:Shown() and not UI.reader.state() then break end
+end
 C.BookListModel.of = origOf
 assert(boomCalls == 1, "expected single failure with no retry loop, got " .. boomCalls)
 assert(not UI.reader.state(), "expected cleared loader state, got " .. tostring(UI.reader.state()))

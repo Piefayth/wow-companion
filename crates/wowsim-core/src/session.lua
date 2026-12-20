@@ -127,6 +127,26 @@ function Diagnostics(clear)
     if clear then start=all[1] LUA_ERRORS={} end
     return {errors=errors,problems=problems}
 end
+local dispatch=debug.getregistry().dispatch
+local settle=debug.getregistry().settle
+function WaitForScreen(pending, dt, limit)
+    local frames = settle.run({
+        dt = dt,
+        limit = limit,
+        step = function(_, d) dispatch.tick(d) end,
+        pending = function()
+            return settle.pending() or (pending and pending())
+        end,
+        state = ScreenFingerprint,
+    })
+    local d = Diagnostics()
+    assert(not d.errors[1], d.errors[1])
+    assert(not d.problems[1], d.problems[1])
+    return frames
+end
+function WaitSettled(dt, limit)
+    return WaitForScreen(dispatch.pendingTimer, dt, limit)
+end
 function Live()
     local w=window()
     local top=WowCompanionCompendium.BookNav:Top()

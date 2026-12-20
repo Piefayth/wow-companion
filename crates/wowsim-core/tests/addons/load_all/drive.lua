@@ -1,8 +1,9 @@
-local errs = {}
 local WATCH = {}
+ERRCOUNT = 0
 local function errfn(e)
 	local who = CURRENT or "?"
-	errs[who] = (errs[who] or 0) + 1
+	ERRCOUNT = ERRCOUNT + 1
+	LASTERR = tostring(e)
 	FIRSTERR[who] = FIRSTERR[who] or {}
 	if #FIRSTERR[who] < 3 then FIRSTERR[who][#FIRSTERR[who] + 1] = tostring(e) end
 end

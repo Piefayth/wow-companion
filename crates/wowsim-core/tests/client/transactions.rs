@@ -74,17 +74,13 @@ impl Session<'_> {
         self.lua(r#"Listings({10,8170,1,230000,280000},{11,14047,1,33000,38000},{20,14047,1,40000,45000,UnitName("player")})
 OpenHouse()
 WC.Pages.ShowTab("Counter")"#);
-        self.frames(4);
         self.input(false);
     }
     fn input(&mut self, mouse: bool) {
         self.sim.call_global_bool("Mode", mouse).unwrap();
         self.settle()
     }
-    fn settle(&mut self) {
-        self.tick(0.05, 6).unwrap();
-    }
-    fn counter(&mut self, kind: &str) {
+    fn open_counter(&mut self, kind: &str) {
         self.sim
             .call_chunk_json(
                 r#"WC.Companion.Open("counter", {kind=..., arg=8170})
@@ -94,6 +90,9 @@ function row() return t:InputRow() end"#,
                 &json!(kind),
             )
             .unwrap();
+    }
+    fn counter(&mut self, kind: &str) {
+        self.open_counter(kind);
         self.settle();
         self.lua("assert(t:PadActive())");
         self.clean();
@@ -109,7 +108,7 @@ function row() return t:InputRow() end"#,
     }
     fn disabled(&mut self, reason: &str, label: &str) {
         self.lua("before=row().ident");
-        self.input(true);
+        self.sim.call_global_bool("Mode", true).unwrap();
         self.hardware(&format!(
             r#"local ident, why, label = before,{reason:?},{label:?}
 click(t:FieldRow(ident))
@@ -120,7 +119,7 @@ assert(not b.surface or not b.surface:IsVisible())
 click(b)
 assert(t.chosen == ident and not t.confirming)"#
         ));
-        self.input(false);
+        self.sim.call_global_bool("Mode", false).unwrap();
         self.lua("assert(row().ident==before)");
     }
     fn posted(&mut self) {
@@ -137,7 +136,7 @@ box:SetText(text)
 TRIGGER(box, "OnTextChanged", true)
 TRIGGER(box, "OnEnterPressed")"#
         ));
-        self.tick(0.05, 4).unwrap();
+        self.settle();
     }
     fn send_row(&mut self) {
         self.input(false);
@@ -151,7 +150,6 @@ TRIGGER(box, "OnEnterPressed")"#
     }
     fn errand(&mut self, done: &str, plan: Option<&str>) {
         self.lua("WC.Pages.ShowTab('Errands')");
-        self.frames(4);
         self.input(false);
         self.sim
             .call_chunk_json(
@@ -234,8 +232,10 @@ fn sell() {
         s.lua("bag,slot=AddBagItem(8170)");
         s.house();
         s.lua("DeferSearches()");
-        s.counter("sell");
-        s.lua("assert(row().e.checking)");
+        s.open_counter("sell");
+        s.wait_until(1. / 60., 120, "return t:PadActive() and row().e.checking")
+            .unwrap();
+        s.clean();
         let position = s.lua(
             r#"function cursor()
     local b = assert(t:FieldRow(row().ident))
@@ -257,6 +257,8 @@ return {cursor()}"#,
             s.calls(&[]);
             if price == 250000 {
                 s.lua("Listings({10,8170,1,230000,250000},{11,14047,1,33000,38000},{20,14047,1,40000,45000,UnitName('player')})");
+                s.wait_until(1. / 60., 120, "return Pending() ~= ''")
+                    .unwrap();
             }
             assert_eq!(s.lua("return Deliver()"), "8170");
             s.settle();
@@ -265,7 +267,8 @@ return {cursor()}"#,
             assert_eq!(s.lua("return {cursor()}"), position);
         }
         s.repeat_cross(true);
-        s.settle();
+        s.wait_until(1. / 60., 120, "return row().right == 'Posting'")
+            .unwrap();
         s.lua("assert(row().right=='Posting')");
         s.tap("Cross");
         s.calls(&["post:8170:1:250000"]);
@@ -280,7 +283,7 @@ fn mailbox() {
     transaction(|s| {
         s.open_mailbox();
         s.lua("WC.Pages.ShowTab('Counter')");
-        s.frames(4);
+        s.settle();
         s.input(false);
         s.lua("SetMoney(0)");
         s.lua("ReceiveMail('Trader','Order',0,{{id=8170,count=1}},1000)");
@@ -321,7 +324,7 @@ fn delete_requires_reviewed_letter() {
         s.open_mailbox();
         s.lua("ReceiveMail('Trader','Receipt') function inbox() local a={} for i=1,GetInboxNumItems() do a[i]=select(4,GetInboxHeaderInfo(i)) end return table.concat(a,',') end");
         s.lua("WC.Pages.ShowTab('Counter')");
-        s.frames(4);
+        s.settle();
         s.counter("inbox");
         s.input(true);
         s.hardware(
@@ -356,7 +359,7 @@ fn send() {
     transaction(|s| {
         s.open_mailbox();
         s.lua("WC.Pages.ShowTab('Counter')");
-        s.frames(4);
+        s.settle();
         s.counter("send");
         s.lua("assert(IsSendMailShowing())");
         s.type_field("to", "Bank");
@@ -392,7 +395,7 @@ fn standing_errand() {
         s.calls(&[]);
         s.house();
         s.lua("WC.Pages.ShowTab('Errands')");
-        s.frames(4);
+        s.settle();
         s.edge("Cross", true);
         s.guide();
         s.edge("Cross", false);
@@ -445,7 +448,7 @@ click(verb("Guide me"))"#,
         s.calls(&["cancel:20"; 3]);
         s.drop_cancel();
         s.lua("WC.Pages.ShowTab('Counter')");
-        s.frames(4);
+        s.settle();
         s.counter("posts");
         s.lua("assert(row().key=='auction:20')");
         s.repeat_cross(true);

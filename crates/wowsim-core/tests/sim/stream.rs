@@ -37,7 +37,7 @@ fn combat_stream() {
         s.do_op(json!({"op":"size","size":"medium"}));
         s.do_op(json!({"op":"goto","screen":"chat"}));
         deliver(s)?;
-        s.tick(0.05, 4).unwrap();
+        s.run_until_settled(0.05, 120)?;
         s.lua(
             r#"
             assert(WC.Panel.Title("")=="Live Raid Prep")
@@ -57,28 +57,35 @@ fn combat_stream() {
         s.lua("assert(InCombatLockdown()) Stage()");
         let mut peak = 0;
         let mut frame_peak = 0;
-        let mut settled = None;
-        for i in 1..=120 {
+        let mut delivered = None;
+        let mut settled = false;
+        for _ in 1..=120 {
             let before = s.lua("return debug.instructions()").as_i64().unwrap();
             s.frames(1);
             let row =
                 s.lua("local n=debug.instructions() local _,ms=WC.Perf.Used('Link stream') return {n,ms,Delivered()}");
             frame_peak = frame_peak.max(row[0].as_i64().unwrap() - before);
             peak = peak.max((row[1].as_f64().unwrap() * 131072.) as i64);
-            if settled.is_some() {
+            if delivered.is_some() {
                 assert_eq!(row[2], true);
-            } else if row[2] == true {
-                settled = Some(i);
+            }
+            if row[2] == true {
+                let screen = s.lua("return ScreenFingerprint()");
+                if delivered.as_ref() == Some(&screen) {
+                    settled = true;
+                    break;
+                }
+                delivered = Some(screen);
             }
         }
-        assert!(settled.unwrap() < 120);
+        assert!(settled, "stream delivery did not stabilize");
         assert!(
             0 < peak && peak <= frame_peak && frame_peak <= 1000 * 131072 / 60,
             "{peak} {frame_peak}"
         );
         s.lua("assert(WC.Panel.Title('')=='Raid Supplies')");
         s.sim.combat(false).unwrap();
-        s.tick(0.05, 3).unwrap();
+        s.run_until_settled(0.05, 120)?;
         s.clean();
         Ok(s.lua("return WowCompanionPanelsDB"))
     })

@@ -45,13 +45,17 @@ fn host_apis_are_current() {
     );
 }
 
-fn simulator() -> Simulator {
+fn tree() -> Tree {
     let bytes = wowsim_core::record::read_addon(
         &wowsim_core::offline::addon().join("WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf"),
     )
     .unwrap();
     let font = ab_glyph::FontArc::try_from_vec(bytes).unwrap();
-    let mut tree = Tree::new(1280, 800, Fonts::new(font));
+    Tree::new(1280, 800, Fonts::new(font))
+}
+
+fn simulator() -> Simulator {
+    let mut tree = tree();
     tree.world.maps.insert(
         1454,
         Map {
@@ -219,7 +223,13 @@ fn combat_and_hardware_boundaries() -> Result<()> {
 
 #[test]
 fn companion_pages_and_real_taint_audit() -> Result<()> {
-    let mut sim = simulator();
+    let mut tree = tree();
+    let build = wowsim_core::installation::build().unwrap();
+    tree.world.maps = wowsim_core::installation::load_maps(
+        &wowsim_core::installation::gamedata(&build.version).unwrap(),
+    )
+    .unwrap();
+    let mut sim = Simulator::new(tree, Assets::default(), &[])?;
     let names = sim.boot(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon"))?;
     assert!(names.contains(&"Harvest_Checklist".into()));
     assert!(names.contains(&"WowCompanion_Window".into()));
@@ -240,9 +250,8 @@ fn companion_pages_and_real_taint_audit() -> Result<()> {
         if label != "Home" {
             sim.exec(r#"Navigate("chat")"#)?;
         }
-        for _ in 0..8 {
-            sim.tick(0.016)?;
-        }
+        sim.exec("WaitSettled(0.016, 600)")?;
+        sim.tree_mut().solve();
         sim.exec(
             r#"local l,b,w,h=WowCompanionLog:GetRect()
  assert(l==260 and b==140 and w==760 and h==520)

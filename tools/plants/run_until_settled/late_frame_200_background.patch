@@ -1,0 +1,17 @@
+late_frame_200_background: a background job that fails on its 200th turn
+
+Expect: planted late background failure at frame 200
+
+diff --git a/addon/WowCompanion_Errands/Errands.lua b/addon/WowCompanion_Errands/Errands.lua
+--- a/addon/WowCompanion_Errands/Errands.lua
++++ b/addon/WowCompanion_Errands/Errands.lua
+@@ -1266 +1266,9 @@
+ end
++do
++	local n = 0
++	WC.Background(function()
++		n = n + 1
++		if n >= 200 then error("planted late background failure at frame 200") end
++		return false
++	end, "planted-late-200")
++end

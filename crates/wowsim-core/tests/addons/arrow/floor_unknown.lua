@@ -33,6 +33,9 @@ a, mode = WC.Arrow.Display()
 assert(mode == words and not WC.Arrow.At() and not PROVIDED.arrived(), mode)
 local before = plans
 Player.north = 655
-for _ = 1, 90 do tick() end
+SettleArrow(tick, function()
+    local _, current = WC.Arrow.Display()
+    return table.concat({ plans, tostring(current), tostring(WC.Arrow.At() ~= nil), tostring(PROVIDED.arrived()) }, ":")
+end, function() return a.search or a.continue or a.pending or a.retryWait end)
 a, mode = WC.Arrow.Display()
 assert(plans > before and mode == words and not PROVIDED.arrived(), "not planned again after a move")

@@ -1,5 +1,5 @@
 WC.Pages.ShowTab('Chat')
-for i=1,4 do TICK(1/60) end
+WaitSettled(1/60, 600)
 clean()
 do
 local P, attempts = WC.Panel, 0
@@ -67,6 +67,7 @@ function walk(map,x,y,h,gx,gy,gh)
         assert(k.route.lines and pool.shownSegs>0)
         return a.way.path
     end
+    -- Sample the moving dashes over a full cycle before measuring pool reuse.
     for i=1,120 do TICK(1/60,true) check() end
     local frames, segments, marks, ticks = frameCount(), #pool.segs, #pool.marks, layouts
     calls = 0
@@ -74,7 +75,8 @@ function walk(map,x,y,h,gx,gy,gh)
         TICK(1/60,true)
         check()
         assert(calls==0, "republished idle route at "..i)
-        assert(frameCount()==frames and #pool.segs==segments and #pool.marks==marks, i)
+        assert(frameCount()==frames and #pool.segs==segments and #pool.marks==marks,
+            ("frame %s, widgets %d -> %d, segments %d -> %d, marks %d -> %d"):format(i, frames, frameCount(), segments, #pool.segs, marks, #pool.marks))
     end
     assert(layouts>ticks)
     local path = check()

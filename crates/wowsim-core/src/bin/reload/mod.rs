@@ -67,23 +67,6 @@ fn character(who: Option<&str>) -> Result<(PathBuf, PathBuf)> {
         .ok_or("no matching character in WTF/Account".into())
 }
 
-fn maps(build: &str) -> Result<V> {
-    let dir = installation::gamedata(build)?;
-    let mut data = json!({});
-    for (id, m) in installation::load_maps(&dir)? {
-        let mut entry = json!({"name":m.name,"parent":m.parent,"type":m.kind});
-        if let Some((instance, [left, right, bottom, top])) = m.bounds {
-            entry["inst"] = json!(instance);
-            entry["left"] = json!(left);
-            entry["right"] = json!(right);
-            entry["bottom"] = json!(bottom);
-            entry["top"] = json!(top);
-        }
-        data[id.to_string()] = entry;
-    }
-    Ok(data)
-}
-
 const KEPT: &str = "target/load_all";
 fn installed(opt: &Options, root: &Path, config: &mut V) -> Result<V> {
     let (account, dir) = character(opt.character.as_deref())?;
@@ -95,7 +78,7 @@ fn installed(opt: &Options, root: &Path, config: &mut V) -> Result<V> {
     config["build"] = json!(number);
     config["player"] = json!(player);
     config["realm"] = json!(realm);
-    config["maps"] = maps(&build).unwrap_or_else(|e| {
+    config["maps"] = wowsim_core::offline::reload::client_maps(Some(&build)).unwrap_or_else(|e| {
         eprintln!("no client map tables: {e}");
         json!({})
     });

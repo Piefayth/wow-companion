@@ -141,7 +141,7 @@ fn panel() {
         draft(0);
         pump.emit(s, json!({"op":"poll"}));
         s.lua("assert(WC.Panel.Title('')=='Full-Stack Live Panel' and #Active().sections==3)");
-        s.tick(0.05, 3).unwrap();
+        s.run_until_settled(0.05, 120).unwrap();
         let png = dir.0.join("panel.png");
         s.render(1, None, Some(&png)).unwrap();
         let image = image::Image::read(&png).unwrap();
