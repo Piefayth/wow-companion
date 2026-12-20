@@ -1,10 +1,12 @@
 /* The board's only colors; every page served by `serve.rs` links this file and names nothing else.
-   A color is a hue crossed with a role. Neutrals are one cool hue on a lightness ladder. Each
-   intent (ok, warn, bad, accent) and label hue takes the same six roles, so every intent carries
-   the same visual weight in each role:
+   A color is a hue crossed with a role. Neutrals are one cool hue on a lightness ladder. Six
+   roles each fix one lightness and chroma for every hue, so any hue in a role carries the same
+   visual weight:
      solid  dots, bars, rings          text  status words on surfaces
      ink    text on its own wash       edge  borders
-     wash   tinted panels              fill  pressed or primary controls */
+     wash   tinted panels              fill  pressed or primary controls
+   A hue declares only the roles the board uses: ok, bad and accent take all six, warn all but
+   fill, and the label hues (cyan, teal, purple) only text. */
 :root {
   color-scheme: dark;
 
