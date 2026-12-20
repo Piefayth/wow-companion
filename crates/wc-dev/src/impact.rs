@@ -1,4 +1,4 @@
-//! Report dependency graphs and the same Cargo targets as changed verification.
+//! Report dependency graphs and the same checks as changed verification.
 use crate::{
     Index,
     addons::{Addon, Addons},
@@ -109,19 +109,16 @@ impl Impact {
 
 pub fn analyze(index: &Index, files: Set) -> Impact {
     let rust_includes = rust::included_files(Path::new("src")).unwrap_or_default();
+    let (linters, tests) = verify::affected_checks(&files).into_iter().partition(|&c| c == suites::LINT);
     let mut result = Impact {
-        tests: verify::affected_cargo_suites(&files),
+        linters,
+        tests,
         files,
         ..Default::default()
     };
-    let mut lua = false;
-    let mut lint_deps = false;
     for f in &result.files {
         if let Some(mods) = rust_includes.get(f) {
             result.rust_modules.extend(mods.iter().cloned());
-        }
-        if matches!(f.as_str(), "tools/deps_known.txt" | "tools/seams_known.txt") {
-            lint_deps = true;
         }
         let parts: Vec<_> = f.split('/').collect();
         match parts.as_slice() {
@@ -129,7 +126,6 @@ pub fn analyze(index: &Index, files: Set) -> Impact {
                 if index.addons.parts.contains_key(*name) {
                     result.addons.insert(name.to_string());
                 }
-                lua |= f.ends_with(".lua");
             }
             ["src", name, ..] | ["crates", _, "src", name, ..] => {
                 let module = name.strip_suffix(".rs").unwrap_or(name);
@@ -159,13 +155,6 @@ pub fn analyze(index: &Index, files: Set) -> Impact {
     result.capability_consumers =
         consumers(&index.addons, &result.addons, |a| &a.provides, |a| &a.uses);
 
-    if lua || !result.addons.is_empty() {
-        result
-            .linters
-            .extend(["wc-dev luarules", "wc-dev luaglobals", "wc-dev check-deps"]);
-    } else if !result.rust_modules.is_empty() || !result.tool_modules.is_empty() || lint_deps {
-        result.linters.push("wc-dev check-deps");
-    }
     for m in &result.rust_modules {
         if !m.contains('/') && !matches!(m.as_str(), "main" | "lib") {
             result.cargo_filters.push(format!("{m}::"));

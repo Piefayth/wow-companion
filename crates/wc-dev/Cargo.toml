@@ -17,6 +17,7 @@ anyhow = "1"
 blake3 = "1"
 bincode = "1"
 clap = { version = "4", features = ["derive"] }
+glob = "0.3"
 memchr = "2"
 mlua = { version = "0.11", features = ["lua51", "vendored"] }
 rayon = "1"
@@ -35,5 +36,3 @@ windows-sys = { version = "0.101", features = ["Win32_Storage_FileSystem", "Win3
 [dev-dependencies]
 base64 = "0.22"
 flate2 = "1"
-fancy-regex = "0.14"
-glob = "0.3"

@@ -1,35 +1,44 @@
-#[macro_use]
-extern crate wc_tickets;
-
-use fancy_regex::Regex as Pattern;
-use regex::Regex;
+//! Repository policy for wc-dev lint, evaluated against the current checkout.
+use crate::{graph::Set, plant, source::{self, read}};
+use anyhow::{Context, Result, ensure};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fs,
     io::Write,
     path::Path,
     process::{Command, Stdio},
-    sync::LazyLock,
 };
-type Set = BTreeSet<String>;
 
-#[test]
-fn places_journal_prefix() -> mlua::Result<()> {
-    let writer = read("tools/places_pack.py");
-    let (_, body) = writer.split_once("guard = \"\"\"").unwrap();
-    let (guard, _) = body.split_once("\"\"\" if journal").unwrap();
+pub fn check() -> Result<()> {
+    places_journal_prefix().context("places journal prefix")?;
+    spell_author_labels()?;
+    guidance()?;
+    repository_paths()?;
+    plants()?;
+    no_scratch_paths()?;
+    let files: Set = source::git(&["ls-files", "--cached", "--others", "--exclude-standard", "-z"])?
+        .split_terminator('\0').map(String::from).collect();
+    parts(&files)?;
+    ticket_gates(&files)
+}
+
+fn places_journal_prefix() -> Result<()> {
+    let writer = read("tools/places_pack.py")?;
+    let (_, body) = writer.split_once("guard = \"\"\"").context("missing journal guard in tools/places_pack.py")?;
+    let (guard, _) = body.split_once("\"\"\" if journal").context("missing journal guard in tools/places_pack.py")?;
     let lua = mlua::Lua::new();
+    let run = |code: &str| lua.load(code).exec().map_err(|e| anyhow::anyhow!("{e}"));
     for file in ["Sources", "Fused"] {
-        lua.load(read(&format!("addon/Harvest_Checklist/{file}.lua"))).exec()?;
+        run(&read(format!("addon/Harvest_Checklist/{file}.lua"))?)?;
     }
-    lua.load(r#"
+    run(r#"
         manifest={install="000123",generation="Gen",cut=2,roots={[2]=77}}
         Harvest={Chunks=function() return manifest.cut,nil,manifest.install,manifest end}
         CompendiumPlaces={mine={schema=4,step=4,maps={},entries={},
             prefix={install="000123",generation="Gen",seq=2,root=77,sha256=string.rep("a",64)}}}
-    "#).exec()?;
-    lua.load(guard).exec()?;
-    lua.load(r#"
+    "#)?;
+    run(guard)?;
+    run(r#"
         local header = CompendiumPlaces.mine
         assert(header.journal["000123"] == 2)
         manifest.generation = "other"
@@ -38,15 +47,14 @@ fn places_journal_prefix() -> mlua::Result<()> {
         assert(not header.journal and not HarvestChecklist.Fused.Packs())
         manifest.cut, manifest.roots[2] = 2, 78
         assert(not header.journal and not HarvestChecklist.Fused.Packs())
-    "#).exec()
+    "#)
 }
 
-#[test]
-fn spell_author_labels() {
+fn spell_author_labels() -> Result<()> {
     use rustpython_ast::{Constant, Expr, Stmt};
     use rustpython_parser::Parse;
     let path = "tools/spells_pack.py";
-    let code = rustpython_ast::Suite::parse(&read(path), path).unwrap();
+    let code = rustpython_ast::Suite::parse(&read(path)?, path)?;
     let pattern = code.iter().find_map(|stmt| {
         let Stmt::Assign(assign) = stmt else { return None };
         let [Expr::Name(name)] = assign.targets.as_slice() else { return None };
@@ -56,15 +64,16 @@ fn spell_author_labels() {
         let Expr::Call(call) = assign.value.as_ref() else { return None };
         let [Expr::Constant(value), Expr::Attribute(flags)] = call.args.as_slice() else { return None };
         let Constant::Str(pattern) = &value.value else { return None };
-        assert_eq!(flags.attr.as_str(), "I");
-        Some(regex::RegexBuilder::new(pattern).case_insensitive(true).build().unwrap())
-    }).expect("missing spell author label expression");
+        (flags.attr.as_str() == "I").then_some(pattern)
+    }).context("missing case-insensitive AUTHOR_LABEL in tools/spells_pack.py")?;
+    let pattern = regex::RegexBuilder::new(pattern).case_insensitive(true).build()?;
     for label in ["Test of Faith", "Contest", "Light (Rank 2)", "Trial (Test of Strength)", "Alpha (Phase)"] {
-        assert!(!pattern.is_match(label), "{label}");
+        ensure!(!pattern.is_match(label), "{path}: AUTHOR_LABEL misclassifies {label}");
     }
     for label in ["(DNT) Add Threat", "Spell Name (dnt)", "(NYI)", "Magic ( PH )", "Light (TEST)"] {
-        assert!(pattern.is_match(label), "{label}");
+        ensure!(pattern.is_match(label), "{path}: AUTHOR_LABEL misclassifies {label}");
     }
+    Ok(())
 }
 
 const RECORDS: [&str; 5] = [
@@ -75,51 +84,43 @@ const RECORDS: [&str; 5] = [
     "docs/reviews",
 ];
 
-fn root() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
+fn paths(args: &[&str]) -> Result<Set> {
+    let exclusions = RECORDS.map(|r| format!(":(exclude){r}"));
+    let mut args = args.to_vec();
+    args.extend(exclusions.iter().map(String::as_str));
+    Ok(source::git(&args)?.split_terminator('\0').map(String::from).collect())
 }
-fn git() -> Command {
-    let mut c = Command::new("git");
-    c.current_dir(root());
-    c
+
+fn unguarded(code: &str) -> bool {
+    re!(r"[\w.-]+").find_iter(code).any(|m| {
+        if !re!(r"(?i)^cargo(?:\.exe|\.py)?$").is_match(m.as_str()) {
+            return false;
+        }
+        m.as_str() != "cargo"
+            || !re!(r"(?:^|[^\w.-])wc-dev(?:\.exe)?[ \t]+$").is_match(&code[..m.start()])
+            || re!(r"^\s+(?:test|t)\b").is_match(&code[m.end()..])
+    })
 }
-fn paths(args: &[&str], input: &str) -> Set {
-    let mut cmd = git();
-    cmd.args(args);
-    if matches!(args[0], "grep" | "ls-files") {
-        cmd.args(RECORDS.map(|r| format!(":(exclude){r}")));
-    }
-    let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
-    let out = child.wait_with_output().unwrap();
-    assert!(out.status.success() || matches!(args[0], "grep" | "check-ignore") && out.status.code() == Some(1));
-    String::from_utf8(out.stdout)
-        .unwrap()
-        .split_terminator('\0')
-        .map(String::from)
-        .collect()
-}
-fn read(name: &str) -> String {
-    fs::read_to_string(root().join(name))
-        .unwrap_or_else(|e| panic!("{name} {e}"))
-        .replace("\r\n", "\n")
+
+fn examples(mut text: &str) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        while let Some(m) = re!(r"(?m)\x60+|~{3,}|^(?: {4}|\t)[^\n]+").find(text) {
+            text = &text[m.end()..];
+            let delimiter = m.as_str();
+            if delimiter.starts_with([' ', '\t']) {
+                return Some(delimiter);
+            }
+            if let Some((code, tail)) = text.split_once(delimiter) {
+                text = tail;
+                return Some(code);
+            }
+        }
+        None
+    })
 }
 
 const LIMITS: [(&str, usize); 3] = [("rules.md", 22115), ("think.md", 3462), ("dev-load.md", 1212)];
-fn check(name: &str, text: &str, registry: &Set) -> Result<(), String> {
-    static ESTIMATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[~～][ \t]*[+-]?[.]?[0-9]").unwrap());
-    static GETTERS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?ms)^\x60{3}game_read-getters\n(.*?)^\x60{3}$").unwrap());
-    static EXAMPLES: LazyLock<Pattern> =
-        LazyLock::new(|| Pattern::new(r"(?ms)(\x60+|~{3,})(.+?)\1|^(?: {4}|\t)([^\n]+)").unwrap());
-    static GUARDED: LazyLock<Pattern> =
-        LazyLock::new(|| Pattern::new(r"(?<![\w.-])wc-dev(?:\.exe)?[ \t]+cargo\b(?!\s+(?:test|t)\b)").unwrap());
-    static CARGO: LazyLock<Pattern> =
-        LazyLock::new(|| Pattern::new(r"(?i)(?<![\w.-])cargo(?:\.exe|\.py)?(?![\w.-])").unwrap());
+fn check_doc(name: &str, text: &str, registry: &Set) -> Result<(), String> {
     let path = Path::new(name);
     for (file, limit) in LIMITS {
         if path.ends_with(file) && text.len() > limit {
@@ -131,63 +132,65 @@ fn check(name: &str, text: &str, registry: &Set) -> Result<(), String> {
         }
     }
     if path.parent().is_some_and(|p| p.ends_with("agent")) {
-        if let Some(m) = ESTIMATE.find(text) {
+        if let Some(m) = re!(r"[~～][ \t]*[+-]?[.]?[0-9]").find(text) {
             return Err(format!("numeric estimate at {}", m.start()));
         }
         if path.ends_with("code.md") {
-            let blocks = GETTERS.captures_iter(text).collect::<Vec<_>>();
+            let blocks = re!(r"(?ms)^\x60{3}game_read-getters\n(.*?)^\x60{3}$").captures_iter(text).collect::<Vec<_>>();
             if blocks.len() != 1 {
                 return Err("expected one getter reference".into());
             }
             let names = blocks[0][1].split_whitespace();
-            if names.clone().count() != 58 || names.map(String::from).collect::<Set>() != *registry {
+            if names.clone().count() != registry.len() || names.map(String::from).collect::<Set>() != *registry {
                 return Err("getter mismatch".into());
             }
         }
     }
-    for m in EXAMPLES.captures_iter(text) {
-        let m = m.unwrap();
-        let code = m.get(2).or_else(|| m.get(3)).unwrap().as_str();
-        if CARGO.is_match(&GUARDED.replace_all(code, "")).unwrap() {
-            return Err(format!("unguarded command {code:?}"));
-        }
+    if let Some(code) = examples(text).find(|code| unguarded(code)) {
+        return Err(format!("unguarded command {code:?}"));
     }
     Ok(())
 }
 
-#[test]
-fn agent_ergonomics() {
-    let docs = paths(&["ls-files", "-z", "--", "*.md"], "");
-    let source = read("src/mcp/live.rs");
-    let re = Regex::new(r#"const GETTERS: &str = "([^"]+)";"#).unwrap();
+fn guidance() -> Result<()> {
+    let docs = paths(&["ls-files", "-z", "--", "*.md"])?;
+    let source = read("src/mcp/live.rs")?;
+    let re = re!(r#"const GETTERS: &str = "([^"]+)";"#);
     let found = re.captures_iter(&source).collect::<Vec<_>>();
-    assert_eq!(found.len(), 1);
+    ensure!(found.len() == 1, "expected one GETTERS registry in src/mcp/live.rs");
     let words = found[0][1].replace("\\\n", "");
     let registry = words.split_whitespace().map(String::from).collect::<Set>();
-    assert_eq!((words.split_whitespace().count(), registry.len()), (58, 58));
+    ensure!(words.split_whitespace().count() == registry.len() && registry.len() == 58, "expected 58 distinct getters");
     for name in &docs {
-        check(name, &read(name), &registry).unwrap_or_else(|e| panic!("{name} {e}"))
+        check_doc(name, &read(name)?, &registry).map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
     }
+    for (file, _) in LIMITS {
+        ensure!(docs.contains(&format!("agent/{file}")), "missing agent/{file}");
+    }
+    ensure!(docs.contains("agent/code.md") && registry.contains("GetMoney"), "missing agent/code.md or GetMoney");
+    Ok(())
+}
+
+#[test]
+fn guidance_examples() {
+    let registry = Set::from(["GetMoney".into()]);
+    let code = "\x60\x60\x60game_read-getters\nGetMoney\n\x60\x60\x60";
+    check_doc("agent/code.md", code, &registry).unwrap();
     let reject = |file: &str, text: &str, want: &str| {
-        let err = check(&format!("agent/{file}"), text, &registry).unwrap_err();
+        let err = check_doc(&format!("agent/{file}"), text, &registry).unwrap_err();
         assert!(err.contains(want), "{err}");
     };
     for (file, limit) in LIMITS {
-        let path = format!("agent/{file}");
-        assert!(docs.contains(&path));
-        let mut text = read(&path);
-        text.push_str(&"x".repeat(limit + 1 - text.len()));
-        reject(file, &text, "delta +1");
+        reject(file, &"x".repeat(limit + 1), "delta +1");
     }
-    assert!(docs.contains("agent/code.md"));
     for replacement in ["GetWrong", "GetMoney GetMoney"] {
         reject(
             "code.md",
-            &read("agent/code.md").replace("GetMoney", replacement),
+            &code.replace("GetMoney", replacement),
             "getter mismatch",
         );
     }
-    check(
+    check_doc(
         "agent/example.md",
         "Use \x60wc-dev cargo build\x60 and \x60wc-dev verify --suite workspace\x60.",
         &registry,
@@ -195,6 +198,9 @@ fn agent_ergonomics() {
     .unwrap();
     for cmd in [
         "cargo build",
+        "wc-dev cargo build && cargo check",
+        "cargo.py check",
+        "wc-dev CARGO build",
         "cd x && cargo test",
         r#"& ".\cargo.exe" test"#,
         "other-wc-dev cargo build",
@@ -216,8 +222,8 @@ fn agent_ergonomics() {
 }
 
 fn expand(path: &str, out: &mut Set) {
-    static BRACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{([^{}]*)\}").unwrap());
-    if let Some(m) = BRACE.captures(path) {
+    let brace = re!(r"\{([^{}]*)\}");
+    if let Some(m) = brace.captures(path) {
         for part in m[1].split(',') {
             let mut p = path.to_owned();
             p.replace_range(m.get(0).unwrap().range(), part);
@@ -263,40 +269,46 @@ fn spans(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 fn references(text: &str, roots: &Set) -> Set {
-    static OPTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^--[\w-]+=").unwrap());
-    static SUFFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r":(?:\d[\d,-]*|:[\w:]+)$").unwrap());
+    let option = re!(r"^--[\w-]+=");
+    let suffix = re!(r":(?:\d[\d,-]*|:[\w:]+)$");
     let mut out = Set::new();
     for span in spans(text) {
         for token in span.split_whitespace() {
-            let path = OPTION.replace(token, "").trim_matches(['\'', '"']).replace('\\', "/");
+            let path = option.replace(token, "").trim_matches(['\'', '"']).replace('\\', "/");
             let path = path.strip_prefix("./").unwrap_or(&path);
             if !path.contains('<') && path.split_once('/').is_some_and(|(dir, _)| roots.contains(dir)) {
-                expand(SUFFIX.replace(path, "").trim_end_matches('/'), &mut out);
+                expand(suffix.replace(path, "").trim_end_matches('/'), &mut out);
             }
         }
     }
     out
 }
 
-fn missing(paths_to_check: impl IntoIterator<Item = String>) -> Set {
+fn missing(paths: impl IntoIterator<Item = String>) -> Result<Set> {
     let mut absent = Set::new();
-    for path in paths_to_check {
-        if glob::glob(root().join(&path).to_str().unwrap())
-            .unwrap()
-            .next()
-            .is_none()
-        {
+    for path in paths {
+        if glob::glob(&path)?.next().transpose()?.is_none() {
             absent.insert(path);
         }
     }
     if !absent.is_empty() {
-        let input = absent.iter().map(|p| format!("{p}\0{p}/_\0")).collect::<String>();
-        for name in paths(&["check-ignore", "--no-index", "--stdin", "-z"], &input) {
+        let mut child = Command::new("git")
+            .args(["check-ignore", "--no-index", "--stdin", "-z"])
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+        let mut input = child.stdin.take().unwrap();
+        for path in &absent {
+            write!(input, "{path}\0{path}/_\0")?;
+        }
+        drop(input);
+        let out = child.wait_with_output()?;
+        ensure!(matches!(out.status.code(), Some(0 | 1)), "git check-ignore failed");
+        for name in String::from_utf8(out.stdout)?.split_terminator('\0') {
             absent.remove(name.trim_end_matches("/_"));
         }
     }
-    absent
+    Ok(absent)
 }
+
 fn has_rust_header(text: &str) -> bool {
     let mut found = false;
     for line in text.trim_start_matches('\u{feff}').lines() {
@@ -333,42 +345,33 @@ fn has_toc_notes(text: &str) -> bool {
     false
 }
 
-fn check_part(part: &str) -> Vec<String> {
+fn rust_header(path: &str) -> Result<()> {
+    ensure!(has_rust_header(&read(path)?), "{path}: missing //! header");
+    Ok(())
+}
+
+fn check_part(part: &str) -> Result<()> {
     if let Some(name) = part.strip_prefix("addon/") {
         let toc = format!("{part}/{name}.toc");
-        let path = root().join(&toc);
-        return if !path.is_file() {
-            vec![format!("{part}: missing entry file {toc}")]
-        } else if !has_toc_notes(&read(&toc)) {
-            vec![format!("{toc}: missing ## Notes: header")]
-        } else {
-            Vec::new()
-        };
-    }
-    if part.starts_with("crates/") {
-        let entries: Vec<String> = ["src/lib.rs", "src/main.rs"]
-            .into_iter()
-            .map(|rel| format!("{part}/{rel}"))
-            .filter(|rel| root().join(rel).is_file())
-            .collect();
-        if entries.is_empty() {
-            return vec![format!("{part}: missing entry file (src/lib.rs or src/main.rs)")];
+        ensure!(has_toc_notes(&read(&toc)?), "{toc}: missing ## Notes: header");
+    } else if part.starts_with("crates/") {
+        let mut found = false;
+        for rel in ["src/lib.rs", "src/main.rs"] {
+            let entry = format!("{part}/{rel}");
+            if Path::new(&entry).is_file() {
+                rust_header(&entry)?;
+                found = true;
+            }
         }
-        return entries
-            .into_iter()
-            .filter(|entry| !has_rust_header(&read(entry)))
-            .map(|entry| format!("{entry}: missing //! header"))
-            .collect();
-    }
-    if !has_rust_header(&read(part)) {
-        vec![format!("{part}: missing //! header")]
+        ensure!(found, "{part}: missing entry file (src/lib.rs or src/main.rs)");
     } else {
-        Vec::new()
+        rust_header(part)?;
     }
+    Ok(())
 }
 
 #[test]
-fn parts() {
+fn entry_headers() {
     for valid in [
         "//! Summary.\nfn main() {}\n",
         "\u{feff}//! Summary.\n",
@@ -399,40 +402,35 @@ fn parts() {
     ] {
         assert!(!has_toc_notes(invalid), "unexpected toc notes: {invalid:?}");
     }
-    // Enumerate tracked and unignored files via git rather than raw filesystem globs so leftover
-    // gitignored `target/` folders after a branch switch never masquerade as live crates.
+}
+
+fn parts(files: &Set) -> Result<()> {
     let mut found = Set::new();
-    for file in paths(&["ls-files", "--cached", "--others", "--exclude-standard", "-z", "addon", "crates", "src"], "") {
+    for file in files {
         let segs: Vec<&str> = file.split('/').collect();
         match segs.as_slice() {
             ["addon" | "crates", dir, _, ..] => {
                 found.insert(format!("{}/{dir}", segs[0]));
             }
-            ["src", name] if name.ends_with(".rs") => {
-                found.insert(file);
-            }
-            ["src", "agent", "engine", name] if name.ends_with(".rs") => {
-                found.insert(file);
+            ["src", name] | ["src", "agent", "engine", name] if name.ends_with(".rs") => {
+                found.insert(file.clone());
             }
             _ => {}
         }
     }
-    assert!(!found.is_empty());
-    let found: Vec<String> = found.into_iter().collect();
-    let mut missing: Vec<String> = wc_tickets::par_map_init(&found, usize::MAX, || (), |_, _, part| check_part(part))
-        .into_iter()
-        .flatten()
-        .collect();
-    missing.sort();
-    assert!(missing.is_empty(), "parts missing entry-file header:\n{}", missing.join("\n"));
+    ensure!(!found.is_empty(), "no repository parts found");
+    let missing: Vec<_> = found.iter().filter_map(|p| check_part(p).err()).collect();
+    ensure!(missing.is_empty(), "parts missing entry-file headers:\n{}",
+        missing.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n"));
+    Ok(())
 }
 
-#[test]
-fn repository_paths() {
+fn repository_paths() -> Result<()> {
     for r in RECORDS {
-        assert!(root().join(r).exists())
+        ensure!(Path::new(r).exists(), "missing record {r}");
     }
-    let roots = paths(&["ls-tree", "-d", "--name-only", "-z", "HEAD"], "");
+    let roots = source::git(&["ls-tree", "-d", "--name-only", "-z", "HEAD"])?
+        .split_terminator('\0').map(String::from).collect();
     let spans = [
         "src/{main,run}.rs",
         "src/main.rs:12",
@@ -456,10 +454,10 @@ fn repository_paths() {
     );
     let refs = references(&example, &roots);
     for want in ["tools/guard.py", "src/run.rs", "src/main.rs", "docs/wow-ui-source"] {
-        assert!(refs.contains(want), "{want}")
+        ensure!(refs.contains(want), "missing reference {want}");
     }
-    assert_eq!(
-        missing(refs),
+    ensure!(
+        missing(refs)? ==
         [
             "tools/no_such_tool.py",
             "src/no_such.rs",
@@ -474,99 +472,76 @@ fn repository_paths() {
             "crates/wrong/Cargo.toml"
         ]
         .map(String::from)
-        .into()
+        .into(), "repository path self-check failed"
     );
-    let files = paths(&["grep", "-I", "-l", "-z", "-F", "\x60", "--", "."], "");
-    assert!(files.contains("CLAUDE.md"));
+    let files = paths(&["grep", "-I", "-l", "-z", "-F", "\x60", "--", "."])?;
+    ensure!(files.contains("CLAUDE.md"), "missing references in CLAUDE.md");
     let mut sources = BTreeMap::<String, Set>::new();
     for file in files {
-        for path in references(&read(&file), &roots) {
+        for path in references(&read(&file)?, &roots) {
             sources.entry(path).or_default().insert(file.clone());
         }
     }
-    let gone = missing(sources.keys().cloned());
-    assert!(
-        gone.is_empty(),
-        "{:?}",
-        gone.iter().map(|p| (p, &sources[p])).collect::<Vec<_>>()
-    );
+    let gone = missing(sources.keys().cloned())?;
+    ensure!(gone.is_empty(), "missing repository paths:\n{}", gone.iter()
+        .map(|p| format!("{p} in {}", crate::graph::join(&sources[p], ", ")))
+        .collect::<Vec<_>>().join("\n"));
+    Ok(())
 }
-#[test]
-fn plants() {
-    let patches = glob::glob(root().join("tools/plants/**/*.patch").to_str().unwrap())
-        .unwrap()
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap();
-    assert!(!patches.is_empty());
-    let stale: Vec<String> = wc_tickets::par_map_init(&patches, usize::MAX, || (), |_, _, patch| {
-        let out = git().args(["apply", "--numstat", "-z"]).arg(patch).output().unwrap();
-        assert!(out.status.success());
-        let mut records = out.stdout.strip_suffix(&[0]).unwrap().split(|b| *b == 0);
-        while let Some(record) = records.next() {
-            let path = record.splitn(3, |b| *b == b'\t').nth(2).unwrap();
-            let targets = if path.is_empty() {
-                vec![records.next().unwrap(), records.next().unwrap()]
-            } else {
-                vec![path]
-            };
-            for target in targets {
-                let p = root().join(std::str::from_utf8(target).unwrap());
-                if p.is_file() {
-                    fs::read(p).unwrap();
-                }
+
+fn plants() -> Result<()> {
+    let patches = glob::glob("tools/plants/**/*.patch")?.collect::<Result<Vec<_>, _>>()?;
+    ensure!(!patches.is_empty(), "missing plant patches");
+    let mut stale = Vec::new();
+    for patch in patches {
+        for path in plant::patched(&patch)? {
+            if Path::new(&path).is_file() {
+                fs::read(&path).with_context(|| path)?;
             }
         }
-        let check = git().args(["apply", "--check"]).arg(patch).output().unwrap();
-        (!check.status.success()).then(|| format!("{} {}", patch.display(), String::from_utf8_lossy(&check.stderr)))
-    })
-    .into_iter()
-    .flatten()
-    .collect();
-    assert!(stale.is_empty(), "{}", stale.join("\n"));
+        let check = Command::new("git").args(["apply", "--check"]).arg(&patch).output()?;
+        if !check.status.success() {
+            stale.push(format!("{} {}", patch.display(), String::from_utf8_lossy(&check.stderr)));
+        }
+    }
+    ensure!(stale.is_empty(), "{}", stale.join("\n"));
+    Ok(())
 }
 
-/// No tracked source file may hardcode the old scratch directory: deleting scratch must never
-/// break builds or tests on base.
-#[test]
-fn no_scratch_paths() {
+fn no_scratch_paths() -> Result<()> {
     let needle = ["wc", "think"].join("-");
-    let out = git()
+    let out = Command::new("git")
         .args(["grep", "-I", "-n", "-F", &needle, "--", "*.rs", "*.py", "*.ps1", "*.lua"])
-        .output()
-        .unwrap();
-    let hits = String::from_utf8_lossy(&out.stdout);
-    assert!(hits.trim().is_empty(), "tracked code references scratch folder:\n{hits}");
+        .output()?;
+    ensure!(matches!(out.status.code(), Some(0 | 1)), "git grep failed: {}", String::from_utf8_lossy(&out.stderr));
+    ensure!(!out.status.success(), "tracked code references scratch folder:\n{}", String::from_utf8_lossy(&out.stdout));
+    Ok(())
 }
 
-/// Every test holds a CPU ticket while it runs: a target whose modules declare a `#[test]` takes
-/// `wc_tickets`' `#[test]` at its root (`#[macro_use] extern crate wc_tickets;`), and a target
-/// without tests has no such line (the compiler would call it unused).
-#[test]
-fn every_test_holds_a_cpu_ticket() {
-    let files = paths(&["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "*.rs", "*Cargo.toml"], "");
-    let packages: Vec<&str> = files
-        .iter()
-        .filter_map(|f| f.strip_suffix("Cargo.toml"))
-        .filter(|dir| read(&format!("{dir}Cargo.toml")).lines().any(|l| l.trim() == "[package]"))
-        .collect();
-    let root_shape = Regex::new(r"^(src/(lib|main)\.rs|src/bin/[^/]+\.rs|tests/[^/]+\.rs|tests/[^/]+/main\.rs)$").unwrap();
-    let module = Regex::new(r#"((?:#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;"#).unwrap();
-    let path_attr = Regex::new(r#"#\[path\s*=\s*"([^"]+)"\]"#).unwrap();
-    let test_attr = Regex::new(r"(?m)^\s*#\[test\]").unwrap();
-    let gate = Regex::new(r"(?m)^\s*(#\[cfg\(test\)\]\s*)?#\[macro_use\]\s*extern crate wc_tickets(_macros)?;").unwrap();
+// A test target imports wc_tickets' test macro exactly when one of its modules uses it.
+fn ticket_gates(files: &Set) -> Result<()> {
+    let root_shape = re!(r"^(src/(lib|main)\.rs|src/bin/[^/]+\.rs|tests/[^/]+\.rs|tests/[^/]+/main\.rs)$");
+    let module = re!(r#"((?:#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;"#);
+    let path_attr = re!(r#"#\[path\s*=\s*"([^"]+)"\]"#);
+    let test_attr = re!(r"(?m)^\s*#\[test\]");
+    let gate = re!(r"(?m)^\s*(#\[cfg\(test\)\]\s*)?#\[macro_use\]\s*extern crate wc_tickets(_macros)?;");
     let mut wrong = Vec::new();
-    for package in packages {
+    let packages: Vec<_> = files.iter().filter_map(|f| f.strip_suffix("Cargo.toml")).collect();
+    for &package in &packages {
+        if !read(format!("{package}Cargo.toml"))?.lines().any(|l| l.trim() == "[package]") {
+            continue;
+        }
         let roots = files.iter().filter(|f| {
-            f.strip_prefix(package).is_some_and(|rel| root_shape.is_match(rel)) && owned_by(package, f, &files)
+            f.strip_prefix(package).is_some_and(|rel| root_shape.is_match(rel)) && owned_by(package, f, &packages)
         });
         for root_file in roots {
             // The target's modules: `mod name;` resolved as rustc does, `#[path]` included.
             let (mut seen, mut queue, mut tests) = (Set::new(), vec![root_file.clone()], false);
             while let Some(file) = queue.pop() {
-                if !seen.insert(file.clone()) || !root().join(&file).is_file() {
+                if !seen.insert(file.clone()) || !Path::new(&file).is_file() {
                     continue;
                 }
-                let text = read(&file);
+                let text = read(&file)?;
                 tests |= test_attr.is_match(&text);
                 let dir = file.rsplit_once('/').map_or("", |(d, _)| d);
                 let stem = file.rsplit('/').next().unwrap().trim_end_matches(".rs");
@@ -581,19 +556,18 @@ fn every_test_holds_a_cpu_ticket() {
                     }
                 }
             }
-            if tests != gate.is_match(&read(root_file)) {
+            if tests != gate.is_match(&read(root_file)?) {
                 wrong.push(format!("{root_file}: {}", if tests { "tests without the gate" } else { "the gate without tests" }));
             }
         }
     }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    ensure!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
 }
 
 /// Whether `file` belongs to `package` rather than to a package nested inside it.
-fn owned_by(package: &str, file: &str, files: &Set) -> bool {
-    !files.iter().any(|f| {
-        f.strip_suffix("Cargo.toml").is_some_and(|dir| dir.len() > package.len() && dir.starts_with(package) && file.starts_with(dir))
-    })
+fn owned_by(package: &str, file: &str, packages: &[&str]) -> bool {
+    !packages.iter().any(|&dir| dir.len() > package.len() && dir.starts_with(package) && file.starts_with(dir))
 }
 
 fn join(dir: &str, rel: &str) -> String {
