@@ -3,7 +3,7 @@ use std::path::Path;
 use wowsim_core::{pack::load_headless, record, vm::Simulator};
 pub(super) const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../");
 pub(super) fn read(file: &str) -> String {
-    record::read_addon_string(&Path::new(ROOT).join(file))
+    record::read_to_string(&Path::new(ROOT).join(file))
         .unwrap_or_else(|e| panic!("{file}: {e}"))
         .replace('\r', "")
 }
@@ -53,14 +53,14 @@ impl Game {
     pub(super) fn fixture(&mut self, file: &str) {
         let path = format!("crates/wowsim-core/tests/checklist/{file}.lua");
         self.0
-            .exec_named(&read(&path), &format!("={file}"))
+            .exec_file_named(&Path::new(ROOT).join(path), &format!("={file}"))
             .unwrap()
     }
     pub(super) fn files(&mut self, dir: &str, names: &str) {
         for name in names.split_whitespace() {
             let file = format!("{dir}/{name}.lua");
             self.0
-                .exec_named(&addon(&file), &format!("@{name}.lua"))
+                .exec_file_named(&Path::new(ROOT).join("addon").join(&file), &format!("@{name}.lua"))
                 .unwrap()
         }
     }

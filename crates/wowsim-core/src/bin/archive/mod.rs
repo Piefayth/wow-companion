@@ -176,9 +176,8 @@ unsafe fn journal(l: *mut lua_State, db_idx: c_int, dir: &Path) -> Result<(c_int
         let copies = ffi::lua_gettop(l);
 
         let folder = dir.join(install);
-        if folder.try_exists()? {
-            wowsim_core::record::dir(&folder);
-            for file in fs::read_dir(folder)? {
+        if wowsim_core::record::try_exists(&folder)? {
+            for file in wowsim_core::record::read_dir(folder)? {
                 let path = file?.path();
                 if path.extension().is_none_or(|x| x != "txt") {
                     continue;
@@ -194,8 +193,7 @@ unsafe fn journal(l: *mut lua_State, db_idx: c_int, dir: &Path) -> Result<(c_int
                     ffi::lua_settop(l, top);
                     return Err("ambiguous chunk or copy past the journal".into());
                 }
-                wowsim_core::record::file(&path);
-                let raw = fs::read_to_string(path)?;
+                let raw = wowsim_core::record::read_to_string(path)?;
                 ffi::lua_rawgeti(l, chunks, n as c_int);
                 if let Some(saved) = ffi::read_bytes(l, -1)
                     && saved != raw.as_bytes()
@@ -273,8 +271,7 @@ pub(super) fn run(root: &Path, args: Vec<String>) -> Result<()> {
     let addons = Path::new(addons);
     let save = Path::new(save);
     let build = full_version.rsplit_once('.').ok_or("missing client build")?.1;
-    wowsim_core::record::file(save);
-    let original = fs::read(save)?;
+    let original = wowsim_core::record::read(save)?;
     // Two clients, so each runs the game's order (files, save, ADDON_LOADED): the first is
     // Harvest with no save, whose code checks the journal read from the player's save as data;
     // the second starts from the copied prefix that check gives as Harvest's save.
@@ -307,8 +304,7 @@ pub(super) fn run(root: &Path, args: Vec<String>) -> Result<()> {
     let result = (|| -> Result<()> {
         let archive = stage.join(NAME);
         let checklist_toc = root.join("Harvest_Checklist/Harvest_Checklist.toc");
-        wowsim_core::record::file(&checklist_toc);
-        let interface = wowsim_core::record::read_addon_string(&checklist_toc)?;
+        let interface = wowsim_core::record::read_to_string(&checklist_toc)?;
         let interface = interface
             .lines()
             .find(|s| s.starts_with("## Interface:"))
@@ -352,16 +348,16 @@ pub(super) fn run(root: &Path, args: Vec<String>) -> Result<()> {
             (before, after)
         };
         println!("Journal: {before}\nArchive: {after}");
-        if fs::read(save)? != original {
+        if wowsim_core::record::read(save)? != original {
             return Err("Harvest.lua changed during compilation".into());
         }
         let target = addons.join(NAME);
         let old = stage.join("previous");
-        if target.try_exists()? {
+        if wowsim_core::record::try_exists(&target)? {
             fs::rename(&target, &old)?
         }
         if let Err(e) = fs::rename(&archive, &target) {
-            if old.exists() {
+            if wowsim_core::record::exists(&old) {
                 fs::rename(&old, &target)?
             }
             return Err(e.into());
@@ -369,7 +365,7 @@ pub(super) fn run(root: &Path, args: Vec<String>) -> Result<()> {
         println!("Built and verified Harvest_Archive (cut={cut}, build={build})");
         Ok(())
     })();
-    if result.is_ok() || !stage.join("previous").exists() {
+    if result.is_ok() || !wowsim_core::record::exists(stage.join("previous")) {
         fs::remove_dir_all(&stage)?
     }
     result

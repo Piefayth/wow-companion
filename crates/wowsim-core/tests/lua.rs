@@ -1,7 +1,7 @@
 #![cfg(feature = "lua")]
 
 #[macro_use]
-extern crate wc_tickets;
+extern crate wowsim_harness;
 
 use serde_json::Value as Json;
 #[path = "shared/taint.rs"]
@@ -17,7 +17,7 @@ use wowsim_core::{
 
 #[test]
 fn refuses_to_run_under_a_companion_tool() {
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_wowsim"))
+    let out = wowsim_core::record::simulator(env!("CARGO_BIN_EXE_wowsim"))
         .env("WOW_COMPANION_TOOL", "harvest_archive.py")
         .output()
         .unwrap();
@@ -31,14 +31,14 @@ fn refuses_to_run_under_a_companion_tool() {
 
 #[test]
 fn host_apis_are_current() {
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_wowsim"))
+    let out = wowsim_core::record::simulator(env!("CARGO_BIN_EXE_wowsim"))
         .env_remove("WOWSIM_ADDONS")
         .arg("host-apis")
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     let listed =
-        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/host_apis.txt")).unwrap();
+        wowsim_core::record::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/host_apis.txt")).unwrap();
     assert!(
         String::from_utf8_lossy(&out.stdout) == listed.replace("\r\n", "\n"),
         "crates/wowsim-core/host_apis.txt is stale: write `wowsim host-apis` into it"
@@ -46,7 +46,7 @@ fn host_apis_are_current() {
 }
 
 fn tree() -> Tree {
-    let bytes = wowsim_core::record::read_addon(
+    let bytes = wowsim_core::record::read(
         &wowsim_core::offline::addon().join("WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf"),
     )
     .unwrap();
@@ -310,26 +310,26 @@ fn protected_templates_follow_blizzards_xml() {
     }
     let mut templates: BTreeMap<String, (Vec<String>, bool)> = BTreeMap::new();
     // the game's UI only: an addon whose TOC says `## AllowLoad: Glue` is the login screen's
-    let mut dirs: Vec<std::path::PathBuf> = std::fs::read_dir(ui)
+    let mut dirs: Vec<std::path::PathBuf> = wowsim_core::record::read_dir(ui)
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|addon| {
-            !std::fs::read_dir(addon).unwrap().any(|f| {
+            !wowsim_core::record::read_dir(addon).unwrap().any(|f| {
                 let f = f.unwrap().path();
                 f.extension().is_some_and(|e| e == "toc")
-                    && String::from_utf8_lossy(&std::fs::read(&f).unwrap())
+                    && String::from_utf8_lossy(&wowsim_core::record::read(&f).unwrap())
                         .lines()
                         .any(|l| l.trim().eq_ignore_ascii_case("## AllowLoad: Glue"))
             })
         })
         .collect();
     while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(dir).unwrap() {
+        for entry in wowsim_core::record::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
-            if path.is_dir() {
+            if wowsim_core::record::is_dir(&path) {
                 dirs.push(path);
             } else if path.extension().is_some_and(|e| e == "xml") {
-                let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+                let text = String::from_utf8_lossy(&wowsim_core::record::read(&path).unwrap()).into_owned();
                 for tag in text.split('<').skip(1).map(|t| t.split('>').next().unwrap_or("")) {
                     let tag = tag.replace(['\n', '\r', '\t'], " ");
                     if attr(&tag, "virtual") != Some("true") {
@@ -379,7 +379,7 @@ fn taint_audit_walks_every_table_it_queues() -> Result<()> {
  end
  "#,
     )?;
-    let audit = wowsim_core::record::read_addon_string(
+    let audit = wowsim_core::record::read_to_string(
         &wowsim_core::offline::addon().join("WowCompanion_Agent/TaintAudit.lua"),
     )?;
     sim.exec(&audit)?;
@@ -482,7 +482,7 @@ fn backdrop_metamethod_reentry_and_zero_text_scale() -> Result<()> {
 #[test]
 fn ambiguous_map_bounds_keep_the_parent() -> Result<()> {
     let font = ab_glyph::FontArc::try_from_vec(
-        wowsim_core::record::read_addon(
+        wowsim_core::record::read(
             &wowsim_core::offline::addon().join("WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf"),
         )
         .unwrap(),

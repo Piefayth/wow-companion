@@ -42,7 +42,7 @@ fn travel() -> Result<Simulator> {
     let mut sim = game()?;
     let mut files = Vec::new();
     for name in ["TravelData", "Travel", "Plan"] {
-        files.push(wowsim_core::record::read_addon_string(
+        files.push(wowsim_core::record::read_to_string(
             &addon().join(format!("WowCompanion_Travel/{name}.lua")),
         )?);
     }
@@ -79,7 +79,7 @@ fn display() -> Result<()> {
         }
         Ok(last)
     }
-    let other = std::thread::spawn(|| sessions(false));
+    let other = std::thread::spawn(wc_tickets::parallel::worker(|| sessions(false)));
     let here = sessions(true);
     let there = other.join().unwrap();
     assert_ne!(here?, there?, "expected one set of crown checks");
@@ -359,7 +359,7 @@ fn needle_art() {
             let name = format!("{look}{sheet}-5");
             let path = addon().join(format!("WowCompanion_Nav/Art/{name}.tga"));
             let mut assets = Assets::default();
-            assets.decode(&name, &wowsim_core::record::read_addon(&path).unwrap()).unwrap();
+            assets.decode(&name, &wowsim_core::record::read(&path).unwrap()).unwrap();
             let image = assets.get(&name).unwrap();
             assert_eq!((image.width(), image.height()), (1024, 1024));
             if sheet == "Shine" {

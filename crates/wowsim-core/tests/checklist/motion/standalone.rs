@@ -14,7 +14,7 @@ const BAGS: &str = "WowCompanion_Bags";
 const PANELS: &str = "WowCompanion_Panels";
 
 fn client() -> Game {
-    let bytes = wowsim_core::record::read_addon(
+    let bytes = wowsim_core::record::read(
         &Path::new(ROOT).join("addon/WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf"),
     )
     .unwrap();

@@ -7,7 +7,6 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     ffi::c_int,
-    fs,
     path::{Path, PathBuf},
 };
 
@@ -91,7 +90,11 @@ unsafe extern "C-unwind" fn read(l: *mut lua_State) -> c_int {
             } else {
                 None
             };
-            let bytes = match crate::record::read_addon(&path) {
+            let result = match &rel {
+                Some(rel) => crate::record::lua(&path, &format!("@Interface\\AddOns\\{}", rel.replace('/', "\\"))),
+                None => crate::record::read(&path),
+            };
+            let bytes = match result {
                 Ok(bytes) => bytes,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
                 Err(e) => return Err(format!("{}: {e}", path.display())),
@@ -103,10 +106,10 @@ unsafe extern "C-unwind" fn read(l: *mut lua_State) -> c_int {
                     .map_err(|e| e.0)?
                     .join("addon")
                     .join(&rel);
-                if source.is_file()
-                    && fs::canonicalize(source).ok() == fs::canonicalize(&path).ok()
+                if crate::record::is_file(&source)
+                    && crate::record::canonicalize(source).ok() == crate::record::canonicalize(&path).ok()
                 {
-                    let bytes = fs::read(Path::new(&root).join("chunks").join(rel))
+                    let bytes = crate::record::read(Path::new(&root).join("chunks").join(rel))
                         .map_err(|e| e.to_string())?;
                     ffi::push_bytes(l, &bytes);
                     return Ok(1);
@@ -121,13 +124,13 @@ unsafe extern "C-unwind" fn read(l: *mut lua_State) -> c_int {
 fn interface() -> Result<PathBuf> {
     let root = addon().parent().unwrap();
     let rel = "docs/wow-ui-source/Interface";
-    if root.join(rel).is_dir() {
+    if crate::record::is_dir(root.join(rel)) {
         return Ok(root.join(rel));
     }
     let dotgit = root.join(".git");
-    let git = if dotgit.is_file() {
+    let git = if crate::record::is_file(&dotgit) {
         root.join(
-            fs::read_to_string(dotgit)?
+            crate::record::read_to_string(dotgit)?
                 .trim()
                 .strip_prefix("gitdir: ")
                 .unwrap(),
@@ -135,11 +138,10 @@ fn interface() -> Result<PathBuf> {
     } else {
         dotgit
     };
-    let common = if git.join("commondir").is_file() {
-        git.join(fs::read_to_string(git.join("commondir"))?.trim())
-            .canonicalize()?
+    let common = if crate::record::is_file(git.join("commondir")) {
+        crate::record::canonicalize(git.join(crate::record::read_to_string(git.join("commondir"))?.trim()))?
     } else {
-        let objects = fs::read_to_string(git.join("objects/info/alternates"))?;
+        let objects = crate::record::read_to_string(git.join("objects/info/alternates"))?;
         Path::new(objects.lines().next().unwrap())
             .parent()
             .unwrap()
@@ -152,12 +154,12 @@ type Names = BTreeMap<String, &'static str>;
 type Methods = BTreeMap<String, bool>;
 
 fn collect_ui(path: &Path, globals: &mut Names, known: &mut Methods) -> Result<()> {
-    if fs::symlink_metadata(path)?.is_dir() {
-        for entry in fs::read_dir(path)? {
+    if crate::record::symlink_metadata(path)?.is_dir() {
+        for entry in crate::record::read_dir(path)? {
             collect_ui(&entry?.path(), globals, known)?;
         }
     } else if path.extension().is_some_and(|s| s == "lua") {
-        let bytes = crate::record::read_addon(path)?;
+        let bytes = crate::record::read(path)?;
         for line in String::from_utf8_lossy(&bytes).lines() {
             if let Some(rest) = line.trim_start().strip_prefix("function ") {
                 if let Some((name, _)) = rest.split_once('(') {
@@ -210,7 +212,7 @@ pub fn client_maps(build: Option<&str>) -> Result<Value> {
 /// The client's global functions and tables and its method names, read from every addon of
 /// its UI source in parallel on the caller's CPU tickets (`wc_tickets::par_map_init`).
 pub fn client_names() -> Result<Value> {
-    let dirs = fs::read_dir(interface()?.join("AddOns"))?
+    let dirs = crate::record::read_dir(interface()?.join("AddOns"))?
         .map(|entry| Ok(entry?.path()))
         .collect::<Result<Vec<PathBuf>>>()?;
     let found = wc_tickets::par_map_init(&dirs, usize::MAX, || (), |_, _, dir| {
@@ -235,9 +237,9 @@ pub fn client_names() -> Result<Value> {
 
 pub fn catalogue(root: &Path) -> Result<Value> {
     let mut specs = json!({});
-    for dir in fs::read_dir(root)? {
+    for dir in crate::record::read_dir(root)? {
         let name = dir?.file_name().to_string_lossy().into_owned();
-        if root.join(&name).join(format!("{name}.toc")).is_file() {
+        if crate::record::is_file(root.join(&name).join(format!("{name}.toc"))) {
             specs[&name] = spec(root, &name)?;
         }
     }
@@ -313,7 +315,7 @@ pub fn run(
         "@fixtures/Harvest.lua",
     )?;
     if config["again"].is_array() {
-        let link = crate::record::read_addon_string(&addon().join("WowCompanion_Link/Link.lua"))?;
+        let link = crate::record::read_to_string(&addon().join("WowCompanion_Link/Link.lua"))?;
         let dev = link
             .split_once("-- dev_load >>>")
             .and_then(|p| p.1.split_once('\n'))

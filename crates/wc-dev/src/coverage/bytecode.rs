@@ -7,6 +7,8 @@ use std::{collections::BTreeMap, fs, path::Path};
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 pub(crate) struct Function {
+    #[serde(skip)]
+    pub hash: [u8; 32],
     pub parent: Option<u32>,
     pub start: u32,
     pub end: u32,
@@ -38,11 +40,14 @@ impl Dump<'_> {
         self.string();
         let index = functions.len();
         functions.push(Function {
+            hash: [0; 32],
             parent,
             start: self.int(),
             end: self.int(),
             lines: BTreeMap::new(),
         });
+        // Same extent as record.h in the simulator, excluding all child prototypes.
+        let signature = self.at;
         self.at += 4;
         self.at += self.int() as usize * 4;
         for _ in 0..self.int() {
@@ -55,6 +60,7 @@ impl Dump<'_> {
                 tag => anyhow::bail!("unknown Lua constant {tag}"),
             }
         }
+        functions[index].hash = blake3::hash(&self.data[signature..self.at]).into();
         for _ in 0..self.int() {
             self.function(Some(index as u32), functions, next)?;
         }
@@ -77,6 +83,14 @@ impl Dump<'_> {
         }
         Ok(())
     }
+}
+
+pub(crate) fn compile(source: &[u8]) -> Result<Vec<Function>> {
+    let lua = mlua::Lua::new();
+    let src = source.strip_prefix(b"\xef\xbb\xbf").unwrap_or(source);
+    let mut dump = lua.load(src).set_mode(mlua::ChunkMode::Text).into_function()
+        .map_err(|e| anyhow::anyhow!("{e}"))?.dump(false);
+    tag(&mut dump, &mut 0)
 }
 
 fn tag(bytes: &mut [u8], next: &mut u32) -> Result<Vec<Function>> {

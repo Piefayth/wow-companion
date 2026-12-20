@@ -5,7 +5,6 @@ use anyhow::Context;
 use std::{
     fs::{self, File},
     path::{Path, PathBuf},
-    sync::LazyLock,
 };
 use wc_casc::Build;
 
@@ -24,10 +23,9 @@ fn fingerprint(parts: &[&[u8]], files: impl IntoIterator<Item = PathBuf>) -> Res
         hash.update(blake3::hash(part).as_bytes());
     }
     for path in files {
-        crate::record::file(&path);
         hash.update(blake3::hash(path.file_name().unwrap().as_encoded_bytes()).as_bytes());
         hash.update(
-            blake3::hash(&fs::read(&path).with_context(|| path.display().to_string())?).as_bytes(),
+            blake3::hash(&crate::record::read(&path).with_context(|| path.display().to_string())?).as_bytes(),
         );
     }
     Ok(hash.finalize().to_hex().to_string())
@@ -95,7 +93,7 @@ impl Inputs {
             .find(|p| keys(p).is_some_and(|(_, key)| key == docs))
         {
             for file in ui::OUTPUTS {
-                fs::hard_link(source.join(file), tmp.join(file))?;
+                crate::record::hard_link(source.join(file), tmp.join(file))?;
             }
         } else {
             ui::extract(&self.ui, tmp)?;
@@ -108,14 +106,14 @@ impl Inputs {
 }
 
 fn link_assets(from: &Path, to: &Path) -> Result<()> {
-    for entry in fs::read_dir(from)? {
+    for entry in crate::record::read_dir(from)? {
         let entry = entry?;
         let dest = to.join(entry.file_name());
         if entry.file_type()?.is_dir() {
             fs::create_dir(&dest)?;
             link_assets(&entry.path(), &dest)?;
         } else if !ui::OUTPUTS.iter().any(|name| entry.file_name() == *name) {
-            fs::hard_link(entry.path(), dest)?;
+            crate::record::hard_link(entry.path(), dest)?;
         }
     }
     Ok(())
@@ -129,15 +127,15 @@ fn keys(dir: &Path) -> Option<(&str, &str)> {
 fn generations(root: &Path) -> Result<Vec<PathBuf>> {
     let digest = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
     let mut old = vec![];
-    for entry in fs::read_dir(root)? {
+    for entry in crate::record::read_dir(root)? {
         let entry = entry?;
         let path = entry.path();
         let name = entry.file_name();
         if (name.to_str().is_some_and(digest)
             || keys(&path).is_some_and(|(a, b)| digest(a) && digest(b)))
             && entry.file_type()?.is_dir()
-            && path.with_extension("lock").is_file()
-            && path.join("native.json").is_file()
+            && crate::record::is_file(path.with_extension("lock"))
+            && crate::record::is_file(path.join("native.json"))
         {
             old.push(path);
         }
@@ -146,6 +144,7 @@ fn generations(root: &Path) -> Result<Vec<PathBuf>> {
 }
 
 fn lock_file(path: &Path) -> std::io::Result<File> {
+    crate::record::probe(path);
     File::options()
         .read(true)
         .write(true)
@@ -158,18 +157,18 @@ fn lock_file(path: &Path) -> std::io::Result<File> {
 // between test binaries. Standalone simulators hold their own shared file lock.
 fn retire(root: &Path, old: &[PathBuf], current: &Path, run: Option<&Path>) -> Result<()> {
     let list = root.join("wowsim-runs.json");
-    let previous: Vec<PathBuf> = if list.try_exists()? {
-        serde_json::from_slice(&fs::read(&list)?)?
+    let previous: Vec<PathBuf> = if crate::record::try_exists(&list)? {
+        serde_json::from_slice(&crate::record::read(&list)?)?
     } else {
         vec![]
     };
     let mut live = vec![];
     let mut runs = vec![];
     for path in previous {
-        if !path.with_file_name("live").try_exists()? {
+        if !crate::record::try_exists(path.with_file_name("live"))? {
             continue;
         }
-        match fs::read_to_string(&path) {
+        match crate::record::read_to_string(&path) {
             Ok(pack) => {
                 live.push(PathBuf::from(pack));
                 runs.push(path);
@@ -214,9 +213,9 @@ fn publish(root: &Path, run: Option<&Path>) -> Result<(PathBuf, File)> {
     let docs = inputs.docs_key()?;
     let dir = root.join(format!("{assets}-{docs}"));
     let old = generations(root)?;
-    if !dir.is_dir() {
+    if !crate::record::is_dir(&dir) {
         let tmp = root.join("wowsim-pack.part");
-        if tmp.try_exists()? {
+        if crate::record::try_exists(&tmp)? {
             fs::remove_dir_all(&tmp)?;
         }
         fs::create_dir(&tmp)?;
@@ -239,7 +238,7 @@ fn publish(root: &Path, run: Option<&Path>) -> Result<(PathBuf, File)> {
 }
 
 fn open(dir: PathBuf) -> Result<(PathBuf, File)> {
-    if !dir.is_dir() {
+    if !crate::record::is_dir(&dir) {
         return Err(format!("missing WoWSim pack {}", dir.display()).into());
     }
     let lock = lock_file(&dir.with_extension("lock"))?;
@@ -249,7 +248,7 @@ fn open(dir: PathBuf) -> Result<(PathBuf, File)> {
 
 fn selected(run: Option<&Path>) -> Result<Option<(PathBuf, File)>> {
     let Some(path) = run else { return Ok(None) };
-    match fs::read_to_string(path) {
+    match crate::record::read_to_string(path) {
         Ok(dir) => Ok(Some(open(dir.into())?)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.into()),
@@ -266,8 +265,8 @@ fn resolve() -> Result<(PathBuf, File)> {
 }
 
 pub fn cache_dir() -> Result<&'static Path> {
-    static ACTIVE: LazyLock<std::result::Result<(PathBuf, File), String>> =
-        LazyLock::new(|| resolve().map_err(|e| e.to_string()));
+    static ACTIVE: crate::record::Fixture<std::result::Result<(PathBuf, File), String>> =
+        crate::record::Fixture::new(|| resolve().map_err(|e| e.to_string()));
     ACTIVE
         .as_ref()
         .map(|(dir, _)| dir.as_path())
@@ -290,8 +289,8 @@ fn a_run_keeps_its_pack_across_processes_and_releases_it_for_cleanup() -> Result
     fs::write(old.join("enums.json"), "old UI")?;
     fs::create_dir(&next)?;
     link_assets(&old, &next)?;
-    assert_eq!(fs::read(next.join("fonts/test.ttf"))?, b"font");
-    assert!(!next.join("enums.json").exists());
+    assert_eq!(crate::record::read(next.join("fonts/test.ttf"))?, b"font");
+    assert!(!crate::record::exists(next.join("enums.json")));
     drop(open(old.clone())?);
     retire(&root, &[], &old, Some(&run))?;
     fs::write(&run, old.to_str().unwrap())?;
@@ -302,11 +301,11 @@ fn a_run_keeps_its_pack_across_processes_and_releases_it_for_cleanup() -> Result
     assert_eq!(path, old);
     fs::remove_file(lease)?;
     retire(&root, &packs, &next, None)?;
-    assert!(old.is_dir());
+    assert!(crate::record::is_dir(&old));
     drop(reader);
     retire(&root, &packs, &next, None)?;
-    assert!(!old.exists() && !old.with_extension("lock").exists());
-    assert_eq!(fs::read(next.join("fonts/test.ttf"))?, b"font");
+    assert!(!crate::record::exists(&old) && !crate::record::exists(old.with_extension("lock")));
+    assert_eq!(crate::record::read(next.join("fonts/test.ttf"))?, b"font");
     fs::remove_dir_all(root)?;
     Ok(())
 }

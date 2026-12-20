@@ -339,15 +339,15 @@ fn logout(s: &mut Session, root: &Path, saves: &[PathBuf], out: &Path) -> Result
     script(s, "FIRE('PLAYER_LOGOUT')")?;
     fs::create_dir_all(out)?;
     for file in saves.iter().filter(|p| p.ends_with("Harvest.lua")) {
-        fs::copy(file, out.join("Harvest.lua"))?;
+        wowsim_core::record::copy(file, out.join("Harvest.lua"))?;
     }
     for dir in installation::files(root)? {
         let name = dir.file_name().unwrap().to_string_lossy();
         let toc = dir.join(format!("{name}.toc"));
-        if name == "Harvest" || !toc.is_file() {
+        if name == "Harvest" || !wowsim_core::record::is_file(&toc) {
             continue;
         }
-        let toc = wowsim_core::boot::parse(&wowsim_core::record::read_addon_string(&toc)?);
+        let toc = wowsim_core::boot::parse(&wowsim_core::record::read_to_string(&toc)?);
         let Some(vars) = toc.metadata.get("SavedVariables") else {
             continue;
         };
@@ -535,8 +535,7 @@ fn measure(
 
 pub(super) fn run(args: impl Iterator<Item = String>) -> Result<()> {
     let mut opt = Options::parse_from(std::iter::once("input-latency".to_string()).chain(args));
-    let root = PathBuf::from(env::var_os("WOWSIM_ADDONS").unwrap_or_else(|| "addon".into()))
-        .canonicalize()?;
+    let root = wowsim_core::record::canonicalize(env::var_os("WOWSIM_ADDONS").unwrap_or_else(|| "addon".into()))?;
     if opt.ids.is_empty() && opt.slice.is_none() {
         opt.ids = SUITE.scenarios.keys().cloned().collect()
     }
@@ -569,7 +568,7 @@ pub(super) fn run(args: impl Iterator<Item = String>) -> Result<()> {
         }
         for path in paths {
             let copy = tmp.0.join(path.file_name().unwrap());
-            fs::copy(path, &copy)?;
+            wowsim_core::record::copy(path, &copy)?;
             saves.push(copy);
         }
         if let Some(seq) = opt.journal_through {
@@ -606,7 +605,7 @@ pub(super) fn run(args: impl Iterator<Item = String>) -> Result<()> {
         {
             return Err(format!("cannot extract {base}").into());
         }
-        fs::copy(root.join("../crates/wowsim-core/src/fixtures.lua"), {
+        wowsim_core::record::copy(root.join("../crates/wowsim-core/src/fixtures.lua"), {
             let dir = tmp.0.join("crates/wowsim-core/src");
             fs::create_dir_all(&dir)?;
             dir.join("fixtures.lua")

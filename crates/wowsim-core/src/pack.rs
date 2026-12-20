@@ -7,7 +7,6 @@ use extract::FONTS;
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
-    fs,
     path::{Path, PathBuf},
     rc::Rc,
 };
@@ -18,11 +17,10 @@ fn add_art(art: &mut Assets, dir: &Path) -> Result<()> {
         return Ok(());
     };
     let path = dir.join("Art");
-    if !path.is_dir() {
+    if !crate::record::is_dir(&path) {
         return Ok(());
     }
-    crate::record::dir(&path);
-    for item in fs::read_dir(path)? {
+    for item in crate::record::read_dir(path)? {
         let path = item?.path();
         if path.extension().is_some_and(|e| e == "tga") {
             let name = path.file_stem().unwrap().to_string_lossy();
@@ -36,7 +34,7 @@ pub use cache::cache_dir;
 
 fn font(cache: &Path, name: &str) -> Result<ab_glyph::FontArc> {
     let path = cache.join("fonts").join(name);
-    Ok(ab_glyph::FontArc::try_from_vec(crate::record::read_addon(&path)?)?)
+    Ok(ab_glyph::FontArc::try_from_vec(crate::record::read(&path)?)?)
 }
 
 pub fn ui_font() -> Result<ab_glyph::FontArc> {
@@ -50,29 +48,25 @@ fn assets(root: &Path, extra: &[PathBuf], cache: &Path) -> Result<(Fonts, Assets
     }
 
     let symbols = Path::new(r"C:\Windows\Fonts\seguisym.ttf");
-    if symbols.is_file() {
-        crate::record::file(symbols);
+    if crate::record::is_file(&symbols) {
         fonts.add(
             "Segoe UI Symbol",
-            ab_glyph::FontArc::try_from_vec(fs::read(symbols)?)?,
+            ab_glyph::FontArc::try_from_vec(crate::record::read(symbols)?)?,
         )
     }
     let mut art = Assets::default();
     let atlases = cache.join("atlases.json");
-    crate::record::file(&atlases);
-    art.load_atlases(&fs::read(atlases)?)?;
+    art.load_atlases(&crate::record::read(atlases)?)?;
     for dir in ["textures", "atlases"] {
         let dir_path = cache.join(dir);
-        crate::record::dir(&dir_path);
-        for e in fs::read_dir(&dir_path)? {
+        for e in crate::record::read_dir(&dir_path)? {
             let path = e?.path();
             if path.extension().is_some_and(|x| x == "png") {
                 art.file(path.file_stem().unwrap().to_str().unwrap(), path.clone());
             }
         }
     }
-    crate::record::dir(root);
-    for e in fs::read_dir(root)? {
+    for e in crate::record::read_dir(root)? {
         add_art(&mut art, &e?.path())?;
     }
     for dir in extra {
@@ -104,16 +98,14 @@ impl Pack {
         let cache = cache_dir()?;
         let (fonts, mut art) = assets(root, extra, cache)?;
         let native_json = cache.join("native.json");
-        crate::record::file(&native_json);
-        let mut data: Value = serde_json::from_slice(&fs::read(native_json)?)?;
+        let mut data: Value = serde_json::from_slice(&crate::record::read(native_json)?)?;
         for (name, id) in data["aliases"].as_object().ok_or("invalid asset pack")? {
             art.alias(name, &id.to_string());
         }
         let maps = serde_json::from_value(data["maps"].take())?;
         let path = cache.join("fonts.lua");
-        crate::record::file(&path);
         Ok(Self {
-            font_globals: fs::read_to_string(path)?,
+            font_globals: crate::record::read_to_string(path)?,
             fixtures: root.join("../crates/wowsim-core/src/fixtures.lua"),
             fonts,
             art,

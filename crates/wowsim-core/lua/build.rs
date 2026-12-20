@@ -3,6 +3,7 @@ include!("../metadata.rs");
 fn main() {
     use std::{env, fs, path::Path};
     println!("cargo:rerun-if-changed=src/count.h");
+    println!("cargo:rerun-if-changed=src/record.h");
     println!("cargo:rerun-if-changed=src/blocks.h");
     // lua-src exposes its compiled library and public headers only. Locate the
     // locked sources through Cargo, including when using a vendored registry.
@@ -115,12 +116,12 @@ fn main() {
     edit(
         "lobject.h",
         "  lu_byte maxstacksize;\n} Proto;",
-        "  lu_byte maxstacksize;\n  lu_byte is_host;\n  unsigned short slice;\n} Proto;",
+        "  lu_byte maxstacksize;\n  lu_byte is_host, seen;\n  unsigned short slice;\n  unsigned int slot;\n} Proto;",
     );
     edit(
         "lfunc.cpp",
         "  f->maxstacksize = 0;",
-        "  f->maxstacksize = 0;\n  f->is_host = 0; f->slice = 0;",
+        "  f->maxstacksize = 0;\n  f->is_host = f->seen = 0; f->slice = 0; f->slot = 0;",
     );
     // Bind declarations at compile time. A call via pcall has no Lua caller name.
     edit(
@@ -140,7 +141,7 @@ fn main() {
     edit(
         "lstate.h",
         "typedef struct global_State {",
-        "struct Slice { const char *source, *name; double work; int definitions; };\ntypedef struct global_State {\n  Slice *slices; int nslices;\n  unsigned char *cov_seen; unsigned int cov_size;",
+        "struct Slice { const char *source, *name; double work; int definitions; };\ntypedef struct global_State {\n  Slice *slices; int nslices;\n  unsigned char *cov_seen; unsigned int cov_size; int recording;",
     );
     edit(
         "lstate.h",
@@ -167,16 +168,42 @@ fn main() {
         "L->tt = LUA_TTHREAD;",
         "L->tt = LUA_TTHREAD; L->hash = g->serial = 0;\n\
          g->slices = NULL; g->nslices = 0;\n\
-         g->cov_seen = NULL; g->cov_size = 0;\n\
+         g->cov_seen = NULL; g->cov_size = g->recording = 0;\n\
          g->counts.active = g->counts.profile = g->counts.clock_on = 0;\n\
          g->counts.clock = g->counts.ours = g->counts.api = g->counts.blocks = 0;",
+    );
+    edit(
+        "ldump.cpp",
+        " n=f->sizep;",
+        "}\nstatic void DumpChildren(const Proto* f, DumpState* D) {\n int i, n=f->sizep;",
+    );
+    edit(
+        "ldump.cpp",
+        " DumpConstants(f,D);",
+        " DumpConstants(f,D);\n DumpChildren(f,D);",
+    );
+    edit(
+        "ldump.cpp",
+        " return D.status;\n}",
+        " return D.status;\n}\n#include \"record.h\"",
+    );
+    edit(
+        "lstate.h",
+        "struct Slice {",
+        "void wowsim_enter(Proto *p);\nvoid wowsim_index(Proto *p, unsigned int &slot);\nstruct Slice {",
+    );
+    edit(
+        "ldo.cpp",
+        "  cl = luaF_newLclosure(L, tf->nups, hvalue(gt(L)));",
+        "  if (G(L)->recording) { unsigned int slot = 0; wowsim_index(tf, slot); }\n  cl = luaF_newLclosure(L, tf->nups, hvalue(gt(L)));",
     );
     // Reentry covers calls, returns, tail calls and coroutine resumes. Charge the
     // innermost named scope once, without a profiler callback on each instruction.
     edit(
         "lvm.cpp",
         "  /* main loop of interpreter */",
-        r#"  lua_Number *work = &G(L)->counts.ours;
+        r#"  if (G(L)->recording && !cl->p->seen) wowsim_enter(cl->p);
+  lua_Number *work = &G(L)->counts.ours;
   if (G(L)->nslices && !cl->p->is_host) {
     for (CallInfo *ci = L->ci; ci > L->base_ci; --ci) {
       int slot = isLua(ci) ? ci_func(ci)->l.p->slice : 0;

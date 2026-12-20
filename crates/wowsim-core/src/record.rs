@@ -1,230 +1,375 @@
-//! On-demand observers for native `wowsim-core` filesystem reads:
-//! - `WC_COVERAGE`: logs reads, directory walks, non-substituted Lua loads, and nondet calls.
-//! - `WC_ADDON_DEPS`: records every checkout `addon/` file read through `read_addon`.
-//! Both are inactive (one `OnceLock` check) when their env var is unset.
+//! Each worker accumulates evidence locally. Only completed work crosses a thread boundary.
+pub mod evidence;
+use evidence::{DIRECTORY, Digest, Evidence, Input, Test};
 use std::{
-    collections::HashSet,
-    env,
-    fs::{self, File},
-    io::{self, Write},
+    cell::RefCell,
+    env, fs, io,
     path::{Path, PathBuf},
-    process,
-    sync::{Mutex, OnceLock},
+    sync::{Arc, LazyLock, Mutex},
 };
+use wc_tickets::parallel;
 
-struct State {
-    dir: PathBuf,
-    reads: File,
-    reads_seen: HashSet<(char, PathBuf)>,
-    opaque_seen: HashSet<PathBuf>,
-    nondet_seen: HashSet<String>,
+#[derive(Default)]
+struct Local {
+    inputs: Evidence,
+    child_cpu: u64,
+    fixtures: std::collections::HashMap<*const Evidence, Arc<Evidence>>,
 }
 
-struct AddonDeps {
-    roots: Vec<PathBuf>,
-    file: File,
-    raw_seen: HashSet<PathBuf>,
-    rel_seen: HashSet<String>,
-}
-
-static STATE: OnceLock<Option<Mutex<State>>> = OnceLock::new();
-static ADDON_DEPS: OnceLock<Option<Mutex<AddonDeps>>> = OnceLock::new();
-
-fn state() -> Option<&'static Mutex<State>> {
-    STATE
-        .get_or_init(|| {
-            let dir = PathBuf::from(env::var_os("WC_COVERAGE")?);
-            let reads = File::options()
-                .create(true)
-                .append(true)
-                .open(dir.join(format!("{}.reads", process::id())))
-                .ok()?;
-            Some(Mutex::new(State {
-                dir,
-                reads,
-                reads_seen: HashSet::new(),
-                opaque_seen: HashSet::new(),
-                nondet_seen: HashSet::new(),
-            }))
-        })
-        .as_ref()
-}
-
-fn abs_path(path: &Path) -> PathBuf {
-    fs::canonicalize(path)
-        .or_else(|_| std::path::absolute(path))
-        .unwrap_or_else(|_| path.to_path_buf())
-}
-
-fn log_path(kind: char, path: &Path) {
-    if path.as_os_str().is_empty() {
-        return;
-    }
-    let Some(lock) = state() else { return };
-    let abs = abs_path(path);
-    let Ok(mut s) = lock.lock() else { return };
-    if s.reads_seen.insert((kind, abs.clone())) {
-        let _ = writeln!(s.reads, "{kind}\t{}", abs.display());
-    }
-}
-
-pub fn init() {
-    let _ = state();
-}
-
-pub fn file(path: &Path) {
-    log_path('F', path);
-}
-
-pub fn dir(path: &Path) {
-    log_path('D', path);
-}
-
-pub fn opaque(path: &Path) {
-    if path.as_os_str().is_empty() {
-        return;
-    }
-    let Some(lock) = state() else { return };
-    let abs = abs_path(path);
-    let Ok(mut s) = lock.lock() else { return };
-    if s.opaque_seen.insert(abs.clone()) {
-        if let Ok(mut f) = File::options()
-            .create(true)
-            .append(true)
-            .open(s.dir.join(format!("{}.opaque", process::id())))
-        {
-            let _ = writeln!(f, "{}", abs.display());
+impl Local {
+    fn collect(mut self) -> Evidence {
+        for fixture in self.fixtures.values() {
+            merge(&mut self.inputs, fixture);
         }
+        self.inputs
     }
 }
 
-pub fn nondet(reason: &str) {
-    let Some(lock) = state() else { return };
-    let Ok(mut s) = lock.lock() else { return };
-    if s.nondet_seen.insert(reason.to_owned()) {
-        if let Ok(mut f) = File::options()
-            .create(true)
-            .append(true)
-            .open(s.dir.join(format!("{}.nondet", process::id())))
-        {
-            let _ = writeln!(f, "{reason}");
+thread_local! {
+    static CURRENT: RefCell<Option<Local>> = const { RefCell::new(None) };
+    static NAME: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+pub(crate) fn active() -> bool {
+    CURRENT.with_borrow(Option::is_some)
+}
+
+fn merge(to: &mut Evidence, from: &Evidence) {
+    to.files.extend(from.files.iter().cloned());
+    to.functions.extend(from.functions.iter().cloned());
+}
+
+pub(crate) fn inherit(inputs: &Evidence) {
+    CURRENT.with_borrow_mut(|slot| {
+        if let Some(current) = slot {
+            merge(&mut current.inputs, inputs);
         }
+    });
+}
+
+pub(crate) fn snapshot() -> Evidence {
+    CURRENT.with_borrow(|slot| {
+        let Some(local) = slot else { return Evidence::default() };
+        let mut all = local.inputs.clone();
+        for fixture in local.fixtures.values() {
+            merge(&mut all, fixture);
+        }
+        all
+    })
+}
+
+#[cfg(windows)]
+fn cpu_ns() -> u64 {
+    use windows_sys::Win32::{Foundation::FILETIME, System::Threading::{GetCurrentThread, GetThreadTimes}};
+    let [mut start, mut end, mut kernel, mut user] = [FILETIME::default(); 4];
+    let ns = |t: FILETIME| ((u64::from(t.dwHighDateTime) << 32) + u64::from(t.dwLowDateTime)) * 100;
+    unsafe {
+        assert_ne!(GetThreadTimes(GetCurrentThread(), &mut start, &mut end, &mut kernel, &mut user), 0);
+    }
+    ns(kernel) + ns(user)
+}
+
+#[derive(Default)]
+struct Work {
+    inputs: Evidence,
+    cpu_ns: u64,
+}
+
+struct Worker {
+    start: u64,
+    work: Arc<Mutex<Work>>,
+}
+
+impl Worker {
+    fn start(work: Arc<Mutex<Work>>) -> Self {
+        assert!(CURRENT.replace(Some(Local::default())).is_none());
+        Self { start: cpu_ns(), work }
     }
 }
 
-fn addon_deps_state() -> Option<&'static Mutex<AddonDeps>> {
-    ADDON_DEPS
-        .get_or_init(|| {
-            let out_path = PathBuf::from(env::var_os("WC_ADDON_DEPS")?);
-            let mut roots = Vec::new();
-            if let Some(explicit) = env::var_os("WC_ADDON_DEPS_ROOT") {
-                let p = PathBuf::from(explicit);
-                let canon = fs::canonicalize(&p)
-                    .unwrap_or_else(|e| panic!("WC_ADDON_DEPS_ROOT {}: {e}", p.display()));
-                roots.push(canon);
-            } else if let Ok(cwd) = env::current_dir()
-                && let Ok(c) = fs::canonicalize(cwd.join("addon"))
-            {
-                roots.push(c);
-            }
-            if let Ok(c) = fs::canonicalize(PathBuf::from(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../addon"
-            ))) && !roots.contains(&c)
-            {
-                roots.push(c);
-            }
-            assert!(
-                !roots.is_empty(),
-                "WC_ADDON_DEPS set but no addon root directory exists"
-            );
-            let file = File::options()
-                .create(true)
-                .append(true)
-                .open(&out_path)
-                .unwrap_or_else(|e| panic!("open WC_ADDON_DEPS {}: {e}", out_path.display()));
-            Some(Mutex::new(AddonDeps {
-                roots,
-                file,
-                raw_seen: HashSet::new(),
-                rel_seen: HashSet::new(),
-            }))
-        })
-        .as_ref()
+impl Drop for Worker {
+    fn drop(&mut self) {
+        let local = CURRENT.take().unwrap();
+        let elapsed = cpu_ns() - self.start + local.child_cpu;
+        let inputs = local.collect();
+        let mut work = self.work.lock().unwrap();
+        work.cpu_ns += elapsed;
+        work.inputs.files.extend(inputs.files);
+        work.inputs.functions.extend(inputs.functions);
+    }
 }
 
-fn record_addon_into(lock: &Mutex<AddonDeps>, path: &Path) {
-    let roots = {
-        let Ok(mut s) = lock.lock() else { return };
-        if !s.raw_seen.insert(path.to_path_buf()) {
+struct Recording {
+    name: String,
+    worker: Option<Worker>,
+    work: Arc<Mutex<Work>>,
+    _scope: parallel::Scope,
+}
+
+fn digest(bytes: &[u8]) -> Digest {
+    *blake3::hash(bytes).as_bytes()
+}
+
+impl Drop for Recording {
+    fn drop(&mut self) {
+        self.worker.take();
+        NAME.take();
+        if std::thread::panicking() {
             return;
         }
-        s.roots.clone()
-    };
-    let Ok(canon) = fs::canonicalize(path) else {
-        return;
-    };
-    let Some(rel) = roots.iter().find_map(|root| canon.strip_prefix(root).ok()) else {
-        return;
-    };
-    let rel = format!("addon/{}", rel.to_string_lossy().replace('\\', "/"));
-    let Ok(mut s) = lock.lock() else { return };
-    if s.rel_seen.insert(rel.clone()) {
-        writeln!(s.file, "{rel}").unwrap_or_else(|e| panic!("write WC_ADDON_DEPS: {e}"));
+        static BINARY: LazyLock<Digest> = LazyLock::new(|| digest(&fs::read(env::current_exe().unwrap()).unwrap()));
+        let work = std::mem::take(&mut *self.work.lock().unwrap());
+        let test = Test {
+            name: std::mem::take(&mut self.name),
+            binary: *BINARY,
+            cpu_ns: work.cpu_ns,
+            evidence: work.inputs,
+        };
+        let dir = env::var_os(DIRECTORY).map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/records"));
+        fs::create_dir_all(&dir).unwrap();
+        let file = format!("{}-{}.bin", std::process::id(), blake3::hash(test.name.as_bytes()));
+        fs::write(dir.join(file), bincode::serialize(&test).unwrap()).unwrap();
     }
 }
 
-/// The single reader for addon sources executed by WoWSim: logs coverage reads (`WC_COVERAGE`)
-/// and records checkout `addon/` paths (`WC_ADDON_DEPS`) before returning the file's bytes.
-pub fn read_addon(path: &Path) -> io::Result<Vec<u8>> {
-    file(path);
-    if let Some(lock) = addon_deps_state() {
-        record_addon_into(lock, path);
+pub fn test(name: &str) -> impl Drop + use<> {
+    let work = Arc::new(Mutex::new(Work::default()));
+    let workers = work.clone();
+    NAME.set(name.into());
+    let parent = name.to_owned();
+    Recording {
+        name: name.into(),
+        worker: Some(Worker::start(work.clone())),
+        work,
+        _scope: parallel::on_worker(move || {
+            NAME.set(parent.clone());
+            Box::new(Worker::start(workers.clone()))
+        }),
     }
-    fs::read(path)
 }
 
-/// Read an addon UTF-8 source file through `read_addon`.
-pub fn read_addon_string(path: &Path) -> io::Result<String> {
-    let bytes = read_addon(path)?;
-    String::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+const PARENT: &str = "WC_SIM_PARENT";
+
+pub fn simulator(exe: &str) -> std::process::Command {
+    let mut cmd = std::process::Command::new(exe);
+    NAME.with_borrow(|name| { cmd.env(PARENT, name); });
+    cmd
 }
 
-#[cfg(test)]
+pub fn child() -> Option<impl Drop> {
+    env::var(PARENT).ok().map(|name| test(&name))
+}
+
+/// Include the work of a test executable run with its own output directory.
+pub fn adopt(child: &Test) {
+    inherit(&child.evidence);
+    CURRENT.with_borrow_mut(|slot| slot.as_mut().unwrap().child_cpu += child.cpu_ns);
+}
+
+/// Retain the dependencies of a lazily built fixture for every consumer.
+pub struct Cached<T>(T, Arc<Evidence>);
+
+impl<T> Cached<T> {
+    pub fn new(build: impl FnOnce() -> T) -> Self {
+        let outer = CURRENT.replace(active().then(Local::default));
+        let value = build();
+        Self(value, Arc::new(CURRENT.replace(outer).unwrap_or_default().collect()))
+    }
+
+    pub fn into_inner(self) -> T {
+        self.get();
+        self.0
+    }
+
+    pub fn get(&self) -> &T {
+        CURRENT.with_borrow_mut(|current| {
+            if let Some(local) = current {
+                local.fixtures.entry(Arc::as_ptr(&self.1)).or_insert_with(|| self.1.clone());
+            }
+        });
+        &self.0
+    }
+}
+
+pub struct Fixture<T>(std::sync::OnceLock<Cached<T>>, fn() -> T);
+
+impl<T> Fixture<T> {
+    pub const fn new(build: fn() -> T) -> Self {
+        Self(std::sync::OnceLock::new(), build)
+    }
+}
+
+impl<T> std::ops::Deref for Fixture<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        self.0.get_or_init(|| Cached::new(self.1)).get()
+    }
+}
+
+#[cfg(feature = "lua")]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn wowsim_hit(source: *const std::ffi::c_char, slot: u32, data: *const u8, size: usize) {
+    let source = unsafe { std::ffi::CStr::from_ptr(source) }.to_string_lossy();
+    let hash = digest(unsafe { std::slice::from_raw_parts(data, size) });
+    CURRENT.with_borrow_mut(|current| {
+        if let Some(local) = current {
+            local.inputs.functions.insert((source.into_owned(), slot, hash));
+        }
+    });
+}
+
+fn path_key(path: &Path) -> String {
+    static ROOT: LazyLock<PathBuf> = LazyLock::new(|| {
+        Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap().to_owned()
+    });
+    let abs = std::path::absolute(path).unwrap();
+    let text = abs.to_string_lossy();
+    let path = Path::new(text.trim_start_matches(r"\\?\"));
+    path.strip_prefix(&*ROOT).unwrap_or(path).to_string_lossy().replace('\\', "/")
+}
+
+fn observe(path: &Path, input: impl FnOnce() -> Input) {
+    CURRENT.with_borrow_mut(|current| {
+        if let Some(local) = current {
+            local.inputs.files.insert((path_key(path), input()));
+        }
+    });
+}
+
+fn error(e: &io::Error) -> Input {
+    if e.kind() == io::ErrorKind::NotFound { Input::Missing } else { Input::Error(e.to_string()) }
+}
+
+fn bytes(path: &Path, kind: impl FnOnce(Digest) -> Input) -> io::Result<Vec<u8>> {
+    let result = fs::read(path);
+    observe(path, || match &result {
+        Ok(b) => kind(digest(b)),
+        Err(e) => error(e),
+    });
+    result
+}
+
+pub fn lua(path: &Path, source: &str) -> io::Result<Vec<u8>> {
+    bytes(path, |hash| Input::Lua(hash, source.into()))
+}
+
+pub fn read(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
+    bytes(path.as_ref(), Input::Data)
+}
+
+pub fn read_to_string(path: impl AsRef<Path>) -> io::Result<String> {
+    String::from_utf8(read(path)?).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+pub fn canonicalize(path: impl AsRef<Path>) -> io::Result<PathBuf> {
+    probe(path.as_ref());
+    fs::canonicalize(path)
+}
+
+pub fn symlink_metadata(path: impl AsRef<Path>) -> io::Result<fs::Metadata> {
+    probe(path.as_ref());
+    fs::symlink_metadata(path)
+}
+
+pub fn hard_link(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
+    probe(from.as_ref());
+    fs::hard_link(from, to)
+}
+
+pub fn copy(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<u64> {
+    probe(from.as_ref());
+    fs::copy(from, to)
+}
+
+pub fn is_file(path: impl AsRef<Path>) -> bool {
+    metadata(path).is_ok_and(|m| m.is_file())
+}
+
+pub fn is_dir(path: impl AsRef<Path>) -> bool {
+    metadata(path).is_ok_and(|m| m.is_dir())
+}
+
+pub fn exists(path: impl AsRef<Path>) -> bool {
+    try_exists(path).unwrap_or(false)
+}
+
+pub fn try_exists(path: impl AsRef<Path>) -> io::Result<bool> {
+    probe(path.as_ref());
+    path.as_ref().try_exists()
+}
+
+pub fn probe(path: &Path) {
+    observe(path, || match fs::read(path) {
+        Ok(b) => Input::Probe(digest(&b)),
+        Err(_) if path.is_dir() => Input::Probe(digest(b"directory")),
+        Err(e) => error(&e),
+    });
+}
+
+pub fn metadata(path: impl AsRef<Path>) -> io::Result<fs::Metadata> {
+    probe(path.as_ref());
+    fs::metadata(path)
+}
+
+pub fn read_dir(path: impl AsRef<Path>) -> io::Result<impl Iterator<Item = io::Result<fs::DirEntry>>> {
+    let path = path.as_ref();
+    let result = fs::read_dir(path);
+    let entries = match result {
+        Ok(entries) => entries,
+        Err(e) => {
+            observe(path, || error(&e));
+            return Err(e);
+        }
+    };
+    let entries = entries.collect::<Vec<_>>();
+    observe(path, || {
+        let mut names = Vec::new();
+        for entry in &entries {
+            match entry {
+                Ok(entry) => names.push(entry.file_name()),
+                Err(e) => return error(e),
+            }
+        }
+        names.sort();
+        let mut hash = blake3::Hasher::new();
+        for name in names {
+            hash.update(name.as_encoded_bytes()).update(&[0]);
+        }
+        Input::Directory(*hash.finalize().as_bytes())
+    });
+    Ok(entries.into_iter())
+}
+
+#[cfg(all(test, feature = "lua"))]
 mod tests {
     use super::*;
 
     #[test]
-    fn addon_deps_records_only_checkout_addon_paths_once() {
-        let base = env::temp_dir().join(format!("wowsim-addon-deps-{}", process::id()));
-        let _ = fs::remove_dir_all(&base);
-        let addon_dir = base.join("addon/SimpleController_Spin");
-        let other_dir = base.join("docs");
-        fs::create_dir_all(&addon_dir).unwrap();
-        fs::create_dir_all(&other_dir).unwrap();
-        let spin = addon_dir.join("Spin.lua");
-        let doc = other_dir.join("notes.md");
-        fs::write(&spin, "-- spin\n").unwrap();
-        fs::write(&doc, "# notes\n").unwrap();
-        let log = base.join("deps.txt");
-        let state = Mutex::new(AddonDeps {
-            roots: vec![fs::canonicalize(base.join("addon")).unwrap()],
-            file: File::options().create(true).append(true).open(&log).unwrap(),
-            raw_seen: HashSet::new(),
-            rel_seen: HashSet::new(),
-        });
-
-        record_addon_into(&state, &spin);
-        record_addon_into(&state, &spin);
-        record_addon_into(&state, &base.join("addon/SimpleController_Spin/../SimpleController_Spin/Spin.lua"));
-        record_addon_into(&state, &doc);
-        record_addon_into(&state, &addon_dir.join("Missing.lua"));
-        drop(state);
-
-        assert_eq!(
-            fs::read_to_string(&log).unwrap(),
-            "addon/SimpleController_Spin/Spin.lua\n"
-        );
-        let _ = fs::remove_dir_all(&base);
+    fn restored_workers_inherit_boot_without_sibling_calls() {
+        let path = env::temp_dir().join(format!("sim-{}.lua", std::process::id()));
+        let missing = path.with_extension("absent");
+        fs::write(&path, "function f() return 1 end function g() return 2 end").unwrap();
+        let mut sim = crate::offline::simulator().unwrap();
+        sim.exec_file_named(&path, "@test").unwrap();
+        assert!(!exists(&missing));
+        let boot = sim.snapshot();
+        fs::remove_file(&path).unwrap();
+        let run = |sim: &mut crate::vm::Simulator, source| {
+            Cached::new(|| {
+                sim.restore(&boot);
+                sim.exec(source).unwrap();
+            }).1
+        };
+        let a = run(&mut sim, "assert(coroutine.wrap(f)() == 1)");
+        let b = run(&mut sim, "return g()");
+        for (evidence, expected) in [(a, vec![0, 1]), (b, vec![0, 2])] {
+            let mut hits: Vec<_> = evidence.functions.iter()
+                .filter(|(s, ..)| s == "@test").map(|(_, i, _)| *i).collect();
+            hits.sort();
+            assert_eq!(hits, expected);
+            assert!(evidence.files.contains(&(path_key(&missing), Input::Missing)));
+            assert!(evidence.files.iter().any(|(p, v)| p == &path_key(&path) && matches!(v, Input::Lua(..))));
+        }
     }
 }

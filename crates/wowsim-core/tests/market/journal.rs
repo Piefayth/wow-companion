@@ -179,7 +179,7 @@ impl Index {
             .iter()
             .zip(1..)
             .map(|(path, n)| {
-                let text = fs::read_to_string(path)?;
+                let text = wowsim_core::record::read_to_string(path)?;
                 let expected = self.journal.chunks().get(&n);
                 if path.file_stem().unwrap() != n.to_string().as_str() || expected != Some(&text) {
                     return Err(io::Error::other("archive conflict or gap"));

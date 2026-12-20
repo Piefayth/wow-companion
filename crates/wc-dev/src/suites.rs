@@ -65,6 +65,13 @@ macro_rules! suites {
         #[allow(non_camel_case_types)]
         pub enum Suite { $($name,)+ }
 
+        pub fn label(command: &str) -> String {
+            match command {
+                $($name => stringify!($name).to_ascii_lowercase(),)+
+                _ => panic!("unknown suite {command}"),
+            }
+        }
+
         impl Suite {
             pub fn command(self) -> &'static str {
                 match self { $(Self::$name => $name,)+ }

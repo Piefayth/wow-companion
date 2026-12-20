@@ -17,8 +17,7 @@ fn precompute() {
         if source == "Baseline" {
             let folder = Path::new(ROOT).join("addon").join(&dir);
             assert_eq!(
-                folder
-                    .read_dir()
+                wowsim_core::record::read_dir(&folder)
                     .unwrap()
                     .filter(|f| f
                         .as_ref()
@@ -31,7 +30,7 @@ fn precompute() {
                 1
             );
             for file in toc.lines().filter(|s| s.ends_with(".lua")) {
-                let data = wowsim_core::record::read_addon(&folder.join(file)).unwrap();
+                let data = wowsim_core::record::read(&folder.join(file)).unwrap();
                 assert!(!data.contains(&b'\r') && data.len() < LUA_FILE_BYTES, "{file}");
             }
             g.toc(&dir);
@@ -175,7 +174,7 @@ fn published_chunks() {
                 .or_else(|| line.ends_with(".lua").then_some(line))
         }) {
             assert!(listed.insert(file.to_owned()), "{file}");
-            let data = wowsim_core::record::read_addon(&dir.join(file)).unwrap();
+            let data = wowsim_core::record::read(&dir.join(file)).unwrap();
             let stem = Path::new(file).file_stem().unwrap().to_str().unwrap();
             if let Some((_, digest)) = stem.rsplit_once('_')
                 && digest.len() == 16
@@ -196,7 +195,7 @@ fn published_chunks() {
             assert!(!data.is_empty());
         }
         assert!(!listed.is_empty());
-        let present = fs::read_dir(dir)
+        let present = wowsim_core::record::read_dir(dir)
             .unwrap()
             .map(|f| f.unwrap().file_name().into_string().unwrap())
             .filter(|f| f.ends_with(".lua") || f.starts_with("LICENSE-DATA_"))

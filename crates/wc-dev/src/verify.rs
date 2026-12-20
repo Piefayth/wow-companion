@@ -1,5 +1,8 @@
 //! Prepare shared builds once, then run every check as the machine's CPU tickets allow.
 mod inputs;
+#[path = "../../wowsim-core/src/record/evidence.rs"]
+mod evidence;
+pub mod replay;
 use inputs::{Inputs, Repo};
 #[cfg(test)]
 mod tests;
@@ -64,8 +67,6 @@ pub struct Options {
 
 const LOCAL_CACHE: &str = "target/verify";
 const PASS_VERSION: &str = "verify-pass-v5";
-const ADDON_DEPS_ENV: &str = "WC_ADDON_DEPS";
-const ADDON_DEPS_ROOT_ENV: &str = "WC_ADDON_DEPS_ROOT";
 
 fn is_dev_test(name: &str) -> bool {
     name.starts_with(DEV_PREFIX) && !name.contains(" --no-run")
@@ -367,21 +368,19 @@ fn load_addon_deps(dir: &Path, key: &[u8; 32]) -> Option<Set> {
     (manifest.key == *key && !manifest.files.is_empty()).then_some(manifest.files)
 }
 
-fn read_addon_deps_log(log: &Path) -> Result<Set> {
-    let text = fs::read_to_string(log)
-        .with_context(|| format!("missing addon-deps log {}", log.display()))?;
-    let files: Set = text
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(String::from)
-        .collect();
-    ensure!(
-        !files.is_empty(),
-        "empty addon-deps log {}: target recorded zero loaded addon files",
-        log.display()
-    );
-    Ok(files)
+fn matches_filter(cmd: &str, name: &str) -> bool {
+    let (_, filter) = cmd.split_once(" -- ").unwrap();
+    let (_, test) = name.split_once("::").unwrap();
+    filter.split_whitespace().any(|f| test.contains(f))
+}
+
+fn test_records(dir: &Path) -> Result<Vec<evidence::Test>> {
+    let mut tests = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        tests.push(bincode::deserialize(&fs::read(entry?.path())?)?);
+    }
+    ensure!(!tests.is_empty(), "empty test recording {}", dir.display());
+    Ok(tests)
 }
 
 fn save_addon_deps(dir: &Path, key: [u8; 32], files: Set) -> Result<()> {
@@ -391,13 +390,14 @@ fn save_addon_deps(dir: &Path, key: [u8; 32], files: Set) -> Result<()> {
     scratch.publish(&addon_deps_path(dir, &key), &bytes)
 }
 
-/// Attach absolute `WC_ADDON_DEPS` / `WC_ADDON_DEPS_ROOT` paths so Cargo's package-directory cwd
-/// never causes a test binary to open a nonexistent relative log path.
-fn attach_addon_deps(cmd: &mut Command, scratch: &Scratch) -> Result<PathBuf> {
-    let path = std::path::absolute(scratch.0.join("addon-deps.txt"))?;
-    let root = std::path::absolute("addon")?;
-    cmd.env(ADDON_DEPS_ENV, &path).env(ADDON_DEPS_ROOT_ENV, root);
+fn attach_records(cmd: &mut Command, scratch: &Scratch) -> Result<PathBuf> {
+    let path = std::path::absolute(scratch.0.join("records"))?;
+    cmd.env(evidence::DIRECTORY, &path);
     Ok(path)
+}
+
+fn record_path(name: &str) -> PathBuf {
+    Path::new(LOCAL_CACHE).join(format!("{}.bin", suites::label(name)))
 }
 
 /// In-memory blake3 cache for files hashed during one command run, so overlapping suites never
@@ -802,8 +802,8 @@ fn check(
     } else {
         command(name, env)?
     };
-    let deps_log = if record.is_some() && WOWSIM_ADDON_SUITES.contains(&name) {
-        Some(attach_addon_deps(&mut cmd, &scratch)?)
+    let records = if record.is_some() && is_wowsim(name) {
+        Some(attach_records(&mut cmd, &scratch)?)
     } else {
         None
     };
@@ -844,13 +844,16 @@ fn check(
     }
     if let Some((repo, mut inputs)) = record {
         inputs.record(name, &log)?;
-        if let Some(path) = deps_log {
-            let files = read_addon_deps_log(&path)
-                .with_context(|| format!("addon deps recording for {name}"))?;
-            if let Some(key) = inputs.addon_key(name, repo) {
-                save_addon_deps(cache_dir, key, files.clone())?;
+        if let Some(path) = records {
+            let tests = test_records(&path).with_context(|| format!("recording {name}"))?;
+            if WOWSIM_ADDON_SUITES.contains(&name) {
+                let files = inputs.loaded(&tests);
+                if let Some(key) = inputs.addon_key(name, repo) {
+                    save_addon_deps(cache_dir, key, files.clone())?;
+                }
+                inputs.addons(files);
             }
-            inputs.addons(files);
+            scratch.publish(&record_path(name), &bincode::serialize(&tests)?)?;
         }
         if inputs.recorded() && let Some(digest) = cargo_suite_digest(name, &inputs, env, repo.hasher()) {
             let pass = CargoPass { digest, stats, when: SystemTime::now() };

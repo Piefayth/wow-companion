@@ -4,7 +4,7 @@ mod fidelity;
 use pack::ui::flavor;
 
 fn installed(name: &str) -> Option<PathBuf> {
-    installation::addons().ok().filter(|dir| dir.join(name).is_dir())
+    installation::addons().ok().filter(|dir| wowsim_core::record::is_dir(dir.join(name)))
 }
 fn staged() -> PathBuf {
     installation::checkout().unwrap().join("target/compat-addons")
@@ -15,7 +15,7 @@ fn xml(path: &Path) -> V {
 }
 
 fn load(path: &Path, dir: &Path, out: &mut Vec<V>) {
-    if !path.is_file() {
+    if !wowsim_core::record::is_file(&path) {
         return;
     }
     let name = path.strip_prefix(dir).unwrap().to_string_lossy().replace('\\', "/");
@@ -24,7 +24,7 @@ fn load(path: &Path, dir: &Path, out: &mut Vec<V>) {
     }
     if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("lua")) {
         use base64::{Engine, engine::general_purpose::STANDARD};
-        let bytes = wowsim_core::record::read_addon(path).unwrap();
+        let bytes = wowsim_core::record::read(path).unwrap();
         let src = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
         out.push(json!({"name":name,"source":STANDARD.encode(src)}));
         return;
@@ -49,7 +49,7 @@ fn load(path: &Path, dir: &Path, out: &mut Vec<V>) {
 }
 fn specs(dir: &Path, accept: impl Fn(&str) -> bool) -> BTreeMap<String, V> {
     let mut all = BTreeMap::new();
-    for e in fs::read_dir(dir).unwrap() {
+    for e in wowsim_core::record::read_dir(dir).unwrap() {
         let e = e.unwrap();
         let name = e.file_name().into_string().unwrap();
         if !accept(&name) {
@@ -58,7 +58,7 @@ fn specs(dir: &Path, accept: impl Fn(&str) -> bool) -> BTreeMap<String, V> {
         let Some(toc) = ["", "_Vanilla", "_Classic", "_Mainline"]
             .map(|s| e.path().join(format!("{name}{s}.toc")))
             .into_iter()
-            .find(|p| p.is_file())
+            .find(|p| wowsim_core::record::is_file(&p))
         else {
             continue;
         };
@@ -117,7 +117,7 @@ fn platform(specs: &BTreeMap<String, V>, roots: &[&str], ui: bool) -> Simulator 
     let bliz=&*UI;
     for file in include_str!("shared_templates.txt").lines() {
         let path = bliz.join(file);
-        if path.is_file() {
+        if wowsim_core::record::is_file(&path) {
             sim.call_host_chunk_json("Templates(...)", "@templates", &xml(&path))
                 .unwrap();
         }
@@ -201,7 +201,7 @@ fn auctionator() {
 #[test]
 fn ellesmere() {
     let dir = staged().join("EllesmereAddOns");
-    if !dir.is_dir() {
+    if !wowsim_core::record::is_dir(&dir) {
         return;
     }
     let all = specs(&dir, |_| true);
@@ -231,7 +231,7 @@ fn ellesmere() {
 #[test]
 fn elvui() {
     let dir = staged().join("ElvUI_Packaged");
-    if dir.is_dir() {
+    if wowsim_core::record::is_dir(&dir) {
         run(
             &specs(&dir, |_| true),
             &["ElvUI_Libraries", "ElvUI"],

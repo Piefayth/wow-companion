@@ -100,13 +100,13 @@ fn display(q: &V, current: &V) -> Result<V> {
 
 type Changes = BTreeMap<PathBuf, SystemTime>;
 fn scan(dir: &Path, files: &mut Changes) -> io::Result<()> {
-    for entry in fs::read_dir(dir)? {
+    for entry in wowsim_core::record::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
         if entry.file_type()?.is_dir() {
             scan(&path, files)?
         } else if path.extension().is_some_and(|e| e == "lua") {
-            files.insert(path, entry.metadata()?.modified()?);
+            files.insert(path, wowsim_core::record::metadata(entry.path())?.modified()?);
         }
     }
     Ok(())
@@ -245,7 +245,7 @@ impl App<'_, '_, '_> {
         }
         let mut names = vec![];
         for path in &mut paths {
-            *path = path.canonicalize()?;
+            *path = wowsim_core::record::canonicalize(&*path)?;
             if path.extension().is_none_or(|x| x != "lua") {
                 return Err("expected addon Lua file".into());
             }
@@ -393,8 +393,7 @@ impl App<'_, '_, '_> {
 
 pub(super) fn run(args: impl Iterator<Item = String>) -> Result<()> {
     let opt = Options::parse_from(std::iter::once("workbench".to_string()).chain(args));
-    let root = PathBuf::from(env::var_os("WOWSIM_ADDONS").unwrap_or_else(|| "addon".into()))
-        .canonicalize()?;
+    let root = wowsim_core::record::canonicalize(env::var_os("WOWSIM_ADDONS").unwrap_or_else(|| "addon".into()))?;
     let pack = pack::Pack::load(&root, &[])?;
     let server = Server::http((opt.host.as_str(), opt.port)).map_err(|e| e.to_string())?;
     let serve = |main: &mut Session, other: Option<&mut Session>| -> Result<()> {

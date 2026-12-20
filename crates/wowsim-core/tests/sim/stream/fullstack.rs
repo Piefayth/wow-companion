@@ -134,7 +134,7 @@ fn panel() {
     let requests: V = serde_json::from_str(include_str!("panels.json")).unwrap();
     let mut draft = |i: usize| {
         mcp.send(json!({"jsonrpc":"2.0","id":2+i,"method":"tools/call","params":{"name":"panel_draft","arguments":requests[i]}}));
-        assert!(dir.0.join("wow-companion/panels/main.json").is_file());
+        assert!(wowsim_core::record::is_file(dir.0.join("wow-companion/panels/main.json")));
     };
     let (saved, slot, seq) = connect(&dir.0, &join, &json!({}), |s| {
         s.do_op(json!({"op":"goto","screen":"chat"}));

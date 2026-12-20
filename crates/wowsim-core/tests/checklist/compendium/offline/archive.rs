@@ -1,13 +1,13 @@
 use super::*;
 #[path = "../../../shared/journal.rs"]
 mod verified;
-use std::{collections::BTreeSet, path::PathBuf, process::Command};
+use std::{collections::BTreeSet, path::PathBuf};
 
 fn paths(dir: &Path) -> BTreeSet<PathBuf> {
     let mut all = BTreeSet::new();
-    for entry in fs::read_dir(dir).unwrap() {
+    for entry in wowsim_core::record::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
-        if path.is_dir() {
+        if wowsim_core::record::is_dir(&path) {
             all.extend(paths(&path))
         }
         all.insert(path);
@@ -77,7 +77,7 @@ fn pruned_journal() -> std::io::Result<()> {
         "UiMin_0,UiMin_1,UiMax_0,UiMax_1,Region_0,Region_1,Region_3,Region_4,UiMapID,OrderIndex,MapID\n0,0,1,1,0,0,260,380,7,0,0\n",
     )?;
     let run = |mode: &str, ok: bool| {
-        let out = Command::new(env!("CARGO_BIN_EXE_wowsim"))
+        let out = wowsim_core::record::simulator(env!("CARGO_BIN_EXE_wowsim"))
             .args(["harvest-archive", mode])
             .arg(root)
             .arg(&addons)
@@ -95,15 +95,15 @@ fn pruned_journal() -> std::io::Result<()> {
     let first = archive.join("1.txt");
     let planted = chunks[0].as_str().unwrap();
     fs::write(&first, planted.replace("character=c1", "character=c2"))?;
-    assert!(run("build", false).contains("digest mismatch") && old.is_file());
+    assert!(run("build", false).contains("digest mismatch") && wowsim_core::record::is_file(&old));
     fs::remove_file(&first)?;
-    assert!(run("build", false).contains("missing chunk 1") && old.is_file());
+    assert!(run("build", false).contains("missing chunk 1") && wowsim_core::record::is_file(&old));
     fs::write(first, planted)?;
     assert!(run("build", true).contains("cut=2,"));
-    assert!(!old.exists());
-    assert_eq!(fs::read_to_string(&sv)?, save);
-    assert!(!fs::read_to_string(target.join("Harvest_Archive.toc"))?.contains("LoadOnDemand"));
-    let body = fs::read_to_string(target.join("Archive.lua"))?;
+    assert!(!wowsim_core::record::exists(&old));
+    assert_eq!(wowsim_core::record::read_to_string(&sv)?, save);
+    assert!(!wowsim_core::record::read_to_string(target.join("Harvest_Archive.toc"))?.contains("LoadOnDemand"));
+    let body = wowsim_core::record::read_to_string(target.join("Archive.lua"))?;
     compare(
         &format!("HarvestChecklistDB={{checkpoint={prefix}}}"),
         &body,

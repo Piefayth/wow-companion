@@ -1,5 +1,5 @@
 //! On-demand coverage of a native addon reload.
-mod bytecode;
+pub(crate) mod bytecode;
 mod probes;
 mod report;
 

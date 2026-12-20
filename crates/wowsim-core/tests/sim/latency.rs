@@ -274,7 +274,7 @@ fn saved_problems() {
 fn archive_format() {
     let tmp = Temp::new("archive");
     let archive = tmp.0.join("Harvest_Archive");
-    assert!(!root().join("Harvest_Archive").exists());
+    assert!(!wowsim_core::record::exists(root().join("Harvest_Archive")));
     let run = |build: &str| {
         session(&root(), std::slice::from_ref(&archive), |s| {
             s.run(&json!({"op":"boot","fixtures":s.pack.fixtures(),"build":build}))
@@ -328,13 +328,13 @@ fn checkout_paths() {
     }
     let tmp = Temp::new("another checkout");
     let exe = tmp.0.join("wowsim.exe");
-    fs::copy(env::current_exe().unwrap(), &exe).unwrap();
+    wowsim_core::record::copy(env::current_exe().unwrap(), &exe).unwrap();
     mirror(&root(), &tmp.0.join("addon"), |from, to| {
-        fs::hard_link(from, to).unwrap()
+        wowsim_core::record::hard_link(from, to).unwrap()
     });
     let fixtures = Path::new("crates/wowsim-core/src/fixtures.lua");
     fs::create_dir_all(tmp.0.join(fixtures.parent().unwrap())).unwrap();
-    fs::copy(
+    wowsim_core::record::copy(
         root().parent().unwrap().join(fixtures),
         tmp.0.join(fixtures),
     )
@@ -346,7 +346,7 @@ fn checkout_paths() {
         .unwrap();
     let expected = json!(measure(&root()));
     assert!(child.wait().unwrap().success());
-    let moved: V = serde_json::from_slice(&fs::read(tmp.0.join("traces")).unwrap()).unwrap();
+    let moved: V = serde_json::from_slice(&wowsim_core::record::read(tmp.0.join("traces")).unwrap()).unwrap();
     assert_eq!(moved, expected);
 }
 

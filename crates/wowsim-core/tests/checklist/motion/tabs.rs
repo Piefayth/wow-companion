@@ -61,9 +61,9 @@ fn titles_and_focus() {
     let mut files = Vec::new();
     let mut dirs = vec![Path::new(ROOT).join("addon")];
     while let Some(dir) = dirs.pop() {
-        for e in fs::read_dir(dir).unwrap() {
+        for e in wowsim_core::record::read_dir(dir).unwrap() {
             let p = e.unwrap().path();
-            if p.is_dir() {
+            if wowsim_core::record::is_dir(&p) {
                 dirs.push(p)
             } else if p.extension().is_some_and(|s| s == "lua") {
                 files.push(p);
@@ -71,7 +71,7 @@ fn titles_and_focus() {
         }
     }
     wc_tickets::par_for_each(&files, usize::MAX, |p| {
-        let text = wowsim_core::record::read_addon_string(p).unwrap();
+        let text = wowsim_core::record::read_to_string(p).unwrap();
         for name in registration.captures_iter(&text) {
             let title = Regex::new(&format!(
                 r#"(?:header:SetText\(|drawRuns\(|"PAD2", )\(?"{}(?:"|  )"#,

@@ -69,6 +69,30 @@ impl Inputs {
         hash_suite_inputs(name, self.addon_files(repo), &[0; 32], None, repo.hasher())
     }
 
+    pub fn compiled(&self) -> Set {
+        self.target.files().cloned().collect()
+    }
+
+    pub fn companion(&self) -> Set {
+        self.companion.iter().flat_map(Build::files).cloned().collect()
+    }
+
+    pub fn subset(&self) -> Option<&'static str> {
+        self.subset.as_ref().map(|(part, _)| *part)
+    }
+
+    // A declared subset already routes its own reads (including the repository ownership scan).
+    pub fn loaded(&self, tests: &[super::evidence::Test]) -> Set {
+        use super::evidence::Input;
+        tests.iter().flat_map(|test| {
+            let subset = self.subset.as_ref().filter(|(cmd, _)| super::matches_filter(cmd, &test.name));
+            test.evidence.files.iter().filter_map(move |(path, input)| {
+                (path.starts_with("addon/") && matches!(input, Input::Data(_) | Input::Lua(..))
+                    && !subset.is_some_and(|(_, files)| files.contains(path))).then(|| path.clone())
+            })
+        }).collect()
+    }
+
     pub fn addons(&mut self, loaded: Set) {
         for file in loaded {
             if let Some((name, _)) = file.strip_prefix("addon/").and_then(|p| p.split_once('/'))
@@ -326,7 +350,7 @@ impl Repo {
                 "docs/proposals/agent-panel.md", "crates/wowsim-core/tests/agent/*.lua"]),
             MARKET => add(&["agent/*.md", "docs/proposals/ah-trading.md", "crates/wowsim-core/tests/market/*.lua"]),
             MARKET_TOOLS => {
-                files.extend(ownership::files(&self.root)?.iter().map(|path| source::slash(path)));
+                files.extend(ownership::files(&self.root, fs::read_dir, |p| p.is_dir())?.iter().map(|path| source::slash(path)));
             }
             CHECKLIST => add(&["tools/data_coverage_allow.txt", "src/mcp/live/place.lua",
                 "crates/wowsim-core/tests/checklist/*.lua"]),

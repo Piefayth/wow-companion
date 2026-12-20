@@ -1,6 +1,6 @@
 //! Verified view of a synthetic Harvest save and its offloaded chunks.
 use serde_json::json;
-use std::{collections::BTreeMap, fs, io, path::Path};
+use std::{collections::BTreeMap, io, path::Path};
 use wowsim_core::pack::load_headless;
 
 #[derive(Default)]
@@ -22,9 +22,9 @@ impl Journal {
         (1..).take_while(|n| self.copies.contains_key(n)).count() as u32
     }
     pub fn refresh(&mut self, save: &Path, dir: &Path) -> io::Result<bool> {
-        let source = fs::read_to_string(save)?;
+        let source = wowsim_core::record::read_to_string(save)?;
         let mut copies = BTreeMap::new();
-        for file in fs::read_dir(dir)? {
+        for file in wowsim_core::record::read_dir(dir)? {
             let p = file?.path();
             if p.extension().is_some_and(|ext| ext == "txt") {
                 let stem = p.file_stem().unwrap().to_str().unwrap();
@@ -32,14 +32,14 @@ impl Journal {
                 if stem != n.to_string() {
                     return Err(io::Error::other("invalid chunk number"));
                 }
-                copies.insert(n, fs::read_to_string(p)?);
+                copies.insert(n, wowsim_core::record::read_to_string(p)?);
             }
         }
         if self.source == source && self.copies == copies {
             return Ok(false);
         }
         let mut lua = load_headless(Default::default()).map_err(|e| io::Error::other(e.to_string()))?;
-        let model = wowsim_core::record::read_addon_string(
+        let model = wowsim_core::record::read_to_string(
             &wowsim_core::offline::addon().join("Harvest/Model.lua"),
         )?;
         lua.exec(&model).unwrap();

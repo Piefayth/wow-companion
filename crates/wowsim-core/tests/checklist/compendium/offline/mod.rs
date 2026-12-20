@@ -6,10 +6,10 @@ mod places;
 #[test]
 fn baseline_drops() {
     let root = std::env::temp_dir().join("tier3-baseline/QuestieDB-Forever/QuestieDB");
-    if !root.try_exists().unwrap() {
+    if !wowsim_core::record::try_exists(&root).unwrap() {
         return;
     }
-    let toc = fs::read_to_string(root.join("QuestieDB_Forever.toc")).unwrap();
+    let toc = wowsim_core::record::read_to_string(root.join("QuestieDB_Forever.toc")).unwrap();
     let metadata = toc
         .lines()
         .filter_map(|s| s.strip_prefix("## ")?.split_once(": "))

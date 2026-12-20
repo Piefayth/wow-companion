@@ -890,9 +890,14 @@ dependencies = [
  "wc-tickets",
  "windows-sys",
  "wow-companion-settings",
+ "wowsim-harness",
  "wowsim-lua",
  "xml-rs",
 ]
+
+[[package]]
+name = "wowsim-harness"
+version = "0.1.0"
 
 [[package]]
 name = "wowsim-lua"

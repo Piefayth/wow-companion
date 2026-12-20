@@ -4,7 +4,6 @@ use crate::installation::{art, companion, table};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -79,7 +78,7 @@ pub(super) fn census() -> Result<PathBuf> {
 }
 
 pub(super) fn items(path: &Path, version: &str, ids: &mut BTreeSet<u32>) -> Result<Vec<Value>> {
-    let snapshot: Value = serde_json::from_slice(&fs::read(path)?)?;
+    let snapshot: Value = serde_json::from_slice(&crate::record::read(path)?)?;
     if snapshot["build"] != version {
         return Err(format!(
             "item census build {} differs from {version}",
@@ -163,7 +162,7 @@ pub(super) fn tables(dir: &Path, version: &str) -> Result<Vec<PathBuf>> {
         "UiMapXMapArt",
     ] {
         let path = dir.join(format!("{name}.csv"));
-        if !path.is_file() {
+        if !crate::record::is_file(&path) {
             items_path(&["table-path", name, "--build", version])?;
         }
         paths.push(path);

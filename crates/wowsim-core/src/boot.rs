@@ -110,18 +110,6 @@ unsafe extern "C-unwind" fn emit_coverage(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C-unwind" fn record_nondet(l: *mut lua_State) -> c_int {
-    unsafe {
-        ffi::callback(l, |l| {
-            let reason = ffi::arg_string(l, 1)?;
-            crate::record::nondet(&reason);
-            Ok(0)
-        })
-    }
-}
-
-// Only wc-dev coverage supplies a collector. The workbench can load alternate
-// trees, so only substitute bytecode for identical files in the checkout coverage names.
 /// The checkout whose addon/ the coverage chunks were compiled from and whose tools/cover.lua
 /// collects (`WC_COVERAGE_SOURCE`, set by wc-dev coverage): never the one this exe was built in.
 pub(crate) fn coverage_source() -> Result<PathBuf> {
@@ -158,21 +146,19 @@ pub(crate) fn setup_coverage(sim: &mut Simulator) -> Result<()> {
         *(&raw mut (*host).coverage_hits) = Some((hits_path, seen));
         ffi::wowsim_coverage_set(l, seen_ptr, size as u32);
     }
-    let cover = fs::read(coverage_source()?.join("tools/cover.lua"))?;
+    let cover = crate::record::read(coverage_source()?.join("tools/cover.lua"))?;
     unsafe {
         let top = ffi::lua_gettop(l);
         if let Err(e) = ffi::load_chunk(l, &cover, "@cover.lua") {
             ffi::lua_settop(l, top);
             return Err(e);
         }
-        ffi::lua_pushnil(l);
         if use_probes {
             ffi::lua_pushcfunction(l, emit_coverage);
         } else {
             ffi::lua_pushnil(l);
         }
-        ffi::lua_pushcfunction(l, record_nondet);
-        let res = ffi::pcall(l, 3, 0);
+        let res = ffi::pcall(l, 1, 0);
         ffi::lua_settop(l, top);
         res
     }
@@ -229,34 +215,25 @@ unsafe fn load_files(
                 continue;
             }
             let path = dir.join(file);
-            if !path.exists()
-                && matches!(
-                    rel.as_str(),
-                    "WowCompanion_Link/Build.lua"
-                        | "WowCompanion_Mailbox/Mail.lua"
-                        | "WowCompanion_Market/Sales.lua"
-                )
-            {
-                continue;
-            }
             if !file.ends_with(".lua") {
                 ffi::lua_settop(l, top);
                 return Err(Error(format!("unsupported TOC entry {rel}")));
             }
-            let mut bytes = crate::record::read_addon(&path).map_err(|e| Error(format!("{rel}: {e}")))?;
-            let mut covered = false;
+            let chunk_name = format!("@{rel}");
+            let mut bytes = match crate::record::lua(&path, &chunk_name) {
+                Ok(bytes) => bytes,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound && matches!(rel.as_str(),
+                    "WowCompanion_Link/Build.lua" | "WowCompanion_Mailbox/Mail.lua" | "WowCompanion_Market/Sales.lua"
+                ) => continue,
+                Err(e) => return Err(Error(format!("{rel}: {e}"))),
+            };
             if let Some(chunks) = coverage {
                 let source = coverage_source()?.join("addon");
-                if fs::read(source.join(&rel)).is_ok_and(|original| original == bytes) {
-                    bytes = fs::read(chunks.join(&rel))?;
-                    covered = true;
+                if crate::record::read(source.join(&rel)).is_ok_and(|original| original == bytes) {
+                    bytes = crate::record::read(chunks.join(&rel))?;
                 }
             }
-            if !covered {
-                crate::record::opaque(&path);
-            }
             let src = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
-            let chunk_name = format!("@{rel}");
             if let Err(e) = ffi::load_chunk(l, src, &chunk_name) {
                 ffi::lua_settop(l, top);
                 return Err(e);
@@ -276,18 +253,16 @@ unsafe fn load_files(
 /// Every addon folder in `root`, then each of `extra`, by name.
 pub(crate) fn catalog(root: &Path, extra: &[PathBuf]) -> Result<BTreeMap<String, Addon>> {
     let mut all = BTreeMap::new();
-    crate::record::dir(root);
-    for dir in fs::read_dir(root)? {
+    for dir in crate::record::read_dir(root)? {
         let dir = dir?;
         let name = dir.file_name().to_string_lossy().into_owned();
         let path = dir.path().join(format!("{name}.toc"));
-        if path.is_file() {
-            crate::record::file(&path);
+        if crate::record::is_file(&path) {
             all.insert(
                 name,
                 Addon {
                     dir: dir.path(),
-                    toc: parse(&fs::read_to_string(path)?),
+                    toc: parse(&crate::record::read_to_string(path)?),
                     saved: None,
                 },
             );
@@ -300,18 +275,17 @@ pub(crate) fn catalog(root: &Path, extra: &[PathBuf]) -> Result<BTreeMap<String,
             .to_string_lossy()
             .into_owned();
         let path = dir.join(format!("{name}.toc"));
-        if !path.is_file() {
+        if !crate::record::is_file(&path) {
             return Err(Error(format!("missing TOC {}", path.display())));
         }
         if all.contains_key(&name) {
             return Err(Error(format!("duplicate addon {name}")));
         }
-        crate::record::file(&path);
         all.insert(
             name,
             Addon {
                 dir: dir.clone(),
-                toc: parse(&fs::read_to_string(path)?),
+                toc: parse(&crate::record::read_to_string(path)?),
                 saved: None,
             },
         );
@@ -499,7 +473,7 @@ mod tests {
     fn boot(graph: &BTreeMap<String, Toc>) -> Result<Simulator> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../addon/WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf");
-        let bytes = crate::record::read_addon(&path)?;
+        let bytes = crate::record::read(&path)?;
         let font = ab_glyph::FontArc::try_from_vec(bytes).unwrap();
         let mut sim = Simulator::new(Tree::new(100, 100, Fonts::new(font)), Assets::default(), &[])?;
         sim.exec("C_AddOns, log, events = {}, {}, {}")?;

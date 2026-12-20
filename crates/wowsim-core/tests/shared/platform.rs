@@ -2,20 +2,19 @@ use serde_json::{Value as V, json};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
-    sync::LazyLock,
 };
-use wowsim_core::{pack, record, vm::Simulator};
+use wowsim_core::{pack, record::{self, Fixture}, vm::Simulator};
 
 pub fn text(path: &Path) -> String {
-    let bytes = record::read_addon(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let bytes = record::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     String::from_utf8_lossy(&bytes)
         .trim_start_matches('\u{feff}')
         .into()
 }
 
-pub static UI: LazyLock<PathBuf> = LazyLock::new(|| pack::ui::source().unwrap());
+pub static UI: Fixture<PathBuf> = Fixture::new(|| pack::ui::source().unwrap());
 
-static DATA: LazyLock<V> = LazyLock::new(|| {
+static DATA: Fixture<V> = Fixture::new(|| {
     let cache = pack::cache_dir().unwrap();
     let data = |p: PathBuf| serde_json::from_str::<V>(&text(&p)).unwrap();
     let enums = data(cache.join("enums.json"));
@@ -59,7 +58,7 @@ pub fn platform() -> Simulator {
     let bliz = &*UI;
     for file in include_str!("shared_core.txt").lines() {
         let path = bliz.join(file);
-        if path.is_file() {
+        if wowsim_core::record::is_file(&path) {
             let owner = file.split('/').next().unwrap();
             sim.exec_host(
                 &format!(

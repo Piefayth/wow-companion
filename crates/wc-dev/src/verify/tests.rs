@@ -1,8 +1,8 @@
 use super::{
-    ADDON_DEPS_ENV, ADDON_DEPS_ROOT_ENV, AddonDeps, Environment, FileHasher, Plan, PrepKind,
-    Scratch, State, Repo, Inputs, addon_deps_path, attach_addon_deps,
+    evidence, AddonDeps, Environment, FileHasher, Plan, PrepKind,
+    Scratch, State, Repo, Inputs, addon_deps_path, attach_records,
     cargo_suite_digest, command, hash_suite_inputs, load_addon_deps, plan,
-    prerequisites, read_addon_deps_log, save_addon_deps,
+    prerequisites, test_records, save_addon_deps,
 };
 use crate::{
     contain,
@@ -169,7 +169,7 @@ fn workspace_build_prevents_exe_conflict_and_wowsim_no_run_is_target_scoped() ->
     Ok(())
 }
 
-fn checkout() -> Result<Repo> {
+pub(super) fn checkout() -> Result<Repo> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     Repo::new(&root, root.join("target/verify"), &Set::new())
 }
@@ -687,38 +687,17 @@ fn addon_deps_key_excludes_addon_bodies_and_rejects_empty_or_relative_recordings
     assert_ne!(key_agent, key_market);
     assert_ne!(key_agent, key_thirdparty);
 
-    // attach_addon_deps must always pass absolute paths even when Scratch lives under a relative dir,
-    // so a child process running from crates/wowsim-core (as Cargo runs test binaries) writes the log.
-    let rel_scratch = Scratch::new(std::path::Path::new("target/verify-test-rel"))?;
-    let mut cmd = std::process::Command::new("python");
-    cmd.args([
-        "-I",
-        "-c",
-        "import os; open(os.environ['WC_ADDON_DEPS'], 'a').write('addon/SimpleController_Spin/Spin.lua\\n')",
-    ])
-    .current_dir(repo.join("crates/wowsim-core"));
-    let attached = attach_addon_deps(&mut cmd, &rel_scratch)?;
-    assert!(attached.is_absolute(), "attached log path must be absolute: {attached:?}");
-    let env_map: std::collections::HashMap<String, String> = cmd
-        .get_envs()
-        .filter_map(|(k, v)| Some((k.to_string_lossy().into_owned(), v?.to_string_lossy().into_owned())))
-        .collect();
-    assert!(std::path::Path::new(&env_map[ADDON_DEPS_ENV]).is_absolute());
-    assert!(std::path::Path::new(&env_map[ADDON_DEPS_ROOT_ENV]).is_absolute());
-    assert!(cmd.status()?.success());
-    assert_eq!(
-        read_addon_deps_log(&attached)?,
-        set("addon/SimpleController_Spin/Spin.lua")
-    );
-    drop(rel_scratch);
-    let _ = fs::remove_dir("target/verify-test-rel");
-
-    // Missing or empty logs must fail loudly, and an empty manifest on disk must never be loaded.
+    let scratch = Scratch::new(std::path::Path::new("target/verify-test-rel"))?;
+    let mut cmd = std::process::Command::new("cargo");
+    let attached = attach_records(&mut cmd, &scratch)?;
+    assert!(attached.is_absolute());
+    assert!(cmd.get_envs().any(|(key, value)| key == evidence::DIRECTORY && value == Some(attached.as_os_str())));
+    assert!(test_records(&attached).is_err());
+    fs::create_dir(&attached)?;
+    assert!(test_records(&attached).is_err());
+    fs::write(attached.join("partial.bin"), [])?;
+    assert!(test_records(&attached).is_err());
     let tmp = Scratch::new(&env::temp_dir())?;
-    assert!(read_addon_deps_log(&tmp.0.join("missing.txt")).is_err());
-    let empty_log = tmp.0.join("empty.txt");
-    fs::write(&empty_log, "\n  \n")?;
-    assert!(read_addon_deps_log(&empty_log).is_err());
     assert!(save_addon_deps(&tmp.0, key_agent, Set::new()).is_err());
     fs::write(
         addon_deps_path(&tmp.0, &key_market),
@@ -729,14 +708,16 @@ fn addon_deps_key_excludes_addon_bodies_and_rejects_empty_or_relative_recordings
     )?;
     assert_eq!(load_addon_deps(&tmp.0, &key_market), None);
 
-    // Valid non-empty log round-trips cleanly.
     let files = set("addon/SimpleController_Spin/Spin.lua addon/WowCompanion_Agent/Steps.lua");
-    let log = tmp.0.join("recorded.txt");
-    fs::write(
-        &log,
-        "addon/SimpleController_Spin/Spin.lua\n\naddon/WowCompanion_Agent/Steps.lua\naddon/SimpleController_Spin/Spin.lua\n",
-    )?;
-    assert_eq!(read_addon_deps_log(&log)?, files);
+    let row = evidence::Test {
+        name: "agent::load".into(), binary: [1; 32], cpu_ns: 100,
+        evidence: evidence::Evidence {
+            files: files.iter().map(|p| (p.clone(), evidence::Input::Data([2; 32]))).collect(),
+            ..Default::default()
+        },
+    };
+    fs::write(attached.join("partial.bin"), bincode::serialize(&row)?)?;
+    assert_eq!(catalog.inputs(AGENT)?.loaded(&test_records(&attached)?), files);
     save_addon_deps(&tmp.0, key_agent, files.clone())?;
     assert_eq!(load_addon_deps(&tmp.0, &key_agent), Some(files));
     assert_eq!(load_addon_deps(&tmp.0, &key_thirdparty), None);
