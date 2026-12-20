@@ -55,4 +55,10 @@ for i = 1, 200 do
 end
 assert(#M.pins == totalPins and M.pinWarm.warmedFor == S.warmedMap,
     "resumed pin warm did not reach exact pin count: " .. #M.pins .. " vs " .. totalPins)
+-- Once pin warm completes, hiding and re-showing the page preserves warmedFor instead of re-scanning.
+BOOKPAGE:Hide()
+assert(M.pinWarm.warmedFor == S.warmedMap, "completed pin warm should stay cached across hide")
+BOOKPAGE:Show()
+assert(M.pinWarm.warmedFor == S.warmedMap and #M.pins == totalPins,
+    "completed pin warm should stay cached across re-show")
 InCombatLockdown = origCombat

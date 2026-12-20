@@ -176,7 +176,8 @@ pub fn payload(st: &Status) -> Value {
             .take(4)
             .map(|c| {
                 let doing = c.state.running.as_ref().map_or_else(|| stage_name(c), |r| format!("{:?}", r.kind).to_lowercase());
-                let line = c.live.as_ref().map(|l| l.last_line.as_str()).or(c.waiting.as_deref()).unwrap_or("");
+                let wait = c.waiting_text();
+                let line = c.live.as_ref().map(|l| l.progress.last_line.as_str()).or(wait.as_deref()).unwrap_or("");
                 json!({"id": c.task.id, "cells": [c.task.id, doing, clip(line, 65)]})
             })
             .collect();
@@ -186,7 +187,7 @@ pub fn payload(st: &Status) -> Value {
         let rows = queued
             .iter()
             .take(6)
-            .map(|c| json!({"id": c.task.id, "cells": [c.task.id, c.task.priority, clip(&c.task.title, 55), c.waiting.as_deref().unwrap_or("next")]}))
+            .map(|c| json!({"id": c.task.id, "cells": [c.task.id, c.task.priority, clip(&c.task.title, 55), c.waiting_text().unwrap_or_else(|| "next".into())]}))
             .collect();
         sections.push(table("orch-queued", format!("Queued ({})", queued.len()), &["Card", "Pri", "Title", "State"], rows));
     }
@@ -256,6 +257,8 @@ mod tests {
             state,
             since,
             waiting: None,
+            blocked_by: vec![],
+            blocks: vec![],
             spent: commands::Spent::default(),
             live: None,
             said: None,
@@ -301,7 +304,10 @@ mod tests {
     fn structural_changes_push_promptly_while_cpu_and_live_chatter_pace_slowly() {
         let make = |held: u32, live: &str, stage: Stage| {
             let mut c = card("working", stage, Some("slot-1"), 1);
-            c.live = Some(crate::store::SlotLive { job: "j1".into(), last_line: live.into(), ..Default::default() });
+            c.live = Some(commands::Live {
+                progress: crate::store::SlotLive { job: "j1".into(), last_line: live.into(), ..Default::default() },
+                changes: None,
+            });
             Status {
                 base_branch: "main".into(),
                 slots: 4,

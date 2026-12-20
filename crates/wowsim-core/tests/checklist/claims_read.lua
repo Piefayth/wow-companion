@@ -71,7 +71,7 @@ local cl=HarvestChecklist.Claims
 cl.Stores()
 local packs={eglink=CompendiumEGLink,droptables=CompendiumDropTables}
 local function ask(fn,id)
-    if fn=="QuestsOn" then return cl.QuestsOn(id,HarvestChecklist.BookStore.book.quests) end
+    if fn=="QuestsOn" then return cl.QuestsOn(id,function(q) return HarvestChecklist.Checkpoint.Has(HarvestChecklist.BookStore.book.quests,q) end) end
     if fn=="LootOf" then
         local side,n=id:match("^(%w+):(%d+)$")
         return cl.LootOf(side,tonumber(n))

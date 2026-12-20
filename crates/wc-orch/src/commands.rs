@@ -1,15 +1,17 @@
 //! What the player can do to cards, from the CLI or the board, and what they can see.
 use crate::{
     agent::kill_tree,
+    exec::JobSpec,
     git,
-    machine::{Event, JobKind, Outcome, Produced, Stage, TaskState},
+    machine::{Event, JobKind, Outcome, Produced, Stage, TaskState, WorktreeChanges},
     model::{DEFAULT_WORKER, Gate, PRIORITIES, QueueFile, Roles, Task},
     runner::View,
+    schedule,
     store::{self, Attachment, Entry, FeedLine, MAX_ATTACHMENT_BYTES, SlotLive, Store, attachment_mimes},
 };
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
-use std::{collections::BTreeSet, path::Path};
+use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 
 /// Reopen or revise a card (decide, base broken, parked, archived, waiting for player OK with
 /// feedback, or done with feedback) with a fresh budget. Checked and recorded atomically under `.lock`.
@@ -276,11 +278,11 @@ pub fn stage_files(store: &Store, paths: &[std::path::PathBuf]) -> Result<Vec<St
     Ok(staged)
 }
 
-/// Whether attachments may be added or removed on a card right now: only while idle and guaranteed
-/// to reach its worker on its next run (queued, waiting for player OK, decide, parked, archived, or done).
-pub fn can_attach(state: &TaskState) -> Result<()> {
+/// Single owner of the "idle and next run reaches the worker" stage rule shared by attachments and
+/// brief editing.
+fn require_worker_editable(state: &TaskState, action: &str) -> Result<()> {
     if state.running.is_some() {
-        bail!("card is running; stop it first to change attachments");
+        bail!("card is running; stop it first to {action}");
     }
     match state.stage {
         Stage::Work
@@ -290,12 +292,71 @@ pub fn can_attach(state: &TaskState) -> Result<()> {
         | Stage::Archived
         | Stage::Done { .. } => Ok(()),
         Stage::Gate { gate: Gate::Checks | Gate::Review } | Stage::Effect { .. } => {
-            bail!("card has already finished work; stop it first to change attachments")
+            bail!("card has already finished work; stop it first to {action}")
         }
         Stage::BaseBroken { .. } => {
-            bail!("card is waiting for base to be fixed (re-check skips the worker); stop it first to change attachments")
+            bail!("card is waiting for base to be fixed (re-check skips the worker); stop it first to {action}")
         }
     }
+}
+
+/// Whether attachments may be added or removed on a card right now: only while idle and guaranteed
+/// to reach its worker on its next run (queued, waiting for player OK, decide, parked, archived, or done).
+pub fn can_attach(state: &TaskState) -> Result<()> {
+    require_worker_editable(state, "change attachments")
+}
+
+/// Whether an existing card's brief may be edited right now (`require_worker_editable`).
+pub fn can_edit_brief(state: &TaskState) -> Result<()> {
+    require_worker_editable(state, "edit its brief")
+}
+
+/// Edit an existing card's title and/or brief body (`specs/<id>.md` when the card has a written
+/// spec file — also clearing any shadowed `task.notes` in `queue.toml` — otherwise `task.notes`).
+/// Passing `None` leaves a field untouched; passing an empty string for `brief` clears it.
+/// Rolls back `specs/<id>.md` if persisting `queue.toml` fails.
+pub fn edit_brief(store: &Store, id: &str, title: Option<&str>, brief: Option<&str>) -> Result<()> {
+    if title.is_none() && brief.is_none() {
+        bail!("nothing to update");
+    }
+    let new_title = match title {
+        Some(t) => {
+            let t = t.trim();
+            if t.is_empty() {
+                bail!("title cannot be empty");
+            }
+            Some(t.to_string())
+        }
+        None => None,
+    };
+    let new_brief = brief.map(str::trim);
+    store.locked(|| {
+        let mut q = store.queue()?;
+        let Some(pos) = q.tasks.iter().position(|t| t.id == id) else {
+            bail!("no card {id}");
+        };
+        let state = store.state(&q.tasks[pos], &q.policy)?;
+        can_edit_brief(&state)?;
+        if let Some(ref t) = new_title {
+            q.tasks[pos].title.clone_from(t);
+        }
+        let mut spec_rollback: Option<Option<Vec<u8>>> = None;
+        if let Some(body) = new_brief {
+            if store.written_spec(id).is_some() {
+                spec_rollback = Some(store.write_or_remove_spec_holding_lock(id, body)?);
+                q.tasks[pos].notes = None;
+            } else {
+                q.tasks[pos].notes = (!body.is_empty()).then(|| body.to_string());
+            }
+        }
+        if let Err(e) = store.write_queue_holding_lock(&q) {
+            if let Some(prev) = spec_rollback {
+                store.restore_spec_holding_lock(id, prev);
+            }
+            return Err(e);
+        }
+        Ok(())
+    })
 }
 
 /// Read an image file from disk, enforcing the size cap before reading.
@@ -452,14 +513,62 @@ pub struct CardStatus {
     pub column: Column,
     /// When its last lifecycle event happened (0 if it has none).
     pub since: u64,
-    /// Why the card is not getting the job it needs.
+    /// Why the card is not getting the job it needs, other than unmet blockers (`blocked_by`).
     pub waiting: Option<String>,
+    /// Unfinished blockers currently holding this card back (`schedule::unmet_blockers`).
+    pub blocked_by: Vec<String>,
+    /// Open cards currently held back by this card (inverse of `blocked_by`).
+    pub blocks: Vec<String>,
     pub spent: Spent,
-    pub live: Option<SlotLive>,
+    pub live: Option<Live>,
     /// The running job's own latest `said` message, if any.
     pub said: Option<String>,
     /// Number of images attached to the card.
     pub attachments: usize,
+}
+
+/// Only the job's progress lives on disk. The board adds the diff to its own response.
+#[derive(Serialize)]
+pub struct Live {
+    #[serde(flatten)]
+    pub progress: SlotLive,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changes: Option<WorktreeChanges>,
+}
+
+impl Status {
+    /// Inspect independent Work slots concurrently, only for consumers of the file counts.
+    pub fn with_worktree_changes(mut self, store: &Store) -> Self {
+        std::thread::scope(|scope| {
+            for card in &mut self.cards {
+                let (Some(r), Some(live)) = (&card.state.running, &mut card.live) else { continue };
+                if r.kind == JobKind::Work {
+                    scope.spawn(move || {
+                        live.changes = worktree_changes(store, &r.job);
+                    });
+                }
+            }
+        });
+        self
+    }
+}
+
+fn worktree_changes(store: &Store, job_id: &str) -> Option<WorktreeChanges> {
+    // The launch policy fixes the pool and base even if queue.toml changes mid-turn.
+    let job = JobSpec::read(&store.job_path(job_id)).ok()?;
+    let dir = Path::new(&job.policy.pool).join(&job.slot);
+    let changes = git::worktree_changes(&dir, &job.policy.base_branch).ok()?;
+    // A stop or slot reuse during the diff invalidates the result.
+    (!changes.is_empty() && store.slot_live(&job.slot)?.job == job_id).then_some(changes)
+}
+
+impl CardStatus {
+    /// Plain-text waiting summary for text surfaces (CLI, in-game panel).
+    pub fn waiting_text(&self) -> Option<String> {
+        self.waiting.clone().or_else(|| {
+            (!self.blocked_by.is_empty()).then(|| format!("waiting on {}", self.blocked_by.join(", ")))
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -582,22 +691,39 @@ pub fn status(store: &Store, hold: Option<String>) -> Result<Status> {
         .filter(|(task, state)| require_open(&task.id, state).is_ok())
         .map(|(task, _)| task.id.clone())
         .collect();
+    let all_cards = view.cards();
+    let blocked_by: Vec<Vec<String>> = all_cards
+        .iter()
+        .map(|card| schedule::unmet_blockers(card, &all_cards).into_iter().map(String::from).collect())
+        .collect();
+    let mut blocks: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (task, deps) in view.queue.tasks.iter().zip(&blocked_by) {
+        for dep in deps {
+            blocks.entry(dep.clone()).or_default().push(task.id.clone());
+        }
+    }
     let cards = view
         .queue
         .tasks
         .iter()
         .cloned()
         .zip(view.states)
-        .map(|(task, state)| {
+        .zip(blocked_by)
+        .map(|((task, state), blocked_by)| {
             let journal = store.journal(&task.id).unwrap_or_default();
             let produced = state.produced();
             let gates = state.gates(&store::rules(&task, policy));
+            let card_blocks = blocks.remove(&task.id).unwrap_or_default();
             CardStatus {
                 column: column(&state),
                 since: journal.last().map_or(0, |e| e.ts),
                 spent: Spent::of(&journal),
                 waiting: plan.waiting.remove(&task.id),
-                live: state.running.as_ref().and_then(|r| store.slot_live(&r.slot).filter(|l| l.job == r.job)),
+                blocked_by,
+                blocks: card_blocks,
+                live: state.running.as_ref()
+                    .and_then(|r| store.slot_live(&r.slot).filter(|l| l.job == r.job))
+                    .map(|progress| Live { progress, changes: None }),
                 said: state.running.as_ref().and_then(|r| store.latest_said(&task.id, &r.job)),
                 attachments: store.attachments(&task.id).len(),
                 produced,
@@ -696,8 +822,10 @@ fn output_revisions(journal: &[Entry]) -> Vec<OutputRevision> {
 #[derive(Serialize)]
 pub struct CardDetail {
     pub task: Task,
-    /// The written spec, or the one built from the card's fields.
-    pub spec: String,
+    /// Editable brief body (`specs/<id>.md` when a written spec file exists, otherwise `task.notes`).
+    pub brief: String,
+    /// Whether this card's brief may be edited right now (`can_edit_brief`).
+    pub can_edit_brief: bool,
     pub state: TaskState,
     /// What this card's current revision produced (all false before any revision completes).
     pub produced: Produced,
@@ -761,7 +889,8 @@ pub fn card(store: &Store, id: &str) -> Result<CardDetail> {
     let produced = state.produced();
     let gates = state.gates(&store::rules(task, &view.queue.policy));
     Ok(CardDetail {
-        spec: store.spec(task),
+        brief: store.brief(task),
+        can_edit_brief: can_edit_brief(state).is_ok(),
         produced,
         gates,
         output_revisions,
@@ -791,7 +920,7 @@ mod tests {
         let launched = |job: &str, kind| Event::Launched { job: job.into(), kind, slot: "slot-1".into() };
         let journal = [
             at(10, launched("1", JobKind::Work)),
-            at(70, Event::Finished { job: "1".into(), outcome: Outcome::Revision { session: None, head: "h".into(), ahead: 1, summary: String::new(), attachments: vec![], outputs: vec![], plan: None }, tokens: 120_000 }),
+            at(70, Event::Finished { job: "1".into(), outcome: Outcome::Revision { session: None, head: "h".into(), ahead: 1, diff: Default::default(), summary: String::new(), attachments: vec![], outputs: vec![], plan: None, spec_hash: None }, tokens: 120_000 }),
             at(80, launched("2", JobKind::Check)),
             at(100, Event::Lost { job: "2".into(), tokens: 15_000 }),
             at(105, launched("2b", JobKind::Work)),
@@ -1066,7 +1195,7 @@ mod tests {
 
         let done = enqueue(&store, "Done Card", "P2", None, &[], &[], false, false).unwrap();
         store.record(&done, Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() }).unwrap();
-        store.record(&done, Event::Finished { job: "j1".into(), outcome: Outcome::Revision { session: None, head: "h".into(), ahead: 1, summary: String::new(), attachments: vec![], outputs: vec![], plan: None }, tokens: 0 }).unwrap();
+        store.record(&done, Event::Finished { job: "j1".into(), outcome: Outcome::Revision { session: None, head: "h".into(), ahead: 1, diff: Default::default(), summary: String::new(), attachments: vec![], outputs: vec![], plan: None, spec_hash: None }, tokens: 0 }).unwrap();
         store.record(&done, Event::Launched { job: "j2".into(), kind: JobKind::Check, slot: "slot-1".into() }).unwrap();
         store.record(&done, Event::Finished {
             job: "j2".into(),
@@ -1076,6 +1205,7 @@ mod tests {
                 verdict: Verdict::Pass { judged: Judged { base: "b".into(), head: "h".into() }, summary: String::new(), backlog: vec![] },
                 session: None,
                 attachments: vec![],
+                spec_hash: None,
             },
             tokens: 0,
         }).unwrap();
@@ -1091,10 +1221,29 @@ mod tests {
         add_blocker(&store, &d, &c).unwrap();
         assert_eq!(store.queue().unwrap().tasks.iter().find(|t| t.id == d).unwrap().depends_on, vec![c.clone()]);
 
-        // Server-computed valid_blockers / valid_dependents enforce the exact same rules:
-        // open cards are a, b (depends on a), c (in flight), d (depends on c); a depends on c.
+        // Server-computed valid_blockers / valid_dependents and blocked_by / blocks enforce the exact same rules:
+        // open cards are a (depends on c), b (depends on a), c (in flight), d (depends on c).
         let st = status(&store, None).unwrap();
         assert_eq!(st.valid_blockers, vec![a.clone(), b.clone(), c.clone(), d.clone()]);
+        fn card_st<'a>(st: &'a Status, id: &str) -> &'a CardStatus {
+            st.cards.iter().find(|x| x.task.id == id).unwrap()
+        }
+        assert_eq!(card_st(&st, &a).blocked_by, vec![c.clone()]);
+        assert_eq!(card_st(&st, &a).blocks, vec![b.clone()]);
+        assert!(card_st(&st, &a).waiting.is_none(), "blocked cards do not duplicate blockers in waiting");
+        assert_eq!(card_st(&st, &a).waiting_text().as_deref(), Some(format!("waiting on {c}").as_str()));
+        assert_eq!(card_st(&st, &b).blocked_by, vec![a.clone()]);
+        assert!(card_st(&st, &b).blocks.is_empty());
+        assert!(card_st(&st, &c).blocked_by.is_empty());
+        assert_eq!(card_st(&st, &c).blocks, vec![a.clone(), d.clone()]);
+        assert_eq!(card_st(&st, &d).blocked_by, vec![c.clone()]);
+        // Pausing sets `waiting` to "paused" without hiding `blocked_by` / `blocks`.
+        store.set_paused(true).unwrap();
+        let paused_st = status(&store, None).unwrap();
+        assert_eq!(card_st(&paused_st, &a).waiting.as_deref(), Some("paused"));
+        assert_eq!(card_st(&paused_st, &a).blocked_by, vec![c.clone()]);
+        assert_eq!(card_st(&paused_st, &a).blocks, vec![b.clone()]);
+        store.set_paused(false).unwrap();
         let det_c = card(&store, &c).unwrap();
         assert!(!det_c.can_block);
         assert!(det_c.valid_blockers.is_empty());
@@ -1115,7 +1264,7 @@ mod tests {
         let store = Store::open(root.clone()).unwrap();
         let id = enqueue(&store, "Fix crash", "P1", None, &[], &[], false, false).unwrap();
         store.record(&id, Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() }).unwrap();
-        store.record(&id, Event::Finished { job: "j1".into(), outcome: Outcome::Revision { session: None, head: "h".into(), ahead: 1, summary: String::new(), attachments: vec![], outputs: vec![], plan: None }, tokens: 0 }).unwrap();
+        store.record(&id, Event::Finished { job: "j1".into(), outcome: Outcome::Revision { session: None, head: "h".into(), ahead: 1, diff: Default::default(), summary: String::new(), attachments: vec![], outputs: vec![], plan: None, spec_hash: None }, tokens: 0 }).unwrap();
         store.record(&id, Event::Launched { job: "j2".into(), kind: JobKind::Check, slot: "slot-1".into() }).unwrap();
         store.record(&id, Event::Finished {
             job: "j2".into(),
@@ -1125,6 +1274,7 @@ mod tests {
                 verdict: Verdict::Pass { judged: Judged { base: "b".into(), head: "h".into() }, summary: String::new(), backlog: vec![] },
                 session: None,
                 attachments: vec![],
+                spec_hash: None,
             },
             tokens: 0,
         }).unwrap();
@@ -1144,6 +1294,106 @@ mod tests {
         assert_eq!(st.stage, Stage::Work);
         assert_eq!(column(&st), Column::Queued);
         assert_eq!(st.answers, vec!["still crashes when empty".to_string()]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn edit_brief_updates_notes_and_written_spec_rolls_back_and_enforces_stage_rules() {
+        use crate::machine::{EffectKind, Rules, Running};
+        let root = std::env::temp_dir().join(format!("wc-orch-edit-brief-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Store::open(root.clone()).unwrap();
+
+        // Enqueued card (no specs/<id>.md): edits task.title and task.notes.
+        let id = enqueue(&store, "Old title", "P1", Some("Initial details".into()), &[], &[], false, false).unwrap();
+        let det = card(&store, &id).unwrap();
+        assert_eq!(det.brief, "Initial details");
+        assert!(det.can_edit_brief);
+
+        assert!(edit_brief(&store, &id, None, None).is_err(), "empty edit rejected");
+        assert!(edit_brief(&store, &id, Some("   "), None).is_err(), "blank title rejected");
+        assert!(edit_brief(&store, "missing", Some("X"), None).is_err());
+
+        edit_brief(&store, &id, Some("  New title  "), None).unwrap();
+        let det = card(&store, &id).unwrap();
+        assert_eq!(det.task.title, "New title");
+        assert_eq!(det.brief, "Initial details");
+
+        edit_brief(&store, &id, None, Some("Line 1\nLine 2")).unwrap();
+        let det = card(&store, &id).unwrap();
+        assert_eq!(det.task.title, "New title");
+        assert_eq!(det.task.notes.as_deref(), Some("Line 1\nLine 2"));
+        assert_eq!(det.brief, "Line 1\nLine 2");
+        assert!(store.spec(&det.task).contains("Notes: Line 1\nLine 2"));
+
+        edit_brief(&store, &id, None, Some("   ")).unwrap();
+        let det = card(&store, &id).unwrap();
+        assert_eq!(det.task.notes, None);
+        assert_eq!(det.brief, "");
+
+        // Card with a written specs/<id>.md: edits the file, clears any shadowed task.notes on
+        // every write, rolls back on queue failure, and removes the file when cleared.
+        let spec_id = enqueue(&store, "Written spec card", "P1", Some("stale note".into()), &[], &[], false, false).unwrap();
+        std::fs::write(store.spec_path(&spec_id), "# Written spec card\n\nOriginal markdown\n").unwrap();
+        let det = card(&store, &spec_id).unwrap();
+        assert_eq!(det.brief, "# Written spec card\n\nOriginal markdown");
+
+        edit_brief(&store, &spec_id, Some("Renamed spec card"), Some("# Renamed spec card\n\nUpdated markdown")).unwrap();
+        let det = card(&store, &spec_id).unwrap();
+        assert_eq!(det.task.title, "Renamed spec card");
+        assert_eq!(det.task.notes, None, "writing specs/<id>.md clears shadowed task.notes");
+        assert_eq!(det.brief, "# Renamed spec card\n\nUpdated markdown");
+        assert_eq!(std::fs::read_to_string(store.spec_path(&spec_id)).unwrap(), "# Renamed spec card\n\nUpdated markdown\n");
+
+        // Queue persistence failure rolls back specs/<id>.md to its prior bytes.
+        let tmp_blocker = store.root.join(format!("queue.tmp{}", std::process::id()));
+        std::fs::create_dir_all(&tmp_blocker).unwrap();
+        assert!(edit_brief(&store, &spec_id, Some("Should fail"), Some("Should roll back")).is_err());
+        let _ = std::fs::remove_dir_all(&tmp_blocker);
+        assert_eq!(
+            std::fs::read_to_string(store.spec_path(&spec_id)).unwrap(),
+            "# Renamed spec card\n\nUpdated markdown\n",
+            "specs/<id>.md rolled back when queue.toml write failed"
+        );
+        assert_eq!(card(&store, &spec_id).unwrap().task.title, "Renamed spec card");
+
+        edit_brief(&store, &spec_id, None, Some("")).unwrap();
+        assert!(!store.spec_path(&spec_id).exists(), "clearing brief removes specs/<id>.md");
+        let det = card(&store, &spec_id).unwrap();
+        assert_eq!(det.task.notes, None);
+        assert_eq!(det.brief, "");
+
+        // Stage rules match require_worker_editable.
+        let r = Rules { tries: 3, max_batch: 4, has_reviewer: true, player: false };
+        let mut s = TaskState::new(&r);
+        for ok in [
+            Stage::Work,
+            Stage::Gate { gate: Gate::Player },
+            Stage::Decide { reason: "x".into() },
+            Stage::Parked,
+            Stage::Archived,
+            Stage::Done { landed: Some("c".into()), applied: None },
+        ] {
+            s.stage = ok;
+            s.running = None;
+            assert!(can_edit_brief(&s).is_ok(), "{:?}", s.stage);
+        }
+        s.stage = Stage::Work;
+        s.running = Some(Running { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() });
+        assert!(can_edit_brief(&s).is_err());
+        s.running = None;
+        for blocked in [
+            Stage::Gate { gate: Gate::Checks },
+            Stage::Gate { gate: Gate::Review },
+            Stage::Effect { effect: EffectKind::Merge },
+            Stage::Effect { effect: EffectKind::AfterMerge },
+            Stage::Effect { effect: EffectKind::Apply },
+            Stage::BaseBroken { base: "b".into(), report: "r".into() },
+        ] {
+            s.stage = blocked;
+            assert!(can_edit_brief(&s).is_err(), "{:?}", s.stage);
+        }
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }

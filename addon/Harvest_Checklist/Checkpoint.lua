@@ -302,7 +302,14 @@ function K.Fetch(t,key,pause)
 	local d = getmetatable(t)
 	pause = pause or readers[coroutine.running()]
 	if pause and d and d.blocks and d.values[key]==nil and not d.cache[key]
-		and d.weak[key]==nil and d.blocks[key] then pause() end
+		and d.weak[key]==nil then
+		if d.shards then
+			local b = K.ShardOf(d.name,key)
+			if d.blocks[b] and not d.shardCache[b] then pause(true) end
+		elseif d.blocks[key] then
+			pause(true)
+		end
+	end
 	return t[key]
 end
 function K.Each(t)

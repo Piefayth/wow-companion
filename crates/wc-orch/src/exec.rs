@@ -3,7 +3,7 @@
 use crate::{
     agent::{self, Agents, Request, clip, first_line},
     git,
-    machine::{APPLY_SCRIPT, ActionPlan, ApplyResult, Event, JobKind, Judged, Outcome, Session, Verdict},
+    machine::{APPLY_SCRIPT, ActionPlan, ApplyResult, DiffStat, Event, JobKind, Judged, Outcome, Session, Verdict},
     model::{Gate, Policy},
     prompts,
     store::{SlotLive, Store, now},
@@ -54,6 +54,10 @@ pub struct JobCard {
     /// Script filename inside `outputs/<id>/<revision_id>/` for `JobKind::Apply`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub apply_script: Option<String>,
+    /// Digest of `(title, spec)` shown to this Work/Review job, recorded on completion so resumed
+    /// sessions detect subsequent brief edits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spec_hash: Option<String>,
 }
 
 /// Claim the job for this process: only while every card still has it running, and under the
@@ -82,7 +86,10 @@ pub fn run(store: &Store, job: &JobSpec, agents: &dyn Agents) -> Result<()> {
         return Ok(());
     }
     let mut live = SlotLive { job: job.id.clone(), pid: std::process::id(), started_at: now(), ..Default::default() };
-    store.set_slot_live(&job.slot, &live);
+    // Work publishes only after checkout, when this slot can be inspected for the new job.
+    if job.kind != JobKind::Work {
+        store.set_slot_live(&job.slot, &live);
+    }
     let outcome = match job.kind {
         JobKind::Work => work(store, job, agents, &mut live).map(Some),
         JobKind::Check => check(store, job, &mut live).map(|o| Some((o, 0))),
@@ -148,6 +155,7 @@ fn attachment_names(card: &JobCard) -> Vec<String> {
 fn work(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) -> Result<(Outcome, u64)> {
     let card = &job.cards[0];
     let dir = worktree(job, Some(&card.branch))?;
+    store.set_slot_live(&job.slot, live);
     // A branch that breaks its own tools still gets its worker, who can fix them.
     if let Err(e) = prepare(store, job, &dir, live) {
         store.feed(&card.id, Some(&job.id), "warn", format!("Building the branch's tools failed; the worker runs without them:\n{e}"));
@@ -159,13 +167,14 @@ fn work(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) 
     let ahead: u32 = git::git(&dir, &["rev-list", "--count", &format!("{}..HEAD", job.policy.base_branch)])?
         .parse()
         .with_context(|| format!("parsing commit count beyond {} for {}", job.policy.base_branch, card.id))?;
+    let diff = if ahead > 0 { git::diff_stat(&dir, &job.policy.base_branch, "HEAD")? } else { DiffStat::default() };
     let session = report.session.map(|id| Session { worker: card.worker.clone(), id });
     let attachments = attachment_names(card);
     let outputs = store.list_outputs(&card.id, &job.id);
     let summary = clip(report.last_message.trim(), 2000);
     let plan = read_action_plan(&outputs_dir, &outputs, &summary);
     let outcome = match report.failure {
-        None => Outcome::Revision { session, head, ahead, summary, attachments, outputs, plan },
+        None => Outcome::Revision { session, head, ahead, diff, summary, attachments, outputs, plan, spec_hash: card.spec_hash.clone() },
         Some(reason) => Outcome::AgentFailed { session, reason },
     };
     Ok((outcome, report.tokens))
@@ -198,7 +207,7 @@ fn review(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive
         .unwrap_or_else(|| git::rev(&dir, &job.policy.base_branch).unwrap_or_default());
     let revision = card.revision_id.as_deref().unwrap_or_default();
     let outcome = match report.failure {
-        None => prompts::verdict(&report.last_message, revision, Judged { base, head }, session, attachments),
+        None => prompts::verdict(&report.last_message, revision, Judged { base, head }, session, attachments, card.spec_hash.clone()),
         Some(reason) => Outcome::AgentFailed { session, reason },
     };
     Ok((outcome, report.tokens))
@@ -277,6 +286,7 @@ fn check(store: &Store, job: &JobSpec, live: &mut SlotLive) -> Result<Outcome> {
         },
         session: None,
         attachments: Vec::new(),
+        spec_hash: None,
     };
     if let Err(conflict) = git::sync(&dir, base)? {
         return Ok(fail(conflict, log));
@@ -295,6 +305,7 @@ fn check(store: &Store, job: &JobSpec, live: &mut SlotLive) -> Result<Outcome> {
             },
             session: None,
             attachments: Vec::new(),
+            spec_hash: None,
         });
     };
     // The step that failed, on base alone (after the tool build it needs), still choosing its
@@ -600,11 +611,17 @@ fn resolve(prog: &str, tools: Option<&Path>) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(prog))
 }
 
+impl JobSpec {
+    pub(crate) fn read(path: &Path) -> Result<Self> {
+        let job: Self = serde_json::from_slice(&std::fs::read(path)?)?;
+        if job.cards.is_empty() {
+            bail!("job {} has no cards", job.id);
+        }
+        Ok(job)
+    }
+}
+
 /// Entry for `wc-orch exec <job.json>`.
 pub fn main(store: &Store, job_path: &Path) -> Result<()> {
-    let job: JobSpec = serde_json::from_str(&std::fs::read_to_string(job_path)?)?;
-    if job.cards.is_empty() {
-        bail!("job {} has no cards", job.id);
-    }
-    run(store, &job, &agent::Cli)
+    run(store, &JobSpec::read(job_path)?, &agent::Cli)
 }

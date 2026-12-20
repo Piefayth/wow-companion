@@ -95,10 +95,16 @@ end
 
 -- A list with lazy layout needs writable positions for its displays.
 function R.Slots(specs, pace)
-	local rows = {}
-	for i = 1, #specs do
-		rows[i] = specs[i]
-		if pace and i % 400 == 0 then pace() end
+	local rows, n = {}, #specs
+	if not pace then
+		for i = 1, n do rows[i] = specs[i] end
+		return rows
+	end
+	for base = 1, n, 1024 do
+		local stop = base + 1023
+		if stop > n then stop = n end
+		for i = base, stop do rows[i] = specs[i] end
+		pace()
 	end
 	return rows
 end

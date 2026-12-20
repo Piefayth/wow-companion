@@ -75,7 +75,7 @@ impl Board {
             None => {
                 let store = self.store()?;
                 let hold = crate::os::resource_hold(std::path::Path::new(&store.queue()?.policy.pool));
-                Ok(serde_json::to_vec(&commands::status(&store, hold)?)?)
+                Ok(serde_json::to_vec(&commands::status(&store, hold)?.with_worktree_changes(&store))?)
             }
         }
     }
@@ -209,6 +209,14 @@ fn read_body(reader: &mut BufReader<TcpStream>, length: usize, max: usize) -> Re
     let mut body = vec![0; length];
     reader.read_exact(&mut body)?;
     Ok(Some(body))
+}
+
+fn opt_str<'a>(v: &'a serde_json::Value, key: &str) -> Result<Option<&'a str>> {
+    match v.get(key) {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::String(s)) => Ok(Some(s.as_str())),
+        Some(_) => anyhow::bail!("{key} must be a string"),
+    }
 }
 
 fn string_list(v: &serde_json::Value, key: &str) -> Result<Vec<String>> {
@@ -359,6 +367,14 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
             None => respond(&mut stream, "400 Bad Request", "application/json", br#"{"error":"missing blocker"}"#),
             Some(blocker) => done(&mut stream, board.store().and_then(|s| commands::remove_blocker(&s, &id("/api/unblock/").unwrap_or_default(), &blocker))),
         },
+        "POST" if id("/api/brief/").is_some() => {
+            let res = (|| {
+                let title = opt_str(&json, "title")?;
+                let brief = opt_str(&json, "brief")?;
+                commands::edit_brief(&board.store()?, &id("/api/brief/").unwrap_or_default(), title, brief)
+            })();
+            done(&mut stream, res)
+        }
         "POST" if id("/api/priority/").is_some() => done(
             &mut stream,
             board.store().and_then(|s| commands::set_priority(&s, &id("/api/priority/").unwrap_or_default(), &text("priority").unwrap_or_default())),
@@ -407,7 +423,7 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
 
 /// Server-sent events: the status whenever it changes, and a keepalive every ten seconds.
 fn events(stream: &mut TcpStream, board: &Board) -> Result<()> {
-    let _ = stream.set_read_timeout(None);
+    stream.set_read_timeout(Some(Duration::from_secs(1)))?;
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
     stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nX-Accel-Buffering: no\r\n\r\n")?;
     let (mut last, mut quiet) = (Vec::new(), 0u32);
@@ -428,7 +444,12 @@ fn events(stream: &mut TcpStream, board: &Board) -> Result<()> {
         if sent.and_then(|()| stream.flush()).is_err() {
             return Ok(());
         }
-        thread::sleep(Duration::from_secs(1));
+        // SSE has no inbound messages. Wait for disconnect between snapshots so a quiet
+        // board stops inspecting worktrees as soon as its viewer leaves.
+        match stream.read(&mut [0]) {
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            _ => return Ok(()),
+        }
     }
 }
 
@@ -666,6 +687,7 @@ mod tests {
             },
             session: None,
             attachments: vec![],
+            spec_hash: None,
         };
         // c1: prior review verdict + running work job with `said` behind >8 commands and edits.
         store.record("c1", Event::Launched { job: "rev-1".into(), kind: JobKind::Review, slot: "slot-1".into() }).unwrap();
@@ -874,10 +896,12 @@ mod tests {
                         session: None,
                         head: "h".into(),
                         ahead: 0,
+                        diff: Default::default(),
                         summary: "done".into(),
                         attachments: vec![],
                         outputs: vec!["report.md".into()],
                         plan: None,
+                        spec_hash: None,
                     },
                     tokens: 0,
                 },
@@ -921,7 +945,7 @@ mod tests {
             Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() },
             Event::Finished {
                 job: "j1".into(),
-                outcome: Outcome::Revision { session: None, head: "h".into(), ahead: 1, summary: "v1".into(), attachments: vec![], outputs: vec![], plan: None },
+                outcome: Outcome::Revision { session: None, head: "h".into(), ahead: 1, diff: Default::default(), summary: "v1".into(), attachments: vec![], outputs: vec![], plan: None, spec_hash: None },
                 tokens: 0,
             },
             Event::Launched { job: "j2".into(), kind: JobKind::Check, slot: "slot-1".into() },
@@ -933,6 +957,7 @@ mod tests {
                     verdict: Verdict::Pass { judged: Judged { base: "b".into(), head: "h".into() }, summary: String::new(), backlog: vec![] },
                     session: None,
                     attachments: vec![],
+                    spec_hash: None,
                 },
                 tokens: 0,
             },
@@ -959,5 +984,47 @@ mod tests {
         assert_eq!(st.state.stage, Stage::Work);
         assert_eq!(st.column, commands::Column::Queued);
         assert_eq!(st.state.answers, vec!["fix the edge case".to_string()]);
+    }
+
+    #[test]
+    fn brief_editing_over_http_updates_title_brief_and_rejects_invalid_requests() {
+        let (store, port) = board("brief-edit", None);
+
+        let card_raw = get(port, "GET /api/card/c1 HTTP/1.1\r\n\r\n");
+        let card: serde_json::Value = serde_json::from_str(card_raw.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(card["brief"], "");
+        assert_eq!(card["can_edit_brief"], true);
+        assert!(card.get("spec").is_none(), "replaced by brief");
+
+        // Update both title and brief.
+        let ok = post(port, "/api/brief/c1", r#"{"title":"Renamed","brief":"Step 1\nStep 2"}"#, "");
+        assert!(ok.starts_with("HTTP/1.1 200") && ok.contains("\"ok\":true"), "{ok}");
+        let card_raw = get(port, "GET /api/card/c1 HTTP/1.1\r\n\r\n");
+        let card: serde_json::Value = serde_json::from_str(card_raw.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(card["task"]["title"], "Renamed");
+        assert_eq!(card["brief"], "Step 1\nStep 2");
+
+        // Empty string clears brief while keeping title untouched.
+        let clear = post(port, "/api/brief/c1", r#"{"brief":""}"#, "");
+        assert!(clear.starts_with("HTTP/1.1 200") && clear.contains("\"ok\":true"), "{clear}");
+        let card_raw = get(port, "GET /api/card/c1 HTTP/1.1\r\n\r\n");
+        let card: serde_json::Value = serde_json::from_str(card_raw.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(card["task"]["title"], "Renamed");
+        assert_eq!(card["brief"], "");
+
+        // Validation rejects empty body, blank title, and non-string fields.
+        assert!(post(port, "/api/brief/c1", "{}", "").starts_with("HTTP/1.1 400"));
+        assert!(post(port, "/api/brief/c1", r#"{"title":"   "}"#, "").starts_with("HTTP/1.1 400"));
+        assert!(post(port, "/api/brief/c1", r#"{"brief":123}"#, "").starts_with("HTTP/1.1 400"));
+
+        // Running card reports can_edit_brief=false and rejects edits.
+        store
+            .record("c1", crate::machine::Event::Launched { job: "j1".into(), kind: crate::machine::JobKind::Work, slot: "slot-1".into() })
+            .unwrap();
+        let card_raw = get(port, "GET /api/card/c1 HTTP/1.1\r\n\r\n");
+        let card: serde_json::Value = serde_json::from_str(card_raw.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(card["can_edit_brief"], false);
+        let running = post(port, "/api/brief/c1", r#"{"title":"Late"}"#, "");
+        assert!(running.starts_with("HTTP/1.1 400") && running.contains("stop it first"), "{running}");
     }
 }

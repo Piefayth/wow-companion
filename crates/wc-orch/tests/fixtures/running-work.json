@@ -55,6 +55,8 @@
       "column": "you",
       "since": 1797643100,
       "waiting": null,
+      "blocked_by": [],
+      "blocks": [],
       "spent": { "work": 92, "check": 0, "review": 0, "merge": 0, "after_merge": 0, "apply": 0, "tokens": 64000 },
       "live": null,
       "said": null,
@@ -63,7 +65,8 @@
       "output_revisions": [
         { "job": "j-mig-1", "ts": 1797643100, "files": ["apply.ps1"] }
       ],
-      "spec": "# Migrate local companion settings to v2 schema\n\nWrite a safe, idempotent PowerShell migration script.",
+      "brief": "Write a safe, idempotent PowerShell migration script.",
+      "can_edit_brief": true,
       "journal": [
         { "ts": 1797643008, "event": "launched", "job": "j-mig-1", "kind": "work", "slot": "slot-2" },
         { "ts": 1797643100, "event": "finished", "job": "j-mig-1", "outcome": { "outcome": "revision", "head": "7f3a120", "ahead": 0, "summary": "Backs up settings.toml and migrates keys.", "outputs": ["apply.ps1"], "plan": { "script": "apply.ps1", "description": "Backs up settings.toml and migrates keys." } } }
@@ -95,6 +98,7 @@
             "id": "j-work-1",
             "head": "9a4c11e000",
             "ahead": 1,
+            "diff": { "files": 1, "added": 142, "removed": 0 },
             "summary": "Added initial CASC reader.",
             "votes": {
               "checks": { "vote": "machine", "verdict": "pass", "judged": { "base": "14d786d2c", "head": "9a4c11e000" } },
@@ -111,6 +115,8 @@
       "column": "in_flight",
       "since": 1797640000,
       "waiting": null,
+      "blocked_by": [],
+      "blocks": [],
       "spent": { "work": 310, "check": 95, "review": 82, "merge": 0, "after_merge": 0, "apply": 0, "tokens": 112000 },
       "live": {
         "job": "j-work-2",
@@ -121,7 +127,12 @@
         "tokens": 48200,
         "done": null,
         "total": null,
-        "last_line": "$ wc-dev lint"
+        "last_line": "$ wc-dev lint",
+        "changes": {
+          "commits": 1,
+          "total": { "files": 2, "added": 168, "removed": 14 },
+          "uncommitted": { "files": 1, "added": 26, "removed": 14 }
+        }
       },
       "said": "Fixed the missing index entry fallback to return `Option` cleanly and added a regression test. Running the full `wc-orch` test suite and lint now.",
       "attachments": 0,
@@ -130,7 +141,8 @@
         "diffstat": " crates/wc-orch/src/agent.rs | 142 ++++++++++++++++++++++\n 1 file changed, 142 insertions(+)"
       },
       "output_revisions": [],
-      "spec": "# Rust CASC archive reader for wowsim-core\n\nParse index entries without panicking on missing keys.",
+      "brief": "Parse index entries without panicking on missing keys.",
+      "can_edit_brief": false,
       "journal": [
         { "ts": 1797639000, "event": "launched", "job": "j-work-1", "kind": "work", "slot": "slot-1" },
         { "ts": 1797639310, "event": "finished", "job": "j-work-1", "outcome": { "outcome": "revision", "head": "9a4c11e000", "ahead": 1, "summary": "Added initial CASC reader." } },
@@ -184,6 +196,8 @@
       "column": "done",
       "since": 1797642800,
       "waiting": null,
+      "blocked_by": [],
+      "blocks": [],
       "spent": { "work": 145, "check": 0, "review": 0, "merge": 0, "after_merge": 0, "apply": 0, "tokens": 88500 },
       "live": null,
       "said": null,
@@ -192,7 +206,8 @@
       "output_revisions": [
         { "job": "j-concept-1", "ts": 1797642800, "files": ["notes.md", "concept.html"] }
       ],
-      "spec": "# Design concept for compact combat panel layout",
+      "brief": "",
+      "can_edit_brief": true,
       "journal": [
         { "ts": 1797642655, "event": "launched", "job": "j-concept-1", "kind": "work", "slot": "slot-2" },
         { "ts": 1797642800, "event": "finished", "job": "j-concept-1", "outcome": { "outcome": "revision", "head": "14d786d2c", "ahead": 0, "summary": "Delivered an interactive mockup and spacing breakdown.", "outputs": ["notes.md", "concept.html"] } }

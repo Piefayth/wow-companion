@@ -441,10 +441,12 @@ fn ready(w: &World, ids: &[&str]) {
                     session: None,
                     head: head.clone(),
                     ahead: 1,
+                    diff: Default::default(),
                     summary: String::new(),
                     attachments: vec![],
                     outputs: vec![],
                     plan: None,
+                    spec_hash: None,
                 },
                 tokens: 0,
             },
@@ -461,6 +463,7 @@ fn ready(w: &World, ids: &[&str]) {
                     },
                     session: None,
                     attachments: vec![],
+                    spec_hash: None,
                 },
                 tokens: 0,
             },
@@ -1311,5 +1314,151 @@ fn player_ok_flag_gates_both_code_changes_and_outputs_before_finishing() {
     assert!(matches!(stage(&v2, "code-ok"), Stage::Done { landed: Some(_), applied: None }));
     assert_eq!(*stage(&v2, "rep-ok"), Stage::Done { landed: None, applied: None });
     assert!(w.repo.join("code.txt").exists());
+    let _ = fs::remove_dir_all(&w.root);
+}
+
+#[test]
+fn in_flight_work_reports_live_file_changes_before_and_after_commit() {
+    use std::{io::{BufRead, BufReader, Write}, net::TcpStream, time::Duration};
+    use wc_orch::{
+        agent::Line,
+        machine::{DiffStat, WorktreeChanges},
+        serve,
+    };
+    let w = world("live-file-changes", vec![card("c1", "P1")], |_| {});
+    struct LiveCheck<'a>(&'a Store);
+    impl Agents for LiveCheck<'_> {
+        fn run(&self, req: &Request, progress: &mut dyn FnMut(&Progress)) -> anyhow::Result<Report> {
+            let status = || commands::status(self.0, None).unwrap();
+            let clean = status().with_worktree_changes(self.0);
+            assert_eq!(clean.cards[0].live.as_ref().unwrap().changes, None, "clean worktree");
+
+            // An edit notification updates progress alone. The board also sees the silent write.
+            fs::write(req.dir.join("shared.txt"), "changed\nadded\n")?;
+            progress(&Progress { line: Some(Line::Edited("shared.txt".into())), turns: 1, tokens: 1000, model: None });
+            fs::write(req.dir.join("fresh.txt"), "one\ntwo\nthree\n")?;
+            let plain = status();
+            let live = plain.cards[0].live.as_ref().unwrap();
+            assert_eq!(live.progress.tokens, 1000);
+            assert_eq!(live.changes, None);
+            let board = plain.with_worktree_changes(self.0);
+            let dirty = DiffStat { files: 2, added: 5, removed: 1 };
+            assert_eq!(board.cards[0].live.as_ref().unwrap().changes, Some(WorktreeChanges { commits: 0, total: dirty, uncommitted: dirty }));
+
+            let index = req.dir.join(git(req.dir, &["rev-parse", "--git-path", "index"])?);
+            let saved = index.with_extension("saved");
+            fs::rename(&index, &saved)?;
+            let failed = board.with_worktree_changes(self.0);
+            assert_eq!(failed.cards[0].live.as_ref().unwrap().changes, None, "Git failure clears the snapshot");
+            fs::rename(saved, index)?;
+
+            // No more stdout. A commit and a new dirty delta must still reach the board.
+            git(req.dir, &["add", "-A"])?;
+            git(req.dir, &["commit", "-q", "-m", "mid-turn"])?;
+            fs::write(req.dir.join("shared.txt"), "changed\nadded\nmore\n")?;
+            let port = serve::spawn(serve::Board { root: self.0.root.clone(), repo: req.dir.into(), token: None, fixture: None })?;
+            let mut stream = TcpStream::connect(("127.0.0.1", port))?;
+            stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+            stream.write_all(b"GET /api/events HTTP/1.1\r\n\r\n")?;
+            let frame = BufReader::new(stream).lines().map_while(Result::ok).find(|l| l.starts_with("data: ")).unwrap();
+            let snapshot: serde_json::Value = serde_json::from_str(frame.trim_start_matches("data: "))?;
+            let live = &snapshot["cards"][0]["live"];
+            assert_eq!(live["last_line"], "shared.txt");
+            let mixed = WorktreeChanges {
+                commits: 1,
+                total: DiffStat { files: 2, added: 6, removed: 1 },
+                uncommitted: DiffStat { files: 1, added: 1, removed: 0 },
+            };
+            assert_eq!(live["changes"], serde_json::to_value(mixed)?);
+
+            Ok(Report { session: Some("sess-c1".into()), last_message: "done".into(), tokens: 2500, ..Default::default() })
+        }
+    }
+    let agents = LiveCheck(&w.store);
+    let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
+    let v = settle(&w, &mut l);
+    assert!(matches!(stage(&v, "c1"), Stage::Done { landed: Some(_), applied: None }));
+
+    let rev = &v.states[0].current_revision().unwrap().revision;
+    assert_eq!(rev.ahead, 2, "mid-turn commit + orchestrator WIP commit");
+    assert_eq!(rev.diff, DiffStat { files: 2, added: 6, removed: 1 }, "final revision persists committed diffstat");
+    let _ = fs::remove_dir_all(&w.root);
+}
+
+#[test]
+fn editing_brief_reaches_resumed_worker_and_reviewer() {
+    let mut t = card("c1", "P1");
+    t.title = "Original title".into();
+    t.notes = Some("Original brief".into());
+    t.roles.reviewer = Some("claude".into());
+    let w = world("edit-brief-resumed", vec![t], |p| p.tries = 5);
+
+    struct PromptRecorder {
+        prompts: Mutex<Vec<(String, Option<String>, String)>>,
+    }
+    impl Agents for PromptRecorder {
+        fn run(&self, req: &Request, _: &mut dyn FnMut(&Progress)) -> anyhow::Result<Report> {
+            let mut log = self.prompts.lock().unwrap();
+            let role_calls = log.iter().filter(|(w, _, _)| w == req.worker).count();
+            log.push((req.worker.to_string(), req.resume.map(String::from), req.prompt.to_string()));
+            drop(log);
+            if req.worker == "claude" {
+                let verdict = if role_calls < 2 {
+                    r#"{"verdict":"must_fix","summary":"needs tweak","must_fix":["adjust detail"]}"#
+                } else {
+                    r#"{"verdict":"approve","summary":"looks good"}"#
+                };
+                Ok(Report { session: Some("rev-c1".into()), last_message: verdict.into(), ..Default::default() })
+            } else {
+                write_commit(req.dir, &format!("round-{role_calls}.txt"), "ok\n");
+                Ok(Report { session: Some("work-c1".into()), last_message: format!("round {role_calls}"), ..Default::default() })
+            }
+        }
+    }
+
+    let agents = PromptRecorder { prompts: Mutex::new(Vec::new()) };
+    let mut launcher = Inline { agents: &agents, crash: vec![], jobs: vec![] };
+
+    // Step through Work 1 -> Check 1 -> Review 1 (must_fix) so both worker and reviewer hold sessions.
+    for _ in 0..3 {
+        runner::tick(&w.store, &mut launcher, None).unwrap();
+    }
+    assert_eq!(*stage(&View::read(&w.store).unwrap(), "c1"), Stage::Work);
+
+    // Edit the brief while idle in Stage::Work before round 2 launches.
+    commands::edit_brief(&w.store, "c1", Some("Updated title"), Some("Updated requirement")).unwrap();
+
+    // Settle the rest: Work 2 -> Check 2 -> Review 2 (must_fix, no further brief edit) -> Work 3 -> Check 3 -> Review 3 (approve) -> Merge -> Done.
+    let v = settle(&w, &mut launcher);
+    assert!(matches!(stage(&v, "c1"), Stage::Done { landed: Some(_), .. }), "{:?}", stage(&v, "c1"));
+
+    let log = agents.prompts.lock().unwrap();
+    let work_prompts: Vec<_> = log.iter().filter(|(w, _, _)| w != "claude").collect();
+    let rev_prompts: Vec<_> = log.iter().filter(|(w, _, _)| w == "claude").collect();
+    assert_eq!(work_prompts.len(), 3, "expected 3 work rounds: {work_prompts:?}");
+    assert_eq!(rev_prompts.len(), 3, "expected 3 review rounds: {rev_prompts:?}");
+
+    // Round 1 (fresh): saw original brief.
+    assert!(work_prompts[0].1.is_none());
+    assert!(work_prompts[0].2.contains("Original brief"));
+    assert!(rev_prompts[0].1.is_none());
+    assert!(rev_prompts[0].2.contains("Original brief"));
+
+    // Round 2 (resumed after brief edit): both worker and reviewer receive Updated spec.
+    assert_eq!(work_prompts[1].1.as_deref(), Some("work-c1"));
+    assert!(work_prompts[1].2.contains("## Updated spec") && work_prompts[1].2.contains("Updated requirement") && work_prompts[1].2.contains("Updated title"), "{}", work_prompts[1].2);
+    assert_eq!(rev_prompts[1].1.as_deref(), Some("rev-c1"));
+    assert!(rev_prompts[1].2.contains("## Updated spec") && rev_prompts[1].2.contains("Updated requirement") && rev_prompts[1].2.contains("Updated title"), "{}", rev_prompts[1].2);
+
+    // Round 3 (resumed with NO further brief edit): neither repeats Updated spec.
+    assert_eq!(work_prompts[2].1.as_deref(), Some("work-c1"));
+    assert!(!work_prompts[2].2.contains("## Updated spec"), "unchanged brief must not repeat: {}", work_prompts[2].2);
+    assert_eq!(rev_prompts[2].1.as_deref(), Some("rev-c1"));
+    assert!(!rev_prompts[2].2.contains("## Updated spec"), "unchanged brief must not repeat: {}", rev_prompts[2].2);
+
+    // Merge commit reflects the updated title.
+    let merge_msg = git(&w.repo, &["log", "-1", "--format=%s"]).unwrap();
+    assert!(merge_msg.contains("Updated title"), "{merge_msg}");
+
     let _ = fs::remove_dir_all(&w.root);
 }

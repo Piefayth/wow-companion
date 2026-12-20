@@ -1,7 +1,7 @@
 //! Which jobs start now, and why every other card waits: one pure function, so the board's
 //! reasons and the launches can never disagree.
 use crate::{
-    machine::{JobKind, TaskState},
+    machine::{JobKind, Stage, TaskState},
     model::{Policy, Task, agents},
 };
 use std::collections::BTreeMap;
@@ -26,7 +26,7 @@ pub struct Launch {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Plan {
     pub launches: Vec<Launch>,
-    /// Why each card that needs a job is not getting one now.
+    /// Why each card that needs a job is not getting one now (other than unmet blockers).
     pub waiting: BTreeMap<String, String>,
 }
 
@@ -34,9 +34,9 @@ pub fn slot_names(policy: &Policy) -> Vec<String> {
     (1..=policy.max_wip.max(1)).map(|i| format!("slot-{i}")).collect()
 }
 
-/// Unfinished blockers holding `card` back; a card already holding its slot continues.
+/// Unfinished blockers holding `card` back; a card already holding its slot, done, or archived is not blocked.
 pub fn unmet_blockers<'a>(card: &'a Card<'a>, cards: &[Card<'a>]) -> Vec<&'a str> {
-    if card.state.holds_slot() {
+    if card.state.holds_slot() || card.state.is_done() || card.state.stage == Stage::Archived {
         return Vec::new();
     }
     card.task
@@ -115,11 +115,10 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -
             out.waiting.insert(id, format!("unknown agent {a:?}; agents are {:?}", agents()));
             continue;
         }
-        let missing = unmet_blockers(c, cards);
+        if !unmet_blockers(c, cards).is_empty() {
+            continue;
+        }
         match next {
-            _ if !missing.is_empty() => {
-                out.waiting.insert(id, format!("waiting on {}", missing.join(", ")));
-            }
             JobKind::Merge => ready_merge.push(i),
             JobKind::AfterMerge => ready_after_merge.push(i),
             JobKind::Apply => ready_apply.push(i),
@@ -289,7 +288,7 @@ mod tests {
         let states = [TaskState::new(&r), TaskState::new(&r)];
         let plan = run(&tasks, &states, &policy(4));
         assert_eq!(launched(&plan), vec![(JobKind::Work, "p1".into(), "slot-1".into())]);
-        assert_eq!(plan.waiting["a"], "waiting on zzz");
+        assert!(!plan.waiting.contains_key("a"));
     }
 
     #[test]
@@ -301,7 +300,7 @@ mod tests {
         let merge_stage = Stage::Effect { effect: EffectKind::Merge };
         let plan = run(&tasks, &[at(merge_stage.clone(), None), TaskState::new(&r)], &policy(4));
         assert_eq!(launched(&plan), vec![(JobKind::Work, "b".into(), "slot-1".into())]);
-        assert_eq!(plan.waiting["a"], "waiting on b");
+        assert!(!plan.waiting.contains_key("a"));
 
         let done_b = at(Stage::Done { landed: Some("abc".into()), applied: None }, None);
         let plan = run(&tasks, &[at(merge_stage, None), done_b], &policy(4));
@@ -436,7 +435,7 @@ mod tests {
         let merging_a = at(Stage::Effect { effect: EffectKind::Merge }, Some("slot-1"));
         let plan = run(&tasks, &[merging_a, TaskState::new(&r), TaskState::new(&r)], &policy(1));
         assert_eq!(launched(&plan), vec![(JobKind::Merge, "a".into(), MERGE_SLOT.into())]);
-        assert_eq!(plan.waiting["b"], "waiting on a");
+        assert!(!plan.waiting.contains_key("b"));
         assert_eq!(plan.waiting["c"], "all slots busy");
 
         // The tick `a` finishes and releases `slot-1`, `b` unblocks and wins `slot-1` ahead of `c`.
@@ -444,5 +443,35 @@ mod tests {
         let plan = run(&tasks, &[done_a, TaskState::new(&r), TaskState::new(&r)], &policy(1));
         assert_eq!(launched(&plan), vec![(JobKind::Work, "b".into(), "slot-1".into())]);
         assert_eq!(plan.waiting["c"], "all slots busy");
+    }
+
+    #[test]
+    fn unmet_blockers_skips_slot_holding_done_and_archived_cards() {
+        let r = default_rules();
+        let a = task("a", "P1");
+        let mut b = task("b", "P1");
+        b.depends_on = vec!["a".into(), "done".into()];
+        let mut in_slot = task("in-slot", "P1");
+        in_slot.depends_on = vec!["a".into()];
+        let mut archived = task("archived", "P2");
+        archived.depends_on = vec!["a".into()];
+        let mut done = task("done", "P1");
+        done.depends_on = vec!["a".into()];
+
+        let tasks = [a, b, in_slot, archived, done];
+        let states = [
+            TaskState::new(&r),
+            TaskState::new(&r),
+            at(Stage::Work, Some("slot-1")),
+            at(Stage::Archived, None),
+            at(Stage::Done { landed: Some("abc".into()), applied: None }, None),
+        ];
+        let cards: Vec<Card> = tasks.iter().zip(&states).map(|(task, state)| Card { task, state }).collect();
+
+        assert!(unmet_blockers(&cards[0], &cards).is_empty());
+        assert_eq!(unmet_blockers(&cards[1], &cards), vec!["a"]);
+        assert!(unmet_blockers(&cards[2], &cards).is_empty());
+        assert!(unmet_blockers(&cards[3], &cards).is_empty());
+        assert!(unmet_blockers(&cards[4], &cards).is_empty());
     }
 }

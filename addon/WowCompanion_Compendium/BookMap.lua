@@ -141,7 +141,9 @@ local function schedulePinWarm()
 end
 local function stopWarmPins()
 	WC.Schedule(pinWarm, nil)
-	pinWarm.warmedFor, pinWarm.specs, pinWarm.idx = nil, nil, 1
+	if not (pinWarm.specs and pinWarm.idx > #pinWarm.specs) then
+		pinWarm.warmedFor, pinWarm.specs, pinWarm.idx = nil, nil, 1
+	end
 end
 Map.warmPins = schedulePinWarm
 Map.stopWarmPins = stopWarmPins

@@ -83,6 +83,7 @@ pub fn work(
     attachments: &[PathBuf],
     outputs_dir: &Path,
     resumed: bool,
+    spec_changed: bool,
 ) -> String {
     let news = if state.feedback.is_empty() {
         String::new()
@@ -94,12 +95,18 @@ pub fn work(
     let out_path = outputs_dir.display();
 
     if resumed {
+        let updated_spec = if spec_changed {
+            format!("\n## Updated spec\n{}\n", spec.trim())
+        } else {
+            String::new()
+        };
         return format!(
-            "{images}{answers}{news}\nContinue card `{id}`: act on what is above (commit code changes on this branch; \
+            "{updated_spec}{images}{answers}{news}\nContinue card `{id}` ({title}): act on what is above (commit code changes on this branch; \
              put files for the player in this job's `${OUTPUTS_ENV}` (`{out_path}`, seeded with a copy of your previous outputs — \
              write only here, not to earlier job directories); for an action, update `${OUTPUTS_ENV}\\{APPLY_SCRIPT}` and describe \
              what it will do in your closing message without running it yourself). End your turn with a short summary of what changed.\n",
             id = task.id,
+            title = task.title,
         );
     }
 
@@ -148,6 +155,7 @@ pub fn review(
     attachments: &[PathBuf],
     base: &str,
     resumed: bool,
+    spec_changed: bool,
 ) -> String {
     let answers = answers_section(state.review_answers_for(resumed));
     let images = attachments_section(attachments, resumed);
@@ -159,10 +167,15 @@ pub fn review(
     const VERDICT_REPLY: &str = "\nEnd your reply with exactly one JSON object:\n\
          {\"verdict\": \"approve\" | \"must_fix\", \"summary\": \"when approving: 1-2 sentences on what the whole card fixed or shipped end-to-end (for the done card view, not just the last review round); when must_fix: one sentence on what blocks approval\", \"must_fix\": [\"...\"], \"backlog\": [\"...\"]}\n";
     if resumed {
+        let updated_spec = if spec_changed {
+            format!("\n## Updated spec\n{}\n", spec.trim())
+        } else {
+            String::new()
+        };
         return format!(
             "You review card `{id}` ({title}) again after the worker's fixes. Its branch is checked out here and has passed its checks.\n\
              Inspect the new changes with `{diff_cmd}` (and any file you need). Do not edit anything.\n\
-             {images}{answers}{prior}{VERDICT_REPLY}",
+             {updated_spec}{images}{answers}{prior}{VERDICT_REPLY}",
             id = task.id,
             title = task.title,
         );
@@ -200,6 +213,7 @@ pub fn verdict(
     judged: Judged,
     session: Option<Session>,
     attachments: Vec<String>,
+    spec_hash: Option<String>,
 ) -> Outcome {
     let parsed = text
         .match_indices('{')
@@ -216,6 +230,7 @@ pub fn verdict(
             },
             session,
             attachments,
+            spec_hash,
         },
         Some(v) if v.verdict == "must_fix" && !v.must_fix.is_empty() => Outcome::Vote {
             gate: Gate::Review,
@@ -230,8 +245,9 @@ pub fn verdict(
             },
             session,
             attachments,
+            spec_hash,
         },
-        _ => Outcome::NoVerdict { session, text: crate::agent::clip(text, 2000), attachments },
+        _ => Outcome::NoVerdict { session, text: crate::agent::clip(text, 2000), attachments, spec_hash },
     }
 }
 
@@ -257,9 +273,11 @@ mod tests {
         let s = state(&["The checks failed:\nFAIL x"], &[]);
         let out = Path::new(r"S:\wc-orch\outputs\c1\j1");
         let t = task(false);
-        let p = work(&t, "SPEC", &s, "main", &[vec!["wc-dev".into(), "lint".into()]], &[], out, true);
+        let p = work(&t, "SPEC", &s, "main", &[vec!["wc-dev".into(), "lint".into()]], &[], out, true, false);
         assert!(p.contains("FAIL x") && !p.contains("SPEC") && p.contains(OUTPUTS_ENV) && p.contains(r"outputs\c1\j1") && p.contains(APPLY_SCRIPT));
-        let p = work(&t, "SPEC", &s, "main", &[vec!["wc-dev".into(), "lint".into()]], &[], out, false);
+        let p_changed = work(&t, "UPDATED SPEC", &s, "main", &[], &[], out, true, true);
+        assert!(p_changed.contains("## Updated spec\nUPDATED SPEC") && p_changed.contains("FAIL x"));
+        let p = work(&t, "SPEC", &s, "main", &[vec!["wc-dev".into(), "lint".into()]], &[], out, false, false);
         assert!(
             p.contains("SPEC")
                 && p.contains("FAIL x")
@@ -278,8 +296,8 @@ mod tests {
     fn player_flag_adds_ok_note_only_when_set() {
         let s = state(&[], &[]);
         let out = Path::new(r"S:\wc-orch\outputs\c1\j1");
-        let without = work(&task(false), "SPEC", &s, "main", &[], &[], out, false);
-        let with = work(&task(true), "SPEC", &s, "main", &[], &[], out, false);
+        let without = work(&task(false), "SPEC", &s, "main", &[], &[], out, false, false);
+        let with = work(&task(true), "SPEC", &s, "main", &[], &[], out, false, false);
         assert!(!without.contains("asked to review and OK"));
         assert!(with.contains("asked to review and OK"));
     }
@@ -290,9 +308,9 @@ mod tests {
         let img = vec![PathBuf::from(r"S:\wc-orch\attachments\c1\01-bug-abcdef.png")];
         let out = Path::new(r"S:\wc-orch\outputs\c1\j1");
         let t = task(false);
-        let fresh = work(&t, "", &s, "main", &[], &img, out, false);
-        let resumed = work(&t, "", &s, "main", &[], &img, out, true);
-        let rev = review(&t, "", &s, &img, "main", false);
+        let fresh = work(&t, "", &s, "main", &[], &img, out, false, false);
+        let resumed = work(&t, "", &s, "main", &[], &img, out, true, false);
+        let rev = review(&t, "", &s, &img, "main", false, false);
         for p in [&fresh, &resumed, &rev] {
             assert!(p.contains("Keep the pack tests"), "{p}");
             assert!(p.contains("01-bug-abcdef.png"), "{p}");
@@ -310,6 +328,7 @@ mod tests {
             session: None,
             head: "abc1234".into(),
             ahead: 1,
+            diff: Default::default(),
             summary: String::new(),
             attachments: vec![],
             outputs: vec![],
@@ -331,7 +350,7 @@ mod tests {
         s.review_session.told = 1;
 
         let t = task(false);
-        let resumed = review(&t, "SPEC", &s, &[], "main", true);
+        let resumed = review(&t, "SPEC", &s, &[], "main", true, false);
         assert!(resumed.starts_with("You review"));
         assert!(resumed.contains("git diff abc1234..HEAD"), "{resumed}");
         assert!(resumed.contains("Hold one record instead of writing twice"));
@@ -339,7 +358,10 @@ mod tests {
         assert!(!resumed.contains("SPEC"));
         assert!(!resumed.contains("Only touch Path.lua"));
 
-        let fresh = review(&t, "SPEC", &s, &[], "main", false);
+        let resumed_changed = review(&t, "UPDATED SPEC", &s, &[], "main", true, true);
+        assert!(resumed_changed.contains("## Updated spec\nUPDATED SPEC"));
+
+        let fresh = review(&t, "SPEC", &s, &[], "main", false, false);
         assert!(fresh.contains("SPEC") && fresh.contains("Only touch Path.lua"));
         assert!(fresh.contains("abc1234") && fresh.contains("Hold one record") && fresh.contains("Pre-existing Journal seam"));
     }
@@ -348,17 +370,18 @@ mod tests {
     fn verdicts_parse_strictly() {
         let j = || Judged { base: "b0".into(), head: "h1".into() };
         assert_eq!(
-            verdict("ok\n```json\n{\"verdict\":\"approve\",\"summary\":\"Clean port.\",\"backlog\":[\"later\"]}\n```", "rev1", j(), None, vec![]),
+            verdict("ok\n```json\n{\"verdict\":\"approve\",\"summary\":\"Clean port.\",\"backlog\":[\"later\"]}\n```", "rev1", j(), None, vec![], None),
             Outcome::Vote {
                 gate: Gate::Review,
                 revision: "rev1".into(),
                 verdict: Verdict::Pass { judged: j(), summary: "Clean port.".into(), backlog: vec!["later".into()] },
                 session: None,
                 attachments: vec![],
+                spec_hash: None,
             }
         );
         assert_eq!(
-            verdict("{\"verdict\":\"must_fix\",\"must_fix\":[\"a {b}\"]}", "rev1", j(), None, vec![]),
+            verdict("{\"verdict\":\"must_fix\",\"must_fix\":[\"a {b}\"]}", "rev1", j(), None, vec![], None),
             Outcome::Vote {
                 gate: Gate::Review,
                 revision: "rev1".into(),
@@ -372,9 +395,10 @@ mod tests {
                 },
                 session: None,
                 attachments: vec![],
+                spec_hash: None,
             }
         );
-        assert!(matches!(verdict("{\"verdict\":\"must_fix\",\"must_fix\":[]}", "rev1", j(), None, vec![]), Outcome::NoVerdict { .. }));
-        assert!(matches!(verdict("looks fine to me", "rev1", j(), None, vec![]), Outcome::NoVerdict { .. }));
+        assert!(matches!(verdict("{\"verdict\":\"must_fix\",\"must_fix\":[]}", "rev1", j(), None, vec![], None), Outcome::NoVerdict { .. }));
+        assert!(matches!(verdict("looks fine to me", "rev1", j(), None, vec![], None), Outcome::NoVerdict { .. }));
     }
 }

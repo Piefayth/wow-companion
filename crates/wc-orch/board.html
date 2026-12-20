@@ -13,7 +13,7 @@
     --line: #262e3b; --line-soft: #1f2631;
     --text: #e6ecf5; --muted: #95a1b5; --faint: #627085;
     --green: #3ddc97; --amber: #f5b942; --red: #f26464; --blue: #5aa9ff; --teal: #4fd1b5;
-    --green-t: #8af0c4; --amber-t: #ffd782; --red-t: #ff9a9a; --blue-t: #9accff; --purple-t: #c4b5fd;
+    --green-t: #8af0c4; --amber-t: #ffd782; --red-t: #ff9a9a; --blue-t: #9accff; --cyan-t: #67e8f9; --purple-t: #c4b5fd;
     --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
     --tap: 32px;
   }
@@ -161,8 +161,7 @@
     body:not([data-tab=done]) .col.done { display: none; }
   }
 
-  /* A card is a stack of full-width sections, every line starting at one left edge:
-     head (state, title, id, track) / live command / problem / what the run produced / actions. */
+  /* Keep the header aligned with the live command, outputs and actions below it. */
   .card {
     background: var(--surface); border: 1px solid var(--line-soft); border-radius: 12px;
     cursor: pointer; min-width: 0; margin-bottom: 12px; overflow: hidden;
@@ -171,11 +170,12 @@
   .card.alert { border-color: #5c2b33; }
   .card.ok-ask { border-color: #2c664e; }
   .c-head { padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; }
+  .in_flight .c-head { box-shadow: inset 3px 0 currentColor; }
   .c-top { display: flex; align-items: center; gap: 10px; }
   .c-top .pri { font-size: 13px; }
   .c-top .st { font-weight: 600; }
   .c-top .t { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
-  .c-head .title { font-size: 15px; line-height: 20px; }
+  .c-head .title { color: var(--text); line-height: 20px; }
   .c-id { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cs { border-top: 1px solid var(--line-soft); padding: 10px 16px; min-width: 0; }
   .cs code, .cs.mono { font-family: var(--mono); font-size: 12px; line-height: 18px; }
@@ -190,19 +190,33 @@
   .c-out li + li { border-top: 1px solid var(--line-soft); }
   .c-out .o { display: flex; align-items: center; gap: 10px; width: 100%; height: 44px; padding: 0 16px; box-sizing: border-box;
     background: none; border: 0; border-radius: 0; color: var(--text); font: inherit; font-weight: 400; text-align: left; }
-  .c-out .o b { font-weight: 600; font-variant-numeric: tabular-nums; }
-  .c-out .o span { color: var(--muted); }
-  .c-out .o code { margin-left: auto; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .c-out .o b { font-weight: 600; font-variant-numeric: tabular-nums; flex: none; }
+  .c-out .o > span { color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .c-out .o code { margin-left: auto; flex: none; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .diff { font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; display: inline-flex; gap: 6px; }
+  .c-out .o .diff { margin-left: auto; flex: none; }
+  .diff .add { color: var(--green-t); }
+  .diff .del { color: var(--red-t); }
   .c-out .o svg { flex: none; }
   .c-out button.o::after { content: ""; margin-left: auto; width: 6px; height: 6px; border: solid var(--blue-t); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
   .cs.act { display: flex; flex-direction: row; align-items: center; gap: 8px; padding: 12px 16px; margin: 0; }
   .cs.act textarea { flex: 1 1 auto; min-width: 0; height: 40px; min-height: 40px; resize: none; padding: 9px 12px; line-height: 20px; }
   .cs.act button { flex: none; align-self: auto; min-width: 0; }
-  @media (hover: hover) { .card:hover, .row:hover { background: #1a2029; } }
   .row {
     background: var(--raised); border: 1px solid var(--line); border-top-color: var(--line-soft);
-    padding: 12px 16px; cursor: pointer; min-width: 0;
+    padding: 12px 16px; cursor: pointer; min-width: 0; position: relative; overflow: hidden;
   }
+  .row.blocked { background: var(--surface); }
+  .row.blocked::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--amber); }
+  @media (hover: hover) { .card:hover, .row:hover { background: #1a2029; } }
+  .q-deps { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 8px; }
+  .q-dep { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .q-dep-k { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); }
+  .q-dep.is-blocker .q-dep-k { color: var(--amber-t); }
+  .q-dep-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .q-dep-list li { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 12px; line-height: 1.35; }
+  .q-dep-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #c8d3e4; }
+  .q-dep-s { margin-left: auto; flex: none; font-size: 11px; font-weight: 600; white-space: nowrap; }
   .row + .row { border-top-width: 1px; margin-top: -1px; }
   :not(.row) + .row, .row:first-child { border-top-color: var(--line); border-radius: 12px 12px 0 0; }
   .row:last-child, .row:has(+ :not(.row)) { border-radius: 0 0 12px 12px; margin-bottom: 12px; }
@@ -218,16 +232,18 @@
   .p0 { color: var(--red-t); } .p1 { color: var(--amber-t); } .p2 { color: var(--blue-t); }
   .p3 { color: var(--purple-t); } .p4 { color: var(--muted); }
   .s-ask { color: var(--red-t); } .s-wait { color: var(--amber-t); } .s-run { color: var(--blue-t); }
+  .s-check { color: var(--cyan-t); } .s-review { color: var(--purple-t); }
   .s-merge { color: var(--teal); } .s-ok { color: var(--green-t); } .s-quiet { color: var(--faint); }
   .empty { color: var(--faint); font-size: 13px; padding: 24px 4px; text-align: center; }
 
-  /* The track: the steps this card's revision needs (Produced::gates + effects), one column each. */
+  /* Each column includes the step's earlier attempts. */
   .track { display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); column-gap: 6px; margin-top: 8px; }
-  .tk { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; color: var(--muted); }
+  .tk { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; }
+  .tk.todo { color: var(--muted); }
   .tk::before { content: ""; display: block; height: 4px; border-radius: 2px; background: #2a3240; margin-bottom: 6px; }
   .tk i { display: block; font-style: normal; font-weight: 400; font-family: var(--mono); font-size: 11px; color: var(--muted); }
   .tk.done { color: var(--green-t); } .tk.done::before { background: var(--green); }
-  .tk.now { color: var(--blue-t); font-weight: 600; } .tk.now::before { background: var(--blue); }
+  .tk.now { font-weight: 600; } .tk.now::before { background: currentColor; }
   .tk.fail { color: var(--red-t); font-weight: 600; } .tk.fail::before { background: var(--red); }
   .status .cs { margin: 12px -16px 0; }
 
@@ -404,6 +420,10 @@
   .sep { grid-column: 1 / -1; height: 1px; background: var(--line-soft); margin: 4px 0; }
   .contract { display: grid; gap: 12px; }
   .contract > div { padding-left: 12px; border-left: 2px solid var(--line); }
+  .brief-edit { display: flex; flex-direction: column; gap: 8px; }
+  .brief-edit[hidden] { display: none; }
+  .brief-edit label { font-size: 12px; color: var(--muted); }
+  .brief-acts { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
   .stop-zone { margin-top: 32px; padding-top: 16px; border-top: 1px solid #3a2228; display: flex; gap: 12px; align-items: center; }
   .stop-zone p { margin: 0; font-size: 12px; color: var(--muted); flex: 1; }
   .jobs { display: flex; flex-direction: column; }
@@ -502,8 +522,8 @@
 <div id="toast" role="status" onclick="hideToast()"></div>
 
 <script>
-// A card's `column`, `produced`, `gates`, current revision (`state.revisions`), and `output_revisions` come
-// straight from the server; the board never folds the journal to re-derive state.
+// A card's `column`, `produced`, `gates`, `blocked_by`, `blocks`, current revision (`state.revisions`),
+// and `output_revisions` come straight from the server; the board never folds the journal to re-derive state.
 const COLUMNS = ['you', 'in_flight', 'queued', 'done'];
 const DOING = { work: 'Working', check: 'Checking', review: 'Reviewing', merge: 'Merging', after_merge: 'Finishing up after landing', apply: 'Running action' };
 const JOB_NAME = { work: 'Work', check: 'Checks', review: 'Review', merge: 'Merge', after_merge: 'Finish up', apply: 'Run action' };
@@ -537,6 +557,40 @@ function fmtDur(secs) {
   if (d) return `${d}d ${h}h`;
   if (h) return `${h}h ${m}m`;
   return m ? `${m}m ${String(s).padStart(2, '0')}s` : `${s}s`;
+}
+let tickTimer = null;
+function liveDurHtml(since, base = 0) {
+  const s = Number(since) || 0;
+  const b = Number(base) || 0;
+  if (!s) return b ? fmtDur(b) : '0s';
+  return `<time data-since="${s}"${b ? ` data-base="${b}"` : ''}></time>`;
+}
+function tickTimers() {
+  const t = now();
+  let any = false;
+  for (const el of document.querySelectorAll('time[data-since]')) {
+    any = true;
+    const txt = fmtDur((Number(el.dataset.base) || 0) + Math.max(0, t - Number(el.dataset.since)));
+    if (el.textContent !== txt) el.textContent = txt;
+  }
+  for (const el of document.querySelectorAll('time[data-until]')) {
+    any = true;
+    const left = Number(el.dataset.until) - t;
+    const txt = left <= 0 ? 'Expires on next tick' : `Deletes in ${fmtDur(left)}`;
+    if (el.textContent !== txt) el.textContent = txt;
+  }
+  scheduleTick(any);
+}
+function scheduleTick(hasTimers) {
+  clearTimeout(tickTimer);
+  tickTimer = null;
+  if (document.hidden) return;
+  if (hasTimers === undefined) hasTimers = Boolean(document.querySelector('time[data-since],time[data-until]'));
+  if (!hasTimers) return;
+  tickTimer = setTimeout(() => {
+    tickTimer = null;
+    tickTimers();
+  }, 1000 - (Date.now() % 1000) + 20);
 }
 function fmtBytes(n) {
   if (!n) return '';
@@ -641,64 +695,57 @@ function md(text, full = false) {
   return `<div class="md">${out.join('')}</div>`;
 }
 
-function liveHtml(c) {
+function liveHtml(c, byId) {
   if (c.live) return `<div class="cs live"><code>${esc(c.live.last_line || '…')}</code></div>`;
-  return c.waiting ? `<div class="cs warn">${esc(c.waiting)}</div>` : '';
+  if (c.waiting) return `<div class="cs warn">${esc(c.waiting)}</div>`;
+  const blockedBy = c.blocked_by || [];
+  if (blockedBy.length) {
+    const names = blockedBy.map(id => byId?.get(id)?.task.title || id).join(', ');
+    return `<div class="cs warn">Blocked by ${esc(names)}</div>`;
+  }
+  return '';
 }
 
-// Build the card's step bar directly from server-resolved gates + produced flags.
-function cardSteps(c) {
-  const s = c.state;
-  const p = c.produced || {};
-  const gates = c.gates || [];
-  // A step shows when the current revision needs it or it has already run, so the steps shown
-  // always account for all of the card's time.
-  const ran = (tally, kind) => (s.tally && s.tally[tally] > 0) || (s.running && s.running.kind === kind);
-  const steps = [{ id: 'work', label: 'Work', kind: 'work', tally: 'work', effect: false }];
-  if (gates.includes('checks') || ran('checks', 'check')) steps.push({ id: 'checks', label: 'Checks', kind: 'check', tally: 'checks', effect: false });
-  if (gates.includes('review') || ran('reviews', 'review')) steps.push({ id: 'review', label: 'Review', kind: 'review', tally: 'reviews', effect: false });
-  if (gates.includes('player')) steps.push({ id: 'player', label: 'Approval', kind: null, tally: null, effect: false });
-  if (p.change || ran('merges', 'merge')) steps.push({ id: 'merge', label: 'Merge', kind: 'merge', tally: 'merges', effect: true });
-  if (ran('after_merges', 'after_merge') || (s.stage === 'effect' && s.effect === 'after_merge')) steps.push({ id: 'after_merge', label: 'Finish up', kind: 'after_merge', tally: 'after_merges', effect: true });
-  if (p.action || ran('applies', 'apply')) steps.push({ id: 'apply', label: 'Run', kind: 'apply', tally: 'applies', effect: true });
-  return steps;
-}
-function activeStepId(s) {
-  if (s.running) return s.running.kind === 'check' ? 'checks' : s.running.kind;
-  if (s.stage === 'work') return 'work';
-  if (s.stage === 'gate') return s.gate;
-  if (s.stage === 'effect') return s.effect;
-  return null;
-}
-function stageSortKey(s) {
-  if (s.stage === 'effect') return s.effect === 'apply' ? 6 : s.effect === 'after_merge' ? 5 : 4;
-  if (s.stage === 'gate') return s.gate === 'player' ? 3 : s.gate === 'review' ? 2 : 1;
-  return 0;
-}
-// Each step's standing: the current revision's votes and effects decide done/fail; the active
-// step is now; steps before it are done.
-function stepStates(c) {
-  const s = c.state, r = currentRev(s), steps = cardSteps(c);
-  if (s.stage === 'done') return steps.map(st => ({ ...st, st: 'done' }));
-  const at = steps.findIndex(st => st.id === activeStepId(s));
-  const fx = (r && r.effects) || {};
-  return steps.map((st, i) => {
-    if (st.id === 'work') return { ...st, st: s.stage === 'work' ? 'now' : r ? 'done' : 'todo' };
-    if (i === at) return { ...st, st: 'now' };
-    const vote = r && r.votes && r.votes[st.id];
-    if (vote) return { ...st, st: vote.vote === 'player' || vote.verdict === 'pass' ? 'done' : 'fail' };
-    if ((st.id === 'merge' && fx.landed) || (st.id === 'apply' && fx.applied) || (at >= 0 && i < at)) return { ...st, st: 'done' };
-    return { ...st, st: 'todo' };
-  });
-}
+const STEPS = {
+  work:        { label: 'Work',      tone: 's-run',    kind: 'work',        tally: 'work' },
+  checks:      { label: 'Checks',    tone: 's-check',  kind: 'check',       tally: 'checks' },
+  review:      { label: 'Review',    tone: 's-review', kind: 'review',      tally: 'reviews' },
+  player:      { label: 'Approval',  tone: 's-run' },
+  merge:       { label: 'Merge',     tone: 's-merge',  kind: 'merge',       tally: 'merges' },
+  after_merge: { label: 'Finish up', tone: 's-merge',  kind: 'after_merge', tally: 'after_merges' },
+  apply:       { label: 'Run',       tone: 's-merge',  kind: 'apply',       tally: 'applies' },
+};
+const STEP_ORDER = Object.keys(STEPS);
+const activeStepId = s => s.gate ?? s.effect ?? s.stage;
+const stageSortKey = s => STEP_ORDER.indexOf(activeStepId(s));
 function trackHtml(c) {
-  const steps = stepStates(c);
-  const s = c.state;
-  return `<div class="track" style="--n:${Math.max(4, steps.length)}">${steps.map(st => {
-    const secs = st.kind ? ((c.spent && c.spent[st.kind]) || 0) + (s.running && s.running.kind === st.kind && c.live ? now() - c.live.started_at : 0) : 0;
-    const runs = st.tally && s.tally ? s.tally[st.tally] : 0;
-    const meta = secs || runs > 1 ? `<i>${secs ? fmtDur(secs) : ''}${runs > 1 ? ` ×${runs}` : ''}</i>` : '';
-    return `<span class="tk ${st.st}">${esc(st.label)}${meta}</span>`;
+  const s = c.state, r = currentRev(s);
+  const active = activeStepId(s);
+  const steps = STEP_ORDER.filter(id =>
+    id === 'work' || id === active || c.gates?.includes(id) || s.tally?.[STEPS[id].tally] > 0 ||
+    (id === 'merge' && c.produced?.change) || (id === 'apply' && c.produced?.action));
+  const at = steps.indexOf(active);
+  const fx = r?.effects;
+  const finished = ok => s.stage === 'decide' && !ok ? 'fail' : 'done';
+  function standing(id, i) {
+    if (s.stage === 'done') return 'done';
+    if (id === active) return 'now ' + STEPS[id].tone;
+    if (id === 'work') return r ? 'done' : 'todo';
+    if (id === 'checks' && s.stage === 'base_broken') return 'fail';
+    const vote = r?.votes?.[id];
+    if (vote) return finished(vote.verdict !== 'fail');
+    if (id === 'after_merge' && fx?.after_merge_ok != null) return finished(fx.after_merge_ok);
+    if (id === 'apply' && fx?.applied) return finished(fx.applied.ok);
+    return i < at || (id === 'merge' && fx?.landed) ? 'done' : 'todo';
+  }
+  return `<div class="track" style="--n:${Math.max(4, steps.length)}">${steps.map((id, i) => {
+    const st = STEPS[id];
+    const spent = st.kind ? ((c.spent && c.spent[st.kind]) || 0) : 0;
+    const live = Boolean(st.kind && s.running && s.running.kind === st.kind && c.live && c.live.started_at);
+    const dur = live ? liveDurHtml(c.live.started_at, spent) : (spent ? fmtDur(spent) : '');
+    const runs = s.tally?.[st.tally];
+    const meta = dur || runs > 1 ? `<i>${dur}${runs > 1 ? ` ×${runs}` : ''}</i>` : '';
+    return `<span class="tk ${standing(id, i)}">${esc(st.label)}${meta}</span>`;
   }).join('')}</div>`;
 }
 
@@ -833,9 +880,9 @@ function runHtml(r) {
   const lines = v.summary ? r.lines.filter(l => l.kind !== 'info') : r.lines;
   body.push(linesHtml(lines));
   const by = r.lines.find(l => l.kind === 'phase');
-  const secs = (r.end ?? now()) - r.ts;
+  const dur = r.now ? liveDurHtml(r.ts) : fmtDur((r.end ?? now()) - r.ts);
   return `<li class="ev ${tone}">
-    <div class="ev-head"><span class="ev-name">${esc(JOB_NAME[r.kind] || r.kind)}</span><span class="ev-out">${esc(out)}</span><span class="ev-when">${fmtTs(r.ts)} · ${fmtDur(secs)}</span></div>
+    <div class="ev-head"><span class="ev-name">${esc(JOB_NAME[r.kind] || r.kind)}</span><span class="ev-out">${esc(out)}</span><span class="ev-when">${fmtTs(r.ts)} · ${dur}</span></div>
     ${by ? `<div class="ev-by">${esc(by.msg)}</div>` : ''}
     ${body.join('') ? `<div class="ev-body">${body.join('')}</div>` : ''}
   </li>`;
@@ -851,7 +898,7 @@ function roundsHtml(spans, running) {
   const chip = r => {
     const o = r.o || {};
     const name = JOB_NAME[r.kind] || r.kind;
-    const dur = fmtDur((r.end ?? now()) - r.ts);
+    const dur = r.now ? liveDurHtml(r.ts) : fmtDur((r.end ?? now()) - r.ts);
     let label = name, tone = '';
     if (r.now) { label = `${name} running`; tone = 'now'; }
     else if (r.ended === 'lost') { label = `${name} lost`; tone = 'bad'; }
@@ -1082,19 +1129,8 @@ function historyHtml(journal, spans, feed, running) {
   }).join('')}</ol>`;
 }
 
-function buildGraph(cards) {
-  const byId = {}, dependents = {};
-  for (const c of cards) { byId[c.task.id] = c; dependents[c.task.id] = []; }
-  for (const c of cards) for (const dep of (c.task.depends_on || [])) if (dependents[dep]) dependents[dep].push(c.task.id);
-  return { byId, dependents };
-}
-const isDone = (graph, id) => graph.byId[id]?.state?.stage === 'done';
-function openUnblocks(t, graph) {
-  return (graph.dependents[t.id] || []).filter(u => {
-    const col = graph.byId[u]?.column;
-    return col !== 'done' && col !== 'archived';
-  });
-}
+const cardsById = cards => new Map((cards || []).map(c => [c.task.id, c]));
+const isDone = (byId, id) => byId.get(id)?.state?.stage === 'done';
 const COL_ORDER = { in_flight: 0, queued: 1, you: 2 };
 function cardOptionLabel(c) {
   const title = c.task.title.length > 56 ? c.task.title.slice(0, 55) + '…' : c.task.title;
@@ -1108,18 +1144,18 @@ function cardOptionsHtml(cards, placeholder) {
     .concat(sorted.map(x => `<option value="${esc(x.task.id)}">${esc(cardOptionLabel(x))}</option>`))
     .join('');
 }
-function blockingHtml(c, data, graph) {
+function blockingHtml(c, data, byId) {
   const t = c.task, s = c.state, id = t.id;
   const frozen = s.stage === 'done' || s.stage === 'archived';
   const deps = t.depends_on || [];
-  const unblocks = frozen ? [] : openUnblocks(t, graph);
-  const toCards = ids => (ids || []).map(x => graph.byId[x]).filter(Boolean);
+  const unblocks = c.blocks || [];
+  const toCards = ids => (ids || []).map(x => byId.get(x)).filter(Boolean);
   const addableBlockers = toCards(data.valid_blockers);
   const addableDependents = toCards(data.valid_dependents);
   if (frozen && !deps.length) return '';
 
   const row = (targetId, note, cls, rm) => {
-    const o = graph.byId[targetId];
+    const o = byId.get(targetId);
     const rmBtn = rm
       ? `<button type="button" class="icon rm-rel" aria-label="Remove blocking link" data-id="${esc(rm.id)}" data-blocker="${esc(rm.blocker)}" onclick="event.stopPropagation(); unblockCard(this.dataset.id, this.dataset.blocker, this)">✕</button>`
       : '';
@@ -1133,7 +1169,7 @@ function blockingHtml(c, data, graph) {
     const note = !data.can_block && !frozen ? '<span class="sub-note">stop card to add blockers</span>' : '';
     html += `<div class="sub">Blocked by${note}</div>`;
     if (deps.length) {
-      html += `<div class="jobs">${deps.map(d => isDone(graph, d)
+      html += `<div class="jobs">${deps.map(d => isDone(byId, d)
         ? row(d, 'Done', 's-ok', null)
         : row(d, 'Blocking', 's-ask', frozen ? null : { id, blocker: d })).join('')}</div>`;
     }
@@ -1229,16 +1265,18 @@ function render(st) {
     for (const id of ['addFiles', 'cardFiles']) document.getElementById(id).accept = accept;
   }
 
+  const byId = cardsById(st.cards);
   for (const key of COLUMNS) {
     document.getElementById('cnt-' + key).textContent = cols[key].length;
     document.getElementById('tab-' + key).textContent = cols[key].length;
-    const items = cols[key].map(c => ({ id: c.task.id, html: renderCard(c) }));
+    const items = cols[key].map(c => ({ id: c.task.id, html: renderCard(c, byId) }));
     if (!items.length) items.push({ id: '', html: `<div class="empty">${key === 'you' ? 'Nothing needs you' : 'None'}</div>` });
     patchColumn(document.getElementById('col-' + key), items);
   }
   document.querySelector('.tab.you').classList.toggle('alert', cols.you.some(needsYou));
   if (document.getElementById('addBar').classList.contains('open')) renderStagedBlockers();
   applyTab();
+  tickTimers();
 }
 
 function patchColumn(host, items) {
@@ -1279,8 +1317,15 @@ function doneFacts(c) {
   if (tokens) facts.push(`<span><b>${fmtTokens(tokens)}</b> tokens</span>`);
   return facts;
 }
-function stateOf(c) {
-  const s = c.state, kind = s.running && s.running.kind;
+function faceStage(c) {
+  const s = c.state;
+  if (c.column === 'done') return ['Done', 's-ok'];
+  if (c.column === 'in_flight') {
+    if (!c.live && c.blocked_by?.length) return ['Blocked', 's-wait'];
+    if (!c.live && c.waiting) return ['Waiting', 's-wait'];
+    const cur = STEPS[activeStepId(s)];
+    return [cur.label, cur.tone];
+  }
   if (c.column === 'you') {
     if (isPlayerGate(s)) return [playerAskCopy(c.produced).badge, 's-ok'];
     if (s.stage === 'decide') return ['Needs you', 's-ask'];
@@ -1288,48 +1333,78 @@ function stateOf(c) {
     return ['Parked', 's-quiet'];
   }
   if (c.column === 'archived') return ['Archived', 's-quiet'];
-  if (c.column === 'queued') return c.waiting ? ['', ''] : ['Launching', 's-ok'];
-  if (kind === 'work') return [WORK_DOING[s.work_reason] || 'Working', s.work_reason === 'fix_merge' ? 's-merge' : 's-run'];
-  if (kind) return [DOING[kind], kind === 'merge' || kind === 'after_merge' || kind === 'apply' ? 's-merge' : 's-run'];
-  if (s.stage === 'work' && s.work_reason && s.work_reason !== 'implement') return [WORK_STEP[s.work_reason] || 'Waiting', 's-wait'];
-  if (s.stage === 'effect') return [s.effect === 'apply' ? 'Ready to run' : s.effect === 'after_merge' ? 'Finishing up after landing' : 'Ready to merge', 's-wait'];
-  return ['Waiting', 's-wait'];
+  if (c.blocked_by?.length) return ['Blocked', 's-wait'];
+  return c.waiting ? ['Queued', 's-quiet'] : ['Launching', 's-ok'];
+}
+function activityLabel(s) {
+  const kind = s.running?.kind;
+  if (kind === 'work') return WORK_DOING[s.work_reason] || DOING.work;
+  if (kind) return DOING[kind];
+  if (s.stage === 'work' && s.work_reason !== 'implement') return WORK_STEP[s.work_reason] || 'Waiting';
+  if (s.stage === 'effect') return s.effect === 'apply' ? 'Ready to run' : s.effect === 'after_merge' ? DOING.after_merge : 'Ready to merge';
+  return 'Waiting';
 }
 function metaHtml(c) {
-  const [word, tone] = c.column === 'in_flight' || c.column === 'done' ? ['', ''] : stateOf(c);
+  const [word, tone] = faceStage(c);
   const att = c.attachments ? `<span class="att-cnt">${c.attachments === 1 ? '1 image' : `${c.attachments} images`}</span>` : '';
-  return `<div class="meta">${priHtml(c.task.priority)}<span class="id">${esc(c.task.id)}</span>${att}${word ? `<span class="state ${tone}">${word}</span>` : ''}</div>`;
+  return `<div class="meta">${priHtml(c.task.priority)}<span class="id">${esc(c.task.id)}</span>${att}<span class="state ${tone}">${word}</span></div>`;
 }
 const OUT_ICON = {
   commits: 'M6 1.5v3M6 7.5v3M6 4.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3',
+  changes: 'M6 2v4M4 4h4M4 9.5h4',
   files: 'M3 1.5h4l2 2v7H3zM7 1.5v2h2',
   action: 'M3.5 2l6 4l-6 4z',
 };
 const outIcon = (kind, tint) => `<svg width="16" height="16" viewBox="0 0 12 12" fill="none" stroke="${tint}" stroke-width="1.2" aria-hidden="true"><path d="${OUT_ICON[kind]}"></path></svg>`;
-// What the current revision produced, one row per kind.
+function hasDiff(d) {
+  return Boolean(d && (d.files || d.added || d.removed));
+}
+function diffDeltaHtml(d) {
+  if (!d) return '';
+  const parts = [];
+  if (d.added) parts.push(`<span class="add">+${d.added}</span>`);
+  if (d.removed) parts.push(`<span class="del">-${d.removed}</span>`);
+  return parts.length ? `<span class="diff">${parts.join(' ')}</span>` : '';
+}
+function cardChanges(c) {
+  const s = c.state, r = currentRev(s);
+  const live = c.live && c.live.changes;
+  const commits = live ? (live.commits || 0) : (r ? (r.ahead || 0) : 0);
+  const total = live ? live.total : (r && r.diff ? r.diff : null);
+  const uncommitted = live ? live.uncommitted : null;
+  const dirty = hasDiff(uncommitted);
+  return { commits, total: hasDiff(total) ? total : null, uncommitted: dirty ? uncommitted : null, dirty };
+}
+function cardChangeLabel(ch) {
+  const d = ch.total || ch.uncommitted;
+  const f = d.files;
+  const u = ch.uncommitted ? ch.uncommitted.files : 0;
+  if (!ch.dirty) return f === 1 ? 'file changed' : 'files changed';
+  if (!ch.commits) return f === 1 ? 'file uncommitted' : 'files uncommitted';
+  if (!ch.total) return u === 1 ? 'file reverted' : 'files reverted';
+  return `${f === 1 ? 'file' : 'files'} · ${u === f ? 'uncommitted' : `${u} uncommitted`}`;
+}
+// Live worktree changes (before and after commits) and what the current revision produced, one row per kind.
 function outputsHtml(c) {
   const s = c.state, r = currentRev(s);
-  if (!r) return '';
+  const ch = cardChanges(c);
+  if (!r && !ch.commits && !ch.total && !ch.uncommitted) return '';
   const tint = s.stage === 'done' ? 'var(--green-t)' : 'var(--blue-t)', rows = [];
-  if (r.ahead) {
+  if (ch.commits) {
     const ref = s.landed && s.landed !== 'unknown' ? `<code>${esc(String(s.landed).slice(0, 9))}</code>` : '';
-    rows.push(`<div class="o">${outIcon('commits', tint)}<b>${r.ahead}</b><span>${r.ahead === 1 ? 'commit' : 'commits'}</span>${ref}</div>`);
+    rows.push(`<div class="o">${outIcon('commits', tint)}<b>${ch.commits}</b><span>${ch.commits === 1 ? 'commit' : 'commits'}</span>${ref}</div>`);
   }
-  if (r.outputs && r.outputs.length) {
+  if (ch.total || ch.uncommitted) {
+    const d = ch.total || ch.uncommitted;
+    const changeTint = ch.dirty ? 'var(--amber-t)' : tint;
+    rows.push(`<div class="o">${outIcon('changes', changeTint)}<b>${d.files}</b><span>${cardChangeLabel(ch)}</span>${diffDeltaHtml(d)}</div>`);
+  }
+  if (r && r.outputs && r.outputs.length) {
     const n = r.outputs.length;
     rows.push(`<button class="o" onclick="openCard('${esc(c.task.id)}')">${outIcon('files', tint)}<b>${n}</b><span>${n === 1 ? 'file' : 'files'}</span></button>`);
   }
-  if (r.plan) rows.push(`<div class="o">${outIcon('action', 'var(--amber-t)')}<b>1</b><span>action</span><code>apply.ps1</code></div>`);
+  if (r && r.plan) rows.push(`<div class="o">${outIcon('action', 'var(--amber-t)')}<b>1</b><span>action</span><code>apply.ps1</code></div>`);
   return rows.length ? `<ul class="c-out">${rows.map(x => `<li>${x}</li>`).join('')}</ul>` : '';
-}
-function faceStage(c) {
-  if (c.column === 'done') return ['Done', 's-ok'];
-  if (c.column === 'in_flight') {
-    if (c.waiting && !c.live) return ['Waiting', 's-wait'];
-    const cur = stepStates(c).find(st => st.st === 'now');
-    return [cur ? cur.label : 'Work', 's-run'];
-  }
-  return stateOf(c);
 }
 function faceActionsHtml(c) {
   const s = c.state, id = esc(c.task.id);
@@ -1340,26 +1415,53 @@ function faceActionsHtml(c) {
   const label = (GRANT[s.stage] || [])[1] || 'Continue';
   return `<div class="cs act grant"><textarea rows="1" placeholder="Note" enterkeyhint="done"></textarea><button class="ok" onclick="grantCard('${id}', this)">${label}</button></div>`;
 }
-function renderCard(c) {
+function queuedBlockingHtml(blockedBy, blocks, byId) {
+  const parts = [];
+  if (blockedBy.length) {
+    const items = blockedBy.map(id => {
+      const o = byId.get(id);
+      const [word, tone] = o ? faceStage(o) : ['Missing', 's-ask'];
+      return `<li><span class="q-dep-t">${esc(o ? o.task.title : id)}</span>${word ? `<span class="q-dep-s ${tone}">${esc(word)}</span>` : ''}</li>`;
+    }).join('');
+    parts.push(`<div class="q-dep is-blocker"><span class="q-dep-k">Blocked by</span><ul class="q-dep-list">${items}</ul></div>`);
+  }
+  if (blocks.length) {
+    const items = blocks.map(id => {
+      const o = byId.get(id);
+      return `<li><span class="q-dep-t">${esc(o ? o.task.title : id)}</span></li>`;
+    }).join('');
+    parts.push(`<div class="q-dep"><span class="q-dep-k">Blocks</span><ul class="q-dep-list">${items}</ul></div>`);
+  }
+  return parts.length ? `<div class="q-deps">${parts.join('')}</div>` : '';
+}
+function renderCard(c, byId) {
   const t = c.task, s = c.state;
   const open = `onclick="onCardClick(event, '${esc(t.id)}')"`;
   const asks = c.column === 'you' && needsYou(c);
   if (!asks && c.column !== 'in_flight' && c.column !== 'done') {
-    const why = c.column === 'queued' && c.waiting ? `<div class="meta">${esc(c.waiting)}</div>` : '';
-    return `<article class="row" ${open}><div class="title">${esc(t.title)}</div>${metaHtml(c)}${why}</article>`;
+    if (c.column === 'queued') {
+      const blockedBy = c.blocked_by || [];
+      const blocks = c.blocks || [];
+      const rowCls = blockedBy.length ? 'row blocked' : 'row';
+      const why = c.waiting ? `<div class="meta">${esc(c.waiting)}</div>` : '';
+      const deps = queuedBlockingHtml(blockedBy, blocks, byId);
+      return `<article class="${rowCls}" ${open}><div class="title">${esc(t.title)}</div>${metaHtml(c)}${why}${deps}</article>`;
+    }
+    return `<article class="row" ${open}><div class="title">${esc(t.title)}</div>${metaHtml(c)}</article>`;
   }
   const [word, tone] = faceStage(c);
-  const secs = spentTotal(c) + (c.live ? now() - c.live.started_at : 0);
+  const spent = spentTotal(c);
+  const dur = c.live && c.live.started_at ? liveDurHtml(c.live.started_at, spent) : (spent ? fmtDur(spent) : '');
   const tokens = ((c.spent && c.spent.tokens) || 0) + ((c.live && c.live.tokens) || 0);
   const cls = asks ? (isPlayerGate(s) ? 'card ok-ask' : 'card alert') : 'card';
   return `<article class="${cls}" ${open}>
-    <div class="c-head">
-      <div class="c-top">${priHtml(t.priority)}<span class="st ${tone}">${esc(word)}</span><span class="t">${[secs ? fmtDur(secs) : '', tokens ? `${fmtTokens(tokens)} tokens` : ''].filter(Boolean).join(' · ')}</span></div>
+    <div class="c-head ${tone}">
+      <div class="c-top">${priHtml(t.priority)}<span class="st">${esc(word)}</span><span class="t">${[dur, tokens ? `${fmtTokens(tokens)} tokens` : ''].filter(Boolean).join(' · ')}</span></div>
       <div class="title">${esc(t.title)}</div>
       <div class="c-id">${esc(t.id)}</div>
       ${trackHtml(c)}
     </div>
-    ${c.column === 'in_flight' ? liveHtml(c) : ''}
+    ${c.column === 'in_flight' ? liveHtml(c, byId) : ''}
     ${asks ? youHtml(c, true) : ''}
     ${outputsHtml(c)}
     ${asks ? faceActionsHtml(c) : ''}
@@ -1378,12 +1480,15 @@ function showSheet(title, html, keepScroll) {
   document.getElementById('sheetBody').innerHTML = html;
   if (!modal.open) modal.showModal();
   modal.scrollTop = prevTop;
+  tickTimers();
 }
 document.getElementById('sheet').addEventListener('close', () => {
   settingsOpen = false;
   openCardId = null;
   openCardCanAttach = false;
   openCardOutputs = null;
+  document.getElementById('sheetBody').innerHTML = '';
+  scheduleTick();
 });
 function openLightbox(src, name, bytes) {
   const size = bytes ? ` · ${fmtBytes(bytes)}` : '';
@@ -1406,10 +1511,9 @@ function attachmentsHtml(id, list, canAttach) {
   return `<section class="sec" id="cardImages"><div class="sec-head"><h3>Images${list.length ? `<small>${list.length}</small>` : ''}</h3>${right}</div>${thumbs}</section>`;
 }
 
-function archiveExpiry(c, days) {
+function archiveExpiryHtml(c, days) {
   if (!days) return 'Kept until deleted';
-  const left = (c.since || now()) + days * 86400 - now();
-  return left <= 0 ? 'Expires on next tick' : `Deletes in ${fmtDur(left)}`;
+  return `<time data-until="${(c.since || now()) + days * 86400}"></time>`;
 }
 
 let settingsOpen = false;
@@ -1430,7 +1534,7 @@ function openSettings(keepScroll) {
   if (archived.length) {
     html += `<section class="sec"><h3>Archived <small>${archived.length}</small></h3><div class="jobs">${archived.map(c =>
       `<div class="row" onclick="openCard('${esc(c.task.id)}')"><div class="title">${esc(c.task.title)}</div>
-        <div class="meta">${priHtml(c.task.priority)}<span class="id">${esc(c.task.id)}</span><span class="state s-quiet">${esc(archiveExpiry(c, st.archive_days))}</span></div></div>`
+        <div class="meta">${priHtml(c.task.priority)}<span class="id">${esc(c.task.id)}</span><span class="state s-quiet">${archiveExpiryHtml(c, st.archive_days)}</span></div></div>`
     ).join('')}</div></section>`;
   }
   html += `<section class="sec"><h3>New cards</h3>${rolesForm(st.new_cards, '/api/defaults')}</section>`;
@@ -1440,7 +1544,7 @@ function openSettings(keepScroll) {
   showSheet('Settings', html, keepScroll);
 }
 
-function nowHtml(c) {
+function nowHtml(c, byId) {
   const s = c.state;
   if (c.column === 'you') {
     if (isPlayerGate(s)) {
@@ -1452,7 +1556,7 @@ function nowHtml(c) {
     return `<div class="status${ask ? ' ask' : ''}"><div class="status-head">${label}<span>${plural(s.remaining, 'try', 'tries')} left</span></div>${youHtml(c, false)}${grantHtml(c)}</div>`;
   }
   if (c.column === 'archived') {
-    return `<div class="status"><div class="status-head">Archived<span>${esc(archiveExpiry(c, STATE.archive_days))}</span></div>${grantHtml(c)}</div>`;
+    return `<div class="status"><div class="status-head">Archived<span>${archiveExpiryHtml(c, STATE.archive_days)}</span></div>${grantHtml(c)}</div>`;
   }
   if (c.column === 'done') {
     const meta = [];
@@ -1465,30 +1569,98 @@ function nowHtml(c) {
     return `<div class="status"><div class="status-head">Done<span>${meta.join(' · ')}</span></div>${factsLine}${grantHtml(c)}</div>`;
   }
   if (c.column === 'queued') {
-    return `<div class="status"><div class="status-head">Queued</div><div class="facts-line"><span>${esc(c.waiting || 'Launching')}</span></div></div>`;
+    return `<div class="status"><div class="status-head">Queued</div><div class="facts-line"><span>${esc(c.waiting || faceStage(c)[0])}</span></div></div>`;
   }
-  const [word] = stateOf(c);
+  const word = activityLabel(s);
   const facts = [];
   if (c.live) {
     const l = c.live;
-    facts.push(`<span>for <b>${fmtDur(now() - l.started_at)}</b></span>`);
+    facts.push(`<span>for <b>${liveDurHtml(l.started_at)}</b></span>`);
     if (l.turns) facts.push(`<span>${plural(l.turns, 'turn')}</span>`);
     if (l.tokens) facts.push(`<span><b>${fmtTokens(l.tokens)}</b> tokens</span>`);
-  } else facts.push(`<span>for <b>${fmtDur(now() - c.since)}</b></span>`);
+    const ch = cardChanges(c);
+    if (ch.total || ch.uncommitted) {
+      const d = ch.total || ch.uncommitted;
+      const delta = diffDeltaHtml(d);
+      facts.push(`<span><b>${d.files}</b> ${cardChangeLabel(ch)}${delta ? ` ${delta}` : ''}</span>`);
+    }
+  } else facts.push(`<span>for <b>${liveDurHtml(c.since)}</b></span>`);
   facts.push(`<span>${plural(s.remaining, 'try', 'tries')} left</span>`);
-  return `<div class="status"><div class="status-head">${word}</div>${trackHtml(c)}${liveHtml(c)}<div class="facts-line">${facts.join('')}</div></div>`;
+  return `<div class="status"><div class="status-head">${word}</div>${trackHtml(c)}${liveHtml(c, byId)}<div class="facts-line">${facts.join('')}</div></div>`;
+}
+
+function briefHtml(t, s, data) {
+  const canEdit = Boolean(data.can_edit_brief);
+  const briefText = data.brief;
+  const hasBody = Boolean(briefText.trim());
+  const right = canEdit
+    ? `<button type="button" id="editBriefBtn" onclick="toggleBriefEdit(true)">Edit</button>`
+    : '<span class="att-note">stop card to edit</span>';
+  let body = '';
+  if (hasBody) body += md(briefText, true);
+  if (s.answers.length) body += `<div class="sub">Your replies, binding on the worker and reviewer</div>${s.answers.map(a => `<div class="callout you">${md(a)}</div>`).join('')}`;
+  if (t.design_ref) body += `<div class="sub">Design reference</div>${md(t.design_ref)}`;
+  if (t.deletes || t.proof) {
+    body += `<div class="sub">Done means</div><div class="contract">
+      ${t.deletes ? `<div><span class="callout-k">Deleted</span>${md(t.deletes)}</div>` : ''}
+      ${t.proof ? `<div><span class="callout-k">Proven by</span>${md(t.proof)}</div>` : ''}
+    </div>`;
+  }
+  if (s.backlog.length) body += `<div class="sub">Backlog from review</div>${md(s.backlog.map(b => `- ${b}`).join('\n'))}`;
+  if (!body) body = '<div class="att-note">No details yet</div>';
+  const editor = canEdit ? `<form id="briefEdit" class="brief-edit" hidden data-id="${esc(t.id)}" onsubmit="saveBrief(event, this.dataset.id)">
+    <label for="briefTitle">Title</label>
+    <input id="briefTitle" name="title" value="${esc(t.title)}" placeholder="What should happen?" required />
+    <label for="briefBody">Details</label>
+    <textarea id="briefBody" name="brief" rows="6" placeholder="Details or instructions (optional)">${esc(briefText)}</textarea>
+    <div class="brief-acts">
+      <button type="button" onclick="toggleBriefEdit(false)">Cancel</button>
+      <button type="submit" class="primary">Save</button>
+    </div>
+  </form>` : '';
+  return `<section class="sec" id="cardBrief"><div class="sec-head"><h3>Brief</h3>${right}</div><div id="briefView">${body}</div>${editor}</section>`;
+}
+function toggleBriefEdit(editing) {
+  const view = document.getElementById('briefView');
+  const form = document.getElementById('briefEdit');
+  const btn = document.getElementById('editBriefBtn');
+  if (!view || !form) return;
+  if (!editing) form.reset();
+  view.hidden = editing;
+  form.hidden = !editing;
+  if (btn) btn.hidden = editing;
+  if (editing) form.elements.brief.focus();
+}
+async function saveBrief(ev, id) {
+  ev.preventDefault();
+  const f = ev.target;
+  const titleEl = f.elements.title;
+  const title = titleEl.value.trim();
+  if (!title) {
+    titleEl.focus();
+    toast('Title cannot be empty', 'err');
+    return;
+  }
+  const btn = f.querySelector('button[type=submit]');
+  if (await postAction('/api/brief/' + encodeURIComponent(id), { title, brief: f.elements.brief.value }, btn, true)) {
+    toggleBriefEdit(false);
+    if (openCardId === id) await openCard(id, true);
+    toast('Saved brief');
+  }
 }
 
 async function openCard(id, keepDraft) {
   const modal = document.getElementById('sheet');
   const draft = keepDraft && openCardId === id ? modal.querySelector('.grant textarea')?.value ?? null : null;
+  const briefForm = keepDraft && openCardId === id ? modal.querySelector('#briefEdit:not([hidden])') : null;
+  const briefDraft = briefForm ? { title: briefForm.elements.title.value, brief: briefForm.elements.brief.value } : null;
   const res = await fetch('/api/card/' + encodeURIComponent(id));
   if (res.status === 401) { location.reload(); return; }
   if (!res.ok) { toast(`Could not load ${id} (${res.status})`, 'err'); return; }
   const data = await res.json();
   const t = data.task, s = data.state;
   const c = { ...(STATE.cards.find(x => x.task.id === t.id) || { column: null, spent: {} }), task: t, state: s, produced: data.produced, gates: data.gates };
-  const graph = buildGraph(STATE.cards);
+  const byId = cardsById(STATE.cards);
   const eid = esc(t.id);
 
   let html = `<div class="meta sh-meta">${priHtml(t.priority)}<span class="id">${eid}</span></div>`;
@@ -1496,10 +1668,10 @@ async function openCard(id, keepDraft) {
   // When waiting for player OK, put the thing to inspect (plan, outputs, diff) right before/alongside the OK action!
   if (isPlayerGate(s)) {
     html += standingsHtml(data, c);
-    html += nowHtml(c);
+    html += nowHtml(c, byId);
     html += attachmentsHtml(t.id, data.attachments || [], Boolean(data.can_attach));
   } else {
-    html += nowHtml(c);
+    html += nowHtml(c, byId);
     html += attachmentsHtml(t.id, data.attachments || [], Boolean(data.can_attach));
     html += standingsHtml(data, c);
   }
@@ -1507,23 +1679,8 @@ async function openCard(id, keepDraft) {
     html += `<section class="sec"><h3>For the worker's next turn</h3>${s.feedback.map(f => `<div class="callout warn">${md(f)}</div>`).join('')}</section>`;
   }
   html += `<section class="sec"><h3>History</h3>${historyHtml(data.journal, data.runs, data.feed, s.running && s.running.job)}</section>`;
-
-  let brief = '';
-  if (s.answers.length) brief += `<div class="sub">Your replies, binding on the worker and reviewer</div>${s.answers.map(a => `<div class="callout you">${md(a)}</div>`).join('')}`;
-  if (t.notes) brief += `<div class="sub">Notes</div>${md(t.notes)}`;
-  if (t.deletes || t.proof) {
-    brief += `<div class="sub">Done means</div><div class="contract">
-      ${t.deletes ? `<div><span class="callout-k">Deleted</span>${md(t.deletes)}</div>` : ''}
-      ${t.proof ? `<div><span class="callout-k">Proven by</span>${md(t.proof)}</div>` : ''}
-    </div>`;
-  }
-  if (s.backlog.length) brief += `<div class="sub">Backlog from review</div>${md(s.backlog.map(b => `- ${b}`).join('\n'))}`;
-  if (brief) html += `<section class="sec"><h3>Brief</h3>${brief}</section>`;
-  html += blockingHtml(c, data, graph);
-  if (data.spec) {
-    const waiting = c.column === 'queued' || c.column === 'you';
-    html += `<details class="sec"${waiting ? ' open' : ''}><summary>Spec</summary>${md(data.spec)}</details>`;
-  }
+  html += briefHtml(t, s, data);
+  html += blockingHtml(c, data, byId);
 
   let settings = '';
   if (s.stage !== 'done') {
@@ -1557,7 +1714,7 @@ async function openCard(id, keepDraft) {
   if (s.running || s.slot) facts.push(['Slot', esc(s.running ? s.running.slot : s.slot), true]);
   if (t.lane) facts.push(['Lane', esc(t.lane), true]);
   facts.push(['Branch', esc(t.branch || `orch/${t.id}`), true]);
-  if (c.since) facts.push(['Since', `${fmtTs(c.since)} · ${fmtDur(now() - c.since)} ago`]);
+  if (c.since) facts.push(['Since', `${fmtTs(c.since)} · ${liveDurHtml(c.since)} ago`]);
   settings += `<div class="sub">Details</div>${fieldsHtml(facts)}`;
   html += `<section class="sec"><h3>Settings</h3>${settings}</section>`;
 
@@ -1584,6 +1741,14 @@ async function openCard(id, keepDraft) {
   if (draft !== null) {
     const ta = document.getElementById('sheetBody').querySelector('.grant textarea');
     if (ta) ta.value = draft;
+  }
+  if (briefDraft) {
+    const f = document.getElementById('briefEdit');
+    if (f) {
+      f.elements.title.value = briefDraft.title;
+      f.elements.brief.value = briefDraft.brief;
+      toggleBriefEdit(true);
+    }
   }
 }
 
@@ -1612,7 +1777,7 @@ async function saveRoles(ev, url) {
   await postAction(url, roles, f.querySelector('button'));
 }
 
-async function postAction(url, body, btn) {
+async function postAction(url, body, btn, keepOpen = false) {
   if (btn) btn.disabled = true;
   try {
     const res = await fetch(url, {
@@ -1622,7 +1787,7 @@ async function postAction(url, body, btn) {
     });
     if (res.status === 401) { location.reload(); return false; }
     if (!res.ok) { toast(`${url} failed: ${await errText(res)}`, 'err'); return false; }
-    if (btn && btn.closest('dialog')) btn.closest('dialog').close();
+    if (!keepOpen && btn && btn.closest('dialog')) btn.closest('dialog').close();
     await refresh();
     return true;
   } catch (e) {
@@ -1697,7 +1862,7 @@ function renderStagedBlockers(force = false) {
   const sel = document.getElementById('addBlocker');
   const host = document.getElementById('addDeps');
   if (!bar || !sel || !host || !STATE) return;
-  const byId = new Map(STATE.cards.map(c => [c.task.id, c]));
+  const byId = cardsById(STATE.cards);
   const open = (STATE.valid_blockers || []).map(id => byId.get(id)).filter(Boolean);
   const avail = open.filter(c => !stagedBlockers.includes(c.task.id));
   bar.hidden = !open.length && !stagedBlockers.length;
@@ -1854,30 +2019,35 @@ document.addEventListener('paste', ev => {
   }
 });
 async function refresh() {
+  if (document.hidden) return;
   const res = await fetch('/api/state');
   if (res.status === 401) { location.reload(); return; }
   if (res.ok) render(await res.json());
 }
 
-function connectSSE() {
-  const es = new EventSource('/api/events');
-  es.onmessage = ev => {
-    try { render(JSON.parse(ev.data)); } catch {}
-  };
-  es.onerror = () => {
-    document.body.classList.add('offline');
-    es.close();
-    setTimeout(connectSSE, 2000);
-  };
-}
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 const LINK = new URLSearchParams(location.hash.slice(1));
 if (LINK.get('tab')) pickedTab = LINK.get('tab');
-refresh().then(() => {
-  if (LINK.has('settings')) openSettings();
-  else if (LINK.get('open')) openCard(LINK.get('open'));
-});
-connectSSE();
+let events, reconnect;
+function watchBoard() {
+  clearTimeout(reconnect);
+  events?.close();
+  if (document.hidden) return scheduleTick();
+  tickTimers();
+  events = new EventSource('/api/events');
+  events.onmessage = ev => {
+    const first = !STATE;
+    render(JSON.parse(ev.data));
+    if (first && LINK.has('settings')) openSettings();
+    else if (first && LINK.get('open')) openCard(LINK.get('open'));
+  };
+  events.onerror = () => {
+    document.body.classList.add('offline');
+    events.close();
+    reconnect = setTimeout(watchBoard, 2000);
+  };
+}
+document.addEventListener('visibilitychange', watchBoard);
+watchBoard();
 </script>
 </body>
 </html>
