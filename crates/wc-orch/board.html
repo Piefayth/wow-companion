@@ -188,7 +188,8 @@
   .c-id { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cs { border-top: 1px solid var(--line-soft); padding: 10px 16px; min-width: 0; }
   .cs code, .cs.mono { font-family: var(--mono); font-size: 12px; line-height: 18px; }
-  .cs.live { background: var(--sunk); display: flex; align-items: center; gap: 10px; color: #c9d4e4; }
+  .cs.live { background: var(--sunk); display: flex; align-items: center; gap: 10px; color: #c9d4e4;
+    width: 100%; border: 0; border-top: 1px solid var(--line-soft); border-radius: 0; font: inherit; text-align: left; }
   .cs.live::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--blue); }
   .cs.live code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cs.err { background: #2a1418; border-top-color: #5c2b33; color: #ffb3b3; }
@@ -200,14 +201,14 @@
   .c-out .o { display: flex; align-items: center; gap: 10px; width: 100%; height: 44px; padding: 0 16px; box-sizing: border-box;
     background: none; border: 0; border-radius: 0; color: var(--text); font: inherit; font-weight: 400; text-align: left; }
   .c-out .o b { font-weight: 600; font-variant-numeric: tabular-nums; flex: none; }
-  .c-out .o > span { color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .c-out .o code { margin-left: auto; flex: none; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .c-out .o > span { flex: 1; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .c-out .o code { flex: none; font-family: var(--mono); font-size: 12px; color: var(--muted); }
   .diff { font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; display: inline-flex; gap: 6px; }
-  .c-out .o .diff { margin-left: auto; flex: none; }
+  .c-out .o .diff { flex: none; }
   .diff .add { color: var(--green-t); }
   .diff .del { color: var(--red-t); }
   .c-out .o svg { flex: none; }
-  .c-out button.o::after { content: ""; margin-left: auto; width: 6px; height: 6px; border: solid var(--blue-t); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
+  .c-out .o::after { content: ""; flex: none; margin: 0 2px 0 4px; width: 6px; height: 6px; border: solid var(--blue-t); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
   .cs.act { display: flex; flex-direction: row; align-items: center; gap: 8px; padding: 12px 16px; margin: 0; }
   .cs.act textarea { flex: 1 1 auto; min-width: 0; height: 40px; min-height: 40px; resize: none; padding: 9px 12px; line-height: 20px; }
   .cs.act button { flex: none; align-self: auto; min-width: 0; }
@@ -408,6 +409,10 @@
   .commits { list-style: none; margin: 0; padding: 8px 12px; border-top: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 4px; }
   .commits li { display: flex; gap: 8px; align-items: baseline; font-size: 12px; color: #c8d3e4; }
   .commits code { flex: none; font-size: 11px; color: var(--blue-t); }
+  .commits span { min-width: 0; overflow-wrap: anywhere; }
+  .commits .diff { margin-left: auto; flex: none; }
+  .fold-k { border-top: 1px solid var(--line-soft); padding: 8px 12px 0; font-size: 11px; color: var(--amber-t); }
+  .fold-k + .commits { border-top: 0; }
   .rounds { list-style: none; margin: 0 0 16px; padding: 8px 12px; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--sunk); display: flex; flex-direction: column; gap: 6px; }
   .rounds li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 12px; color: var(--muted); }
   .rounds .rn { flex: none; font-family: var(--mono); font-size: 11px; color: var(--faint); min-width: 20px; }
@@ -709,7 +714,7 @@ function md(text, full = false) {
 }
 
 function liveHtml(c, byId) {
-  if (c.live) return `<div class="cs live"><code>${esc(c.live.last_line || '…')}</code></div>`;
+  if (c.live) return `<button class="cs live" onclick="openCard('${esc(c.task.id)}', 'history')"><code>${esc(c.live.last_line || '…')}</code></button>`;
   if (c.waiting) return `<div class="cs warn">${esc(c.waiting)}</div>`;
   const blockedBy = c.blocked_by || [];
   if (blockedBy.length) {
@@ -996,7 +1001,7 @@ function outputsBlockHtml(cardId, outputRevs) {
         return `<button type="button" class="${i === latestIdx ? 'on' : ''}" data-idx="${i}" onclick="selectOutputRev(${i})">${esc(label)}</button>`;
       }).reverse().join('')}</div>`
     : '';
-  return `<div id="outputsSection">${switcher}<div id="outputsHost" class="out-list">${renderOutputFiles(cardId, outputRevs[latestIdx])}</div></div>`;
+  return `<div id="outputsSection" data-to="outputs">${switcher}<div id="outputsHost" class="out-list">${renderOutputFiles(cardId, outputRevs[latestIdx])}</div></div>`;
 }
 function selectOutputRev(idx) {
   if (!openCardOutputs || !openCardOutputs.jobs[idx]) return;
@@ -1023,21 +1028,36 @@ function applyResultHtml(applied) {
     ? `Action ran at <code>${esc(applied.at)}</code>`
     : `Action failed at <code>${esc(applied.at)}</code> (not retried automatically)`;
   const body = applied.output ? `<pre class="out-code">${esc(applied.output)}</pre>` : '';
-  return `<div class="callout ${tone}"><span class="callout-k">${title}</span>${body}</div>`;
+  return `<div class="callout ${tone}" data-to="action"><span class="callout-k">${title}</span>${body}</div>`;
+}
+// The card's commits, diffstat and uncommitted files in one fold: where the face's commit and change rows lead.
+function codeChangesHtml(data, open) {
+  const branch = data.branch, u = data.uncommitted;
+  if (!branch.commits.length && !branch.diffstat && !u.length) return '';
+  const statLine = esc((branch.diffstat || '').trim().split('\n').pop().trim())
+    || (branch.commits.length ? plural(branch.commits.length, 'commit') : `${plural(u.length, 'file')} uncommitted`);
+  const list = branch.commits.length
+    ? `<ul class="commits">${branch.commits.map(([h, sub]) => `<li><code>${esc(h)}</code><span>${esc(sub)}</span></li>`).join('')}</ul>`
+    : '';
+  const stat = branch.diffstat ? `<pre>${esc(branch.diffstat)}</pre>` : '';
+  const dirty = u.length
+    ? `<div class="fold-k">Uncommitted</div><ul class="commits">${u.map(f => `<li><span>${esc(f.path)}</span>${diffDeltaHtml(f)}</li>`).join('')}</ul>`
+    : '';
+  return `<details class="fold" data-to="code"${open ? ' open' : ''}><summary><em><b>Code changes</b></em><span>${statLine}</span></summary>${list}${stat}${dirty}</details>`;
 }
 function standingsHtml(data, c) {
   const s = data.state, t = data.task;
   const cur = currentRev(s);
-  const branch = data.branch || { commits: [], diffstat: '' };
   const outRevs = data.output_revisions || [];
   const gates = data.gates || [];
 
-  if (!cur && !outRevs.length && !branch.commits.length && !branch.diffstat) return '';
+  const code = codeChangesHtml(data, false);
+  if (!cur && !outRevs.length && !code) return '';
 
   // Action plan front-and-centre whenever an action card has a plan waiting or done.
   let planHtml = '';
   if (cur && cur.plan) {
-    planHtml = `<div class="callout plan"><span class="callout-k">What this action will do</span>${md(cur.plan.description, true)}</div>`;
+    planHtml = `<div class="callout plan" data-to="action"><span class="callout-k">What this action will do</span>${md(cur.plan.description, true)}</div>`;
   }
 
   // Done cards: show Outcome (summary, action result, outputs, changed files).
@@ -1050,14 +1070,7 @@ function standingsHtml(data, c) {
     if (planHtml && !s.applied) out += planHtml;
     if (summary) out += `<div class="summary-box">${md(summary)}</div>`;
     if (outRevs.length) out += outputsBlockHtml(t.id, outRevs);
-    if (branch.diffstat || branch.commits.length) {
-      const statLine = (branch.diffstat || '').trim().split('\n').pop() || plural(branch.commits.length, 'commit');
-      const list = branch.commits.length
-        ? `<ul class="commits">${branch.commits.map(([h, sub]) => `<li><code>${esc(h)}</code><span>${esc(sub)}</span></li>`).join('')}</ul>`
-        : '';
-      const stat = branch.diffstat ? `<pre>${esc(branch.diffstat)}</pre>` : '';
-      out += `<details class="fold" open><summary><em><b>Changed files</b></em><span>${esc(statLine.trim())}</span></summary>${stat}${list}</details>`;
-    }
+    out += codeChangesHtml(data, true);
     return out ? `<section class="sec"><h3>Outcome</h3><div class="stand">${out}</div></section>` : '';
   }
 
@@ -1069,24 +1082,14 @@ function standingsHtml(data, c) {
       out += `<div class="summary-box"><span class="callout-k">Worker summary</span>${md(cur.summary)}</div>`;
     }
     if (outRevs.length) out += outputsBlockHtml(t.id, outRevs);
-    if (branch.diffstat || branch.commits.length) {
-      const statLine = (branch.diffstat || '').trim().split('\n').pop() || plural(branch.commits.length, 'commit');
-      const list = branch.commits.length
-        ? `<ul class="commits">${branch.commits.map(([h, sub]) => `<li><code>${esc(h)}</code><span>${esc(sub)}</span></li>`).join('')}</ul>`
-        : '';
-      const stat = branch.diffstat ? `<pre>${esc(branch.diffstat)}</pre>` : '';
-      out += `<details class="fold" open><summary><em><b>Code changes</b></em><span>${esc(statLine.trim())}</span></summary>${stat}${list}</details>`;
-    }
+    out += codeChangesHtml(data, true);
     return out ? `<section class="sec"><h3>Ready for you</h3><div class="stand">${out}</div></section>` : '';
   }
 
   // Active / Decide / Parked cards: show current progress directly from current revision + votes.
   const rows = [];
   const p = data.produced || {};
-  if (branch.commits.length) {
-    const statLine = (branch.diffstat || '').trim().split('\n').pop() || '';
-    rows.push(['Branch', `${plural(branch.commits.length, 'commit')}${statLine ? ` · ${esc(statLine.trim())}` : ''}`]);
-  } else if (p.change && cur && cur.head) {
+  if (!data.branch.commits.length && p.change && cur && cur.head) {
     rows.push(['Branch', `At <code>${esc(String(cur.head).slice(0, 9))}</code>`]);
   }
   const runningKind = s.running && s.running.kind;
@@ -1117,11 +1120,7 @@ function standingsHtml(data, c) {
     extra += `<div class="summary-box"><span class="callout-k">Latest worker summary</span>${md(cur.summary)}</div>`;
   }
   if (outRevs.length) extra += outputsBlockHtml(t.id, outRevs);
-  if (branch.commits.length) {
-    const list = `<ul class="commits">${branch.commits.map(([h, sub]) => `<li><code>${esc(h)}</code><span>${esc(sub)}</span></li>`).join('')}</ul>`;
-    const stat = branch.diffstat ? `<pre>${esc(branch.diffstat)}</pre>` : '';
-    extra += `<details class="fold"><summary><em><b>Branch diff</b></em><span>${esc(branch.commits[0][1])}</span></summary>${list}${stat}</details>`;
-  }
+  extra += code;
   if (!rows.length && !extra) return '';
   return `<section class="sec"><h3>Where it stands</h3><div class="stand">${fieldsHtml(rows)}${extra}</div></section>`;
 }
@@ -1398,26 +1397,28 @@ function cardChangeLabel(ch) {
   if (!ch.total) return u === 1 ? 'file reverted' : 'files reverted';
   return `${f === 1 ? 'file' : 'files'} · ${u === f ? 'uncommitted' : `${u} uncommitted`}`;
 }
-// Live worktree changes (before and after commits) and what the current revision produced, one row per kind.
+// Live worktree changes (before and after commits) and what the current revision produced, one row per kind;
+// each row opens the card at the section that lists it.
 function outputsHtml(c) {
   const s = c.state, r = currentRev(s);
   const ch = cardChanges(c);
   if (!r && !ch.commits && !ch.total && !ch.uncommitted) return '';
   const tint = s.stage === 'done' ? 'var(--green-t)' : 'var(--blue-t)', rows = [];
+  const row = (to, body) => rows.push(`<button class="o" onclick="openCard('${esc(c.task.id)}', '${to}')">${body}</button>`);
   if (ch.commits) {
     const ref = s.landed && s.landed !== 'unknown' ? `<code>${esc(String(s.landed).slice(0, 9))}</code>` : '';
-    rows.push(`<div class="o">${outIcon('commits', tint)}<b>${ch.commits}</b><span>${ch.commits === 1 ? 'commit' : 'commits'}</span>${ref}</div>`);
+    row('code', `${outIcon('commits', tint)}<b>${ch.commits}</b><span>${ch.commits === 1 ? 'commit' : 'commits'}</span>${ref}`);
   }
   if (ch.total || ch.uncommitted) {
     const d = ch.total || ch.uncommitted;
     const changeTint = ch.dirty ? 'var(--amber-t)' : tint;
-    rows.push(`<div class="o">${outIcon('changes', changeTint)}<b>${d.files}</b><span>${cardChangeLabel(ch)}</span>${diffDeltaHtml(d)}</div>`);
+    row('code', `${outIcon('changes', changeTint)}<b>${d.files}</b><span>${cardChangeLabel(ch)}</span>${diffDeltaHtml(d)}`);
   }
   if (r && r.outputs && r.outputs.length) {
     const n = r.outputs.length;
-    rows.push(`<button class="o" onclick="openCard('${esc(c.task.id)}')">${outIcon('files', tint)}<b>${n}</b><span>${n === 1 ? 'file' : 'files'}</span></button>`);
+    row('outputs', `${outIcon('files', tint)}<b>${n}</b><span>${n === 1 ? 'file' : 'files'}</span>`);
   }
-  if (r && r.plan) rows.push(`<div class="o">${outIcon('action', 'var(--amber-t)')}<b>1</b><span>action</span><code>apply.ps1</code></div>`);
+  if (r && r.plan) row('action', `${outIcon('action', 'var(--amber-t)')}<b>1</b><span>action</span><code>apply.ps1</code>`);
   return rows.length ? `<ul class="c-out">${rows.map(x => `<li>${x}</li>`).join('')}</ul>` : '';
 }
 function faceActionsHtml(c) {
@@ -1671,9 +1672,29 @@ async function saveBrief(ev, id) {
   });
 }
 
-// Open the sheet once. Inside it, keep the current card and drafts until the latest request lands on its original view.
+// Keep the linked section below the sticky header across resizes until the player interacts.
+let unpinSheet = null;
+function pinSheetTo(target) {
+  unpinSheet?.();
+  const modal = document.getElementById('sheet'), head = modal.querySelector('.sh-head');
+  const stops = ['wheel', 'touchstart', 'pointerdown', 'keydown', 'close'];
+  const ro = new ResizeObserver(() => {
+    if (!target.isConnected) return unpinSheet();
+    modal.scrollTop += target.getBoundingClientRect().top - head.getBoundingClientRect().bottom - 12;
+  });
+  unpinSheet = () => {
+    ro.disconnect();
+    for (const e of stops) modal.removeEventListener(e, unpinSheet);
+    unpinSheet = null;
+  };
+  for (const e of stops) modal.addEventListener(e, unpinSheet, { passive: true });
+  ro.observe(document.getElementById('sheetBody'));
+}
+
+// Keep the current sheet and drafts until the latest request lands on its original view.
+// Only that request may open and pin a linked section.
 let nav = null;
-async function openCard(id) {
+async function openCard(id, to) {
   const modal = document.getElementById('sheet');
   if (nav && nav.id === id && nav.view === sheetView && modal.open) return;
   const loading = !modal.open;
@@ -1691,6 +1712,11 @@ async function openCard(id) {
     if (!data) return;
     sheetView++;
     showCardSheet(data, false);
+    const target = to && document.querySelector(`#sheetBody [data-to="${to}"]`);
+    if (target) {
+      if (target.tagName === 'DETAILS') target.open = true;
+      pinSheetTo(target);
+    }
   } finally {
     if (nav === mine) nav = null;
     syncBusy();
@@ -1769,7 +1795,7 @@ function showCardSheet(data, keep) {
   if (s.feedback.length) {
     html += `<section class="sec"><h3>For the worker's next turn</h3>${s.feedback.map(f => `<div class="callout warn">${md(f)}</div>`).join('')}</section>`;
   }
-  html += `<section class="sec"><h3>History</h3>${historyHtml(data.journal, data.runs, data.feed, s.running && s.running.job)}</section>`;
+  html += `<section class="sec" data-to="history"><h3>History</h3>${historyHtml(data.journal, data.runs, data.feed, s.running && s.running.job)}</section>`;
   html += briefHtml(t, s, data);
   html += blockingHtml(c, data, byId);
 

@@ -206,7 +206,7 @@ fn repository_impact() {
     );
     assert_eq!(
         arrow["linters"],
-        json!(["wc-dev luarules", "wc-dev luaglobals", "wc-dev check-deps"])
+        json!(["wc-dev lint"])
     );
     let pins = analyze(&["addon/WowCompanion_Pins/Route.lua"]);
     let sim_prefix =
@@ -235,7 +235,7 @@ fn repository_impact() {
     let backups = analyze(&["src/backups.rs"]);
     assert!(has(&backups["rust_modules"], "backups"));
     assert!(has(&backups["cargo_filters"], "backups::"));
-    assert!(has(&backups["linters"], "wc-dev check-deps"));
+    assert!(has(&backups["linters"], "wc-dev lint"));
     for impact in [backups, analyze(&["crates/settings/src/lib.rs"])] {
         assert!(has(
             &impact["tests"],
@@ -263,7 +263,8 @@ fn repository_impact() {
     assert!(has(&catalog["tests"], "cargo test --manifest-path crates/wc-dev/Cargo.toml --release --locked --quiet --test shipping"));
 
     let claude_doc = analyze(&["CLAUDE.md"]);
-    assert_eq!(claude_doc["tests"].as_array().unwrap().len(), 1);
+    assert_eq!(claude_doc["tests"], json!([]));
+    assert_eq!(claude_doc["linters"], json!(["wc-dev lint"]));
 }
 
 /// wc-dev on a ticket broker of its own: a private pipe and budget, the broker this test's
@@ -596,7 +597,7 @@ fn tests_have_one_entry_point() {
 }
 
 /// Each running test holds one ticket and gives it back as it ends. The doctest runs under
-/// the same target runner. Only the whole suite can satisfy a later verification.
+/// the same target runner. Only the whole Work run can satisfy Check.
 #[test]
 fn a_test_binary_holds_one_ticket_per_running_test() {
     let t = tickets("threads", 3);
@@ -609,6 +610,8 @@ fn a_test_binary_holds_one_ticket_per_running_test() {
     let signals = root.join("crates");
     let dir = signals.join("setup");
     fs::create_dir_all(dir.join("src")).unwrap();
+    // Give this fixture its own source digest even when other runs share the pass cache.
+    fs::write(dir.join("signals"), signals.to_str().unwrap()).unwrap();
     let gate = Path::new(env!("CARGO_MANIFEST_DIR")).join("../wc-tickets").display().to_string().replace('\\', "/");
     fs::write(
         dir.join("Cargo.toml"),
@@ -623,7 +626,7 @@ fn a_test_binary_holds_one_ticket_per_running_test() {
 extern crate wc_tickets;
 
 fn run(name: &str) {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let root = std::path::Path::new(include_str!("../signals"));
     let ry = std::env::var("RAYON_NUM_THREADS").unwrap();
     std::fs::write(root.join(format!("started-{name}")), ry).unwrap();
     while !root.join(format!("gate-{name}")).exists() {
@@ -658,6 +661,7 @@ pub fn two() -> u32 { 2 }
     };
     filtered();
     let child = verify()
+        .env("WC_ORCH_OUTPUTS", tmp.path())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -680,7 +684,7 @@ pub fn two() -> u32 { 2 }
     assert!(out.status.success(), "{out:?}");
     assert_eq!(fs::read_to_string(signals.join("doctest")).unwrap(), "ran");
     t.until("all tickets back", |s| s.held == 0 && s.waiting == 0);
-    let out = verify().output().unwrap();
+    let out = verify().env_remove("WC_ORCH_OUTPUTS").output().unwrap();
     assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 same"), "{out:?}");
     filtered();
 }
