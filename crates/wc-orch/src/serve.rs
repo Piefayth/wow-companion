@@ -18,8 +18,10 @@ use std::{
     time::Duration,
 };
 
-/// The board page, read from the checkout on every request so an edit shows on the next refresh.
+/// The board page.
 pub const BOARD_HTML: &str = "crates/wc-orch/board.html";
+/// The only colors any page here uses, served without the passphrase so the sign-in page wears them too.
+pub const PALETTE_CSS: &str = "crates/wc-orch/palette.css";
 const COOKIE_NAME: &str = "wc_orch_auth";
 /// Applied to every response on `/api/output/*` so agent-written HTML gets an opaque origin even
 /// when opened directly in a top-level tab rather than inside an iframe.
@@ -32,13 +34,14 @@ const MAX_HEADER_BYTES: usize = 16 << 10;
 const LOGIN_HTML: &str = r#"<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>WC Orch — Sign In</title>
+<link rel="stylesheet" href="/palette.css">
 <style>
-body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f1217;color:#e6ecf5;font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-form{background:#171c24;border:1px solid #2a3342;border-radius:12px;padding:22px;width:min(340px,92vw);display:flex;flex-direction:column;gap:12px}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--text);font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+form{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:22px;width:min(340px,92vw);display:flex;flex-direction:column;gap:12px}
 h1{margin:0;font-size:17px}
-input{background:#0f1217;color:#e6ecf5;border:1px solid #2a3342;border-radius:8px;padding:10px 12px;font-size:16px}
-button{background:#1e3a5f;color:#e6ecf5;border:1px solid #5aa9ff;border-radius:8px;padding:10px;font-size:15px;font-weight:600;cursor:pointer}
-.err{color:#f26464;font-size:13px;min-height:18px}
+input{background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:16px}
+button{background:var(--accent-fill);color:var(--text);border:1px solid var(--accent);border-radius:8px;padding:10px;font-size:15px;font-weight:600;cursor:pointer}
+.err{color:var(--bad);font-size:13px;min-height:18px}
 </style></head><body>
 <form method="POST" action="/api/login">
 <h1>WC Orch</h1>
@@ -51,7 +54,7 @@ button{background:#1e3a5f;color:#e6ecf5;border:1px solid #5aa9ff;border-radius:8
 
 pub struct Board {
     pub root: PathBuf,
-    /// The checkout holding `BOARD_HTML`.
+    /// The checkout holding `BOARD_HTML` and `PALETTE_CSS`.
     pub repo: PathBuf,
     /// None serves without a passphrase (fixtures and the screenshot tool, on loopback only).
     pub token: Option<String>,
@@ -257,6 +260,9 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
         thread::sleep(Duration::from_secs(1));
         return redirect(&mut stream, "/?bad=1");
     }
+    if head.method == "GET" && head.path == "/palette.css" {
+        return checkout_file(&mut stream, board, PALETTE_CSS, "text/css; charset=utf-8");
+    }
     // Check authentication before reading or allocating any request body.
     if !cookie(&head.cookie, COOKIE_NAME).is_some_and(|t| board.token_matches(&t)) && board.token.is_some() {
         return match page {
@@ -305,10 +311,7 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
         Err(e) => err_json(stream, e),
     };
     match head.method.as_str() {
-        "GET" if page => match std::fs::read(board.repo.join(BOARD_HTML)) {
-            Ok(html) => respond(&mut stream, "200 OK", "text/html; charset=utf-8", &html),
-            Err(e) => respond(&mut stream, "500 Internal Server Error", "text/plain", format!("{BOARD_HTML}: {e}").as_bytes()),
-        },
+        "GET" if page => checkout_file(&mut stream, board, BOARD_HTML, "text/html; charset=utf-8"),
         "GET" if head.path == "/api/state" => respond(&mut stream, "200 OK", "application/json", &board.status_json()?),
         "GET" if head.path == "/api/events" => events(&mut stream, board),
         "GET" if id("/api/card/").is_some() => match board.card_json(&id("/api/card/").unwrap_or_default())? {
@@ -453,6 +456,14 @@ fn events(stream: &mut TcpStream, board: &Board) -> Result<()> {
     }
 }
 
+/// A page file read from the checkout on every request, so an edit shows on the next refresh.
+fn checkout_file(stream: &mut TcpStream, board: &Board, path: &str, mime: &str) -> Result<()> {
+    match std::fs::read(board.repo.join(path)) {
+        Ok(body) => respond(stream, "200 OK", mime, &body),
+        Err(e) => respond(stream, "500 Internal Server Error", "text/plain", format!("{path}: {e}").as_bytes()),
+    }
+}
+
 fn login(stream: &mut TcpStream, token: &str, https: bool) -> Result<()> {
     let secure = if https { "; Secure" } else { "" };
     let extra = format!(
@@ -572,14 +583,16 @@ mod tests {
         let repo = root.join("repo");
         fs::create_dir_all(repo.join("crates/wc-orch")).unwrap();
         fs::write(repo.join(BOARD_HTML), "<html>board</html>").unwrap();
+        fs::write(repo.join(PALETTE_CSS), ":root{--bg:black}").unwrap();
         let port = spawn(Board { root, repo, token: token.map(String::from), fixture: None }).unwrap();
         (store, port)
     }
 
     #[test]
-    fn without_the_passphrase_only_the_login_page_answers() {
+    fn without_the_passphrase_only_the_login_page_and_its_palette_answer() {
         let (_, port) = board("auth", Some("amber-anvil-aspen-atlas"));
         assert!(get(port, "GET / HTTP/1.1\r\n\r\n").contains("Unlock Board"));
+        assert!(get(port, "GET /palette.css HTTP/1.1\r\n\r\n").ends_with(":root{--bg:black}"), "the sign-in page's colors");
         assert!(get(port, "GET /api/state HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 401"));
         assert!(post(port, "/api/pause", "", "").starts_with("HTTP/1.1 401"));
         let bad = get(port, "GET /?token=wrong HTTP/1.1\r\n\r\n");
