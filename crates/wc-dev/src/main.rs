@@ -30,6 +30,7 @@ mod install;
 mod plant;
 mod privacy;
 mod python;
+mod repository;
 mod rules;
 mod rust;
 mod scan;
@@ -399,13 +400,14 @@ fn run() -> Result<bool> {
 
 fn check(cmd: Command) -> Result<bool> {
     let indexed = cmd.dependencies() || matches!(cmd, Command::Impact { .. });
-    let check_privacy = matches!(cmd, Command::Lint { .. });
     let mut changed = None;
     let mut rust = None;
     let mut tools = None;
     let mut privacy_report = None;
+    let mut policy = Ok(());
     let (mut ok, graph) = rayon::scope(|pool| {
-        if check_privacy {
+        if matches!(cmd, Command::Lint { .. }) {
+            pool.spawn(|_| policy = repository::check());
             pool.spawn(|_| privacy_report = Some(privacy::scan()));
         }
         if indexed {
@@ -446,6 +448,7 @@ fn check(cmd: Command) -> Result<bool> {
     if let Some(report) = privacy_report {
         ok &= report?.print();
     }
+    policy?;
     Ok(ok)
 }
 
