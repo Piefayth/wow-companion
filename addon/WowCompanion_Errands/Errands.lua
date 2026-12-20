@@ -371,16 +371,17 @@ local function checkDone(done)
 	end
 	if allHold(done) then return "already done now: it would vanish at once" end
 end
--- each open errand's conditions told of an event; true when a TICK still looks
+-- A live condition can change its displayed progress before it completes.
+-- A handler reports whether it needs a check (including the reach tick).
 local function tell(event)
-	local looking = false
+	local check = false
 	for _, e in ipairs(E.List()) do
 		for name, c in pairs(e.done) do
 			local f = KIND[name] and KIND[name].on and KIND[name].on[event]
-			if type(f) == "function" and f(c, event) then looking = true end
+			if f == true or type(f) == "function" and f(c, event) then check = true end
 		end
 	end
-	return looking
+	return check
 end
 
 local measured = WC.Kept("Errands/Measured")
@@ -619,12 +620,11 @@ WC.KeptEvents("Errands/Watch", events, function(_, event)
 	if event == "AUCTION_HOUSE_SHOW" or event == "AUCTION_HOUSE_CLOSED" then return E.Visit() end
 	local ok = pcall(function()
 		if event == "PLAYER_LOGIN" then dropMacroTerms() end
-		tell(event)
+		local progress = tell(event)
 		if event == "ZONE_CHANGED_NEW_AREA" or event == "PLAYER_LOGIN" then
 			for _, e in ipairs(E.List()) do E.Resolve(e) end
 		end
-		local changed = sweep()
-		if changed or event == "PLAYER_LOGIN" or event == "BAG_UPDATE_DELAYED" or event:find("^ZONE_CHANGED") then
+		if sweep() or progress or event == "PLAYER_LOGIN" or event == "BAG_UPDATE_DELAYED" or event:find("^ZONE_CHANGED") then
 			if event == "PLAYER_LOGIN" then C_Timer.After(2, E.Changed) else E.Changed() end
 		end
 	end)

@@ -64,13 +64,12 @@ function E.InvalidatePlan(plan, everyone)
 	end
 end
 
--- Read-only membership, character first. Edits and completions change the records
--- in place. Appends grow the total, and a deletion invalidates even if an append
--- restores the old count before the next read.
+-- Membership is read-only, character first. Edits and completions update
+-- the referenced records in place. Only insert and delete change membership.
 local combined, character, shared
 function E.All()
 	local mine, theirs = store().items, account().items
-	if character == mine and shared == theirs and combined and #combined == #mine + #theirs then return combined end
+	if combined and character == mine and shared == theirs then return combined end
 	local out = {}
 	for i, e in ipairs(mine) do out[i] = e end
 	for i, e in ipairs(theirs) do out[#mine + i] = e end
@@ -89,6 +88,7 @@ function E.Insert(item)
 	item.id = db.next - 1
 	local list = item.everyone and account().items or store().items
 	list[#list + 1] = item
+	combined = nil
 	return item
 end
 

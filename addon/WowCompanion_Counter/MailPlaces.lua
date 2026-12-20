@@ -272,13 +272,10 @@ local function mailRow(m)
 	row.right = m.cod > 0 and ("COD %s"):format(money(m.cod)) or m.money > 0 and money(m.money) or nil
 	return row
 end
-function inbox.stale()
-	return not WC.Mail.Open() and inbox.empty ~= inbox.summary(WC.Style.Ago)
-end
-function inbox.items()
+function inbox.items(t)
 	local out = {}
 	if not WC.Mail.Open() then
-		inbox.empty = inbox.summary(WC.Style.Ago)
+		inbox.empty = inbox.summary(t.Ago)
 		for i, m in ipairs(WC.Mail.Letters() or {}) do
 			out[#out + 1] = WC.Row.Thing { key = "letter:" .. i, cached = m, name = m.sender or "?", detail = m.subject,
 				icon = { file = m.icon }, label = i == 1 and "LAST CHECKED" or nil }
@@ -295,7 +292,7 @@ function inbox.items()
 	end
 	local full = things > 0 and C_Container.CalculateTotalNumberOfFreeBagSlots() == 0
 	local taking, cant = WC.Mail.Taking(), select(2, WC.Mail.CanCollect())
-	local detail = more > 0 and "More mail not shown" or #mails == 0 and inbox.summary(WC.Style.Ago) or "No free contents"
+	local detail = more > 0 and "More mail not shown" or #mails == 0 and inbox.summary(t.Ago) or "No free contents"
 	if full then detail = "Bags full: items stay"
 	elseif missing then detail = "Loading attachments"
 	elseif things == 0 and coins > 0 then detail = "Money only"
@@ -370,13 +367,14 @@ local function takeAllLines(row)
 	return lines
 end
 function inbox.panel(t, item)
-	local summary = { text = inbox.summary(WC.Style.Ago), wrap = true }
-	if item and item.key == "all" then
+	if not item then return t:Lines({}) end
+	local summary = { text = inbox.summary(t.Ago), wrap = true }
+	if item.key == "all" then
 		local lines = takeAllLines(item)
 		if item.detail ~= summary.text then table.insert(lines, 1, summary) end
 		return t:Lines(lines)
 	end
-	if item and item.cached then
+	if item.cached then
 		local saved = item.cached
 		local lines = { summary, { text = saved.subject or "", wrap = true }, { text = saved.sender or "?", value = saved.read and "Read" or "Unread" } }
 		if (saved.money or 0) > 0 then lines[#lines + 1] = { text = "Money", value = money(saved.money) } end
@@ -384,8 +382,7 @@ function inbox.panel(t, item)
 		if (saved.attached or 0) > 0 then lines[#lines + 1] = { text = "Attachments", value = tostring(saved.attached) } end
 		return t:Lines(lines)
 	end
-	local m = item and item.m
-	if not m then return t:Lines({}) end
+	local m = item.m
 	t:Form(item.ident, m.subject or m.sender or "Mail", item.fields)
 	local lines = mailLines(t, m, item.tip ~= nil)
 	table.insert(lines, 1, summary)

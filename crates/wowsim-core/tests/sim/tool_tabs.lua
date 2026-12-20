@@ -81,6 +81,26 @@ assert(show("Errands"))
 TICK(1)
 assert(show("Counter"))
 checkAge()
+-- A cached letter's panel shares the front door's age tracking. Returning
+-- before the label changes must not even enumerate the saved letters.
+local snapshot = WowCompanionMarketDB.mailSeen[WC.Trade.Me()]
+snapshot.letters = {{ sender="Bank", subject="Delivery" }}
+snapshot.at = time() - 89
+WC.Send("MAIL_CHANGED")
+local summary, reads
+hooksecurefunc(counter, "Lines", function(_, lines) summary = lines[1] and lines[1].text end)
+counter:Push(WC.MailPlaces.inbox)
+assert(summary:find(WC.Style.Ago(snapshot.at), 1, true))
+assert(show("Errands"))
+reads = 0
+hooksecurefunc(WC.Mail, "Letters", function() reads = reads + 1 end)
+assert(show("Counter"))
+assert(reads == 0, "unchanged Inbox re-read the letters")
+assert(show("Errands"))
+TICK(1)
+assert(show("Counter"))
+assert(summary:find(WC.Style.Ago(snapshot.at), 1, true), summary)
+counter:Pop()
 WC.Pages.Open("errands", {kind="errand", arg=mine})
 assert(errands.list:RowOf(key).chosen)
 local width = counter.detailWidth

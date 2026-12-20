@@ -343,15 +343,30 @@ POSTING, THROTTLED = nil, true
 tool:Draw()
 out.busy_right, out.busy_button = rowOf("sell:4234").right, PRESS_KIND()
 THROTTLED = nil
--- a refusal is the panel's line, while it is news
-REFUSAL = { item = "L4234", text = "The deposit is more than you have", at = NOW }
-tool:Draw()
-local refused
-for _, r in ipairs(REGIONS) do
-	if r.kind == "FontString" and r.text == REFUSAL.text and r:IsVisible() then refused = true end
+-- Sell stops inspecting on hide. On return its panel must re-evaluate both
+-- deadlines even when no message arrived and the chosen stock stayed put.
+do
+	local function visible(words)
+		for _, r in ipairs(REGIONS) do
+			if r.kind == "FontString" and r.text == words and r:IsVisible() then return true end
+		end
+		return false
+	end
+	local function revisit()
+		for _, h in ipairs(PAGE.hooks.OnHide) do h(PAGE) end
+		NOW = NOW + 1
+		show()
+	end
+	REFUSAL = { item = "L4234", text = "The deposit is more than you have", at = NOW - 29 }
+	POSTED = { link = "L4234", how = "failed", said = "Post failed", ended = NOW - 58 }
+	tool:Draw()
+	out.refusal_shown = visible(REFUSAL.text)
+	revisit()
+	assert(not visible(REFUSAL.text) and visible(POSTED.said))
+	revisit()
+	assert(not visible(POSTED.said))
+	NOW, REFUSAL, POSTED = NOW - 2, nil, nil
 end
-out.refusal_shown = refused or false
-REFUSAL = nil
 -- triangle on a row: its Sell page, the post's own values each a row
 tool:Draw()
 out.more_words = pad.menu()[1][1]
