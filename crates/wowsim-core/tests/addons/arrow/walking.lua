@@ -21,6 +21,7 @@ function measure(id)
     local p, runner = Player, Made[#Made]
     p.cont, p.north, p.west, p.speed, p.z = dest.c, dest.x + 70, dest.y, 0, START_Z[id]
     PROVIDED.aim(3000, 0, 0, dest.name, {z=dest.z})
+    local a = WC.Arrow.Display()
     local function frame()
         ARROW_FRAME:OnUpdate(1/60)
         if runner:IsShown() then runner:OnUpdate(1/60) end
@@ -34,25 +35,27 @@ function measure(id)
     local bgTurns, bgDone = 0, false
     WC.Background(function() bgTurns = bgTurns + 1; return bgDone end)
     p.speed = 7
-    local a
-    for i = 1, 80 do local k, v = debug.getupvalue(WC.Arrow.Display, i) if k == "aim" then a = v break end end
     local airborne
     for i=1, 60 do
         local hit = airborne or ROUTES[#ROUTES].lines[1].pts[1]
         local dx, dy = hit.x - p.north, hit.y - p.west
         local d = math.sqrt(dx*dx + dy*dy)
         local step = math.min(d, 7/60)
-        if d > 0 then p.north, p.west = p.north + step*dx/d, p.west + step*dy/d end
-        -- toward a drop's landing (the needle aims over the takeoff's edge at it): falling until there, as the
-        -- game's body would
+        -- Check the published landing against the directed drop before following it.
         local landing
         for _, q in ipairs(a.way and a.way.path or {}) do if q.drop and q.x == hit.x and q.y == hit.y then landing = q end end
+        if landing and not airborne then
+            local drop = WC.Travel.Fall(a.at, p.north, p.west)
+            assert(drop(hit.x, hit.y, false), "published drop did not reach its mapped landing")
+        end
+        if d > 0 then p.north, p.west = p.north + step*dx/d, p.west + step*dy/d end
         p.falling = landing ~= nil and step < d
         airborne = p.falling and landing or nil
         if landing and not p.falling then p.z = landing.z or p.z end
         local w0 = WORK_INSTRUCTIONS()
         frame()
         local fw = WORK_INSTRUCTIONS() - w0
+        assert(ROUTES[#ROUTES].lines, ("%s: route lost on step %d at %.3f, %.3f"):format(dest.name, i, p.north, p.west))
         totalWork = totalWork + fw
         if fw > peakFrame then peakFrame = fw end
     end
