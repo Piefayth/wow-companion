@@ -94,7 +94,7 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
     seed(&inbox::path(addons), inbox::EMPTY)?;
     ownership.retire(&written)?;
     stamp(addons, &build)?;
-    if agents && let Err(err) = crate::stream::maintain(addons, crate::game::identity) {
+    if agents && let Err(err) = crate::stream::maintain(addons) {
         eprintln!("stream maintenance: {err}");
     }
     println!("installed the companion's addons and {SLOTS} slots into {}", addons.display());

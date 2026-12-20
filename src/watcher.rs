@@ -1,32 +1,29 @@
 //! `wow-companion start`: the companion wakes with WoW.
 //!
-//! The tray watcher can outlive many builds. It keeps the path that started it
-//! and uses the executable there for both `run` when Wow.exe appears and
-//! `game-exit` once both have exited. Only the current build handles protocol
-//! state, even after a handover or an update during play.
+//! The tray watcher can outlive many builds. Both `run` when Wow.exe appears
+//! and `game-exit` after WoW and the companion stop use the executable now at
+//! the original path. The watcher never writes wire state from its own copy.
 //!
 //! If the companion crashes while the game runs, it is started again, at most 3
-//! times in 10 minutes; then the watcher gives up until the game is restarted,
+//! times in 10 minutes. Then the watcher gives up until the game is restarted,
 //! and says so in failures.log and on its icon. Whether it stopped cleanly is
 //! lifecycle's exit record, asked of the companion the watcher launched or saw
 //! holding the lock, followed through each hand-over to the copy that record
 //! names (`lifecycle::last`). A hand-over is not a stop, and neither is a clean
 //! exit; the copy handed to stopping before it names itself the holder is.
 //!
-//! It also fetches Blizzard's auction data (src/auctions.rs) for as long as it runs,
-//! game open or not: the companion holds the mic, so it lives only while the game
-//! does. While the game runs it also reads the game's combat log file (src/combatlog.rs).
-//! It commits the player's data every 5 minutes (src/data.rs), for what tools run by hand
-//! wrote.
-//! `stop` and the icon's Quit end the watcher and its background tasks.
+//! The watcher also hosts auctions, combat log reading, player data commits
+//! and extensions. `stop` and the icon's Quit end these with the watcher.
 //!
 //! The watcher owns the tray icon (src/tray.rs) and writes what it is doing to
 //! `status.txt` for the setup window. It runs from a copy in the companion's
 //! bin folder, as `run` does, so the build stays free to rebuild.
 
-use std::{env, fs, io, path::{Path, PathBuf}, process::Command, thread, time::{Duration, Instant}};
-use crate::{lifecycle::{self, Instance}, logfile, tray};
-use std::sync::mpsc;
+mod session;
+pub(crate) use session::GAME_EXIT;
+
+use std::{env, fs, io, path::{Path, PathBuf}, process::Command, sync::mpsc, thread, time::{Duration, Instant}};
+use crate::{game::{self, Identity}, lifecycle::{self, Instance}, logfile, tray};
 use crate::tray::{Choice, Look};
 use wow_companion_settings::{WATCH_SOURCE, platform};
 
@@ -90,26 +87,6 @@ fn launch(source: &Path, game: &platform::Process) -> io::Result<std::process::C
     platform::hide_window(&mut command).spawn()
 }
 
-pub(crate) const GAME_EXIT: &str = "game-exit";
-
-fn game_exit(source: &Path, played: &mut bool, game: bool, busy: bool) -> Option<Command> {
-    *played |= game;
-    if game || busy || !std::mem::take(played) {
-        return None;
-    }
-    let mut command = Command::new(source);
-    platform::hide_window(command.arg(GAME_EXIT).env_remove(WATCH_SOURCE));
-    Some(command)
-}
-
-fn execute(mut command: Command) -> io::Result<()> {
-    let output = command.output()?;
-    if !output.status.success() {
-        return Err(io::Error::other(format!("{}: {}", output.status, String::from_utf8_lossy(&output.stderr).trim())));
-    }
-    Ok(())
-}
-
 fn say(look: Look, tip: &str, said: &mut Option<(Look, String)>) {
     if said.as_ref().is_some_and(|(was, text)| *was == look && text == tip) {
         return;
@@ -129,7 +106,7 @@ fn watch(source: &Path, choices: mpsc::Receiver<Choice>) {
     let mut launched: Option<std::process::Child> = None;
     let mut relaunches: Vec<Instant> = Vec::new();
     let mut was_running = false;
-    let mut played = false;
+    let mut session = session::Session::new(Command::new(source));
     let mut gave_up = false;
     // stopped on purpose (`stop`) while the game runs: not again until it restarts
     let mut quiet = false;
@@ -173,17 +150,23 @@ fn watch(source: &Path, choices: mpsc::Receiver<Choice>) {
             tray::close();
             return;
         }
-        let client = wow_companion_settings::Settings::read().ok().and_then(|settings| {
-            let addons = Path::new(settings.get("addons")?);
-            let crate::game::Identity::Single { pid, .. } = crate::game::identity(addons) else { return None };
-            platform::Process::open(pid)
+        let identity = wow_companion_settings::Settings::read().ok().and_then(|settings| {
+            Some(game::identity(Path::new(settings.get("addons")?)))
         });
+        let client = match identity {
+            Some(Identity::Single { pid, created }) => {
+                session.playing();
+                Instance { pid, started: created }.open()
+            }
+            Some(Identity::None) if !running && launched.is_none() => {
+                if let Err(err) = session.stopped() {
+                    logfile::failed(&format!("watcher: {GAME_EXIT} failed: {err}"));
+                }
+                None
+            }
+            _ => None,
+        };
         let game = client.is_some();
-        if let Some(command) = game_exit(source, &mut played, game, running || launched.is_some())
-            && let Err(err) = execute(command)
-        {
-            logfile::failed(&format!("watcher: game-exit failed: {err}"));
-        }
         if !game {
             // a new game session gets a fresh start
             quiet = false;
