@@ -521,8 +521,6 @@ fn no_scratch_paths() -> Result<()> {
 // A test target imports wc_tickets' test macro exactly when one of its modules uses it.
 fn ticket_gates(files: &Set) -> Result<()> {
     let root_shape = re!(r"^(src/(lib|main)\.rs|src/bin/[^/]+\.rs|tests/[^/]+\.rs|tests/[^/]+/main\.rs)$");
-    let module = re!(r#"((?:#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;"#);
-    let path_attr = re!(r#"#\[path\s*=\s*"([^"]+)"\]"#);
     let test_attr = re!(r"(?m)^\s*#\[test\]");
     let gate = re!(r"(?m)^\s*(#\[cfg\(test\)\]\s*)?#\[macro_use\]\s*extern crate wc_tickets(_macros)?;");
     let mut wrong = Vec::new();
@@ -535,27 +533,8 @@ fn ticket_gates(files: &Set) -> Result<()> {
             f.strip_prefix(package).is_some_and(|rel| root_shape.is_match(rel)) && owned_by(package, f, &packages)
         });
         for root_file in roots {
-            // The target's modules: `mod name;` resolved as rustc does, `#[path]` included.
-            let (mut seen, mut queue, mut tests) = (Set::new(), vec![root_file.clone()], false);
-            while let Some(file) = queue.pop() {
-                if !seen.insert(file.clone()) || !Path::new(&file).is_file() {
-                    continue;
-                }
-                let text = read(&file)?;
-                tests |= test_attr.is_match(&text);
-                let dir = file.rsplit_once('/').map_or("", |(d, _)| d);
-                let stem = file.rsplit('/').next().unwrap().trim_end_matches(".rs");
-                let owns_dir = file == *root_file || stem == "mod";
-                let base = if owns_dir { dir.to_string() } else { join(dir, stem) };
-                for m in module.captures_iter(&text) {
-                    if let Some(p) = path_attr.captures(&m[1]) {
-                        queue.push(join(dir, &p[1]));
-                    } else {
-                        queue.push(join(&base, &format!("{}.rs", &m[2])));
-                        queue.push(join(&base, &format!("{}/mod.rs", &m[2])));
-                    }
-                }
-            }
+            let mut tests = false;
+            crate::rust::visit_target(Path::new(""), root_file, true, |_, text| tests |= test_attr.is_match(text))?;
             if tests != gate.is_match(&read(root_file)?) {
                 wrong.push(format!("{root_file}: {}", if tests { "tests without the gate" } else { "the gate without tests" }));
             }
@@ -568,8 +547,4 @@ fn ticket_gates(files: &Set) -> Result<()> {
 /// Whether `file` belongs to `package` rather than to a package nested inside it.
 fn owned_by(package: &str, file: &str, packages: &[&str]) -> bool {
     !packages.iter().any(|&dir| dir.len() > package.len() && dir.starts_with(package) && file.starts_with(dir))
-}
-
-fn join(dir: &str, rel: &str) -> String {
-    if dir.is_empty() { rel.to_string() } else { format!("{dir}/{rel}") }
 }

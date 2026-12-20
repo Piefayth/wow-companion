@@ -3,7 +3,6 @@ use crate::{graph::Set, source};
 use anyhow::Result;
 use std::path::Path;
 
-pub const SHARED_RANDOM: &str = "crates/wowsim-core/tests/shared/random.rs";
 pub const BINARY: &str = "cargo build --locked --bin wow-companion";
 pub const LINT: &str = "wc-dev lint";
 
@@ -14,8 +13,6 @@ macro_rules! release_test {
 }
 
 pub const WORKSPACE_BUILD: &str = "cargo test --workspace --locked --quiet --no-run";
-pub const DEV: &str =
-    "cargo build --release --locked --manifest-path crates/wc-dev/Cargo.toml --bin wc-dev";
 pub const DEV_PREFIX: &str = release_test!("wc-dev");
 pub const NAV_PREFIX: &str = release_test!("wc-nav");
 pub const ORCH_STACK_BUILD: &str =
@@ -164,19 +161,27 @@ pub const WOWSIM_ALL: [&str; 9] = [
 ];
 
 pub fn shipped_tools() -> impl Iterator<Item = &'static str> {
+    shipped_list("$Tools = @(")
+}
+
+pub fn shipped_docs() -> impl Iterator<Item = &'static str> {
+    shipped_list("$Docs = @(")
+}
+
+fn shipped_list(start: &str) -> impl Iterator<Item = &'static str> {
     include_str!("../../../packaging/shipped.ps1")
-        .split_once("$Tools = @(")
-        .expect("missing tools list")
+        .split_once(start)
+        .expect("missing shipping list")
         .1
         .split_once(')')
-        .expect("unterminated tools list")
+        .expect("unterminated shipping list")
         .0
         .split(',')
         .map(|item| {
             item.trim()
                 .strip_prefix('"')
                 .and_then(|s| s.strip_suffix('"'))
-                .expect("expected a tool path")
+                .expect("expected a shipped path")
         })
 }
 
@@ -226,313 +231,11 @@ pub fn by_area(areas: &Set) -> Vec<&'static str> {
     cargo
 }
 
-fn push_unique(out: &mut Vec<&'static str>, suite: &'static str) {
-    if !out.contains(&suite) {
-        out.push(suite);
-    }
-}
-
-/// Select exact Cargo test targets for the workspace tests that read changed `addon/` files.
-fn addon_workspace_suites(changed: &Set, cargo: &mut Vec<&'static str>) {
-    let any = |pred: fn(&str) -> bool| changed.iter().any(|p| pred(p.as_str()));
-    if any(|p| p == "addon/WowCompanion/Startup.lua" || p.starts_with("addon/WowCompanion_Link/")) {
-        push_unique(cargo, WORKSPACE_LINK);
-    }
-    if any(|p| {
-        p.starts_with("addon/WowCompanion_Agent/") || p == "addon/WowCompanion_Panels/Panel.lua"
-    }) {
-        push_unique(cargo, WORKSPACE_AGENT);
-    }
-    if any(|p| p.starts_with("addon/WowCompanion_Market/")) {
-        push_unique(cargo, WORKSPACE_MARKET);
-    }
-    if any(|p| p == "addon/Harvest/Model.lua") {
-        push_unique(cargo, WORKSPACE_HARVEST);
-    }
-    if any(|p| {
-        p.starts_with("addon/Compendium_Professions/")
-            || p.starts_with("addon/Compendium_EGLink/")
-            || p == "addon/Harvest_Checklist/Claims.lua"
-    }) {
-        push_unique(cargo, WORKSPACE_ITEMS);
-    }
-    if any(|p| {
-        p.starts_with("addon/Compendium_")
-            || p.starts_with("addon/Harvest_Checklist/")
-            || p.starts_with("addon/WowCompanion_Items/")
-            || p.starts_with("addon/WowCompanion_Compendium/")
-    }) {
-        push_unique(cargo, COMPENDIUM_INT);
-    }
-    if any(|p| p.starts_with("addon/WowCompanion/")) {
-        push_unique(cargo, MCP_INT);
-    }
-}
-
-/// Does any edited `addon/` path hit a target's recorded loaded-file list?
-/// A `.toc` edit counts as an edit to every file of that addon.
-fn addon_matches(addon_edits: &[&str], loaded: &Set) -> bool {
-    addon_edits.iter().any(|&edit| {
-        if edit.ends_with(".toc")
-            && let Some((dir, _)) = edit.rsplit_once('/')
-        {
-            let prefix = format!("{dir}/");
-            return loaded.iter().any(|f| f.starts_with(&prefix));
-        }
-        loaded.contains(edit)
-    })
-}
-
-/// Select exact `wowsim-core` test suites for edits in crates it compiles or `addon/`.
-fn wowsim_suites(
-    changed: &Set,
-    wowsim: &[String],
-    cargo: &mut Vec<&'static str>,
-    loaded: &impl Fn(&'static str) -> Option<Set>,
-) {
-    let any = |pred: fn(&str) -> bool| changed.iter().any(|p| pred(p.as_str()));
-    let core_rust = changed.iter().any(|p| {
-        let p = p.as_str();
-        wowsim.iter().any(|c| p.starts_with(c.as_str()))
-            && !p.starts_with("crates/wowsim-core/tests/addons/")
-            && !p.starts_with("crates/wowsim-core/tests/agent/")
-            && !p.starts_with("crates/wowsim-core/tests/market/")
-            && !p.starts_with("crates/wowsim-core/tests/checklist/")
-            && !p.starts_with("crates/wowsim-core/tests/client/")
-            && !p.starts_with("crates/wowsim-core/tests/sim/")
-            && !matches!(
-                p,
-                "crates/wowsim-core/tests/checklist_growth.rs"
-                    | "crates/wowsim-core/tests/engine.rs"
-                    | "crates/wowsim-core/tests/lua.rs"
-            )
-    });
-    if core_rust {
-        for s in WOWSIM_ALL {
-            push_unique(cargo, s);
-        }
-        return;
-    }
-    let addon_edits: Vec<&str> = changed
-        .iter()
-        .map(String::as_str)
-        .filter(|p| p.starts_with("addon/"))
-        .collect();
-    if !addon_edits.is_empty() {
-        for suite in WOWSIM_ADDON_SUITES {
-            if loaded(suite).is_none_or(|files| addon_matches(&addon_edits, &files)) {
-                push_unique(cargo, suite);
-            }
-        }
-    }
-    if any(|p| p.starts_with("crates/wowsim-core/tests/addons/")) {
-        push_unique(cargo, ADDONS);
-    }
-    if any(|p| p.starts_with("crates/wowsim-core/tests/agent/")) {
-        push_unique(cargo, AGENT);
-    }
-    if any(|p| p.starts_with("crates/wowsim-core/tests/market/")) {
-        push_unique(cargo, MARKET);
-    }
-    if any(|p| {
-        p.starts_with("crates/wowsim-core/tests/checklist/")
-            || p == "crates/wowsim-core/tests/checklist_growth.rs"
-    }) {
-        push_unique(cargo, CHECKLIST);
-    }
-    if any(|p| matches!(p, "crates/wowsim-core/tests/engine.rs" | "crates/wowsim-core/tests/lua.rs"))
-    {
-        push_unique(cargo, WOWSIM_UNIT);
-    }
-    if any(|p| {
-        p.starts_with("crates/wowsim-core/tests/client/")
-            || p.starts_with("crates/wowsim-core/tests/sim/")
-    }) {
-        for s in [WOWSIM_UI, THIRDPARTY, STREAM, LATENCY] {
-            push_unique(cargo, s);
-        }
-    }
-}
-
-/// Lint every nonempty change. Select tests by source and runtime inputs. Run a WoWSim
-/// addon target if its recorded loaded-file list is missing or stale.
-pub fn affected_checks(
-    changed: &Set,
-    loaded: impl Fn(&'static str) -> Option<Set>,
-) -> Vec<&'static str> {
-    if changed.is_empty() {
-        return Vec::new();
-    }
-    let any = |pred: fn(&str) -> bool| changed.iter().any(|p| pred(p.as_str()));
-    // A change inside a crate that a package compiles (its manifests' path dependencies).
-    let within = |crates: &[String]| changed.iter().any(|p| crates.iter().any(|c| p.starts_with(c.as_str())));
-    let (companion, setup, dev, orch, tickets, nav, wowsim) = (
-        crate::rust::compiled_by("Cargo.toml"),
-        crate::rust::compiled_by("crates/setup/Cargo.toml"),
-        crate::rust::compiled_by("crates/wc-dev/Cargo.toml"),
-        crate::rust::compiled_by("crates/wc-orch/Cargo.toml"),
-        crate::rust::compiled_by("crates/wc-tickets/Cargo.toml"),
-        crate::rust::compiled_by("crates/wc-nav/Cargo.toml"),
-        crate::rust::compiled_by("crates/wowsim-core/Cargo.toml"),
-    );
-    // Any tracked file can contain a repository reference or be a plant target.
-    let mut cargo = vec![LINT];
-    let full_workspace = within(&companion)
-        || any(|p| {
-            p.starts_with("src/")
-                || p.starts_with("tests/")
-                || p.starts_with("packaging/")
-                || p.starts_with("tools/")
-                || matches!(
-                    p,
-                    SHARED_RANDOM
-                        | "crates/wowsim-core/tests/agent/sandbox.lua"
-                        | "crates/wowsim-core/src/bin/storyboard/draft.json"
-                        | "Cargo.toml"
-                        | "Cargo.lock"
-                        | ".mcp.json"
-                        | ".codex/config.toml"
-                        | ".agents/plugins/wc/mcp_config.json"
-                )
-        });
-    if full_workspace {
-        push_unique(&mut cargo, WORKSPACE);
-    } else if any(|p| p.starts_with("addon/")) {
-        addon_workspace_suites(changed, &mut cargo);
-    }
-    let shipped_tool = shipped_tools().any(|path| changed.contains(path));
-    if shipped_tool || within(&dev) || any(|p| p == "packaging/shipped.ps1") {
-        push_unique(&mut cargo, DEV_UNIT);
-    }
-    if within(&companion)
-        || any(|p| {
-            p.starts_with("packaging/")
-                || p.starts_with("addon/")
-                || p.starts_with("src/")
-                || p == "crates/wc-dev/tests/shipping.rs"
-        })
-    {
-        push_unique(&mut cargo, SHIPPING);
-    }
-    if within(&dev) {
-        push_unique(&mut cargo, CLI);
-    }
-    if within(&tickets) {
-        push_unique(&mut cargo, TICKETS);
-    }
-    if within(&orch) {
-        push_unique(&mut cargo, ORCH);
-        push_unique(&mut cargo, ORCH_STACK);
-    }
-    if within(&nav)
-        || any(|p| {
-            p.starts_with("addon/WowCompanion_Nav/")
-                || p.starts_with("addon/WowCompanion_Travel/")
-                || p.starts_with("addon/WowCompanion_Walk")
-                || matches!(
-                    p,
-                    "addon/WowCompanion/Background.lua" | "addon/WowCompanion/Startup.lua"
-                )
-        })
-    {
-        for s in NAV_ALL {
-            push_unique(&mut cargo, s);
-        }
-    } else if any(|p| {
-        p.starts_with("addon/WowCompanion_Pins/")
-            || p.starts_with("addon/Harvest_Checklist/")
-            || p == "addon/WowCompanion/Nav.lua"
-    }) {
-        push_unique(&mut cargo, NAVIGATION);
-    }
-    if within(&setup) {
-        push_unique(&mut cargo, SETUP);
-    }
-    if within(&wowsim) || any(|p| p.starts_with("addon/")) {
-        wowsim_suites(changed, &wowsim, &mut cargo, &loaded);
-    }
-    if any(|p| {
-        p.starts_with("tools/channel_traces/")
-            || matches!(
-                p,
-                "docs/api-1.60.1-signatures.txt" | "crates/wc-nav/audit_manifest.json"
-            )
-    }) {
-        push_unique(&mut cargo, ADDONS);
-    }
-    if any(|p| {
-        matches!(
-            p,
-            "tools/data_coverage_allow.txt" | "tools/luagame_ui.lua" | "src/mcp/live/place.lua"
-        )
-    }) {
-        push_unique(&mut cargo, CHECKLIST);
-    }
-    if any(|p| {
-        matches!(
-            p,
-            "tools/luagame_ui.lua"
-                | "docs/api-1.60.1-signatures.txt"
-                | "docs/trials/market-search-trial.lua"
-                | "docs/trials/market-search.md"
-                | "docs/ui-taste.json"
-        )
-    }) {
-        push_unique(&mut cargo, CLIENT);
-    }
-    // Root companion binary edits only affect simulator tests that actually launch wow-companion.exe.
-    let companion_code = within(&companion) || any(|p| p.starts_with("src/"));
-    if companion_code {
-        if !cargo.contains(&CLIENT) {
-            push_unique(&mut cargo, STREAM);
-        }
-        if !cargo.contains(&MARKET) {
-            push_unique(&mut cargo, MARKET_TOOLS);
-        }
-        if !cargo.contains(&AGENT) {
-            push_unique(&mut cargo, AGENT_PERM);
-        }
-    }
-    if shipped_tool
-        || any(|p| {
-            p.starts_with("agent/")
-                || matches!(
-                    p,
-                    "src/settings_page.rs"
-                        | "src/commands.rs"
-                        | "tools/panel_contract.txt"
-                        | "docs/proposals/agent-panel.md"
-                        | "docs/ui-style.md"
-                        | "tools/luagame_ui.lua"
-                        | "docs/api-1.60.1-signatures.txt"
-                )
-        })
-    {
-        cargo.retain(|&s| s != AGENT_PERM);
-        push_unique(&mut cargo, AGENT);
-    }
-    if any(|p| {
-        p.starts_with("agent/")
-            || matches!(
-                p,
-                "docs/proposals/ah-trading.md"
-                    | "docs/api-1.60.1-signatures.txt"
-                    | "tools/luagame_ui.lua"
-            )
-    }) {
-        cargo.retain(|&s| s != MARKET_TOOLS);
-        push_unique(&mut cargo, MARKET);
-    } else if any(|p| p.starts_with("tools/")) && !cargo.contains(&MARKET) {
-        // tools::source_ownership scans tools/**/*.py and tools/game.py.
-        push_unique(&mut cargo, MARKET_TOOLS);
-    }
-    cargo
-}
-
 pub const WOWSIM_EXE: &str = "crates/wowsim-core/target/release/wowsim.exe";
+pub const COMPANION_PATH: &str = "target/debug/wow-companion.exe";
 pub const PREBUILT: [(&str, &str); 2] = [
     ("WC_WOWSIM_EXE", WOWSIM_EXE),
-    (COMPANION_EXE, "target/debug/wow-companion.exe"),
+    (COMPANION_EXE, COMPANION_PATH),
 ];
 
 pub const SHARED_BASE: &str = "probe-windows-findings";

@@ -35,6 +35,7 @@ mod rules;
 mod rust;
 mod scan;
 mod seams;
+mod shipping;
 mod sim_gaps;
 mod source;
 mod suites;
@@ -441,7 +442,7 @@ fn check(cmd: Command) -> Result<bool> {
             )?;
         }
         if let Some(paths) = changed {
-            impact::analyze(&index, paths?)
+            impact::analyze(&index, paths?)?
                 .print(matches!(cmd, Command::Impact { json: true, .. }))?;
         }
     }

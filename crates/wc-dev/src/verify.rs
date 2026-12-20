@@ -1,4 +1,6 @@
 //! Prepare shared builds once, then run every check as the machine's CPU tickets allow.
+mod inputs;
+use inputs::{Inputs, Repo};
 #[cfg(test)]
 mod tests;
 use crate::{
@@ -7,9 +9,9 @@ use crate::{
     graph::Set,
     rust, source,
     suites::{
-        self, ADDONS, AGENT, AGENT_PERM, BINARY, CHECKLIST, CLI, CLIENT, COMPENDIUM_INT, DEV,
-        DEV_PREFIX, DEV_UNIT, GUIDES, LATENCY, LINT, MARKET, MARKET_TOOLS, MCP_INT, NAV_CORE,
-        NAV_PREFIX, NAV_TRAVEL, ORCH, ORCH_STACK, ORCH_STACK_BUILD, SHIPPING, SIM_UI, STREAM,
+        self, ADDONS, AGENT, AGENT_PERM, BINARY, CHECKLIST, CLIENT, COMPENDIUM_INT,
+        DEV_PREFIX, GUIDES, LATENCY, LINT, MARKET, MARKET_TOOLS, MCP_INT, NAV_CORE,
+        NAV_PREFIX, NAV_TRAVEL, ORCH, ORCH_STACK, ORCH_STACK_BUILD, SIM_UI, STREAM,
         THIRDPARTY, WORKBENCH, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_BUILD,
         WORKSPACE_HARVEST, WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET, WOWSIM_ADDON_SUITES,
         WOWSIM_PREFIX, WOWSIM_UI, WOWSIM_UNIT, by_area,
@@ -61,7 +63,7 @@ pub struct Options {
 }
 
 const LOCAL_CACHE: &str = "target/verify";
-const PASS_VERSION: &str = "verify-pass-v4";
+const PASS_VERSION: &str = "verify-pass-v5";
 const ADDON_DEPS_ENV: &str = "WC_ADDON_DEPS";
 const ADDON_DEPS_ROOT_ENV: &str = "WC_ADDON_DEPS_ROOT";
 
@@ -129,7 +131,7 @@ fn scoped_no_run(prefix: &str, checks: &[&str]) -> String {
 fn prerequisites(name: &str, prepare: &[(PrepKind, String)]) -> Vec<PrepKind> {
     let mut deps = Vec::new();
     let has = |k: PrepKind| prepare.iter().any(|(kind, _)| *kind == k);
-    if (name == LINT || is_dev_test(name)) && has(PrepKind::Dev) {
+    if is_dev_test(name) && has(PrepKind::Dev) {
         deps.push(PrepKind::Dev);
     }
     if (needs_binary(name) || is_workspace_check(name)) && has(PrepKind::Companion) {
@@ -183,12 +185,8 @@ impl Plan {
     fn new(checks: Vec<&'static str>) -> Self {
         let mut prepare = Vec::new();
         let dev_checks: Vec<_> = checks.iter().copied().filter(|s| is_dev_test(s)).collect();
-        // Cargo builds wc-dev.exe for integration tests. Lint can use that same build.
-        let lint = checks.contains(&LINT);
-        if dev_checks.len() >= 2 || (lint && dev_checks.iter().any(|&s| s != DEV_UNIT)) {
+        if dev_checks.len() >= 2 {
             prepare.push((PrepKind::Dev, scoped_no_run(DEV_PREFIX, &dev_checks)));
-        } else if lint {
-            prepare.push((PrepKind::Dev, DEV.to_owned()));
         }
         let ws_checks: Vec<_> =
             checks.iter().copied().filter(|s| is_workspace_check(s)).collect();
@@ -471,112 +469,15 @@ impl FileHasher {
     }
 }
 
-fn manifest_of(name: &str) -> PathBuf {
-    if name == ORCH_STACK {
-        return PathBuf::from("crates/wc-orch/Cargo.toml");
-    }
-    let tokens: Vec<&str> = name.split_whitespace().collect();
-    tokens
-        .windows(2)
-        .find(|w| w[0] == "--manifest-path")
-        .map(|w| PathBuf::from(w[1]))
-        .unwrap_or_else(|| PathBuf::from("Cargo.toml"))
+fn affected(repo: &mut Repo, changed: &Set, cache: &Path) -> Result<Vec<&'static str>> {
+    repo.affected(changed, |name, inputs, repo| {
+        load_addon_deps(cache, &inputs.addon_key(name, repo)?)
+    })
 }
 
-fn collect_crate_dir(
-    base: &Path,
-    is_root: bool,
-    hasher: &FileHasher,
-    out: &mut Vec<PathBuf>,
-) -> Option<()> {
-    if is_root {
-        // The repo root also holds non-crate trees (addon/, docs/, tools/, crates/);
-        // collect only its own source/test trees, manifests, and build.rs inputs.
-        for sub in ["src", "tests", "examples"] {
-            let dir = base.join(sub);
-            if dir.is_dir() {
-                out.extend(hasher.list(&dir, "").ok()?);
-            }
-        }
-        for top in ["Cargo.toml", "Cargo.lock", "build.rs", "addon/Harvest/Model.lua"] {
-            let f = base.join(top);
-            if f.is_file() {
-                out.push(f);
-            }
-        }
-        return Some(());
-    }
-    // Every non-target file inside a crate directory (Rust, C/C++ native sources in src/, cpp/,
-    // recast/, fixtures, manifests, build.rs) is an input to that crate.
-    for entry in fs::read_dir(base).ok()? {
-        let entry = entry.ok()?;
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with('.') || name == "target" {
-            continue;
-        }
-        let path = entry.path();
-        let kind = entry.file_type().ok()?;
-        if kind.is_dir() {
-            out.extend(hasher.list(&path, "").ok()?);
-        } else if kind.is_file() {
-            out.push(path);
-        }
-    }
-    Some(())
-}
-
-fn collect_crate_sources(manifest: &Path, include_dev: bool, hasher: &FileHasher) -> Option<Vec<PathBuf>> {
-    let roots = rust::crate_roots_with_dev(manifest, include_dev).ok()?;
-    let included = rust::crate_included_files(&roots).ok()?;
-    let mut files = Vec::new();
-    for root in &roots {
-        let base = if root.is_empty() {
-            PathBuf::new()
-        } else {
-            PathBuf::from(root)
-        };
-        collect_crate_dir(&base, root.is_empty(), hasher, &mut files)?;
-    }
-    for inc in included {
-        let p = PathBuf::from(inc);
-        if p.is_file() {
-            files.push(p);
-        }
-    }
-    Some(files)
-}
-
-fn collect_dir_files(dir: &Path, exts: &[&str], hasher: &FileHasher, out: &mut Vec<PathBuf>) -> Option<()> {
-    if !dir.is_dir() {
-        return Some(());
-    }
-    if exts.is_empty() {
-        out.extend(hasher.list(dir, "").ok()?);
-    } else {
-        for ext in exts {
-            out.extend(hasher.list(dir, ext).ok()?);
-        }
-    }
-    Some(())
-}
-
-/// Select checks for `changed`, routing `addon/` edits via each WoWSim target's recorded
-/// loaded-file list keyed by `cargo_suite_digest(suite, None, &hasher)`.
-pub(crate) fn affected_checks(changed: &Set) -> Vec<&'static str> {
-    let has_addon = changed.iter().any(|p| p.starts_with("addon/"));
-    let (cache, keys) = if has_addon {
-        let hasher = FileHasher::default();
-        let keys: HashMap<&'static str, [u8; 32]> = WOWSIM_ADDON_SUITES
-            .iter()
-            .copied()
-            .filter_map(|suite| Some((suite, cargo_suite_digest(suite, None, &hasher)?)))
-            .collect();
-        (pass_cache_dir(), keys)
-    } else {
-        (PathBuf::new(), HashMap::new())
-    };
-    suites::affected_checks(changed, |suite| load_addon_deps(&cache, keys.get(suite)?))
+pub(crate) fn affected_checks(changed: &Set) -> Result<Vec<&'static str>> {
+    let cache = pass_cache_dir();
+    affected(&mut Repo::new(Path::new("."), cache.clone(), changed)?, changed, &cache)
 }
 
 fn player_root() -> Option<PathBuf> {
@@ -699,15 +600,6 @@ fn ui_pack(env: &Environment) -> Option<PathBuf> {
     path.is_dir().then_some(path)
 }
 
-fn addon_deps_files(repo: &Path, name: &str, hasher: &FileHasher) -> Option<Vec<PathBuf>> {
-    let manifest = repo.join(manifest_of(name));
-    let mut files = collect_crate_sources(&manifest, true, hasher)?;
-    collect_dir_files(&repo.join("addon"), &["toc"], hasher, &mut files)?;
-    files.sort();
-    files.dedup();
-    Some(files)
-}
-
 fn hash_suite_inputs(
     name: &str,
     mut files: Vec<PathBuf>,
@@ -746,211 +638,46 @@ fn hash_suite_inputs(
     Some(h.finalize().into())
 }
 
-/// Content-addressed digest for `name`:
-/// - `Some(env)`: full pass-cache digest (crate sources + runtime inputs including addon bodies +
-///   `rustc` + declared environment); returns `None` if `name`'s runtime inputs extend outside the digest.
-/// - `None`: loaded-addon `.d` digest (that target's crate sources + addon `.toc` manifests only,
-///   never addon bodies, so addon edits cannot invalidate the loaded-file list).
-fn cargo_suite_digest(name: &str, env: Option<&Environment>, hasher: &FileHasher) -> Option<[u8; 32]> {
-    let Some(env) = env else {
-        let files = addon_deps_files(Path::new(""), name, hasher)?;
-        return hash_suite_inputs(name, files, blake3::Hasher::new().finalize().as_bytes(), None, hasher);
-    };
-    if matches!(name, LINT | THIRDPARTY | CLIENT | NAV_TRAVEL) {
-        return None;
-    }
-    let manifest = manifest_of(name);
-    let mut files = collect_crate_sources(&manifest, true, hasher)?;
+fn cargo_suite_digest(name: &str, inputs: &Inputs, env: &Environment, hasher: &FileHasher) -> Option<[u8; 32]> {
+    let mut files: Vec<PathBuf> = inputs.files().into_iter().map(PathBuf::from).collect();
     let mut extra = blake3::Hasher::new();
-
-    if needs_binary(name) {
-        files.extend(collect_crate_sources(Path::new("Cargo.toml"), false, hasher)?);
-    }
-
     match name {
-        DEV_UNIT => {
-            files.extend(suites::shipped_tools().map(PathBuf::from));
-            files.push(PathBuf::from("packaging/shipped.ps1"));
+        LINT | THIRDPARTY | CLIENT | NAV_TRAVEL => return None,
+        NAV_CORE => {
+            let fl = player_root()?.join("addons/WowCompanion_Preferences/FieldLap.lua");
+            hash_optional_file(&mut extra, "fieldlap", &fl, hasher)?;
         }
-        CLI => {
-            files.extend(suites::shipped_tools().map(PathBuf::from));
-            files.push(PathBuf::from("packaging/shipped.ps1"));
-            collect_dir_files(Path::new("addon"), &["toc", "lua"], hasher, &mut files)?;
-            collect_dir_files(Path::new("src"), &["rs"], hasher, &mut files)?;
-            collect_dir_files(Path::new("tools"), &["py"], hasher, &mut files)?;
-            files.push(PathBuf::from("tools/panel_contract.txt"));
-        }
-        SHIPPING => {
-            collect_dir_files(Path::new("packaging"), &[], hasher, &mut files)?;
-            collect_dir_files(Path::new("THIRD-PARTY-LICENSES"), &[], hasher, &mut files)?;
-            let tracked = source::git(&["ls-files", "-z"]).ok()?;
-            extra.update(b"tracked\0");
-            extra.update(tracked.as_bytes());
-            for path in tracked.split_terminator('\0') {
-                if path.starts_with("addon/WowCompanion_Link/Stream/") {
-                    continue;
-                }
-                let p = Path::new(path);
-                if p.is_file() {
-                    files.push(p.to_path_buf());
-                }
+        WORKSPACE | COMPENDIUM_INT => {
+            if wow_companion_settings::made_dir().is_ok_and(|p| p.join("status").exists()) {
+                return None;
             }
+            extra.update(b"status-absent\0");
         }
-        n if is_nav(n) => {
-            collect_dir_files(Path::new("addon"), &["lua", "toc"], hasher, &mut files)?;
-            if n == NAV_CORE {
-                let fl = player_root()?.join("addons/WowCompanion_Preferences/FieldLap.lua");
-                hash_optional_file(&mut extra, "fieldlap", &fl, hasher)?;
-            }
-        }
-        n if is_workspace_check(n) => {
-            files.push(suites::SHARED_RANDOM.into());
-            for f in [
-                ".mcp.json",
-                ".codex/config.toml",
-                ".agents/plugins/wc/mcp_config.json",
-                "crates/wowsim-core/tests/agent/sandbox.lua",
-                "crates/wowsim-core/src/bin/storyboard/draft.json",
-            ] {
-                let p = PathBuf::from(f);
-                if p.is_file() {
-                    files.push(p);
-                }
-            }
-            match n {
-                WORKSPACE_LINK => {
-                    files.push(PathBuf::from("addon/WowCompanion/Startup.lua"));
-                    collect_dir_files(Path::new("addon/WowCompanion_Link"), &["lua"], hasher, &mut files)?;
-                }
-                WORKSPACE_AGENT => {
-                    collect_dir_files(Path::new("addon/WowCompanion_Agent"), &["lua"], hasher, &mut files)?;
-                    files.push(PathBuf::from("addon/WowCompanion_Panels/Panel.lua"));
-                }
-                WORKSPACE_MARKET => {
-                    collect_dir_files(Path::new("addon/WowCompanion_Market"), &["lua"], hasher, &mut files)?;
-                }
-                WORKSPACE_HARVEST => {}
-                WORKSPACE_ITEMS => {
-                    collect_dir_files(Path::new("addon/Compendium_Professions"), &["lua"], hasher, &mut files)?;
-                    collect_dir_files(Path::new("addon/Compendium_EGLink"), &["lua", "toc"], hasher, &mut files)?;
-                    files.push(PathBuf::from("addon/Harvest_Checklist/Claims.lua"));
-                }
-                COMPENDIUM_INT => {
-                    collect_dir_files(Path::new("addon"), &["lua", "toc"], hasher, &mut files)?;
-                    // `availability(None)` reads `%LOCALAPPDATA%\wow-companion\status` if present.
-                    if let Ok(made) = wow_companion_settings::made_dir() {
-                        let status = made.join("status");
-                        if status.exists() {
-                            return None;
-                        }
-                        extra.update(b"status-absent\0");
-                    }
-                }
-                MCP_INT => {
-                    collect_dir_files(Path::new("agent"), &[], hasher, &mut files)?;
-                    collect_dir_files(Path::new("addon/WowCompanion"), &[], hasher, &mut files)?;
-                    collect_dir_files(Path::new("tools"), &[], hasher, &mut files)?;
-                }
-                WORKSPACE => {
-                    // Workspace tests read across addon/, agent/, tools/, and packaging/.
-                    let tracked = source::git(&["ls-files", "-z"]).ok()?;
-                    extra.update(b"tracked\0");
-                    extra.update(tracked.as_bytes());
-                    for path in tracked.split_terminator('\0') {
-                        let p = Path::new(path);
-                        if p.is_file() {
-                            files.push(p.to_path_buf());
-                        }
-                    }
-                    if let Ok(made) = wow_companion_settings::made_dir()
-                        && made.join("status").exists()
-                    {
-                        return None;
-                    }
-                }
-                _ => return None,
-            }
-        }
-        WOWSIM_UNIT => {}
-        ADDONS => {
-            collect_dir_files(Path::new("addon"), &[], hasher, &mut files)?;
-            collect_dir_files(Path::new("tools/channel_traces"), &[], hasher, &mut files)?;
-            files.push(PathBuf::from("docs/api-1.60.1-signatures.txt"));
+        ADDONS | WOWSIM_UNIT => {
             let ui_rev = source::git_at(&ui::interface().ok()?, &["rev-parse", "HEAD"]).ok()?;
             extra.update(ui_rev.trim().as_bytes());
-            let inc = player_root()?.join("addons/WowCompanion_Preferences/ArrowIncidents.lua");
-            hash_optional_file(&mut extra, "arrow-incidents", &inc, hasher)?;
-        }
-        AGENT | AGENT_PERM => {
-            files.extend(hasher.ui_files(env)?);
-            collect_dir_files(Path::new("addon"), &["lua", "toc"], hasher, &mut files)?;
-            collect_dir_files(Path::new("agent"), &[], hasher, &mut files)?;
-            collect_dir_files(Path::new("tools"), &[], hasher, &mut files)?;
-            for f in [
-                "docs/proposals/agent-panel.md",
-                "docs/ui-style.md",
-                "docs/api-1.60.1-signatures.txt",
-            ] {
-                files.push(PathBuf::from(f));
-            }
-            files.extend(suites::shipped_tools().map(PathBuf::from));
-        }
-        MARKET | MARKET_TOOLS => {
-            // `source_ownership` walks addon, src, tools, crates (.py/.rs/.lua).
-            for top in ["addon", "src", "tools", "crates"] {
-                collect_dir_files(Path::new(top), &["lua", "rs", "py", "toc"], hasher, &mut files)?;
-            }
-            collect_dir_files(Path::new("agent"), &["md"], hasher, &mut files)?;
-            for f in [
-                "docs/proposals/ah-trading.md",
-                "docs/api-1.60.1-signatures.txt",
-            ] {
-                files.push(PathBuf::from(f));
+            if name == ADDONS {
+                let inc = player_root()?.join("addons/WowCompanion_Preferences/ArrowIncidents.lua");
+                hash_optional_file(&mut extra, "arrow-incidents", &inc, hasher)?;
             }
         }
-        CHECKLIST => {
-            collect_dir_files(Path::new("addon"), &[], hasher, &mut files)?;
-            for f in [
-                "tools/data_coverage_allow.txt",
-                "tools/luagame_ui.lua",
-                "src/mcp/live/place.lua",
-            ] {
-                files.push(PathBuf::from(f));
-            }
-            hash_checklist_externals(&mut extra, hasher)?;
-        }
-        SIM_UI | WORKBENCH | GUIDES | STREAM | WOWSIM_UI | LATENCY => {
-            files.extend(hasher.ui_files(env)?);
-            collect_dir_files(Path::new("addon"), &[], hasher, &mut files)?;
-            collect_dir_files(Path::new("docs/trials"), &[], hasher, &mut files)?;
-            for f in ["docs/api-1.60.1-signatures.txt", "docs/ui-taste.json"] {
-                files.push(PathBuf::from(f));
-            }
-        }
+        CHECKLIST => hash_checklist_externals(&mut extra, hasher)?,
+        AGENT | SIM_UI | WORKBENCH | GUIDES | STREAM | WOWSIM_UI | LATENCY => files.extend(hasher.ui_files(env)?),
         _ => {}
     }
-
     hash_suite_inputs(name, files, extra.finalize().as_bytes(), Some(env), hasher)
 }
 
+const STACK_EXES: [&str; 2] = [
+    "crates/wc-orch/target/release/wc-orch.exe",
+    "crates/wc-orch/target/release/examples/stack_test.exe",
+];
+
 fn prepare_fresh(name: &str) -> bool {
     match name {
-        DEV => binary_fresh(
-            Path::new("crates/wc-dev/target/release/wc-dev.exe"),
-            Path::new("crates/wc-dev/Cargo.toml"),
-        ),
-        BINARY => binary_fresh(
-            Path::new("target/debug/wow-companion.exe"),
-            Path::new("Cargo.toml"),
-        ),
-        ORCH_STACK_BUILD => {
-            let manifest = Path::new("crates/wc-orch/Cargo.toml");
-            binary_fresh(Path::new("crates/wc-orch/target/release/wc-orch.exe"), manifest)
-                && binary_fresh(
-                    Path::new("crates/wc-orch/target/release/examples/stack_test.exe"),
-                    manifest,
-                )
-        }
+        BINARY => binary_fresh(Path::new(suites::COMPANION_PATH), Path::new("Cargo.toml")),
+        ORCH_STACK_BUILD => STACK_EXES.iter()
+            .all(|p| binary_fresh(Path::new(p), Path::new("crates/wc-orch/Cargo.toml"))),
         _ => false,
     }
 }
@@ -959,21 +686,18 @@ fn binary_fresh(exe: &Path, manifest: &Path) -> bool {
     let Ok(roots) = rust::crate_roots(manifest) else {
         return false;
     };
-    let mut extra = Vec::new();
+    let dir = manifest.parent().unwrap();
+    let mut extra = vec![dir.join("Cargo.lock")];
     for root in roots {
-        let base = if root.is_empty() {
-            PathBuf::from(".")
-        } else {
-            PathBuf::from(root)
-        };
-        for top in ["Cargo.toml", "Cargo.lock", "build.rs"] {
+        let base = Path::new(&root);
+        for top in ["Cargo.toml", "build.rs"] {
             let f = base.join(top);
             if f.is_file() {
                 extra.push(f);
             }
         }
     }
-    fresh::binary_fresh(exe, &extra)
+    fresh::binary_fresh(exe, dir, &extra)
 }
 
 type Environment = BTreeMap<String, String>;
@@ -990,13 +714,12 @@ fn command(name: &str, env: &Environment) -> Result<Command> {
         return Ok(cmd);
     }
     if name == ORCH_STACK {
-        let mut cmd = Command::new("crates/wc-orch/target/release/examples/stack_test.exe");
+        let mut cmd = Command::new(STACK_EXES[1]);
         cmd.env_clear().envs(env);
         return Ok(cmd);
     }
     ensure!(name == LINT, "unknown check {name}");
-    // Lint uses the executable built from this checkout.
-    let mut cmd = Command::new("crates/wc-dev/target/release/wc-dev.exe");
+    let mut cmd = Command::new(env::current_exe()?);
     cmd.arg("lint").env_clear().envs(env);
     Ok(cmd)
 }
@@ -1057,7 +780,7 @@ fn check(
     env: &Environment,
     cache_dir: &Path,
     precomputed: Option<[u8; 32]>,
-    deps_key: Option<[u8; 32]>,
+    record: Option<(&Repo, Inputs)>,
 ) -> Result<State> {
     if !opts.no_cache && !opts.strict && prepare_fresh(name) {
         println!("same {name} (fresh)");
@@ -1070,10 +793,16 @@ fn check(
     let filtered = !opts.filter.is_empty() && opts.suite.map(suites::Suite::command) == Some(name);
     let mut cmd = if filtered {
         filtered_command(name, env, &opts.filter, &scratch)?
+    } else if record.is_some() && name.starts_with("cargo ") {
+        let (target, filter) = name.split_once(" -- ").unwrap_or((name, ""));
+        let mut cmd = command(target, env)?;
+        cmd.arg("--message-format=json-render-diagnostics");
+        if !filter.is_empty() { cmd.arg("--").args(filter.split_whitespace()); }
+        cmd
     } else {
         command(name, env)?
     };
-    let deps_log = if deps_key.is_some() {
+    let deps_log = if record.is_some() && WOWSIM_ADDON_SUITES.contains(&name) {
         Some(attach_addon_deps(&mut cmd, &scratch)?)
     } else {
         None
@@ -1100,36 +829,41 @@ fn check(
         println!("{}", wc_tickets::overtime(std::ffi::OsStr::new(name)));
     }
     if !ok || filtered {
-        println!("{}", String::from_utf8_lossy(&fs::read(log)?).trim_end());
-    }
-    if ok
-        && let (Some(key), Some(path)) = (deps_key, deps_log)
-    {
-        let files = read_addon_deps_log(&path)
-            .with_context(|| format!("addon deps recording for {name}"))?;
-        save_addon_deps(cache_dir, key, files)?;
-    }
-    if let Some(digest) = precomputed {
-        let cpath = pass_cache_path(cache_dir, &digest);
-        if ok {
-            let pass = CargoPass {
-                digest,
-                stats,
-                when: SystemTime::now(),
-            };
-            let publish_scratch = Scratch::new(cache_dir)?;
-            publish_scratch.publish(&cpath, &serde_json::to_vec(&pass)?)?;
-            return Ok(State::Ok);
+        let bytes = fs::read(&log)?;
+        for line in String::from_utf8_lossy(&bytes).lines() {
+            if filtered || !line.starts_with(r#"{"reason":"#) {
+                println!("{line}");
+            }
         }
-        let _ = fs::remove_file(cpath);
+    }
+    if !ok {
+        if let Some(digest) = precomputed {
+            let _ = fs::remove_file(pass_cache_path(cache_dir, &digest));
+        }
         return Ok(State::Fail);
     }
-
-    Ok(if ok { State::Ok } else { State::Fail })
+    if let Some((repo, mut inputs)) = record {
+        inputs.record(name, &log)?;
+        if let Some(path) = deps_log {
+            let files = read_addon_deps_log(&path)
+                .with_context(|| format!("addon deps recording for {name}"))?;
+            if let Some(key) = inputs.addon_key(name, repo) {
+                save_addon_deps(cache_dir, key, files.clone())?;
+            }
+            inputs.addons(files);
+        }
+        if inputs.recorded() && let Some(digest) = cargo_suite_digest(name, &inputs, env, repo.hasher()) {
+            let pass = CargoPass { digest, stats, when: SystemTime::now() };
+            Scratch::new(cache_dir)?.publish(&pass_cache_path(cache_dir, &digest), &serde_json::to_vec(&pass)?)?;
+        }
+    }
+    Ok(State::Ok)
 }
 
 pub fn run(opts: Options) -> Result<bool> {
     let start = Instant::now();
+    let cache_dir = pass_cache_dir();
+    let mut repo = None;
     let (summary, plan) = if let Some(suite) = opts.suite {
         let name = suite.command();
         ensure!(opts.filter.is_empty() || name != ORCH_STACK, "orch_stack is a standalone program with no test filter");
@@ -1141,10 +875,12 @@ pub fn run(opts: Options) -> Result<bool> {
         (summary, Plan::new(vec![name]))
     } else if opts.changed {
         match suites::changed_paths(Path::new("."), opts.base.as_deref(), opts.head.as_deref()) {
-            Ok((base, files)) => (
-                format!("{} changed paths (base {:.8})", files.len(), base),
-                Plan::new(affected_checks(&files)),
-            ),
+            Ok((base, files)) => {
+                let mut inputs = Repo::new(Path::new("."), cache_dir.clone(), &files)?;
+                let checks = affected(&mut inputs, &files, &cache_dir)?;
+                repo = Some(inputs);
+                (format!("{} changed paths (base {:.8})", files.len(), base), Plan::new(checks))
+            }
             Err(err) => (
                 format!("invalid comparison base ({err}): all"),
                 plan(&["all".into()])?,
@@ -1177,33 +913,37 @@ pub fn run(opts: Options) -> Result<bool> {
     env.insert(contain::UI_RUN.into(), run.path().to_str().context("non-UTF8 run directory")?.into());
     env.remove("WOW_COMPANION_SOURCE_EXE");
     env.remove("WOW_COMPANION_WATCH_SOURCE");
-    which::which("cargo").context("Cargo is required")?;
+    if plan.checks.iter().any(|s| *s != LINT) { which::which("cargo").context("Cargo is required")?; }
     ensure!(
         source::git_at(&ui::interface()?, &["rev-parse", "HEAD"])?.trim()
             == "733304ddcbc8d5253be566457fd2e95f59985d76",
         "Expected the pinned UI source revision from .github/workflows/ci.yml"
     );
 
-    let cache_dir = pass_cache_dir();
-    let hasher = FileHasher::default();
-    let record = !opts.no_cache && opts.filter.is_empty();
-    let checks = if record { plan.checks.as_slice() } else { &[] };
-    let deps_keys: HashMap<_, _> = checks.iter().copied()
-        .filter(|s| WOWSIM_ADDON_SUITES.contains(s))
-        .filter_map(|s| Some((s, cargo_suite_digest(s, None, &hasher)?)))
-        .collect();
-    let digests: HashMap<_, _> = checks.par_iter().copied()
-        .filter_map(|s| Some((s, cargo_suite_digest(s, Some(&env), &hasher)?)))
-        .collect();
+    let mut records = HashMap::new();
+    if !opts.no_cache && opts.filter.is_empty() {
+        if repo.is_none() { repo = Some(Repo::new(Path::new("."), cache_dir.clone(), &Set::new())?); }
+        let repo = repo.as_mut().unwrap();
+        for &name in &plan.checks {
+            if name != LINT {
+                records.insert(name, repo.inputs(name)?);
+            }
+        }
+    }
+    let digests: HashMap<_, _> = records.par_iter().filter_map(|(&name, inputs)| {
+        let repo = repo.as_ref()?;
+        if !inputs.recorded() { return None; }
+        let mut inputs = inputs.clone();
+        if WOWSIM_ADDON_SUITES.contains(&name) {
+            inputs.addons(load_addon_deps(&cache_dir, &inputs.addon_key(name, repo)?)?);
+        }
+        Some((name, cargo_suite_digest(name, &inputs, &env, repo.hasher())?))
+    }).collect();
 
     let mut results: BTreeMap<String, State> = BTreeMap::new();
     let mut remaining = Vec::new();
     for &name in &plan.checks {
-        let deps_ready = deps_keys
-            .get(name)
-            .is_none_or(|k| load_addon_deps(&cache_dir, k).is_some());
         if !opts.strict
-            && deps_ready
             && let Some(digest) = digests.get(name)
             && cached_hit(&cache_dir, name, digest)
         {
@@ -1216,8 +956,8 @@ pub fn run(opts: Options) -> Result<bool> {
     let runnable = Plan::new(remaining);
     let ran = runnable.schedule(|id| {
         let digest = digests.get(id).copied();
-        let deps_key = deps_keys.get(id).copied();
-        check(id, &opts, &env, &cache_dir, digest, deps_key).unwrap_or_else(|e| {
+        let record = repo.as_ref().zip(records.get(id).cloned());
+        check(id, &opts, &env, &cache_dir, digest, record).unwrap_or_else(|e| {
             eprintln!("FAIL {id}: {e:#}");
             State::Fail
         })

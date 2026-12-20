@@ -47,7 +47,7 @@
 //! The checkout's snapshot and the repository's refs, config and worktree list are compared
 //! after the run. A change there is reported, never taken for the plant's: the plant writes
 //! neither, and another process may have.
-use crate::{contain, source, suites};
+use crate::{contain, fresh::parse_dep_info, source, suites};
 use anyhow::{Context, Result, ensure};
 use rayon::prelude::*;
 use std::{
@@ -784,27 +784,6 @@ fn artifacts(root: &Path, patched: &BTreeSet<String>) -> Result<(BTreeSet<String
         }
     }
     Ok((taken, refused))
-}
-
-/// A Makefile rule as Cargo writes dep-info: `targets: inputs`, spaces in paths escaped.
-fn parse_dep_info(text: &str) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
-    let line = text.lines().next().unwrap_or_default();
-    let split = line.find(": ").context("malformed dep-info")?;
-    let words = |s: &str| -> Vec<PathBuf> {
-        let mut out = Vec::new();
-        let mut word = String::new();
-        let mut chars = s.chars().peekable();
-        while let Some(c) = chars.next() {
-            match c {
-                '\\' if chars.peek() == Some(&' ') => word.push(chars.next().unwrap()),
-                ' ' => out.extend((!word.is_empty()).then(|| PathBuf::from(std::mem::take(&mut word)))),
-                _ => word.push(c),
-            }
-        }
-        out.extend((!word.is_empty()).then(|| PathBuf::from(word)));
-        out
-    };
-    Ok((words(&line[..split]), words(&line[split + 2..])))
 }
 
 /// `path` under `root`, slash-separated, or None outside it.
