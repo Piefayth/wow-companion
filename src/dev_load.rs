@@ -21,16 +21,11 @@
 
 use std::{collections::{BTreeMap, HashMap}, fs, io, path::Path, process::Command};
 
-use crate::{strip, wire::{Ask, Edit, EDIT_BYTES}};
+use crate::{conversation::Mode as ConversationMode, strip, wire::{Ask, Edit, EDIT_BYTES}};
 use wow_companion_settings::Settings;
 
 /// How long the game has to answer, from the send: it runs none of it after.
 const SECONDS: f64 = 30.0;
-
-/// No slot marker in a developer's terminal. A present, empty marker is Main.
-pub(crate) fn permission(settings: &Settings) -> io::Result<()> {
-    crate::settings_page::dev_permission(settings)
-}
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Mode<'a> {
@@ -41,9 +36,7 @@ pub(crate) enum Mode<'a> {
 
 /// Operate on an existing lease even when combat holds sandboxed Lua asks.
 pub(crate) fn lease(id: &str, release: bool) -> io::Result<()> {
-    if !release {
-        permission(&Settings::read()?)?;
-    }
+    ConversationMode::Live.require(&Settings::read()?)?;
     let reply = strip::ask(Ask::Lease { owner: id.into(), release }, SECONDS, None)?;
     println!("{reply}");
     Ok(())
@@ -51,7 +44,7 @@ pub(crate) fn lease(id: &str, release: bool) -> io::Result<()> {
 
 pub(crate) fn command(worktree: &Path, mode: Mode<'_>) -> io::Result<()> {
     let settings = Settings::read()?;
-    permission(&settings)?;
+    ConversationMode::Live.require(&settings)?;
     let installed = Path::new(settings.get("addons").ok_or_else(|| io::Error::other("no AddOns folder set: run wow-companion-setup"))?);
     let (previous, action) = match mode {
         Mode::Preview { id, previous, seconds } => (previous.into(), Edit::Preview { id: id.into(), seconds }),
@@ -329,7 +322,7 @@ mod tests {
     #[test]
     fn the_command_and_help_use_the_callers_conversation() {
         let local = std::env::temp_dir().join(format!("wc-permission-{}", std::process::id()));
-        write(&local, "wow-companion/settings.toml", "name_main = \"Workshop\"\ndev_load_r2 = \"on\"\n");
+        write(&local, "wow-companion/settings.toml", "name_main = \"Workshop\"\nmode_l2 = \"dev\"\nmode_r2 = \"live\"\n");
         for (slot, outcome) in [(None, "allowed"), (Some(""), "Workshop"), (Some("l2"), "Three"), (Some("r2"), "allowed")] {
             let mut child = Command::new(std::env::current_exe().unwrap());
             child.args(["--exact", "dev_load::tests::caller", "--ignored"])
@@ -345,7 +338,24 @@ mod tests {
     #[ignore = "started with an isolated settings file and caller environment"]
     fn caller() {
         let Ok(outcome) = std::env::var("WC_TEST_PERMISSION") else { return };
-        assert_eq!(crate::commands::usage().contains("dev-load"), outcome == "allowed");
+        let usage = crate::commands::usage();
+        let dev = outcome != "Workshop";
+        let live = outcome == "allowed";
+        assert_eq!(usage.contains("mcp --dev"), dev);
+        assert_eq!(usage.contains("dev-load"), live);
+        let tools = crate::mcp::dev::tools(ConversationMode::caller(&Settings::load()));
+        let names: Vec<_> = tools["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(names.contains(&"dev_load"), live);
+        for name in ["dev_impact", "dev_triage", "dev_harvest_archive"] {
+            assert_eq!(names.contains(&name), dev);
+        }
+        let load = crate::mcp::dev::DevTool::DevLoad.prepare(serde_json::json!({"action":"load","worktree":"."}));
+        assert_eq!(load.is_ok(), live);
+        if !live {
+            for release in [false, true] {
+                assert_eq!(lease("test", release).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+            }
+        }
         for mode in [Mode::Load, Mode::Restore, Mode::Preview { id: "test", previous: "none", seconds: 120 }] {
             let err = command(Path::new("."), mode).unwrap_err();
             if outcome == "allowed" {

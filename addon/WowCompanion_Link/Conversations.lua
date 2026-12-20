@@ -1,5 +1,5 @@
 -- PC status owns the ordered list. A slot stays the key of its history,
--- draft and model when moved, pinned, closed or restored.
+-- draft, model and mode when moved, pinned, closed or restored.
 local DEFAULTS = { [""] = "Main", l1 = "Two", l2 = "Three", r1 = "Four", r2 = "Five", quick = "Six" }
 
 WC.Conversations = {
@@ -25,7 +25,6 @@ function C.Apply(settings)
 	for i, a in ipairs(settings.agents) do
 		local slot = a.slot == "main" and "" or a.slot
 		list[i] = slot
-		settings["dev_load_" .. a.slot] = a.devLoad
 		if a.pin and a.pin ~= "" then pins[a.pin] = slot end
 	end
 	C.list, C.pins, C.archived = list, pins, settings.archived
@@ -42,13 +41,6 @@ function C.Pins() return C.pins end
 function C.Pin(key) return C.pins[key] end
 
 if WC.Link and WC.Link.OnStatus then WC.Link.OnStatus(C.Apply) end
-
-function C.Edit(action, slot, arg)
-	local value = C.Wire(slot) .. (arg and " " .. arg or "")
-	WC.Strip.Post({ kind = "set", field = "tab_" .. action, value = value }, function(read, receipt)
-		if not read then WC.Say(receipt and receipt.refused or WC.Link.Unheard() or "The companion did not read the conversation change.") end
-	end)
-end
 
 function C.New()
 	local settings = WC.Link.Settings()
@@ -100,7 +92,9 @@ function WC.Conversations.Agent(slot)
 	end
 end
 
-function WC.Conversations.Effort(value)
+function C.Modes() return { "player", "dev", "live" } end
+
+function C.ChoiceLabel(value)
 	if value == "" then return "Auto" end
 	local label = value:sub(1, 1):upper() .. value:sub(2)
 	return (label:gsub("|", "||"))
@@ -117,15 +111,27 @@ function WC.Conversations.ModelName(agent)
 	local name = agent.short or agent.cli
 	if agent.model == "" and agent.label then name = agent.label .. " " .. name end
 	name = WC.Clip(name:gsub("|", "||"), 20)
-	if agent.effort then name = name .. " (" .. WC.Conversations.Effort(agent.effort) .. ")" end
+	if agent.effort then name = name .. " (" .. C.ChoiceLabel(agent.effort) .. ")" end
 	return name
 end
 
-function WC.Conversations.SetAgent(slot, cli, model, effort)
-	local value = cli .. " " .. (model == "" and "-" or model) .. " " .. (effort == "" and "-" or effort)
-	WC.Strip.Post({ kind = "set", field = "agent_cli_" .. C.Wire(slot), value = value }, function(read, receipt)
-		if not read then WC.Say(receipt and receipt.refused or WC.Link.Unheard() or "The companion did not read the model change.") end
+local function change(field, value)
+	WC.Strip.Post({ kind = "set", field = field, value = value }, function(read, receipt)
+		if not read then WC.Say(receipt and receipt.refused or WC.Link.Unheard() or "The companion did not read the conversation change.") end
 	end)
+end
+
+function C.Edit(action, slot, arg)
+	change("tab_" .. action, C.Wire(slot) .. (arg and " " .. arg or ""))
+end
+
+function C.SetMode(slot, mode)
+	change("mode_" .. C.Wire(slot), mode)
+end
+
+function C.SetAgent(slot, cli, model, effort)
+	local value = cli .. " " .. (model == "" and "-" or model) .. " " .. (effort == "" and "-" or effort)
+	change("agent_cli_" .. C.Wire(slot), value)
 end
 
 -- An empty name restores the default.

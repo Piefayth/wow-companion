@@ -20,6 +20,15 @@ local MODIFIER = { LSHIFT = true, RSHIFT = true, LCTRL = true, RCTRL = true, LAL
 
 local UNREAD = "The companion did not read it."
 local function settings() return WC.Link.Settings() end
+local function reported(key)
+	local slot = key:match("^mode_(.+)$")
+	if slot then
+		local agent = WC.Conversations.Agent(slot)
+		return agent and agent.mode
+	end
+	local now = settings()
+	return now and now[key]
+end
 local function refresh() if WC.SettingsPage.Refresh then WC.SettingsPage.Refresh() end end
 
 local K = WC.Kept("Link/CompanionSettings")
@@ -37,7 +46,7 @@ function K.apply(key, value, capture)
 		if K.pending[key] ~= edit then return end
 		if not ok then return failed(receipt and receipt.refused or UNREAD) end
 		-- A no-op has no new status to confirm it.
-		if settings() and settings()[key] == value then
+		if reported(key) == value then
 			K.pending[key], K.errors[key] = nil, nil
 			return refresh()
 		end
@@ -168,10 +177,9 @@ bus:On("COMPANION_HEARD", function(heard)
 	refresh()
 end)
 -- the companion's state: an edit is taken once its value is the one held
-bus:On("COMPANION_STATUS", function(inbox)
-	local now = type(inbox.settings) == "table" and inbox.settings or {}
+bus:On("COMPANION_STATUS", function()
 	for key, edit in pairs(K.pending) do
-		if now[key] == edit.value then
+		if reported(key) == edit.value then
 			K.pending[key], K.errors[key] = nil, nil
 		end
 	end
@@ -224,8 +232,7 @@ local function note(key, what)
 	return function()
 		local edit = K.pending[key]
 		if edit then
-			local now = settings()
-			local actual = now and now[key]
+			local actual = reported(key)
 			return (K.errors[key] or "Applying...") .. (actual and (" Current: " .. actual .. ".") or "")
 		end
 		return K.errors[key] or (type(what) == "function" and what() or what)
@@ -263,8 +270,7 @@ end
 
 -- ── values ─────────────────────────────────────────────────────────────────
 local function current(key)
-	local now = settings()
-	return K.pending[key] and K.pending[key].value or now and now[key]
+	return K.pending[key] and K.pending[key].value or reported(key)
 end
 local function valueRow(key, order, label, what, options, section)
 	WC.SettingsPage.Add({
@@ -301,8 +307,8 @@ valueRow("mic", 112, "Microphone", "The input the companion listens on.",
 		return list
 	end)
 
-WC.Conversations.SettingsRows("Live addon edits", "dev_load_", 120, function(slot, key, order)
+WC.Conversations.SettingsRows("Conversation modes", "mode_", 120, function(slot, key, order)
 	valueRow(key, order, function() return WC.Conversations.Label(slot) end,
-		"Allow this conversation to run its edited addon files in the current game session. Applies at its next request.",
-		function() return { "off", "on" } end, "Live addon edits")
+		"Player helps with the game. Dev adds coding instructions and tools. Live also allows addon edits in this session.",
+		WC.Conversations.Modes, "Conversation modes")
 end)

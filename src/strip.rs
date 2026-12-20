@@ -382,7 +382,7 @@ pub(crate) fn authorized(msg: &Msg) -> bool {
     if msg.kind() != Some("ask") || !msg.has("dev_load") { return true }
     let Some((slot, lead, attempt)) = msg.launch_of() else { return true };
     let current = crate::ledger::leader(slot) == Some((lead, attempt));
-    if current && wow_companion_settings::Settings::read().is_ok_and(|file| crate::settings_page::dev_load(&file, slot)) {
+    if current && wow_companion_settings::Settings::read().is_ok_and(|file| crate::conversation::Mode::for_slot(&file, slot) == crate::conversation::Mode::Live) {
         return true;
     }
     if let Some(id) = msg.answer() && let Ok(dir) = reads_dir() {

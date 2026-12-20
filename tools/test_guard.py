@@ -122,10 +122,7 @@ class Guard(unittest.TestCase):
         self.assertFalse(fails, "\n".join(fails))
 
     def test_player_guardrail(self):
-        """Player conversations (WOW_COMPANION_SLOT set without active dev_load) cannot run
-        -c, -m, or any script resolving outside tools/; dev_load conversations keep access via
-        Rust's authoritative `wow-companion dev-permission` decision (failing closed on malformed
-        settings.toml or WOW_COMPANION_TOOL)."""
+        """Only active Dev and Live conversations get developer execution."""
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
             cfg_dir = root / "wow-companion"
@@ -134,8 +131,8 @@ class Guard(unittest.TestCase):
             settings.write_text(
                 'schema_version = "1"\n'
                 'conversations = "main l1 -quick c2"\n'
-                'dev_load_l1 = "on"\n'
-                'dev_load_quick = "on"\n',
+                'mode_l1 = "dev"\n'
+                'mode_quick = "live"\n',
                 encoding="utf-8",
             )
             outside = root / "scratch.py"
@@ -152,7 +149,6 @@ class Guard(unittest.TestCase):
                     env.update(extra_env)
                 return subprocess.run(PY + [guard.__file__, *args], env=env, capture_output=True, text=True)
 
-            # Player conversation (c2: active, no dev_load_c2): refuses -c, -m, outside script, and .. escape
             for bad in (["-c", "print('NO')"], ["-m", "timeit", "-n", "1", "pass"], [str(outside)],
                         [os.path.join(HERE, "..", "README.md")]):
                 p = run_guard("c2", bad)
@@ -160,12 +156,10 @@ class Guard(unittest.TestCase):
                 self.assertIn("refused", p.stderr)
                 self.assertNotIn("OUTSIDE_RAN", p.stdout)
 
-            # Player main conversation (WOW_COMPANION_SLOT=""): also refused when dev_load_main is off
             p = run_guard("", ["-c", "print('NO')"])
             self.assertNotEqual(p.returncode, 0)
             self.assertIn("refused", p.stderr)
 
-            # Archived conversation with dev_load_quick = "on" is NOT active -> refused (matches dev_load)
             p = run_guard("quick", [str(outside)])
             self.assertNotEqual(p.returncode, 0)
             self.assertIn("refused", p.stderr)
@@ -174,7 +168,6 @@ class Guard(unittest.TestCase):
             p = run_guard("c2", [os.path.join(HERE, "game.py"), "packages"])
             self.assertEqual(p.returncode, 0, f"player c2 should allow shipped tools/ script: {p.stderr}")
 
-            # Active developer conversation (l1 with dev_load_l1 = "on"): allowed -m and external scripts
             p = run_guard("l1", [str(outside)])
             self.assertEqual(p.returncode, 0, f"dev l1 should allow external script: {p.stderr}")
             self.assertEqual(p.stdout.strip(), "OUTSIDE_RAN")
@@ -190,7 +183,7 @@ class Guard(unittest.TestCase):
             # Rust's Settings::read() rather than accepted by a permissive fallback parser.
             settings.write_text(
                 'schema_version = "1"\n'
-                'dev_load_main = "on" junk\n',
+                'mode_main = "live" junk\n',
                 encoding="utf-8",
             )
             p = run_guard("", [str(outside)])

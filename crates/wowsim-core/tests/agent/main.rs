@@ -127,7 +127,7 @@ fn dev_permission() {
     let cfg = dir.0.join("wow-companion");
     fs::create_dir(&cfg).unwrap();
     let path = cfg.join("settings.toml");
-    fs::write(&path,"schema_version = \"1\"\nconversations = \"main l1 -quick c2\"\ndev_load_l1 = \"on\"\ndev_load_quick = \"on\"\n").unwrap();
+    fs::write(&path,"schema_version = \"1\"\nconversations = \"main l1 l2 -quick c2\"\nmode_l1 = \"dev\"\nmode_l2 = \"live\"\nmode_quick = \"live\"\n").unwrap();
     let permission = |slot: Option<&str>, tool: bool| {
         let mut cmd = Command::new(wowsim_core::record::companion());
         cmd.arg("dev-permission")
@@ -147,11 +147,12 @@ fn dev_permission() {
         assert!(!permission(Some(slot), false))
     }
     assert!(permission(Some("l1"), false));
+    assert!(permission(Some("l2"), false));
     assert!(!permission(Some("l1"), true));
     assert!(permission(None, false));
     fs::write(
         &path,
-        "schema_version = \"1\"\ndev_load_main = \"on\" junk\n",
+        "schema_version = \"1\"\nmode_main = \"live\" junk\n",
     )
     .unwrap();
     assert!(!permission(Some(""), false));

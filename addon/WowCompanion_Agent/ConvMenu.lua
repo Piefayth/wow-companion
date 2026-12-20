@@ -1,25 +1,26 @@
 -- Chat and conversation menus (WC.ConvMenu): delegates drawer rendering, motion,
 -- hold-to-charge, and input handling to WowCompanion_Window's WC.Drawer.
 
+local function openChoices(frame, choices, backFn)
+	local list, chosen = {}, nil
+	for i, c in ipairs(choices) do
+		local mark = c.marked and "|A:common-icon-checkmark:14:14|a " or ""
+		list[i] = { mark .. c.label, function()
+			if not c.marked then c.apply() end
+		end, off = WC.Link.Unheard }
+		if c.marked then chosen = i end
+	end
+	if not chosen then
+		for i, c in ipairs(choices) do
+			if c.preferred then chosen = i break end
+		end
+	end
+	WC.Drawer.Show(list, frame.chatWell, frame, backFn, chosen)
+end
+
 local function models(slot, parent)
 	local frame = WC.WindowStore.Window()
 	if not frame then return end
-	local function openEfforts(choices, backFn)
-		local list, chosen = {}, nil
-		for i, c in ipairs(choices) do
-			local mark = c.marked and "|A:common-icon-checkmark:14:14|a " or ""
-			list[i] = { mark .. c.label, function()
-				if not c.marked then c.apply() end
-			end, off = WC.Link.Unheard }
-			if c.marked then chosen = i end
-		end
-		if not chosen then
-			for i, c in ipairs(choices) do
-				if c.preferred then chosen = i break end
-			end
-		end
-		WC.Drawer.Show(list, frame.chatWell, frame, backFn, chosen)
-	end
 	local function draw(selected)
 		local active = WC.Conversations.Agent(slot)
 		if not active then return WC.Drawer.Close() end
@@ -34,7 +35,7 @@ local function models(slot, parent)
 			local choices = {}
 			for _, effort in ipairs(model.efforts) do
 				choices[#choices + 1] = {
-					label = WC.Conversations.Effort(effort), preferred = effort == e.preferred,
+					label = WC.Conversations.ChoiceLabel(effort), preferred = effort == e.preferred,
 					marked = selected and effort == (active.effort or ""),
 					apply = function() WC.Conversations.SetAgent(slot, e.cli, model.id, effort) end,
 				}
@@ -42,7 +43,7 @@ local function models(slot, parent)
 			local idx = #list + 1
 			addRow(e.label .. " · " .. model.short:gsub("|", "||"), selected, function()
 				if #choices > 0 then
-					openEfforts(choices, function() draw(idx) end)
+					openChoices(frame, choices, function() draw(idx) end)
 				elseif not selected then
 					WC.Conversations.SetAgent(slot, e.cli, model.id, "")
 				end
@@ -124,43 +125,45 @@ local function tabActions(frame, slot, parent, selected)
 	WC.Drawer.Show(list, frame.chatWell, frame, parent, selected and list[selected] and selected)
 end
 
+local function personalize(list, frame, slot, parent)
+	local c = WC.Conversations
+	local active = c.Agent(slot)
+	if not active then return end
+	local model, mode = #list + 1, #list + 2
+	list[model] = { "Model · " .. c.ModelName(active),
+		function() models(slot, function() parent(model) end) end, off = WC.Link.Unheard, sub = true }
+	list[mode] = { "Mode · " .. c.ChoiceLabel(active.mode), function()
+		local choices = {}
+		for i, value in ipairs(c.Modes()) do
+			choices[i] = { label = c.ChoiceLabel(value), marked = value == active.mode,
+				apply = function() c.SetMode(slot, value) end }
+		end
+		openChoices(frame, choices, function() parent(mode) end)
+	end, off = WC.Link.Unheard, sub = true }
+end
+
+local function rename(list, slot)
+	if WC.Rename and WC.Rename.CanRename() then
+		list[#list + 1] = { "Rename", function() WC.Rename.Open(slot) end, noCombat = true, off = WC.Link.Unheard }
+	end
+end
+
 local function conversationActions(frame, slot, name, parent, selected)
 	local list, c = {}, WC.Conversations
-	local active = c.Agent(slot)
-	if active then
-		local at = #list + 1
-		list[at] = { "Model · " .. c.ModelName(active),
-			function() models(slot, function() conversationActions(frame, slot, name, parent, at) end) end,
-			off = WC.Link.Unheard, sub = true }
-	end
+	local function draw(at) conversationActions(frame, slot, name, parent, at) end
+	personalize(list, frame, slot, draw)
 	list[#list + 1] = { "Compact", function()
 		WC.Strip.Post({ kind = "compact", slot = slot })
 		WC.Say(("%s compacts: its answer says the new size"):format(name))
 	end, off = WC.Link.Unheard }
-	if WC.Rename and WC.Rename.CanRename() then
-		list[#list + 1] = { "Rename", function() WC.Rename.Open(slot) end, noCombat = true, off = WC.Link.Unheard }
-	end
+	rename(list, slot)
 	if slot ~= "" then
 		local at = #list + 1
-		list[at] = { "Voice shortcut", function() shortcuts(frame, slot, function() conversationActions(frame, slot, name, parent, at) end) end,
+		list[at] = { "Voice shortcut", function() shortcuts(frame, slot, function() draw(at) end) end,
 			off = WC.Link.Unheard, sub = true }
 		list[#list + 1] = { "Hold to archive", function() c.Edit("archive", slot) end, hold = WC.HOLD, off = WC.Link.Unheard }
 	end
-	WC.Drawer.Show(list, frame.chatWell, frame, parent, selected and list[selected] and selected,
-		function(sel) conversationActions(frame, slot, name, parent, sel) end)
-end
-
-local function personalize(list, slot, parent)
-	local active = WC.Conversations.Agent(slot)
-	if active then
-		local at = #list + 1
-		list[at] = { "Model · " .. WC.Conversations.ModelName(active),
-			function() models(slot, function() parent(at) end) end, off = WC.Link.Unheard, sub = true }
-	end
-	if WC.Rename and WC.Rename.CanRename() then
-		list[#list + 1] = { "Rename", function() WC.Rename.Open(slot) end, noCombat = true, off = WC.Link.Unheard }
-	end
-	return active
+	WC.Drawer.Show(list, frame.chatWell, frame, parent, selected and list[selected] and selected, draw)
 end
 
 local function setup(selected)
@@ -168,7 +171,8 @@ local function setup(selected)
 	if not frame or not (frame.chatWell and frame.chatWell:IsVisible()) or (not WC.Mouse() and not WC.IsFocused(frame)) then return end
 	local slot = WowCompanion_ViewSlot()
 	local list = { { "Use " .. WC.Conversations.Label(slot), function() end } }
-	personalize(list, slot, setup)
+	personalize(list, frame, slot, setup)
+	rename(list, slot)
 	WC.Drawer.Show(list, frame.chatWell, frame, nil, selected)
 end
 

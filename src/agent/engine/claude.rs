@@ -77,10 +77,7 @@ fn command_of(claude: &Path, dir: &Path, exe: &Path, followups: bool) -> io::Res
     claude.env("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", AUTOCOMPACT_PCT.to_string());
     // every tool's definition up front: a dozen tools need no deferring
     claude.env("ENABLE_TOOL_SEARCH", "false");
-    // no CLAUDE.md loaded by the CLI: the repo's is the developers', and the agent's rules
-    // are its system prompt (game code: docs/game-code-rules.md); the user's own file
-    // reaches the conversations settings name, on every engine alike, through the appended
-    // prompt (player_rules)
+    // Only the shared prompt supplies standing rules, according to the slot's mode.
     claude.env("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1");
     // the message goes on stdin (a file, src/runs.rs)
     claude.arg("--print");

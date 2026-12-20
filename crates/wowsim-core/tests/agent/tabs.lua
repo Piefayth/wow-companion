@@ -12,7 +12,7 @@ local command
 WC.Strip.Post = function(cmd) assert(cmd.kind=="set") command=cmd end
 local function add(slot, pin)
     table.insert(settings.agents, {slot=slot, name="Tab "..slot, pin=pin, cli="one", model=slot,
-        short=slot, full=slot, rank=1, icon="Sun", devLoad="off"})
+        short=slot, full=slot, rank=1, icon="Sun", mode="player"})
 end
 for _, slot in ipairs({"main","l1","l2","r1","r2","quick"}) do add(slot, slot ~= "main" and slot or "") end
 local function status(created, restored)
@@ -115,8 +115,21 @@ settings.nextSlot="c10"
 status("c9")
 assert(WowCompanion_ViewSlot()=="c9" and win.convButtons.c9 and win.modelBadge.agent.model=="c9")
 assert(win:GetAttribute("convCount")==15)
-assert(WC.ConvMenu.Open() and WCConvMenu.list[2][1]:find("Model") and WCConvMenu.list[3][1]=="Rename")
+assert(WC.ConvMenu.Open() and WCConvMenu.list[2][1]:find("Model") and WCConvMenu.list[3][1]=="Mode · Player" and WCConvMenu.list[4][1]=="Rename")
 choose("Use Tab c9")
+for i, choice in ipairs({"Dev", "Live", "Player"}) do
+    local current = ({"Player", "Dev", "Live"})[i]
+    pad("PAD4")
+    choose("Conversation")
+    choose("Mode · "..current)
+    assert(#WCConvMenu.list==3 and WCConvMenu.sel==i and WCConvMenu.list[i][1]:find(current))
+    choose(choice)
+    assert(command.field=="mode_c9" and command.value==choice:lower())
+    assert(WC.Conversations.Agent("c9").mode==current:lower(), "only status confirms a mode change")
+    settings.agents[#settings.agents].mode=command.value
+    status()
+    assert(WC.Conversations.Agent("c9").mode==command.value and WC.Conversations.Agent("").mode=="player")
+end
 settings.catalog = {
     {cli="one",label="Example",preferred="high",models={
         {id="",short="Default",efforts={"low","high"}}, {id="solo",short="Solo",efforts={"low","high"}},

@@ -20,10 +20,8 @@
 //! with `-`), optional `pin_<chord>` destinations, and conversation names (`name_main`, `name_l2`..., renamed
 //! in the game: the companion's settings_page.rs). Each conversation's `agent_cli_<key>`,
 //! `agent_model_<key>` and `agent_effort_<key>` apply on its next request
-//! (src/agent/engine.rs and its modules). Also
-//! `dev_load_<conversation> = "on"`, permission to run edited addon files in this session
-//! (off when unset, read live), and `player_rules`, the conversations given the player's own `~/.claude/CLAUDE.md` in their
-//! prompt (a comma list of keys, `main, r1`; none unless set; the companion's src/agent.rs).
+//! (src/agent/engine.rs and its modules). Each `mode_<key>` is player (default),
+//! dev (coding instructions and tools) or live (also permits live addon edits).
 
 #[cfg(test)]
 #[macro_use]
@@ -594,16 +592,16 @@ mod tests {
         let path = dir.join("settings.toml");
         let start = std::sync::Barrier::new(2);
         std::thread::scope(|scope| {
-            for key in ["mic", "dev_load_main"] {
+            for (key, value) in [("mic", "default"), ("mode_main", "dev")] {
                 let (path, start) = (&path, &start);
                 scope.spawn(move || {
                     start.wait();
-                    Settings::update_at(path, |file| { file.set(key, "on"); Ok(()) }).unwrap();
+                    Settings::update_at(path, |file| { file.set(key, value); Ok(()) }).unwrap();
                 });
             }
         });
         let saved = Settings::read_at(&path).unwrap();
-        assert_eq!((saved.get("mic"), saved.get("dev_load_main")), (Some("on"), Some("on")));
+        assert_eq!((saved.get("mic"), saved.get("mode_main")), (Some("default"), Some("dev")));
         fs::write(&path, "broken file").unwrap();
         assert!(Settings::update_at(&path, |_| Ok(())).is_err());
         assert_eq!(fs::read_to_string(path).unwrap(), "broken file");

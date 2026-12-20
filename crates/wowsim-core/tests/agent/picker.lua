@@ -8,8 +8,8 @@ local settings = {
 		  {id="blue",short="Blue",efforts={"","low"}}}, preferred="" },
 	},
 	agents = {
-		{ slot="main", cli="one", label="First", model="bright", full="bright", short="Bright", effort="high", rank=2, icon="Sun" },
-		{ slot="l1", cli="two", label="Second", model="custom-id", full="custom-id", short="custom-id", effort="", efforts={"","low"}, rank=0, icon="Leaf" },
+		{ slot="main", mode="player", cli="one", label="First", model="bright", full="bright", short="Bright", effort="high", rank=2, icon="Sun" },
+		{ slot="l1", mode="dev", cli="two", label="Second", model="custom-id", full="custom-id", short="custom-id", effort="", efforts={"","low"}, rank=0, icon="Leaf" },
 	},
 }
 WC.Link.Settings = function() return settings end
@@ -123,7 +123,7 @@ menu.hits[row("First · Bright")]:Click()
 menu.hits[row("Low")]:Click()
 assert(STRIP_CMDS[3].kind == "set" and STRIP_CMDS[3].field == "agent_cli_main" and STRIP_CMDS[3].value == "one bright low")
 assert(badge.agent.effort == "high", "unconfirmed edit changed the badge")
-settings.agents[1] = { slot="main", cli="one", label="First", model="bright", full="bright",
+settings.agents[1] = { slot="main", mode="player", cli="one", label="First", model="bright", full="bright",
 	short="Bright", effort="low", rank=1, icon="Sun" }
 WC.Send("COMPANION_STATUS", { settings=settings })
 assert(badge.agent.effort == "low" and not badge.children[4]:IsShown())
@@ -142,4 +142,9 @@ assert(menu:IsShown() and menu.list[menu.sel][1]:find("custom%-id"))
 menu.hits[row("First · Bright")]:Click()
 menu.hits[row("High")]:Click()
 assert(STRIP_CMDS[4].kind == "set" and STRIP_CMDS[4].field == "agent_cli_l1" and STRIP_CMDS[4].value == "one bright high" and WowCompanion_ViewSlot() == "")
+WC.ConvMenu.More()
+menu.hits[row("Conversation")]:Click()
+menu.hits[row("Mode · Player")]:Click()
+menu.hits[row("Live")]:Click()
+assert(STRIP_CMDS[5].field == "mode_main" and STRIP_CMDS[5].value == "live")
 return "ok"
