@@ -167,7 +167,6 @@ bus:On("COMPANION_HEARD", function(heard)
 	end
 	refresh()
 end)
--- the companion's state: an edit is taken once its value is the one held
 bus:On("COMPANION_STATUS", function(inbox)
 	local now = type(inbox.settings) == "table" and inbox.settings or {}
 	for key, edit in pairs(K.pending) do
@@ -175,6 +174,7 @@ bus:On("COMPANION_STATUS", function(inbox)
 			K.pending[key], K.errors[key] = nil, nil
 		end
 	end
+	if now.agents then WC.AfterCombat(K.syncLiveEdits) end
 	refresh()
 end)
 bus:On("COMPANION_ANSWER", function(inbox)
@@ -301,8 +301,24 @@ valueRow("mic", 112, "Microphone", "The input the companion listens on.",
 		return list
 	end)
 
-WC.Conversations.SettingsRows("Live addon edits", "dev_load_", 120, function(slot, key, order)
-	valueRow(key, order, function() return WC.Conversations.Label(slot) end,
-		"Allow this conversation to run its edited addon files in the current game session. Applies at its next request.",
-		function() return { "off", "on" } end, "Live addon edits")
-end)
+-- Keep each dropdown mounted across reorders and read its position from the current tab list.
+local LIVE_EDITS, mounted = "Live addon edits", {}
+function K.syncLiveEdits()
+	for slot, key in pairs(mounted) do
+		if not WC.Conversations.Index(slot) then
+			WC.SettingsPage.Remove(LIVE_EDITS, key)
+			mounted[slot] = nil
+		end
+	end
+	for _, slot in ipairs(WC.Conversations.List()) do
+		if not mounted[slot] then
+			local key = WC.Conversations.DevLoadKey(slot)
+			mounted[slot] = key
+			valueRow(key, function() return 120 + (WC.Conversations.Index(slot) or 0) end,
+				function() return WC.Conversations.Label(slot) end,
+				"Allow this conversation to run its edited addon files in the current game session. Applies at its next request.",
+				function() return { "off", "on" } end, LIVE_EDITS)
+		end
+	end
+end
+K.syncLiveEdits()

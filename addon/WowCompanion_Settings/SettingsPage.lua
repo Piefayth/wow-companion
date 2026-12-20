@@ -35,7 +35,7 @@ local Page = {}
 WC.SettingsPage = Page
 
 local K = WC.Kept("SettingsPage")
-local rows, spare = {}, {}
+local rows, spareDropdowns = {}, {}
 K.rows = rows
 local headers = {} -- section name -> its name in the names well
 -- the controls 200 wide: Blizzard's 250 is for a 920-wide Settings window;
@@ -762,13 +762,8 @@ local function withdraw(section, key)
 			if e.frame then
 				if padLit == e.frame then Page.PadBlur() end
 				e.frame:Hide()
-				-- Conversation buttons and dropdowns can be rebound. Discard all
-				-- references to the withdrawn definition, including menu actions.
-				if row.kind == "button" or row.kind == "dropdown" then
-					local pool = spare[row.kind] or {}
-					spare[row.kind] = pool
-					pool[#pool + 1] = e
-				end
+				-- Reuse dropdowns as conversations are archived and restored.
+				if row.kind == "dropdown" then spareDropdowns[#spareDropdowns + 1] = e end
 			end
 			for k in pairs(row) do row[k] = nil end
 			return true
@@ -785,8 +780,7 @@ function Page.Add(definition)
 	local section = definition.section or "General"
 	local key = definition.key or assert(type(definition.label) == "string" and definition.label)
 	withdraw(section, key)
-	local pool = spare[definition.kind]
-	local e = pool and table.remove(pool) or { row = {} }
+	local e = definition.kind == "dropdown" and table.remove(spareDropdowns) or { row = {} }
 	local row = e.row
 	for k, v in pairs(definition) do row[k] = v end
 	row.key, row.section = key, section

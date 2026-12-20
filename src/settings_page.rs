@@ -327,19 +327,19 @@ mod tests {
             WCBindCapture = { SetAllPoints=noop, SetFrameStrata=noop, Hide=noop, UnregisterAllEvents=noop, SetScript=noop }
             WC.Kept = function() return {} end
             WC.Module = function() return { On=noop } end
-            WC.Conversations = { SettingsRows=noop }
             WC.Link = { Status=function() return status end, Unheard=noop }
             rows = {}
             WC.SettingsPage = { Add=function(row) rows[row.key] = row end }
         "#).exec()?;
+        lua.load(include_str!("../addon/WowCompanion_Link/Conversations.lua")).exec()?;
         lua.load(include_str!("../addon/WowCompanion_Link/CompanionSettings.lua")).exec()?;
         let error = Msg::new("status").flag("mic", true).text("error", "Cannot read settings.toml");
         lua.load(format!("status = {}", error.lua())).exec()?;
         lua.load(r#"
             assert(WC.Wire.Check(status, "Mail.state"))
-            assert(rows.talk.off() == status.error and rows.mic.off() == status.error)
+            assert(rows.talk.off() == status.error and rows.mic.off() == status.error and rows.dev_load_main.off() == status.error)
             status = { settings = {} }
-            assert(not rows.talk.off() and not rows.mic.off())
+            assert(not rows.talk.off() and not rows.mic.off() and not rows.dev_load_main.off())
         "#).exec()
     }
 
