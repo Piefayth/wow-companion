@@ -22,7 +22,9 @@ local function work()
     end
 end
 local select = WowCompanionLog.SelectTab
+local switched
 WowCompanionLog.SelectTab = function(...)
+    switched = true
     if plan.press then work() end
     return select(...)
 end
@@ -32,8 +34,12 @@ child:SetAllPoints()
 local ink = child:CreateTexture()
 ink:SetAllPoints()
 ink:SetColorTexture(1, 1, 1)
+local background = WowCompanionLog:CreateTexture()
+background:SetAllPoints()
+background:SetColorTexture(1, 0, 0)
 child:SetScript("OnUpdate", function()
     n = n + 1
-    if n == paint then child:SetAlpha(0.5) end
+    if n == plan.idle then background:SetColorTexture(0, 0, 1) end
+    if n == paint and switched then child:SetAlpha(0.5) end
     if n == plan.frame or (n > 3 and (plan.every or n % 3 == 0 and plan.third)) then work() end
 end)

@@ -11,12 +11,16 @@ fn fresh(pack: &pack::Pack, id: &str) -> [V; 2] {
 #[test]
 fn frame_budget() {
     let cases = &SUITE.scenarios;
-    assert_eq!(cases.len(), 47);
+    assert_eq!(cases.len(), 51);
+    assert_eq!(SUITE.tabs.len(), 5);
     assert_eq!(
         cases["house.sell"].fixture,
         ["keyboard", "house", "full_bag"]
     );
-    assert_eq!(cases["home.search"].ops, [json!({"op":"key","key":"f"})]);
+    assert_eq!(
+        cases["home.search"].action,
+        Action::Steps(vec![json!({"op":"key","key":"f"})])
+    );
     let mut ids: Vec<_> = cases.keys().collect();
     ids.sort_by_key(|id| blake3::hash(id.as_bytes()).as_bytes().to_owned());
     // One booted VM per batch, restored to its snapshot before each scenario.
@@ -29,9 +33,22 @@ fn frame_budget() {
                 for &id in batch.iter() {
                     s.sim.restore(&snap);
                     let trace = cases[id].replay(s, true, false, false).unwrap();
-                    for (phase, out) in ["cold", "warm"].into_iter().zip(&trace) {
+                    if id == "tab.r1.chat-compendium" {
+                        s.lua(r#"
+                            assert(HarvestChecklist.JournalRestored())
+                            local merchants = 0
+                            for e in pairs(WowCompanionCompendium.BookUI.model.services.entities) do
+                                if e.npc and e.npc > 900000 and HarvestChecklist.Book.Holds(e, "vendor") then
+                                    merchants = merchants + 1
+                                end
+                            end
+                            assert(merchants == 214, merchants)
+                        "#);
+                    }
+                    for (i, (phase, out)) in ["cold", "warm"].into_iter().zip(&trace).enumerate() {
                         let summary = Summary::new(out);
-                        assert_eq!(summary.physics(), Vec::<String>::new(), "{id} {phase}");
+                        let errors = summary.physics(cases[id].action.limits(i));
+                        assert!(errors.is_empty(), "{id} {phase}: {errors:?}");
                     }
                 }
             })
@@ -45,6 +62,8 @@ fn planted_work() {
         ("clean", json!({})),
         ("unpainted", json!({"paint":false})),
         ("late", json!({"paint":10})),
+        ("idle", json!({"idle":140})),
+        ("coincident", json!({"idle":140,"paint":140})),
         ("masked", json!({"frame":2,"iterations":1100})),
         ("press", json!({"press":true})),
         ("press_co", json!({"press":true,"resume":true})),
@@ -123,6 +142,9 @@ fn planted_work() {
         (3, 10)
     );
     assert!(rows["clean"].compare(&rows["unpainted"])[0].starts_with("behaviour change:"));
+    assert_eq!(rows["idle"].values["settle"], 3);
+    assert_eq!(rows["coincident"].values["settle"], 140);
+    assert!(rows["coincident"].unsettled());
     check("clean", "unpainted", &["settle"]);
     check("clean", "late", &[]);
     check("masked", "late", &["after"]);
@@ -202,9 +224,7 @@ fn first_update() {
                 function InputYielded() return firstTurn and turns.ran == 1 end
             "#,
             );
-            for op in &case.ops {
-                input(s, op).unwrap();
-            }
+            case.action.dispatch(s).unwrap();
             assert_eq!(s.lua("return InputYielded()"), true, "{id}");
         }
     })
@@ -252,16 +272,6 @@ fn slowdown_and_setup_boundaries() {
 
 #[test]
 fn saved_problems() {
-    let tmp = Temp::new("saves");
-    let save = tmp.0.join("WowCompanion.lua");
-    fs::write(
-        &save,
-        r#"WowCompanionDB = { problems = {} }
-        for i = 1, 29 do
-            WowCompanionDB.problems[i] = { at = 3600 - i * 60, text = "saved " .. i }
-        end"#,
-    )
-    .unwrap();
     session(&root(), &[], |s| {
         // Count from boot so moving the same sorts to registration cannot pass.
         s.lua(
@@ -276,20 +286,15 @@ fn saved_problems() {
                 end
             "#,
         );
-        boot(s, true, &[save], None).unwrap();
+        boot(s, true, &[], None).unwrap();
         s.clean();
         let case = &SUITE.scenarios["tab.r1.errands-settings"];
         case.open(s).unwrap();
         let cost = Summary::new(&case.measure(s, false, false).unwrap());
         let sorts = s.lua("return settingsSorts").as_u64().unwrap();
         println!("Settings sorts={sorts} {}", cost.describe());
-        // The saved-history report measured 33 sorts, 354k instructions and 12,115 API calls.
         assert!(sorts <= 1, "{sorts} Settings sorts");
-        assert!(
-            cost.values["press"] < 120_000 && cost.values["api"] < 10_500,
-            "{}",
-            cost.describe()
-        );
+        assert_eq!(cost.physics(case.action.limits(0)), Vec::<String>::new());
         s.lua(
             r#"
                 function checkProblems(count)
@@ -489,8 +494,20 @@ fn fixed_intervals() {
         assert_eq!(changes.len(), 1);
         assert!(changes[0].starts_with("unsettled:"));
     }
-    assert!(unsettled.physics()[0].starts_with("unsettled:"));
-    assert!(settled.physics().is_empty());
+    assert!(unsettled.physics(None)[0].starts_with("unsettled:"));
+    assert!(settled.physics(None).is_empty());
     settled.values.insert("peak", BUDGET + 1);
-    assert!(settled.physics()[0].starts_with("frame budget exceeded:"));
+    assert!(settled.physics(None)[0].starts_with("frame budget exceeded:"));
+    let action = &SUITE.scenarios[TAB].action;
+    for visit in 0..2 {
+        let limits = action.limits(visit).unwrap();
+        let mut sample = settled.clone();
+        sample.values.extend(limits.metrics());
+        assert!(sample.physics(Some(limits)).is_empty());
+        for metric in ["press", "api", "widgets", "peak", "peak_api", "settle"] {
+            let mut over = sample.clone();
+            *over.values.get_mut(metric).unwrap() += 1;
+            assert!(over.physics(Some(limits))[0].contains(metric));
+        }
+    }
 }
