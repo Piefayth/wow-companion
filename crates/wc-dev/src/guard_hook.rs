@@ -1,7 +1,7 @@
 //! Deterministic guardrails:
 //! - Claude Code `PreToolUse` hook (`wc-dev guard-hook`, <2 ms startup, 0 Python):
 //!   1. Blocks sleep/poll loops inside agent turns.
-//!   2. Blocks bare `cargo` outside `wc-dev cargo`.
+//!   2. Directs tests to verify and other Cargo commands to the build wrapper.
 //!   3. Blocks destructive recursive deletes targeting `player/` or checkout roots.
 //! - Repository git `pre-commit` hook (`wc-dev install-hooks`), installed into
 //!   `<git-common-dir>/hooks/pre-commit` so it is shared by every worktree and enforced for every
@@ -47,8 +47,11 @@ pub fn check_command(cmd: &str) -> Option<&'static str> {
             "Blocked by PreToolUse hook: do not sleep/poll inside an agent turn. Run checks synchronously, or let wc-orch manage execution.",
         );
     }
+    if re!(r"(?i)(?:^|[;&|(\s])cargo(?:\.exe)?\s+(?:test|t)(?:\s|$|[;&|])").is_match(cmd) {
+        return Some(crate::contain::TEST_GUIDANCE);
+    }
     let stripped = re!(r"(?i)\bwc-dev(?:\.exe)?\s+cargo\b").replace_all(cmd, "");
-    if re!(r"(?i)(?:^|[;&|(\s])cargo(?:\.exe)?\s+(?:build|test|check|run|clippy|bench)\b")
+    if re!(r"(?i)(?:^|[;&|(\s])cargo(?:\.exe)?\s+(?:build|check|run|clippy|bench)\b")
         .is_match(&stripped)
     {
         return Some(
@@ -141,10 +144,13 @@ mod tests {
     fn blocks_sleep_bare_cargo_and_player_rm_and_allows_wc_dev_cargo() {
         assert!(check_command("sleep 60").is_some());
         assert!(check_command("Start-Sleep -Seconds 30").is_some());
-        assert!(check_command("cargo test --workspace").is_some());
+        for test in ["cargo test --workspace", "wc-dev cargo test", "./crates/wc-dev/target/bin/wc-dev.exe cargo t"] {
+            assert!(check_command(test).unwrap().contains("wc-dev verify --suite"));
+        }
+        assert!(check_command("cargo build").is_some());
         assert!(check_command("Remove-Item -Recurse -Force player/").is_some());
-        assert!(check_command("wc-dev cargo test --workspace").is_none());
-        assert!(check_command("./crates/wc-dev/target/bin/wc-dev.exe cargo test").is_none());
+        assert!(check_command("wc-dev verify --suite workspace").is_none());
+        assert!(check_command("./crates/wc-dev/target/bin/wc-dev.exe cargo build").is_none());
         assert!(check_command("git status").is_none());
         // Direct commits on base are refused by the git pre-commit hook in the target worktree,
         // never by matching `git commit` command strings against the session's checkout.

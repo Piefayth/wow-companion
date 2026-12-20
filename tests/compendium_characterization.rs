@@ -2,8 +2,7 @@
 //! (`src/compendium.rs`). Records exact current behaviour across every sampled entity of §3.2
 //! and explicitly marks known-wrong answers K9a-K9e (design.md §1.2 Disagreement 8, §2.7, §3.3 K9,
 //! and Decision 5.5) for deliberate updates in Step 7. That it catches the fixes of K9a-K9c is
-//! proved by `wc-dev plant tools/plants/compendium_characterization/rust -- wc-dev cargo
-//! test --locked --test compendium_characterization -- --nocapture`.
+//! proved by `wc-dev plant tools/plants/compendium_characterization/rust -- wc-dev verify --suite compendium_int -- rust_compendium_characterization --nocapture`.
 
 #[macro_use]
 extern crate wc_tickets;

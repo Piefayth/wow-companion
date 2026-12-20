@@ -117,7 +117,7 @@ fn check(name: &str, text: &str, registry: &Set) -> Result<(), String> {
     static EXAMPLES: LazyLock<Pattern> =
         LazyLock::new(|| Pattern::new(r"(?ms)(\x60+|~{3,})(.+?)\1|^(?: {4}|\t)([^\n]+)").unwrap());
     static GUARDED: LazyLock<Pattern> =
-        LazyLock::new(|| Pattern::new(r"(?<![\w.-])wc-dev(?:\.exe)?[ \t]+cargo\b").unwrap());
+        LazyLock::new(|| Pattern::new(r"(?<![\w.-])wc-dev(?:\.exe)?[ \t]+cargo\b(?!\s+(?:test|t)\b)").unwrap());
     static CARGO: LazyLock<Pattern> =
         LazyLock::new(|| Pattern::new(r"(?i)(?<![\w.-])cargo(?:\.exe|\.py)?(?![\w.-])").unwrap());
     let path = Path::new(name);
@@ -189,7 +189,7 @@ fn agent_ergonomics() {
     }
     check(
         "agent/example.md",
-        "Cargo is required. Use \x60wc-dev cargo test\x60.",
+        "Use \x60wc-dev cargo build\x60 and \x60wc-dev verify --suite workspace\x60.",
         &registry,
     )
     .unwrap();
@@ -197,7 +197,9 @@ fn agent_ergonomics() {
         "cargo build",
         "cd x && cargo test",
         r#"& ".\cargo.exe" test"#,
-        "other-wc-dev cargo test",
+        "other-wc-dev cargo build",
+        "wc-dev cargo test",
+        "wc-dev.exe cargo t",
     ] {
         reject("example.md", &format!("\x60{cmd}\x60"), "unguarded");
     }
@@ -442,7 +444,7 @@ fn repository_paths() {
         "src/{main,no_such}.rs",
         "docs/no_such/",
         "python -I tools/guard.py tools/no_such_test.py",
-        "wc-dev cargo test --manifest-path=crates/wrong/Cargo.toml",
+        "wc-dev cargo build --manifest-path=crates/wrong/Cargo.toml",
         "worker/no_such.py",
         "assets/no_such.png",
         ".github/workflows/no_such.yml",
