@@ -182,13 +182,17 @@ fn non_rust_edits_plan_only_readers() -> Result<()> {
         assert_eq!(plan.checks, [LINT], "{doc}");
         assert!(plan.prepare.is_empty(), "{doc}");
     }
-    for path in ["crates/wc-orch/board.html", "crates/wc-orch/palette.css",
-                 "crates/wc-orch/tests/fixtures/running-work.json", "crates/wc-dev/bootstrap.ps1"] {
+    for (path, readers) in [
+        ("crates/wc-orch/board.html", vec![LINT, SHIPPING]),
+        ("crates/wc-orch/palette.css", vec![LINT, SHIPPING]),
+        ("crates/wc-orch/tests/fixtures/running-work.json", vec![LINT, SHIPPING, ORCH]),
+        ("crates/wc-dev/bootstrap.ps1", vec![LINT, SHIPPING]),
+    ] {
         let plan = Plan::new(repo.affected(&set(path), |_, _, _| None)?);
         assert!(plan.prepare.is_empty(), "{path}");
-        assert_eq!(plan.checks, [LINT, SHIPPING], "{path}");
+        assert_eq!(plan.checks, readers, "{path}");
         for suite in [SHIPPING, ORCH, ORCH_STACK, DEV_UNIT, CLI, WORKSPACE] {
-            assert_eq!(repo.inputs(suite)?.files().contains(path), suite == SHIPPING, "{path} in {suite}");
+            assert_eq!(repo.inputs(suite)?.files().contains(path), readers.contains(&suite), "{path} in {suite}");
         }
     }
     Ok(())
@@ -211,6 +215,7 @@ fn addon_runtime_inputs() -> Result<()> {
         ("crates/wowsim-core/tests/addons/arrow/bounds.lua", vec![LINT, SHIPPING, ADDONS, MARKET_TOOLS]),
         ("crates/wowsim-core/tests/agent/main.rs", vec![LINT, SHIPPING, AGENT, MARKET_TOOLS]),
         ("crates/wowsim-core/tests/market/schedules.rs", vec![LINT, SHIPPING, MARKET]),
+        ("crates/wowsim-core/tests/market/admission.lua", vec![LINT, SHIPPING, MARKET]),
         ("crates/wowsim-core/tests/checklist/cache.rs", vec![LINT, SHIPPING, MARKET_TOOLS, CHECKLIST]),
         ("crates/wowsim-core/tests/lua.rs", vec![LINT, SHIPPING, WOWSIM_UNIT, MARKET_TOOLS]),
         ("crates/wowsim-core/tests/checklist/golden.json", vec![LINT, SHIPPING, CHECKLIST]),
@@ -268,7 +273,7 @@ fn addon_runtime_inputs() -> Result<()> {
     }
     assert!(nav_arrow.contains(&NAV_CORE) && !nav_arrow.contains(&NAV_TRAVEL));
 
-    // With recorded loaded-file lists, addon edits run ONLY the targets whose list contains them.
+    // The ownership scan also reads sources the simulated game never loads.
     let recorded = |suite: &str| -> Option<Set> {
         Some(match suite {
             ADDONS => set("addon/SimpleController_Spin/Spin.lua addon/SimpleController_Interact/Interact.lua addon/WowCompanion_Walk0/Map.lua addon/WowCompanion_Nav/Arrow.lua"),
@@ -283,14 +288,21 @@ fn addon_runtime_inputs() -> Result<()> {
     };
     let spin = affected_checks_with(&set("addon/SimpleController_Spin/Spin.lua"), recorded);
     assert!(spin.contains(&ADDONS) && spin.contains(&AGENT) && spin.contains(&THIRDPARTY));
+    assert!(spin.contains(&MARKET_TOOLS));
+    let both = affected_checks_with(&set("addon/SimpleController_Spin/Spin.lua addon/WowCompanion_Bags/BagsEvaluate.lua"), recorded);
+    assert!(both.contains(&MARKET) && !both.contains(&MARKET_TOOLS));
     for skipped in [MARKET, CHECKLIST, WOWSIM_UI, STREAM, LATENCY] {
         assert!(!spin.contains(&skipped), "Spin.lua should not plan {skipped}");
     }
-    // Non-binary addon targets skip building wow-companion.exe.
     let interact = affected_checks_with(&set("addon/SimpleController_Interact/Interact.lua"), recorded);
-    assert!(interact.contains(&ADDONS) && interact.contains(&THIRDPARTY));
+    assert!(interact.contains(&ADDONS) && interact.contains(&THIRDPARTY) && interact.contains(&MARKET_TOOLS));
     assert!(!interact.contains(&AGENT) && !interact.contains(&MARKET) && !interact.contains(&STREAM));
-    let interact_plan = Plan::new(interact);
+    assert!(Plan::new(interact).prepare.iter().any(|(kind, _)| *kind == PrepKind::Companion));
+    // The manifest affects the same loaded addons without triggering the source scan.
+    let toc = affected_checks_with(&set("addon/SimpleController_Interact/SimpleController_Interact.toc"), recorded);
+    assert!(toc.contains(&ADDONS) && toc.contains(&THIRDPARTY));
+    assert!(!toc.contains(&MARKET_TOOLS) && !toc.contains(&MARKET));
+    let interact_plan = Plan::new(toc);
     assert!(
         !interact_plan.prepare.iter().any(|(k, _)| *k == PrepKind::Companion),
         "non-binary addon targets must not build wow-companion.exe: {:?}",
@@ -626,10 +638,13 @@ fn content_addressed_cache_and_file_hasher() -> Result<()> {
 }
 
 #[test]
-fn crate_sources_include_native_and_build_inputs() -> Result<()> {
+fn pass_keys_include_native_build_and_runtime_inputs() -> Result<()> {
     let mut repo = checkout()?;
     let tmp = tempfile::tempdir()?;
     for (suite, path) in [
+        (ORCH, "crates/wc-orch/tests/fixtures/running-work.json"),
+        (MARKET, "addon/SimpleController_Spin/Spin.lua"),
+        (MARKET_TOOLS, "addon/SimpleController_Spin/Spin.lua"),
         (WOWSIM_UNIT, "crates/wowsim-core/lua/src/blocks.h"),
         (WOWSIM_UNIT, "crates/wowsim-core/lua/src/count.h"),
         (NAV_CORE, "crates/wc-nav/cpp/rcbake_lib.cpp"),

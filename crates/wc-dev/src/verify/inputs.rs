@@ -3,12 +3,15 @@
 use super::{FileHasher, Scratch, hash_suite_inputs, needs_binary};
 use crate::{fresh, graph::Set, rust, source, suites::{
     self, ADDONS, AGENT, AGENT_PERM, BINARY, CHECKLIST, CLI, CLIENT, COMPENDIUM_INT, DEV_UNIT,
-    LINT, MARKET, MARKET_TOOLS, NAV_CORE, NAV_TRAVEL, NAVIGATION, ORCH_STACK,
+    LINT, MARKET, MARKET_TOOLS, NAV_CORE, NAV_TRAVEL, NAVIGATION, ORCH, ORCH_STACK,
     ORCH_STACK_BUILD, SHIPPING, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_HARVEST,
     WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET, WOWSIM_ALL, WOWSIM_UI, WOWSIM_UNIT,
 }};
 use anyhow::{Context, Result, ensure};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}};
+
+#[path = "../../../wowsim-core/tests/market/ownership.rs"]
+mod ownership;
 
 #[derive(Clone, Default)]
 struct Build {
@@ -40,6 +43,7 @@ impl Build {
 pub(super) struct Inputs {
     target: Build,
     runtime: Set,
+    subset: Option<(&'static str, Set)>,
     companion: Option<Build>,
 }
 
@@ -51,6 +55,7 @@ impl Inputs {
 
     pub fn files(&self) -> Set {
         self.target.files().chain(&self.runtime)
+            .chain(self.subset.iter().flat_map(|(_, files)| files))
             .chain(self.companion.iter().flat_map(Build::files)).cloned().collect()
     }
 
@@ -232,15 +237,6 @@ const WORKSPACE_PARTS: &[&str] = &[
 ];
 
 impl Repo {
-    // The full market suite records addon reads. Its tools-only filter runs without a log.
-    fn ownership(&self, files: &mut Set) {
-        for top in ["src", "tools", "crates"] {
-            for ext in ["rs", "py", "lua"] {
-                self.expand(files, &[&format!("{top}/*.{ext}")]);
-            }
-        }
-    }
-
     fn runtime(&self, name: &str, files: &mut Set) -> Result<()> {
         let mut add = |patterns: &[&str]| self.expand(files, patterns);
         match name {
@@ -252,6 +248,7 @@ impl Repo {
                 files.extend(suites::shipped_tools().filter(|p| p.ends_with(".py") || p.ends_with("requirements.txt")).map(String::from));
             }
             CLI => add(&["addon/*.lua", "addon/*.toc", "src/*.rs", "crates/*/src/*.rs", "tools/*.py"]),
+            ORCH => add(&["crates/wc-orch/tests/fixtures/running-work.json"]),
             SHIPPING => {
                 add(&["packaging/shipped.ps1", "packaging/addons.ps1", "addon/*.toc"]);
                 let mut hash = blake3::Hasher::new();
@@ -317,26 +314,19 @@ impl Repo {
                 "addon/Harvest_Checklist/Grid.lua", "addon/Harvest_Checklist/Places.lua",
                 "addon/WowCompanion_Travel/Travel.lua", "addon/WowCompanion_Travel/TravelData.lua",
                 "addon/WowCompanion_Travel/Plan.lua"]),
-            NAV_CORE => {
-                add(&["addon/WowCompanion/Background.lua", "addon/WowCompanion_Nav/Arrow.lua",
-                    "addon/WowCompanion_Travel/Walk.lua", "addon/WowCompanion/Providers/Nav.lua",
-                    "addon/Harvest/Model.lua", "addon/Harvest_Checklist/Sources.lua",
-                    "addon/Harvest_Checklist/BookStore.lua", "addon/Harvest_Checklist/Records.lua",
-                    "addon/WowCompanion_Walk*/Map.lua", "addon/WowCompanion_Walk*/Tiles.lua"]);
-                self.runtime(NAVIGATION, files)?;
-            }
+            NAV_CORE => add(&["addon/WowCompanion/Background.lua", "addon/WowCompanion_Nav/Arrow.lua",
+                "addon/WowCompanion_Travel/Walk.lua", "addon/WowCompanion/Providers/Nav.lua",
+                "addon/Harvest/Model.lua", "addon/Harvest_Checklist/Sources.lua",
+                "addon/Harvest_Checklist/BookStore.lua", "addon/Harvest_Checklist/Records.lua",
+                "addon/WowCompanion_Walk*/Map.lua", "addon/WowCompanion_Walk*/Tiles.lua"]),
             NAV_TRAVEL => add(&["addon/WowCompanion_Travel/Travel.lua", "addon/WowCompanion_Travel/TravelData.lua"]),
             WOWSIM_UNIT => add(&["crates/wowsim-core/host_apis.txt", "addon/WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf"]),
             ADDONS => add(&["tools/channel_traces/*.json"]),
             AGENT => add(&["agent/*.md", "tools/preview.py", "tools/panel_contract.txt", "docs/ui-style.md",
                 "docs/proposals/agent-panel.md", "crates/wowsim-core/tests/agent/*.lua"]),
-            MARKET => {
-                add(&["agent/*.md", "docs/proposals/ah-trading.md", "crates/wowsim-core/tests/market/*.lua"]);
-                self.ownership(files);
-            }
+            MARKET => add(&["agent/*.md", "docs/proposals/ah-trading.md", "crates/wowsim-core/tests/market/*.lua"]),
             MARKET_TOOLS => {
-                self.ownership(files);
-                self.expand(files, &["addon/*.lua", "addon/*.py", "addon/*.rs"]);
+                files.extend(ownership::files(&self.root)?.iter().map(|path| source::slash(path)));
             }
             CHECKLIST => add(&["tools/data_coverage_allow.txt", "src/mcp/live/place.lua",
                 "crates/wowsim-core/tests/checklist/*.lua"]),
@@ -357,6 +347,17 @@ impl Repo {
                 for part in WORKSPACE_PARTS {
                     inputs.runtime.extend(self.inputs(part)?.runtime);
                 }
+            }
+            // A filtered check covers its own reads only. A file can also be read by other
+            // tests in the same binary, for example a Lua source loaded by a market scenario.
+            let subset = match name {
+                MARKET => Some(MARKET_TOOLS),
+                NAV_CORE => Some(NAVIGATION),
+                AGENT => Some(AGENT_PERM),
+                _ => None,
+            };
+            if let Some(part) = subset {
+                inputs.subset = Some((part, self.inputs(part)?.runtime));
             }
             self.suites.insert(name.into(), inputs.clone());
         }
@@ -379,7 +380,7 @@ impl Repo {
             }
             if remaining.is_empty() { checks.extend(parts); } else { checks.push(WORKSPACE); }
         }
-        for name in [DEV_UNIT, SHIPPING, CLI, suites::TICKETS, suites::ORCH, ORCH_STACK, NAV_CORE, NAV_TRAVEL, suites::SETUP]
+        for name in [DEV_UNIT, SHIPPING, CLI, suites::TICKETS, ORCH, ORCH_STACK, NAV_CORE, NAV_TRAVEL, suites::SETUP]
             .into_iter().chain(WOWSIM_ALL)
         {
             let mut inputs = self.inputs(name)?;
@@ -387,25 +388,16 @@ impl Repo {
                 let files = loaded(name, &inputs, self).unwrap_or_else(|| self.addon_candidates());
                 inputs.addons(files);
             }
-            let direct = inputs.target.files().any(|p| changed.contains(p));
-            let runtime = !inputs.runtime.is_disjoint(changed);
-            let companion = inputs.companion.iter().flat_map(Build::files).any(|p| changed.contains(p));
-            if !direct && !runtime && !companion { continue; }
-            let narrow = match name {
-                NAV_CORE => Some(NAVIGATION),
-                MARKET => Some(MARKET_TOOLS),
-                AGENT if !direct && !runtime => Some(AGENT_PERM),
-                _ => None,
-            };
-            if let Some(part) = narrow {
-                let mut paths = Set::new();
-                if part == MARKET_TOOLS { self.ownership(&mut paths); } else { self.runtime(part, &mut paths)?; }
-                if !direct && changed.intersection(&inputs.runtime).all(|p| paths.contains(p)) {
-                    checks.push(part);
-                    continue;
-                }
+            if inputs.target.files().any(|p| changed.contains(p)) || !inputs.runtime.is_disjoint(changed) {
+                checks.push(name);
+                continue;
             }
-            checks.push(name);
+            let companion = inputs.companion.iter().flat_map(Build::files).any(|p| changed.contains(p));
+            match inputs.subset {
+                Some((part, paths)) if companion || !paths.is_disjoint(changed) => checks.push(part),
+                None if companion => checks.push(name),
+                _ => {}
+            }
         }
         Ok(checks)
     }
