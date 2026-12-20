@@ -3,6 +3,8 @@ mod bytecode;
 mod probes;
 mod report;
 
+pub(crate) use probes::SOURCES as PROBE_SOURCES;
+
 use crate::contain;
 use anyhow::{Result, ensure};
 use std::{

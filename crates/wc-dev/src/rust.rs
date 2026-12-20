@@ -244,21 +244,6 @@ pub fn scan() -> Result<(Graph, Set)> {
     })
 }
 
-/// The crates of this checkout that `manifest` (repo-relative) compiles, by its path
-/// dependencies, as repo-relative path prefixes (`crates/pad/`). The root package, whose
-/// prefix would be everything, is its callers' to name.
-pub fn compiled_by(manifest: &str) -> Vec<String> {
-    let Some(top) = std::env::current_dir()
-        .ok()
-        .and_then(|d| d.ancestors().find(|a| a.join(".git").exists()).map(Path::to_path_buf))
-    else {
-        return Vec::new();
-    };
-    let base = format!("{}/", normalize_rel(&top));
-    let Ok(roots) = crate_roots_with_dev(&top.join(manifest), true) else { return Vec::new() };
-    roots.iter().filter_map(|r| r.strip_prefix(&base)).map(|r| format!("{r}/")).collect()
-}
-
 fn normalize_rel(path: &Path) -> String {
     let mut prefix = String::new();
     let mut rooted = false;
@@ -337,6 +322,44 @@ pub fn crate_roots_with_dev(manifest: &Path, include_dev: bool) -> Result<Set> {
     Ok(out)
 }
 
+/// Follow out-of-line modules for ticket checks and targets with no recorded build yet.
+pub fn visit_target(repo: &Path, root: &str, test: bool, mut visit: impl FnMut(&Path, &str)) -> Result<()> {
+    let module = re!(r#"((?:#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;"#);
+    let path_attr = re!(r#"#\[path\s*=\s*"([^"]+)"\]"#);
+    let mut seen = Set::new();
+    let mut queue = vec![root.to_owned()];
+    while let Some(file) = queue.pop() {
+        let path = Path::new(&file);
+        if !seen.insert(file.clone()) || !repo.join(path).is_file() {
+            continue;
+        }
+        let text = source::read(repo.join(path))?;
+        let text = if test { text } else { strip_cfg_test(&text) };
+        visit(path, &text);
+        let dir = path.parent().unwrap();
+        let stem = path.file_stem().unwrap();
+        let base = if file == root || stem == "mod" { dir.to_owned() } else { dir.join(stem) };
+        for m in module.captures_iter(&text) {
+            if !test && m[1].contains("#[cfg(test)]") {
+                continue;
+            }
+            if let Some(p) = path_attr.captures(&m[1]) {
+                queue.push(normalize_rel(&dir.join(&p[1])));
+            } else {
+                queue.push(source::slash(&base.join(format!("{}.rs", &m[2]))));
+                queue.push(source::slash(&base.join(&m[2]).join("mod.rs")));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn includes(path: &Path, text: &str) -> impl Iterator<Item = String> {
+    re!(r#"\binclude(?:_str|_bytes)?!\s*\(\s*"([^"]+)"\s*,?\s*\)"#)
+        .captures_iter(text)
+        .map(move |cap| normalize_rel(&path.parent().unwrap().join(&cap[1])))
+}
+
 /// Map every `include_str!` / `include_bytes!` target referenced under `src` (including tests)
 /// to the owning top-level Rust module(s) under `src` (e.g. `tools/panel_contract.txt` -> `agent`).
 pub fn included_files(src: &Path) -> Result<BTreeMap<String, Set>> {
@@ -350,42 +373,10 @@ pub fn included_files(src: &Path) -> Result<BTreeMap<String, Set>> {
         };
         let first = first.as_os_str().to_string_lossy();
         let module = first.strip_suffix(".rs").unwrap_or(&first).to_owned();
-        let parent = path.parent().unwrap_or_else(|| Path::new(""));
         let text = strip_comments(&source::read(&path)?);
-        for cap in re!(r#"\binclude_(?:str|bytes)!\s*\(\s*"([^"]+)"\s*\)"#).captures_iter(&text) {
-            let target = normalize_rel(&parent.join(&cap[1]));
+        for target in includes(&path, &text) {
             if !target.is_empty() {
                 out.entry(target).or_default().insert(module.clone());
-            }
-        }
-    }
-    Ok(out)
-}
-
-/// Every `include_str!` / `include_bytes!` target compiled into crates rooted at `roots`,
-/// including `#[cfg(test)]` modules and integration tests under `tests/`.
-pub fn crate_included_files(roots: &Set) -> Result<Set> {
-    let mut out = Set::new();
-    for root in roots {
-        let base = if root.is_empty() {
-            Path::new(".").to_path_buf()
-        } else {
-            Path::new(root).to_path_buf()
-        };
-        for sub in ["src", "tests", "examples"] {
-            let dir = base.join(sub);
-            if !dir.is_dir() {
-                continue;
-            }
-            for path in source::files(&dir, "rs")? {
-                let parent = path.parent().unwrap_or_else(|| Path::new(""));
-                let text = strip_comments(&source::read(&path)?);
-                for cap in re!(r#"\binclude_(?:str|bytes)!\s*\(\s*"([^"]+)"\s*\)"#).captures_iter(&text) {
-                    let target = normalize_rel(&parent.join(&cap[1]));
-                    if !target.is_empty() {
-                        out.insert(target);
-                    }
-                }
             }
         }
     }

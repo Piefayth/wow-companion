@@ -14,6 +14,7 @@ use std::{
 };
 
 mod inbox;
+pub(crate) use inbox::HANDLERS;
 
 fn compile(path: &Path, bytes: &[u8]) -> Option<String> {
     thread_local! { static VM: mlua::Lua = mlua::Lua::new(); }

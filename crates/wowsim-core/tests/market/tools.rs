@@ -2,6 +2,9 @@ use super::game::{Game, ROOT, read};
 use super::temp::Temp;
 use std::{fs, path::Path, process::Command};
 
+#[path = "ownership.rs"]
+mod ownership;
+
 #[test]
 fn item_tables() {
     let game = read("tools/game.py");
@@ -89,20 +92,6 @@ fn item_tables() {
 }
 #[test]
 fn source_ownership() {
-    fn collect(path: &Path, out: &mut Vec<std::path::PathBuf>) {
-        for file in fs::read_dir(path).unwrap() {
-            let path = file.unwrap().path();
-            if path.is_dir() {
-                if !matches!(path.file_name().unwrap().to_str(), Some("target" | "__pycache__")) {
-                    collect(&path, out)
-                }
-                continue;
-            }
-            if matches!(path.extension().and_then(|s| s.to_str()), Some("py" | "rs" | "lua")) {
-                out.push(path);
-            }
-        }
-    }
     let own = regex::bytes::Regex::new(
         r"(?i)DBCache|ItemProbe|hotfixes\(|ItemSparse\.csv|\bItem\.csv|ItemEffect\.csv|ItemXItemEffect\.csv",
     )
@@ -115,14 +104,14 @@ fn source_ownership() {
         r"bagsPlace|Mail\.Attach\(|Mail\.CanAttach|Mail\.Detach|Attach's",
     )
     .unwrap();
-    let mut files = Vec::new();
-    for top in ["addon", "src", "tools", "crates"] {
-        collect(&Path::new(ROOT).join(top), &mut files);
-    }
-    wc_tickets::par_for_each(&files, usize::MAX, |path| {
-        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
-        let project = path.strip_prefix(ROOT).unwrap();
-        let bytes = wowsim_core::record::read_addon(path).unwrap();
+    let root = Path::new(ROOT);
+    let files = ownership::files(root).unwrap();
+    wc_tickets::par_for_each(&files, usize::MAX, |project| {
+        let ext = project.extension().and_then(|s| s.to_str()).unwrap_or("");
+        let path = root.join(project);
+        // Coverage observes the scan. Only simulator loads belong in the dynamic addon list.
+        wowsim_core::record::file(&path);
+        let bytes = fs::read(path).unwrap();
         if project.starts_with("addon") {
             if ext == "lua" {
                 assert!(
