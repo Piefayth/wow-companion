@@ -1,25 +1,23 @@
 //! `wc-orch up | down | startup`: keep the board, the runner, the in-game panel and the tunnel
 //! running. The supervisor and its children run from a copy of this exe under `<dir>\bin`, so the
-//! build output is never locked and a rebuild can always land; the supervisor pre-flights every
-//! new build against the live store before handing over and refuses any build that fails, keeping
-//! the working stack up. Jobs are their own processes: no restart touches them.
-use crate::{atomic_file::write_atomic, os::{Process, terminate}, store::{Store, now}};
+//! build output stays unlocked. Handover uses the same live-store preflight as landing.
+//! Jobs are their own processes and survive a restart.
+use crate::{atomic_file::write_atomic, exec::preflight, os::{Process, terminate}, store::{Store, now}};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, OpenOptions},
-    io::{Read as _, Write as _},
+    io::Write as _,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::atomic::{AtomicU64, Ordering},
     thread,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, SystemTime},
 };
 
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 const STARTUP_NAME: &str = "WC-Orch";
 const IDLE_NUDGE_DAYS: u64 = 7;
-const PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_LOG_BYTES: u64 = 512 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -78,34 +76,6 @@ fn stage_copy(store: &Store, build: &Path) -> Result<PathBuf> {
     let copy = bin.join(format!("wc-orch-{stamp:x}-{}-{}.exe", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
     fs::copy(build, &copy).with_context(|| format!("copying {} to {}", build.display(), copy.display()))?;
     Ok(copy)
-}
-
-/// Prove `candidate` can load the live store (`--dir <dir> status`) before replacing a running stack.
-fn preflight(candidate: &Path, store: &Store) -> Result<()> {
-    let mut cmd = Command::new(candidate);
-    cmd.args(["--dir"]).arg(&store.root).arg("status").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-    crate::exec::detach(&mut cmd);
-    let mut child = cmd.spawn().with_context(|| format!("spawning preflight for {}", candidate.display()))?;
-    let mut stderr = child.stderr.take();
-    let deadline = Instant::now() + PREFLIGHT_TIMEOUT;
-    loop {
-        match child.try_wait().context("polling preflight")? {
-            Some(status) if status.success() => return Ok(()),
-            Some(status) => {
-                let mut err = String::new();
-                if let Some(mut s) = stderr.take() {
-                    let _ = s.read_to_string(&mut err);
-                }
-                let tail = err.trim();
-                bail!("preflight exited with {status}{}", if tail.is_empty() { String::new() } else { format!(": {tail}") });
-            }
-            None if Instant::now() >= deadline => {
-                terminate(&child)?;
-                bail!("preflight timed out after {}s", PREFLIGHT_TIMEOUT.as_secs());
-            }
-            None => thread::sleep(Duration::from_millis(50)),
-        }
-    }
 }
 
 fn launch_supervisor(store: &Store, copy: &Path, build: &Path, opts: &Options) -> Result<()> {
