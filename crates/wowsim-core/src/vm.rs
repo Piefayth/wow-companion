@@ -430,6 +430,9 @@ impl Simulator {
                 )?;
                 ffi::pcall(l, 0, 0)?;
                 install_encoding(l)?;
+                ffi::load_host_chunk(l, include_bytes!("settle.lua"), "@settle.lua")?;
+                ffi::pcall(l, 0, 1)?;
+                ffi::lua_setfield(l, LUA_REGISTRYINDEX, c"settle".as_ptr());
                 Ok(())
             })?;
         }

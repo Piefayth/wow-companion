@@ -249,7 +249,11 @@ StaticPopup_Show,StaticPopup_Hide=empty,empty
 ChatFrameUtil={ActivateChat=empty,OpenChat=empty}
 TakeTaxiNode,SendMailFrame_SendMail,DisplayInterfaceActionBlockedMessage=empty,empty,empty
 C_SpellBook={GetNumSpellBookSkillLines=zero}
-C_TooltipInfo={GetUnit=empty,GetItemByID=empty,GetHyperlink=empty,GetBagItem=empty,GetSpellByID=empty,GetTrainerService=empty}
+local function creatureTooltip(link)
+    local id=tonumber(tostring(link):match("^unit:Creature%-0%-0%-0%-0%-(%d+)"))
+    if id then return {dataInstanceID=id,lines={}} end
+end
+C_TooltipInfo={GetUnit=empty,GetItemByID=empty,GetHyperlink=creatureTooltip,GetBagItem=empty,GetSpellByID=empty,GetTrainerService=empty}
 C_TooltipComparison={GetItemComparisonDelta=function() return {} end}
 local superTrack={kind=nil,questID=0,mapPin=nil,content=nil,vignette=nil,userWaypoint=false}
 C_SuperTrack={

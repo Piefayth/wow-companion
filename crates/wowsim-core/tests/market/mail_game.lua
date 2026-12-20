@@ -149,6 +149,22 @@ function TICK(n)
 		lateCloses()
 	end
 end
+function UNTIL(cond, limit, what)
+	for _ = 1, limit or 400 do
+		TICK(1)
+		if cond() then return end
+	end
+	error("mailbox timed out waiting for " .. (what or "condition"))
+end
+function SETTLE()
+	debug.getregistry().settle.run({
+		step = function() TICK() end,
+		pending = function()
+			if PENDING or #LATE > 0 or WC.Mail.Taking() then return "mail command" end
+		end,
+		state = function() return table.concat({ #INBOX, MONEY, #CALLS, #SAID }, ":") end,
+	})
+end
 function EVENTS()
 	for _, f in ipairs(FRAMES) do
 		if f.events.PLAYER_INTERACTION_MANAGER_FRAME_SHOW and f.scripts.OnEvent then return f end

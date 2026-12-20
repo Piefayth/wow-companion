@@ -6,7 +6,14 @@ STEER_AT, STEER_FN = 2, nil
 local heights = 0
 Harvest = { Height = function(done) heights = heights + 1 done(5) return true end }
 local function settle()
-    for i = 1, 4 do frame:OnUpdate(1/60) RunJobs() end
+    SettleArrow(function()
+        frame:OnUpdate(1/60)
+        RunJobs()
+    end, function()
+        local _, x, y = WC.Arrow.At()
+        local r = ROUTES[#ROUTES]
+        return table.concat({ tostring(x), tostring(y), tostring(r and r.lines ~= false), heights }, ":")
+    end)
 end
 local function onWay()
     local _, x, y = WC.Arrow.At()

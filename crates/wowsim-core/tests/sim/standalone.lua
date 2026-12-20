@@ -196,16 +196,21 @@ end
 
 function WaitJournal()
     local tick = debug.getregistry().dispatch.tick
-    local last
-    while true do
+    local last, stall = nil, 0
+    for _ = 1, 36000 do
         local r = assert(HarvestChecklist.LoadLog.read)
         assert(not (r.error or r.missing or r.kept and r.kept.error),
             r.error or HarvestChecklist.LoadLog.checkpointError or r.kept and r.kept.error or r.missing)
         if r.ended then return end
-        assert(last ~= r.work, "journal stalled")
-        last = r.work
-        for _ = 1, 60 do tick(1/60) end
+        if r.work == last then
+            stall = stall + 1
+            assert(stall < 60, "journal stalled")
+        else
+            last, stall = r.work, 0
+        end
+        tick(1/60)
     end
+    error("journal did not finish within 36000 frames")
 end
 
 function Page()

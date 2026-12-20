@@ -106,7 +106,7 @@ if MOUSE then
     assert(GetCurrentKeyBoardFocus()==box and box:GetText()=="" and row("home:here")); input("claimed cloth")
 end
 box:GetScript("OnEscapePressed")(box); released()
-for i=1,50 do tick() end
+SETTLE(0.05, 120, true)
 home(); assert(fx.want=="" and fx.query=="" and not fx.job and row("home:here") and not row("item:159"))
 -- A stale, still-painted action may not start editing after combat begins.
 local r=row("home:find")

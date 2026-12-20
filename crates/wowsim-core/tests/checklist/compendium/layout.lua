@@ -2,7 +2,7 @@ local c, p, S = HarvestChecklist, BOOKPAGE, WC.Style
 local u, rows, list, P, pv, M = WowCompanionCompendium.BookUI, WowCompanionCompendium.BookList, c.BookListModel, c.BookPlaces, WowCompanionCompendium.BookPreview, WowCompanionCompendium.BookMap
 MOUSE = true
 p:Show()
-for i = 1, 150 do TICK(.6) end
+SETTLE(.6, 300)
 u.shift:SetSize(968, 612)
 pv.frame():SetSize(600, 500)
 rows.scrollFrame():SetHeight(500)
@@ -226,15 +226,17 @@ local px1, py1 = 0.25, 0.25
 local px2, py2 = 0.75, 0.75
 c.Game.PlayerPlace = function(m) if m == MAP then return px1, py1 end end
 p:Hide(); p:Show()
-for i = 1, 150 do TICK(.05, true) end
 local tile, tileStop
-for stop, idx in ipairs(rows.stops()) do
-    local it = rows.items()[idx]
-    if it and it.tile and it.placed and it.map == MAP then
-        tile, tileStop = it, stop
-        break
+UNTIL(function()
+    for stop, idx in ipairs(rows.stops()) do
+        local it = rows.items()[idx]
+        if it and it.tile and it.placed and it.map == MAP and rows.painted()[stop] then
+            tile, tileStop = it, stop
+            return true
+        end
     end
-end
+    return false
+end, .05, 300, true, "measured Home tile on MAP")
 assert(tile, "expected a measured Home tile on MAP")
 local d1 = tile.right
 rows.choose(tileStop)

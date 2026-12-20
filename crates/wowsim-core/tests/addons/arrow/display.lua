@@ -184,7 +184,14 @@ local function flight()
     return at(org.x,org.y) and words.text:match("fly to Thunder Bluff, Mulgore$")
 end
 local function settle(slice)
-    for _=1,44 do step() RunJobs(slice) end
+    SettleArrow(function()
+        step()
+        RunJobs(slice)
+    end, function()
+        local r = ROUTES[#ROUTES]
+        return table.concat({ tostring(shown()), frame.alpha, shown() and heading() or "",
+            tostring(words.text), r and r.lines and #r.lines or 0, PLANS }, ":")
+    end)
 end
 local function target() impl.aim(3000,0,0,"Mulgore") end
 local function pending(why) assert(not shown() and words.text==why,words.text) end
