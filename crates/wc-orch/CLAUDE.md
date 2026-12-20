@@ -30,6 +30,17 @@ The orchestrator: cards in `S:\wc-orch\queue.toml` produce any non-empty combina
 - Player commands: `wc-orch status | logs | approve <id> [--revision <rev>] | grant <id> [answer] | stop <id> | archive <id> | delete <id> | enqueue [--player] [--attach <file>...] [--depends-on <id>...] [--parked] | edit <id> [--title <t>] [--brief <b> | --brief-file <path>] | block <id> --on <blocker> | unblock <id> --on <blocker> | attach <id> <files...> | detach <id> <name> | priority | assign <id> | update-review <id> <revision> | defaults | slots <n> | pause | resume`. The board (`serve.rs`) calls the same `commands` functions.
 - The board page is `board.html` and its only colors are `palette.css` (hue × role ladders; the sign-in page links it too), both read from the checkout on every request. `wc-orch serve --fixture <status.json>` serves it read-only for UI work, and `wc-orch shot` screenshots it.
 
+## One-shot journal upgrade
+
+The old supervisor preflights the new build with `status`. Until the journals are converted that probe fails, leaving the old executor in charge of the approved upgrade action.
+
+The upgrade card's `$WC_ORCH_OUTPUTS\apply.ps1` builds `examples/migrate` with `wc-dev cargo build --release --locked --manifest-path crates/wc-orch/Cargo.toml --example migrate --target-dir <temporary-target>`, pauses scheduling and drains other jobs. The following steps run under the store lock.
+
+1. `migrate <store> <staging> prepare <legacy-exe>` freezes the legacy fold's budget and requirements, recovers job and Git facts, captures the recorded output files into `.objects`, and compares the staged replay with legacy status. The action checks the new binary's `status` against the staged store.
+2. After the legacy executor records its own Apply result, the action's `finish.ps1` calls `migrate <store> <staging> publish`. It verifies the only journal change was that result, saves the originals as `journal-before-revisions` and switches the journal directory. The helper checks live status, requests a fresh supervisor preflight, resumes scheduling after handover and deletes the temporary build and staging files.
+
+The backup prevents a second conversion. Remove the example, its Cargo entry and this section after the live handover. The running engine reads only the new records.
+
 ## Tests
 `wc-dev verify --suite orch` covers the following tests.
 - `machine` checks progress, cost-free release and the gate and effect sequence across rule and output combinations.
