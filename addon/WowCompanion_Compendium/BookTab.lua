@@ -331,17 +331,6 @@ local function modelFor(ent)
 	return List.prepare(ent,links,UI.reader)
 end
 
--- A partial list can slide as soon as it has content beyond the search
--- field and loading fact. Maps, charts and settled empty pages are ready.
-local function hasContent(model)
-	if model.pendingModel then return false end
-	if not (model.waiting or model.claimsPending) then return true end
-	for _, it in ipairs(model.items) do
-		if it.kind ~= "field" and it.key ~= "pending" then return true end
-	end
-	return false
-end
-
 local function publish(ent, model, items, stop, facts)
 	UI.draws = UI.draws + 1
 	UI.listDirty = nil
@@ -399,7 +388,7 @@ local function publish(ent, model, items, stop, facts)
 	updateWait(ent, true)
 	header(ent)
 	local turn = UI.turn
-	if turn and (turn.entry ~= ent or hasContent(model)) then
+	if turn and (turn.entry ~= ent or not model.placeholder) then
 		UI.turn = nil
 		if turn.entry == ent then
 			UI.swap:Nudge(UI.shift, turn.dir)

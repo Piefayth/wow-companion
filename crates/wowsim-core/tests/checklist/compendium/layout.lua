@@ -93,6 +93,7 @@ local loot = c.Sources.Loot
 c.Sources.Loot = function() return {Haul=function() return {runs={}} end} end
 u.push(P.list("haul"))
 assert(not M.isShown() and not pv.subject() and rows.items()[1].note=="Nothing yet this session.")
+assert(not u.model.placeholder and u.shift.ox > 0, "a settled empty page should slide in")
 u.pop()
 c.Sources.Loot = loot
 local hasAtlas = WC.HasAtlas

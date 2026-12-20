@@ -749,6 +749,7 @@ function scaleRestore()
         untilDone(function()
             if not U.model.pendingModel then return true end
             deferred = true
+            assert(U.model.placeholder, "unbuilt page reported content")
             assert(not U.motion:IsActive() and U.shift:GetAlpha() == 1, "placeholder spent the slide")
         end)
         assert(#WowCompanionCompendium.BookList.items() > 0 and WowCompanionCompendium.BookNav:Top().place.id == place.id and not C.LoadLog.jobError)
