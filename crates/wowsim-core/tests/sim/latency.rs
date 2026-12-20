@@ -256,16 +256,74 @@ fn saved_problems() {
     let save = tmp.0.join("WowCompanion.lua");
     fs::write(
         &save,
-        r#"WowCompanionDB = { problems = { { at = 1, text = "a problem of an earlier session" } } }"#,
+        r#"WowCompanionDB = { problems = {} }
+        for i = 1, 29 do
+            WowCompanionDB.problems[i] = { at = 3600 - i * 60, text = "saved " .. i }
+        end"#,
     )
     .unwrap();
     session(&root(), &[], |s| {
-        s.do_op(json!({"op":"boot","saves":[save]}));
+        // Count from boot so moving the same sorts to registration cannot pass.
+        s.lua(
+            r#"
+                local sort = table.sort
+                settingsSorts = 0
+                function table.sort(rows, less)
+                    if WC and WC.SettingsPage and rows == WC.Kept("SettingsPage").rows then
+                        settingsSorts = settingsSorts + 1
+                    end
+                    return sort(rows, less)
+                end
+            "#,
+        );
+        boot(s, true, &[save], None).unwrap();
         s.clean();
+        let case = &SUITE.scenarios["tab.r1.errands-settings"];
+        case.open(s).unwrap();
+        let cost = Summary::new(&case.measure(s, false, false).unwrap());
+        let sorts = s.lua("return settingsSorts").as_u64().unwrap();
+        println!("Settings sorts={sorts} {}", cost.describe());
+        // The saved-history report measured 33 sorts, 354k instructions and 12,115 API calls.
+        assert!(sorts <= 1, "{sorts} Settings sorts");
+        assert!(
+            cost.values["press"] < 120_000 && cost.values["api"] < 10_500,
+            "{}",
+            cost.describe()
+        );
+        s.lua(
+            r#"
+                function checkProblems(count)
+                    local rows, history = WC.Kept("SettingsPage").rows, WC.Problems()
+                    assert(#history == count)
+                    local i = 1
+                    while rows[i].row.key ~= "Problems" do i = i + 1 end
+                    assert(rows[i].row.value() == tostring(count))
+                    for j, p in ipairs(history) do
+                        local e = rows[i+j]
+                        assert(e.row.key == "problem_" .. j and e.frame:IsVisible())
+                        assert(e.frame.name:GetText() == date("%H:%M", p.at))
+                        local _, value = e.frame:GetRegions()
+                        assert(value:GetText() == WC.Style.BAD .. p.text .. "|r")
+                    end
+                end
+                checkProblems(29)
+            "#,
+        );
         s.lua("WC.Problem('a problem of this session')");
         assert_eq!(
             s.lua("return Diagnostics().problems"),
             json!(["a problem of this session"])
+        );
+        s.tick(1., 1).unwrap();
+        s.lua("checkProblems(30) WC.Problem('newest')");
+        s.tick(1., 1).unwrap();
+        s.lua(
+            r#"
+                checkProblems(30)
+                WowCompanionLog.SelectTab("Errands")
+                WC.SettingsPage.Toggle(true)
+                checkProblems(30)
+            "#,
         );
     })
 }
