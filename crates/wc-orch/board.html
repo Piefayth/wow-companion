@@ -1661,12 +1661,14 @@ async function saveBrief(ev, id) {
     return;
   }
   const view = sheetView;
+  const saved = { title, brief: f.elements.brief.value };
+  // The editor stays open (and Save busy) until the sheet shows the saved brief; it then closes unless edited meanwhile.
   await press(f.querySelector('button[type=submit]'), async () => {
-    if (!await send('/api/brief/' + encodeURIComponent(id), { title, brief: f.elements.brief.value })) return;
+    if (!await send('/api/brief/' + encodeURIComponent(id), saved)) return;
     toast('Saved brief');
-    if (view !== sheetView) return;
-    toggleBriefEdit(false);
-    await reloadCard(view);
+    if (!await reloadCard(view)) return;
+    const form = document.getElementById('briefEdit');
+    if (form && form.elements.title.value.trim() === saved.title && form.elements.brief.value === saved.brief) toggleBriefEdit(false);
   });
 }
 
@@ -1697,14 +1699,33 @@ async function openCard(id) {
     syncBusy();
   }
 }
-// Re-renders the card shown in `view`, keeping drafts and scroll; only the latest reload lands, and only if the sheet still shows that view.
-let reloadReq = 0;
-async function reloadCard(view) {
+// Re-renders the card shown in `view`, keeping drafts and scroll. Reloads asked for while one is fetching join it: it fetches again
+// and renders only the answer that started after the last ask, and every caller waits for that render. Resolves true once it showed.
+let reload = null;
+function reloadCard(view) {
   const modal = document.getElementById('sheet');
-  if (!modal.open || view !== sheetView || !openCardId) return;
-  const req = ++reloadReq;
-  const data = await fetchCard(openCardId, () => modal.open && view === sheetView && req === reloadReq, false);
-  if (data) showCardSheet(data, true);
+  if (!modal.open || view !== sheetView || !openCardId) return Promise.resolve(false);
+  if (reload && reload.view === view) {
+    reload.again = true;
+    return reload.done;
+  }
+  const r = reload = { view, again: true };
+  const current = () => modal.open && view === sheetView;
+  r.done = (async () => {
+    try {
+      let shown = false;
+      while (r.again && current()) {
+        r.again = false;
+        const data = await fetchCard(openCardId, current, false);
+        shown = Boolean(data) && !r.again;
+        if (shown) showCardSheet(data, true);
+      }
+      return shown;
+    } finally {
+      if (reload === r) reload = null;
+    }
+  })();
+  return r.done;
 }
 async function fetchCard(id, current, closeOnFail) {
   const fail = msg => {
