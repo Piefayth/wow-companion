@@ -161,7 +161,7 @@ pub fn payload(st: &Status) -> Value {
                             "Review and OK to merge"
                         }
                     }
-                    Stage::Decide { reason } => reason.as_str(),
+                    Stage::Decide { reason } | Stage::Broken { reason } => reason.as_str(),
                     Stage::BaseBroken { report, .. } => report.as_str(),
                     _ => "parked",
                 };

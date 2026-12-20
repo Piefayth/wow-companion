@@ -638,7 +638,8 @@ function fieldsHtml(rows) {
 // Helpers reading server-provided state directly (never folding journal).
 const currentRev = s => (s.revisions && s.revisions.length ? s.revisions[s.revisions.length - 1] : null);
 const isPlayerGate = s => s.stage === 'gate' && s.gate === 'player';
-const needsYou = c => isPlayerGate(c.state) || c.state.stage === 'decide' || c.state.stage === 'base_broken';
+const isBroken = s => s.stage === 'broken';
+const needsYou = c => isBroken(c.state) || isPlayerGate(c.state) || c.state.stage === 'decide' || c.state.stage === 'base_broken';
 const spentTotal = c => ['work', 'check', 'review', 'merge', 'after_merge', 'apply'].reduce((sum, k) => sum + ((c.spent && c.spent[k]) || 0), 0);
 
 // Player-first wording for a card waiting for the player's OK, from server-derived `produced`.
@@ -1107,7 +1108,7 @@ function standingsHtml(data, c) {
   if (!data.branch.commits.length && p.change && cur && cur.head) {
     rows.push(['Branch', `At <code>${esc(String(cur.head).slice(0, 9))}</code>`]);
   }
-  const runningKind = s.running && s.running.kind;
+  const runningKind = !isBroken(s) && s.running?.kind;
   const curVotes = (cur && cur.votes) || {};
   if (gates.includes('checks')) {
     const v = curVotes.checks;
@@ -1173,7 +1174,7 @@ function cardOptionsHtml(cards, placeholder) {
 }
 function blockingHtml(c, data, byId) {
   const t = c.task, s = c.state, id = t.id;
-  const frozen = s.stage === 'done' || s.stage === 'archived';
+  const frozen = isBroken(s) || s.stage === 'done' || s.stage === 'archived';
   const deps = t.depends_on || [];
   const unblocks = c.blocks || [];
   const toCards = ids => (ids || []).map(x => byId.get(x)).filter(Boolean);
@@ -1224,6 +1225,7 @@ function youHtml(c, onCardFace) {
     const text = cur && ((cur.plan && cur.plan.description) || cur.summary);
     return onCardFace && text ? `<div class="cs plan">${md(text)}</div>` : '';
   }
+  if (isBroken(s)) return `<div class="cs err">${esc(s.reason)}</div>`;
   if (s.stage === 'decide') return `<div class="cs err">${md(s.reason)}</div>`;
   if (s.stage === 'base_broken') return `<div class="cs warn"><code>${esc(String(s.base).slice(0, 8))}</code>${md(s.report)}</div>`;
   return '';
@@ -1347,6 +1349,7 @@ function doneFacts(c) {
 }
 function faceStage(c) {
   const s = c.state;
+  if (isBroken(s)) return ['Broken journal', 's-ask'];
   if (c.column === 'done') return ['Done', 's-ok'];
   if (c.column === 'in_flight') {
     if (!c.live && c.blocked_by?.length) return ['Blocked', 's-wait'];
@@ -1468,7 +1471,7 @@ function renderCard(c, byId) {
     ${c.column === 'in_flight' ? liveHtml(c, byId) : ''}
     ${asks ? youHtml(c, true) : ''}
     ${outputsHtml(c)}
-    ${asks ? faceActionsHtml(c) : ''}
+    ${asks && !isBroken(s) ? faceActionsHtml(c) : ''}
   </article>`;
 }
 
@@ -1505,7 +1508,7 @@ function openLightbox(src, name, bytes) {
   img.alt = name;
   document.getElementById('lightbox').showModal();
 }
-function attachmentsHtml(id, list, canAttach) {
+function attachmentsHtml({ task: { id }, state, attachments: list = [], can_attach: canAttach }) {
   if (!canAttach && !list.length) return '';
   const thumbs = list.length ? `<div class="thumbs">${list.map(a => {
     const src = `/api/attachment/${encodeURIComponent(id)}/${encodeURIComponent(a.name)}`;
@@ -1514,7 +1517,7 @@ function attachmentsHtml(id, list, canAttach) {
   }).join('')}</div>` : '';
   const right = canAttach
     ? `<span class="att-hint">paste or drop</span><button type="button" data-op="${esc(OP.attach(id))}" onclick="document.getElementById('cardFiles').click()">+ Add image</button>`
-    : '<span class="att-note">stop card to edit</span>';
+    : isBroken(state) ? '' : '<span class="att-note">stop card to edit</span>';
   return `<section class="sec" id="cardImages"><div class="sec-head"><h3>Images${list.length ? `<small>${list.length}</small>` : ''}</h3>${right}</div>${thumbs}</section>`;
 }
 
@@ -1554,6 +1557,9 @@ function openSettings(keepScroll) {
 
 function nowHtml(c, byId) {
   const s = c.state;
+  if (isBroken(s)) {
+    return `<div class="status ask"><div class="status-head">${faceStage(c)[0]}</div>${youHtml(c, false)}<p>History stops at the last complete entry. Repair the journal to resume this card.</p></div>`;
+  }
   if (c.column === 'you') {
     if (isPlayerGate(s)) {
       const copy = playerAskCopy(c.produced);
@@ -1603,7 +1609,7 @@ function briefHtml(t, s, data) {
   const hasBody = Boolean(briefText.trim());
   const right = canEdit
     ? `<button type="button" id="editBriefBtn" onclick="toggleBriefEdit(true)">Edit</button>`
-    : '<span class="att-note">stop card to edit</span>';
+    : isBroken(s) ? '' : '<span class="att-note">stop card to edit</span>';
   let body = '';
   if (hasBody) body += md(briefText, true);
   if (s.answers.length) body += `<div class="sub">Your replies, binding on the worker and reviewer</div>${s.answers.map(a => `<div class="callout you">${md(a)}</div>`).join('')}`;
@@ -1771,25 +1777,19 @@ function showCardSheet(data, keep) {
 
   let html = `<div class="meta sh-meta">${priHtml(t.priority)}<span class="id">${eid}</span></div>`;
   openCardOutputs = null;
-  // When waiting for player OK, put the thing to inspect (plan, outputs, diff) right before/alongside the OK action!
-  if (isPlayerGate(s)) {
-    html += standingsHtml(data, c);
-    html += nowHtml(c, byId);
-    html += attachmentsHtml(t.id, data.attachments || [], Boolean(data.can_attach));
-  } else {
-    html += nowHtml(c, byId);
-    html += attachmentsHtml(t.id, data.attachments || [], Boolean(data.can_attach));
-    html += standingsHtml(data, c);
-  }
-  if (s.feedback.length) {
+  if (isPlayerGate(s)) html += standingsHtml(data, c);
+  html += nowHtml(c, byId);
+  html += attachmentsHtml(data);
+  if (!isPlayerGate(s)) html += standingsHtml(data, c);
+  if (!isBroken(s) && s.feedback.length) {
     html += `<section class="sec"><h3>For the worker's next turn</h3>${s.feedback.map(f => `<div class="callout warn">${md(f)}</div>`).join('')}</section>`;
   }
-  html += `<section class="sec" data-to="history"><h3>History</h3>${historyHtml(data.journal, data.runs, data.feed, s.running && s.running.job)}</section>`;
+  html += `<section class="sec" data-to="history"><h3>History</h3>${historyHtml(data.journal, data.runs, data.feed, !isBroken(s) && s.running?.job)}</section>`;
   html += briefHtml(t, s, data);
   html += blockingHtml(c, data, byId);
 
   let settings = '';
-  if (s.stage !== 'done') {
+  if (!isBroken(s) && s.stage !== 'done') {
     settings += `<div class="fields"><label>Priority</label><div class="seg">${STATE.priorities.map(p => p === t.priority
       ? `<button class="on ${priClass(p)}" disabled>${p}</button>`
       : `<button data-op="priority:${eid}" data-pick="${p}" onclick="act(this, '/api/priority/${eid}', { priority: '${p}' })">${p}</button>`).join('')}</div></div>`;
@@ -1824,20 +1824,19 @@ function showCardSheet(data, keep) {
   settings += `<div class="sub">Details</div>${fieldsHtml(facts)}`;
   html += `<section class="sec"><h3>Settings</h3>${settings}</section>`;
 
-  if (s.running) {
-    html += `<div class="stop-zone"><p>Kills its ${esc(s.running.kind)} job and everything it started, and parks the card.</p><button class="danger" data-op="stop:${eid}" onclick="stopCard('${eid}', this)">Stop…</button></div>`;
-  } else if (s.stage === 'archived') {
+  if (!isBroken(s)) {
     const br = esc(t.branch || `orch/${t.id}`);
-    html += `<div class="stop-zone"><p>Permanently deletes the card, its logs, outputs, and branch <code>${br}</code>.</p><button class="danger" data-op="delete:${eid}" onclick="deleteCard('${eid}', '${br}', this)">Delete now…</button></div>`;
-  } else if (s.stage === 'done') {
-    const br = esc(t.branch || `orch/${t.id}`);
-    html += `<div class="stop-zone"><p>Permanently deletes the card, its logs, outputs, and branch <code>${br}</code>.</p><button class="danger" data-op="delete:${eid}" onclick="deleteCard('${eid}', '${br}', this)">Delete…</button></div>`;
-  } else {
-    const br = esc(t.branch || `orch/${t.id}`);
-    const days = STATE.archive_days;
-    const archNote = days ? `Archive hides it off the board (auto-deletes in ${days}d); Delete removes it, its outputs, and branch <code>${br}</code> now.` : `Archive hides it off the board; Delete removes it, its outputs, and branch <code>${br}</code> now.`;
-    const parkBtn = s.stage !== 'parked' ? `<button data-op="stop:${eid}" onclick="act(this, '/api/stop/${eid}')">Park</button>` : '';
-    html += `<div class="stop-zone"><p>${archNote}</p>${parkBtn}<button data-op="archive:${eid}" onclick="act(this, '/api/archive/${eid}')">Archive</button><button class="danger" data-op="delete:${eid}" onclick="deleteCard('${eid}', '${br}', this)">Delete…</button></div>`;
+    if (s.running) {
+      html += `<div class="stop-zone"><p>Kills its ${esc(s.running.kind)} job and everything it started, and parks the card.</p><button class="danger" data-op="stop:${eid}" onclick="stopCard('${eid}', this)">Stop…</button></div>`;
+    } else if (s.stage === 'archived' || s.stage === 'done') {
+      const label = s.stage === 'archived' ? 'Delete now…' : 'Delete…';
+      html += `<div class="stop-zone"><p>Permanently deletes the card, its logs, outputs, and branch <code>${br}</code>.</p><button class="danger" data-op="delete:${eid}" onclick="deleteCard('${eid}', '${br}', this)">${label}</button></div>`;
+    } else {
+      const days = STATE.archive_days;
+      const archNote = days ? `Archive hides it off the board (auto-deletes in ${days}d); Delete removes it, its outputs, and branch <code>${br}</code> now.` : `Archive hides it off the board; Delete removes it, its outputs, and branch <code>${br}</code> now.`;
+      const parkBtn = s.stage !== 'parked' ? `<button data-op="stop:${eid}" onclick="act(this, '/api/stop/${eid}')">Park</button>` : '';
+      html += `<div class="stop-zone"><p>${archNote}</p>${parkBtn}<button data-op="archive:${eid}" onclick="act(this, '/api/archive/${eid}')">Archive</button><button class="danger" data-op="delete:${eid}" onclick="deleteCard('${eid}', '${br}', this)">Delete…</button></div>`;
+    }
   }
   settingsOpen = false;
   openCardId = t.id;

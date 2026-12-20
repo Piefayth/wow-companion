@@ -76,12 +76,12 @@ pub fn delete(store: &Store, id: &CardId) -> Result<()> {
 /// The other cards of a killed merge batch are released to their next merge.
 /// Under the lock, so the job can neither claim itself nor record a result meanwhile.
 pub fn stop(store: &Store, id: &CardId) -> Result<()> {
-    let (task, _) = card_of(store, id)?;
-    let queue = store.queue()?;
-    let policy = &queue.policy;
     store.locked(|| {
+        let queue = store.queue()?;
+        let policy = &queue.policy;
+        let task = queue.tasks.iter().find(|t| &t.id == id).with_context(|| format!("no card {id}"))?;
         let mut tokens = 0;
-        if let Some(r) = store.state(&task, policy)?.running {
+        if let Some(r) = store.state(task, policy)?.running {
             if let Some(pid) = store.claimed_pid(&r.job) {
                 kill_tree(pid);
             }
@@ -90,7 +90,8 @@ pub fn stop(store: &Store, id: &CardId) -> Result<()> {
             }
             store.clear_slot_live(&r.slot, &r.job);
             for other in queue.tasks.iter().filter(|t| &t.id != id) {
-                if store.state(other, policy)?.running.is_some_and(|o| o.job == r.job) {
+                let (state, _) = store.snapshot(other, policy);
+                if state.active_job().is_some_and(|o| o.job == r.job) {
                     store.record_holding_lock(&other.id, Event::Released { job: r.job.clone() })?;
                 }
             }
@@ -149,6 +150,9 @@ pub fn enqueue(
 }
 
 fn require_open(label: impl std::fmt::Display, state: &TaskState) -> Result<()> {
+    if let Stage::Broken { reason } = &state.stage {
+        bail!("{reason}");
+    }
     if state.is_done() {
         bail!("{label} is already done");
     }
@@ -278,6 +282,7 @@ fn require_worker_editable(state: &TaskState, action: &str) -> Result<()> {
         Stage::Gate { gate: Gate::Checks | Gate::Review } | Stage::Effect { .. } => {
             bail!("card has already finished work; stop it first to {action}")
         }
+        Stage::Broken { ref reason } => bail!("{reason}"),
         Stage::BaseBroken { .. } => {
             bail!("card is waiting for base to be fixed (re-check skips the worker); stop it first to {action}")
         }
@@ -576,7 +581,7 @@ impl CardStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Column {
-    /// Waiting on the player: player OK gate, decide, base broken, or parked.
+    /// Needs attention or parked.
     You,
     /// Never launched (or not since the player reopened it) and not running.
     Queued,
@@ -672,7 +677,7 @@ pub fn runs(journal: &[Entry]) -> Vec<Run> {
 
 pub fn column(state: &TaskState) -> Column {
     match state.stage {
-        Stage::Gate { gate: Gate::Player } | Stage::Decide { .. } | Stage::BaseBroken { .. } | Stage::Parked => Column::You,
+        Stage::Gate { gate: Gate::Player } | Stage::Decide { .. } | Stage::BaseBroken { .. } | Stage::Broken { .. } | Stage::Parked => Column::You,
         Stage::Done { .. } => Column::Done,
         Stage::Archived => Column::Archived,
         Stage::Work if state.slot.is_none() && state.running.is_none() => Column::Queued,
@@ -684,16 +689,11 @@ pub fn status(store: &Store, hold: Option<String>) -> Result<Status> {
     let view = View::read(store)?;
     let paused = store.paused();
     let mut plan = view.plan(paused, hold.as_deref());
-    let policy = &view.queue.policy;
-    let valid_blockers: Vec<CardId> = view
-        .queue
-        .tasks
-        .iter()
-        .zip(&view.states)
-        .filter(|(task, state)| require_open(&task.id, state).is_ok())
-        .map(|(task, _)| task.id.clone())
-        .collect();
     let all_cards = view.cards();
+    let valid_blockers = all_cards.iter()
+        .filter(|card| require_open(&card.task.id, card.state).is_ok())
+        .map(|card| card.task.id.clone())
+        .collect();
     let blocked_by: Vec<Vec<CardId>> = all_cards
         .iter()
         .map(|card| schedule::unmet_blockers(card, &all_cards).into_iter().cloned().collect())
@@ -704,17 +704,11 @@ pub fn status(store: &Store, hold: Option<String>) -> Result<Status> {
             blocks.entry(dep.clone()).or_default().push(task.id.clone());
         }
     }
-    let cards = view
-        .queue
-        .tasks
-        .iter()
-        .cloned()
-        .zip(view.states)
-        .zip(blocked_by)
-        .map(|((task, state), blocked_by)| {
-            let journal = store.journal(&task.id).unwrap_or_default();
+    let (policy, histories) = view.into_histories();
+    let cards = histories.zip(blocked_by)
+        .map(|((task, state, journal), blocked_by)| {
             let produced = state.produced();
-            let gates = state.gates(&store::rules(&task, policy));
+            let gates = state.gates(&store::rules(&task, &policy));
             let card_blocks = blocks.remove(&task.id).unwrap_or_default();
             CardStatus {
                 column: column(&state),
@@ -723,10 +717,10 @@ pub fn status(store: &Store, hold: Option<String>) -> Result<Status> {
                 waiting: plan.waiting.remove(&task.id),
                 blocked_by,
                 blocks: card_blocks,
-                live: state.running.as_ref()
+                live: state.active_job()
                     .and_then(|r| store.slot_live(&r.slot).filter(|l| l.job == r.job))
                     .map(|progress| Live { progress, changes: None }),
-                said: state.running.as_ref().and_then(|r| store.latest_said(&task.id, &r.job)),
+                said: state.active_job().and_then(|r| store.latest_said(&task.id, &r.job)),
                 attachments: store.attachments(&task.id).len(),
                 produced,
                 gates,
@@ -743,10 +737,10 @@ pub fn status(store: &Store, hold: Option<String>) -> Result<Status> {
         default_worker: DEFAULT_WORKER,
         priorities: PRIORITIES,
         attachment_mimes: attachment_mimes(),
-        new_cards: view.queue.policy.new_cards,
-        slots: view.queue.policy.max_wip,
-        archive_days: view.queue.policy.archive_days,
-        base_branch: view.queue.policy.base_branch,
+        new_cards: policy.new_cards,
+        slots: policy.max_wip,
+        archive_days: policy.archive_days,
+        base_branch: policy.base_branch,
         paused,
         hold,
         tickets,
@@ -840,7 +834,7 @@ pub struct CardDetail {
     pub uncommitted: Vec<git::FileStat>,
     /// All revisions across the card's history that wrote files in `$WC_ORCH_OUTPUTS`, oldest first.
     pub output_revisions: Vec<OutputRevision>,
-    /// Every lifecycle event, oldest first.
+    /// Complete entries before any journal error, oldest first.
     pub journal: Vec<crate::store::Entry>,
     /// Every job's span and outcome, oldest first (`runs`).
     pub runs: Vec<Run>,
@@ -856,10 +850,21 @@ pub struct CardDetail {
     pub valid_dependents: Vec<CardId>,
 }
 
+#[derive(Debug)]
+pub(crate) struct MissingCard(CardId);
+
+impl std::fmt::Display for MissingCard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "no card {}", self.0)
+    }
+}
+
+impl std::error::Error for MissingCard {}
+
 pub fn card(store: &Store, id: &CardId) -> Result<CardDetail> {
     let view = View::read(store)?;
     let Some(pos) = view.queue.tasks.iter().position(|t| &t.id == id) else {
-        bail!("no card {id}");
+        bail!(MissingCard(id.clone()));
     };
     let task = &view.queue.tasks[pos];
     let state = &view.states[pos];
@@ -885,7 +890,9 @@ pub fn card(store: &Store, id: &CardId) -> Result<CardDetail> {
         })
         .map(|(_, other)| other.id.clone())
         .collect();
-    let repo = std::path::Path::new(&view.queue.policy.repo);
+    let (policy, mut histories) = view.into_histories();
+    let (task, state, journal) = histories.nth(pos).expect("one history per task");
+    let repo = std::path::Path::new(&policy.repo);
     // Once the current revision lands, base contains it and only the landed commit still shows it.
     // Otherwise the branch tip is resolved once: the committed list and a running worker's uncommitted
     // files both read against it, and the committed list stands even when the worktree cannot be read.
@@ -894,23 +901,20 @@ pub fn card(store: &Store, id: &CardId) -> Result<CardDetail> {
         None => match git::rev(repo, &format!("refs/heads/{}", task.branch_name())) {
             Err(_) => (BranchNow::default(), Vec::new()),
             Ok(tip) => {
-                let uncommitted = state
-                    .running
-                    .as_ref()
+                let uncommitted = state.active_job()
                     .filter(|r| r.kind == JobKind::Work)
                     .and_then(|r| read_worktree(store, &r.job, |dir, _| git::uncommitted_files(dir, &tip).ok()))
                     .unwrap_or_default();
-                (branch_now(repo, &view.queue.policy.base_branch, &tip), uncommitted)
+                (branch_now(repo, &policy.base_branch, &tip), uncommitted)
             }
         },
     };
-    let journal = store.journal(id)?;
     let output_revisions = output_revisions(&journal);
     let produced = state.produced();
-    let gates = state.gates(&store::rules(task, &view.queue.policy));
+    let gates = state.gates(&store::rules(&task, &policy));
     Ok(CardDetail {
-        brief: store.brief(task),
-        can_edit_brief: can_edit_brief(state).is_ok(),
+        brief: store.brief(&task),
+        can_edit_brief: can_edit_brief(&state).is_ok(),
         produced,
         gates,
         output_revisions,
@@ -918,12 +922,12 @@ pub fn card(store: &Store, id: &CardId) -> Result<CardDetail> {
         journal,
         feed: store.feed_tail(id, 200),
         attachments: store.attachments(id),
-        can_attach: can_attach(state).is_ok(),
-        can_block: can_block(state).is_ok(),
+        can_attach: can_attach(&state).is_ok(),
+        can_block: can_block(&state).is_ok(),
         valid_blockers,
         valid_dependents,
-        task: task.clone(),
-        state: state.clone(),
+        task,
+        state,
         branch,
         uncommitted,
     })

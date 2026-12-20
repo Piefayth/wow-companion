@@ -4,10 +4,10 @@ use crate::{
     exec::{self, JobCard, JobSpec},
     git,
     machine::{Event, JobKind, Stage, TaskState},
-    model::{CardId, QueueFile, Task},
+    model::{CardId, Policy, QueueFile, Task},
     prompts,
     schedule::{self, Card, Plan},
-    store::Store,
+    store::{Entry, Store},
 };
 use anyhow::{Result, bail};
 use std::{
@@ -67,13 +67,20 @@ impl Launcher for Processes {
 pub struct View {
     pub queue: QueueFile,
     pub states: Vec<TaskState>,
+    journals: Vec<Vec<Entry>>,
 }
 
 impl View {
     pub fn read(store: &Store) -> Result<Self> {
         let queue = store.queue()?;
-        let states = queue.tasks.iter().map(|t| store.state(t, &queue.policy)).collect::<Result<_>>()?;
-        Ok(Self { queue, states })
+        let (states, journals) = queue.tasks.iter().map(|t| store.snapshot(t, &queue.policy)).unzip();
+        Ok(Self { queue, states, journals })
+    }
+
+    pub(crate) fn into_histories(self) -> (Policy, impl Iterator<Item = (Task, TaskState, Vec<Entry>)>) {
+        let histories = self.queue.tasks.into_iter().zip(self.states).zip(self.journals)
+            .map(|((task, state), entries)| (task, state, entries));
+        (self.queue.policy, histories)
     }
 
     pub fn cards(&self) -> Vec<Card<'_>> {
@@ -142,10 +149,11 @@ pub(crate) fn sweep_archived(store: &Store, now_ts: u64) -> Result<Vec<CardId>> 
     let cutoff = u64::from(queue.policy.archive_days) * 86_400;
     let mut expired = Vec::new();
     for task in &queue.tasks {
-        if store.state(task, &queue.policy)?.stage != Stage::Archived {
+        let (state, entries) = store.snapshot(task, &queue.policy);
+        if state.stage != Stage::Archived {
             continue;
         }
-        let since = store.journal(&task.id)?.last().map_or(0, |e| e.ts);
+        let since = entries.last().map_or(0, |e| e.ts);
         if since > 0 && now_ts.saturating_sub(since) >= cutoff {
             expired.push(task.id.clone());
         }
@@ -191,11 +199,12 @@ pub fn tick(store: &Store, launcher: &mut dyn Launcher, hold: Option<&str>) -> R
     let view = View::read(store)?;
     let mut lost = false;
     for (task, state) in view.queue.tasks.iter().zip(&view.states) {
-        let Some(r) = &state.running else { continue };
+        let Some(r) = state.active_job() else { continue };
         // Under the lock, so a job claiming itself right now is either seen alive or refused,
         // and a result recorded since the read above is not overtaken.
         lost |= store.locked(|| {
-            let still = store.state(task, &view.queue.policy)?.running.is_some_and(|now| now.job == r.job);
+            let (now, _) = store.snapshot(task, &view.queue.policy);
+            let still = now.active_job().is_some_and(|job| job.job == r.job);
             if still && !launcher.alive(store, &r.job) {
                 let tokens = store.slot_live(&r.slot).filter(|l| l.job == r.job).map_or(0, |l| l.tokens);
                 store.clear_slot_live(&r.slot, &r.job);

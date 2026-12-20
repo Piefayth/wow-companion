@@ -260,6 +260,7 @@ fn main() -> Result<()> {
                     Stage::Done { landed: None, applied: None } => "done (delivered)".into(),
                     Stage::Gate { gate: Gate::Player } => "NEEDS YOUR OK".into(),
                     Stage::Decide { reason } => format!("DECIDE: {}", clip(first_line(reason), 70)),
+                    Stage::Broken { reason } => format!("BROKEN: {reason}"),
                     Stage::BaseBroken { base, report } => format!("BASE BROKEN at {base:.8}: {}", clip(first_line(report), 60)),
                     other => {
                         let name = match other {
