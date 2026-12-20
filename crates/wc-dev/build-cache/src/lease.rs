@@ -29,7 +29,12 @@ pub(super) fn lock(root: &Path, flags: u32) -> io::Result<File> {
     let mut offset = Overlapped { offset: [0, 1], ..Default::default() };
     // SAFETY: the handle is synchronous and the OVERLAPPED lives through the call.
     if unsafe { LockFileEx(file.as_raw_handle(), flags, 0, 1, 0, &mut offset) } == 0 {
-        return Err(io::Error::last_os_error());
+        let error = io::Error::last_os_error();
+        const ERROR_LOCK_VIOLATION: i32 = 33;
+        if error.raw_os_error() == Some(ERROR_LOCK_VIOLATION) {
+            return Err(io::Error::new(io::ErrorKind::WouldBlock, error));
+        }
+        return Err(error);
     }
     Ok(file)
 }

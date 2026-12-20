@@ -3,7 +3,7 @@
 use super::View;
 use crate::{model::Policy, schedule::{MERGE_SLOT, slot_names}, store::Store};
 use anyhow::Result;
-use std::{path::Path, thread::{self, JoinHandle}};
+use std::{io::ErrorKind, path::Path, thread::{self, JoinHandle}};
 use wc_build_cache::{Checkout, Retired, Scope};
 
 pub(super) struct Work {
@@ -64,14 +64,18 @@ impl Cleanup {
     }
 
     pub(super) fn run(&mut self, store: &Store, work: Work) -> Result<()> {
-        // A busy checkout or a crash before acknowledgement leaves the marker for the next tick.
-        let mut retired = Vec::new();
+        // A pruned or unregistered checkout has nothing to retire. Only a busy lease needs a retry.
+        let mut completed = Vec::new();
         for slot in &work.released {
             if let Some(c) = work.checkout(slot)
-                && c.release(Scope::Incremental, &mut self.pending).is_ok()
+                && let Err(error) = c.release(Scope::Incremental, &mut self.pending)
             {
-                retired.push(slot);
+                if error.kind() == ErrorKind::WouldBlock {
+                    continue;
+                }
+                eprintln!("[wc-orch] retiring incrementals for {slot}: {error}");
             }
+            completed.push(slot);
         }
         if self.pending.is_empty() {
             for slot in &work.evict {
@@ -93,8 +97,8 @@ impl Cleanup {
                 }
             })?);
         }
-        if !retired.is_empty() {
-            store.locked(|writer| retired.into_iter().try_for_each(|slot| writer.acknowledge_release(slot)))?;
+        if !completed.is_empty() {
+            store.locked(|writer| completed.into_iter().try_for_each(|slot| writer.acknowledge_release(slot)))?;
         }
         Ok(())
     }

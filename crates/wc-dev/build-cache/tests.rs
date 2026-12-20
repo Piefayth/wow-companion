@@ -34,7 +34,7 @@ fn shared_builds_exclude_retirement_and_recovery_only_deletes_old_data() -> io::
     let first = build(&slot)?;
     let second = build(&slot)?;
     drop(first);
-    assert!(checkout.release(Scope::Debug, &mut batches).is_err());
+    assert_eq!(checkout.release(Scope::Debug, &mut batches).unwrap_err().kind(), io::ErrorKind::WouldBlock);
     drop(second);
     let debug = slot.join("target/debug");
     let inc = debug.join("incremental");

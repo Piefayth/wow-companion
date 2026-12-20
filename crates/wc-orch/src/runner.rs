@@ -369,6 +369,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn releases_without_linked_checkouts_are_acknowledged() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let store = Store::open(root.path().into())?;
+        let pool = root.path().join("pool");
+        std::fs::create_dir_all(pool.join("slot-2"))?;
+        store.edit_queue(|q| {
+            q.policy.pool = pool.to_string_lossy().into();
+            Ok(())
+        })?;
+        store.locked(|writer| {
+            writer.return_worktree("slot-1");
+            writer.return_worktree("slot-2");
+            assert_eq!(writer.releases().len(), 2);
+            Ok(())
+        })?;
+        Runner::default().tick(&store, &mut Processes::new(PathBuf::new()), |_| None)?;
+        store.locked(|writer| {
+            assert!(writer.releases().is_empty());
+            Ok(())
+        })
+    }
+
+    #[test]
     fn idle_tick_reaps_successful_children_without_journal_claims() -> Result<()> {
         let root = tempfile::tempdir()?;
         let store = Store::open(root.path().into())?;
