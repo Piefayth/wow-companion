@@ -891,6 +891,7 @@ mod tests {
                         session: None,
                         head: "h".into(),
                         ahead: 0,
+                        diff: Default::default(),
                         summary: "done".into(),
                         attachments: vec![],
                         outputs: vec!["report.md".into()],
@@ -939,7 +940,7 @@ mod tests {
             Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() },
             Event::Finished {
                 job: "j1".into(),
-                outcome: Outcome::Revision { session: None, head: "h".into(), ahead: 1, summary: "v1".into(), attachments: vec![], outputs: vec![], plan: None, spec_hash: None },
+                outcome: Outcome::Revision { session: None, head: "h".into(), ahead: 1, diff: Default::default(), summary: "v1".into(), attachments: vec![], outputs: vec![], plan: None, spec_hash: None },
                 tokens: 0,
             },
             Event::Launched { job: "j2".into(), kind: JobKind::Check, slot: "slot-1".into() },

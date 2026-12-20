@@ -302,7 +302,7 @@ fn convert_journal(card: &str, text: &str, repo: &Path, base_tip: &str) -> Resul
                                 .with_context(|| format!("card {card} job {job}: invalid rev-list count {count:?}"))?
                         };
                         current_rev = Some(job.clone());
-                        Outcome::Revision { session, head, ahead, summary, attachments, outputs, plan: None, spec_hash: None }
+                        Outcome::Revision { session, head, ahead, diff: Default::default(), summary, attachments, outputs, plan: None, spec_hash: None }
                     }
                     OldOutcome::AgentFailed { session, reason } => Outcome::AgentFailed { session, reason },
                     OldOutcome::Passed { base, head } => {

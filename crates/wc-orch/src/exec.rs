@@ -3,7 +3,7 @@
 use crate::{
     agent::{self, Agents, Request, clip, first_line},
     git,
-    machine::{APPLY_SCRIPT, ActionPlan, ApplyResult, Event, JobKind, Judged, Outcome, Session, Verdict},
+    machine::{APPLY_SCRIPT, ActionPlan, ApplyResult, DiffStat, Event, JobKind, Judged, Outcome, Session, Verdict},
     model::{Gate, Policy},
     prompts,
     store::{SlotLive, Store, now},
@@ -16,6 +16,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::mpsc,
+    time::{Duration, Instant},
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -149,9 +150,18 @@ fn attachment_names(card: &JobCard) -> Vec<String> {
     card.attachments.iter().filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).collect()
 }
 
+fn sample_worktree_changes(dir: &Path, base: &str, live: &mut SlotLive) {
+    live.changes = match git::worktree_changes(dir, base) {
+        Ok(changes) => (!changes.is_empty()).then_some(changes),
+        Err(_) => None,
+    };
+}
+
 fn work(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) -> Result<(Outcome, u64)> {
     let card = &job.cards[0];
     let dir = worktree(job, Some(&card.branch))?;
+    sample_worktree_changes(&dir, &job.policy.base_branch, live);
+    store.set_slot_live(&job.slot, live);
     // A branch that breaks its own tools still gets its worker, who can fix them.
     if let Err(e) = prepare(store, job, &dir, live) {
         store.feed(&card.id, Some(&job.id), "warn", format!("Building the branch's tools failed; the worker runs without them:\n{e}"));
@@ -163,13 +173,14 @@ fn work(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) 
     let ahead: u32 = git::git(&dir, &["rev-list", "--count", &format!("{}..HEAD", job.policy.base_branch)])?
         .parse()
         .with_context(|| format!("parsing commit count beyond {} for {}", job.policy.base_branch, card.id))?;
+    let diff = if ahead > 0 { git::diff_stat(&dir, &job.policy.base_branch, "HEAD")? } else { DiffStat::default() };
     let session = report.session.map(|id| Session { worker: card.worker.clone(), id });
     let attachments = attachment_names(card);
     let outputs = store.list_outputs(&card.id, &job.id);
     let summary = clip(report.last_message.trim(), 2000);
     let plan = read_action_plan(&outputs_dir, &outputs, &summary);
     let outcome = match report.failure {
-        None => Outcome::Revision { session, head, ahead, summary, attachments, outputs, plan, spec_hash: card.spec_hash.clone() },
+        None => Outcome::Revision { session, head, ahead, diff, summary, attachments, outputs, plan, spec_hash: card.spec_hash.clone() },
         Some(reason) => Outcome::AgentFailed { session, reason },
     };
     Ok((outcome, report.tokens))
@@ -236,6 +247,8 @@ fn run_agent(
         last_message: &last_message,
     };
     store.feed(&card.id, Some(&job.id), "phase", format!("{worker}{}", if resume.is_some() { ", resumed session" } else { "" }));
+    let track_changes = job.kind == JobKind::Work;
+    let mut last_sampled: Option<Instant> = None;
     let report = agents.run(&req, &mut |p| {
         live.turns = p.turns;
         live.tokens = p.tokens;
@@ -244,10 +257,20 @@ fn run_agent(
             store.feed(&card.id, Some(&job.id), line.kind(), line.text());
             live.last_line = line.live();
         }
+        if track_changes {
+            let edited = matches!(p.line, Some(agent::Line::Edited(_)));
+            if edited || last_sampled.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
+                sample_worktree_changes(dir, &job.policy.base_branch, live);
+                last_sampled = Some(Instant::now());
+            }
+        }
         store.set_slot_live(&job.slot, live);
     })?;
     live.turns = report.turns;
     live.tokens = report.tokens;
+    if track_changes {
+        sample_worktree_changes(dir, &job.policy.base_branch, live);
+    }
     store.set_slot_live(&job.slot, live);
     store.feed(
         &card.id, Some(&job.id),
@@ -613,4 +636,24 @@ pub fn main(store: &Store, job_path: &Path) -> Result<()> {
         bail!("job {} has no cards", job.id);
     }
     run(store, &job, &agent::Cli)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::machine::WorktreeChanges;
+
+    #[test]
+    fn sample_worktree_changes_clears_stale_snapshot_on_git_error() {
+        let mut live = SlotLive {
+            changes: Some(WorktreeChanges {
+                commits: 1,
+                total: DiffStat { files: 2, added: 10, removed: 1 },
+                uncommitted: DiffStat::default(),
+            }),
+            ..Default::default()
+        };
+        sample_worktree_changes(Path::new("nonexistent-worktree-dir"), "main", &mut live);
+        assert!(live.changes.is_none());
+    }
 }

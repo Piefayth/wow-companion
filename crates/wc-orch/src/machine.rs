@@ -179,6 +179,41 @@ impl GateVote {
     }
 }
 
+/// File-change summary against a base tree: changed file count and line insertions/deletions.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffStat {
+    pub files: u32,
+    pub added: u64,
+    pub removed: u64,
+}
+
+impl DiffStat {
+    pub fn is_empty(&self) -> bool {
+        self.files == 0 && self.added == 0 && self.removed == 0
+    }
+}
+
+/// Live code-change snapshot of a running Work job's worktree against `base_branch`,
+/// covering committed branch changes and uncommitted working-tree edits (including untracked files).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeChanges {
+    /// Commits on `HEAD` ahead of `base_branch` right now.
+    #[serde(default)]
+    pub commits: u32,
+    /// Net diff from `merge-base(base_branch, HEAD)` to the working tree (committed + uncommitted).
+    #[serde(default)]
+    pub total: DiffStat,
+    /// Uncommitted edits relative to `HEAD` (staged, unstaged, and untracked non-ignored files).
+    #[serde(default)]
+    pub uncommitted: DiffStat,
+}
+
+impl WorktreeChanges {
+    pub fn is_empty(&self) -> bool {
+        self.commits == 0 && self.total.is_empty() && self.uncommitted.is_empty()
+    }
+}
+
 /// An immutable snapshot produced by one completed Work job, identified by that job's id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Revision {
@@ -188,6 +223,9 @@ pub struct Revision {
     pub head: String,
     /// Commits ahead of base when the Work job ended (`git rev-list --count <base>..HEAD`).
     pub ahead: u32,
+    /// Committed file-change summary against base when the Work job ended.
+    #[serde(default, skip_serializing_if = "DiffStat::is_empty")]
+    pub diff: DiffStat,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub summary: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -290,6 +328,8 @@ pub enum Outcome {
         session: Option<Session>,
         head: String,
         ahead: u32,
+        #[serde(default, skip_serializing_if = "DiffStat::is_empty")]
+        diff: DiffStat,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         summary: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -864,7 +904,7 @@ impl TaskState {
 
     fn finish(&mut self, rules: &Rules, job: &str, outcome: &Outcome) {
         match outcome {
-            Outcome::Revision { session, head, ahead, summary, attachments, outputs, plan, spec_hash } => {
+            Outcome::Revision { session, head, ahead, diff, summary, attachments, outputs, plan, spec_hash } => {
                 // Only a turn that ended surely read its prompt; a lost or failed one hears the
                 // answers, sees the attachments, and sees the updated brief again.
                 self.worker_session.record_turn(session, &self.slot, self.answers.len(), attachments, spec_hash.as_deref());
@@ -874,6 +914,7 @@ impl TaskState {
                     session: session.clone(),
                     head: head.clone(),
                     ahead: *ahead,
+                    diff: *diff,
                     summary: summary.clone(),
                     attachments: attachments.clone(),
                     outputs: outputs.clone(),
@@ -1179,6 +1220,7 @@ mod tests {
             session: Some(Session { worker: "codex".into(), id: "sess".into() }),
             head: "h1".into(),
             ahead,
+            diff: DiffStat::default(),
             summary: "did work".into(),
             attachments: vec![],
             outputs,
@@ -1283,6 +1325,7 @@ mod tests {
             session: None,
             head: "h1".into(),
             ahead: 1,
+            diff: DiffStat::default(),
             summary: "ok".into(),
             attachments: vec![],
             outputs: vec!["report.md".into(), APPLY_SCRIPT.into()],
@@ -1724,7 +1767,7 @@ mod tests {
                 Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-2".into() },
                 Event::Finished {
                     job: "j1".into(),
-                    outcome: Outcome::Revision { session: w_sess, head: "h1".into(), ahead: 1, summary: "v1".into(), attachments: vec![], outputs: vec![], plan: None, spec_hash: None },
+                    outcome: Outcome::Revision { session: w_sess, head: "h1".into(), ahead: 1, diff: DiffStat::default(), summary: "v1".into(), attachments: vec![], outputs: vec![], plan: None, spec_hash: None },
                     tokens: 0,
                 },
                 Event::Launched { job: "j2".into(), kind: JobKind::Check, slot: "slot-2".into() },

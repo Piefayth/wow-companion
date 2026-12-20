@@ -328,6 +328,7 @@ mod tests {
             session: None,
             head: "abc1234".into(),
             ahead: 1,
+            diff: Default::default(),
             summary: String::new(),
             attachments: vec![],
             outputs: vec![],
