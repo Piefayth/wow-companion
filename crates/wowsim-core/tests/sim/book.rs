@@ -125,3 +125,50 @@ fn back_in_combat() {
             tap("Back");assert(WC.WindowStore.Built():IsShown() and W.BookNav:Top().place.id=="home")
         end"#])
 }
+#[test]
+fn first_frame_tabs() {
+    book(&[r#"
+        warm()
+        Mode(true); frames(6)
+        WC.Pages.ShowTab("Chat"); frames(6)
+        local d0 = U.draws
+        WC.Pages.ShowTab("Compendium")
+        local fp0 = ScreenFingerprint()
+        assert(U.page:IsVisible() and not loading(), "mouse Chat -> Compendium should settle on press")
+        assert(U.laidW == U.body:GetWidth() and U.laidH == U.body:GetHeight(), "body layout stale on press")
+        frames(6)
+        assert(U.draws == d0 + 1, "unexpected post-press redraw after Chat -> Compendium: " .. (U.draws - d0))
+        assert(ScreenFingerprint() == fp0, "screen changed after Chat -> Compendium press")
+
+        local tx = HarvestChecklist.JournalTx()
+        local wasRestored = tx and tx.restored
+        if tx then tx.restored = true end
+        WC.Pages.ShowTab("Counter"); frames(6)
+        d0 = U.draws
+        WC.Pages.ShowTab("Compendium")
+        fp0 = ScreenFingerprint()
+        assert(not loading() and not HarvestChecklist.BookStore.pending("model:" .. tostring(U.reader)),
+            "restored Counter -> Compendium(home) should settle on press")
+        frames(6)
+        assert(U.draws == d0 + 1 and ScreenFingerprint() == fp0, "restored Home changed after press")
+
+        open(P.list("zone", 1451, "Silithus")); settled()
+        d0 = U.draws
+        U.setFilter("vendor")
+        assert(U.model.chip == "vendor" and not loading(), "zone chip all -> vendor should settle on press")
+        frames(1)
+        local fp1 = ScreenFingerprint()
+        frames(6)
+        assert(U.draws == d0 + 1 and ScreenFingerprint() == fp1, "zone chip changed after first frame")
+
+        Mode(false); frames(6)
+        WC.Pages.ShowTab("Chat"); frames(6)
+        d0 = U.draws
+        WC.Pages.ShowTab("Compendium")
+        fp0 = ScreenFingerprint()
+        assert(not loading(), "controller Chat -> Compendium(zone) should settle on press")
+        frames(6)
+        assert(U.draws == d0 + 1 and ScreenFingerprint() == fp0, "controller Chat -> Compendium changed after press")
+        if tx then tx.restored = wasRestored end
+    "#])
+}

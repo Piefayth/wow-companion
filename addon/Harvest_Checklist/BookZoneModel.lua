@@ -486,7 +486,7 @@ end
 -- a flight node as a row: the master our reads put there (its page), else the one others' records do,
 -- else the point by its name (Zone.nodeName)
 function Zone.nodeRow(node)
-	local mine = Store.book.nodes and Store.book.nodes[node]
+	local mine = Store.book.nodes and C.Checkpoint.Fetch(Store.book.nodes, node)
 	local e = mine and Store.entryOf("npc:" .. mine.npc)
 	local it
 	if e then it = P.thingRow(e, nil, false)
@@ -502,10 +502,10 @@ end
 function Zone.flightRows(e)
 	if not e.chart then return {}, nil, false end
 	local key,charts = e.npc or -e.object,Store.book.flights
-	local mine = charts[me()]
+	local mine = C.Checkpoint.Fetch(charts, me())
 	local f = mine and mine[key]
 	local other = not f
-	if other then f = charts[e.chart.who][key] end
+	if other then f = C.Checkpoint.Fetch(charts, e.chart.who)[key] end
 	local reachable, unreachable = R.FlightState("Reachable"), R.FlightState("Unreachable")
 	local rows, cannot = {}, 0
 	for _, r in ipairs(f.rows) do
@@ -576,7 +576,7 @@ function Zone.travelOn(map)
 	local T = C.Sources.Travel()
 	local data = T and T.Data or {}
 	local b, who = Store.book, me()
-	local mine = b.travel and b.travel[who] or {}
+	local mine = b.travel and C.Checkpoint.Fetch(b.travel, who) or {}
 	local result = { legs = {}, bound = mine.bound, build = data.build, nodes = {} }
 	local inst, top, left = R.MapOrigin(map)
 	local w, h = R.MapSize(map)
@@ -589,16 +589,18 @@ function Zone.travelOn(map)
 		end
 	end
 	local nodes, chartsByNode = {}, {}
-	for _,chart in pairs(b.flights[who] or {}) do
+	for _,chart in pairs(C.Checkpoint.Fetch(b.flights, who) or {}) do
 		local old = chart and chartsByNode[chart.node]
 		if chart and chart.node and (not old or (chart.t or 0) > (old.t or 0)) then chartsByNode[chart.node] = chart end
 	end
 	for id, r in pairs(data.nodes or {}) do
 		nodes[id] = { node = id, name = r.name, side = r.side, inst = r.c, wx = r.x, wy = r.y }
 	end
-	for m, charts in C.Checkpoint.Each(b.taxis or {}) do
+	local taxis = b.taxis or {}
+	for m in C.Checkpoint.Keys(taxis) do
 		C.Checkpoint.Pace()
-		local chart = charts[who]
+		local charts = C.Checkpoint.Fetch(taxis, m)
+		local chart = charts and charts[who]
 		for _, r in ipairs(chart and chart.rows or {}) do
 			local n = nodes[r.node] or { node = r.node }
 			nodes[r.node] = n
@@ -658,7 +660,7 @@ function Zone.travelOn(map)
 	end
 	for i=0,math.ceil((mine.count or 0)/B.TRAVEL_PAGE)-1 do
 		C.Checkpoint.Pace()
-		for _,r in ipairs(b.travel[who..":"..i]) do
+		for _,r in ipairs(C.Checkpoint.Fetch(b.travel, who..":"..i)) do
 			leg(r.kind, r.from.node and nodes[r.from.node] or r.from, r.to, r)
 		end
 	end
@@ -688,12 +690,13 @@ function Zone.mapSections(map)
 		out[#out + 1] = { part = part, label = label, right = tostring(#rows), rows = rows, cols = #titles > 0 and P.columns(titles, rows) or nil }
 	end
 	local rows, theirs = {}, false
-	local taxis, other = Fmt.mineElseNewest(Store.book.taxis and Store.book.taxis[map])
+	local taxis, other = Fmt.mineElseNewest(Store.book.taxis and C.Checkpoint.Fetch(Store.book.taxis, map))
 	local live = R.TaxiNodes(map)
 	for _, r in ipairs(taxis and taxis.rows or {}) do
 		-- a point the list places on this map (a continent's list holds every zone's, unplaced)
 		if r.x and r.y then
-			local master = (Store.book.nodes and Store.book.nodes[r.node] and Store.book.nodes[r.node].npc) or C.Claims.Master(r.node)
+			local nodeInfo = Store.book.nodes and C.Checkpoint.Fetch(Store.book.nodes, r.node)
+			local master = (nodeInfo and nodeInfo.npc) or C.Claims.Master(r.node)
 			local known = live[r.node] and live[r.node].known
 			if known == nil then
 				known = r.known
@@ -706,7 +709,7 @@ function Zone.mapSections(map)
 	end
 	section("flight-points", "Flight points" .. (theirs and Fmt.ANOTHER or ""), rows, { "Side", "Known" })
 	rows = {}
-	local pois = Store.book.pois and Store.book.pois[map]
+	local pois = Store.book.pois and C.Checkpoint.Fetch(Store.book.pois, map)
 	for _, r in ipairs(pois and pois.rows or {}) do
 		rows[#rows + 1] = place("map:poi:" .. r.poi, R.AreaPoiName(map, r.poi) or "A place the game has not named", r,
 			{ r.link and zoneName(r.link) or "", r.faction and R.FactionName(r.faction) or "" },
@@ -714,7 +717,7 @@ function Zone.mapSections(map)
 	end
 	section("points-of-interest", "Points of interest", rows, { "Leads to", "Faction" })
 	rows = {}
-	local graves = Store.book.graveyards and Store.book.graveyards[map]
+	local graves = Store.book.graveyards and C.Checkpoint.Fetch(Store.book.graveyards, map)
 	for _, r in ipairs(graves and graves.rows or {}) do
 		rows[#rows + 1] = place("map:gy:" .. r.graveyard, r.poi and R.AreaPoiName(map, r.poi) or "Graveyard", r,
 			{ r.selectable == true and "Yes" or r.selectable == false and "No" or "" })
@@ -755,7 +758,7 @@ end
 -- asked of the server at once), till then theirs
 function Zone.zoneQuestRows(map)
 	local out = {}
-	for _, z in ipairs(C.Claims.QuestsOn(map, Store.book.quests)) do
+	for _, z in ipairs(C.Claims.QuestsOn(map, function(q) return C.Checkpoint.Has(Store.book.quests, q) end)) do
 		local q, c = z.quest, C.Claims.Quest(z.quest)
 		out[#out + 1] = { key = "quest:" .. q, quest = q, name = c and c.title or "A quest the game has not sent yet", atlas = ART.quest,
 			right = join("  ", c and c.level and c.level > 0 and ("level %d"):format(c.level) or nil, z.area and Fmt.areaName(z.area) or nil,
@@ -1096,7 +1099,8 @@ function Zone.factionSections(factionId)
 		srows[#srows + 1] = { key = "fac:live", kind = "fact", name = "Live standing",
 			right = ("%s %s%s"):format(label, live.standing and tostring(live.standing) or "", range) }
 	end
-	local mine = Store.book.reps and Store.book.reps[me()] and Store.book.reps[me()][factionId]
+	local reps = Store.book.reps and C.Checkpoint.Fetch(Store.book.reps, me())
+	local mine = reps and reps[factionId]
 	if mine then
 		local label = mine.reaction and R.StandingName(mine.reaction) or "Standing"
 		srows[#srows + 1] = { key = "fac:mine", kind = "fact", name = "Recorded standing",

@@ -82,17 +82,20 @@ local function join(kind,id,claim)
 		setmetatable(e,{__index=kind=="npc" and B.blank(id) or B.blank(nil,id)})
 	end
 	if claim then e.claims = claim end
-	if claim or not rawget(e,"maps") then membership(e) end
+	if claim or not rawget(e,"maps") then
+		if C.Checkpoint.Has(Store.book[side],id) then C.Checkpoint.Fetch(Store.book[side],id) end
+		membership(e)
+	end
 	return e
 end
 
-function Store.observations(id) return Store.book.items[id] or empty end
+function Store.observations(id) return C.Checkpoint.Fetch(Store.book.items, id) or empty end
 function Store.hasReward(id) return Store.observations(id).rewards ~= nil end
 function Store.surfaces(e, map, service)
 	if not e then return end
 	local id = e.npc or -e.object
 	local node = e.npc and C.Claims.Flight(e.npc)
-	if not (node or C.Facts().interactions[id]) then return end
+	if not (node or C.Checkpoint.Has(C.Facts().interactions, id)) then return end
 	local inst, top, left = R.MapOrigin(map)
 	local pick = service and FX.pick(service)
 	local confirmed = pick and FX.answers(e,pick) == "yes"
@@ -116,13 +119,13 @@ function Store.wareIn(vendor, id)
 end
 function Store.vendors(id, visit)
 	for npc, v in pairs(Store.observations(id).vendors or empty) do
-		local e = Store.book.npcs[npc]
+		local e = C.Checkpoint.Fetch(Store.book.npcs, npc)
 		visit(npc, Store.wareIn(e and e.vendor, id), v)
 	end
 end
 function Store.trainers(id, visit)
 	for npc, v in pairs(Store.observations(id).trainers or empty) do
-		local e = Store.book.npcs[npc]
+		local e = C.Checkpoint.Fetch(Store.book.npcs, npc)
 		visit(npc, Store.wareIn(e and e.trainer, id), v)
 	end
 end
@@ -311,7 +314,25 @@ function Store.eachAsker(slot, fn)
 	if not j then return end
 	for who in pairs(j.askers) do fn(who) end
 end
+local inPress = false
 function Store.setSliceEnd(stop) Store.sliceEnd = stop end
+function Store.sliceLeft() return inPress and Store.sliceEnd > debugprofilestop() end
+function Store.press(fn, ...)
+	local prevEnd, prevPress = Store.sliceEnd, inPress
+	Store.sliceEnd, inPress = debugprofilestop() + WC.SLICE, true
+	local ok, result = pcall(fn, ...)
+	Store.sliceEnd, inPress = prevEnd, prevPress
+	if not ok then error(result, 0) end
+	return result
+end
+function Store.step(slot)
+	local j = jobs[slot]
+	if not j or not Store.sliceLeft() then return false end
+	local prev = Store.sliceEnd
+	local done = WC.Step(j, prev)
+	Store.sliceEnd = prev
+	return done
+end
 Store.stats = Store.stats or {completed=0,cancelled=0,decoded=0,reused=0,raw=0,changes=0,patches=0}
 local stats = Store.stats
 function Store.countPatch() stats.patches = stats.patches + 1 end
@@ -359,7 +380,8 @@ T.Packed(function(npc,map,facts)
 	return C.Fused.PackedThrough(C.Fused.Header(npc,map),facts)
 end)
 local function spent() return debugprofilestop() >= Store.sliceEnd end
-local function pace()
+local function pace(cold)
+	if cold and inPress then coroutine.yield() end
 	if spent() then coroutine.yield() end
 end
 function Store.placeRevision() return Store.solves end
@@ -1651,7 +1673,7 @@ C.LoadLog.waits = C.LoadLog.waits or {}
 function Store.mount(notify,stage,foreground)
 	local W = {stage=stage,foreground=foreground,awaited={},revision=0}
 	function W.notify(kind,...)
-		if kind=="list" then W.revision = W.revision + 1 end
+		if kind=="list" and W ~= current then W.revision = W.revision + 1 end
 		if notify then notify(kind,...) end
 	end
 	readers[W] = true
@@ -1754,7 +1776,11 @@ end
 function Store.entryOf(key)
 	local side, id = key:match("^(%a+):(%d+)$")
 	id = tonumber(id)
-	if side == "npc" or side == "object" then return Store.entry(side, id) end
+	if side == "npc" or side == "object" then
+		local dir = Store.book[side == "npc" and "npcs" or "objects"]
+		if C.Checkpoint.Has(dir, id) then C.Checkpoint.Fetch(dir, id) end
+		return Store.entry(side, id)
+	end
 end
 local function needsCounts(place)
 	return place.set=="zones" or place.set=="zone" and place.arg=="none"
@@ -2538,18 +2564,22 @@ do
 		if not visible() then return true end
 		Store.frameNo = WC.WorkStats.frames
 		local w = workLoaders
+		local more = false
 		for reader in pairs(readers) do
 			local top = reader.place
 			if reader.foreground and top then
 				for i = 1, #w do
-					if spent() then break end
+					if spent() then more = true; break end
 					local r = w[i]
-					if r.pending(top,reader) and r.work(top) then Store.dirty("list") end
+					if r.pending(top,reader) then
+						if r.work(top) then Store.dirty("list")
+						elseif r.pending(top,reader) then more = true end
+					end
 				end
-				reader.foreground()
+				if not spent() then reader.foreground() end
 			end
 		end
-		return true
+		return not more
 	end)
 	Store.zoneWarmers = Store.zoneWarmers or {}
 	function Store.registerZoneWarm(name, fn)

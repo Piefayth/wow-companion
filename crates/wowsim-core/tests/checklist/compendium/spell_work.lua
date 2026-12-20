@@ -49,9 +49,34 @@ for i=3,#all do
 end
 local chips=UI.model.chips
 assert(#chips==5 and chips[1].name=="Recent 4")
+-- An error inside Store.press must not leak press state into later background cold reads.
+local pressOk = pcall(C.BookStore.press, function() error("boom") end)
+assert(not pressOk and not C.BookStore.sliceLeft(), "Store.press leaked slice state after error")
+local bgCo = coroutine.create(function() C.BookStore.pace(true); return "decoded" end)
+C.BookStore.setSliceEnd(debugprofilestop() + 10)
+local bgOk, bgRes = coroutine.resume(bgCo)
+C.BookStore.setSliceEnd(0)
+assert(bgOk and bgRes == "decoded" and coroutine.status(bgCo) == "dead", "background cold read yielded after failed press")
+
+-- Another reader waiting on a shared spell slot is still notified when a press finishes it inline,
+-- including under restored-checkpoint model jobs without falsely bumping the consuming reader's revision.
+local peerNotified = false
+local peer = C.BookStore.mount(function(kind) if kind == "list" then peerNotified = true end end)
+local peerRev = peer.revision
+C.BookListModel.prepare({ place = C.BookPlaces.spells(), filter = "spell" }, nil, peer)
+assert(not peerNotified)
 for _,chip in ipairs(chips) do
     local k=chip.key
+    local tx = k == "spell" and C.JournalTx() or nil
+    local wasRestored = tx and tx.restored
+    if tx then tx.restored = true end
     measured(k,function() UI.setFilter(k) end)
+    if tx then tx.restored = wasRestored end
+    assert(not UI.model.waiting, "expected first-frame spell chip " .. k)
+    if k == "spell" then
+        assert(peerNotified and peer.revision == peerRev + 1, "shared spell slot failed to notify waiting peer reader")
+        peer.close()
+    end
     settle(k)
     local n=0
     if k=="recent" then n=4
