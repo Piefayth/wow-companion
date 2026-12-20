@@ -1,5 +1,4 @@
--- The one combat and taint model every simulated client runs (finding 12 of the 2026-12-15
--- review). Every rule here has its source beside it: measured in this game (M: docs/taint-model.md,
+-- Protected actions and taint. Sources are measurements (M: docs/taint-model.md,
 -- docs/game-code-rules.md, docs/history.md) or read in Blizzard's own code for this build (S:
 -- docs/wow-ui-source). A rule reported only elsewhere (the wiki) is not modelled. Where the
 -- simulator and a measured rule disagree, the simulator is wrong.
@@ -14,11 +13,10 @@
 --
 -- Install on a client's widget methods, guard its Blizzard APIs once they exist, and arm
 -- the snapshot before the first addon loads.
-local M, protect, allFrames = ...
-
-local secure = false
-local function insecure() return not secure end
-function issecure() return secure end
+local setsecure, issecure = SIM_SETSECURE, issecure
+SIM_SETSECURE = nil
+function SIM_INSTALL_SECURITY(M, protect, allFrames)
+local function insecure() return not issecure() end
 local function fighting() return InCombatLockdown() and insecure() end
 -- SecureHelper's test (Blizzard_GamepadSmartNavigation/SecureHelper.lua:26)
 local function restricted()
@@ -33,20 +31,21 @@ local snaps = setmetatable({}, { __mode = "k" })
 -- Native frames store Lua fields in their userdata environment.
 local function fields(t) return type(t) == "userdata" and debug.getfenv(t) or t end
 local function finish(was, on, before, ok, ...)
-	secure = was
+	setsecure(was)
 	if before then before(on) end
 	if not ok then error((...), 0) end
 	return ...
 end
 function SIM_SECURE(fn, on, ...)
-	local was = secure
-	secure = true
-	return finish(was, on, not was and watch and watch(on), pcall(fn, on, ...))
+	local was = issecure()
+	local before = not was and watch and watch(on)
+	setsecure(true)
+	return finish(was, on, before, pcall(fn, on, ...))
 end
 -- run an addon's handler from Blizzard's side, insecure as the game runs it (a frame's own script)
 function SIM_INSECURE(fn, ...)
-	if not secure then return fn(...) end
-	secure = false
+	if not issecure() then return fn(...) end
+	setsecure(false)
 	return finish(true, nil, nil, pcall(fn, ...))
 end
 
@@ -454,3 +453,4 @@ local function arm(engine)
 end
 return { guard = guard, arm = arm, refresh = refresh, anchor = anchor, dialog = dialog,
 	driven = function(f) return drivers[f] ~= nil end }
+end

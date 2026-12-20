@@ -4,16 +4,18 @@
 -- modules made at login build secure handler frames): Blizzard's own frame types, its
 -- action-bar button templates and any frame that comes out forbidden are refused, with
 -- C_AuraContainerUtil (a module's AuraContainer ran Blizzard's buff frame tainted until the
--- game disabled the Agent, 2026-12-04). python -I tools/guard.py tools/test_sandbox.py.
+-- game disabled the Agent, 2026-12-04).
 
 local effectiveModules = WC.AgentStore.Modules
 local function remember(who, text) WC.Send("AGENT_REMEMBER", who, text) end
 -- Core's gate, taken at load (Engine.lua)
 local asAgent, sealed, AGENT_CHUNK = WC.AsAgent, WC.Sealed, WC.AGENT_CHUNK
 
-local function getRuns()
-	return WC.AgentStore.Get("runs") or {}
-end
+local editRuns, getRuns = WC.AgentStore.OwnTable("runs")
+local editNotices, blockedNotices = WC.AgentStore.OwnTable("blockedNotices")
+local blockedStacks = WC.AgentStore.OwnTable("blockedStacks")
+local blockedTaint, setBlockedTaint = WC.AgentStore.Own("blockedTaint")
+local blockedAudit, setBlockedAudit = WC.AgentStore.Own("blockedAudit")
 
 -- "Interface action failed because of an AddOn" is shown by this function, and it
 -- fires even when ADDON_ACTION_BLOCKED does not reach us. hooksecurefunc runs after
@@ -21,7 +23,7 @@ end
 local blockedTaintTaken
 if hooksecurefunc and DisplayInterfaceActionBlockedMessage then
 	hooksecurefunc("DisplayInterfaceActionBlockedMessage", function()
-		local notices = WC.AgentStore.Table("blockedNotices")
+		local notices = editNotices()
 		local stamp = date("%H:%M:%S")
 		-- who asked: SecureHelper's wrapped calls (FrameHidden, MarkFrame*) fail
 		-- here without ADDON_ACTION_BLOCKED, so the stack is the only name for it
@@ -38,12 +40,12 @@ if hooksecurefunc and DisplayInterfaceActionBlockedMessage then
 		end)
 		table.insert(notices, stamp .. (ours and (" " .. ours) or "") .. at)
 		-- the whole stack, kept apart: the caller is often Blizzard code run for us
-		local stacks = WC.AgentStore.Table("blockedStacks")
+		local stacks = blockedStacks()
 		table.insert(stacks, stamp .. " " .. (stack:gsub("\n", " | ")):sub(1, 6000))
 		while #stacks > 10 do table.remove(stacks, 1) end
 		while #notices > 40 do table.remove(notices, 1) end
 		-- who holds what in Blizzard's state, audited once the fight is over (TaintAudit.lua)
-		if WowCompanion_TaintAudit then WowCompanion_TaintAudit.OnBlocked(getRuns) end
+		if WowCompanion_TaintAudit then WowCompanion_TaintAudit.OnBlocked(getRuns, setBlockedAudit) end
 		-- the controller cursor's state, which of it is tainted and by whom, once
 		-- a session: its Navigate fails as soon as it reads one tainted value
 		if not blockedTaintTaken and SmartNavigation then
@@ -62,7 +64,7 @@ if hooksecurefunc and DisplayInterfaceActionBlockedMessage then
 				end
 			end
 			pcall(scan, SmartNavigation, "SmartNavigation", 2)
-			WC.AgentStore.Set("blockedTaint", stamp .. " " .. (#found > 0 and table.concat(found, "; ") or "nothing tainted"))
+			setBlockedTaint(stamp .. " " .. (#found > 0 and table.concat(found, "; ") or "nothing tainted"))
 		end
 	end)
 end
@@ -94,8 +96,8 @@ end
 --      while any function a chunk defined is on the stack, whoever called it (every chunk is
 --      compiled under the one name the stack shows): a module's listener on the bus hears a
 --      press of the player's and still cannot act in it.
---    - The gate's own names on WC (WC.Sealed) are not replaced from agent code; every other
---      write into WC goes through.
+--    - Agent code cannot replace Core's gate (WC.Sealed), reach any addon's saved
+--      globals or register saves. A module keeps its own data through WC.Settings.
 --    What it does not hold (none met in an agent's code; each takes setting out to do it):
 --    - A function of ours handed over raw, with no agent function round it, to something this
 --      file does not wrap, runs as our own code: a query is then sent, and inside a press of the
@@ -130,6 +132,28 @@ end
 -- every login, which is as close to the agent writing its own addon as the client
 -- allows without a restart (new addon folders are only seen at launch).
 
+-- Reserve names even before a load-on-demand addon creates its globals.
+local SAVED = {}
+local addonCount = C_AddOns.GetNumAddOns()
+for _, field in ipairs({ "SavedVariables", "SavedVariablesPerCharacter" }) do
+	for i = 1, addonCount do
+		local names = C_AddOns.GetAddOnMetadata(i, field)
+		if names then
+			for name in names:gmatch("[^,%s]+") do SAVED[name] = true end
+		end
+	end
+end
+
+local function private(name)
+	return name == "AgentStore" or name == "Saved"
+end
+
+local function checkGlobal(key)
+	if SAVED[key] then
+		error(("%s is private to its addon. Use its API or WC.Settings for module data"):format(key), 3)
+	end
+end
+
 local REFUSED = {
 	DeleteCursorItem = true, SendChatMessage = true, BNSendWhisper = true,
 	BNSendGameData = true, SendMail = true, DeleteInboxItem = true, ReturnInboxItem = true, TakeInboxItem = true,
@@ -139,9 +163,6 @@ local REFUSED = {
 	LeaveParty = true, GuildLeave = true, GuildDisband = true, GuildUninvite = true,
 	AbandonQuest = true, SetAbandonQuest = true,
 	C_TradeInfo = true, C_Mail = true,
-	-- (Nothing of ours is refused by name: our own presses and queries of the house refuse agent code
-	-- themselves, at the bottom, whatever table reached them: Core's gate, Engine.lua. These names are
-	-- the game's own calls, which pass no gate of ours.)
 	-- the aura container's setup: only Blizzard's untainted code may build aura display
 	-- (AllowedWhenUntainted; see forbiddenFrame below)
 	C_AuraContainerUtil = true,
@@ -301,6 +322,7 @@ local function create(run)
 		if bad then
 			return refuse(("CreateFrame with %s, an action-button template,"):format(bad))()
 		end
+		checkGlobal(name)
 		local frame = CreateFrame(kind, name, parent, template, ...)
 		if forbiddenFrame(frame) then
 			pcall(frame.Hide, frame)
@@ -312,13 +334,11 @@ local function create(run)
 	end
 end
 
--- The record of what the game ran for the agent (AgentStore "runs", the
--- export's "steps run", the newest 50): each chunk of agent code, each bar and macro
--- step (Steps.lua), a fight letting go of agent frames. Returns the entry, whose
--- printed and outcome a code run fills as it goes.
+-- The export shows the last 50 runs, including bar and macro steps and releases
+-- of agent frames in combat. A chunk fills in its output and outcome as it runs.
 local function record(label, outcome)
 	local run = { at = time(), label = label, printed = "", outcome = outcome }
-	local runs = WC.AgentStore.Table("runs")
+	local runs = editRuns()
 	table.insert(runs, run)
 	while #runs > 50 do
 		table.remove(runs, 1)
@@ -388,12 +408,13 @@ local function sandbox(run)
 	-- Constants), which is read-only with every table within it: a function of agent code put into
 	-- one runs Blizzard's code that calls it as agent code (docs/game-code-rules.md: never replace
 	-- their globals). Into ours (WC) writes go through, but for the names Core's gate holds
-	-- (WC.Sealed). pairs and next walk a proxy's table, each value read through the proxy.
+	-- (WC.Sealed) and save registration. pairs and next read each value through the proxy.
 	local wrapped, reals = {}, setmetatable({}, { __mode = "k" })
 	local function guarded(path, value, blocked, readOnly)
 		if not wrapped[path] then
 			local proxy = setmetatable({}, {
 				__index = function(_, name)
+					if value == WC and private(name) then return nil end
 					local b = blocked and blocked[name]
 					if b == true then return refuse(path .. "." .. name) end
 					local v = value[name]
@@ -404,6 +425,7 @@ local function sandbox(run)
 				end,
 				__newindex = function(_, name, v)
 					if readOnly then error(("%s is the game's: companion code never writes into it"):format(path), 2) end
+					if value == WC and private(name) then error("Use WC.Settings for module data", 2) end
 					if value == WC and sealed(name) then error(("WC.%s is Core's gate: companion code never replaces it"):format(name), 2) end
 					value[name] = v
 				end,
@@ -440,6 +462,7 @@ local function sandbox(run)
 					run.printed = run.printed == "" and text or run.printed .. "\n" .. text
 				end
 			end
+			checkGlobal(key)
 			if REFUSED[key] then
 				return refuse(key)
 			end
@@ -449,6 +472,7 @@ local function sandbox(run)
 			return value
 		end,
 		__newindex = function(_, key, value)
+			checkGlobal(key)
 			if rawget(_G, key) ~= nil and not moduleGlobals[key] then
 				error(("refusing to replace the global %s"):format(tostring(key)), 2)
 			end
@@ -586,7 +610,8 @@ WC.Sandbox.Busy = function() return busy or #queue > 0 end
 WC.Sandbox.Queue = enqueue
 WC.Sandbox.Record = record
 WC.Sandbox.Runs = getRuns
-WC.Sandbox.BlockedNotices = function() return WC.AgentStore.Get("blockedNotices") or {} end
-WC.Sandbox.BlockedTaint = function() return WC.AgentStore.Get("blockedTaint") end
+WC.Sandbox.BlockedNotices = blockedNotices
+WC.Sandbox.BlockedTaint = blockedTaint
+WC.Sandbox.BlockedAudit = blockedAudit
 
 WC.Module("SandboxPanelIssues"):On("PANEL_ISSUE", function(issue) record("panel", issue) end)

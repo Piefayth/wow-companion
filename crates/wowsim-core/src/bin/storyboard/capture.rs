@@ -133,6 +133,7 @@ impl Options<'_> {
             stream::connected(root, include_str!("draft.json"), start)
         } else {
             with_session(&pack::Pack::load(root, &[])?, |s| {
+                wowsim_core::offline::public_player(s.sim)?;
                 if scene == Scene::Cold {
                     s.sim.exec(include_str!("auction.lua"))?;
                     s.sim.exec(include_str!("sell.lua"))?;

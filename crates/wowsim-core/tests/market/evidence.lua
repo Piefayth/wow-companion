@@ -4,7 +4,10 @@ C_TradeSkillUI = {
     GetRecipeInfo=function(id) return {recipeID=id, learned=id~=99} end,
     GetTradeSkillLineForRecipe=function(id) return id==9850 and 134 or 165 end
 }
-for _, spell in ipairs({9850,99,2152}) do FIRE("UNIT_SPELLCAST_SUCCEEDED","player","Cast",spell) end
+for _, spell in ipairs({9850,99,2152}) do
+    SIM_MEASURE_SECRET({}, "SecretWhenUnitSpellCastRestricted",false,"player","Cast",spell)
+    FIRE("UNIT_SPELLCAST_SUCCEEDED","player","Cast",spell)
+end
 assert(#LINES==2 and LINES[2]:find(" craft 2152 "))
 local creature = "Creature-0-1-1-1-123-1"
 local u = { guid=creature, controlled=true, dead=true }

@@ -41,6 +41,7 @@ fn client() -> Game {
         })
     });
     let mut g = Game(pack::assemble(tree, Assets::default(), &items, &json!({})).unwrap());
+    wowsim_core::offline::public_player(&mut g.0).unwrap();
     g.0.exec_host(include_str!("../../../src/session.lua"), "@session.lua")
         .unwrap();
     g.0.manage_addons(&Path::new(ROOT).join("addon"), &[], Default::default())
@@ -162,6 +163,13 @@ fn headless_checklist() {
 fn sandbox() {
     let mut g = client();
     g.case("standalone/controller");
+    g.exec(r#"
+        WowCompanionAgentDB = {
+            mailOwner = "Player-A", lines = { [""] = 5 }, kitTrace = { "old" },
+            blockedAudit = "previous audit", context = "previous export",
+        }
+        WowCompanionModulesDB = { Probe = { count = 2 } }
+    "#);
     let mut g = boot(
         g,
         &[

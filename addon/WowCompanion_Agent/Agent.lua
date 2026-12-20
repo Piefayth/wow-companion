@@ -12,6 +12,8 @@ local LOG_KEEP = 300
 -- replies, the event frame. The functions are the new code's.
 local K = WC.Kept("Agent")
 local store = WC.AgentStore
+local getBoard, setBoard = store.Own("board")
+local _, setMailOwner = store.Own("mailOwner")
 local say = WC.Link.say
 -- the conversation of the message being handled (WowCompanion_Link), so what its
 -- steps report lands in that conversation, not whichever one is in view
@@ -115,7 +117,7 @@ renderPending = function(tabOnly)
 	end
 end
 
-local unreadSet = store.UnreadSet
+local unreadSet = store.OwnTable("unread")
 -- The newest unread line can arrive before an earlier reset.
 local function setUnread(slot, n)
 	local unread = unreadSet()
@@ -319,8 +321,8 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		WC.Link.SetUnread(unreadSet())
 		-- the last reply per conversation, as it stood when the reload saved
 		WC.Safely("the board's restore", function()
-			local board = store.Get("board")
-			store.Set("board", nil)
+			local board = getBoard()
+			setBoard(nil)
 			if type(board) ~= "table" then return end
 			local gone = time() - (tonumber(board.at) or 0)
 			if gone < 0 then return end
@@ -334,7 +336,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		end)
 		loadModules()
 	elseif event == "PLAYER_LOGOUT" then
-		store.Set("mailOwner", WC.Link.MailOwner())
+		setMailOwner(WC.Link.MailOwner())
 		WC.Export.Context()
 		-- the board lives in memory only; keep it for the next session to show
 		WC.Safely("the board's save", function()
@@ -343,7 +345,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 			for slot, done in pairs(recent) do
 				board.recent[slot] = { text = done.text, n = done.n, age = clock - done.at, state = done.state }
 			end
-			store.Set("board", board)
+			setBoard(board)
 		end)
 	elseif event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
 		-- taint cascades, and the first block names the real culprit, so number them

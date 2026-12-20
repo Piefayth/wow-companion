@@ -850,9 +850,8 @@ do
 	-- makes _G.WowCompanionPinsDB at that addon's ADDON_LOADED (its saved
 	-- variables are read just before), before the addon's own handlers run. An addon
 	-- with several saved tables names each (they share its one save file);
-	-- WC.Saved(addon, global, shrink, retire) also gives the guard below a way to make that
-	-- file smaller (shrink(count): drop what it can, telling the player with WC.Problem)
-	-- and an optional list of retired top-level keys (`retire`) to clear once at load.
+	-- WC.Saved(addon, global, shrink, onLoad) lets the owner trim its table at load
+	-- and shrink its file at logout (shrink(count) reports losses with WC.Problem).
 	--
 	-- The guard: the game reads a save file back as one Lua chunk, and Lua 5.1 refuses a
 	-- chunk of more than 262,143 distinct constants (measured with Lua 5.1's loadstring: every
@@ -947,11 +946,9 @@ do
 	-- for these. The slots are left out.
 	local loaded = kept("loaded")
 	loader:RegisterEvent("PLAYER_LOGOUT")
-	local function purge(global, keys)
-		if not keys then return end
-		local t = _G[global]
-		if type(t) ~= "table" then return end
-		for _, k in ipairs(keys) do t[k] = nil end
+	local function loadSaved(global, onLoad)
+		if type(_G[global]) ~= "table" then _G[global] = {} end
+		if onLoad then onLoad(_G[global]) end
 	end
 	loader:SetScript("OnEvent", function(_, event, name)
 		if event == "PLAYER_LOGOUT" then
@@ -964,37 +961,23 @@ do
 		local list = saved[name]
 		if not list then return end
 		saved[name] = nil
-		for _, s in ipairs(list) do
-			local global = type(s) == "table" and s.global or s
-			_G[global] = _G[global] or {}
-			if type(s) == "table" then purge(global, s.retire) end
-		end
+		for global, onLoad in pairs(list) do loadSaved(global, onLoad) end
 	end)
-	-- (a global named again, its file run again by wow-companion dev-load, is the one it was;
-	-- a new global named after its addon finished loading is made at once, since ADDON_LOADED has passed)
-	function WC.Saved(addon, global, shrink, retire)
+	function WC.Saved(addon, global, shrink, onLoad)
 		files[addon] = files[addon] or { globals = {} }
-		files[addon].shrink = shrink or files[addon].shrink
-		local seen = false
-		for _, g in ipairs(files[addon].globals) do
-			if g == global then seen = true break end
-		end
-		if not seen then table.insert(files[addon].globals, global) end
+		local file = files[addon]
+		file.shrink = shrink or file.shrink
 		local _, finished = C_AddOns.IsAddOnLoaded(addon)
 		if finished then
-			_G[global] = _G[global] or {}
-			purge(global, retire)
-		elseif not seen then
+			loadSaved(global, onLoad)
+		else
 			saved[addon] = saved[addon] or {}
-			table.insert(saved[addon], retire and { global = global, retire = retire } or global)
-		elseif retire and saved[addon] then
-			for i, s in ipairs(saved[addon]) do
-				if s == global or (type(s) == "table" and s.global == global) then
-					saved[addon][i] = { global = global, retire = retire }
-					break
-				end
-			end
+			saved[addon][global] = onLoad or false
 		end
+		for _, g in ipairs(file.globals) do
+			if g == global then return end
+		end
+		table.insert(file.globals, global)
 	end
 end
 

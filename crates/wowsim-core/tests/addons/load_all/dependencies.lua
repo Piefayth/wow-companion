@@ -5,6 +5,7 @@ local plan = Install(Specs, function(n) files[#files+1]=n end, function(event,n)
     assert(event=="ADDON_LOADED" and files[#events+1]==n)
     events[#events+1]=n
 end)
+SIM_MEASURE_SECRET({}, "SecretWhenUnitIdentityRestricted",false,"player")
 local A, player = C_AddOns, UnitGUID("player")
 assert(A.GetAddOnDependencies(tile) == header)
 assert(A.GetAddOnEnableState(tile) == 2)

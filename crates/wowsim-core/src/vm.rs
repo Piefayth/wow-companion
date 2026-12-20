@@ -185,16 +185,6 @@ unsafe extern "C-unwind" fn wowsim_wall_ms(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C-unwind" fn in_combat_lockdown(l: *mut lua_State) -> c_int {
-    unsafe {
-        ffi::callback(l, |l| {
-            let combat = (*(&raw const (*host_ptr(l)).tree)).world.combat;
-            ffi::lua_pushboolean(l, combat as c_int);
-            Ok(1)
-        })
-    }
-}
-
 unsafe extern "C-unwind" fn is_hardware_event(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
@@ -439,7 +429,12 @@ impl Simulator {
         Ok(sim)
     }
 
-    pub fn new(tree: Tree, assets: Assets, items: &[JsonValue]) -> Result<Self> {
+    pub(crate) fn new(
+        tree: Tree,
+        assets: Assets,
+        items: &[JsonValue],
+        declaration: ffi::lua_CFunction,
+    ) -> Result<Self> {
         let sim = Self::runtime(tree, assets)?;
         let l = sim.l;
         unsafe {
@@ -455,7 +450,6 @@ impl Simulator {
                 }
 
                 ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"PlayerPosition", player_position);
-                ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"InCombatLockdown", in_combat_lockdown);
                 ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"IsHardwareEvent", is_hardware_event);
                 ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"GetCursorPosition", get_cursor_position);
                 ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"GetMouseFocus", get_mouse_focus);
@@ -483,15 +477,17 @@ impl Simulator {
                 }
                 ffi::lua_setfield(l, LUA_GLOBALSINDEX, c"bit".as_ptr());
 
-                // Install the combat model on the widget methods before creating Blizzard frames.
+                // Bind the widget and event boundaries before creating Blizzard frames.
                 ffi::load_host_chunk(l, include_bytes!("security.lua"), "@security.lua")?;
-                ffi::lua_setfield(l, LUA_GLOBALSINDEX, c"SIM_INSTALL_SECURITY".as_ptr());
+                ffi::pcall(l, 0, 0)?;
                 ffi::load_host_chunk(l, include_bytes!("widgets.lua"), "@widgets.lua")?;
                 api::install(l);
                 ffi::load_host_chunk(l, include_bytes!("secure.lua"), "@secure.lua")?;
                 ffi::lua_pushcfunction(l, api::all_frames);
                 ffi::load_host_chunk(l, include_bytes!("units.lua"), "@units.lua")?;
-                ffi::pcall(l, 4, 1)?;
+                ffi::load_host_chunk(l, include_bytes!("secrets.lua"), "@secrets.lua")?;
+                ffi::lua_pushcfunction(l, declaration);
+                ffi::pcall(l, 7, 1)?;
                 ffi::lua_getfield(l, -1, c"event".as_ptr());
                 ffi::lua_setfield(l, LUA_GLOBALSINDEX, c"FIRE".as_ptr());
                 ffi::lua_getfield(l, -1, c"trigger".as_ptr());
@@ -547,16 +543,19 @@ impl Simulator {
                 ffi::load_host_chunk(l, include_bytes!("menu.lua"), "@menu.lua")?;
                 ffi::pcall(l, 0, 0)?;
 
+                ffi::lua_getfield(l, LUA_GLOBALSINDEX, c"C_Texture".as_ptr());
+                ffi::set_field_cfunc(l, -1, c"GetAtlasInfo", get_atlas_info);
+                ffi::lua_pop(l, 1);
+
                 // Guard the world APIs once all stand-ins exist. Boot takes the taint snapshot.
                 ffi::lua_getfield(l, LUA_REGISTRYINDEX, c"dispatch".as_ptr());
                 ffi::lua_getfield(l, -1, c"guard".as_ptr());
                 ffi::pcall(l, 0, 0)?;
+                ffi::lua_pushnil(l);
+                ffi::lua_setfield(l, -2, c"guard".as_ptr());
                 ffi::lua_pop(l, 1);
-
-                // C_Texture.GetAtlasInfo
-                ffi::lua_getfield(l, LUA_GLOBALSINDEX, c"C_Texture".as_ptr());
-                ffi::set_field_cfunc(l, -1, c"GetAtlasInfo", get_atlas_info);
-                ffi::lua_pop(l, 1);
+                // Snapshots start with the installed APIs, free of loader temporaries.
+                ffi::lua_gc(l, ffi::LUA_GCCOLLECT, 0);
 
                 Ok(())
             })?;
@@ -830,16 +829,7 @@ impl Simulator {
     }
 
     pub fn combat(&mut self, active: bool) -> Result<()> {
-        self.tree_mut().world.combat = active;
-        self.dispatch(c"combat", ())?;
-        self.event(
-            if active {
-                "PLAYER_REGEN_DISABLED"
-            } else {
-                "PLAYER_REGEN_ENABLED"
-            },
-            (),
-        )
+        self.dispatch(c"combat", active)
     }
 
     pub fn pointer(&mut self, x: f32, y: f32) -> Result<Option<NodeId>> {
@@ -894,7 +884,7 @@ mod tests {
     use serde_json::json;
 
     fn fresh_sim() -> Simulator {
-        Simulator::new(Tree::new(0, 0, Fonts::default()), Assets::default(), &[]).unwrap()
+        crate::pack::simulator(Tree::new(0, 0, Fonts::default()), Assets::default(), &[]).unwrap()
     }
 
     #[test]
@@ -903,7 +893,7 @@ mod tests {
         art.load_atlases(br#"{"banner":{"file":1,"width":16,"height":8,
             "leftTexCoord":0,"rightTexCoord":1,"topTexCoord":0,"bottomTexCoord":1,
             "tilesHorizontally":true,"tilesVertically":false}}"#).unwrap();
-        let mut sim = Simulator::new(Tree::new(0, 0, Fonts::default()), art, &[]).unwrap();
+        let mut sim = crate::pack::simulator(Tree::new(0, 0, Fonts::default()), art, &[]).unwrap();
         sim.exec("T = UIParent:CreateTexture() T:SetAtlas('banner', false)").unwrap();
         let id = sim.global_node("T").unwrap();
         assert_eq!(sim.tree()[id].paint.tile, [true, false]);
@@ -1245,7 +1235,7 @@ mod tests {
                     bounds: Some((1, [-3680., -5083., 1338., 2274.])),
                 },
             );
-            Simulator::new(tree, Assets::default(), &[]).unwrap()
+            crate::pack::simulator(tree, Assets::default(), &[]).unwrap()
         };
 
         let setup_state = |sim: &mut Simulator, addons_root: &Path| {

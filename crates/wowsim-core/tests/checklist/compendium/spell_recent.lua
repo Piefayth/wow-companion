@@ -30,7 +30,10 @@ function UnitGUID(u)
     if u=="focus" then return HIDDEN("Creature-0-0-0-0-77-0") end
     return "Creature-0-0-0-0-4-0"
 end
-function UnitName(u) return u=="focus" and HIDDEN("Secret") or "Wolf" end
+function UnitName(u)
+    if u=="focus" then return HIDDEN("Secret") end
+    return "Wolf"
+end
 listener = WC.KeptFrame("HarvestChecklist/SpellRecent")
 function send(...) listener:GetScript("OnEvent")(listener,...) end
 send("UNIT_SPELLCAST_START","target","guid",133)

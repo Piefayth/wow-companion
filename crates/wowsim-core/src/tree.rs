@@ -284,7 +284,6 @@ pub struct Map {
 pub struct World {
     pub maps: std::collections::BTreeMap<u32, Map>,
     pub position: (u32, f64, f64),
-    pub combat: bool,
     pub hardware: bool,
     pub cursor: Pair,
     pub hover: Option<NodeId>,

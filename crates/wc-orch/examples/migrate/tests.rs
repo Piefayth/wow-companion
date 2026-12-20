@@ -81,20 +81,20 @@ fn migrate_live_journals_including_the_upgrade_action() -> Result<()> {
     fs::create_dir(&dir)?;
     let original = sources(&store)?;
     assert!(store.journal(&id).is_err());
-    let staged = stage(&store, &dir)?;
+    let staged = store.locked(|writer| stage(writer, &dir))?;
     assert_eq!(sources(&store)?, original);
     assert_eq!(staged.state(&id)?.running.unwrap().kind, JobKind::Apply);
-    assert!(publish(&store, &dir).is_err(), "the old executor still owns Apply");
+    assert!(store.locked(|writer| publish(writer, &dir)).is_err(), "the old executor still owns Apply");
     let append = |value: Value| fs::write(store.journal_path(&id), [&original[&id][..], format!("{value}\n").as_bytes()].concat());
     append(json!({"event":"stopped","ts":11}))?;
-    assert!(publish(&store, &dir).is_err(), "a concurrent stop must not be lost");
+    assert!(store.locked(|writer| publish(writer, &dir)).is_err(), "a concurrent stop must not be lost");
     assert!(!store.root.join(BACKUP).exists());
     append(json!({"event":"finished","job":"f","ts":11,
         "outcome":{"outcome":"applied","revision":"a1","at":short,"ok":true}}))?;
     let completed = fs::read(store.journal_path(&id))?;
-    publish(&store, &dir)?;
+    store.locked(|writer| publish(writer, &dir))?;
     assert_eq!(fs::read(store.root.join(BACKUP).join("a.jsonl"))?, completed);
-    assert!(stage(&store, &repo.join("again")).is_err());
+    assert!(store.locked(|writer| stage(writer, &repo.join("again"))).is_err());
     let status = commands::status(&store, None)?;
     assert_eq!(status.cards[2].state.stage, Stage::Work);
     for (i, card) in status.cards[..2].iter().enumerate() {
@@ -112,7 +112,7 @@ fn migrate_live_journals_including_the_upgrade_action() -> Result<()> {
     assert_eq!(r.effects.applied.as_ref().unwrap().at, *tip);
     fs::write(outputs.join("lib/message"), "edited")?;
     assert_eq!(store.read_output(&id, "a1", "lib/message")?.0, b"approved");
-    let restored = store.action_dir(&id, &r.revision.outputs)?;
+    let restored = store.locked(|w| w.action_dir(&id, &r.revision.outputs))?;
     assert_eq!(fs::read(restored.path().join("lib/message"))?, b"approved");
     Ok(())
 }

@@ -609,10 +609,22 @@ pub fn terminate(job: &Owned, code: u32) {
     unsafe { TerminateJobObject(job.0, code) };
 }
 
-/// A Windows job object for tests that verify breakaway behaviour under real job limits.
+/// A Windows job object with explicit breakaway and lifetime rules.
 pub struct Job(Owned);
 
 impl Job {
+    /// The OS closes the job with this process, even on abrupt termination. A supervisor
+    /// can go away without taking this process or its children with it.
+    pub fn contain_current() -> io::Result<()> {
+        let job = job_kill_on_close()?;
+        // SAFETY: both the fresh job and the current process pseudo-handle are live.
+        if unsafe { AssignProcessToJobObject(job.0, GetCurrentProcess()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        std::mem::forget(job);
+        Ok(())
+    }
+
     pub fn new(breakaway_ok: bool, kill_on_close: bool) -> io::Result<Self> {
         let owned = job()?;
         let mut limits = ExtendedLimitInformation::default();
@@ -651,12 +663,14 @@ impl Job {
 
     /// Run `cmd` assigned to every job in `jobs` (outermost first) before its first instruction.
     pub fn run_in_jobs(cmd: &mut std::process::Command, jobs: &[&Job]) -> io::Result<std::process::Output> {
+        cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+        Self::spawn(cmd, jobs)?.wait_with_output()
+    }
+
+    /// Assign the process before it can start any children.
+    pub fn spawn(cmd: &mut std::process::Command, jobs: &[&Job]) -> io::Result<std::process::Child> {
         use std::os::windows::{io::AsRawHandle, process::CommandExt};
-        let mut child = cmd
-            .creation_flags(CREATE_SUSPENDED)
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()?;
+        let mut child = cmd.creation_flags(CREATE_SUSPENDED).spawn()?;
         let proc_handle = child.as_raw_handle();
         for j in jobs {
             // SAFETY: both handles are live for the call.
@@ -674,7 +688,7 @@ impl Job {
             let _ = child.wait();
             return Err(io::Error::other(format!("resuming the process: NTSTATUS {status:#x}")));
         }
-        child.wait_with_output()
+        Ok(child)
     }
 }
 

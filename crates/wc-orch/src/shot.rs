@@ -2,7 +2,7 @@
 //! Drives headless Edge via DevTools Protocol (`Emulation.setDeviceMetricsOverride` +
 //! `Page.captureScreenshot`) so phone-width shots (e.g. 390x844), open SSE streams,
 //! `#tab=...&open=...` hashes, and synchronous PNG writes all work reliably without scripts.
-use crate::{agent::kill_tree, serve, store::now};
+use crate::serve;
 use anyhow::{Context, Result, anyhow, bail};
 use sha1::{Digest, Sha1};
 use std::{
@@ -50,18 +50,14 @@ fn find_browser() -> Result<PathBuf> {
 }
 
 struct ChildGuard {
+    job: Option<wc_tickets::Job>,
     child: Child,
-    profile_dir: PathBuf,
 }
 
 impl Drop for ChildGuard {
     fn drop(&mut self) {
-        // Kill the entire browser process tree (parent + renderer/GPU/network/utility children)
-        // so headless Edge never leaks orphan processes after normal exit, error, or timeout.
-        kill_tree(self.child.id());
-        let _ = self.child.kill();
+        drop(self.job.take());
         let _ = self.child.wait();
-        let _ = fs::remove_dir_all(&self.profile_dir);
     }
 }
 
@@ -83,15 +79,10 @@ pub fn run(root: &Path, repo: &Path, opts: ShotOptions) -> Result<()> {
     };
 
     let browser = find_browser()?;
-    let profile_dir = std::env::temp_dir().join(format!(
-        "wc-orch-shot-{}-{}",
-        std::process::id(),
-        now()
-    ));
-    let _ = fs::remove_dir_all(&profile_dir);
-    fs::create_dir_all(&profile_dir)?;
-
-    let mut child = Command::new(&browser)
+    let profile_dir = tempfile::tempdir()?;
+    let job = wc_tickets::Job::new(false, true)?;
+    let mut cmd = Command::new(&browser);
+    cmd
         .args([
             "--headless=new",
             "--disable-gpu",
@@ -102,13 +93,13 @@ pub fn run(root: &Path, repo: &Path, opts: ShotOptions) -> Result<()> {
             "--disable-background-networking",
             "--mute-audio",
             "--remote-debugging-port=0",
-            &format!("--user-data-dir={}", profile_dir.display()),
+            &format!("--user-data-dir={}", profile_dir.path().display()),
             "about:blank",
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(Stdio::piped());
+    let mut child = wc_tickets::Job::spawn(&mut cmd, &[&job])
         .with_context(|| format!("launching {}", browser.display()))?;
 
     let stderr = child.stderr.take().ok_or_else(|| anyhow!("missing browser stderr"))?;
@@ -125,7 +116,7 @@ pub fn run(root: &Path, repo: &Path, opts: ShotOptions) -> Result<()> {
         }
     });
 
-    let _guard = ChildGuard { child, profile_dir };
+    let _guard = ChildGuard { job: Some(job), child };
     let debug_port = rx
         .recv_timeout(remaining(deadline, "browser startup")?)
         .context("timed out waiting for headless browser DevTools port")?;

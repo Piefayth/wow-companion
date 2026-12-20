@@ -169,12 +169,13 @@ pub fn uncommitted_files(dir: &Path, head: &str) -> Result<Vec<FileStat>> {
 fn slot_dir(repo: &Path, pool: &Path, slot: &str, start: &str) -> Result<PathBuf> {
     fs::create_dir_all(pool)?;
     let dir = pool.join(slot);
-    if !dir.join(".git").exists() {
-        if dir.exists() {
-            fs::remove_dir_all(&dir)?;
-        }
+    if !dir.join(".git").try_exists()? {
         git(repo, &["worktree", "add", "--detach", &dir.to_string_lossy(), start])?;
     } else {
+        let branch = git(&dir, &["branch", "--show-current"])?;
+        if !branch.is_empty() {
+            bail!("{slot} still belongs to {branch}");
+        }
         clean(&dir)?;
     }
     Ok(dir)
@@ -202,13 +203,29 @@ pub fn clean(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Commit whatever the agent left uncommitted, so a slot can always be reset without loss.
-pub fn commit_all(dir: &Path, message: &str) -> Result<()> {
-    if git(dir, &["status", "--porcelain"])?.is_empty() {
+/// Save only the named worker's checkout. A retry after detach or a crash before
+/// checkout finds a detached slot and must never discard edits there.
+pub(crate) fn save_work(dir: &Path, branch: &str) -> Result<()> {
+    if !dir.try_exists()? {
         return Ok(());
     }
-    git(dir, &["add", "-A"])?;
-    git(dir, &["commit", "-q", "--no-verify", "-m", message])?;
+    let current = git(dir, &["branch", "--show-current"])?;
+    let dirty = || git(dir, &["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"])
+        .map(|s| !s.is_empty());
+    if current.is_empty() && !dirty()? {
+        return Ok(());
+    }
+    if current != branch {
+        bail!("cannot preserve {}: expected {branch}, found {current:?}", dir.display());
+    }
+    if dirty()? {
+        git(dir, &["add", "-A"])?;
+        git(dir, &["commit", "-q", "--no-verify", "-m", &format!("WIP: {branch} (saved by the orchestrator)")])?;
+        if dirty()? {
+            bail!("unsaved changes remain on {branch}");
+        }
+    }
+    git(dir, &["switch", "-q", "--detach"])?;
     Ok(())
 }
 
@@ -231,6 +248,17 @@ pub fn sync(dir: &Path, base: &str) -> Result<std::result::Result<(), String>> {
 pub enum Land {
     Landed,
     BaseMoved,
+}
+
+/// Base may have advanced again since a crash. Only a definite negative permits a retry.
+pub(crate) fn landing_status(repo: &Path, base: &str, target: &str) -> Result<Land> {
+    let out = Command::new("git").current_dir(repo)
+        .args(["merge-base", "--is-ancestor", target, &format!("refs/heads/{base}")]).output()?;
+    match out.status.code() {
+        Some(0) => Ok(Land::Landed),
+        Some(1) => Ok(Land::BaseMoved),
+        _ => bail!("cannot verify landing of {target} on {base}: {}", String::from_utf8_lossy(&out.stderr)),
+    }
 }
 
 /// Move `base` from `from` to `to` in the main checkout, reporting `Land::BaseMoved` if `base`
