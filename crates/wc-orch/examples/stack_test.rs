@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 use wc_orch::{
-    os::pid_alive,
+    os::Process,
     stack::{self, Options},
     store::Store,
 };
@@ -37,11 +37,37 @@ fn wait(what: &str, ok: impl Fn() -> bool) {
     }
 }
 
-/// (supervisor, children's pids) from the stack's state file.
-fn running(store: &Store) -> Option<(u32, Vec<u32>)> {
-    let v: serde_json::Value = serde_json::from_str(&fs::read_to_string(store.root.join("stack.json")).ok()?).ok()?;
-    let pids = v["children"].as_array()?.iter().filter_map(|c| c[1].as_u64().map(|p| p as u32)).collect();
-    Some((v["supervisor"].as_u64()? as u32, pids))
+fn running(store: &Store) -> Option<(Process, Vec<Process>)> {
+    #[derive(serde::Deserialize)]
+    struct State {
+        supervisor: Process,
+        children: Vec<(String, Process)>,
+    }
+    let state: State = serde_json::from_slice(&fs::read(store.root.join("stack.json")).ok()?).ok()?;
+    Some((state.supervisor, state.children.into_iter().map(|(_, p)| p).collect()))
+}
+
+fn stale_and_failed_stops() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().into()).unwrap();
+    let path = store.root.join("stack.json");
+    let mut child = std::process::Command::new("cmd").args(["/C", "more"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+    let live = Process::child(&child).unwrap();
+    let mut stale = serde_json::to_value(live).unwrap();
+    stale["created"] = (stale["created"].as_u64().unwrap() + 1).into();
+    let write = |member| {
+        let state = serde_json::json!({"supervisor": stale, "children": [["run", member]]});
+        fs::write(&path, state.to_string()).unwrap();
+    };
+    write(stale.clone());
+    assert!(stack::down(&store).unwrap());
+    assert!(child.try_wait().unwrap().is_none());
+    write(serde_json::to_value(Process::current().unwrap()).unwrap());
+    assert!(stack::down(&store).is_err());
+    assert!(path.exists());
+    write(serde_json::to_value(live).unwrap());
+    assert!(stack::down(&store).unwrap());
+    assert!(child.try_wait().unwrap().is_some());
 }
 
 fn up_runs_from_a_copy_and_hands_over_to_each_new_build(orch_bin: &Path) {
@@ -74,7 +100,7 @@ fn up_runs_from_a_copy_and_hands_over_to_each_new_build(orch_bin: &Path) {
     fs::copy(orch_bin, &build).expect("the build output is never locked");
     fs::File::options().write(true).open(&build).unwrap().set_modified(std::time::SystemTime::now() + Duration::from_secs(4)).unwrap();
     wait("a new supervisor with all its children", || running(&store).is_some_and(|(s, c)| s != first && c.len() == 3));
-    wait("the old supervisor gone", || !pid_alive(first));
+    wait("the old supervisor gone", || !first.alive().unwrap());
 
     // Calling `up` again on the exact same build mtime must succeed (unique staged copy, no os error 32).
     let (second, _) = running(&store).unwrap();
@@ -83,7 +109,7 @@ fn up_runs_from_a_copy_and_hands_over_to_each_new_build(orch_bin: &Path) {
 
     let (last, children) = running(&store).unwrap();
     assert!(stack::down(&store).unwrap());
-    wait("everything stopped", || !pid_alive(last) && children.iter().all(|p| !pid_alive(*p)));
+    assert!(!last.alive().unwrap() && children.iter().all(|p| !p.alive().unwrap()));
     assert!(running(&store).is_none());
     let _ = fs::remove_dir_all(&root);
 }
@@ -128,6 +154,7 @@ fn up_fails_loudly_and_starts_nothing_inside_a_job_without_breakaway(orch_bin: &
 }
 
 fn main() {
+    stale_and_failed_stops();
     let orch_bin = wc_orch_exe();
     up_runs_from_a_copy_and_hands_over_to_each_new_build(&orch_bin);
     println!("ok up_runs_from_a_copy_and_hands_over_to_each_new_build");

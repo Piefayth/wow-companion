@@ -35,7 +35,7 @@ pub struct Request<'a> {
     pub last_message: &'a Path,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Report {
     pub session: Option<String>,
     pub last_message: String,
@@ -206,7 +206,6 @@ impl Agents for Cli {
             cmd.env("TEMP", tmp).env("TMP", tmp);
         }
         let mut child = cmd.spawn().with_context(|| format!("starting the {} agent", req.worker))?;
-        let pid = child.id();
         if let Some(mut stdin) = child.stdin.take() {
             let input = if req.worker == "agy" {
                 format!("{}\n", serde_json::json!({ "event": "user", "message": { "content": req.prompt } }))
@@ -218,8 +217,7 @@ impl Agents for Cli {
             if let Err(e) = stdin.write_all(input.as_bytes())
                 && e.kind() != std::io::ErrorKind::BrokenPipe
             {
-                kill_tree(pid);
-                let _ = child.wait();
+                crate::os::terminate(&child)?;
                 return Err(e).context("writing the agent's prompt");
             }
         }
@@ -286,14 +284,6 @@ impl Agents for Cli {
             .unwrap_or_else(|| stream.last_text().to_string());
         Ok(Report { session: stream.session(), last_message, failure, turns, tokens })
     }
-}
-
-pub fn kill_tree(pid: u32) {
-    let _ = Command::new("taskkill")
-        .args(["/T", "/F", "/PID", &pid.to_string()])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
 }
 
 enum Stream {

@@ -2,7 +2,7 @@
 //! - `queue.toml`, `specs/<id>.md`, `attachments/<id>/*`: the player (and the board's player commands).
 //! - `journal/<id>.jsonl`: a card's lifecycle events, the only record of its progress.
 //! - `feeds/<id>.jsonl`: what a card's jobs are doing, for people to read; never read for decisions.
-//! - `jobs/<job>.json`: the runner, describing one job for the process that runs it.
+//! - `jobs/<job>.json`: the reserved job. Its `.pid` holds the process identity and pending result.
 //! - `slots/<slot>.json`: the job running in that slot, while it runs.
 //! - `logs/<job>.log`: a job's full command output.
 //! - `outputs/<id>/<job>/`: Work's scratch copy. Published files live under `.objects`
@@ -121,7 +121,6 @@ pub struct FeedLine {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SlotLive {
     pub job: String,
-    pub pid: u32,
     pub started_at: u64,
     #[serde(default)]
     pub model: Option<String>,
@@ -286,11 +285,6 @@ impl Store {
 
     pub fn pid_path(&self, job: &str) -> PathBuf {
         self.root.join("jobs").join(format!("{job}.pid"))
-    }
-
-    /// The pid a job's process claimed it with.
-    pub fn claimed_pid(&self, job: &str) -> Option<u32> {
-        fs::read_to_string(self.pid_path(job)).ok()?.trim().parse().ok()
     }
 
     pub fn feed_tail(&self, id: &CardId, n: usize) -> Vec<FeedLine> {
@@ -554,26 +548,33 @@ impl Writer<'_> {
         append(&self.journal_path(id), &Self::journal_line(event)?)
     }
 
-    /// Every launch follows a grant. Acquire all existing journals before publishing,
-    /// keeping their original lengths so even a short write can be rolled back.
     pub(crate) fn publish_job(&self, job: &str, kind: JobKind, slot: &str, ids: Vec<&CardId>, bytes: &[u8]) -> Result<()> {
-        let line = Self::journal_line(Event::Launched { job: job.into(), kind, slot: slot.into() })?;
-        let mut journals = Vec::with_capacity(ids.len());
-        for id in ids {
-            let mut file = OpenOptions::new().write(true).open(self.journal_path(id))
-                .with_context(|| format!("reserving {id} for job {job}"))?;
-            let end = file.seek(SeekFrom::End(0))?;
-            journals.push((file, end));
-        }
         let path = self.job_path(job);
         write_atomic(&path, bytes)?;
+        let events = ids.into_iter().map(|id| (id, Event::Launched { job: job.into(), kind, slot: slot.into() }));
+        if let Err(e) = self.record_batch(events) {
+            remove_file(path)?;
+            return Err(e).with_context(|| format!("recording job {job}"));
+        }
+        Ok(())
+    }
+
+    /// Acquire the whole batch before changing a member. Roll back even a short write.
+    pub(crate) fn record_batch<'a>(&self, events: impl IntoIterator<Item = (&'a CardId, Event)>) -> Result<()> {
+        let mut journals = Vec::new();
+        for (id, event) in events {
+            let mut file = OpenOptions::new().write(true).open(self.journal_path(id))
+                .with_context(|| format!("opening journal of {id}"))?;
+            let end = file.seek(SeekFrom::End(0))?;
+            journals.push((file, end, Self::journal_line(event)?));
+        }
         for i in 0..journals.len() {
-            if let Err(e) = journals[i].0.write_all(line.as_bytes()) {
-                for (file, end) in &journals[..=i] {
+            let (file, _, line) = &mut journals[i];
+            if let Err(e) = file.write_all(line.as_bytes()) {
+                for (file, end, _) in &journals[..=i] {
                     file.set_len(*end)?;
                 }
-                remove_file(path)?;
-                return Err(e).with_context(|| format!("recording job {job}"));
+                return Err(e.into());
             }
         }
         Ok(())

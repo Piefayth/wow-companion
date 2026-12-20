@@ -147,10 +147,6 @@ impl Launcher for Inline<'_> {
         }
         Ok(())
     }
-
-    fn alive(&mut self, _: &Store, _: &str) -> bool {
-        false
-    }
 }
 
 /// Tick until a tick starts nothing: every card has landed or waits on something no job can change.
@@ -325,22 +321,136 @@ fn stop_parks_and_a_paused_directory_launches_nothing() {
     let _ = fs::remove_dir_all(&w.root);
 }
 
+/// Fail inside the executor, after checkout and edits but before it can submit a result.
+fn interrupt_work(w: &World) -> PathBuf {
+    struct Interrupted;
+    impl Agents for Interrupted {
+        fn run(&self, req: &Request, _: &mut dyn FnMut(&Progress)) -> anyhow::Result<Report> {
+            fs::write(req.dir.join("shared.txt"), "tracked")?;
+            fs::write(req.dir.join("half-done.txt"), "wip\n")?;
+            anyhow::bail!("interrupted after edits")
+        }
+    }
+    let mut launcher = Inline { agents: &Interrupted, crash: vec![], jobs: vec![] };
+    let err = runner::tick(&w.store, &mut launcher, None).unwrap_err();
+    assert_eq!(err.to_string(), "interrupted after edits");
+    w.root.join("pool/slot-1")
+}
+
 #[test]
 fn stopping_a_running_worker_keeps_its_edits_and_frees_its_slot() {
     let w = world("stopwork", vec![card("s", "P1")], |_| {});
-    let agents = Scripted { calls: Mutex::new(Vec::new()), act: |id: &str, _: &Request, _| worked(id) };
-    // The work job is launched but its process never gets to report: it is still "running".
-    let mut l = Inline { agents: &agents, crash: vec![JobKind::Work], jobs: vec![] };
-    runner::tick(&w.store, &mut l, None).unwrap();
-    let pool = w.root.join("pool");
-    let dir = wc_orch::git::prepare_work(&w.repo, &pool, "slot-1", "main", "orch/s").unwrap();
-    fs::write(dir.join("half-done.txt"), "wip\n").unwrap();
+    let dir = interrupt_work(&w);
 
     commands::stop(&w.store, &card_id("s")).unwrap();
     let v = View::read(&w.store).unwrap();
     assert_eq!(*stage(&v, "s"), Stage::Parked);
     assert!(!v.states[0].holds_slot());
+    assert!(git(&dir, &["branch", "--show-current"]).unwrap().is_empty());
     assert!(git(&w.repo, &["show", "orch/s:half-done.txt"]).is_ok(), "the edit is committed on the branch");
+}
+
+#[test]
+fn lost_worker_preserves_both_edits_before_reuse_in_a_different_slot() -> anyhow::Result<()> {
+    let w = world("lost-work", vec![card("lost", "P1")], |p| p.tries = 1);
+    let id = card_id("lost");
+    let agents = Scripted { calls: Mutex::default(), act: |id, req, _| {
+        if id == "lost" {
+            assert!(req.dir.ends_with("slot-2"));
+            assert_eq!(fs::read_to_string(req.dir.join("shared.txt")).unwrap(), "tracked");
+            assert_eq!(fs::read_to_string(req.dir.join("half-done.txt")).unwrap(), "wip\n");
+        } else {
+            assert!(req.dir.ends_with("slot-1"));
+            assert!(!req.dir.join("half-done.txt").exists());
+        }
+        worked(id)
+    } };
+    let dir = interrupt_work(&w);
+    let mut launcher = Inline { agents: &agents, crash: vec![], jobs: vec![] };
+    let lock = dir.join(git(&dir, &["rev-parse", "--git-path", "index.lock"])?);
+    fs::write(&lock, "")?;
+    assert!(runner::tick(&w.store, &mut launcher, None).is_err());
+    assert!(w.store.state(&id)?.running.is_some());
+    assert_eq!(fs::read_to_string(dir.join("half-done.txt"))?, "wip\n");
+    fs::remove_file(lock)?;
+    runner::tick(&w.store, &mut launcher, None)?;
+    assert_eq!(w.store.state(&id)?.tally.lost, 1);
+    assert!(git(&dir, &["branch", "--show-current"])?.is_empty());
+    commands::enqueue(&w.store, "first", "P0", None, &[], &[], false, false)?;
+    commands::grant(&w.store, &id, None)?;
+    runner::tick(&w.store, &mut launcher, None)?;
+    assert_eq!(agents.calls.lock().unwrap().len(), 2);
+    Ok(())
+}
+
+#[test]
+fn failed_stop_keeps_the_claim_and_a_stale_creation_time_spares_the_live_process() -> anyhow::Result<()> {
+    let w = world("claim-stop", vec![card("owner", "P1")], |_| {});
+    let id = card_id("owner");
+    let agents = Scripted { calls: Mutex::default(), act: |id, _, _| worked(id) };
+    let mut launcher = Inline { agents: &agents, crash: vec![JobKind::Work], jobs: vec![] };
+    runner::tick(&w.store, &mut launcher, None)?;
+    let before = w.store.state(&id)?;
+    let job = &before.active_job().unwrap().job;
+    let path = w.store.pid_path(job);
+    let mut claim = serde_json::json!({"process": wc_orch::os::Process::current()?, "result": null});
+    fs::write(&path, claim.to_string())?;
+    assert!(commands::stop(&w.store, &id).is_err());
+    runner::tick(&w.store, &mut launcher, None)?;
+    assert_eq!(w.store.state(&id)?, before);
+    assert!(path.exists());
+    claim["process"]["created"] = 0.into();
+    fs::write(&path, claim.to_string())?;
+    commands::stop(&w.store, &id)?;
+    assert_eq!(w.store.state(&id)?.stage, Stage::Parked);
+    assert!(!path.exists());
+    Ok(())
+}
+
+#[test]
+fn stopping_shared_setup_after_a_marker_requires_inspection_for_every_member() -> anyhow::Result<()> {
+    use std::{io::Read, net::TcpListener, sync::mpsc, time::Duration};
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let w = world("stop-setup", vec![card("a", "P1"), card("b", "P1")], |p| {
+        p.after_merge = vec![
+            vec!["cmd".into(), "/C".into(), "echo started>>marker".into()],
+            vec!["powershell".into(), "-NoProfile".into(), "-Command".into(), format!(
+                "$c = [Net.Sockets.TcpClient]::new('127.0.0.1', {port}); $c.GetStream().ReadByte()"
+            )],
+        ];
+    });
+    ready(&w, &["a", "b"]);
+    let agents = Scripted { calls: Mutex::default(), act: |id, _, _| worked(id) };
+    let mut inline = Inline { agents: &agents, crash: vec![], jobs: vec![] };
+    runner::tick(&w.store, &mut inline, None)?;
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || { let _ = tx.send(listener.accept()); });
+    let exe = PathBuf::from(env!("CARGO_BIN_EXE_wc-orch"));
+    let mut launcher = runner::Processes::new(exe.clone());
+    runner::tick(&w.store, &mut launcher, None)?;
+    let (mut stream, _) = rx.recv_timeout(Duration::from_secs(10))??;
+    drop(launcher);
+    let mut successor = runner::Processes::new(exe);
+    runner::tick(&w.store, &mut successor, None)?;
+    let active = View::read(&w.store)?;
+    assert_eq!(active.states[0].active_job().unwrap().kind, JobKind::AfterMerge);
+    assert_eq!(active.states[0].running, active.states[1].running);
+    commands::stop(&w.store, &card_id("a"))?;
+    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    match stream.read(&mut [0]) {
+        Ok(0) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
+        other => panic!("setup command still owns its socket: {other:?}"),
+    }
+    runner::tick(&w.store, &mut successor, None)?;
+    for card in commands::status(&w.store, None)?.cards {
+        assert!(matches!(card.state.stage, Stage::Decide { reason } if reason.contains("Inspect")));
+        assert_eq!(card.state.tally.after_merges, 1);
+        assert!(card.state.running.is_none());
+    }
+    assert_eq!(fs::read_to_string(w.repo.join("marker"))?.lines().count(), 1);
+    Ok(())
 }
 
 #[test]
@@ -658,10 +768,6 @@ mod writer {
                 }
                 Ok(())
             }
-
-            fn alive(&mut self, _: &Store, _: &str) -> bool {
-                unreachable!()
-            }
         }
         let w = world("spawn", vec![card("a", "P1"), card("b", "P1")], |_| {});
         let mut starts = Starts(vec![]);
@@ -771,7 +877,7 @@ mod writer {
             assert!(git(&w.repo, &["rev-parse", "--verify", &format!("refs/heads/orch/{id}")]).is_err());
         }
         assert!(!w.store.root.join("landing.json").exists());
-        assert_eq!(w.store.claimed_pid(&job_id), None);
+        assert!(!w.store.pid_path(&job_id).exists());
         assert!(w.store.slot_live(&job.slot).is_none());
         assert!(w.store.log_path(&job_id).exists());
         commands::delete(&w.store, &a)?;
@@ -1817,7 +1923,7 @@ fn stopped_and_lost_runs_count_their_tokens() {
     runner::tick(&w.store, &mut crash_work, None).unwrap();
     let job_id = View::read(&w.store).unwrap().states[0].running.as_ref().unwrap().job.clone();
     w.store.locked(|w| {
-        w.set_slot_live("slot-1", &wc_orch::store::SlotLive { job: job_id, pid: 0, started_at: 1, tokens: 32_000, ..Default::default() });
+        w.set_slot_live("slot-1", &wc_orch::store::SlotLive { job: job_id, started_at: 1, tokens: 32_000, ..Default::default() });
         Ok(())
     }).unwrap();
     commands::stop(&w.store, &card_id("t")).unwrap();
@@ -1847,9 +1953,6 @@ fn stopped_and_lost_runs_count_their_tokens() {
             self.jobs.push(job.kind());
             let _ = exec::run(store, job, self.agents);
             Ok(())
-        }
-        fn alive(&mut self, _: &Store, _: &str) -> bool {
-            false
         }
     }
     let agents = FailOnce(AtomicUsize::new(0));
