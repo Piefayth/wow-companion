@@ -206,7 +206,7 @@ WC.Errands = {
 	Aim = function(e) AIMED = { errand = e.id } end,
 }
 WC.Market = { Open = function() return nil end, Home = function() return "Horde" end, Latest = function() end }
-WC.AuctionBuying = { ago = function(t) return WC.Style.Ago(t) end }
+WC.AuctionBuying = {}
 WC.House = { Pays = function(n) return math.floor(n * 0.95) end }
 WC.Trade = {
 	Lengths = function() return { '2 hours', '8 hours', '24 hours' } end,

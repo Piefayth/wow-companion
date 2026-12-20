@@ -3,10 +3,16 @@
 -- a command acts; a row without one is a fact. A thing stays readable while its action is unavailable.
 -- With the mouse only a thing is selected (a click, and it stays lit); a door or a command is lit
 -- while the pointer is on it, the pane showing what it holds, and one click goes in or acts.
--- WC.ToolPage(page, home, name, messages, events) builds the tab. Each place supplies items,
--- a panel and optional page verbs. Style.List paints the visible rows. ToolMouse lays the
--- mouse controls. Controller cross reads the selected row's press or destination. Protected
--- presses use a bound secure button, and a hold commits on release at the same terms.
+-- WC.ToolPage(page, home, name, messages, events) builds the tab. A place supplies items,
+-- a panel and optional verbs. Use t.Ago(timestamp) for every relative age it displays.
+-- OnShow reuses the drawing while the place, size, input mode, selection, hover and
+-- tracked ages are unchanged. Optional place.stale(t) can update rows in place or
+-- return true to redraw. A place.hidden(t) hook always forces a redraw on return.
+-- t:Later() invalidates even while hidden and coalesces visible draws until next frame.
+-- All pages handle INPUT_MODE automatically. Only list place-specific messages.
+-- Style.List paints visible rows and ToolMouse lays out mouse controls. Controller
+-- cross follows the selected row. Protected presses use a bound secure button.
+-- A hold commits on release at the same terms.
 -- Push and Pop save the selection and its position. A departing row gives its place to the
 -- next usable row. The trail and circle both follow that stack.
 local S = WC.Style
@@ -27,12 +33,12 @@ function WC.ToolPage(p, home, name, messages, events)
 	local head = p.host.head
 	tool.head = head
 	local drawn, width, height, drawnMouse
-	-- Relative times change without a message. Compare the displayed labels
-	-- on return, without walking the records they summarize.
+	-- An in-place update (Scan's countdown) can share a timestamp with
+	-- another label. Keep the first rendering until the whole page redraws.
 	local ages = {}
 	function tool.Ago(at)
 		local words = S.Ago(at)
-		ages[at] = words
+		ages[at] = ages[at] or words
 		return words
 	end
 	local function aged()
