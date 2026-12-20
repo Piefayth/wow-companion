@@ -1,27 +1,15 @@
 //! Walking mesh rules on synthetic scenes, byte round-trips, `Walk.lua` reader, `GroundRead`,
 //! Shard limits and shipped maps.
 
-#[macro_use]
-extern crate wc_tickets;
-
+use crate::checkout;
 use mlua::{Function, Lua, Table, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 
 use wc_nav::bake::{A_GROUND, A_WATER, CH, CS, NVP};
 use wc_nav::geometry::{MAGMA, TILE, WATER};
 use wc_nav::mesh::{self, DROP, Mesh, WALK};
 use wc_nav::pack::{self, Blob, PackHead};
 use wc_nav::{harness, places};
-
-fn checkout() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf()
-}
 
 fn at(m: &Mesh, x: f64, y: f64, z: Option<f64>) -> Vec<usize> {
     mesh::locate(m, x, y, z)

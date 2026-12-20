@@ -1,7 +1,7 @@
 -- Our own navigation's travel facts (player/research/own-navigation-plan-2026-12-05.md): the client's
 -- flight masters' nodes, flight paths, boats' and zeppelins' courses, lifts and dungeon entrances
 -- (TravelData.lua, written by `wc-nav travel` from the client's own tables and EG Link's players'
--- timed flights), and the rules a flight follows. Pure: no game calls (crates/wc-nav/tests/travel.rs holds it
+-- timed flights), and the rules a flight follows. Pure: no game calls (crates/wc-nav/tests/nav/travel.rs holds it
 -- under Lua 5.1 against EG Link's timed flights and routes); the planner (Plan.lua) is pure too, and the
 -- walking maps' reader (Walk.lua) asks the game only through T.Game. Load on demand: the arrow loads it for
 -- the planner, the Compendium for the walking maps.

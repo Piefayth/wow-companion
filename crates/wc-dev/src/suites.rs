@@ -96,18 +96,13 @@ suites! {
         "cargo test --test compendium_characterization --test compendium_presence --locked --quiet"
         => [VERSION, DATA, COMPENDIUM];
     MCP_INT = "cargo test --test mcp --locked --quiet" => [VERSION, DATA, SLOT];
-    TESTS = release_test!("wc-dev", "--bin wc-dev") => [VERSION, &["GITHUB_BASE_REF"]];
+    DEV_UNIT = release_test!("wc-dev", "--bin wc-dev") => [VERSION, &["GITHUB_BASE_REF"]];
     SHIPPING = release_test!("wc-dev", "--test shipping") => [VERSION];
     CLI = release_test!("wc-dev", "--test cli") => [VERSION, DATA, &["WC_MEMORY_PROBE"]];
-    NAVIGATION = release_test!("wc-nav", "--test navigation") => [VERSION];
-    NAV_WALK = release_test!("wc-nav", "--test walk") => [VERSION];
-    NAV_WALKMAPS = release_test!("wc-nav", "--test walkmaps") => [VERSION];
-    NAV_APPROACH = release_test!("wc-nav", "--test approach") => [VERSION];
-    NAV_TRAVEL = release_test!("wc-nav", "--test travel") => [VERSION, DATA];
-    NAV_REST = release_test!(
-        "wc-nav",
-        "--lib --test navigation --test itineraries --test service_approach --test passages --test terrain --test fieldlap"
-    ) => [VERSION, DATA];
+    // Travel reads external flight data and runs uncached.
+    NAV_CORE = release_test!("wc-nav", "--lib --test nav -- --skip travel::") => [VERSION, DATA];
+    NAV_TRAVEL = release_test!("wc-nav", "--test nav -- travel::") => [VERSION, DATA];
+    NAVIGATION = release_test!("wc-nav", "--test nav -- navigation::") => [VERSION];
     SETUP = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet"
         => [VERSION, DATA, &["PROGRAMDATA"]];
     TICKETS = release_test!("wc-tickets") => [];
@@ -151,7 +146,7 @@ suites! {
         => [VERSION, DATA, COVERAGE, COMPANION];
 }
 
-pub const NAV_ALL: [&str; 5] = [NAV_WALK, NAV_WALKMAPS, NAV_APPROACH, NAV_REST, NAV_TRAVEL];
+pub const NAV_ALL: [&str; 2] = [NAV_CORE, NAV_TRAVEL];
 
 pub const WOWSIM_ADDON_SUITES: [&str; 8] = [
     ADDONS, AGENT, MARKET, CHECKLIST, WOWSIM_UI, THIRDPARTY, STREAM, LATENCY,
@@ -186,7 +181,7 @@ pub fn shipped_tools() -> impl Iterator<Item = &'static str> {
 }
 
 pub fn by_area(areas: &Set) -> Vec<&'static str> {
-    let mut cargo = vec![LINT, WORKSPACE, TESTS, SHIPPING, CLI];
+    let mut cargo = vec![LINT, WORKSPACE, DEV_UNIT, SHIPPING, CLI];
     let all = areas.contains("all");
     let nav = all || areas.contains("nav");
     let navigation = nav || areas.contains("compendium") || areas.contains("motion");
@@ -407,7 +402,7 @@ pub fn affected_checks(
     }
     let shipped_tool = shipped_tools().any(|path| changed.contains(path));
     if shipped_tool || within(&dev) || any(|p| p == "packaging/shipped.ps1") {
-        push_unique(&mut cargo, TESTS);
+        push_unique(&mut cargo, DEV_UNIT);
     }
     if within(&companion)
         || any(|p| {

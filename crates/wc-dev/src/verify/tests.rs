@@ -10,8 +10,8 @@ use crate::{
     source,
     suites::{
         self, ADDONS, AGENT, AGENT_PERM, BINARY, CHECKLIST, CLI, CLIENT, COMPENDIUM_INT, DEV,
-        GUIDES, LATENCY, LINT, MARKET, MARKET_TOOLS, MCP_INT, NAV_ALL, NAV_TRAVEL, NAV_WALK,
-        NAVIGATION, ORCH, ORCH_STACK, SETUP, SHIPPING, STREAM, TESTS, THIRDPARTY,
+        DEV_UNIT, GUIDES, LATENCY, LINT, MARKET, MARKET_TOOLS, MCP_INT, NAV_ALL, NAV_CORE,
+        NAV_TRAVEL, NAVIGATION, ORCH, ORCH_STACK, SETUP, SHIPPING, STREAM, THIRDPARTY,
         TICKETS, WORKBENCH, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_BUILD, WORKSPACE_HARVEST,
         WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET, WOWSIM_ADDON_SUITES, WOWSIM_ALL,
         WOWSIM_UI, WOWSIM_UNIT, affected_checks as affected_checks_with,
@@ -35,16 +35,27 @@ fn native_plans() -> Result<()> {
         prep_kinds,
         [
             PrepKind::Dev,
-            PrepKind::DevTests,
             PrepKind::Companion,
             PrepKind::Wowsim,
             PrepKind::Nav,
             PrepKind::OrchStack
         ]
     );
-    assert_eq!(full.prepare[2].1, WORKSPACE_BUILD);
-    assert!(full.prepare[1].1.contains("--no-run") && full.prepare[1].1.contains("--test shipping"));
-    let mut expected = vec![TESTS, SHIPPING, CLI];
+    assert_eq!(full.prepare[1].1, WORKSPACE_BUILD);
+    assert_eq!(
+        full.prepare[0].1,
+        format!("{} --no-run --bin wc-dev --test shipping --test cli", suites::DEV_PREFIX)
+    );
+    assert_eq!(full.prepare[3].1, format!("{} --no-run --lib --test nav", suites::NAV_PREFIX));
+    assert!(Plan::new(vec![DEV_UNIT]).prepare.is_empty());
+    assert_eq!(Plan::new(vec![LINT, DEV_UNIT]).prepare, [(PrepKind::Dev, DEV.to_owned())]);
+    assert_eq!(
+        Plan::new(vec![LINT, CLI]).prepare,
+        [(PrepKind::Dev, format!("{} --no-run --test cli", suites::DEV_PREFIX))]
+    );
+    let focused = Plan::new(vec![WORKSPACE_LINK, WORKSPACE_AGENT]);
+    assert_eq!(focused.prepare[0].1, "cargo test --locked --quiet --no-run --bin wow-companion");
+    let mut expected = vec![DEV_UNIT, SHIPPING, CLI];
     expected.extend(NAV_ALL);
     expected.push(SETUP);
     expected.extend(WOWSIM_ALL);
@@ -228,7 +239,7 @@ fn addon_runtime_inputs() {
     for input in suites::shipped_tools() {
         assert_eq!(
             affected_checks(&set(input)),
-            [LINT, WORKSPACE, TESTS, AGENT, MARKET_TOOLS]
+            [LINT, WORKSPACE, DEV_UNIT, AGENT, MARKET_TOOLS]
         );
     }
     assert_eq!(
@@ -237,7 +248,7 @@ fn addon_runtime_inputs() {
     );
     // Every test target takes its tickets through wc-tickets' `#[test]`.
     {
-        let mut expected = vec![LINT, WORKSPACE, TESTS, SHIPPING, CLI, TICKETS, ORCH, ORCH_STACK];
+        let mut expected = vec![LINT, WORKSPACE, DEV_UNIT, SHIPPING, CLI, TICKETS, ORCH, ORCH_STACK];
         expected.extend(NAV_ALL);
         expected.push(SETUP);
         expected.extend(WOWSIM_ALL);
@@ -260,7 +271,7 @@ fn addon_runtime_inputs() {
         ]
     );
     for input in ["crates/settings/src/platform.rs", "crates/settings/src/lib.rs"] {
-        let mut expected = vec![LINT, WORKSPACE, TESTS, SHIPPING, CLI, ORCH, ORCH_STACK];
+        let mut expected = vec![LINT, WORKSPACE, DEV_UNIT, SHIPPING, CLI, ORCH, ORCH_STACK];
         expected.extend(NAV_ALL);
         expected.push(SETUP);
         expected.extend(WOWSIM_ALL);
@@ -343,7 +354,7 @@ fn addon_runtime_inputs() {
     assert!(partial.contains(&LATENCY) && !partial.contains(&MARKET) && !partial.contains(&STREAM));
     // Walk tile edits route via recorded lists too.
     let walk = affected_checks_with(&set("addon/WowCompanion_Walk0/Map.lua"), recorded);
-    assert!(walk.contains(&NAV_WALK) && walk.contains(&ADDONS) && walk.contains(&WOWSIM_UI));
+    assert!(walk.contains(&NAV_CORE) && walk.contains(&ADDONS) && walk.contains(&WOWSIM_UI));
     assert!(!walk.contains(&LATENCY) && !walk.contains(&CHECKLIST) && !walk.contains(&AGENT));
     // Non-loaded addon docs plan zero WoWSim suites.
     let docs = affected_checks_with(&set("addon/CLAUDE.md"), recorded);

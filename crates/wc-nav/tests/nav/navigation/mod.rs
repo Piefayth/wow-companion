@@ -1,10 +1,7 @@
-#[macro_use]
-extern crate wc_tickets;
-
+use crate::checkout;
 use anyhow::Result;
 use fastrand::Rng;
 use mlua::{Function, Lua, ObjectLike, Table};
-use std::path::Path;
 use wc_nav::{harness::install_kept, places::lua_runtime};
 
 mod crown;
@@ -12,13 +9,9 @@ mod plan;
 mod route;
 
 fn game(files: &[&str]) -> Result<Lua> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap();
+    let root = checkout();
     let lua = lua_runtime()?;
-    install_kept(&lua, root)?;
+    install_kept(&lua, &root)?;
     lua.load("WC={} Harvest={}").exec()?;
     for file in files {
         lua.load(root.join("addon").join(format!("{file}.lua"))).exec()?;

@@ -1,23 +1,11 @@
 //! Compare sliced and unsliced `Plan.lua` itineraries against independent Dijkstra.
 
-#[macro_use]
-extern crate wc_tickets;
-
+use crate::checkout;
 use mlua::Function;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
-use std::path::PathBuf;
 
 use wc_nav::places;
-
-fn checkout() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf()
-}
 
 struct SplitMix64(u64);
 impl SplitMix64 {

@@ -1,21 +1,9 @@
 //! Exercise installed `FieldLap.lua` against two HUDs in Lua 5.1.
 
-#[macro_use]
-extern crate wc_tickets;
-
+use crate::checkout;
 use mlua::Table;
-use std::path::PathBuf;
 
 use wc_nav::{fieldlap, harness, places};
-
-fn checkout() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf()
-}
 
 fn parse_allow_gate(src: &str) -> Option<(String, String)> {
     // Match `first~="<A>" or <var>~="<B>"`

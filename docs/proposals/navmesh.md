@@ -161,7 +161,7 @@ folder (its folders listed, each .toc read and parsed), and over a tree made fro
     attain the minimum for any $x \in B$ and is omitted from $B$'s cached exit list without changing `hBox(x)`.
   - **Paced in-place heapsort** in `valued()` over dense `vals[1..ne]`: avoids Lua 5.1 `table.sort` C-boundary GC
     bursts and guarantees worst-case $O(n \log n)$ paced sorting with zero allocations.
-  A goal no walk and drop from the start's components reaches has no way, before any search. `crates/wc-nav/tests/walk.rs` holds
+  A goal no walk and drop from the start's components reaches has no way, before any search. `crates/wc-nav/tests/nav/walk.rs` holds
   the search's seconds to Dijkstra's over the same graph.
 - **The bound** (`crates/wc-nav/src/bound.rs`, consistent: the first pop of the goal is the fastest way): an ADT's polygons fall
   into regions, the strongly connected parts of its own edges and drops; inside one every way is at least its straight

@@ -73,7 +73,7 @@ corresponding notes. Delete this file when it is empty.
     Wowhead that discovers by itself and guides to its gaps; its navigation designed without reading this code,
     player/research/compendium-navigation-design-2026-12-04.md, the player: "go ahead w the design as long as we can
     revert if big miss": the tag `pre-compendium-nav` is the state before it): what Harvest saw and what the game says
-    of a thing, nothing of a database. **Places one at a time, a stack** (Core's `Nav.lua`, `WC.Nav`, pure, `crates/wc-nav/tests/navigation/main.rs`):
+    of a thing, nothing of a database. **Places one at a time, a stack** (Core's `Nav.lua`, `WC.Nav`, pure, `crates/wc-nav/tests/nav/navigation/mod.rs`):
     Home at the bottom, cross on a row pushes the place it names, circle pops one, nothing else changes depth; a place
     already on the stack pops back to it; the trail along the top is the stack's names (the middle folded into "N
     more", never an ellipsis), circle's word in the foot names the place behind ("Close" at Home), each entry keeps its
@@ -169,7 +169,7 @@ corresponding notes. Delete this file when it is empty.
     files. Polestar's maps are never an input. `crates/wc-nav/src/geometry.rs` extracts terrain and collision data.
     `crates/wc-nav/src/bake.rs` feeds each ADT to in-process Recast (`crates/wc-nav/cpp/rcbake_lib.cpp`) and caches the mesh in `target/nav/`.
     `crates/wc-nav/src/mesh.rs` joins the tiles and `crates/wc-nav/src/pack.rs` writes the data addons.
-    `crates/wc-nav/tests/walkmaps.rs` checks the mesh and its Lua reader. Each continent is
+    `crates/wc-nav/tests/nav/walkmaps.rs` checks the mesh and its Lua reader. Each continent is
     load-on-demand data addons in the WowCompanion group needing WowCompanion_Travel: `WowCompanion_Walk<map>` (its
     components' reach, the drops between them, which part holds each ADT) and `WowCompanion_Walk<map>_<n>` (the ADTs'
     polygons). Travel's `Walk.lua` loads the map's addon when the map is first asked about and a part

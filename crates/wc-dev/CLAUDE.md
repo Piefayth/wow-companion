@@ -46,6 +46,13 @@ unchanged recorded inputs can be reused from the shared verify cache (local fall
 Checks run as CPU tickets allow (`wc-tickets status`). `wc-dev verify --suite agent` runs only the agent suite and its prerequisites.
 `wc-dev verify --help` lists the suite names from `crates/wc-dev/src/suites.rs`. Whole suites share results with `--changed`.
 Use `wc-dev verify --suite agent -- panel::` to run matching tests without reading or publishing suite records.
+Use `wc-dev verify --suite workspace_agent -- channel::`
+for a companion filter and `wc-dev verify --suite dev_unit -- verify::` for the runner.
+The wc-nav integration modules share one `nav` test binary. Use `wc-dev verify --suite nav_core -- walk::`
+for one module. Other filters are `approach::`, `fieldlap::`, `itineraries::`, `navigation::`, `passages::`,
+`service::`, `terrain::` and `walkmaps::`. The `navigation` suite selects only `navigation::`.
+`nav_core` includes library tests. `wc-dev verify --suite nav_travel -- travel::` runs the flight test
+from the same binary. Its external inputs keep it outside the pass cache.
 Each suite declares its environment inputs beside its command in `crates/wc-dev/src/suites.rs`. All suites share Cargo build, profile and target settings, including compiler and rustdoc flags. The pass key hashes those values, the command, compiler version and suite input contents. Work and Check share passes across changes to undeclared variables, including ticket and orchestrator settings.
 `wc-dev lint` checks agent guidance, repository paths, entry headers, plant patches, pack rules and test ticket imports. Every nonempty `--changed` plan includes lint, even for documentation alone.
 For Arrow HUD replay, set `WC_FIELDLAP_POSES` to an archived poses CSV and run

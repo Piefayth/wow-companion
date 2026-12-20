@@ -1,21 +1,9 @@
 //! Replay real shop visits and adversarial wall/deck scenes.
 
-#[macro_use]
-extern crate wc_tickets;
-
-use std::path::PathBuf;
+use crate::checkout;
 
 use wc_nav::geometry::TILE;
 use wc_nav::harness;
-
-fn checkout() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf()
-}
 
 const KARETH: &str = r##"
 local head="0 session schema=29 time=100 start=login nameplateMaxDistance=45 nameplateShowAll=1 nameplateShowEnemies=1 nameplateShowFriendlyNpcs=1 nameplateShowEnemyMinus=1 nameplateShowOffscreen=1"
