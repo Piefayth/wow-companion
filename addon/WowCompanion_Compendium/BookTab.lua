@@ -330,6 +330,18 @@ local function modelFor(ent)
 	end
 	return List.prepare(ent,links,UI.reader)
 end
+
+-- A partial list can slide as soon as it has content beyond the search
+-- field and loading fact. Maps, charts and settled empty pages are ready.
+local function hasContent(model)
+	if model.pendingModel then return false end
+	if not (model.waiting or model.claimsPending) then return true end
+	for _, it in ipairs(model.items) do
+		if it.kind ~= "field" and it.key ~= "pending" then return true end
+	end
+	return false
+end
+
 local function publish(ent, model, items, stop, facts)
 	UI.draws = UI.draws + 1
 	UI.listDirty = nil
@@ -386,6 +398,14 @@ local function publish(ent, model, items, stop, facts)
 	UI.drawShown(true, facts)
 	updateWait(ent, true)
 	header(ent)
+	local turn = UI.turn
+	if turn and (turn.entry ~= ent or hasContent(model)) then
+		UI.turn = nil
+		if turn.entry == ent then
+			UI.swap:Nudge(UI.shift, turn.dir)
+			UI.motion:Flush()
+		end
+	end
 	if not WC.Mouse() then WC.Send("LEGEND_REFRESH") end
 	if WC.StartupMark and not UI.waiting and not model.waiting then WC.StartupMark("Shown page settled", ent.place.id) end
 end
@@ -449,26 +469,8 @@ function UI.retext(map, x, y)
 	UI.drawShown()
 	UI.drawnX, UI.drawnY = x, y
 end
--- Only a change in navigation depth moves the page. The body owns
--- measurement; the presentation layer translates without changing size.
-local function placePage(shift, x)
-	local pixel = S.Pixel(shift)
-	x = math.floor(x / pixel + .5) * pixel
-	shift:SetPoint("TOPLEFT", UI.body, "TOPLEFT", x, 0)
-end
-function UI.slide(dir)
-	if not UI.motion then
-		UI.motion = WC.Motion.Group(UI.body)
-		UI.swap = UI.motion:Swap({place=placePage, duration=.15, travel=24, minAlpha=.65})
-	end
-	UI.motion:Bind(UI.shift, nav:Top())
-	UI.swap:Nudge(UI.shift, dir)
-	UI.motion:Flush()
-end
 
 -- Moving through places -------------------------------------------------------------------------
--- the top entry's memory kept (its scroll), then a push: the place cross names, going in or across
--- (P.door; across forced: a path crumb's), across starting a new trail at the place's own path
 local filters = {}
 local function browse(place, options)
 	nav:Push(place, options)
@@ -482,16 +484,25 @@ local function retake(ent)
 	if not ent.positions then return end
 	for _, view in pairs(ent.positions) do view.order = nil end
 end
+-- A push to an existing place pops back to it. Use the resulting depth
+-- for both scroll restoration and the direction of the next content paint.
+local function turnPage(previous)
+	local ent, depth = nav:Top(), nav:Depth()
+	Rows.setRestoreScroll(depth <= previous and ent.scroll or 0)
+	if depth <= previous then retake(ent) end
+	if depth ~= previous then
+		UI.motion:Settle()
+		UI.turn = { entry = ent, dir = depth > previous and 1 or -1 }
+	end
+	draw()
+end
 function UI.push(place, across)
 	nav:Top().scroll = Rows.scroll()
 	local depth = nav:Depth()
 	across = across or P.door(nav:Top().place, place) == "across"
 	browse(place, across and { across = true, path = P.pathOf(place) } or nil)
 	Editor.done(true)
-	Rows.setRestoreScroll(nav:Depth() <= depth and nav:Top().scroll or 0)
-	if nav:Depth() <= depth then retake(nav:Top()) end
-	UI.slide(nav:Depth() > depth and 1 or -1)
-	draw()
+	turnPage(depth)
 end
 function UI.handBack()
 	local from = nav.from
@@ -505,13 +516,11 @@ function UI.pop()
 	if depth > 1 then UI.popTo(depth - 1) end
 end
 function UI.popTo(i)
-	if i >= nav:Depth() then return end
+	local depth = nav:Depth()
+	if i >= depth then return end
 	Editor.done(true)
-	local ent = nav:PopTo(i)
-	retake(ent)
-	Rows.setRestoreScroll(ent.scroll)
-	UI.slide(-1)
-	draw()
+	nav:PopTo(i)
+	turnPage(depth)
 end
 -- a List's filter (its chips): the rows change at once, no slide. A filter is not a reorder: each
 -- view keeps its held order with its place, so a view gone back to shows its rows where they were,
@@ -929,7 +938,6 @@ local function build(p)
 	UI.body = CreateFrame("Frame", nil, p)
 	UI.body:SetPoint("TOPLEFT")
 	UI.body:SetPoint("BOTTOMRIGHT")
-	-- the slide moves this, inside the body
 	UI.shift = CreateFrame("Frame", nil, UI.body)
 	UI.shift:SetPoint("TOPLEFT")
 	UI.shift:SetSize(UI.body:GetWidth(), UI.body:GetHeight())
@@ -1042,6 +1050,14 @@ UI.wordsMoved = wrap("Compendium words moved", UI.wordsMoved)
 
 function UI.bindPage(p)
 	cancelPaint()
+	-- The body measures the page. Only the fixed-size child moves.
+	if not UI.motion then
+		UI.motion = WC.Motion.Group(UI.body)
+		UI.swap = UI.motion:Swap({ place = function(shift, x)
+			local pixel = S.Pixel(shift)
+			shift:SetPoint("TOPLEFT", UI.body, "TOPLEFT", math.floor(x / pixel + .5) * pixel, 0)
+		end })
+	end
 	UI.header.back:SetScript("OnEnter", function(self)
 		local name = nav:BackName(P.name)
 		if not name then return end
@@ -1145,6 +1161,7 @@ function UI.bindPage(p)
 	end))
 	WC.KeptHook(UI, "pageHide", p, "OnHide", function()
 		cancelPaint()
+		UI.turn = nil
 		UI.cross.Cancel()
 		if UI.wait then UI.wait:Cancel() end
 		UI.waiting = false

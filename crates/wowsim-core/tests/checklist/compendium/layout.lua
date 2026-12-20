@@ -1,21 +1,24 @@
 local c, p, S = HarvestChecklist, BOOKPAGE, WC.Style
 local u, rows, list, P, pv, M = WowCompanionCompendium.BookUI, WowCompanionCompendium.BookList, c.BookListModel, c.BookPlaces, WowCompanionCompendium.BookPreview, WowCompanionCompendium.BookMap
 MOUSE = true
+p:SetSize(968, 612)
 p:Show()
 SETTLE(.6, 300)
-u.shift:SetSize(968, 612)
 pv.frame():SetSize(600, 500)
 rows.scrollFrame():SetHeight(500)
--- Push, pop, push again before the previous flight finishes. No measuring
--- viewport may be driven by a translated layer or a stale navigation entry.
-local before=u.draws
-local w,h=u.shift:GetWidth(),u.shift:GetHeight()
+-- Reverse twice before the previous slide finishes.
+local w,h=u.body:GetWidth(),u.body:GetHeight()
+assert(w > 0 and h > 0)
 assert(not u.shift:GetScript("OnSizeChanged"))
 for _,dir in ipairs({1,-1,1}) do
-    u.slide(dir)
+    if dir == 1 then u.push(P.list("browse")) else u.pop() end
     assert(u.shift:GetAlpha()>=.65 and u.shift.ox*dir>0)
     WC.Motion.Step(.025)
+    local x,alpha=u.shift.ox,u.shift:GetAlpha()
+    WowCompanionCompendium.BookRedraw()
+    assert(u.shift.ox==x and u.shift:GetAlpha()==alpha, "redraw interrupted the slide")
 end
+local before=u.draws
 for i=4,18 do
     WC.Motion.Step(1/120)
     local px=S.Pixel(u.shift)
@@ -24,7 +27,7 @@ for i=4,18 do
 end
 assert(u.draws==before and u.shift:GetWidth()==w and u.shift:GetHeight()==h)
 assert(not u.motion:IsActive() and u.shift.ox==0 and u.shift:GetAlpha()==1)
-u.slide(-1);u.body:Hide()
+u.pop();u.body:Hide()
 assert(not u.motion:IsActive() and u.shift.ox==0 and u.shift:GetAlpha()==1)
 u.body:Show()
 -- A remote spell caster and its map must retain the creature and its evidence.
