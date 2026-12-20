@@ -4,9 +4,11 @@
 //! engine or do something the CLI cannot.
 use crate::{
     commands,
+    model::CardId,
     store::Store,
 };
 use anyhow::{Context, Result};
+use serde::Deserialize;
 use std::{
     collections::hash_map::RandomState,
     hash::{BuildHasher, Hasher},
@@ -83,10 +85,15 @@ impl Board {
         }
     }
 
-    fn card_json(&self, id: &str) -> Result<Option<Vec<u8>>> {
+    fn on_card<T>(&self, raw: &str, command: impl FnOnce(&Store, &CardId) -> Result<T>) -> Result<T> {
+        let id = CardId::try_from(percent_decode(raw))?;
+        command(&self.store()?, &id)
+    }
+
+    fn card_json(&self, id: &CardId) -> Result<Option<Vec<u8>>> {
         if let Some(f) = &self.fixture {
             let v: serde_json::Value = serde_json::from_slice(&std::fs::read(f)?)?;
-            let card = v["cards"].as_array().and_then(|cards| cards.iter().find(|c| c["task"]["id"] == id)).cloned();
+            let card = v["cards"].as_array().and_then(|cards| cards.iter().find(|c| c["task"]["id"] == id.as_str())).cloned();
             return Ok(card.map(|c| serde_json::to_vec(&c)).transpose()?);
         }
         match commands::card(&self.store()?, id) {
@@ -222,17 +229,11 @@ fn opt_str<'a>(v: &'a serde_json::Value, key: &str) -> Result<Option<&'a str>> {
     }
 }
 
-fn string_list(v: &serde_json::Value, key: &str) -> Result<Vec<String>> {
-    let Some(arr) = v.get(key) else {
-        return Ok(Vec::new());
-    };
-    let Some(items) = arr.as_array() else {
-        anyhow::bail!("{key} must be a list");
-    };
-    items
-        .iter()
-        .map(|it| it.as_str().map(String::from).with_context(|| format!("{key} item must be a string")))
-        .collect()
+fn list<T: serde::de::DeserializeOwned>(v: &serde_json::Value, key: &str) -> Result<Vec<T>> {
+    match v.get(key) {
+        None => Ok(Vec::new()),
+        Some(items) => Vec::deserialize(items).with_context(|| format!("invalid {key}")),
+    }
 }
 
 fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
@@ -288,13 +289,7 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
         };
         return respond(&mut stream, "413 Payload Too Large", "application/json", serde_json::json!({ "error": msg }).to_string().as_bytes());
     };
-    let id = |prefix: &str| head.path.strip_prefix(prefix).map(percent_decode);
-    let pair = |prefix: &str| {
-        head.path
-            .strip_prefix(prefix)
-            .and_then(|rest| rest.split_once('/'))
-            .map(|(a, b)| (percent_decode(a), percent_decode(b)))
-    };
+    let route = head.path.strip_prefix("/api/").and_then(|p| p.split_once('/'));
     // Raw binary image uploads do not carry JSON.
     let json: serde_json::Value = if head.method == "POST" && !is_upload {
         serde_json::from_slice(&body).unwrap_or_default()
@@ -310,23 +305,29 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
         Ok(()) => respond(stream, "200 OK", "application/json", br#"{"ok":true}"#),
         Err(e) => err_json(stream, e),
     };
-    match head.method.as_str() {
-        "GET" if page => checkout_file(&mut stream, board, BOARD_HTML, "text/html; charset=utf-8"),
-        "GET" if head.path == "/api/state" => respond(&mut stream, "200 OK", "application/json", &board.status_json()?),
-        "GET" if head.path == "/api/events" => events(&mut stream, board),
-        "GET" if id("/api/card/").is_some() => match board.card_json(&id("/api/card/").unwrap_or_default())? {
-            Some(card) => respond(&mut stream, "200 OK", "application/json", &card),
-            None => respond(&mut stream, "404 Not Found", "application/json", br#"{"error":"not found"}"#),
-        },
-        "GET" if pair("/api/attachment/").is_some() => {
-            let (card_id, name) = pair("/api/attachment/").unwrap_or_default();
-            match board.store().and_then(|s| s.read_attachment(&card_id, &name)) {
+    match (head.method.as_str(), route) {
+        ("GET", _) if page => checkout_file(&mut stream, board, BOARD_HTML, "text/html; charset=utf-8"),
+        ("GET", _) if head.path == "/api/state" => respond(&mut stream, "200 OK", "application/json", &board.status_json()?),
+        ("GET", _) if head.path == "/api/events" => events(&mut stream, board),
+        ("GET", Some(("card", raw))) => {
+            let id = match CardId::try_from(percent_decode(raw)) {
+                Ok(id) => id,
+                Err(e) => return err_json(&mut stream, e),
+            };
+            match board.card_json(&id)? {
+                Some(card) => respond(&mut stream, "200 OK", "application/json", &card),
+                None => respond(&mut stream, "404 Not Found", "application/json", br#"{"error":"not found"}"#),
+            }
+        }
+        ("GET", Some(("attachment", raw))) => {
+            let res = card_path(raw).and_then(|(id, name)| board.store()?.read_attachment(&id, &percent_decode(name)));
+            match res {
                 Ok((bytes, mime)) => respond_with(&mut stream, "200 OK", mime, "private, max-age=3600", "", &bytes),
                 Err(_) => respond(&mut stream, "404 Not Found", "application/json", br#"{"error":"not found"}"#),
             }
         }
-        "GET" if head.path.starts_with("/api/output/") => {
-            let res = parse_output_path(&head.path)
+        ("GET", Some(("output", raw))) => {
+            let res = parse_output_path(raw)
                 .ok_or_else(|| anyhow::anyhow!("invalid output path"))
                 .and_then(|(card_id, job_id, rel)| board.store()?.read_output(&card_id, &job_id, &rel));
             let csp = format!("Content-Security-Policy: {OUTPUT_CSP}\r\n");
@@ -335,22 +336,12 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
                 Err(_) => respond_with(&mut stream, "404 Not Found", "application/json", "no-store", &csp, br#"{"error":"not found"}"#),
             }
         }
-        "POST" if head.path == "/api/pause" => done(&mut stream, board.store().and_then(|s| s.set_paused(true))),
-        "POST" if head.path == "/api/resume" => done(&mut stream, board.store().and_then(|s| s.set_paused(false))),
-        "POST" if id("/api/grant/").is_some() => {
-            done(&mut stream, board.store().and_then(|s| commands::grant(&s, &id("/api/grant/").unwrap_or_default(), text("answer"))))
-        }
-        "POST" if id("/api/approve/").is_some() => match text("revision") {
-            None => respond(&mut stream, "400 Bad Request", "application/json", br#"{"error":"missing revision"}"#),
-            Some(rev) => done(&mut stream, board.store().and_then(|s| commands::approve(&s, &id("/api/approve/").unwrap_or_default(), &rev))),
-        },
-        "POST" if id("/api/stop/").is_some() => done(&mut stream, board.store().and_then(|s| commands::stop(&s, &id("/api/stop/").unwrap_or_default()))),
-        "POST" if id("/api/archive/").is_some() => done(&mut stream, board.store().and_then(|s| commands::archive(&s, &id("/api/archive/").unwrap_or_default()))),
-        "POST" if id("/api/delete/").is_some() => done(&mut stream, board.store().and_then(|s| commands::delete(&s, &id("/api/delete/").unwrap_or_default()))),
-        "POST" if is_upload => {
+        ("POST", _) if head.path == "/api/pause" => done(&mut stream, board.store().and_then(|s| s.set_paused(true))),
+        ("POST", _) if head.path == "/api/resume" => done(&mut stream, board.store().and_then(|s| s.set_paused(false))),
+        ("POST", _) if is_upload => {
             let name = head.query.as_deref().and_then(|q| form_field(q, "name")).unwrap_or_else(|| "image".into());
-            let res = match id("/api/attach/") {
-                Some(card_id) => board.store().and_then(|s| commands::attach(&s, &card_id, &name, &body)),
+            let res = match route {
+                Some((_, raw)) => board.on_card(raw, |s, id| commands::attach(s, id, &name, &body)),
                 None => board.store().and_then(|s| s.stage_attachment(&name, &body)),
             };
             match res {
@@ -358,46 +349,39 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
                 Err(e) => err_json(&mut stream, e),
             }
         }
-        "POST" if pair("/api/detach/").is_some() => {
-            let (card_id, name) = pair("/api/detach/").unwrap_or_default();
-            done(&mut stream, board.store().and_then(|s| commands::detach(&s, &card_id, &name)))
-        }
-        "POST" if id("/api/block/").is_some() => match text("blocker") {
-            None => respond(&mut stream, "400 Bad Request", "application/json", br#"{"error":"missing blocker"}"#),
-            Some(blocker) => done(&mut stream, board.store().and_then(|s| commands::add_blocker(&s, &id("/api/block/").unwrap_or_default(), &blocker))),
-        },
-        "POST" if id("/api/unblock/").is_some() => match text("blocker") {
-            None => respond(&mut stream, "400 Bad Request", "application/json", br#"{"error":"missing blocker"}"#),
-            Some(blocker) => done(&mut stream, board.store().and_then(|s| commands::remove_blocker(&s, &id("/api/unblock/").unwrap_or_default(), &blocker))),
-        },
-        "POST" if id("/api/brief/").is_some() => {
-            let res = (|| {
-                let title = opt_str(&json, "title")?;
-                let brief = opt_str(&json, "brief")?;
-                commands::edit_brief(&board.store()?, &id("/api/brief/").unwrap_or_default(), title, brief)
-            })();
+        ("POST", Some(("detach", raw))) => {
+            let res = card_path(raw).and_then(|(id, name)| commands::detach(&board.store()?, &id, &percent_decode(name)));
             done(&mut stream, res)
         }
-        "POST" if id("/api/priority/").is_some() => done(
-            &mut stream,
-            board.store().and_then(|s| commands::set_priority(&s, &id("/api/priority/").unwrap_or_default(), &text("priority").unwrap_or_default())),
-        ),
-        // An empty field unsets it (`Roles::apply`).
-        "POST" if id("/api/assign/").is_some() => {
-            done(&mut stream, roles().and_then(|r| board.store().and_then(|s| commands::assign(&s, &id("/api/assign/").unwrap_or_default(), &r))))
+        ("POST", Some((action, raw))) => {
+            let blocker = || CardId::try_from(text("blocker").context("missing blocker")?);
+            let res = match action {
+                "grant" => board.on_card(raw, |s, id| commands::grant(s, id, text("answer"))),
+                "approve" => board.on_card(raw, |s, id| commands::approve(s, id, &text("revision").context("missing revision")?)),
+                "stop" => board.on_card(raw, commands::stop),
+                "archive" => board.on_card(raw, commands::archive),
+                "delete" => board.on_card(raw, commands::delete),
+                "block" => board.on_card(raw, |s, id| commands::add_blocker(s, id, &blocker()?)),
+                "unblock" => board.on_card(raw, |s, id| commands::remove_blocker(s, id, &blocker()?)),
+                "brief" => board.on_card(raw, |s, id| commands::edit_brief(s, id, opt_str(&json, "title")?, opt_str(&json, "brief")?)),
+                "priority" => board.on_card(raw, |s, id| commands::set_priority(s, id, &text("priority").unwrap_or_default())),
+                "assign" => board.on_card(raw, |s, id| commands::assign(s, id, &roles()?)),
+                _ => return respond(&mut stream, "404 Not Found", "text/plain", b"not found"),
+            };
+            done(&mut stream, res)
         }
-        "POST" if head.path == "/api/defaults" => done(&mut stream, roles().and_then(|r| board.store().and_then(|s| commands::set_defaults(&s, &r)))),
-        "POST" if head.path == "/api/slots" => match json["slots"].as_u64() {
+        ("POST", _) if head.path == "/api/defaults" => done(&mut stream, roles().and_then(|r| board.store().and_then(|s| commands::set_defaults(&s, &r)))),
+        ("POST", _) if head.path == "/api/slots" => match json["slots"].as_u64() {
             None => respond(&mut stream, "400 Bad Request", "application/json", br#"{"error":"slots must be a number"}"#),
             Some(n) => done(&mut stream, board.store().and_then(|s| commands::set_slots(&s, n as usize))),
         },
-        "POST" if head.path == "/api/enqueue" => match text("title") {
+        ("POST", _) if head.path == "/api/enqueue" => match text("title") {
             None => respond(&mut stream, "400 Bad Request", "application/json", br#"{"error":"missing title"}"#),
             Some(title) => {
                 let parked = json.get("parked").and_then(|v| v.as_bool()).unwrap_or(false);
                 let res = (|| {
-                    let staged = string_list(&json, "staged")?;
-                    let depends_on = string_list(&json, "depends_on")?;
+                    let staged = list(&json, "staged")?;
+                    let depends_on = list(&json, "depends_on")?;
                     let store = board.store()?;
                     let player = match json.get("player") {
                         None | Some(serde_json::Value::Null) => false,
@@ -477,9 +461,13 @@ fn redirect(stream: &mut TcpStream, location: &str) -> Result<()> {
     respond_with(stream, "303 See Other", "text/plain", "no-store", &format!("Location: {location}\r\n"), b"")
 }
 
-fn parse_output_path(path: &str) -> Option<(String, String, String)> {
-    let rest = path.strip_prefix("/api/output/")?;
-    let (card, rest) = rest.split_once('/')?;
+fn card_path(raw: &str) -> Result<(CardId, &str)> {
+    let (id, rest) = raw.split_once('/').context("missing path after card id")?;
+    Ok((CardId::try_from(percent_decode(id))?, rest))
+}
+
+fn parse_output_path(raw: &str) -> Option<(CardId, String, String)> {
+    let (card, rest) = card_path(raw).ok()?;
     let (job, file) = rest.split_once('/')?;
     let mut segs = Vec::new();
     for raw in file.split('/') {
@@ -489,7 +477,7 @@ fn parse_output_path(path: &str) -> Option<(String, String, String)> {
         }
         segs.push(seg);
     }
-    Some((percent_decode(card), percent_decode(job), segs.join("/")))
+    Some((card, percent_decode(job), segs.join("/")))
 }
 
 fn respond(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]) -> Result<()> {
@@ -576,7 +564,7 @@ mod tests {
         let store = Store::open(root.clone()).unwrap();
         store
             .edit_queue(|q| {
-                q.tasks.push(Task { id: "c1".into(), title: "One".into(), priority: "P1".into(), ..Default::default() });
+                q.tasks.push(Task::new("c1".parse()?, "One"));
                 Ok(())
             })
             .unwrap();
@@ -604,6 +592,48 @@ mod tests {
     }
 
     #[test]
+    fn card_ids_keep_sibling_files_intact_when_deleting_non_latin_titles() -> Result<()> {
+        let (store, port) = board("card-ids", None);
+        store.edit_queue(|q| {
+            q.policy.repo = store.root.join("unused").display().to_string();
+            Ok(())
+        })?;
+        let sibling = "c1".parse()?;
+        let png = b"\x89PNG\r\n\x1a\nsibling";
+        let image = commands::attach(&store, &sibling, "sibling.png", png)?;
+        let dir = store.prepare_outputs_dir(&sibling, "j1", None)?;
+        fs::write(dir.join("report.md"), "sibling")?;
+
+        for title in ["修正", "!!!", "CON"] {
+            let body = serde_json::json!({ "title": title }).to_string();
+            let response = post(port, "/api/enqueue", &body, "");
+            assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+            let result: serde_json::Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1)?;
+            let id: CardId = serde_json::from_value(result["id"].clone())?;
+            let queue = store.queue()?;
+            let task = queue.tasks.last().unwrap();
+            assert_eq!(task.id, id);
+            assert_eq!(task.title, title);
+            assert!(crate::git::git_ok(&store.root, &["check-ref-format", "--branch", &task.branch_name()]));
+        }
+        for bad in ["", "%2E%2E", "c1%2F.."] {
+            assert!(post(port, &format!("/api/delete/{bad}"), "", "").starts_with("HTTP/1.1 400"));
+        }
+        let queue = store.queue()?;
+        assert_eq!(queue.tasks.len(), 4);
+        for task in &queue.tasks[1..] {
+            let response = post(port, &format!("/api/delete/{}", task.id), "", "");
+            assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+            assert!(store.queue()?.tasks.iter().all(|t| t.id != task.id));
+        }
+        assert_eq!(store.queue()?.tasks[0].id, sibling);
+        assert_eq!(store.read_attachment(&sibling, &image.name)?.0, png);
+        assert_eq!(store.read_output(&sibling, "j1", "report.md")?.0, b"sibling");
+        fs::remove_dir_all(store.root)?;
+        Ok(())
+    }
+
+    #[test]
     fn state_card_and_actions_are_the_engine_s() {
         let (store, port) = board("actions", None);
         let state = get(port, "GET /api/state HTTP/1.1\r\n\r\n");
@@ -626,27 +656,38 @@ mod tests {
         assert!(post(port, "/api/priority/c1", r#"{"priority":"P5"}"#, "").starts_with("HTTP/1.1 400"));
         assert!(post(port, "/api/priority/c1", r#"{"priority":"P9"}"#, "").starts_with("HTTP/1.1 400"));
         assert_eq!(store.queue().unwrap().tasks[0].priority, "P0");
-        let assign = r#"{"worker":"agy","model":"gemini-4-neon-high","reviewer":"claude","review_model":"opus"}"#;
+        let assign = r#"{"worker":"agy","model":"gemini-4-neon","effort":"low","reviewer":"claude","review_model":"opus","review_effort":"high"}"#;
         assert!(post(port, "/api/assign/c1", assign, "").contains("\"ok\":true"));
         assert!(post(port, "/api/assign/c1", r#"{"model":""}"#, "").contains("\"ok\":true"));
+        assert!(post(port, "/api/assign/c1", r#"{"effort":"medium"}"#, "").starts_with("HTTP/1.1 400"), "agy takes no medium effort");
+        assert!(post(port, "/api/assign/c1", r#"{"worker":"claude","effort":"medium"}"#, "").contains("\"ok\":true"));
+        assert!(post(port, "/api/assign/c1", r#"{"worker":"agy","effort":"low"}"#, "").contains("\"ok\":true"));
         assert!(post(port, "/api/assign/c1", r#"{"worker":"gpt"}"#, "").starts_with("HTTP/1.1 400"));
         assert!(post(port, "/api/assign/c1", r#"{"reviewer":"opus"}"#, "").starts_with("HTTP/1.1 400"), "a reviewer is an agent");
-        let agy_reviewed_by_opus = Roles { worker: Some("agy".into()), model: None, reviewer: Some("claude".into()), review_model: Some("opus".into()) };
+        let agy_reviewed_by_opus = Roles {
+            worker: Some("agy".into()),
+            effort: Some("low".into()),
+            reviewer: Some("claude".into()),
+            review_model: Some("opus".into()),
+            review_effort: Some("high".into()),
+            ..Roles::default()
+        };
         assert_eq!(store.queue().unwrap().tasks[0].roles, agy_reviewed_by_opus);
-        assert!(post(port, "/api/defaults", r#"{"worker":"agy","reviewer":"claude","review_model":"opus"}"#, "").contains("\"ok\":true"));
+        let defaults = r#"{"worker":"agy","effort":"low","reviewer":"claude","review_model":"opus","review_effort":"high"}"#;
+        assert!(post(port, "/api/defaults", defaults, "").contains("\"ok\":true"));
         assert!(post(port, "/api/enqueue", r#"{"title":"Agy does this"}"#, "").contains("\"ok\":true"));
         assert_eq!(store.queue().unwrap().tasks.last().unwrap().roles, agy_reviewed_by_opus, "a new card takes the defaults");
         assert!(post(port, "/api/slots", r#"{"slots":3}"#, "").contains("\"ok\":true"));
         assert_eq!(store.queue().unwrap().policy.max_wip, 3);
         assert!(post(port, "/api/enqueue", r#"{"title":"Fix the thing","priority":"P2"}"#, "").contains("fix-the-thing"));
         assert!(post(port, "/api/enqueue", r#"{"title":"Nice to have","priority":"P3"}"#, "").contains("nice-to-have"));
-        assert_eq!(store.queue().unwrap().tasks.iter().find(|t| t.id == "nice-to-have").unwrap().priority, "P3");
+        assert_eq!(store.queue().unwrap().tasks.iter().find(|t| t.id.as_str() == "nice-to-have").unwrap().priority, "P3");
         assert!(post(port, "/api/enqueue", r#"{"title":"Someday idea","priority":"P4","parked":true}"#, "").contains("someday-idea"));
-        assert_eq!(store.queue().unwrap().tasks.iter().find(|t| t.id == "someday-idea").unwrap().priority, "P4");
+        assert_eq!(store.queue().unwrap().tasks.iter().find(|t| t.id.as_str() == "someday-idea").unwrap().priority, "P4");
         let st = commands::status(&store, None).unwrap();
-        assert_eq!(st.cards.iter().find(|c| c.task.id == "someday-idea").unwrap().state.stage, crate::machine::Stage::Parked);
+        assert_eq!(st.cards.iter().find(|c| c.task.id.as_str() == "someday-idea").unwrap().state.stage, crate::machine::Stage::Parked);
         assert!(post(port, "/api/enqueue", r#"{"title":"After fix","depends_on":["fix-the-thing"]}"#, "").contains("after-fix"));
-        assert_eq!(store.queue().unwrap().tasks.iter().find(|t| t.id == "after-fix").unwrap().depends_on, vec!["fix-the-thing"]);
+        assert_eq!(store.queue().unwrap().tasks.iter().find(|t| t.id.as_str() == "after-fix").unwrap().depends_on, vec!["fix-the-thing".parse().unwrap()]);
         assert!(post(port, "/api/block/fix-the-thing", r#"{"blocker":"c1"}"#, "").contains("\"ok\":true"));
         assert!(post(port, "/api/block/c1", r#"{"blocker":"after-fix"}"#, "").starts_with("HTTP/1.1 400"), "cycle rejected");
         assert!(post(port, "/api/block/c1", r#"{}"#, "").starts_with("HTTP/1.1 400"), "missing blocker rejected");
@@ -656,9 +697,17 @@ mod tests {
         assert!(c1["valid_blockers"].as_array().unwrap().iter().all(|v| v != "after-fix" && v != "fix-the-thing" && v != "c1"), "cycles and self excluded: {c1}");
         assert!(c1["valid_dependents"].as_array().unwrap().iter().any(|v| v == "after-fix"), "c1 can block after-fix: {c1}");
         assert!(post(port, "/api/unblock/fix-the-thing", r#"{"blocker":"c1"}"#, "").contains("\"ok\":true"));
-        assert!(store.queue().unwrap().tasks.iter().find(|t| t.id == "fix-the-thing").unwrap().depends_on.is_empty());
+        assert!(store.queue().unwrap().tasks.iter().find(|t| t.id.as_str() == "fix-the-thing").unwrap().depends_on.is_empty());
         assert!(post(port, "/api/pause", "", "").contains("\"ok\":true"));
         assert!(store.paused());
+    }
+
+    /// The board's fixture offers the catalog's agents exactly as the live status does.
+    #[test]
+    fn the_board_fixture_offers_the_catalogs_agents() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/running-work.json");
+        let fixture: serde_json::Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(fixture["agents"], serde_json::to_value(crate::commands::agents()).unwrap());
     }
 
     #[test]
@@ -683,7 +732,7 @@ mod tests {
         let (store, port) = board("running-said", None);
         store
             .edit_queue(|q| {
-                q.tasks.push(Task { id: "c2".into(), title: "Fresh".into(), priority: "P2".into(), ..Default::default() });
+                q.tasks.push(Task { priority: "P2".into(), ..Task::new("c2".parse()?, "Fresh") });
                 Ok(())
             })
             .unwrap();
@@ -702,24 +751,26 @@ mod tests {
             attachments: vec![],
             spec_hash: None,
         };
+        let c1 = "c1".parse().unwrap();
+        let c2 = "c2".parse().unwrap();
         // c1: prior review verdict + running work job with `said` behind >8 commands and edits.
-        store.record("c1", Event::Launched { job: "rev-1".into(), kind: JobKind::Review, slot: "slot-1".into() }).unwrap();
-        store.record("c1", Event::Finished { job: "rev-1".into(), outcome: must_fix("w0", "fix it", "x"), tokens: 0 }).unwrap();
-        store.feed("c1", Some("rev-1"), "info", "Reviewer verdict: must_fix");
-        store.record("c1", Event::Launched { job: "work-2".into(), kind: JobKind::Work, slot: "slot-1".into() }).unwrap();
-        store.feed("c1", Some("work-2"), "said", "First thought");
-        store.feed("c1", Some("work-2"), "said", "Fixing the bug now");
-        store.feed("c1", Some("work-2"), "edited", "crates/wc-orch/src/agent.rs");
+        store.record(&c1, Event::Launched { job: "rev-1".into(), kind: JobKind::Review, slot: "slot-1".into() }).unwrap();
+        store.record(&c1, Event::Finished { job: "rev-1".into(), outcome: must_fix("w0", "fix it", "x"), tokens: 0 }).unwrap();
+        store.feed(&c1, Some("rev-1"), "info", "Reviewer verdict: must_fix");
+        store.record(&c1, Event::Launched { job: "work-2".into(), kind: JobKind::Work, slot: "slot-1".into() }).unwrap();
+        store.feed(&c1, Some("work-2"), "said", "First thought");
+        store.feed(&c1, Some("work-2"), "said", "Fixing the bug now");
+        store.feed(&c1, Some("work-2"), "edited", "crates/wc-orch/src/agent.rs");
         for i in 0..10 {
-            store.feed("c1", Some("work-2"), "ran", format!("cmd {i}"));
+            store.feed(&c1, Some("work-2"), "ran", format!("cmd {i}"));
         }
         // c2: prior review verdict + running work job that has not spoken yet.
-        store.record("c2", Event::Launched { job: "rev-old".into(), kind: JobKind::Review, slot: "slot-2".into() }).unwrap();
-        store.record("c2", Event::Finished { job: "rev-old".into(), outcome: must_fix("w0", "old", "y"), tokens: 0 }).unwrap();
-        store.feed("c2", Some("rev-old"), "info", "Old reviewer verdict");
-        store.feed("c2", Some("rev-old"), "said", "Old reviewer narration");
-        store.record("c2", Event::Launched { job: "work-fresh".into(), kind: JobKind::Work, slot: "slot-2".into() }).unwrap();
-        store.feed("c2", Some("work-fresh"), "ran", "git status");
+        store.record(&c2, Event::Launched { job: "rev-old".into(), kind: JobKind::Review, slot: "slot-2".into() }).unwrap();
+        store.record(&c2, Event::Finished { job: "rev-old".into(), outcome: must_fix("w0", "old", "y"), tokens: 0 }).unwrap();
+        store.feed(&c2, Some("rev-old"), "info", "Old reviewer verdict");
+        store.feed(&c2, Some("rev-old"), "said", "Old reviewer narration");
+        store.record(&c2, Event::Launched { job: "work-fresh".into(), kind: JobKind::Work, slot: "slot-2".into() }).unwrap();
+        store.feed(&c2, Some("work-fresh"), "ran", "git status");
 
         let state = get(port, "GET /api/state HTTP/1.1\r\n\r\n");
         let state: serde_json::Value = serde_json::from_str(state.split("\r\n\r\n").nth(1).unwrap()).unwrap();
@@ -801,15 +852,16 @@ mod tests {
         assert!(bad.starts_with("HTTP/1.1 400"), "{bad}");
         let bad_enq = post(port, "/api/enqueue", r#"{"title":"Should Not Exist","staged":["staged-0-0-missing.png"]}"#, "");
         assert!(bad_enq.starts_with("HTTP/1.1 400"), "{bad_enq}");
-        assert!(store.queue().unwrap().tasks.iter().all(|t| t.id != "should-not-exist"), "missing staged file must not enqueue card");
+        assert!(store.queue().unwrap().tasks.iter().all(|t| t.id.as_str() != "should-not-exist"), "missing staged file must not enqueue card");
 
         // Detach removes the image; subsequent GET returns 404; traversal returns 404.
         assert!(post(port, &format!("/api/detach/visual-bug/{att_name}"), "", "").contains("\"ok\":true"));
         assert!(get(port, &format!("GET /api/attachment/visual-bug/{att_name} HTTP/1.1\r\n\r\n")).starts_with("HTTP/1.1 404"));
+        assert!(get(port, "GET /api/attachment/%2E%2E/secret.png HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 404"));
         assert!(get(port, "GET /api/attachment/visual-bug/..%2Fsecret.png HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 404"));
 
         // A running card refuses attach/detach and reports can_attach=false.
-        store.record("c1", crate::machine::Event::Launched { job: "j1".into(), kind: crate::machine::JobKind::Work, slot: "slot-1".into() }).unwrap();
+        store.record(&"c1".parse().unwrap(), crate::machine::Event::Launched { job: "j1".into(), kind: crate::machine::JobKind::Work, slot: "slot-1".into() }).unwrap();
         let running_attach = String::from_utf8_lossy(&post_bytes(port, "/api/attach/c1?name=late.png", png, "")).into_owned();
         assert!(running_attach.starts_with("HTTP/1.1 400") && running_attach.contains("stop it first"), "{running_attach}");
         let c1_raw = get(port, "GET /api/card/c1 HTTP/1.1\r\n\r\n");
@@ -841,7 +893,7 @@ mod tests {
     #[test]
     fn outputs_route_sets_csp_on_every_response_and_guards_paths() {
         let (store, port) = board("outputs", None);
-        let dir = store.prepare_outputs_dir("c1", "j1", None).unwrap();
+        let dir = store.prepare_outputs_dir(&"c1".parse().unwrap(), "j1", None).unwrap();
         fs::write(dir.join("report.md"), "# Findings\nAll good.\n").unwrap();
         fs::write(dir.join("ui.html"), "<html><script>fetch('/api/pause')</script></html>").unwrap();
         let png = b"\x89PNG\r\n\x1a\nimg";
@@ -899,10 +951,10 @@ mod tests {
             machine::{Event, JobKind, Outcome, Stage},
             model::Gate,
         };
-        store.record("research-ui", Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() }).unwrap();
+        store.record(&task.id, Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() }).unwrap();
         store
             .record(
-                "research-ui",
+                &task.id,
                 Event::Finished {
                     job: "j1".into(),
                     outcome: Outcome::Revision {
@@ -954,6 +1006,7 @@ mod tests {
             model::Gate,
         };
         let (store, port) = board("reopen-done", None);
+        let id = "c1".parse().unwrap();
         for e in [
             Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() },
             Event::Finished {
@@ -977,7 +1030,7 @@ mod tests {
             Event::Launched { job: "j3".into(), kind: JobKind::Merge, slot: "merge".into() },
             Event::Finished { job: "j3".into(), outcome: Outcome::Merged { commit: "abc1234".into(), after_merge: false }, tokens: 0 },
         ] {
-            store.record("c1", e).unwrap();
+            store.record(&id, e).unwrap();
         }
 
         let card_raw = get(port, "GET /api/card/c1 HTTP/1.1\r\n\r\n");
@@ -1032,7 +1085,7 @@ mod tests {
 
         // Running card reports can_edit_brief=false and rejects edits.
         store
-            .record("c1", crate::machine::Event::Launched { job: "j1".into(), kind: crate::machine::JobKind::Work, slot: "slot-1".into() })
+            .record(&"c1".parse().unwrap(), crate::machine::Event::Launched { job: "j1".into(), kind: crate::machine::JobKind::Work, slot: "slot-1".into() })
             .unwrap();
         let card_raw = get(port, "GET /api/card/c1 HTTP/1.1\r\n\r\n");
         let card: serde_json::Value = serde_json::from_str(card_raw.split("\r\n\r\n").nth(1).unwrap()).unwrap();

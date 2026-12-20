@@ -10,12 +10,11 @@
 //! - **Effects** (`merge` when `ahead > 0`, after-merge commands when owed, then `apply` when
 //!   `plan` is present), run once every gate has passed, finishing in `Done`.
 //!
-//! Termination is structural. Every move that hands the card back to an agent, and every job that
-//! dies, spends one try from the card's budget (a failed or lost `Apply` goes straight to `Decide`
-//! without retrying); a move that needs a try when none is left lands in `Decide`. All other moves
-//! strictly advance the card (see `tests::every_machine_move_terminates_or_strictly_decreases`), so
-//! without a human the card reaches `Done`, `Gate(Player)`, `BaseBroken`, or `Decide` after a
-//! bounded number of jobs.
+//! With fixed rules and no human input, each resolved job spends a try, advances the stage,
+//! shrinks a merge batch or stops at `Done`, `Gate(Player)`, `BaseBroken` or `Decide`, except
+//! for `Released`. A release clears the running job and preserves the retry state. Other writers
+//! can keep moving base and repeat `Launched(Merge) → Released` indefinitely. Termination assumes
+//! jobs are scheduled and resolved and that releases eventually cease. Launches have no fixed bound.
 use crate::model::Gate;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -133,12 +132,6 @@ impl Verdict {
             Self::Pass { .. } => &[],
         }
     }
-
-    pub fn summary(&self) -> &str {
-        match self {
-            Self::Pass { summary, .. } | Self::Fail { summary, .. } => summary,
-        }
-    }
 }
 
 /// One vote stored on a revision: either a machine gate verdict or the player's OK.
@@ -168,13 +161,6 @@ impl GateVote {
         match self {
             Self::Machine(v) => v.fail_items(),
             Self::PlayerApproved => &[],
-        }
-    }
-
-    pub fn summary(&self) -> &str {
-        match self {
-            Self::Machine(v) => v.summary(),
-            Self::PlayerApproved => "",
         }
     }
 }
@@ -1136,7 +1122,7 @@ impl TaskState {
         self.review_session.resumable(reviewer)
     }
 
-    /// Move to `stage` at the cost of one try, or to `Decide` with `reason` when none is left.
+    /// Spend one try on a machine retry, or stop at `Decide` when none is left.
     fn spend(&mut self, stage: Stage, reason: String) {
         if self.remaining == 0 {
             self.slot = None;
@@ -1144,9 +1130,6 @@ impl TaskState {
             return;
         }
         self.remaining -= 1;
-        if matches!(stage, Stage::Gate { gate: Gate::Player }) {
-            self.slot = None;
-        }
         self.stage = stage;
     }
 }
@@ -1191,8 +1174,8 @@ mod tests {
         rev_outcome(u32::from(change), files, action.then(sample_plan))
     }
 
-    /// Lexicographic termination rank: `(tries_left, position_in_cost_order_and_effects, batch_limit, not_running)`.
-    /// Every machine-driven transition strictly decreases this rank or reaches a terminal/human state (`None`).
+    /// Machine progress between releases, ordered by tries, stage, batch limit and idleness.
+    /// A human or terminal stage ends the sequence.
     fn rank(s: &TaskState) -> Option<(u32, u8, usize, u8)> {
         let pos = match s.stage {
             Stage::Work => 6,
@@ -1233,15 +1216,15 @@ mod tests {
         let s = || Some(Session { worker: "codex".into(), id: "sess".into() });
         let judged = || Judged { base: "b".into(), head: "h1".into() };
         match kind {
-            JobKind::Work => vec![
-                rev_outcome(0, vec![], None),
-                rev_outcome(0, vec![APPLY_SCRIPT.into()], None),
-                rev_outcome(1, vec![], None),
-                rev_outcome(0, vec!["report.md".into()], None),
-                rev_outcome(0, vec![APPLY_SCRIPT.into()], Some(sample_plan())),
-                rev_outcome(1, vec!["report.md".into(), APPLY_SCRIPT.into()], Some(sample_plan())),
-                Outcome::AgentFailed { session: s(), reason: "quota".into() },
-            ],
+            JobKind::Work => {
+                let mut work = vec![
+                    rev_outcome(0, vec![], None),
+                    rev_outcome(0, vec![APPLY_SCRIPT.into()], None),
+                    Outcome::AgentFailed { session: s(), reason: "quota".into() },
+                ];
+                work.extend(PRODUCED_COMBOS.iter().map(|&(c, o, a)| produced_outcome(c, o, a)));
+                work
+            }
             JobKind::Check => vec![
                 Outcome::Vote {
                     gate: Gate::Checks,
@@ -1402,43 +1385,54 @@ mod tests {
     }
 
     fn machine_events(s: &TaskState) -> Vec<Event> {
+        let Some(running) = &s.running else {
+            return vec![Event::Launched { job: "j".into(), kind: s.next_job().unwrap(), slot: "slot-1".into() }];
+        };
+        let job = &running.job;
+        let mut events = vec![Event::Lost { job: job.clone(), tokens: 0 }];
+        if running.kind == JobKind::Merge {
+            events.push(Event::Released { job: job.clone() });
+        }
+        // Include mismatched outcomes too. The fold must make progress even on a bad result.
         let rev_id = s.current_revision().map_or("rev-1", |r| r.revision.id.as_str());
-        match &s.running {
-            None => vec![Event::Launched { job: "j".into(), kind: s.next_job().unwrap(), slot: "slot-1".into() }],
-            Some(_) => {
-                let mut v = vec![Event::Lost { job: "j".into(), tokens: 0 }];
-                for kind in [JobKind::Work, JobKind::Check, JobKind::Review, JobKind::Merge, JobKind::AfterMerge, JobKind::Apply] {
-                    for outcome in outcomes(kind, rev_id) {
-                        v.push(Event::Finished { job: "j".into(), outcome, tokens: 0 });
-                    }
-                }
-                v
+        for kind in [JobKind::Work, JobKind::Check, JobKind::Review, JobKind::Merge, JobKind::AfterMerge, JobKind::Apply] {
+            for outcome in outcomes(kind, rev_id) {
+                events.push(Event::Finished { job: job.clone(), outcome, tokens: 0 });
             }
         }
+        events
     }
 
     #[test]
-    fn every_machine_move_terminates_or_strictly_decreases() {
-        let mut moves = 0;
+    fn machine_moves_make_progress_or_release_the_merge_for_retry() {
         for rules in all_rules() {
+            let mut covered = BTreeSet::new();
             for s in all_states(&rules) {
                 let before = rank(&s).unwrap();
-                for e in machine_events(&s) {
+                for event in machine_events(&s) {
                     let mut t = s.clone();
-                    t.apply(&rules, &e);
-                    moves += 1;
-                    if let Some(after) = rank(&t) {
-                        assert!(
-                            after < before,
-                            "{rules:?} {e:?} took {:?} {before:?} to {:?} {after:?}",
-                            s.stage,
-                            t.stage
-                        );
+                    t.apply(&rules, &event);
+                    if matches!(event, Event::Released { .. }) {
+                        assert_eq!(t, TaskState { running: None, ..s.clone() });
+                        assert_eq!(t.next_job(), Some(JobKind::Merge));
+                        covered.insert("release");
+                        continue;
                     }
+                    let after = rank(&t);
+                    assert!(after < Some(before), "{rules:?} {event:?} took {:?} {before:?} to {:?} {after:?}", s.stage, t.stage);
+                    covered.insert(match event {
+                        Event::Launched { .. } => "launch",
+                        Event::Lost { .. } => "loss",
+                        Event::Finished { .. } if after.is_none() => "stop",
+                        Event::Finished { .. } if t.remaining < s.remaining => "spend try",
+                        Event::Finished { .. } if t.stage == s.stage => "shrink batch",
+                        Event::Finished { .. } => "advance",
+                        _ => unreachable!(),
+                    });
                 }
             }
+            assert_eq!(covered, BTreeSet::from(["launch", "loss", "stop", "spend try", "shrink batch", "advance", "release"]), "{rules:?}");
         }
-        assert!(moves > 5000);
     }
 
     #[test]
@@ -1448,6 +1442,7 @@ mod tests {
             for e in [
                 Event::Finished { job: "other".into(), outcome: Outcome::Merged { commit: "c".into(), after_merge: false }, tokens: 0 },
                 Event::Lost { job: "other".into(), tokens: 0 },
+                Event::Released { job: "other".into() },
             ] {
                 let mut t = s.clone();
                 t.apply(&rules, &e);
@@ -1469,74 +1464,42 @@ mod tests {
     }
 
     #[test]
-    fn every_rule_combination_runs_a_bounded_number_of_jobs() {
-        type Key = (u8, u32, usize, bool, bool);
-        fn walk(rules: &Rules, s: &TaskState, memo: &mut std::collections::HashMap<Key, u32>) -> u32 {
-            let Some(kind) = s.next_job() else {
-                return 0;
-            };
-            let produced = s.produced();
-            let k = (
-                rank(s).map_or(0, |r| r.1),
-                s.remaining,
-                s.batch_limit,
-                produced.change,
-                produced.action,
-            );
-            if let Some(&w) = memo.get(&k) {
-                return w;
-            }
-            let mut launched = s.clone();
-            launched.apply(rules, &Event::Launched { job: "j".into(), kind, slot: "slot-1".into() });
-            let rev_id = launched.current_revision().map_or("j", |r| r.revision.id.as_str()).to_string();
-            let mut ends: Vec<Event> = outcomes(kind, &rev_id)
-                .into_iter()
-                .map(|outcome| Event::Finished { job: "j".into(), outcome, tokens: 0 })
-                .collect();
-            ends.push(Event::Lost { job: "j".into(), tokens: 0 });
-            let mut worst = 0;
-            for e in ends {
-                let mut t = launched.clone();
-                t.apply(rules, &e);
-                worst = worst.max(1 + walk(rules, &t, memo));
-            }
-            memo.insert(k, worst);
-            worst
-        }
-        for rules in all_rules() {
-            let worst = walk(&rules, &TaskState::new(&rules), &mut std::collections::HashMap::new());
-            let per_try = 5 + rules.max_batch.ilog2() + 1;
-            assert!(worst <= rules.tries * per_try, "{rules:?}: worst={worst}");
-            assert!(worst >= rules.tries, "{rules:?}: worst={worst}");
-        }
-    }
-
-    #[test]
     fn every_produced_combination_reaches_done_on_its_happy_path() {
         for rules in all_rules() {
             for &(change, outputs, action) in PRODUCED_COMBOS {
+                use Gate::*;
+                let expected: &[Gate] = match (change, rules.has_reviewer, action || rules.player) {
+                    (false, _, false) => &[],
+                    (false, _, true) => &[Player],
+                    (true, false, false) => &[Checks],
+                    (true, false, true) => &[Checks, Player],
+                    (true, true, false) => &[Checks, Review],
+                    (true, true, true) => &[Checks, Review, Player],
+                };
                 for after_merge in [false, true] {
                     let mut s = TaskState::new(&rules);
                     let mut seq = 0u32;
-                    let mut saw_player_gate = false;
+                    let mut visited = Vec::new();
                     loop {
+                        if let Stage::Gate { gate } = s.stage {
+                            visited.push(gate);
+                        }
                         match s.stage.clone() {
                             Stage::Done { landed, applied } => {
                                 assert_eq!(landed.is_some(), change, "{rules:?} ({change},{outputs},{action})");
                                 assert_eq!(applied.is_some(), action, "{rules:?} ({change},{outputs},{action})");
-                                assert_eq!(saw_player_gate, action || rules.player, "{rules:?} ({change},{outputs},{action})");
+                                assert_eq!(visited, expected, "{rules:?} ({change},{outputs},{action})");
                                 assert!(!s.holds_slot());
                                 break;
                             }
                             Stage::Gate { gate: Gate::Player } => {
-                                saw_player_gate = true;
                                 assert!(!s.holds_slot(), "player gate releases worktree slot");
                                 let rev = s.current_revision().unwrap().revision.id.clone();
                                 s.apply(&rules, &Event::Approved { revision: rev });
                             }
                             _ => {
                                 if matches!(s.stage, Stage::Effect { .. }) {
-                                    assert_eq!(s.holds_slot(), !saw_player_gate);
+                                    assert_eq!(s.holds_slot(), !visited.contains(&Player));
                                 }
                                 seq += 1;
                                 let job = format!("j{seq}");
@@ -1566,6 +1529,9 @@ mod tests {
                                     JobKind::Apply => Outcome::Applied(ApplyResult { revision: rev_id, at: "m1".into(), ok: true, output: "applied".into(), log: "l".into() }),
                                 };
                                 s.apply(&rules, &Event::Finished { job, outcome, tokens: 0 });
+                                if kind == JobKind::Work {
+                                    assert_eq!(s.gates(&rules), expected, "{rules:?} ({change},{outputs},{action})");
+                                }
                             }
                         }
                         assert!(seq < 10, "looped on {rules:?}");
@@ -1821,16 +1787,6 @@ mod tests {
         assert_eq!(s.resumable("codex"), Some(("w1", "slot-2")));
         assert_eq!(s.review_resumable("claude"), Some(("r1", "slot-2")));
         assert_eq!(s.last_work_job.as_deref(), Some("j1"));
-    }
-
-    #[test]
-    fn action_plan_always_requires_player_ok_even_when_card_player_flag_is_false() {
-        let r = rules_for(false, false);
-        let mut s = TaskState::new(&r);
-        s.apply(&r, &Event::Launched { job: "rev1".into(), kind: JobKind::Work, slot: "slot-1".into() });
-        s.apply(&r, &Event::Finished { job: "rev1".into(), outcome: rev_outcome(0, vec![APPLY_SCRIPT.into()], Some(sample_plan())), tokens: 0 });
-        assert_eq!(s.stage, Stage::Gate { gate: Gate::Player });
-        assert_eq!(s.gates(&r), vec![Gate::Player]);
     }
 
     #[test]

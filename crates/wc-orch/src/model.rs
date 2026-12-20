@@ -3,6 +3,9 @@
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
+mod card_id;
+pub use card_id::CardId;
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct QueueFile {
@@ -75,9 +78,9 @@ impl Default for Policy {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Task {
-    pub id: String,
+    pub id: CardId,
     pub title: String,
     #[serde(default = "default_priority")]
     pub priority: String,
@@ -85,7 +88,7 @@ pub struct Task {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub player: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub depends_on: Vec<String>,
+    pub depends_on: Vec<CardId>,
     #[serde(flatten)]
     pub roles: Roles,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -103,44 +106,69 @@ pub struct Task {
     pub notes: Option<String>,
 }
 
-/// Who works a card and who reviews it: each an agent (an engine of `agent_catalog`) and its model.
+/// Who works a card and who reviews it: each an agent (an engine of `agent_catalog`), its model
+/// and its effort.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Roles {
     /// `codex`, `claude` or `agy` (Antigravity); `DEFAULT_WORKER` when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker: Option<String>,
-    /// The worker's model, one its catalog offers or another the CLI takes; the CLI's own default
-    /// when unset.
+    /// The worker's model, one its catalog offers or another the CLI takes; the catalog's default
+    /// (`Catalog::resolve`: Neon for agy, the CLI's own for the others) when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The worker's effort, one its catalog takes; the catalog's default when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     /// The agent that reviews the branch after it passes its checks; no review when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reviewer: Option<String>,
-    /// The reviewer's model; the CLI's own default when unset.
+    /// The reviewer's model; the catalog's default (as `model`) when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_model: Option<String>,
+    /// The reviewer's effort; the catalog's default when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_effort: Option<String>,
 }
 
 impl Roles {
-    /// Sets every field `change` names, an empty one to unset; a change naming an unknown agent
+    /// Sets every field `change` names, an empty one to unset. A card without a reviewer has no
+    /// review model or effort (removing the reviewer clears them). A change naming an unknown
+    /// agent, an effort its model does not take, or a review model or effort without a reviewer
     /// changes nothing.
     pub fn apply(&mut self, change: &Roles) -> Result<()> {
         let set = |s: &String| Some(s.trim()).filter(|s| !s.is_empty()).map(String::from);
-        for agent in [&change.worker, &change.reviewer].into_iter().flatten().filter_map(set) {
-            if agent_catalog::find(&agent).is_none() {
-                bail!("{agent:?} is not an agent; agents are {:?}", agents());
-            }
-        }
+        let mut next = self.clone();
         for (field, new) in [
-            (&mut self.worker, &change.worker),
-            (&mut self.model, &change.model),
-            (&mut self.reviewer, &change.reviewer),
-            (&mut self.review_model, &change.review_model),
+            (&mut next.worker, &change.worker),
+            (&mut next.model, &change.model),
+            (&mut next.effort, &change.effort),
+            (&mut next.reviewer, &change.reviewer),
+            (&mut next.review_model, &change.review_model),
+            (&mut next.review_effort, &change.review_effort),
         ] {
             if let Some(v) = new {
                 *field = set(v);
             }
         }
+        if next.reviewer.is_none() {
+            if [&change.review_model, &change.review_effort].into_iter().flatten().any(|v| set(v).is_some()) {
+                bail!("a review model or effort needs a reviewer");
+            }
+            (next.review_model, next.review_effort) = (None, None);
+        }
+        let worker = next.worker.as_deref().unwrap_or(DEFAULT_WORKER);
+        for (agent, model, effort) in [
+            (Some(worker), &next.model, &next.effort),
+            (next.reviewer.as_deref(), &next.review_model, &next.review_effort),
+        ] {
+            let Some(agent) = agent else { continue };
+            let Some(catalog) = agent_catalog::find(agent) else {
+                bail!("{agent:?} is not an agent; agents are {:?}", agents());
+            };
+            catalog.check(model.as_deref(), effort.as_deref()).map_err(anyhow::Error::msg)?;
+        }
+        *self = next;
         Ok(())
     }
 }
@@ -154,6 +182,14 @@ fn default_priority() -> String {
 }
 
 impl Task {
+    pub fn new(id: CardId, title: impl Into<String>) -> Self {
+        Self {
+            id, title: title.into(), priority: default_priority(), player: false,
+            depends_on: Vec::new(), roles: Roles::default(), branch: None, lane: None,
+            design_ref: None, deletes: None, proof: None, notes: None,
+        }
+    }
+
     pub fn rank(&self) -> u8 {
         PRIORITIES.iter().position(|&p| p == self.priority).unwrap_or(PRIORITIES.len()) as u8
     }
@@ -182,13 +218,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn roles_keep_only_efforts_their_models_take_and_review_choices_need_a_reviewer() {
+        let change = |f: &dyn Fn(&mut Roles)| {
+            let mut r = Roles::default();
+            f(&mut r);
+            r
+        };
+        let s = |v: &str| Some(v.to_string());
+        let mut roles = Roles::default();
+        roles.apply(&change(&|r| (r.worker, r.effort, r.reviewer, r.review_effort) = (s("agy"), s("low"), s("claude"), s("high")))).unwrap();
+        assert_eq!((roles.effort.as_deref(), roles.review_effort.as_deref()), (Some("low"), Some("high")));
+        let before = roles.clone();
+        for bad in [
+            change(&|r| r.effort = s("medium")),
+            change(&|r| r.model = s("custom-think")),
+            change(&|r| r.review_effort = s("max")),
+            change(&|r| (r.reviewer, r.review_effort) = (s(""), s("high"))),
+        ] {
+            assert!(roles.apply(&bad).is_err(), "{bad:?}");
+            assert_eq!(roles, before);
+        }
+        roles.apply(&change(&|r| (r.model, r.effort) = (s("custom-think"), s("")))).unwrap();
+        roles.apply(&change(&|r| r.reviewer = s(""))).unwrap();
+        assert_eq!((roles.reviewer.as_deref(), roles.review_model.as_deref(), roles.review_effort.as_deref()), (None, None, None));
+        assert!(roles.apply(&change(&|r| r.review_effort = s("high"))).is_err());
+    }
+
+    #[test]
     fn task_rank_follows_priorities_order_and_sorts_unknown_last() {
+        let mut t = Task::new("a".parse().unwrap(), "A");
         for (i, &p) in PRIORITIES.iter().enumerate() {
-            let t = Task { priority: p.into(), ..Default::default() };
+            t.priority = p.into();
             assert_eq!(t.rank(), i as u8, "{p}");
         }
-        let unknown = Task { priority: "P9".into(), ..Default::default() };
-        assert_eq!(unknown.rank(), PRIORITIES.len() as u8);
+        t.priority = "P9".into();
+        assert_eq!(t.rank(), PRIORITIES.len() as u8);
     }
 
     #[test]

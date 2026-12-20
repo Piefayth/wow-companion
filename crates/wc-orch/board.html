@@ -763,19 +763,44 @@ function modelLabel(cli, id) {
   const m = agentOf(cli) && agentOf(cli).models.find(([mid]) => mid === id);
   return m ? m[1] : id;
 }
+const effortLabel = e => e ? e.charAt(0).toUpperCase() + e.slice(1) : 'Default';
+// The efforts the model a choice runs takes, as the server's catalog lists them.
+function modelEfforts(cli, pick) {
+  const a = agentOf(cli);
+  if (!a) return [];
+  const m = a.models.find(([id]) => id === (pick || a.default_model));
+  return m ? m[2] : a.custom_efforts;
+}
+// The effort a choice runs at: the chosen one, else the default when the model takes efforts.
+function effortOf(cli, model, effort) {
+  return effort || (modelEfforts(cli, model).length && agentOf(cli) && agentOf(cli).default_effort) || '';
+}
+const options = (list, pick) => list.map(([id, label]) => `<option value="${esc(id)}"${id === (pick || '') ? ' selected' : ''}>${esc(label)}</option>`).join('');
 function modelOptions(cli, pick) {
-  const models = agentOf(cli) ? agentOf(cli).models.slice() : [['', 'Default']];
+  const a = agentOf(cli);
+  const models = a ? a.models.filter(([id]) => id).map(([id, label]) => [id, label]) : [];
+  const unset = a && a.default_model ? `${modelLabel(cli, a.default_model)} (default)` : 'Default';
   if (pick && !models.some(([id]) => id === pick)) models.push([pick, `${pick} (not in the catalog)`]);
-  return models.map(([id, label]) => `<option value="${esc(id)}"${id === (pick || '') ? ' selected' : ''}>${esc(label)}</option>`).join('');
+  return options([['', unset]].concat(models), pick);
+}
+function effortOptions(cli, model, pick) {
+  const takes = modelEfforts(cli, model);
+  const d = agentOf(cli) && agentOf(cli).default_effort;
+  const unset = !takes.length ? 'None' : d ? `${effortLabel(d)} (default)` : 'Default';
+  return options([['', unset]].concat(takes.map(e => [e, effortLabel(e)])), pick);
 }
 function roleAgent(c, role) {
   return role === 'work' ? c.task.worker || STATE.default_worker : c.task.reviewer;
 }
+// The role's chosen model (the CLI's own report while it runs one left to its default) and effort.
 function roleModel(c, role) {
   const s = c.state;
+  const cli = roleAgent(c, role);
   const running = s.running && s.running.kind === role && c.live && c.live.model;
-  const id = running || (role === 'work' ? c.task.model : c.task.review_model);
-  return id ? modelLabel(roleAgent(c, role), id) : '';
+  const model = role === 'work' ? c.task.model : c.task.review_model;
+  const id = model || (agentOf(cli) && agentOf(cli).default_model) || running;
+  const effort = effortOf(cli, model, role === 'work' ? c.task.effort : c.task.review_effort);
+  return [id ? modelLabel(cli, id) : '', effort ? effortLabel(effort) : ''].filter(Boolean).join(' ');
 }
 function roleName(c, role) {
   const m = roleModel(c, role);
@@ -1836,25 +1861,37 @@ function showCardSheet(data, keep) {
 function rolesForm(r, url) {
   const agents = (pick, none) => [`<option value=""${pick ? '' : ' selected'}>${esc(none)}</option>`]
     .concat(STATE.agents.map(a => `<option value="${esc(a.cli)}"${a.cli === pick ? ' selected' : ''}>${esc(a.label)}</option>`)).join('');
+  const worker = r.worker || STATE.default_worker;
+  const takes = (cli, model) => modelEfforts(cli, model).length ? '' : ' disabled';
   return `<form class="fields" onsubmit="saveRoles(event, '${esc(url)}')">
-    <label>Worker</label><select name="worker" onchange="pickAgent(this, 'model')">${agents(r.worker, `${agentLabel(STATE.default_worker)} (default)`)}</select>
-    <label>Model</label><select name="model">${modelOptions(r.worker || STATE.default_worker, r.model)}</select>
+    <label>Worker</label><select name="worker" onchange="pickAgent(this, 'model', 'effort')">${agents(r.worker, `${agentLabel(STATE.default_worker)} (default)`)}</select>
+    <label>Model</label><select name="model" onchange="pickModel(this, 'worker', 'effort')">${modelOptions(worker, r.model)}</select>
+    <label>Effort</label><select name="effort"${takes(worker, r.model)}>${effortOptions(worker, r.model, r.effort)}</select>
     <div class="sep"></div>
-    <label>Reviewer</label><select name="reviewer" onchange="pickAgent(this, 'review_model')">${agents(r.reviewer, 'No review')}</select>
-    <label>Model</label><select name="review_model"${r.reviewer ? '' : ' disabled'}>${modelOptions(r.reviewer, r.review_model)}</select>
+    <label>Reviewer</label><select name="reviewer" onchange="pickAgent(this, 'review_model', 'review_effort')">${agents(r.reviewer, 'No review')}</select>
+    <label>Model</label><select name="review_model" onchange="pickModel(this, 'reviewer', 'review_effort')"${r.reviewer ? '' : ' disabled'}>${modelOptions(r.reviewer, r.review_model)}</select>
+    <label>Effort</label><select name="review_effort"${r.reviewer ? takes(r.reviewer, r.review_model) : ' disabled'}>${effortOptions(r.reviewer, r.review_model, r.review_effort)}</select>
     <div class="full"><button class="primary" data-op="${esc(`roles:${url}`)}">Save</button></div>
   </form>`;
 }
-function pickAgent(sel, field) {
-  const cli = sel.value || (field === 'model' ? STATE.default_worker : '');
-  const models = sel.form[field];
+const roleCli = (form, agentField) => form[agentField].value || (agentField === 'worker' ? STATE.default_worker : '');
+function pickModel(sel, agentField, effortField) {
+  const cli = roleCli(sel.form, agentField);
+  const efforts = sel.form[effortField];
+  efforts.innerHTML = effortOptions(cli, sel.value, '');
+  efforts.disabled = !cli || !modelEfforts(cli, sel.value).length;
+}
+function pickAgent(sel, modelField, effortField) {
+  const cli = roleCli(sel.form, sel.name);
+  const models = sel.form[modelField];
   models.innerHTML = modelOptions(cli, '');
   models.disabled = !cli;
+  pickModel(models, sel.name, effortField);
 }
 async function saveRoles(ev, url) {
   ev.preventDefault();
   const f = ev.target;
-  const roles = { worker: f.worker.value, model: f.model.value, reviewer: f.reviewer.value, review_model: f.review_model.value };
+  const roles = { worker: f.worker.value, model: f.model.value, effort: f.effort.value, reviewer: f.reviewer.value, review_model: f.review_model.value, review_effort: f.review_effort.value };
   await act(f.querySelector('button'), url, roles);
 }
 

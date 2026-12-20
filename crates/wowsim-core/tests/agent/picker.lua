@@ -2,13 +2,14 @@ local win = WC.Window.Get()
 local badge, meters = win.modelBadge, win.usageMeters
 local settings = {
 	catalog = {
-		{ cli="one", label="First", models={{id="",short="Default"}, {id="bright",short="Bright"}},
-		  efforts={"low","high"} },
-		{ cli="two", label="Second", models={{id="green",short="Green"}, {id="blue",short="Blue"}}, efforts={} },
+		{ cli="one", label="First", models={{id="",short="Default",efforts={"low","high"}},
+		  {id="bright",short="Bright",efforts={"low","high"}}} },
+		{ cli="two", label="Second", models={{id="green",short="Green",efforts={"","low"}},
+		  {id="blue",short="Blue",efforts={"","low"}}}, preferred="" },
 	},
 	agents = {
 		{ slot="main", cli="one", label="First", model="bright", full="bright", short="Bright", effort="high", rank=2, icon="Sun" },
-		{ slot="l1", cli="two", label="Second", model="custom-id", full="custom-id", short="custom-id", rank=0, icon="Leaf" },
+		{ slot="l1", cli="two", label="Second", model="custom-id", full="custom-id", short="custom-id", effort="", efforts={"","low"}, rank=0, icon="Leaf" },
 	},
 }
 WC.Link.Settings = function() return settings end
@@ -82,7 +83,9 @@ assert(menu:IsShown() and menu.sel == at and #STRIP_CMDS == 0)
 pad("PAD1")
 pad("PADDDOWN")
 pad("PAD1")
-assert(not menu:IsShown() and STRIP_CMDS[1].kind == "set" and STRIP_CMDS[1].field == "agent_cli_main" and STRIP_CMDS[1].value == "two green")
+assert(menu:IsShown() and menu.sel == row("Auto") and #STRIP_CMDS == 0)
+pad("PAD1")
+assert(not menu:IsShown() and STRIP_CMDS[1].kind == "set" and STRIP_CMDS[1].field == "agent_cli_main" and STRIP_CMDS[1].value == "two green -")
 for _, width in ipairs({980, 760, 560, 320}) do
 	win:SetWidth(width)
 	meters:Paint(1, 2, 3, nil, nil, nil, nil, nil, settings.agents[1])
@@ -99,11 +102,12 @@ assert(tip.owner == badge and tip.anchor == "ANCHOR_TOPRIGHT")
 assert(table.concat(tip.lines, "/") == "First · bright/Effort: High/Click to change model")
 WowCompanion_SetConversation("l1")
 assert(badge.children[1].texture == [[Interface\Icons\Leaf]])
-assert(table.concat(tip.lines, "/") == "Second · custom-id/Click to change model")
+assert(table.concat(tip.lines, "/") == "Second · custom-id/Effort: Auto/Click to change model")
 badge:Click()
 assert(menu:IsShown() and menu.list[menu.sel][1]:find("custom%-id"))
 menu.hits[row("Green")]:Click()
-assert(STRIP_CMDS[2].kind == "set" and STRIP_CMDS[2].field == "agent_cli_l1" and STRIP_CMDS[2].value == "two green")
+menu.hits[row("Low")]:Click()
+assert(STRIP_CMDS[2].kind == "set" and STRIP_CMDS[2].field == "agent_cli_l1" and STRIP_CMDS[2].value == "two green low")
 WowCompanion_SetConversation("")
 WC.ConvMenu.More()
 menu.hits[row("Conversation")]:Click()
@@ -131,7 +135,7 @@ for _, entry in ipairs(WC.Kept("SettingsPage").rows) do
 	if r.key == "agent_model_main" then main = r end
 	if r.key == "agent_model_l1" then other = r end
 end
-assert(main.button() == "Bright (Low)" and other.button() == "custom-id")
+assert(main.button() == "Bright (Low)" and other.button() == "custom-id (Auto)")
 assert(other.text():find("Second · custom-id", 1, true))
 other.onClick()
 assert(menu:IsShown() and menu.list[menu.sel][1]:find("custom%-id"))

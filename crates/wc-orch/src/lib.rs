@@ -3,21 +3,22 @@
 //! and effects, each card's progress a pure fold over its own journal.
 //!
 //! Layers, each using only those above it:
-//! `model` (what the player writes) → `machine` (revisions, votes, effects) → `schedule` (what starts)
+//! `atomic_file` (filename limits and writes) → `model` (what the player writes)
+//! → `machine` (revisions, votes, effects) → `schedule` (what starts)
 //! → `store` (the directory) → `git`, `agent`, `os`, `prompts` → `exec` (one job)
 //! → `runner` (the loop) → `commands` (the player's actions and view) → `serve`, `panel`, `shot`
-//! (the board, in a browser and in game) → `stack` (keeping it all running) and `migrate` (once).
+//! (the board, in a browser and in game) → `stack` (keeping it all running).
 
 #[cfg(test)]
 #[macro_use]
 extern crate wc_tickets;
 
 pub mod agent;
+mod atomic_file;
 pub mod commands;
 pub mod exec;
 pub mod git;
 pub mod machine;
-pub mod migrate;
 pub mod model;
 pub mod os;
 pub mod panel;
