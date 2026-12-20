@@ -1,11 +1,11 @@
 //! `wow-companion start`: the companion wakes with WoW.
 //!
-//! A small watcher, started with Windows (the setup window's checkbox) or by
-//! hand, that does nothing until Wow.exe appears, then starts `run` hidden.
-//! When the game closes the companion finishes what is in flight and exits
-//! cleanly (src/lifecycle.rs), releasing the mic and the model's video memory,
-//! and the watcher waits for the next Wow.exe. If the companion stops without a
-//! clean exit (a crash) while the game runs, it is started again, at most 3
+//! The tray watcher can outlive many builds. It keeps the path that started it
+//! and uses the executable there for both `run` when Wow.exe appears and
+//! `game-exit` once both have exited. Only the current build handles protocol
+//! state, even after a handover or an update during play.
+//!
+//! If the companion crashes while the game runs, it is started again, at most 3
 //! times in 10 minutes; then the watcher gives up until the game is restarted,
 //! and says so in failures.log and on its icon. Whether it stopped cleanly is
 //! lifecycle's exit record, asked of the companion the watcher launched or saw
@@ -18,27 +18,24 @@
 //! does. While the game runs it also reads the game's combat log file (src/combatlog.rs).
 //! It commits the player's data every 5 minutes (src/data.rs), for what tools run by hand
 //! wrote.
-//! `stop` and the icon's Quit end the watcher, and both with it.
+//! `stop` and the icon's Quit end the watcher and its background tasks.
 //!
 //! The watcher owns the tray icon (src/tray.rs) and writes what it is doing to
 //! `status.txt` for the setup window. It runs from a copy in the companion's
 //! bin folder, as `run` does, so the build stays free to rebuild.
 
-use std::{env, fs, io, path::PathBuf, thread, time::{Duration, Instant}};
+use std::{env, fs, io, path::{Path, PathBuf}, process::Command, thread, time::{Duration, Instant}};
 use crate::{lifecycle::{self, Instance}, logfile, tray};
 use std::sync::mpsc;
 use crate::tray::{Choice, Look};
-use wow_companion_settings::platform;
-
-/// Set on the watcher process (the copy `start` launches).
-const WATCHER: &str = "WOW_COMPANION_WATCHER";
+use wow_companion_settings::{WATCH_SOURCE, platform};
 
 fn file(name: &str) -> io::Result<PathBuf> {
     Ok(wow_companion_settings::made_dir()?.join(name))
 }
 
 pub(crate) fn start() -> io::Result<()> {
-    if env::var_os(WATCHER).is_none() {
+    let Some(source) = env::var_os(WATCH_SOURCE).map(PathBuf::from) else {
         if platform::lock_exists(platform::WATCHER_LOCK) {
             println!("already started: the watcher is running");
             return Ok(());
@@ -47,11 +44,11 @@ pub(crate) fn start() -> io::Result<()> {
         let copy = crate::restart::copy_aside(&source, &format!("watch-{}", std::process::id()))?;
         // Outside the caller's job, holding none of its handles: the watcher outlives whatever ran
         // `start` (a shell, an agent's tool call), and refuses rather than stay tied to it.
-        wc_tickets::start_detached(&copy, &["start"], &[(WATCHER, "1".as_ref()), (wow_companion_settings::WATCH_SOURCE, source.as_os_str())])
+        wc_tickets::start_detached(&copy, &["start"], &[(WATCH_SOURCE, source.as_os_str())])
             .map_err(|e| io::Error::other(format!("cannot start the watcher detached ({e}); run `wow-companion start` from a normal shell")))?;
         println!("started: the companion wakes when WoW starts; its icon is in the notification area");
         return Ok(());
-    }
+    };
     let _lock = match platform::take_lock(platform::WATCHER_LOCK, Duration::ZERO, || Ok(())) {
         Err(err) if err.kind() == io::ErrorKind::TimedOut => return Ok(()),
         result => result?,
@@ -62,7 +59,7 @@ pub(crate) fn start() -> io::Result<()> {
     crate::data::start();
     crate::extensions::start();
     let (choose, choices) = mpsc::channel();
-    let worker = thread::spawn(move || watch(choices));
+    let worker = thread::spawn(move || watch(&source, choices));
     match tray::run(choose) {
         // the icon ended with Quit; the worker has already finished
         Ok(()) => {}
@@ -74,10 +71,6 @@ pub(crate) fn start() -> io::Result<()> {
     Ok(())
 }
 
-fn source() -> PathBuf {
-    env::var_os(wow_companion_settings::WATCH_SOURCE).map(PathBuf::from).or_else(|| env::current_exe().ok()).unwrap_or_default()
-}
-
 fn setup_exe() -> Option<PathBuf> {
     let beside = wow_companion_settings::home().join("wow-companion-setup.exe");
     let checkout = wow_companion_settings::home().join("crates").join("setup").join("target");
@@ -86,15 +79,35 @@ fn setup_exe() -> Option<PathBuf> {
         .find(|exe| exe.exists())
 }
 
-fn launch(game: &platform::Process) -> io::Result<std::process::Child> {
+fn launch(source: &Path, game: &platform::Process) -> io::Result<std::process::Child> {
     // Track the actual mic owner throughout startup, including before it opens the mutex.
-    let source = source();
-    let copy = crate::restart::copy_aside(&source, &format!("companion-{}", std::process::id()))?;
-    let mut command = std::process::Command::new(copy);
+    let copy = crate::restart::copy_aside(source, &format!("companion-{}", std::process::id()))?;
+    let mut command = Command::new(copy);
     command.arg("run").env(wow_companion_settings::SOURCE_EXE, source)
+        .env_remove(WATCH_SOURCE)
         .env_remove("WOW_COMPANION_READY_FILE")
         .env(lifecycle::WATCHED, Instance::of(game).to_string());
     platform::hide_window(&mut command).spawn()
+}
+
+pub(crate) const GAME_EXIT: &str = "game-exit";
+
+fn game_exit(source: &Path, played: &mut bool, game: bool, busy: bool) -> Option<Command> {
+    *played |= game;
+    if game || busy || !std::mem::take(played) {
+        return None;
+    }
+    let mut command = Command::new(source);
+    platform::hide_window(command.arg(GAME_EXIT).env_remove(WATCH_SOURCE));
+    Some(command)
+}
+
+fn execute(mut command: Command) -> io::Result<()> {
+    let output = command.output()?;
+    if !output.status.success() {
+        return Err(io::Error::other(format!("{}: {}", output.status, String::from_utf8_lossy(&output.stderr).trim())));
+    }
+    Ok(())
 }
 
 fn say(look: Look, tip: &str, said: &mut Option<(Look, String)>) {
@@ -109,7 +122,7 @@ fn say(look: Look, tip: &str, said: &mut Option<(Look, String)>) {
 }
 
 /// The watcher's loop, on its own thread (the icon has the main one).
-fn watch(choices: mpsc::Receiver<Choice>) {
+fn watch(source: &Path, choices: mpsc::Receiver<Choice>) {
     let mut said = None;
     // the companion it last launched or saw holding the lock
     let mut watched: Option<Instance> = None;
@@ -130,7 +143,7 @@ fn watch(choices: mpsc::Receiver<Choice>) {
                 }
                 Choice::OpenSetup => match setup_exe() {
                     Some(exe) => {
-                        let _ = std::process::Command::new(exe).spawn();
+                        let _ = Command::new(exe).spawn();
                     }
                     None => crate::logfile::failed("watcher: the setup window was not found next to the companion"),
                 },
@@ -161,20 +174,15 @@ fn watch(choices: mpsc::Receiver<Choice>) {
             return;
         }
         let client = wow_companion_settings::Settings::read().ok().and_then(|settings| {
-            let addons = std::path::Path::new(settings.get("addons")?);
+            let addons = Path::new(settings.get("addons")?);
             let crate::game::Identity::Single { pid, .. } = crate::game::identity(addons) else { return None };
             platform::Process::open(pid)
         });
         let game = client.is_some();
-        played |= game;
-        if played && !game && !running && launched.is_none() {
-            played = false;
-            let settings = wow_companion_settings::Settings::load();
-            if settings.get("agent") != Some(wow_companion_settings::AGENT_OFF) {
-                if let Some(path) = settings.get("addons") {
-                    crate::stream::maintain(std::path::Path::new(path));
-                }
-            }
+        if let Some(command) = game_exit(source, &mut played, game, running || launched.is_some())
+            && let Err(err) = execute(command)
+        {
+            logfile::failed(&format!("watcher: game-exit failed: {err}"));
         }
         if !game {
             // a new game session gets a fresh start
@@ -225,7 +233,7 @@ fn watch(choices: mpsc::Receiver<Choice>) {
         } else if quiet {
             say(Look::Waiting, "stopped; starts again with the next game", &mut said);
         } else {
-            match launch(client.as_ref().unwrap()) {
+            match launch(source, client.as_ref().unwrap()) {
                 Ok(child) => {
                     watched = platform::Process::open(child.id()).map(|process| Instance::of(&process));
                     launched = Some(child);

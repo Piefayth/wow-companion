@@ -47,6 +47,9 @@ const COMMANDS: &[Command] = &[
     }),
     command("run", "[AddOns] [options]", "the whole thing: options given win over the settings file's", |a| Some(crate::run::run(a))),
     command("start", "", "the watcher: wake with WoW, hidden, with a tray icon", |a| a.is_empty().then(watcher::start)),
+    command(watcher::GAME_EXIT, "", "prepare the stream for the next game after WoW closes", |a| {
+        a.is_empty().then(|| crate::stream::game_exit(crate::game::identity))
+    }),
     command("stop", "", "end the companion and the watcher cleanly", |a| a.is_empty().then(lifecycle::stop)),
     command("restart", "", "ask the running companion to move onto the newest build once idle", |a| {
         a.is_empty().then(restart::request_restart)

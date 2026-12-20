@@ -434,10 +434,20 @@ impl Root {
     }
 }
 
-pub fn maintain(addons: &Path) -> io::Result<()> {
+pub fn game_exit(identity: impl Fn(&Path) -> game::Identity) -> io::Result<()> {
+    let settings = wow_companion_settings::Settings::read()?;
+    if settings.get("agent") != Some(wow_companion_settings::AGENT_OFF)
+        && let Some(path) = settings.get("addons")
+    {
+        maintain(Path::new(path), identity)?;
+    }
+    Ok(())
+}
+
+pub fn maintain(addons: &Path, identity: impl Fn(&Path) -> game::Identity) -> io::Result<()> {
     let closed = || {
         require(
-            game::identity(addons) == game::Identity::None,
+            identity(addons) == game::Identity::None,
             "game started during stream maintenance",
         )
     };
