@@ -1118,8 +1118,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let store = Store::open(root.clone()).unwrap();
         let staged = store.stage_attachment("bug.png", b"\x89PNG\r\n\x1a\nfake").unwrap();
-        let tmp_blocker = store.root.join(format!("queue.tmp{}", std::process::id()));
-        std::fs::create_dir_all(&tmp_blocker).unwrap();
+        store.block_queue_write();
         assert!(enqueue(&store, "Card One", "P1", None, std::slice::from_ref(&staged.name), &[], false, false).is_err());
         assert!(!store.attachments_dir(&"card-one".parse().unwrap()).exists(), "rolled back attachments dir so next card never inherits orphan files");
         assert!(store.root.join("tmp").join(&staged.name).is_file(), "staged file restored to tmp/");
@@ -1363,10 +1362,9 @@ mod tests {
         assert_eq!(std::fs::read_to_string(store.spec_path(&spec_id)).unwrap(), "# Renamed spec card\n\nUpdated markdown\n");
 
         // Queue persistence failure rolls back specs/<id>.md to its prior bytes.
-        let tmp_blocker = store.root.join(format!("queue.tmp{}", std::process::id()));
-        std::fs::create_dir_all(&tmp_blocker).unwrap();
+        let tmp_blocker = store.block_queue_write();
         assert!(edit_brief(&store, &spec_id, Some("Should fail"), Some("Should roll back")).is_err());
-        let _ = std::fs::remove_dir_all(&tmp_blocker);
+        std::fs::remove_dir(tmp_blocker).unwrap();
         assert_eq!(
             std::fs::read_to_string(store.spec_path(&spec_id)).unwrap(),
             "# Renamed spec card\n\nUpdated markdown\n",

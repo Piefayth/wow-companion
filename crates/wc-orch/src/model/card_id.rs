@@ -1,3 +1,4 @@
+use crate::atomic_file::MAX_STEM_LEN;
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use std::{borrow::Borrow, fmt, str::FromStr};
@@ -7,18 +8,18 @@ use std::{borrow::Borrow, fmt, str::FromStr};
 #[serde(try_from = "String")]
 pub struct CardId(String);
 
-// Leave room for the longest extension, used by atomic spec writes.
-const MAX_LEN: usize = 255 - ".tmp4294967295".len();
+fn is_device(s: &str) -> bool {
+    matches!(s, "con" | "prn" | "aux" | "nul")
+        || matches!(s.as_bytes(), [b'c', b'o', b'm', b'0'..=b'9'] | [b'l', b'p', b't', b'0'..=b'9'])
+}
 
 impl TryFrom<String> for CardId {
     type Error = anyhow::Error;
 
     fn try_from(s: String) -> Result<Self> {
-        let device = matches!(s.as_str(), "con" | "prn" | "aux" | "nul")
-            || matches!(s.as_bytes(), [b'c', b'o', b'm', b'0'..=b'9'] | [b'l', b'p', b't', b'0'..=b'9']);
         let word = |w: &str| !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
-        if device || s.len() > MAX_LEN || !s.split('-').all(word) {
-            bail!("invalid card id {s:?}: expected a non-reserved lowercase ASCII slug of at most {MAX_LEN} characters");
+        if is_device(&s) || s.len() > MAX_STEM_LEN || !s.split('-').all(word) {
+            bail!("invalid card id {s:?}: expected a non-reserved lowercase ASCII slug of at most {MAX_STEM_LEN} characters");
         }
         Ok(Self(s))
     }
@@ -34,23 +35,26 @@ impl FromStr for CardId {
 
 impl CardId {
     pub(crate) fn allocate(title: &str, taken: impl Fn(&Self) -> bool) -> Result<Self> {
-        let slug = title
+        let mut stem = title
             .split(|c: char| !c.is_ascii_alphanumeric())
             .filter(|word| !word.is_empty())
             .take(6)
             .collect::<Vec<_>>()
             .join("-")
             .to_ascii_lowercase();
-        let stem = Self::try_from(slug).or_else(|_| "card".parse())?;
-        let mut id = stem.clone();
-        let mut n = 1usize;
-        while taken(&id) {
-            n += 1;
-            let suffix = format!("-{n}");
-            let prefix = &stem.0[..stem.0.len().min(MAX_LEN - suffix.len())];
-            id = Self::try_from(format!("{}{suffix}", prefix.trim_end_matches('-')))?;
+        if stem.is_empty() {
+            stem.push_str("card");
         }
-        Ok(id)
+        let mut n = if is_device(&stem) { 2usize } else { 1 };
+        loop {
+            let suffix = if n == 1 { String::new() } else { format!("-{n}") };
+            stem.truncate(MAX_STEM_LEN - suffix.len());
+            let id = Self::try_from(format!("{}{suffix}", stem.trim_end_matches('-')))?;
+            if !taken(&id) {
+                return Ok(id);
+            }
+            n += 1;
+        }
     }
 
     pub fn as_str(&self) -> &str {
@@ -76,12 +80,25 @@ mod tests {
 
     #[test]
     fn card_ids_leave_room_for_collision_suffixes() -> Result<()> {
-        let prefix = "a".repeat(MAX_LEN - 3);
+        let prefix = "a".repeat(MAX_STEM_LEN - 3);
         let title = format!("{prefix} bb");
         let first = CardId::allocate(&title, |_| false)?;
         assert_eq!(first.as_str(), format!("{prefix}-bb"));
         let second = CardId::allocate(&title, |id| id == &first)?;
         assert_eq!(second.as_str(), format!("{prefix}-2"));
+        Ok(())
+    }
+
+    #[test]
+    fn card_ids_keep_usable_title_text() -> Result<()> {
+        let prefix = "a".repeat(MAX_STEM_LEN - 1);
+        let title = format!("{prefix} two three four five six");
+        assert_eq!(CardId::allocate(&title, |_| false)?.as_str(), prefix);
+        let long = "b".repeat(MAX_STEM_LEN + 1);
+        assert!(long.parse::<CardId>().is_err());
+        assert_eq!(CardId::allocate(&long, |_| false)?.as_str(), &long[..MAX_STEM_LEN]);
+        assert_eq!(CardId::allocate("CON", |_| false)?.as_str(), "con-2");
+        assert_eq!(CardId::allocate("修正", |_| false)?.as_str(), "card");
         Ok(())
     }
 }

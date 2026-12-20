@@ -8,6 +8,7 @@
 //! - `outputs/<id>/<job>/*`: one Work job's output files, seeded from the card's previous Work
 //!   job and frozen when the job ends.
 use crate::{
+    atomic_file::write_atomic,
     machine::{Event, Rules, TaskState},
     model::{CardId, Policy, QueueFile, Task},
 };
@@ -147,8 +148,12 @@ impl Store {
         out
     }
 
+    fn queue_path(&self) -> PathBuf {
+        self.root.join("queue.toml")
+    }
+
     pub fn queue(&self) -> Result<QueueFile> {
-        read_toml(&self.root.join("queue.toml"))
+        read_toml(&self.queue_path())
     }
 
     /// For the player's own commands (enqueue, priority); the engine never edits the queue.
@@ -162,7 +167,14 @@ impl Store {
 
     /// Persist an edited queue atomically. Caller holds `.lock`.
     pub fn write_queue_holding_lock(&self, q: &QueueFile) -> Result<()> {
-        write_atomic(&self.root.join("queue.toml"), toml::to_string_pretty(q)?.as_bytes())
+        write_atomic(&self.queue_path(), toml::to_string_pretty(q)?.as_bytes())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn block_queue_write(&self) -> PathBuf {
+        let path = crate::atomic_file::temp_path(&self.queue_path());
+        fs::create_dir(&path).unwrap();
+        path
     }
 
     pub fn spec_path(&self, id: &CardId) -> PathBuf {
@@ -616,13 +628,6 @@ fn append(path: &Path, line: &str) -> Result<()> {
     Ok(())
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    fs::write(&tmp, bytes)?;
-    fs::rename(&tmp, path)?;
-    Ok(())
-}
-
 fn safe_segment(s: &str) -> bool {
     !s.is_empty() && !s.starts_with('.') && !s.contains(['/', '\\', ':', '\0']) && !s.contains("..")
 }
@@ -812,7 +817,7 @@ mod tests {
         let store = Store::open(temp("invalid-ids"))?;
         for id in ["", ".", "..", "../a", "a/b", r"a\b", "c:drive", "a.", "a ", "A", "nul", "com1", "lpt9", &"a".repeat(256)] {
             for fields in [format!("id = '{id}'"), format!("id = 'a'\ndepends_on = ['{id}']")] {
-                fs::write(store.root.join("queue.toml"), format!("[[tasks]]\ntitle = 'A'\n{fields}\n"))?;
+                fs::write(store.queue_path(), format!("[[tasks]]\ntitle = 'A'\n{fields}\n"))?;
                 let err = store.queue().unwrap_err();
                 assert!(format!("{err:#}").contains("invalid card id"), "{fields}: {err:#}");
             }
