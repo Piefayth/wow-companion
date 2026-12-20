@@ -426,14 +426,33 @@ fn pass_inputs_are_suite_specific() {
         let noise = Environment::from([(format!("{prefix}UNDECLARED"), "value".into())]);
         assert_eq!(key(ADDONS, &empty), key(ADDONS, &noise));
     }
+    let output = Environment::from([("CARGO_TARGET_DIR".into(), "slot/target".into())]);
+    assert_eq!(key(ADDONS, &empty), key(ADDONS, &output));
     let mut env = Environment::from([("WC_REPLAY_SEEDS".into(), "3".into())]);
     assert_ne!(key(ADDONS, &empty), key(ADDONS, &env));
     assert_eq!(key(CHECKLIST, &empty), key(CHECKLIST, &env));
     let recorded = key(ADDONS, &env);
     env.insert("WC_REPLAY_SEEDS".into(), "4".into());
     assert_ne!(key(ADDONS, &env), recorded);
-    env.insert("RUSTFLAGS".into(), "-Cdebug-assertions".into());
-    assert_ne!(key(CHECKLIST, &empty), key(CHECKLIST, &env));
+
+    for (name, value) in [
+        ("CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS", "true"),
+        ("CARGO_PROFILE_TEST_OVERFLOW_CHECKS", "false"),
+        ("CARGO_PROFILE_DEV_OPT_LEVEL", "2"),
+        ("CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_OPT_LEVEL", "1"),
+        ("CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER", "lld-link"),
+        ("CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_RUSTFLAGS", "-Cdebug-assertions"),
+        ("CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_RUSTDOCFLAGS", "--cfg docs"),
+        ("RUSTFLAGS", "-Cdebug-assertions"),
+        ("RUSTDOCFLAGS", "--cfg docs"),
+        ("CARGO_ENCODED_RUSTDOCFLAGS", "--cfg\x1fdocs"),
+        ("CARGO_BUILD_RUSTDOCFLAGS", "--cfg docs"),
+    ] {
+        let build = Environment::from([(name.into(), value.into())]);
+        for suite in [ADDONS, CHECKLIST, WORKSPACE, TICKETS] {
+            assert_ne!(key(suite, &empty), key(suite, &build), "{suite}: {name}");
+        }
+    }
 }
 
 #[test]

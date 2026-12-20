@@ -61,7 +61,7 @@ pub struct Options {
 }
 
 const LOCAL_CACHE: &str = "target/verify";
-const PASS_VERSION: &str = "verify-pass-v3";
+const PASS_VERSION: &str = "verify-pass-v4";
 const ADDON_DEPS_ENV: &str = "WC_ADDON_DEPS";
 const ADDON_DEPS_ROOT_ENV: &str = "WC_ADDON_DEPS_ROOT";
 
@@ -767,8 +767,9 @@ fn hash_suite_inputs(
     if let Some(env) = env {
         h.update(rustc_version().as_bytes());
         h.update(&[0]);
-        for key in suites::environment(name)? {
-            if let Some(value) = env.get(key) {
+        let declared = suites::environment(name)?;
+        for (key, value) in env {
+            if declared(key) {
                 h.update(key.as_bytes());
                 h.update(b"=");
                 h.update(value.as_bytes());

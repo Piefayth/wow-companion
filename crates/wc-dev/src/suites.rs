@@ -22,11 +22,19 @@ pub const ORCH_STACK_BUILD: &str =
     "cargo build --release --locked --manifest-path crates/wc-orch/Cargo.toml --bin wc-orch --example stack_test";
 pub const WOWSIM_PREFIX: &str = release_test!("wowsim-core");
 
-// Cargo compilation inputs shared by all suites, then each suite's runtime inputs.
-const BUILD: &[&str] = &[
-    "RUSTC", "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS",
-    "CARGO_BUILD_TARGET", "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS",
-];
+// Cargo's build.*, profile.<name>.* and target.<tuple>.* apply across suites.
+fn build_input(key: &str) -> bool {
+    key.starts_with("CARGO_BUILD_")
+        || key.starts_with("CARGO_PROFILE_")
+        || key.strip_prefix("CARGO_TARGET_").is_some_and(|target| target.contains('_'))
+        || matches!(
+            key,
+            "CARGO_INCREMENTAL" | "CARGO_ENCODED_RUSTFLAGS" | "CARGO_ENCODED_RUSTDOCFLAGS"
+            | "RUSTC" | "RUSTC_WRAPPER" | "RUSTC_WORKSPACE_WRAPPER" | "RUSTC_BOOTSTRAP"
+            | "RUSTDOC" | "RUSTFLAGS" | "RUSTDOCFLAGS" | "RUST_TARGET_PATH" | "RUSTUP_TOOLCHAIN"
+        )
+}
+
 const VERSION: &[&str] = &["WOW_COMPANION_VERSION"];
 const DATA: &[&str] = &["LOCALAPPDATA", wow_companion_settings::DATA_DIR];
 const SLOT: &[&str] = &[wow_companion_settings::AGENT_SLOT];
@@ -47,12 +55,12 @@ macro_rules! suites {
     ($($name:ident = $cmd:expr => [$($inputs:expr),*];)+) => {
         $(pub const $name: &str = $cmd;)+
 
-        pub fn environment(command: &str) -> Option<impl Iterator<Item = &'static str>> {
+        pub fn environment(command: &str) -> Option<impl Fn(&str) -> bool> {
             let groups: &'static [&[&str]] = match command {
-                $($name => &[BUILD, $($inputs,)*],)+
+                $($name => &[$($inputs,)*],)+
                 _ => return None,
             };
-            Some(groups.iter().flat_map(|&group| group.iter().copied()))
+            Some(move |key: &str| build_input(key) || groups.iter().any(|group| group.contains(&key)))
         }
 
         #[derive(Clone, Copy, clap::ValueEnum)]

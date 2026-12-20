@@ -46,7 +46,7 @@ unchanged recorded inputs can be reused from the shared verify cache (local fall
 Checks run as CPU tickets allow (`wc-tickets status`). `wc-dev verify --suite agent` runs only the agent suite and its prerequisites.
 `wc-dev verify --help` lists the suite names from `crates/wc-dev/src/suites.rs`. Whole suites share results with `--changed`.
 Use `wc-dev verify --suite agent -- panel::` to run matching tests without reading or publishing suite records.
-Each suite declares its environment inputs beside its command in `crates/wc-dev/src/suites.rs`. The pass key hashes those values, the command, compiler version and suite input contents. Work and Check share passes across changes to undeclared variables, including ticket and orchestrator settings.
+Each suite declares its environment inputs beside its command in `crates/wc-dev/src/suites.rs`. All suites share Cargo build, profile and target settings, including compiler and rustdoc flags. The pass key hashes those values, the command, compiler version and suite input contents. Work and Check share passes across changes to undeclared variables, including ticket and orchestrator settings.
 `wc-dev lint` checks agent guidance, repository paths, entry headers, plant patches, pack rules and test ticket imports. Every nonempty `--changed` plan includes lint, even for documentation alone.
 For Arrow HUD replay, set `WC_FIELDLAP_POSES` to an archived poses CSV and run
 `wc-dev verify --suite addons -- arrow::navigation::display --nocapture`.
