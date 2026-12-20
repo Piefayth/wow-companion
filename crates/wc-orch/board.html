@@ -217,17 +217,7 @@
     padding: 12px 16px; cursor: pointer; min-width: 0; position: relative; overflow: hidden;
   }
   .row[data-op] { padding-right: calc(16px + var(--tap)); }
-  .row.blocked { background: var(--surface); }
-  .row.blocked::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--amber); }
   @media (hover: hover) { .card:hover, .row:hover { background: #1a2029; } }
-  .q-deps { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 8px; }
-  .q-dep { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-  .q-dep-k { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); }
-  .q-dep.is-blocker .q-dep-k { color: var(--amber-t); }
-  .q-dep-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-  .q-dep-list li { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 12px; line-height: 1.35; }
-  .q-dep-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #c8d3e4; }
-  .q-dep-s { margin-left: auto; flex: none; font-size: 11px; font-weight: 600; white-space: nowrap; }
   .row + .row { border-top-width: 1px; margin-top: -1px; }
   :not(.row) + .row, .row:first-child { border-top-color: var(--line); border-radius: 12px 12px 0 0; }
   .row:last-child, .row:has(+ :not(.row)) { border-radius: 0 0 12px 12px; margin-bottom: 12px; }
@@ -239,6 +229,7 @@
   .meta .att-cnt { flex: none; white-space: nowrap; font-size: 11px; color: var(--blue-t); }
   .meta .state { margin-left: auto; flex: none; font-weight: 600; white-space: nowrap; }
   .meta .dur { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .meta.why { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pri { flex: none; font-size: 11px; font-weight: 700; letter-spacing: .02em; }
   .p0 { color: var(--red-t); } .p1 { color: var(--amber-t); } .p2 { color: var(--blue-t); }
   .p3 { color: var(--purple-t); } .p4 { color: var(--muted); }
@@ -716,13 +707,14 @@ function md(text, full = false) {
 
 function liveHtml(c, byId) {
   if (c.live) return `<button class="cs live" onclick="openCard('${esc(c.task.id)}', 'history')"><code>${esc(c.live.last_line || '…')}</code></button>`;
-  if (c.waiting) return `<div class="cs warn">${esc(c.waiting)}</div>`;
+  const why = waitingText(c, byId);
+  return why ? `<div class="cs warn">${esc(why)}</div>` : '';
+}
+// Board twin of `CardStatus::waiting_text`, naming blockers by title.
+function waitingText(c, byId) {
+  if (c.waiting) return c.waiting;
   const blockedBy = c.blocked_by || [];
-  if (blockedBy.length) {
-    const names = blockedBy.map(id => byId?.get(id)?.task.title || id).join(', ');
-    return `<div class="cs warn">Blocked by ${esc(names)}</div>`;
-  }
-  return '';
+  return blockedBy.length ? `waiting on ${blockedBy.map(id => byId?.get(id)?.task.title || id).join(', ')}` : '';
 }
 
 const STEPS = {
@@ -1431,39 +1423,13 @@ function faceActionsHtml(c) {
   const label = (GRANT[s.stage] || [])[1] || 'Continue';
   return `<div class="cs act grant"><textarea rows="1" placeholder="Note" enterkeyhint="done"></textarea><button class="ok" data-op="grant:${id}" onclick="grantCard('${id}', this)">${label}</button></div>`;
 }
-function queuedBlockingHtml(blockedBy, blocks, byId) {
-  const parts = [];
-  if (blockedBy.length) {
-    const items = blockedBy.map(id => {
-      const o = byId.get(id);
-      const [word, tone] = o ? faceStage(o) : ['Missing', 's-ask'];
-      return `<li><span class="q-dep-t">${esc(o ? o.task.title : id)}</span>${word ? `<span class="q-dep-s ${tone}">${esc(word)}</span>` : ''}</li>`;
-    }).join('');
-    parts.push(`<div class="q-dep is-blocker"><span class="q-dep-k">Blocked by</span><ul class="q-dep-list">${items}</ul></div>`);
-  }
-  if (blocks.length) {
-    const items = blocks.map(id => {
-      const o = byId.get(id);
-      return `<li><span class="q-dep-t">${esc(o ? o.task.title : id)}</span></li>`;
-    }).join('');
-    parts.push(`<div class="q-dep"><span class="q-dep-k">Blocks</span><ul class="q-dep-list">${items}</ul></div>`);
-  }
-  return parts.length ? `<div class="q-deps">${parts.join('')}</div>` : '';
-}
 function renderCard(c, byId) {
   const t = c.task, s = c.state;
   const open = `onclick="onCardClick(event, '${esc(t.id)}')"`;
   const asks = c.column === 'you' && needsYou(c);
   if (!asks && c.column !== 'in_flight' && c.column !== 'done') {
-    if (c.column === 'queued') {
-      const blockedBy = c.blocked_by || [];
-      const blocks = c.blocks || [];
-      const rowCls = blockedBy.length ? 'row blocked' : 'row';
-      const why = c.waiting ? `<div class="meta">${esc(c.waiting)}</div>` : '';
-      const deps = queuedBlockingHtml(blockedBy, blocks, byId);
-      return `<article class="${rowCls}" ${open}><div class="title">${esc(t.title)}</div>${metaHtml(c)}${why}${deps}</article>`;
-    }
-    return `<article class="row" ${open}><div class="title">${esc(t.title)}</div>${metaHtml(c)}</article>`;
+    const why = c.column === 'queued' ? waitingText(c, byId) : '';
+    return `<article class="row" ${open}><div class="title">${esc(t.title)}</div>${metaHtml(c)}${why ? `<div class="meta why">${esc(why)}</div>` : ''}</article>`;
   }
   const [word, tone] = faceStage(c);
   const spent = spentTotal(c);
