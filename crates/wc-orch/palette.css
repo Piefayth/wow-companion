@@ -1,0 +1,68 @@
+/* The board's only colors; every page served by `serve.rs` links this file and names nothing else.
+   A color is a hue crossed with a role. Neutrals are one cool hue on a lightness ladder. Each
+   intent (ok, warn, bad, accent) and label hue takes the same six roles, so every intent carries
+   the same visual weight in each role:
+     solid  dots, bars, rings          text  status words on surfaces
+     ink    text on its own wash       edge  borders
+     wash   tinted panels              fill  pressed or primary controls */
+:root {
+  color-scheme: dark;
+
+  --neutral-h: 260;
+  --sunk:        oklch(16% .012 var(--neutral-h));
+  --bg:          oklch(18% .012 var(--neutral-h));
+  --surface:     oklch(21.5% .018 var(--neutral-h));
+  --raised:      oklch(24.5% .02 var(--neutral-h));
+  --line-soft:   oklch(26.5% .022 var(--neutral-h));
+  --line:        oklch(30% .026 var(--neutral-h));
+  --line-strong: oklch(39% .035 var(--neutral-h));
+  --faint:       oklch(54% .037 var(--neutral-h));
+  --muted:       oklch(70.5% .032 var(--neutral-h));
+  --soft:        oklch(87% .025 var(--neutral-h));
+  --text:        oklch(94% .014 var(--neutral-h));
+  --paper:       oklch(100% 0 0);
+  --scrim:       oklch(0% 0 0 / .65);
+  --shadow:      oklch(0% 0 0 / .4);
+
+  /* Role ladders: lightness and chroma, shared by every hue. */
+  --solid-lc: 74% .15;
+  --text-lc:  85% .11;
+  --ink-lc:   92% .05;
+  --edge-lc:  42% .075;
+  --wash-lc:  24% .035;
+  --fill-lc:  33% .065;
+
+  --ok-h: 162; --warn-h: 82; --bad-h: 18; --accent-h: 254;
+  --cyan-h: 207; --teal-h: 176; --purple-h: 294;
+
+  --ok:     oklch(var(--solid-lc) var(--ok-h));
+  --ok-text: oklch(var(--text-lc) var(--ok-h));
+  --ok-ink:  oklch(var(--ink-lc) var(--ok-h));
+  --ok-edge: oklch(var(--edge-lc) var(--ok-h));
+  --ok-wash: oklch(var(--wash-lc) var(--ok-h));
+  --ok-fill: oklch(var(--fill-lc) var(--ok-h));
+
+  --warn:      oklch(var(--solid-lc) var(--warn-h));
+  --warn-text: oklch(var(--text-lc) var(--warn-h));
+  --warn-ink:  oklch(var(--ink-lc) var(--warn-h));
+  --warn-edge: oklch(var(--edge-lc) var(--warn-h));
+  --warn-wash: oklch(var(--wash-lc) var(--warn-h));
+
+  --bad:      oklch(var(--solid-lc) var(--bad-h));
+  --bad-text: oklch(var(--text-lc) var(--bad-h));
+  --bad-ink:  oklch(var(--ink-lc) var(--bad-h));
+  --bad-edge: oklch(var(--edge-lc) var(--bad-h));
+  --bad-wash: oklch(var(--wash-lc) var(--bad-h));
+  --bad-fill: oklch(var(--fill-lc) var(--bad-h));
+
+  --accent:      oklch(var(--solid-lc) var(--accent-h));
+  --accent-text: oklch(var(--text-lc) var(--accent-h));
+  --accent-ink:  oklch(var(--ink-lc) var(--accent-h));
+  --accent-edge: oklch(var(--edge-lc) var(--accent-h));
+  --accent-wash: oklch(var(--wash-lc) var(--accent-h));
+  --accent-fill: oklch(var(--fill-lc) var(--accent-h));
+
+  --cyan-text:   oklch(var(--text-lc) var(--cyan-h));
+  --teal-text:   oklch(var(--text-lc) var(--teal-h));
+  --purple-text: oklch(var(--text-lc) var(--purple-h));
+}
