@@ -148,9 +148,9 @@ do
     -- In reverse the same ray ends underneath a higher deck. A gap
     -- mid-flight also breaks continuity even if the endpoints line up.
     assert(T.Sight(1, landing, x, y, sx, sy))
-    assert(not T.Fall(landing)(sx, sy, false))
+    assert(not T.Fall(landing, x, y)(sx, sy, false))
     local start = assert(T.Locate(1, sx, sy, sz))
-    local fall = T.Fall(start)
+    local fall = T.Fall(start, sx, sy)
     assert(not T.Sight(1, start, sx, sy, 1962, -4754))
     fall(1962, -4754, true)
     assert(not fall(x, y, false))

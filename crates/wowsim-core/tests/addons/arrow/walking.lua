@@ -21,6 +21,7 @@ function measure(id)
     local p, runner = Player, Made[#Made]
     p.cont, p.north, p.west, p.speed, p.z = dest.c, dest.x + 70, dest.y, 0, START_Z[id]
     PROVIDED.aim(3000, 0, 0, dest.name, {z=dest.z})
+    local a = WC.Arrow.Display()
     local function frame()
         ARROW_FRAME:OnUpdate(1/60)
         if runner:IsShown() then runner:OnUpdate(1/60) end
@@ -34,8 +35,6 @@ function measure(id)
     local bgTurns, bgDone = 0, false
     WC.Background(function() bgTurns = bgTurns + 1; return bgDone end)
     p.speed = 7
-    local a
-    for i = 1, 80 do local k, v = debug.getupvalue(WC.Arrow.Display, i) if k == "aim" then a = v break end end
     local airborne
     for i=1, 60 do
         local hit = airborne or ROUTES[#ROUTES].lines[1].pts[1]
@@ -53,6 +52,7 @@ function measure(id)
         local w0 = WORK_INSTRUCTIONS()
         frame()
         local fw = WORK_INSTRUCTIONS() - w0
+        assert(ROUTES[#ROUTES].lines, ("%s: route lost on step %d at %.3f, %.3f"):format(dest.name, i, p.north, p.west))
         totalWork = totalWork + fw
         if fw > peakFrame then peakFrame = fw end
     end

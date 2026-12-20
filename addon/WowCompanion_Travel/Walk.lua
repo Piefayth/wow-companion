@@ -108,8 +108,8 @@
 --                          corridor followed as Detour's dtPathCorridor is: its header, at the function
 --   T.Sight(c, at, x, y, tx, ty, res, to)  whether the straight line from x, y on place at to tx, ty lies on the mesh
 --                          at one speed (Detour's raycast): its header, at the function
---   T.Fall(start)          returns a tracker for successive (x, y, falling) observations. Only a landing can
---                          return a place, and only over uninterrupted ground with no higher floor.
+--   T.Fall(start, x, y)    track successive (x, y, falling) observations from the last grounded pose.
+--                          Returns a place on landing over continuous ground or across a verified drop.
 --   T.Mesh                 the reader's own (an ADT read, a polygon's neighbours and drops), for crates/wc-nav/tests/nav/walkmaps.rs
 --   T.CELL, T.CELLS        the Compendium's cell (4.17 yd) and an ADT's cells a side (128)
 local T = WC.Travel
@@ -1877,6 +1877,18 @@ local function finishAt(W,n,via,g)
 	end
 end
 
+local function dropTakeoff(A,k)
+	return A.x0 + A.tz[k]*CS, A.y0 + A.tx[k]*CS
+end
+
+local function landingCell(A,k)
+	return floor(A.lx[k])%CELLS, floor(A.lz[k])%CELLS
+end
+
+local function dropLanding(lk,cx,cz)
+	return (31-floor(lk/64))*TILE+(cz+0.5)*CS, (31-lk%64)*TILE+(cx+0.5)*CS
+end
+
 local function descend(W,A,p,n,via)
 	if not (A.r0[1][p] or A.r0[2][p] or A.r0[3][p]) then return end
 	if not dropsOf(A,p) then error("invalid drop",0) end
@@ -1884,19 +1896,17 @@ local function descend(W,A,p,n,via)
 		local k0,k1 = A.r0[list][p],A.r1[list][p]
 		if k0 then
 			for k = k0,k1 do
-				local lk = A.lk[k]
-				local cx,cz = floor(A.lx[k])%CELLS,floor(A.lz[k])%CELLS
-				local land = lk*65536+A.lq[k]
+				local cx,cz = landingCell(A,k)
+				local land = A.lk[k]*65536+A.lq[k]
 				local id = (land*CELLS+cx)*CELLS+cz
 				local v = W.landings[id]
 				if not v then
-					local x = (31-floor(lk/64))*TILE+(cz+0.5)*CS
-					local y = (31-lk%64)*TILE+(cx+0.5)*CS
+					local x,y = dropLanding(A.lk[k],cx,cz)
 					v = point(W,x,y,land)
 					W.landings[id] = v
 				end
 				if v[9] ~= 0 then
-					local tx,ty = A.x0+A.tz[k]*CS,A.y0+A.tx[k]*CS
+					local tx,ty = dropTakeoff(A,k)
 					local dx,dy = tx-n[1],ty-n[2]
 					local ex,ey = v[1]-tx,v[2]-ty
 					local g = n[6]+(sqrt(dx*dx+dy*dy)+sqrt(ex*ex+ey*ey))*W.sr
@@ -2128,7 +2138,7 @@ local function straighten(W, chain, vias, pace)
 		elseif idx < #chain then
 			-- Only the sampled midpoint has a verified landing.
 			local A, k = W.adtOf(floor(via / 65536)), n[5]
-			local takeoff = { A.x0 + A.tz[k]*CS, A.y0 + A.tx[k]*CS }
+			local takeoff = { dropTakeoff(A,k) }
 			local nx, ny = n[1], n[2]
 			items[#items + 1] = { "P", takeoff, takeoff, sp, via, false, drop = true }
 			items[#items + 1] = { "F", nx, ny, nil, true, run, node = idx }
@@ -3078,19 +3088,38 @@ function T.InPassage(at, x, y, link, z, ze, crossing)
 	return false,floorZ,t
 end
 
--- Trace the surface below the flight without moving the walk's front. A gap,
--- an unobserved crossing or a purely vertical fall leaves no track to follow.
-function T.Fall(start)
-	local c, at = start.c, start
-	return function(x, y, falling)
-		if not at then return end
-		if x ~= at.x or y ~= at.y then
-			local open, _, a, p = T.Sight(c, at, at.x, at.y, x, y)
-			if not open then at = nil return end
-			if at == start then at = {c=c, dataset=start.dataset} end
-			at.a, at.p, at.x, at.y = a, p, x, y
+-- Test the observed endpoints in world yards. Projecting a takeoff onto its
+-- polygon and back can move it off the sampled edge through rounding.
+local function crossedDrop(start, sx, sy, x, y)
+	local A, p = adt(start.c, T.Maps[start.c], start.a), start.p
+	if type(A) ~= "table" or not dropsOf(A,p) then return end
+	for list = 1, 3 do
+		for k = A.r0[list][p] or 1, A.r1[list][p] or 0 do
+			local tx, ty = dropTakeoff(A,k)
+			if sx == tx and sy == ty then
+				local lx, ly = dropLanding(A.lk[k], landingCell(A,k))
+				if x == lx and y == ly then
+					return {c=start.c,dataset=start.dataset,a=A.lk[k],p=A.lq[k],x=x,y=y}
+				end
+			end
 		end
-		if falling or at == start or at.dataset ~= T.Dataset(c) then return end
+	end
+end
+
+-- Trace the ground under the flight without moving the walk's front.
+function T.Fall(start, sx, sy)
+	local c = start.c
+	local at = not start.gap and start.x == sx and start.y == sy and start or nil
+	return function(x, y, falling)
+		if at and (x ~= at.x or y ~= at.y) then
+			local open, _, a, p = T.Sight(c, at, at.x, at.y, x, y)
+			if open then
+				if at == start then at = {c=c, dataset=start.dataset} end
+				at.a, at.p, at.x, at.y = a, p, x, y
+			else at = nil end
+		end
+		if falling or at == start or start.dataset ~= T.Dataset(c) then return end
+		if not at then return crossedDrop(start, sx, sy, x, y) end
 		-- A jump can put the player on a deck above the traced surface.
 		local A = adt(c, T.Maps[c], at.a, nil, true)
 		if not A or A == "fail" then return end
@@ -3240,17 +3269,13 @@ function T.Steer(walk, at, x, y)
 					local A, p = polyAt(C.inst, key)
 					if A and not A.pw[p] and (A.r0[1][p] or A.r0[2][p] or A.r0[3][p]) and dropsOf(A, p) then
 						local bestD2, blx, bly, bfp
-						local lxA, lzA, lkA, lqA = A.lx, A.lz, A.lk, A.lq
 						for list = 1, 3 do
 							local k0, k1 = A.r0[list][p], A.r1[list][p]
 							if k0 then
 								for dk = k0, k1 do
-									local lk, lq = lkA[dk], lqA[dk]
-									local hit = placeOf(C, lk * 65536 + lq)
+									local hit = placeOf(C, A.lk[dk] * 65536 + A.lq[dk])
 									if hit and (not maxFp or hit <= maxFp) then
-										local cx, cz = floor(lxA[dk]) % CELLS, floor(lzA[dk]) % CELLS
-										local lx = (31 - floor(lk / 64)) * TILE + (cz + 0.5) * CS
-										local ly = (31 - lk % 64) * TILE + (cx + 0.5) * CS
+										local lx, ly = dropLanding(A.lk[dk], landingCell(A,dk))
 										local d2 = (lx - sx) ^ 2 + (ly - sy) ^ 2
 										if not bestD2 or d2 < bestD2 then bestD2, blx, bly, bfp = d2, lx, ly, hit end
 									end
@@ -3438,7 +3463,7 @@ local function localFloor(J, get, pin, at, tile, candidates, straight)
 		end
 		for list = 1, 3 do
 			for k = A.r0[list][p] or 1, A.r1[list][p] or 0 do
-				local x, y = A.x0 + A.tz[k]*CS, A.y0 + A.tx[k]*CS
+				local x, y = dropTakeoff(A,k)
 				if inside(x,y,x,y) then add(A.lk[k]*65536 + A.lq[k], false) end
 			end
 		end

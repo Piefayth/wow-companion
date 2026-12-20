@@ -1462,12 +1462,11 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 	end
 	if not known(falling) then return suspend() end
 	if falling or aim.why == "falling" then
-		-- A takeoff breaks contact. Keep only a continuous surface trace from
-		-- the last grounded observation, never a position measured in the air.
+		-- Only the last grounded pose can establish the start of a fall.
 		if aim.why ~= "falling" then
 			local at = liveAt(aim)
-			if at and at.c == cont and at.x == was.north and at.y == was.west and not at.gap then
-				aim.fall = WC.Travel.Fall(at)
+			if at and at.c == cont and at.x and at.y then
+				aim.fall = WC.Travel.Fall(at, was.north, was.west)
 			end
 			aim.z,aim.ze,aim.floorQuery,aim.floorWait,aim.height,aim.heightWhy = nil,nil,nil,nil,nil,nil
 			if not aim.way then aim.search,aim.want = nil,true end
