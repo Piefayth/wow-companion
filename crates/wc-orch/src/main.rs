@@ -115,6 +115,19 @@ enum Cmd {
         #[arg(long)]
         player: bool,
     },
+    /// Edit an existing card's title and/or brief (`specs/<id>.md` if present, otherwise `notes`).
+    Edit {
+        id: String,
+        /// New card title (non-empty).
+        #[arg(long)]
+        title: Option<String>,
+        /// New brief text (empty string clears it).
+        #[arg(long, conflicts_with = "brief_file")]
+        brief: Option<String>,
+        /// Read the new brief text from a file (or `-` for stdin).
+        #[arg(long, conflicts_with = "brief")]
+        brief_file: Option<PathBuf>,
+    },
     Priority { id: String, priority: String },
     /// Which agents and models work and review a card.
     Assign {
@@ -299,6 +312,23 @@ fn main() -> Result<()> {
             let id = commands::enqueue(&store, &title, &priority, notes, &staged, &depends_on, parked, player)
                 .inspect_err(|_| staged.iter().for_each(|n| store.discard_staged(n)))?;
             println!("{id}");
+        }
+        Cmd::Edit { id, title, brief, brief_file } => {
+            let brief = match (brief, brief_file) {
+                (Some(b), None) => Some(b),
+                (None, Some(path)) => {
+                    let text = if path.as_os_str() == "-" {
+                        let mut buf = String::new();
+                        std::io::Read::read_to_string(&mut std::io::stdin(), &mut buf).context("reading brief from stdin")?;
+                        buf
+                    } else {
+                        std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?
+                    };
+                    Some(text)
+                }
+                _ => None,
+            };
+            commands::edit_brief(&store, &id, title.as_deref(), brief.as_deref())?;
         }
         Cmd::Priority { id, priority } => commands::set_priority(&store, &id, &priority)?,
         Cmd::Assign { id, roles } => commands::assign(&store, &id, &roles.into())?,
