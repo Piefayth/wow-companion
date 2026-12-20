@@ -167,7 +167,7 @@ fn scale() {
     let mut g = world(json!([]));
     g.exec(sv.as_str().unwrap());
     let base = g.0.snapshot();
-    g.exec("C.journal.before=HarvestDB.seq useClock() OLD=HarvestDB.seq trap() scaleRestore()");
+    g.exec(&format!("scaleRestore({})", wowsim_core::vm::INSTRUCTIONS_PER_MS));
     g.0.restore(&base);
     g.exec("scaleAppend() commit() trap() useClock() scaleSuffix()");
 }

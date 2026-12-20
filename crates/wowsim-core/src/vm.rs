@@ -17,6 +17,9 @@ use std::{
     time::Instant,
 };
 
+/// Lua instructions per simulated millisecond on the VM's debugprofilestop clock.
+pub const INSTRUCTIONS_PER_MS: i64 = 1 << 17;
+
 /// Complete, exact-by-construction snapshot of the Lua 5.1.5 VM arena and all Rust host state.
 pub struct Snapshot {
     arena: ArenaSnapshot,
@@ -413,11 +416,10 @@ impl Simulator {
                 crate::alloc::install(l);
 
                 ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"WOWSIM_WALL_MS", wowsim_wall_ms);
-                ffi::load_host_chunk(
-                    l,
-                    b"debug.counter() local instr = debug.instructions function debugprofilestop() return instr() / 131072 end",
-                    "@clock.lua",
-                )?;
+                let clock = format!(
+                    "debug.counter() local instr = debug.instructions function debugprofilestop() return instr() / {INSTRUCTIONS_PER_MS} end"
+                );
+                ffi::load_host_chunk(l, clock.as_bytes(), "@clock.lua")?;
                 ffi::pcall(l, 0, 0)?;
                 install_encoding(l)?;
                 ffi::load_host_chunk(l, include_bytes!("settle.lua"), "@settle.lua")?;

@@ -2,10 +2,10 @@ mod slice;
 
 use super::*;
 use std::sync::LazyLock;
+pub(super) use wowsim_core::vm::INSTRUCTIONS_PER_MS as PER_MS;
 
-pub(super) const PER_MS: i64 = 1 << 17;
 #[cfg(test)]
-const BUDGET: i64 = 1000 * PER_MS / 60;
+pub(super) const BUDGET: i64 = 1000 * PER_MS / 60;
 const REFERENCE: usize = 60;
 #[cfg(test)]
 const TAB: &str = "tab.r1.compendium-counter";

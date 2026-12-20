@@ -74,7 +74,7 @@ fn stream_with_unit_stats(stats: bool) {
             let row =
                 s.lua("local n=debug.instructions() local _,ms=WC.Perf.Used('Link stream') return {n,ms,Delivered()}");
             frame_peak = frame_peak.max(row[0].as_i64().unwrap() - before);
-            peak = peak.max((row[1].as_f64().unwrap() * 131072.) as i64);
+            peak = peak.max((row[1].as_f64().unwrap() * latency::PER_MS as f64) as i64);
             if delivered.is_some() {
                 assert_eq!(row[2], true);
             }
@@ -89,7 +89,7 @@ fn stream_with_unit_stats(stats: bool) {
         }
         assert!(settled, "stream delivery did not stabilize");
         assert!(
-            0 < peak && peak <= frame_peak && frame_peak <= 1000 * 131072 / 60,
+            0 < peak && peak <= frame_peak && frame_peak <= latency::BUDGET,
             "{peak} {frame_peak}"
         );
         s.lua("assert(WC.Panel.Title('')=='Raid Supplies')");
