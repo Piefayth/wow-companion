@@ -14,7 +14,7 @@
 //! for `Released`. A release clears the running job and preserves the retry state. Other writers
 //! can keep moving base and repeat `Launched(Merge) → Released` indefinitely. Termination assumes
 //! jobs are scheduled and resolved and that releases eventually cease. Launches have no fixed bound.
-use crate::model::Gate;
+use crate::model::{Gate, Setup};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -298,11 +298,9 @@ pub struct EffectsState {
     pub contribution: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub landed: Option<String>,
-    /// Every member carries the whole batch decision, including on a setup retry.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub install_addons: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub after_merge_owed: bool,
+    /// Conditions selected for the whole landing. A nonempty selection requires setup before Apply.
+    #[serde(skip_serializing_if = "Setup::is_empty")]
+    pub setup: Setup,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after_merge_ok: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -318,6 +316,12 @@ pub struct RevisionState {
     pub revision: Revision,
     pub votes: BTreeMap<Gate, GateVote>,
     pub effects: EffectsState,
+}
+
+impl EffectsState {
+    fn setup_pending(&self) -> bool {
+        !self.setup.is_empty() && self.after_merge_ok != Some(true)
+    }
 }
 
 impl RevisionState {
@@ -369,10 +373,8 @@ pub enum Outcome {
     Merged {
         commit: String,
         contribution: String,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        after_merge: bool,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        install_addons: bool,
+        #[serde(flatten)]
+        setup: Setup,
     },
     /// The merge of a batch of `size` cards failed to merge, check or land.
     MergeFailed { size: usize, report: String, log: String },
@@ -787,9 +789,7 @@ impl TaskState {
                     return;
                 }
                 let answered = answer.as_deref().map(str::trim).filter(|a| !a.is_empty());
-                let pending_after_merge = self
-                    .current_revision()
-                    .is_some_and(|r| r.effects.after_merge_owed && r.effects.after_merge_ok != Some(true));
+                let pending_after_merge = self.current_revision().is_some_and(|r| r.effects.setup_pending());
                 let retry_after_merge = matches!(self.stage, Stage::Decide { .. }) && answered.is_none() && pending_after_merge;
                 match &self.stage {
                     Stage::Done { landed, applied } => {
@@ -1013,12 +1013,11 @@ impl TaskState {
                 self.review_session.record_turn(session, &self.slot, self.answers.len(), attachments, spec_hash.as_deref());
                 self.spend(Stage::Gate { gate: Gate::Review }, "The reviewer gave no verdict and no tries are left.".into());
             }
-            Outcome::Merged { commit, contribution, after_merge, install_addons } => {
+            Outcome::Merged { commit, contribution, setup } => {
                 if let Some(cur) = self.revisions.last_mut() {
                     cur.effects.landed = Some(commit.clone());
                     cur.effects.contribution = Some(contribution.clone());
-                    cur.effects.install_addons = *install_addons;
-                    cur.effects.after_merge_owed = *after_merge || *install_addons;
+                    cur.effects.setup = setup.clone();
                 }
                 self.advance();
             }
@@ -1100,7 +1099,7 @@ impl TaskState {
             self.stage = Stage::Effect { effect: EffectKind::Merge };
             return;
         }
-        if rev.effects.after_merge_owed && rev.effects.after_merge_ok != Some(true) {
+        if rev.effects.setup_pending() {
             self.stage = Stage::Effect { effect: EffectKind::AfterMerge };
             return;
         }
@@ -1317,9 +1316,9 @@ mod tests {
             ],
             JobKind::Merge => {
                 let mut v = Vec::new();
-                for after_merge in [false, true] {
-                    for install_addons in [false, true] {
-                        v.push(Outcome::Merged { commit: "c".into(), contribution: "c".into(), after_merge, install_addons });
+                for always in [false, true] {
+                    for matched in [BTreeSet::new(), BTreeSet::from([vec!["data/".into()]])] {
+                        v.push(Outcome::Merged { commit: "c".into(), contribution: "c".into(), setup: Setup { always, matched } });
                     }
                 }
                 for size in 1..=4 {
@@ -1375,7 +1374,7 @@ mod tests {
                     r.votes.insert(g, if g == Gate::Player { GateVote::PlayerApproved } else { pass() });
                 }
                 r.effects.landed = Some("c".into());
-                r.effects.after_merge_owed = true;
+                r.effects.setup.always = true;
             }
             Stage::Effect { effect: EffectKind::Apply } => {
                 for &g in &gates {
@@ -1482,7 +1481,7 @@ mod tests {
         let rules = rules_for(true, true);
         for s in all_states(&rules) {
             for e in [
-                Event::Finished { job: "other".into(), outcome: Outcome::Merged { commit: "c".into(), contribution: "c".into(), after_merge: false, install_addons: false }, tokens: 0 },
+                Event::Finished { job: "other".into(), outcome: Outcome::Merged { commit: "c".into(), contribution: "c".into(), setup: Default::default() }, tokens: 0 },
                 Event::Lost { job: "other".into(), tokens: 0 },
                 Event::Released { job: "other".into() },
             ] {
@@ -1518,7 +1517,7 @@ mod tests {
                     (true, true, false) => &[Checks, Review],
                     (true, true, true) => &[Checks, Review, Player],
                 };
-                for after_merge in [false, true] {
+                for always in [false, true] {
                     let mut s = TaskState::granted(3);
                     let mut seq = 0u32;
                     let mut visited = Vec::new();
@@ -1566,7 +1565,7 @@ mod tests {
                                         attachments: vec![],
                                         spec_hash: None,
                                     },
-                                    JobKind::Merge => Outcome::Merged { commit: "m1".into(), contribution: "m1".into(), after_merge, install_addons: false },
+                                    JobKind::Merge => Outcome::Merged { commit: "m1".into(), contribution: "m1".into(), setup: Setup { always, ..Default::default() } },
                                     JobKind::AfterMerge => Outcome::AfterMerged { ok: true, output: "ok".into(), log: "l".into() },
                                     JobKind::Apply => Outcome::Applied(ApplyResult { revision: rev_id, at: if change { "m1" } else { "b" }.into(), ok: true, output: "applied".into(), log: "l".into() }),
                                 };
@@ -1743,18 +1742,18 @@ mod tests {
         s.apply(&Event::Approved { revision: "rev1".into() });
         assert_eq!(s.stage, Stage::Effect { effect: EffectKind::Merge });
 
-        let merged = |after_merge, install_addons| {
+        let merged = |setup| {
             let mut state = s.clone();
             state.apply(&Event::Launched { job: "m1".into(), kind: JobKind::Merge, slot: "merge".into() });
-            let outcome = Outcome::Merged { commit: "m1".into(), contribution: "m1".into(), after_merge, install_addons };
+            let outcome = Outcome::Merged { commit: "m1".into(), contribution: "m1".into(), setup };
             state.apply(&Event::Finished { job: "m1".into(), outcome, tokens: 0 });
             state
         };
-        assert_eq!(merged(false, false).stage, Stage::Effect { effect: EffectKind::Apply });
-        assert_eq!(merged(true, false).stage, Stage::Effect { effect: EffectKind::AfterMerge });
-        assert_eq!(merged(false, true).stage, Stage::Effect { effect: EffectKind::AfterMerge });
-
-        let mut failed = merged(true, true);
+        assert_eq!(merged(Setup::default()).stage, Stage::Effect { effect: EffectKind::Apply });
+        assert_eq!(merged(Setup { always: true, ..Default::default() }).stage, Stage::Effect { effect: EffectKind::AfterMerge });
+        let setup = Setup { always: false, matched: BTreeSet::from([vec!["data/".into()]]) };
+        let mut failed = merged(setup.clone());
+        assert_eq!(failed.stage, Stage::Effect { effect: EffectKind::AfterMerge });
         failed.apply(&Event::Launched { job: "am1".into(), kind: JobKind::AfterMerge, slot: "after-merge".into() });
         failed.apply(&Event::Finished { job: "am1".into(), outcome: Outcome::AfterMerged { ok: false, output: "bootstrap failed".into(), log: "am1.log".into() }, tokens: 0 });
         assert!(matches!(&failed.stage, Stage::Decide { reason } if reason.contains("bootstrap failed")));
@@ -1763,7 +1762,7 @@ mod tests {
         // Grant without answer retries AfterMerge; succeeding advances to Apply.
         failed.apply(&Event::Granted { tries: 3, answer: None });
         assert_eq!(failed.stage, Stage::Effect { effect: EffectKind::AfterMerge });
-        assert!(failed.current_revision().unwrap().effects.install_addons);
+        assert_eq!(failed.current_revision().unwrap().effects.setup, setup);
         failed.apply(&Event::Launched { job: "am2".into(), kind: JobKind::AfterMerge, slot: "after-merge".into() });
         failed.apply(&Event::Finished { job: "am2".into(), outcome: Outcome::AfterMerged { ok: true, output: "ok".into(), log: "am2.log".into() }, tokens: 0 });
         assert_eq!(failed.stage, Stage::Effect { effect: EffectKind::Apply });
@@ -1810,7 +1809,7 @@ mod tests {
                     tokens: 0,
                 },
                 Event::Launched { job: "j4".into(), kind: JobKind::Merge, slot: "merge".into() },
-                Event::Finished { job: "j4".into(), outcome: Outcome::Merged { commit: "m1".into(), contribution: "m1".into(), after_merge: false, install_addons: false }, tokens: 0 },
+                Event::Finished { job: "j4".into(), outcome: Outcome::Merged { commit: "m1".into(), contribution: "m1".into(), setup: Default::default() }, tokens: 0 },
             ],
         );
         assert_eq!(s.stage, Stage::Done { landed: Some("m1".into()), applied: None });
@@ -1903,9 +1902,11 @@ mod tests {
     #[test]
     fn event_tokens_round_trip_and_older_entries_default_to_zero() {
         let old_fin: Event = serde_json::from_str(r#"{"event":"finished","job":"1","outcome":{"outcome":"merged","commit":"abc","contribution":"abc"}}"#).unwrap();
-        assert_eq!(old_fin, Event::Finished { job: "1".into(), outcome: Outcome::Merged { commit: "abc".into(), contribution: "abc".into(), after_merge: false, install_addons: false }, tokens: 0 });
+        assert_eq!(old_fin, Event::Finished { job: "1".into(), outcome: Outcome::Merged { commit: "abc".into(), contribution: "abc".into(), setup: Default::default() }, tokens: 0 });
         assert!(!serde_json::to_string(&old_fin).unwrap().contains("tokens"));
         assert!(!serde_json::to_string(&old_fin).unwrap().contains("after_merge"));
+        let unconditional: Outcome = serde_json::from_str(r#"{"outcome":"merged","commit":"abc","contribution":"abc","after_merge":true}"#).unwrap();
+        assert!(matches!(unconditional, Outcome::Merged { setup, .. } if setup.always && setup.matched.is_empty()));
 
         let old_lost: Event = serde_json::from_str(r#"{"event":"lost","job":"1"}"#).unwrap();
         assert_eq!(old_lost, Event::Lost { job: "1".into(), tokens: 0 });
