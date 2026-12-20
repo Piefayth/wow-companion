@@ -34,8 +34,8 @@
   }
   @media (hover: hover) { button:hover { border-color: #3a4659; } }
   button:disabled { opacity: .5; cursor: progress; }
-  /* A press shows on touch-down (iOS needs the touchstart listener in the script); aria-busy marks a press still being carried out
-     (set only by syncBusy). Busy text uses text-fill-color, which no variant sets, so every button hides its label the same way. */
+  /* A press shows on touch-down (iOS needs the touchstart listener in the script); aria-busy, set only by syncBusy, marks the
+     press or card open still being carried out. Busy text uses text-fill-color, which no variant sets, so every button hides its label the same way. */
   button:active:not(:disabled) { transform: scale(.96); filter: brightness(1.3); }
   .card:active:not(:has(button:active, textarea:active)), .row:active:not(:has(button:active)),
   .say:active, summary:active { background: var(--line-soft); }
@@ -483,7 +483,7 @@
   </div>
   <div id="pausedBanner" class="banner" hidden>
     <span id="pausedText"></span>
-    <button class="ok" data-op="pause" onclick="postAction('/api/resume', null, this)">Resume</button>
+    <button class="ok" data-op="pause" onclick="act(this, '/api/resume')">Resume</button>
   </div>
   <div id="holdBanner" class="banner" hidden><span id="holdText"></span></div>
 </header>
@@ -507,8 +507,8 @@
   </div>
   <div class="actions">
     <button onclick="toggleAdd()">Cancel</button>
-    <button data-op="add" onclick="submitAdd(this, true)">Add parked</button>
-    <button class="ok" data-op="add" onclick="submitAdd(this, false)">Add card</button>
+    <button data-op="add" data-pick="parked" onclick="submitAdd(this, true)">Add parked</button>
+    <button class="ok" data-op="add" data-pick="card" onclick="submitAdd(this, false)">Add card</button>
   </div>
 </div>
 
@@ -1541,9 +1541,9 @@ function openSettings(keepScroll) {
   const tk = st.tickets;
   const rows = [
     ['Launching', st.paused
-      ? `<button class="ok" data-op="pause" onclick="postAction('/api/resume', null, this)">Resume</button>`
-      : `<button data-op="pause" onclick="postAction('/api/pause', null, this)">Pause</button>`],
-    ['Slots', `<div class="slots"><button aria-label="Fewer slots" data-op="slots" onclick="setSlots(-1, this)">−</button><span><b>${slotsBusy(st)}</b> / <b>${st.slots}</b></span><button aria-label="More slots" data-op="slots" onclick="setSlots(1, this)">+</button></div>`],
+      ? `<button class="ok" data-op="pause" onclick="act(this, '/api/resume')">Resume</button>`
+      : `<button data-op="pause" onclick="act(this, '/api/pause')">Pause</button>`],
+    ['Slots', `<div class="slots"><button aria-label="Fewer slots" data-op="slots" data-pick="-1" onclick="setSlots(-1, this)">−</button><span><b>${slotsBusy(st)}</b> / <b>${st.slots}</b></span><button aria-label="More slots" data-op="slots" data-pick="1" onclick="setSlots(1, this)">+</button></div>`],
     ['CPU', tk ? `<b>${tk.held}</b> / ${tk.budget}${tk.admit ? '' : ' · low memory'}` : '–'],
     ['Base', esc(st.base_branch), true],
   ];
@@ -1660,43 +1660,50 @@ async function saveBrief(ev, id) {
     toast('Title cannot be empty', 'err');
     return;
   }
-  const btn = f.querySelector('button[type=submit]');
-  if (await postAction('/api/brief/' + encodeURIComponent(id), { title, brief: f.elements.brief.value }, btn, true)) {
-    toggleBriefEdit(false);
-    await reloadCard(id);
+  const view = sheetView;
+  await press(f.querySelector('button[type=submit]'), async () => {
+    if (!await send('/api/brief/' + encodeURIComponent(id), { title, brief: f.elements.brief.value })) return;
     toast('Saved brief');
-  }
+    if (view !== sheetView) return;
+    toggleBriefEdit(false);
+    await reloadCard(view);
+  });
 }
 
 // Opening a card keeps whatever the sheet shows (and its drafts) until the card arrives; from the board it shows a loading sheet at once.
-// Each open takes a new number, so only the latest open lands, and only on the view it started from.
-let cardNav = 0;
-function openCard(id) {
+// nav is the one open in flight: a newer open replaces it, only it may land, only on the view it started from, and while it is
+// pending a second press on the same card in that view does nothing.
+let nav = null;
+async function openCard(id) {
   const modal = document.getElementById('sheet');
-  return whileBusy(OP.open(id), async () => {
-    const nav = ++cardNav;
-    const loading = !modal.open;
-    if (loading) {
-      settingsOpen = false;
-      openCardId = null;
-      sheetView++;
-      const known = STATE.cards.find(x => x.task.id === id);
-      showSheet(known ? known.task.title : id, '<div class="loading" aria-busy="true"></div>');
-    }
-    const view = sheetView;
-    const current = () => modal.open && view === sheetView && nav === cardNav;
-    const data = await fetchCard(id, current, loading);
+  if (nav && nav.id === id && nav.view === sheetView && modal.open) return;
+  const loading = !modal.open;
+  if (loading) {
+    settingsOpen = false;
+    openCardId = null;
+    sheetView++;
+    const known = STATE.cards.find(x => x.task.id === id);
+    showSheet(known ? known.task.title : id, `<div class="loading" data-op="${esc(OP.open(id))}"></div>`);
+  }
+  const mine = nav = { id, view: sheetView };
+  syncBusy();
+  try {
+    const data = await fetchCard(id, () => nav === mine && modal.open && mine.view === sheetView, loading);
     if (!data) return;
     sheetView++;
     showCardSheet(data, false);
-  });
+  } finally {
+    if (nav === mine) nav = null;
+    syncBusy();
+  }
 }
-// Re-renders the card the sheet shows, keeping drafts and scroll; dropped if the sheet moved on meanwhile.
-async function reloadCard(id) {
+// Re-renders the card shown in `view`, keeping drafts and scroll; only the latest reload lands, and only if the sheet still shows that view.
+let reloadReq = 0;
+async function reloadCard(view) {
   const modal = document.getElementById('sheet');
-  if (!modal.open || openCardId !== id) return;
-  const view = sheetView;
-  const data = await fetchCard(id, () => modal.open && view === sheetView, false);
+  if (!modal.open || view !== sheetView || !openCardId) return;
+  const req = ++reloadReq;
+  const data = await fetchCard(openCardId, () => modal.open && view === sheetView && req === reloadReq, false);
   if (data) showCardSheet(data, true);
 }
 async function fetchCard(id, current, closeOnFail) {
@@ -1750,7 +1757,7 @@ function showCardSheet(data, keep) {
   if (s.stage !== 'done') {
     settings += `<div class="fields"><label>Priority</label><div class="seg">${STATE.priorities.map(p => p === t.priority
       ? `<button class="on ${priClass(p)}" disabled>${p}</button>`
-      : `<button data-op="priority:${eid}" onclick="postAction('/api/priority/${eid}', { priority: '${p}' }, this)">${p}</button>`).join('')}</div></div>`;
+      : `<button data-op="priority:${eid}" data-pick="${p}" onclick="act(this, '/api/priority/${eid}', { priority: '${p}' })">${p}</button>`).join('')}</div></div>`;
     settings += `<div class="sub">Agents</div>${rolesForm(t, `/api/assign/${encodeURIComponent(t.id)}`)}`;
   } else {
     settings += fieldsHtml([['Worker', roleName(c, 'work')], ['Reviewer', t.reviewer ? roleName(c, 'review') : 'None']]);
@@ -1794,8 +1801,8 @@ function showCardSheet(data, keep) {
     const br = esc(t.branch || `orch/${t.id}`);
     const days = STATE.archive_days;
     const archNote = days ? `Archive hides it off the board (auto-deletes in ${days}d); Delete removes it, its outputs, and branch <code>${br}</code> now.` : `Archive hides it off the board; Delete removes it, its outputs, and branch <code>${br}</code> now.`;
-    const parkBtn = s.stage !== 'parked' ? `<button data-op="stop:${eid}" onclick="postAction('/api/stop/${eid}', null, this)">Park</button>` : '';
-    html += `<div class="stop-zone"><p>${archNote}</p>${parkBtn}<button data-op="archive:${eid}" onclick="postAction('/api/archive/${eid}', null, this)">Archive</button><button class="danger" data-op="delete:${eid}" onclick="deleteCard('${eid}', '${br}', this)">Delete…</button></div>`;
+    const parkBtn = s.stage !== 'parked' ? `<button data-op="stop:${eid}" onclick="act(this, '/api/stop/${eid}')">Park</button>` : '';
+    html += `<div class="stop-zone"><p>${archNote}</p>${parkBtn}<button data-op="archive:${eid}" onclick="act(this, '/api/archive/${eid}')">Archive</button><button class="danger" data-op="delete:${eid}" onclick="deleteCard('${eid}', '${br}', this)">Delete…</button></div>`;
   }
   settingsOpen = false;
   openCardId = t.id;
@@ -1838,66 +1845,74 @@ async function saveRoles(ev, url) {
   ev.preventDefault();
   const f = ev.target;
   const roles = { worker: f.worker.value, model: f.model.value, reviewer: f.reviewer.value, review_model: f.review_model.value };
-  await postAction(url, roles, f.querySelector('button'));
+  await act(f.querySelector('button'), url, roles);
 }
 
-// Work in flight, keyed by op. It is the only owner of busy: syncBusy derives aria-busy (and disabled, which blocks a second
-// press) for every element carrying a pending data-op, on each change and after every rerender, so rebuilt buttons stay busy.
+// Presses in flight: op (data-op, the set of controls that conflict) -> pick (data-pick, which of them was pressed). With nav, this
+// is all syncBusy reads: it disables every control of a pending op and marks the picked one (or the card being opened) aria-busy, on
+// each change and after every rerender, so rebuilt controls keep showing the press.
 const OP = { open: id => `open:${id}`, attach: id => `attach:${id}` };
 const pendingOps = new Map();
 function syncBusy() {
   for (const el of document.querySelectorAll('[data-op]')) {
-    const busy = pendingOps.has(el.dataset.op);
+    const op = el.dataset.op;
+    const held = pendingOps.has(op);
+    const busy = held ? pendingOps.get(op) === (el.dataset.pick || '') : Boolean(nav && nav.view === sheetView && op === OP.open(nav.id));
     if (busy) el.setAttribute('aria-busy', 'true');
     else el.removeAttribute('aria-busy');
-    if (el.tagName === 'BUTTON') el.disabled = busy;
+    if (el.tagName === 'BUTTON') el.disabled = held;
   }
 }
 new MutationObserver(syncBusy).observe(document.body, { childList: true, subtree: true });
-async function whileBusy(op, work) {
-  pendingOps.set(op, (pendingOps.get(op) || 0) + 1);
+async function whileBusy(op, pick, work) {
+  if (pendingOps.has(op)) return false;
+  pendingOps.set(op, pick);
   syncBusy();
   try {
     return await work();
   } finally {
-    const left = pendingOps.get(op) - 1;
-    if (left) pendingOps.set(op, left);
-    else pendingOps.delete(op);
+    pendingOps.delete(op);
     syncBusy();
   }
 }
-// The pressed button stays busy until its work, including the refreshed board, is done; a sheet action then closes the sheet
-// only if it still shows the view the press came from.
-function postAction(url, body, btn, keepOpen = false) {
-  const view = btn && btn.closest('#sheet') ? sheetView : null;
-  return whileBusy(btn && btn.dataset.op, async () => {
-    try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: body ? JSON.stringify(body) : '{}'
-      });
-      if (res.status === 401) { location.reload(); return false; }
-      if (!res.ok) { toast(`${url} failed: ${await errText(res)}`, 'err'); return false; }
-      await refresh();
-      if (!keepOpen && view === sheetView) document.getElementById('sheet').close();
-      return true;
-    } catch (e) {
-      toast(`${url} failed: ${e.message}`, 'err');
-      return false;
-    }
+// Everything work does, including refreshing the board and the sheet, happens while btn shows the press.
+const press = (btn, work) => whileBusy(btn.dataset.op, btn.dataset.pick || '', work);
+// Posts one action, then refreshes the board; true when it took.
+async function send(url, body) {
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : '{}'
+    });
+    if (res.status === 401) { location.reload(); return false; }
+    if (!res.ok) { toast(`${url} failed: ${await errText(res)}`, 'err'); return false; }
+    await refresh();
+    return true;
+  } catch (e) {
+    toast(`${url} failed: ${e.message}`, 'err');
+    return false;
+  }
+}
+// A press that sends one action; pressed in the sheet, it closes the sheet afterwards if the sheet still shows that view.
+function act(btn, url, body) {
+  const view = btn.closest('#sheet') ? sheetView : null;
+  return press(btn, async () => {
+    const ok = await send(url, body);
+    if (ok && view === sheetView) document.getElementById('sheet').close();
+    return ok;
   });
 }
 async function stopCard(id, btn) {
   if (!confirm(`Stop ${id}?\n\nIts job and everything it started are killed, and the card is parked.`)) return;
-  await postAction('/api/stop/' + encodeURIComponent(id), null, btn);
+  await act(btn, '/api/stop/' + encodeURIComponent(id));
 }
 async function deleteCard(id, branch, btn) {
   if (!confirm(`Permanently delete ${id}?\n\nRemoves the card, its journal/spec/feed, and deletes git branch ${branch}.`)) return;
-  await postAction('/api/delete/' + encodeURIComponent(id), null, btn);
+  await act(btn, '/api/delete/' + encodeURIComponent(id));
 }
 async function approveCard(id, revision, btn) {
-  await postAction('/api/approve/' + encodeURIComponent(id), { revision }, btn);
+  await act(btn, '/api/approve/' + encodeURIComponent(id), { revision });
 }
 async function grantCard(id, btn) {
   const ta = btn.closest('.grant').querySelector('textarea');
@@ -1907,12 +1922,12 @@ async function grantCard(id, btn) {
     toast('Tell it what needs to change first', 'err');
     return;
   }
-  await postAction('/api/grant/' + encodeURIComponent(id), answer ? { answer } : null, btn);
+  await act(btn, '/api/grant/' + encodeURIComponent(id), answer ? { answer } : null);
 }
 async function setSlots(delta, btn) {
   const slots = STATE.slots + delta;
   if (slots < 1) return;
-  await postAction('/api/slots', { slots }, btn);
+  await act(btn, '/api/slots', { slots });
 }
 async function errText(res) {
   const txt = await res.text();
@@ -2002,7 +2017,7 @@ async function submitAdd(btn, parked = false) {
   const notes = document.getElementById('addNotes').value.trim();
   if (!title) { document.getElementById('addTitle').focus(); return; }
   const player = document.getElementById('addPlayerOk').checked;
-  const ok = await whileBusy(btn.dataset.op, async () => {
+  const ok = await press(btn, async () => {
     const staged = [];
     try {
       for (const it of stagedAdd) {
@@ -2019,7 +2034,7 @@ async function submitAdd(btn, parked = false) {
     if (staged.length) body.staged = staged;
     if (stagedBlockers.length) body.depends_on = stagedBlockers;
     if (parked) body.parked = true;
-    return postAction('/api/enqueue', body, null);
+    return send('/api/enqueue', body);
   });
   if (!ok) return;
   document.getElementById('addTitle').value = '';
@@ -2038,16 +2053,21 @@ function addBlockerFromSelect(cardId, btn, reverse) {
   else blockCard(cardId, picked, btn);
 }
 async function changeBlocker(action, id, blocker, btn) {
-  const shown = openCardId;
-  if (await postAction(`/api/${action}/${encodeURIComponent(id)}`, { blocker }, btn, true) && shown) await reloadCard(shown);
+  const view = sheetView;
+  await press(btn, async () => {
+    if (await send(`/api/${action}/${encodeURIComponent(id)}`, { blocker })) await reloadCard(view);
+  });
 }
 const blockCard = (id, blocker, btn) => changeBlocker('block', id, blocker, btn);
 const unblockCard = (id, blocker, btn) => changeBlocker('unblock', id, blocker, btn);
 async function uploadCardFiles(files) {
   const id = openCardId;
   if (!id || !openCardCanAttach) return;
+  const op = OP.attach(id);
+  if (pendingOps.has(op)) { toast('Still adding images; add more when they finish', 'err'); return; }
   const list = [...(files || [])];
-  await whileBusy(OP.attach(id), async () => {
+  const view = sheetView;
+  await whileBusy(op, '', async () => {
     let uploaded = 0;
     for (const file of list) {
       try {
@@ -2060,22 +2080,15 @@ async function uploadCardFiles(files) {
     }
     if (uploaded) {
       await refresh();
-      await reloadCard(id);
+      await reloadCard(view);
     }
   });
 }
 async function detachCardImage(id, name, btn) {
   if (!confirm(`Remove ${name}?`)) return;
-  await whileBusy(btn.dataset.op, async () => {
-    try {
-      const res = await fetch(`/api/detach/${encodeURIComponent(id)}/${encodeURIComponent(name)}`, { method: 'POST' });
-      if (res.status === 401) { location.reload(); return; }
-      if (!res.ok) { toast(await errText(res), 'err'); return; }
-      await refresh();
-      await reloadCard(id);
-    } catch (e) {
-      toast(`Remove failed: ${e.message}`, 'err');
-    }
+  const view = sheetView;
+  await press(btn, async () => {
+    if (await send(`/api/detach/${encodeURIComponent(id)}/${encodeURIComponent(name)}`)) await reloadCard(view);
   });
 }
 function bindDropZone(el, canDrop, onFiles) {
