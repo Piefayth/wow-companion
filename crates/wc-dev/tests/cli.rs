@@ -569,12 +569,45 @@ fn work_nested_under_a_held_ticket_draws_from_it_and_cannot_deadlock() {
     assert_eq!(peak_compilers(&ws), 1);
 }
 
-/// `wc-dev cargo -q test` on a gated crate: each running test holds one ticket and gives it back as it
-/// ends, and its doctest runs under the same target runner.
+#[test]
+fn tests_have_one_entry_point() {
+    let run = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_wc-dev")).args(args).output().unwrap();
+    for args in [&["cargo", "test"][..], &["cargo", "-q", "test"], &["cargo", "t"]] {
+        let out = run(args);
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("wc-dev verify --suite <name>"), "{out:?}");
+    }
+    for args in [
+        &["verify", "--plan", "--suite", "missing"][..],
+        &["verify", "--plan", "--suite", "agent", "--changed"],
+        &["verify", "--plan", "--suite", "agent", "common"],
+        &["verify", "--plan", "--changed", "--", "test"],
+        &["verify", "--plan", "common", "--", "test"],
+        &["verify", "--plan", "--suite", "agent", "--base", "HEAD"],
+        &["verify", "--plan", "--suite", "orch_stack", "--", "test"],
+    ] {
+        assert!(!run(args).status.success(), "{args:?}");
+    }
+    let out = run(&["verify", "--plan", "--suite", "agent"]);
+    assert!(out.status.success(), "{out:?}");
+    let plan = String::from_utf8(out.stdout).unwrap();
+    assert!(plan.contains("2 eligible") && plan.contains("build --locked --bin wow-companion")
+        && plan.contains("--test agent") && !plan.contains("lint"), "{plan}");
+}
+
+/// Each running test holds one ticket and gives it back as it ends. The doctest runs under
+/// the same target runner. Only the whole suite can satisfy a later verification.
 #[test]
 fn a_test_binary_holds_one_ticket_per_running_test() {
     let t = tickets("threads", 3);
-    let dir = t.dir.join("crate");
+    // Borrow the checkout's pinned UI source just as a plant overlay does.
+    let tmp = tempfile::tempdir_in(&t.dir).unwrap();
+    let root = tmp.path().join("repo");
+    assert!(Command::new("git").args(["clone", "--quiet", "--shared", "--no-checkout", "--separate-git-dir"])
+        .arg(tmp.path().join("git")).arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .arg(&root).status().unwrap().success());
+    let signals = root.join("crates");
+    let dir = signals.join("setup");
     fs::create_dir_all(dir.join("src")).unwrap();
     let gate = Path::new(env!("CARGO_MANIFEST_DIR")).join("../wc-tickets").display().to_string().replace('\\', "/");
     fs::write(
@@ -590,7 +623,7 @@ fn a_test_binary_holds_one_ticket_per_running_test() {
 extern crate wc_tickets;
 
 fn run(name: &str) {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let ry = std::env::var("RAYON_NUM_THREADS").unwrap();
     std::fs::write(root.join(format!("started-{name}")), ry).unwrap();
     while !root.join(format!("gate-{name}")).exists() {
@@ -604,22 +637,34 @@ fn run(name: &str) {
 ///
 /// ```
 /// assert_eq!(threads::two(), 2);
+/// std::fs::write("../doctest", "ran").unwrap();
 /// ```
 pub fn two() -> u32 { 2 }
 "#,
     )
     .unwrap();
-    let child = t
-        .cmd()
-        .current_dir(&dir)
-        .args(["cargo", "-q", "test", "--offline"])
+    assert!(t.cmd().current_dir(&dir).args(["cargo", "generate-lockfile", "--offline"]).status().unwrap().success());
+    let verify = || {
+        let mut cmd = t.cmd();
+        cmd.current_dir(&root).env("CARGO_NET_OFFLINE", "true").env("CARGO_TARGET_DIR", dir.join("target"))
+            .args(["verify", "--suite", "setup"]);
+        cmd
+    };
+    let filtered = || {
+        let out = verify().args(["--", "slow", "--list"]).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let output = String::from_utf8(out.stdout).unwrap();
+        assert!(output.contains("slow: test") && !output.contains("a: test"), "{output}");
+    };
+    filtered();
+    let child = verify()
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
     t.until("three running tests hold three tickets", |s| s.held == 3 && s.waiting == 0);
     for name in ["a", "b", "slow"] {
-        let started = dir.join(format!("started-{name}"));
+        let started = signals.join(format!("started-{name}"));
         let deadline = std::time::Instant::now() + PATIENCE;
         while !started.exists() {
             assert!(std::time::Instant::now() < deadline, "waiting for {name}");
@@ -627,14 +672,17 @@ pub fn two() -> u32 { 2 }
         }
         assert_eq!(fs::read_to_string(&started).unwrap(), "1");
     }
-    fs::write(dir.join("gate-a"), "").unwrap();
-    fs::write(dir.join("gate-b"), "").unwrap();
+    fs::write(signals.join("gate-a"), "").unwrap();
+    fs::write(signals.join("gate-b"), "").unwrap();
     t.until("only slow still running -> holds one ticket", |s| s.held == 1 && s.waiting == 0);
-    fs::write(dir.join("gate-slow"), "").unwrap();
+    fs::write(signals.join("gate-slow"), "").unwrap();
     let out = child.wait_with_output().unwrap();
     assert!(out.status.success(), "{out:?}");
-    assert!(String::from_utf8_lossy(&out.stdout).contains("running 1 test\n"), "the doctest ran: {out:?}");
+    assert_eq!(fs::read_to_string(signals.join("doctest")).unwrap(), "ran");
     t.until("all tickets back", |s| s.held == 0 && s.waiting == 0);
+    let out = verify().output().unwrap();
+    assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 same"), "{out:?}");
+    filtered();
 }
 
 /// A cache behind the tickets: sccache gets every compile with the shared folder and the

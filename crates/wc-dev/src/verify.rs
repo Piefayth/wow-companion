@@ -31,10 +31,17 @@ use std::{
 };
 
 #[derive(clap::Args)]
+#[command(group(clap::ArgGroup::new("selection").required(true).args(["areas", "changed", "suite"])))]
 pub struct Options {
     /// Area names or all.
-    #[arg(required_unless_present = "changed", conflicts_with = "changed")]
+    #[arg(conflicts_with_all = ["filter", "base", "head"])]
     areas: Vec<String>,
+    /// Run one suite with the same prerequisites and pass records as --changed.
+    #[arg(long, value_enum, ignore_case = true, conflicts_with_all = ["base", "head"])]
+    suite: Option<suites::Suite>,
+    /// Test name and harness arguments. Filtered runs never read or write suite records.
+    #[arg(last = true, conflicts_with = "changed")]
+    filter: Vec<String>,
     #[arg(long)]
     changed: bool,
     #[arg(long, requires = "changed")]
@@ -231,10 +238,8 @@ impl Plan {
         let ws_builds_exe =
             ws_checks.contains(&COMPENDIUM_INT) || ws_checks.contains(&MCP_INT);
         if ws_checks.contains(&WORKSPACE) && (sim_needs_bin || ws_checks.len() >= 2) {
-            // `cargo test --workspace` unifies workspace features and gives `wow-companion.exe`
-            // a distinct fingerprint from `cargo build --bin wow-companion`. Building once with
-            // `--workspace --no-run` ensures `WORKSPACE` never overwrites `wow-companion.exe`
-            // while concurrent simulator tests execute it.
+            // Workspace feature unification changes the companion fingerprint. Prepare that
+            // build once so it cannot overwrite the exe while simulator tests run it.
             prepare.push((PrepKind::Companion, WORKSPACE_BUILD.to_owned()));
         } else if ws_builds_exe && (sim_needs_bin || ws_checks.len() >= 2) {
             // Root integration tests (`tests/*.rs`) build `target/debug/wow-companion.exe` via
@@ -1040,13 +1045,15 @@ fn binary_fresh(exe: &Path, manifest: &Path) -> bool {
 type Environment = BTreeMap<String, String>;
 fn command(name: &str, env: &Environment) -> Result<Command> {
     if let Some(args) = name.strip_prefix("cargo ") {
-        return contain::cargo_with_env(
-            &args
-                .split_whitespace()
-                .map(String::from)
-                .collect::<Vec<_>>(),
-            env,
-        );
+        let mut cmd = contain::cargo_with_env(env)?;
+        let mut args = args.split_whitespace();
+        let sub = args.next().context("missing Cargo subcommand")?;
+        cmd.arg(sub);
+        if sub == "test" {
+            cmd.arg("--no-fail-fast");
+        }
+        cmd.args(args);
+        return Ok(cmd);
     }
     if name == ORCH_STACK {
         let mut cmd = Command::new("crates/wc-orch/target/release/examples/stack_test.exe");
@@ -1057,6 +1064,37 @@ fn command(name: &str, env: &Environment) -> Result<Command> {
     // The wc-dev `DEV` just built from this checkout, not the installed one running this check.
     let mut cmd = Command::new("crates/wc-dev/target/release/wc-dev.exe");
     cmd.arg("lint").env_clear().envs(env);
+    Ok(cmd)
+}
+
+fn filtered_command(name: &str, env: &Environment, args: &[String], scratch: &Scratch) -> Result<Command> {
+    let Some((target, _)) = name.split_once(" -- ") else {
+        let mut cmd = command(name, env)?;
+        cmd.arg("--").args(args);
+        return Ok(cmd);
+    };
+    // Libtest ORs positive filters, and --exact also changes the meaning of --skip.
+    // Intersect the requested name with the suite's actual test list instead.
+    let (filter, flags) = args.split_first().unwrap();
+    if filter.starts_with('-') {
+        ensure!(args.iter().all(|a| a.starts_with('-') && a != "--exact"),
+            "put the test name first, before harness options");
+        let mut cmd = command(name, env)?;
+        cmd.args(args);
+        return Ok(cmd);
+    }
+    ensure!(flags.iter().all(|a| a.starts_with('-')), "expected one test name followed by harness options");
+    let list = scratch.0.join("tests");
+    let mut cmd = command(name, env)?;
+    cmd.arg("--list").stdout(fs::File::create(&list)?);
+    ensure!(contain::run(&mut cmd)?.exit_code == Some(0), "listing tests for {name} failed");
+    let tests = fs::read_to_string(list)?;
+    let exact = flags.iter().any(|a| a == "--exact");
+    let names: Vec<_> = tests.lines().filter_map(|line| line.strip_suffix(": test"))
+        .filter(|test| if exact { test == filter } else { test.contains(filter) }).collect();
+    ensure!(!names.is_empty(), "no test matching {filter:?} in {name}");
+    let mut cmd = command(target, env)?;
+    cmd.args(["--", "--exact"]).args(names).args(flags.iter().filter(|a| *a != "--exact"));
     Ok(cmd)
 }
 
@@ -1095,8 +1133,13 @@ fn check(
     let scratch = Scratch::new(Path::new(LOCAL_CACHE))?;
     let log = scratch.0.join("output");
     let output = fs::File::create(&log)?;
-    let mut cmd = command(name, env)?;
-    let deps_log = if deps_key.is_some() && !opts.no_cache {
+    let filtered = !opts.filter.is_empty() && opts.suite.map(suites::Suite::command) == Some(name);
+    let mut cmd = if filtered {
+        filtered_command(name, env, &opts.filter, &scratch)?
+    } else {
+        command(name, env)?
+    };
+    let deps_log = if deps_key.is_some() {
         Some(attach_addon_deps(&mut cmd, &scratch)?)
     } else {
         None
@@ -1122,7 +1165,7 @@ fn check(
     if stats.exit_code.is_none() {
         println!("{}", wc_tickets::overtime(std::ffi::OsStr::new(name)));
     }
-    if !ok {
+    if !ok || filtered {
         println!("{}", String::from_utf8_lossy(&fs::read(log)?).trim_end());
     }
     if ok
@@ -1153,7 +1196,16 @@ fn check(
 
 pub fn run(opts: Options) -> Result<bool> {
     let start = Instant::now();
-    let (summary, plan) = if opts.changed {
+    let (summary, plan) = if let Some(suite) = opts.suite {
+        let name = suite.command();
+        ensure!(opts.filter.is_empty() || name != ORCH_STACK, "orch_stack is a standalone program with no test filter");
+        let label = clap::ValueEnum::to_possible_value(&suite).unwrap();
+        let mut summary = format!("suite {}", label.get_name());
+        if !opts.filter.is_empty() {
+            summary.push_str(&format!(" -- {}", opts.filter.join(" ")));
+        }
+        (summary, Plan::for_checks(vec![name]))
+    } else if opts.changed {
         match suites::changed_paths(Path::new("."), opts.base.as_deref(), opts.head.as_deref()) {
             Ok((base, files)) => (
                 format!("{} changed paths (base {:.8})", files.len(), base),
@@ -1200,26 +1252,15 @@ pub fn run(opts: Options) -> Result<bool> {
 
     let cache_dir = pass_cache_dir();
     let hasher = FileHasher::default();
-    let deps_keys: HashMap<&'static str, [u8; 32]> = if opts.no_cache
-        || !plan.checks.iter().any(|c| WOWSIM_ADDON_SUITES.contains(c))
-    {
-        HashMap::new()
-    } else {
-        WOWSIM_ADDON_SUITES
-            .iter()
-            .copied()
-            .filter_map(|suite| Some((suite, cargo_suite_digest(suite, None, &hasher)?)))
-            .collect()
-    };
-    let digests: HashMap<&'static str, Option<[u8; 32]>> = if opts.no_cache {
-        HashMap::new()
-    } else {
-        plan.checks
-            .par_iter()
-            .copied()
-            .map(|name| (name, cargo_suite_digest(name, Some(&env), &hasher)))
-            .collect()
-    };
+    let record = !opts.no_cache && opts.filter.is_empty();
+    let checks = if record { plan.checks.as_slice() } else { &[] };
+    let deps_keys: HashMap<_, _> = checks.iter().copied()
+        .filter(|s| WOWSIM_ADDON_SUITES.contains(s))
+        .filter_map(|s| Some((s, cargo_suite_digest(s, None, &hasher)?)))
+        .collect();
+    let digests: HashMap<_, _> = checks.par_iter().copied()
+        .filter_map(|s| Some((s, cargo_suite_digest(s, Some(&env), &hasher)?)))
+        .collect();
 
     let mut results: BTreeMap<String, State> = BTreeMap::new();
     let mut remaining = Vec::new();
@@ -1227,10 +1268,9 @@ pub fn run(opts: Options) -> Result<bool> {
         let deps_ready = deps_keys
             .get(name)
             .is_none_or(|k| load_addon_deps(&cache_dir, k).is_some());
-        if !opts.no_cache
-            && !opts.strict
+        if !opts.strict
             && deps_ready
-            && let Some(Some(digest)) = digests.get(name)
+            && let Some(digest) = digests.get(name)
             && cached_hit(&cache_dir, name, digest)
         {
             results.insert(name.to_owned(), State::Same);
@@ -1241,7 +1281,7 @@ pub fn run(opts: Options) -> Result<bool> {
 
     let runnable = Plan::for_checks(remaining);
     let ran = runnable.schedule(|id| {
-        let digest = digests.get(id).copied().flatten();
+        let digest = digests.get(id).copied();
         let deps_key = deps_keys.get(id).copied();
         check(id, &opts, &env, &cache_dir, digest, deps_key).unwrap_or_else(|e| {
             eprintln!("FAIL {id}: {e:#}");

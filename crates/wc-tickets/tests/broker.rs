@@ -23,8 +23,7 @@ fn probe() -> PathBuf {
 
 const TICKETS: &str = env!("CARGO_BIN_EXE_wc-tickets");
 
-/// `program`, started outside the ticket setting this test runs in (`wc-dev cargo test` runs it
-/// on the machine's tickets): each test sets exactly what it means.
+/// Start `program` with only the tickets the test sets, independent of the verifier's tickets.
 fn fresh(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut cmd = Command::new(program);
     for key in wc_tickets::ENV_VARS.iter().chain(&["CARGO_MAKEFLAGS", "MAKEFLAGS", "MFLAGS", "RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER"]) {

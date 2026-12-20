@@ -7,8 +7,8 @@ One-page ownership index for engineers and agents. Read this first to jump direc
 ```text
 wc-dev verify <common|compendium|agent|nav|market|bags|errands|motion|mcp|all> [--strict] [--plan]
 wc-dev verify --changed [--base REF] [--plan]
-wc-dev cargo test --workspace
-wc-dev plant <fault.patch or folder>... -- <test command>
+wc-dev verify --suite <name> [-- <test filter>]
+wc-dev plant <fault.patch or folder>... -- wc-dev verify --suite <name> -- <test filter>
 ```
 
 Build with `./crates/wc-dev/bootstrap.ps1`. The runner in `crates/wc-dev/target/bin/` contains builds and checks. Standalone Python scripts use `tools/guard.py`. Never run Cargo invocations in parallel.
@@ -47,7 +47,7 @@ Build with `./crates/wc-dev/bootstrap.ps1`. The runner in `crates/wc-dev/target/
 ## Developer tools and tests
 
 - **Verification & lint:** `wc-dev verify`, `wc-dev cargo`, `wc-dev queue`, `tools/guard.py`, `crates/wc-dev/tests/repository.rs`
-- Cargo runs the Lua scenarios in `crates/wowsim-core/tests/`, including the Agent, checklist and market suites. Channel tests live in `src/stream/channel/`. Navigation uses `crates/wc-nav/src/harness.rs`.
+- `wc-dev verify` runs the Lua scenarios in `crates/wowsim-core/tests/`, including the Agent, checklist and market suites. Channel tests live in `src/stream/channel/`. Navigation uses `crates/wc-nav/src/harness.rs`.
 - The first WoWSim consumer in a `wc-dev` run resolves the pack under the checkout's `target/wowsim`. The runner shares the directory with test binaries, Python and verification through `WC_WOWSIM_RUN`. `wowsim extract` prints that directory. Verification hashes only that pack.
 - The client assets depend on the active Forever build, Rust extractor, fixture lists, companion census and map tables. The simulator generates enums and font definitions under a separate key. A new pack hard-links unchanged files and retires superseded packs once no run or simulator holds them.
 - The companion runs player research tools natively. Developer previews use `tools/preview.py`.

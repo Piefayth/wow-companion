@@ -135,11 +135,11 @@ helpers have no player MCP tool yet.
 
 ## Changing the companion
 
-Build only in a developer checkout. Read the guarded Cargo command in the checkout's
-`CLAUDE.md` before building. Use `wc-dev cargo` (`crates/wc-dev/target/bin/wc-dev.exe`)
-for every invocation. Never invoke Cargo directly. If `wc-dev` is missing, build it with
+Build only in a developer checkout. Read the checkout's `CLAUDE.md` first.
+Use `wc-dev cargo` for builds and `wc-dev verify --suite <name> [-- <test filter>]` for tests.
+Never invoke Cargo directly. If `wc-dev` is missing, build it with
 `./crates/wc-dev/bootstrap.ps1` or skip builds and report that limitation.
-In worktrees append `test`. In the main checkout, `wc-dev companion` builds the player's companion
+In worktrees check changes with `wc-dev verify --changed`. In the main checkout, `wc-dev companion` builds the player's companion
 (`target/companion/wow-companion.exe`, for this PC's speech backend); for an authorized install from a
 clean commit, then run `target/companion/wow-companion.exe install <AddOns>`.
 Reload the UI, or restart the game for new folders. To switch the running companion to the
