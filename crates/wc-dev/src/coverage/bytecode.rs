@@ -38,6 +38,7 @@ impl Dump<'_> {
         next: &mut u32,
     ) -> Result<()> {
         self.string();
+        let body = self.at;
         let index = functions.len();
         functions.push(Function {
             hash: [0; 32],
@@ -46,8 +47,6 @@ impl Dump<'_> {
             end: self.int(),
             lines: BTreeMap::new(),
         });
-        // Same extent as record.h in the simulator, excluding all child prototypes.
-        let signature = self.at;
         self.at += 4;
         self.at += self.int() as usize * 4;
         for _ in 0..self.int() {
@@ -60,26 +59,35 @@ impl Dump<'_> {
                 tag => anyhow::bail!("unknown Lua constant {tag}"),
             }
         }
-        functions[index].hash = blake3::hash(&self.data[signature..self.at]).into();
+        let mut hash = blake3::Hasher::new();
+        hash.update(&self.data[body..self.at]);
         for _ in 0..self.int() {
             self.function(Some(index as u32), functions, next)?;
         }
-        for _ in 0..self.int() {
-            let line = self.int();
-            if line > 0 {
-                let id = functions[index].lines.entry(line).or_insert_with(|| {
-                    *next += 1;
-                    *next
-                });
-                self.data[self.at - 4..self.at].copy_from_slice(&(-(*id as i32)).to_le_bytes());
-            }
-        }
+        // Lua exposes each prototype's original debug data. Hash it before
+        // replacing the line numbers with coverage event IDs.
+        let debug = self.at;
+        let count = self.int() as usize;
+        let lines = self.at..self.at + count * 4;
+        self.at = lines.end;
         for _ in 0..self.int() {
             self.string();
             self.at += 8;
         }
         for _ in 0..self.int() {
             self.string();
+        }
+        hash.update(&self.data[debug..self.at]);
+        functions[index].hash = hash.finalize().into();
+        for bytes in self.data[lines].chunks_exact_mut(4) {
+            let line = u32::from_le_bytes(bytes[..].try_into().unwrap());
+            if line > 0 {
+                let id = functions[index].lines.entry(line).or_insert_with(|| {
+                    *next += 1;
+                    *next
+                });
+                bytes.copy_from_slice(&(-(*id as i32)).to_le_bytes());
+            }
         }
         Ok(())
     }
@@ -165,6 +173,18 @@ pub(super) fn prepare(root: &Path) -> Result<u32> {
     fs::write(root.join("lines.json"), serde_json::to_vec(&catalog)?)?;
     println!("{} files, {next} function lines", catalog.len());
     Ok(next)
+}
+
+#[test]
+fn debug_tables_belong_to_their_own_prototype() -> Result<()> {
+    let original = compile(b"local x=1\nreturn function()\nreturn x\n\nend")?;
+    let moved = compile(b"local x=1\nreturn function()\n\nreturn x\nend")?;
+    let renamed = compile(b"local y=1\nreturn function()\nreturn y\n\nend")?;
+    assert_eq!(original[0].hash, moved[0].hash);
+    assert_ne!(original[1].hash, moved[1].hash);
+    assert_ne!(original[0].hash, renamed[0].hash);
+    assert_ne!(original[1].hash, renamed[1].hash);
+    Ok(())
 }
 
 #[test]

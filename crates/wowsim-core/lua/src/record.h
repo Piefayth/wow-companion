@@ -1,6 +1,5 @@
-/* Included by ldump.cpp. Hash the same signature, code and constants as the
- * offline dump reader. Child bodies, source positions and debug tables belong
- * to neither the creating closure nor its callers. */
+/* Use Lua's own dump format. The source is a separate key and each child
+ * prototype records its own bytecode and debug information. */
 #include <vector>
 
 extern "C" void wowsim_hit(const char *, unsigned int, const unsigned char *, size_t);
@@ -23,9 +22,16 @@ static int append_bytes(lua_State *, const void *src, size_t size, void *out) {
 
 void wowsim_enter(Proto *p) {
     p->seen = 1;
-    std::vector<unsigned char> bytes = { p->nups, p->numparams, p->is_vararg, p->maxstacksize };
+    std::vector<unsigned char> bytes;
     DumpState state = { NULL, append_bytes, &bytes, 0, 0 };
+    DumpInt(p->linedefined, &state);
+    DumpInt(p->lastlinedefined, &state);
+    DumpChar(p->nups, &state);
+    DumpChar(p->numparams, &state);
+    DumpChar(p->is_vararg, &state);
+    DumpChar(p->maxstacksize, &state);
     DumpCode(p, &state);
     DumpConstants(p, &state);
+    DumpDebug(p, &state);
     wowsim_hit(getstr(p->source), p->slot, bytes.data(), bytes.size());
 }

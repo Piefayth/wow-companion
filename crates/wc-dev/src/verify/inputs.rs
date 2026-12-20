@@ -431,8 +431,13 @@ impl Repo {
     }
 }
 
-// Cargo reports the actual artifacts of this invocation, including fresh dependencies.
-// Never scan deps/ for a matching filename. Old profiles and unrelated targets coexist there.
+// Use Cargo's reported artifacts. Old builds and unrelated targets coexist in deps/.
+pub(super) fn artifacts(log: &[u8]) -> impl Iterator<Item = serde_json::Value> {
+    log.split(|&b| b == b'\n')
+        .filter_map(|line| serde_json::from_slice::<serde_json::Value>(line).ok())
+        .filter(|msg| msg["reason"] == "compiler-artifact")
+}
+
 fn dep_info(base: &Path, info: &Path, files: &mut Set) -> Result<()> {
     let text = fs::read_to_string(info).with_context(|| info.display().to_string())?;
     for file in fresh::inputs(base, &text)? {
@@ -454,9 +459,7 @@ impl Inputs {
                 dep_info(base, &Path::new(exe).with_extension("d"), &mut files)?;
             }
         } else {
-            for line in fs::read(log)?.split(|&b| b == b'\n') {
-                let Ok(msg) = serde_json::from_slice::<serde_json::Value>(line) else { continue };
-                if msg["reason"] != "compiler-artifact" { continue; }
+            for msg in artifacts(&fs::read(log)?) {
                 if !msg["package_id"].as_str().context("missing package ID")?.starts_with("path+") { continue; }
                 let kind = msg["target"]["kind"][0].as_str().context("missing target kind")?;
                 if kind == "custom-build" { continue; }

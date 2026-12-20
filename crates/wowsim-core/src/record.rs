@@ -1,6 +1,6 @@
 //! Each worker accumulates evidence locally. Only completed work crosses a thread boundary.
 pub mod evidence;
-use evidence::{DIRECTORY, Digest, Evidence, Input, Test};
+use evidence::{Binary, DIRECTORY, Digest, Evidence, Input, Test};
 use std::{
     cell::RefCell,
     env, fs, io,
@@ -100,7 +100,8 @@ impl Drop for Worker {
 }
 
 struct Recording {
-    name: String,
+    dir: PathBuf,
+    binary: Binary,
     worker: Option<Worker>,
     work: Arc<Mutex<Work>>,
     _scope: parallel::Scope,
@@ -113,68 +114,84 @@ fn digest(bytes: &[u8]) -> Digest {
 impl Drop for Recording {
     fn drop(&mut self) {
         self.worker.take();
-        NAME.take();
+        let name = NAME.take();
         if std::thread::panicking() {
             return;
         }
-        static BINARY: LazyLock<Digest> = LazyLock::new(|| digest(&fs::read(env::current_exe().unwrap()).unwrap()));
         let work = std::mem::take(&mut *self.work.lock().unwrap());
         let test = Test {
-            name: std::mem::take(&mut self.name),
-            binary: *BINARY,
+            name,
+            binary: self.binary,
             cpu_ns: work.cpu_ns,
             evidence: work.inputs,
         };
-        let dir = env::var_os(DIRECTORY).map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/records"));
-        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(&self.dir).unwrap();
         let file = format!("{}-{}.bin", std::process::id(), blake3::hash(test.name.as_bytes()));
-        fs::write(dir.join(file), bincode::serialize(&test).unwrap()).unwrap();
+        fs::write(self.dir.join(file), bincode::serialize(&test).unwrap()).unwrap();
     }
 }
 
-pub fn test(name: &str) -> impl Drop + use<> {
+fn start(name: &str, binary: fn(Digest) -> Binary) -> Option<Recording> {
+    let dir = env::var_os(DIRECTORY)?.into();
+    static HASH: LazyLock<Digest> = LazyLock::new(|| digest(&fs::read(env::current_exe().unwrap()).unwrap()));
     let work = Arc::new(Mutex::new(Work::default()));
     let workers = work.clone();
     NAME.set(name.into());
     let parent = name.to_owned();
-    Recording {
-        name: name.into(),
+    Some(Recording {
+        dir,
+        binary: binary(*HASH),
         worker: Some(Worker::start(work.clone())),
         work,
         _scope: parallel::on_worker(move || {
             NAME.set(parent.clone());
             Box::new(Worker::start(workers.clone()))
         }),
-    }
+    })
+}
+
+pub fn test(name: &str) -> Option<impl Drop + use<>> {
+    start(name, Binary::Harness)
 }
 
 const PARENT: &str = "WC_SIM_PARENT";
 
 pub fn simulator(exe: &str) -> std::process::Command {
     let mut cmd = std::process::Command::new(exe);
-    NAME.with_borrow(|name| { cmd.env(PARENT, name); });
+    if active() {
+        NAME.with_borrow(|name| { cmd.env(PARENT, name); });
+    }
     cmd
 }
 
 pub fn child() -> Option<impl Drop> {
-    env::var(PARENT).ok().map(|name| test(&name))
+    start(&env::var(PARENT).ok()?, Binary::Simulator)
 }
 
 /// Include the work of a test executable run with its own output directory.
 pub fn adopt(child: &Test) {
-    inherit(&child.evidence);
-    CURRENT.with_borrow_mut(|slot| slot.as_mut().unwrap().child_cpu += child.cpu_ns);
+    CURRENT.with_borrow_mut(|slot| {
+        if let Some(local) = slot {
+            merge(&mut local.inputs, &child.evidence);
+            local.child_cpu += child.cpu_ns;
+        }
+    });
+}
+
+fn capture<T>(build: impl FnOnce() -> T) -> (T, Evidence) {
+    let outer = CURRENT.replace(Some(Local::default()));
+    let value = build();
+    (value, CURRENT.replace(outer).unwrap().collect())
 }
 
 /// Retain the dependencies of a lazily built fixture for every consumer.
-pub struct Cached<T>(T, Arc<Evidence>);
+pub struct Cached<T>(T, Option<Arc<Evidence>>);
 
 impl<T> Cached<T> {
     pub fn new(build: impl FnOnce() -> T) -> Self {
-        let outer = CURRENT.replace(active().then(Local::default));
-        let value = build();
-        Self(value, Arc::new(CURRENT.replace(outer).unwrap_or_default().collect()))
+        if !active() { return Self(build(), None) }
+        let (value, inputs) = capture(build);
+        Self(value, Some(Arc::new(inputs)))
     }
 
     pub fn into_inner(self) -> T {
@@ -184,8 +201,8 @@ impl<T> Cached<T> {
 
     pub fn get(&self) -> &T {
         CURRENT.with_borrow_mut(|current| {
-            if let Some(local) = current {
-                local.fixtures.entry(Arc::as_ptr(&self.1)).or_insert_with(|| self.1.clone());
+            if let (Some(local), Some(inputs)) = (current, &self.1) {
+                local.fixtures.entry(Arc::as_ptr(inputs)).or_insert_with(|| inputs.clone());
             }
         });
         &self.0
@@ -350,13 +367,17 @@ mod tests {
         let path = env::temp_dir().join(format!("sim-{}.lua", std::process::id()));
         let missing = path.with_extension("absent");
         fs::write(&path, "function f() return 1 end function g() return 2 end").unwrap();
-        let mut sim = crate::offline::simulator().unwrap();
-        sim.exec_file_named(&path, "@test").unwrap();
-        assert!(!exists(&missing));
-        let boot = sim.snapshot();
+        let ((mut sim, boot), inputs) = capture(|| {
+            let mut sim = crate::offline::simulator().unwrap();
+            sim.exec_file_named(&path, "@test").unwrap();
+            assert!(!exists(&missing));
+            let boot = sim.snapshot();
+            (sim, boot)
+        });
+        inherit(&inputs);
         fs::remove_file(&path).unwrap();
         let run = |sim: &mut crate::vm::Simulator, source| {
-            Cached::new(|| {
+            capture(|| {
                 sim.restore(&boot);
                 sim.exec(source).unwrap();
             }).1
@@ -364,6 +385,7 @@ mod tests {
         let a = run(&mut sim, "assert(coroutine.wrap(f)() == 1)");
         let b = run(&mut sim, "return g()");
         for (evidence, expected) in [(a, vec![0, 1]), (b, vec![0, 2])] {
+            inherit(&evidence);
             let mut hits: Vec<_> = evidence.functions.iter()
                 .filter(|(s, ..)| s == "@test").map(|(_, i, _)| *i).collect();
             hits.sort();

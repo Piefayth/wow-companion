@@ -21,10 +21,16 @@ pub struct Evidence {
     pub functions: HashSet<(String, u32, Digest)>,
 }
 
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub enum Binary {
+    Harness(Digest),
+    Simulator(Digest),
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct Test {
     pub name: String,
-    pub binary: Digest,
+    pub binary: Binary,
     pub cpu_ns: u64,
     pub evidence: Evidence,
 }

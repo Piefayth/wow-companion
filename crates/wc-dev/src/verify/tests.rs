@@ -710,7 +710,7 @@ fn addon_deps_key_excludes_addon_bodies_and_rejects_empty_or_relative_recordings
 
     let files = set("addon/SimpleController_Spin/Spin.lua addon/WowCompanion_Agent/Steps.lua");
     let row = evidence::Test {
-        name: "agent::load".into(), binary: [1; 32], cpu_ns: 100,
+        name: "agent::load".into(), binary: evidence::Binary::Harness([1; 32]), cpu_ns: 100,
         evidence: evidence::Evidence {
             files: files.iter().map(|p| (p.clone(), evidence::Input::Data([2; 32]))).collect(),
             ..Default::default()

@@ -701,6 +701,18 @@ fn binary_fresh(exe: &Path, manifest: &Path) -> bool {
 }
 
 type Environment = BTreeMap<String, String>;
+
+fn environment() -> Environment {
+    let mut env: Environment = env::vars()
+        .filter(|(k, _)| !k.starts_with('='))
+        .map(|(k, v)| (k.to_uppercase(), v))
+        .collect();
+    env.remove("WOW_COMPANION_SOURCE_EXE");
+    env.remove("WOW_COMPANION_WATCH_SOURCE");
+    env.remove(evidence::DIRECTORY);
+    env
+}
+
 fn command(name: &str, env: &Environment) -> Result<Command> {
     if let Some(args) = name.strip_prefix("cargo ") {
         let mut cmd = contain::cargo_with_env(env)?;
@@ -908,14 +920,9 @@ pub fn run(opts: Options) -> Result<bool> {
     if opts.plan || plan.checks.is_empty() {
         return Ok(true);
     }
-    let mut env: Environment = env::vars()
-        .filter(|(k, _)| !k.starts_with('='))
-        .map(|(k, v)| (k.to_uppercase(), v))
-        .collect();
+    let mut env = environment();
     let run = contain::UiRun::new()?;
     env.insert(contain::UI_RUN.into(), run.path().to_str().context("non-UTF8 run directory")?.into());
-    env.remove("WOW_COMPANION_SOURCE_EXE");
-    env.remove("WOW_COMPANION_WATCH_SOURCE");
     if plan.checks.iter().any(|s| *s != LINT) { which::which("cargo").context("Cargo is required")?; }
     ensure!(
         source::git_at(&ui::interface()?, &["rev-parse", "HEAD"])?.trim()

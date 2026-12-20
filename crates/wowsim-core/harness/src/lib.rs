@@ -1,4 +1,4 @@
-//! Every simulator test records inside its CPU ticket, including early returns.
+//! When verify requests evidence, record inside the test's CPU ticket.
 use proc_macro::{Delimiter, Group, TokenStream, TokenTree};
 
 #[proc_macro_attribute]
