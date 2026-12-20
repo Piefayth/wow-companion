@@ -126,6 +126,48 @@ fn back_in_combat() {
         end"#])
 }
 #[test]
+fn cold_home() {
+    session(&root(), &[], |s| {
+        s.do_op(json!({"op":"probe","per_ms":latency::PER_MS}));
+        s.do_op(json!({"op":"boot"}));
+        s.sim.tree_mut().world.position = (1451, 0.518, 0.391);
+        s.lua(
+            r#"
+            FIRE("ZONE_CHANGED_NEW_AREA")
+            Resize("medium") Mode(false) WC.Pages.ShowTab("Chat")
+            local c = HarvestChecklist
+            c.Read()
+            WaitForScreen(function() return not c.BookStore.zoneWarmed() end, 1/60, 600)
+            local w = WowCompanionCompendium
+            local u, rows = w.BookUI, w.BookList
+            WC.Pages.ShowTab("Compendium")
+            assert(rows.paintedSelected().entry.key == "home:find")
+            assert(#rows.pool() == 1 and #rows.stops() > 1, "Home built its row pool on the press")
+            assert(c.BookStore.pending(u.reader.model) and not u.model.services, "inline service scan")
+            u.move(0, 1)
+            assert(rows.paintedSelected().entry.key == "home:here" and rows.paintedSelected().isLit)
+            WC.Pages.ShowTab("Chat")
+            local count = #rows.pool()
+            debug.getregistry().dispatch.tick(1/60)
+            assert(#rows.pool() == count, "hidden Home kept building rows")
+            WC.Pages.ShowTab("Compendium")
+            for _ = 1, 120 do
+                debug.getregistry().dispatch.tick(1/60)
+                assert(#rows.pool() <= count + 1, "Home grew by more than one button in a frame")
+                count = #rows.pool()
+                if not (u.waiting or u.model.waiting or c.BookStore.pending("Compendium paint")) then break end
+            end
+            assert(not u.waiting and not u.model.waiting and u.model.services and u.model.map == 1451)
+            assert(rows.paintedSelected().entry.key == "home:here")
+            for stop, slot in ipairs(rows.slotOf()) do
+                if slot.top < rows.viewH() then assert(rows.painted()[stop]:IsVisible()) end
+            end
+            "#,
+        );
+        s.clean();
+    });
+}
+#[test]
 fn first_frame_tabs() {
     book(&[r#"
         warm()

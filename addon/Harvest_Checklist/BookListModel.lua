@@ -478,13 +478,16 @@ local function include(s, e)
 	end
 	return dep
 end
-local function current(s, map)
+-- A cached catalogue entry can fault in an entire checkpoint block. Slice
+-- the scan while building candidates, then validate atomically at publication.
+local function current(s, map, pace)
 	local mine, shipped = C.Fused.Packs()
 	if not s or s.map ~= map or s.gen ~= B.Gen() or s.pack ~= C.Claims.Generation()
 		or s.mine ~= mine or s.shipped ~= shipped
 		or s.facts ~= C.Facts() or s.names ~= C.NpcChangeRevision() or s.members ~= FX.mapRevision(map)
 		or s.geometry ~= C.Map(map) or s.art ~= R.MapArtID(map) or s.faction ~= R.PlayerFaction() then return false end
 	for e, dep in pairs(s.entities) do
+		if pace then pace() end
 		if dep.rev ~= entityRev(e) or dep.claims ~= e.claims or dep.pos ~= e.positionRev then return false end
 		if dep.evidence and dep.evidence ~= C.Places.EvidenceRev(s.facts, e.npc or -e.object, map) then return false end
 	end
@@ -496,7 +499,10 @@ local function samePicks(a,b)
 	return true
 end
 local function candidates(map, picks)
-	if services and (services.all or samePicks(services.picks,picks)) and current(services, map) then return services end
+	local cached = services
+	if cached and (cached.all or samePicks(cached.picks, picks)) and current(cached, map, C.Checkpoint.Pace) then
+		return cached
+	end
 	local mine, shipped = C.Fused.Packs()
 	local s = {map=map, gen=B.Gen(), pack=C.Claims.Generation(), mine=mine, shipped=shipped, facts=C.Facts(),
 		names=C.NpcChangeRevision(), members=FX.mapRevision(map), faction=R.PlayerFaction(),
@@ -1373,7 +1379,8 @@ function List.prepare(ent,links,reader)
 			local input = snapshot(ent,links)
 			local job = Store.want(reader,slot,0,function()
 				local map = place.set=="zone" and place.arg or place.set=="nearby" and input.map
-				C.Checkpoint.Slice(Store.pace)
+				-- Home already has a usable layout. Give its service scan one turn per frame.
+				C.Checkpoint.Slice(home and Store.warmPace or Store.pace)
 				local side,id = (place.key or ""):match("^(%a+):(%d+)$")
 				if map then FX.posting("byMap",map,Store.pace)
 				elseif side=="quest" then FX.posting("byQuest",tonumber(id),Store.pace)
@@ -1396,15 +1403,16 @@ function List.prepare(ent,links,reader)
 			end
 		end
 	end
+	-- A dependency can change between staging and the paint that consumes it.
 	local function readyResult()
 		return q.result and (home and homeCurrent(q.result) or not home and q.revision == reader.revision)
 	end
-	if not readyResult() and not q.failed then
+	local ready = readyResult()
+	if not ready and not q.failed then
 		ensureJob()
-		if Store.sliceLeft() and Store.pending(slot) then Store.step(slot) end
+		if not home and Store.step(slot) then ready = readyResult() end
 	end
-	-- A dependency can change between staging and the paint that consumes it.
-	if readyResult() then
+	if ready then
 		q.last,q.result,q.held = q.result,nil,nil
 		if q.last.input then ent.prepared = q.last end
 		if home then ent.homeFacts = q.last.homeFacts end

@@ -2600,13 +2600,12 @@ do
 		return d and d.warmed == true or false
 	end
 	function Store.eachWarmedPlace(fn)
-		local map, d = Store.warmedMap, Store.during
-		if not (map and d and d.warmed) then return end
-		for _, e in ipairs(FX.forMap(map) or {}) do
-			if e.maps[map] then
-				local p, pending = resolvePlace(e, map, nil, false, false)
-				if p and not pending then fn(e, p) end
-			end
+		-- Pin preallocation consumes the zone's completed rows. Resolving
+		-- the map again here would reopen cold records during Home's scan.
+		local d = Store.during
+		if not (d and d.warmed) then return end
+		for _, row in pairs(d.rows) do
+			if row.placed then fn(row.e, row.placed) end
 		end
 	end
 	local function cacheRow(d, e, map, p, x, y)
@@ -2667,6 +2666,7 @@ do
 	local function warmPace()
 		if spent() then coroutine.yield("frame") end
 	end
+	Store.warmPace = warmPace
 	local function prewarmZone()
 		local map, d = Store.warmedMap, Store.during
 		if not (map and d and not d.warmed and C.Ready() and Store.mapsReady() and C.Map(map)) then return end
@@ -2677,7 +2677,7 @@ do
 			C.Checkpoint.Slice(warmPace)
 			local entries = FX.posting("byMap", map, warmPace)
 			if entries then Store.retainProduct("zone", "byMap:" .. map, entries) end
-			-- Prewarm order from facts: Home/Services for the current zone first, then remaining zone entities.
+			-- Warm services before the remaining zone entries.
 			for _, warmer in ipairs(Store.zoneWarmers) do
 				warmer.fn(map, function(e) warmPlace(e, map, d) end)
 				warmPace()
