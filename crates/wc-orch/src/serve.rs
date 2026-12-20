@@ -900,7 +900,7 @@ mod tests {
         fs::create_dir_all(dir.join("sub")).unwrap();
         fs::write(dir.join("sub").join("chart.png"), png).unwrap();
         fs::write(dir.join(".secret"), "hidden").unwrap();
-        crate::store::tests::publish(&store, &"c1".parse().unwrap(), "j1").unwrap();
+        store.publish_fixture(&"c1".parse().unwrap(), "j1").unwrap();
         fs::write(dir.join("report.md"), "replacement").unwrap();
 
         let split = |raw: Vec<u8>| -> (String, Vec<u8>) {

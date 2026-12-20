@@ -789,22 +789,10 @@ function effortOptions(cli, model, pick) {
   const unset = !takes.length ? 'None' : d ? `${effortLabel(d)} (default)` : 'Default';
   return options([['', unset]].concat(takes.map(e => [e, effortLabel(e)])), pick);
 }
-function roleAgent(c, role) {
-  return role === 'work' ? c.task.worker || STATE.default_worker : c.task.reviewer;
-}
-// The role's chosen model (the CLI's own report while it runs one left to its default) and effort.
-function roleModel(c, role) {
-  const s = c.state;
-  const cli = roleAgent(c, role);
-  const running = s.running && s.running.kind === role && c.live && c.live.model;
-  const model = role === 'work' ? c.task.model : c.task.review_model;
-  const id = model || (agentOf(cli) && agentOf(cli).default_model) || running;
-  const effort = effortOf(cli, model, role === 'work' ? c.task.effort : c.task.review_effort);
-  return [id ? modelLabel(cli, id) : '', effort ? effortLabel(effort) : ''].filter(Boolean).join(' ');
-}
-function roleName(c, role) {
-  const m = roleModel(c, role);
-  return esc(agentLabel(roleAgent(c, role)) + (m ? ` ${m}` : ''));
+function roleName(cli, model, effort) {
+  const id = model || agentOf(cli)?.default_model;
+  const level = effortOf(cli, model, effort);
+  return esc([agentLabel(cli), id && modelLabel(cli, id), level && effortLabel(level)].filter(Boolean).join(' '));
 }
 
 // ---- History timeline (displays the chronological event log; never drives current state) ----
@@ -1790,6 +1778,8 @@ function showCardSheet(data, keep) {
   html += briefHtml(t, s, data);
   html += blockingHtml(c, data, byId);
 
+  const cur = currentRev(s);
+  const reviewer = cur?.requirements.reviewer;
   let settings = '';
   if (s.stage !== 'done') {
     settings += `<div class="fields"><label>Priority</label><div class="seg">${STATE.priorities.map(p => p === t.priority
@@ -1797,11 +1787,10 @@ function showCardSheet(data, keep) {
       : `<button data-op="priority:${eid}" data-pick="${p}" onclick="act(this, '/api/priority/${eid}', { priority: '${p}' })">${p}</button>`).join('')}</div></div>`;
     settings += `<div class="sub">Agents for future revisions</div>${rolesForm(t, `/api/assign/${encodeURIComponent(t.id)}`)}`;
   } else {
-    settings += fieldsHtml([['Worker', roleName(c, 'work')], ['Reviewer', t.reviewer ? roleName(c, 'review') : 'None']]);
+    settings += fieldsHtml([['Assigned worker', roleName(t.worker || STATE.default_worker, t.model, t.effort)]]);
   }
   // Engine details live only in Details, never on primary surfaces.
   const facts = [];
-  const cur = currentRev(s);
   const p = data.produced || {};
   const produced = [];
   if (p.change) produced.push('code change');
@@ -1817,7 +1806,7 @@ function showCardSheet(data, keep) {
     });
     if (voteBits.length) facts.push(['Votes', esc(voteBits.join(' · ')), true]);
   }
-  if (cur?.requirements.reviewer) facts.push(['Revision reviewer', esc(cur.requirements.reviewer.agent)]);
+  if (data.gates.includes('review')) facts.push(['Revision reviewer', roleName(reviewer.agent, reviewer.model, reviewer.effort)]);
   if (data.gates.includes('player')) facts.push(['Approval', 'Waits for your OK before finishing']);
   if (s.running) facts.push(['Job', `${esc(s.running.kind)} <code>${esc(s.running.job)}</code>`]);
   if (s.running || s.slot) facts.push(['Slot', esc(s.running ? s.running.slot : s.slot), true]);

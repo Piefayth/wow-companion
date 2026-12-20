@@ -940,13 +940,21 @@ mod tests {
     use super::*;
     use crate::machine::Outcome;
 
+    fn code_revision() -> Outcome {
+        Outcome::Revision(crate::machine::Revision {
+            branch: "orch/test".into(), base: "b".into(), requirements: Default::default(),
+            session: None, head: "h".into(), ahead: 1, diff: Default::default(),
+            summary: String::new(), attachments: vec![], outputs: Default::default(), plan: None, spec_hash: None,
+        })
+    }
+
     #[test]
     fn spent_sums_each_ended_job_by_its_kind() {
         let at = |ts, event| Entry { ts, event };
         let launched = |job: &str, kind| Event::Launched { job: job.into(), kind, slot: "slot-1".into() };
         let journal = [
             at(10, launched("1", JobKind::Work)),
-            at(70, Event::Finished { job: "1".into(), outcome: Outcome::Revision(crate::machine::Revision { branch: "orch/test".into(), base: "b".into(), requirements: Default::default(), session: None, head: "h".into(), ahead: 1, diff: Default::default(), summary: String::new(), attachments: vec![], outputs: Default::default(), plan: None, spec_hash: None }), tokens: 120_000 }),
+            at(70, Event::Finished { job: "1".into(), outcome: code_revision(), tokens: 120_000 }),
             at(80, launched("2", JobKind::Check)),
             at(100, Event::Lost { job: "2".into(), tokens: 15_000 }),
             at(105, launched("2b", JobKind::Work)),
@@ -1214,7 +1222,7 @@ mod tests {
 
         let done = enqueue(&store, "Done Card", "P2", None, &[], &[], false, false).unwrap();
         store.record(&done, Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() }).unwrap();
-        store.record(&done, Event::Finished { job: "j1".into(), outcome: Outcome::Revision(crate::machine::Revision { branch: "orch/test".into(), base: "b".into(), requirements: Default::default(), session: None, head: "h".into(), ahead: 1, diff: Default::default(), summary: String::new(), attachments: vec![], outputs: Default::default(), plan: None, spec_hash: None }), tokens: 0 }).unwrap();
+        store.record(&done, Event::Finished { job: "j1".into(), outcome: code_revision(), tokens: 0 }).unwrap();
         store.record(&done, Event::Launched { job: "j2".into(), kind: JobKind::Check, slot: "slot-1".into() }).unwrap();
         store.record(&done, Event::Finished {
             job: "j2".into(),
@@ -1283,7 +1291,7 @@ mod tests {
         let store = Store::open(root.clone()).unwrap();
         let id = enqueue(&store, "Fix crash", "P1", None, &[], &[], false, false).unwrap();
         store.record(&id, Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() }).unwrap();
-        store.record(&id, Event::Finished { job: "j1".into(), outcome: Outcome::Revision(crate::machine::Revision { branch: "orch/test".into(), base: "b".into(), requirements: Default::default(), session: None, head: "h".into(), ahead: 1, diff: Default::default(), summary: String::new(), attachments: vec![], outputs: Default::default(), plan: None, spec_hash: None }), tokens: 0 }).unwrap();
+        store.record(&id, Event::Finished { job: "j1".into(), outcome: code_revision(), tokens: 0 }).unwrap();
         store.record(&id, Event::Launched { job: "j2".into(), kind: JobKind::Check, slot: "slot-1".into() }).unwrap();
         store.record(&id, Event::Finished {
             job: "j2".into(),

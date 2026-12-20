@@ -1411,12 +1411,22 @@ fn failed_after_merge_blocks_apply_and_goes_to_decide_until_granted() {
     assert!(!w.repo.join("setup.txt").exists() && !w.repo.join("applied.txt").exists());
 
     git(&w.repo, &["reset", "--hard", &original]).unwrap();
+    git(&w.repo, &["switch", "-c", "other"]).unwrap();
+    commands::grant(&w.store, &card_id("amfail"), None).unwrap();
+    let wrong_branch = settle(&w, &mut l);
+    assert!(matches!(stage(&wrong_branch, "amfail"), Stage::Decide { reason } if reason.contains("main")));
+    assert!(!w.repo.join("setup.txt").exists() && !w.repo.join("applied.txt").exists());
+
+    git(&w.repo, &["switch", "main"]).unwrap();
     commands::grant(&w.store, &card_id("amfail"), None).unwrap();
     let v3 = settle(&w, &mut l);
     assert!(matches!(stage(&v3, "amfail"), Stage::Done { landed: Some(_), applied: Some(a) } if a.ok), "{:?}", stage(&v3, "amfail"));
     assert!(w.repo.join("applied.txt").exists());
     let kinds: Vec<JobKind> = l.jobs.iter().map(|(k, _)| *k).collect();
-    assert_eq!(kinds, vec![JobKind::Work, JobKind::Check, JobKind::Merge, JobKind::AfterMerge, JobKind::AfterMerge, JobKind::AfterMerge, JobKind::Apply]);
+    assert_eq!(kinds, vec![
+        JobKind::Work, JobKind::Check, JobKind::Merge,
+        JobKind::AfterMerge, JobKind::AfterMerge, JobKind::AfterMerge, JobKind::AfterMerge, JobKind::Apply,
+    ]);
     let _ = fs::remove_dir_all(&w.root);
 }
 

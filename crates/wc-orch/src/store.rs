@@ -386,7 +386,7 @@ impl Store {
         visit_outputs(&dir, &mut |path| {
             let name = path.strip_prefix(&dir)?.to_str().context("non-UTF8 output")?.replace('\\', "/");
             let bytes = fs::read(path)?;
-            if name == APPLY_SCRIPT && !summary.trim().is_empty() && !std::str::from_utf8(&bytes)?.trim().is_empty() {
+            if name == APPLY_SCRIPT && !summary.trim().is_empty() && std::str::from_utf8(&bytes).is_ok_and(|script| !script.trim().is_empty()) {
                 plan = Some(ActionPlan { description: summary.to_owned() });
             }
             let hash = content_hash(&bytes);
@@ -440,6 +440,19 @@ impl Store {
         let dir = tempfile::tempdir_in(self.outputs_card_dir(id))?;
         self.restore(id, files, dir.path())?;
         Ok(dir)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn publish_fixture(&self, id: &CardId, job: &str) -> Result<Vec<String>> {
+        let (outputs, plan) = self.capture_outputs(id, job, "description")?;
+        let names = outputs.keys().cloned().collect();
+        let revision = crate::machine::Revision {
+            branch: format!("orch/{id}"), base: "base".into(), requirements: Default::default(),
+            session: None, head: "head".into(), ahead: 0, diff: Default::default(),
+            summary: "description".into(), attachments: vec![], outputs, plan, spec_hash: None,
+        };
+        self.record(id, Event::Finished { job: job.into(), outcome: Outcome::Revision(revision), tokens: 0 })?;
+        Ok(names)
     }
 
     pub fn read_output(&self, id: &CardId, job: &str, name: &str) -> Result<(Vec<u8>, &'static str)> {
@@ -777,7 +790,7 @@ fn short_hash(bytes: &[u8]) -> String {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
     use crate::machine::{JobKind, Stage};
 
@@ -942,18 +955,6 @@ pub(crate) mod tests {
         Ok(())
     }
 
-    pub(crate) fn publish(store: &Store, id: &CardId, job: &str) -> Result<Vec<String>> {
-        let (outputs, plan) = store.capture_outputs(id, job, "description")?;
-        let names = outputs.keys().cloned().collect();
-        let revision = crate::machine::Revision {
-            branch: format!("orch/{id}"), base: "base".into(), requirements: Default::default(),
-            session: None, head: "head".into(), ahead: 0, diff: Default::default(),
-            summary: "description".into(), attachments: vec![], outputs, plan, spec_hash: None,
-        };
-        store.record(id, Event::Finished { job: job.into(), outcome: Outcome::Revision(revision), tokens: 0 })?;
-        Ok(names)
-    }
-
     #[test]
     fn outputs_seed_list_read_and_guard_paths() -> Result<()> {
         let store = Store::open(temp("outputs"))?;
@@ -963,13 +964,15 @@ pub(crate) mod tests {
         fs::create_dir_all(j1.join("sub"))?;
         fs::write(j1.join("sub").join("shot.png"), b"\x89PNG\r\n\x1a\npng")?;
         fs::write(j1.join(".hidden"), "ignored")?;
-        assert_eq!(publish(&store, &one, "job-1")?, vec!["report.md", "sub/shot.png"]);
+        assert_eq!(store.publish_fixture(&one, "job-1")?, vec!["report.md", "sub/shot.png"]);
 
-        // Seeding job-2 copies job-1's files and keeps job-1 frozen when job-2 edits them.
+        // A changed scratch copy cannot affect either publication or the next turn.
+        fs::write(j1.join("report.md"), "replacement")?;
         let j2 = store.prepare_outputs_dir(&one, "job-2", Some("job-1"))?;
+        assert_eq!(fs::read(j2.join("report.md"))?, b"# v1\n");
         fs::write(j2.join("report.md"), "# v2\n")?;
         fs::write(j2.join("demo.html"), "<h1>hi</h1>")?;
-        assert_eq!(publish(&store, &one, "job-2")?, vec!["demo.html", "report.md", "sub/shot.png"]);
+        assert_eq!(store.publish_fixture(&one, "job-2")?, vec!["demo.html", "report.md", "sub/shot.png"]);
         assert_eq!(store.read_output(&one, "job-1", "report.md")?, (b"# v1\n".to_vec(), "text/markdown; charset=utf-8"));
         assert_eq!(store.read_output(&one, "job-2", "report.md")?, (b"# v2\n".to_vec(), "text/markdown; charset=utf-8"));
         assert_eq!(store.read_output(&one, "job-2", "demo.html")?, (b"<h1>hi</h1>".to_vec(), "text/html; charset=utf-8"));
