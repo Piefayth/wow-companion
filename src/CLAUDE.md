@@ -24,7 +24,12 @@ Loaded automatically when working on `src/`. See root `CLAUDE.md` for global rul
 - **For players: `wow-companion start`** (the setup window's Start with Windows): a watcher
   with a tray icon starts `run` hidden when Wow.exe appears; the companion exits cleanly when
   the game closes (only when the watcher started it), and a crash is restarted at most 3 times
-  in 10 minutes. `stop` ends companion and watcher cleanly. A second `run` refuses. Logs:
+  in 10 minutes. Once the selected client and the companion have both exited, the
+  watcher copies the current build from its original path and runs `game-exit`
+  from that copy, leaving the target free to rebuild. That build and
+  the installer own closed-game stream maintenance (`stream.json` and Link's Stream
+  and Signals files). Wire version changes need no watcher restart.
+  `stop` ends companion and watcher cleanly. A second `run` refuses. Logs:
   `%LOCALAPPDATA%\wow-companion\companion.log`, `crash.log` (panics), `failures.log` (what
   fails without crashing; an agent run that failed, why, its files kept in `runs\failed\<job>\`, the newest 20).
 - **Never kill it.** For compatible builds, `wow-companion restart` waits for speech
@@ -184,16 +189,23 @@ The codebase keeps **player tools** and **developer tools** on separate surfaces
   - `dev_harvest_archive` runs native WoWSim's `harvest-archive` command directly. From the shell use `wow-companion harvest-archive build` to rebuild the private startup addon before installing a new checkpoint format. The compiler replays verified journal copies through the addon's own fold and checks the staged archive. `status` checks coverage. Harvest verifies checkpoint coverage before dropping saved chunks. With Link installed, it also waits for the companion to confirm its copy.
 - **Executable selection.** Each external developer client runs a private copy of this checkout's `target/debug/wow-companion.exe` under `target/` and removes its own copy on exit (`wc-dev mcp-dev`). Shell tools using `game.companion()` take `WOW_COMPANION_EXE` from the agent or shell (verify, coverage and plant set it to the checkout's test build, `target/debug`). Without it they use the player's companion: the main checkout's `target/companion` build or the executable at the root of a release.
 - Player research runs as contained native companion commands. Use `wow-companion plan`, `wow-companion crafts --known` or `wow-companion taint-audit` from the shell. Run `wow-companion triage --live` for diagnostics. Developer scripts such as `preview.py` run through `python -I tools/guard.py <tool>`.
-- **Run `wc-dev verify` from a shell.** The Rust test suites use the checkout's companion and native WoWSim. Only `impact` is exposed over MCP.
-- **Access boundary & launcher guardrail:** `wow_companion_dev` is gated by `src/settings_page.rs::dev_permission`. It is available to external repo coding agents (via `.mcp.json`, no `WOW_COMPANION_SLOT` set) and to in-game conversations only when `dev_load_<slot>` is enabled. `tools/guard.py` enforces the same authoritative `wow-companion dev-permission` decision before allowing `-c`, `-m`, or paths outside `tools/` when `WOW_COMPANION_SLOT` is set; this is a launcher guardrail rather than a hard security boundary while agent clients retain shell execution for operations lacking dedicated MCP tools (a hard boundary requires host-level execution limits).
+- **Run `wc-dev verify` from a shell.** The Rust test suites use the checkout's companion and native WoWSim. `dev_impact` reports which checks cover a change.
+- **Conversation mode.** The Conversation menu and Settings edit `mode_<key>`.
+  `conversation::Mode` gates the developer server, tool listings, execution and CLI help.
+  Player is the default. Dev enables engineering tools. Live also permits `dev_load`.
+  External developers (no `WOW_COMPANION_SLOT`) have Live access. An empty marker is Main.
+  `tools/guard.py` checks `wow-companion dev-permission` before allowing inline code,
+  modules or scripts outside `tools/` in a conversation. Shell access remains available.
 
 ## The agent
 Each conversation selects Claude Code (default), Gemini via `agy` or Codex. Claude runs
 `claude -p` from the repository root with `--dangerously-skip-permissions`, the `TOOLS` in
 `src/agent/engine/claude.rs` and no auto-memory. It defaults to Opus at medium effort.
 Every engine gets the player's profile, findings and conversation notes in the prompt.
-For conversations listed in `player_rules` in `settings.toml`, `src/agent.rs` also reads
-`~/.claude/CLAUDE.md` on each request. **The character export stays in a file** (`character.txt`
+Dev and Live also receive the project path, coding references, developer profile and
+`~/.claude/CLAUDE.md`. Only Live receives `agent/dev-load.md`. AGY freezes its tools
+at thread creation, so it starts a new thread when the mode changes.
+**The character export stays in a file** (`character.txt`
 or `character-<slot>.txt` in the companion's folder). After a reload the prompt tells the agent
 what changed and where to read each section. Claude Code compacts at 20% of its window or
 earlier in the background while idle. The agent's answer is optional `panel`, `say` and

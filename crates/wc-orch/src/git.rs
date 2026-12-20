@@ -14,15 +14,19 @@ fn run_git(dir: &Path, no_optional_locks: bool, index: Option<&Path>, args: &[&s
     if no_optional_locks {
         cmd.arg("--no-optional-locks");
     }
-    cmd.args(args).current_dir(dir);
     if let Some(idx) = index {
         cmd.env("GIT_INDEX_FILE", idx);
     }
-    let out = cmd.output().with_context(|| format!("running git {} in {}", args.join(" "), dir.display()))?;
+    output(dir, cmd.args(args))
+}
+
+fn output(dir: &Path, cmd: &mut Command) -> Result<String> {
+    let args = |cmd: &Command| cmd.get_args().map(|arg| arg.to_string_lossy()).collect::<Vec<_>>().join(" ");
+    let out = cmd.current_dir(dir).output().with_context(|| format!("running git {} in {}", args(cmd), dir.display()))?;
     if !out.status.success() {
         bail!(
             "git {} failed in {}:\n{}{}",
-            args.join(" "),
+            args(cmd),
             dir.display(),
             String::from_utf8_lossy(&out.stdout).trim(),
             String::from_utf8_lossy(&out.stderr).trim()
@@ -269,13 +273,8 @@ pub fn land(repo: &Path, base: &str, from: &str, to: &str) -> Result<Land> {
     if rev(repo, &base_ref)? != from {
         return Ok(Land::BaseMoved);
     }
-    let checked_out = git(repo, &["symbolic-ref", "-q", "--short", "HEAD"]).is_ok_and(|b| b == base);
-    let result = if checked_out {
-        git(repo, &["merge", "--ff-only", "-q", to])
-    } else {
-        git(repo, &["update-ref", &base_ref, to, from])
-    };
-    match result {
+    let checked_out = git(repo, &["symbolic-ref", "-q", "HEAD"]).is_ok_and(|b| b == base_ref);
+    match output(repo, &mut wc_landing::command(&base_ref, from, to, checked_out)) {
         Ok(_) => Ok(Land::Landed),
         Err(_) if rev(repo, &base_ref).is_ok_and(|now| now != from) => Ok(Land::BaseMoved),
         Err(e) => Err(e),

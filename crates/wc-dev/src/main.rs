@@ -210,7 +210,7 @@ enum Command {
     ApiSurface { #[arg(long)] refresh: bool },
     /// Claude Code PreToolUse guardrail on stdin (blocks sleep/poll loops, bare cargo, destructive player/ deletes).
     GuardHook,
-    /// Install the repository's git pre-commit hook (refuses direct commits on the base branch).
+    /// Install the shared Git reference-transaction hook reserving base updates for wc-orch.
     InstallHooks,
     /// Install the player's bundle: `wc-dev companion`, then `wow-companion install`.
     Install,

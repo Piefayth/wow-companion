@@ -6,7 +6,7 @@
 //! player notes and response schema. The addon executes the resulting steps.
 
 use std::{io, time::SystemTime};
-use crate::conversation::{Conversation, Notes};
+use crate::conversation::{Conversation, Mode, Notes};
 
 use crate::jobs::{Sender, COMPACT};
 use crate::{data::notes_file, hook::NOTES_CAP};
@@ -74,7 +74,7 @@ pub struct Session {
     /// the context in the request now in flight, adopted once it succeeds
     offered: Option<(String, String)>,
     context: Option<Context>,
-    /// where the game, its saved variables and this project are (setup), in every request's prompt
+    /// gameplay paths shared by every conversation mode
     pub setup: String,
     /// Stable key for the conversation and its files. Main uses the empty string.
     pub slot: String,
@@ -119,12 +119,16 @@ fn character_note(context: &str) -> String {
 const DEV_LOAD_TOPIC: &str = "dev-load.md";
 
 /// Date the topics offered to this thread. The round commits the stamp on success.
-fn rules_note(seen: &mut Option<SystemTime>) -> Option<String> {
+fn rules_note(mode: Mode, seen: &mut Option<SystemTime>) -> Option<String> {
     let since = seen.replace(SystemTime::now())?;
     let mut changed: Vec<String> = std::fs::read_dir(wow_companion_settings::home().join("agent"))
         .ok()?
         .flatten()
-        .filter(|entry| entry.file_name() != "rules.md" && entry.file_name() != DEV_LOAD_TOPIC && entry.path().extension().is_some_and(|ext| ext == "md"))
+        .filter(|entry| {
+            let name = entry.file_name();
+            name != "rules.md" && name != DEV_LOAD_TOPIC && (mode >= Mode::Dev || name != "code.md")
+                && entry.path().extension().is_some_and(|ext| ext == "md")
+        })
         .filter(|entry| entry.metadata().and_then(|meta| meta.modified()).is_ok_and(|at| at > since))
         .map(|entry| format!("agent/{}", entry.file_name().to_string_lossy()))
         .collect();
@@ -137,9 +141,6 @@ fn rules_note(seen: &mut Option<SystemTime>) -> Option<String> {
     })
 }
 
-/// Where things are, for the agent: the game, its AddOns, the saved variables
-/// (each addon's data as of the last reload, readable with the game closed), this
-/// project and the helper.
 pub(crate) fn setup(addons: &std::path::Path) -> String {
     let game = addons.parent().and_then(std::path::Path::parent).unwrap_or(addons);
     let saved = crate::context::saved_variables(addons, "WowCompanion")
@@ -147,10 +148,9 @@ pub(crate) fn setup(addons: &std::path::Path) -> String {
         .unwrap_or_else(|| "(none yet)".to_string());
     let player = crate::data::path().map(|dir| dir.display().to_string()).unwrap_or_else(|_| "(unavailable)".to_string());
     format!(
-        "game: {}\nAddOns: {}\nsaved variables: {saved}\nplayer data: {player}\nthis project: {}\nhelper: {}",
+        "game: {}\nAddOns: {}\nsaved variables: {saved}\nplayer data: {player}\nhelper: {}",
         game.display(),
         addons.display(),
-        wow_companion_settings::home().display(),
         std::env::current_exe().map(|exe| exe.display().to_string()).unwrap_or_default()
     )
 }
@@ -170,11 +170,8 @@ fn notes_age(seen: &mut Option<Notes>, notes: &std::path::Path) -> Option<String
     Some(format!("last rewritten {age} ago; this is request {requests} of this conversation since"))
 }
 
-/// The system prompt's second half, written for each run: which conversation this
-/// is (its name as the player gave it, and its key), the player's profile and findings, their standing
-/// rules for work (`player_rules`), its enabled tool, its notes, and where their character is.
-/// The CLI takes one file to append.
-fn appended_prompt(settings: &wow_companion_settings::Settings, session: &Session, seen: &mut Option<Notes>) -> io::Result<std::path::PathBuf> {
+/// Shared by all engines, including thinking rounds.
+fn appended_prompt(settings: &wow_companion_settings::Settings, session: &Session, mode: Mode, seen: &mut Option<Notes>) -> io::Result<std::path::PathBuf> {
     let slot = session.slot.as_str();
     let setup = &session.setup;
     let mut text = String::new();
@@ -196,13 +193,25 @@ fn appended_prompt(settings: &wow_companion_settings::Settings, session: &Sessio
         &std::fs::read_to_string(player.join("findings.md"))
             .unwrap_or_else(|_| "(none yet: player/findings.md does not exist)".to_string()),
     );
-    let dev_load = crate::settings_page::dev_load(&settings, slot);
-    if dev_load {
+    if mode >= Mode::Dev {
+        let code = std::fs::read_to_string(wow_companion_settings::home().join("agent/code.md"))?;
+        let (intro, _) = code.split_once("\n## ").ok_or_else(|| io::Error::other("missing sections in agent/code.md"))?;
+        text.push_str("\n\n");
+        text.push_str(intro.trim_end());
+        if let Ok(dev) = std::fs::read_to_string(player.join("dev-profile.md")) {
+            text.push_str("\n\n# The player's developer & UI profile (player/dev-profile.md)\n\n");
+            text.push_str(dev.trim_end());
+        }
+        let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(std::path::PathBuf::from);
+        if let Some(rules) = home.and_then(|dir| std::fs::read_to_string(dir.join(".claude/CLAUDE.md")).ok()) {
+            text.push_str("\n\n# The player's standing rules for work (~/.claude/CLAUDE.md)\n\n");
+            text.push_str(rules.trim_end());
+        }
+    }
+    if mode == Mode::Live {
         text.push_str("\n\n");
         text.push_str(&std::fs::read_to_string(wow_companion_settings::home().join("agent").join(DEV_LOAD_TOPIC))?);
     }
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(std::path::PathBuf::from);
-    append_work_rules(&mut text, &settings, slot, dev_load, &player, home.as_deref());
     let notes = notes_file(slot)?;
     text.push_str(&format!(
         "\n\n# Your notes ({}; {}; cap {} KB)\n\n",
@@ -219,23 +228,12 @@ fn appended_prompt(settings: &wow_companion_settings::Settings, session: &Sessio
         session.file("character", "txt")?.display()
     ));
     text.push_str(&format!("\n# Where things are\n\n{setup}\n"));
+    if mode >= Mode::Dev {
+        text.push_str(&format!("this project: {}\n", wow_companion_settings::home().display()));
+    }
     let file = session.file("agent-prompt", "md")?;
     std::fs::write(&file, text)?;
     Ok(file)
-}
-
-fn append_work_rules(text: &mut String, settings: &wow_companion_settings::Settings, slot: &str,
-                     dev_load: bool, player: &std::path::Path, home: Option<&std::path::Path>) {
-    let key = wow_companion_voice::Slot::named(slot);
-    let named = settings.get("player_rules").is_some_and(|list| list.split(',').any(|k| k.trim() == key));
-    if (dev_load || named) && let Ok(dev) = std::fs::read_to_string(player.join("dev-profile.md")) {
-        text.push_str("\n\n# The player's developer & UI profile (player/dev-profile.md)\n\n");
-        text.push_str(dev.trim_end());
-    }
-    if named && let Some(rules) = home.and_then(|dir| std::fs::read_to_string(dir.join(".claude/CLAUDE.md")).ok()) {
-        text.push_str("\n\n# The player's standing rules for work (~/.claude/CLAUDE.md)\n\n");
-        text.push_str(rules.trim_end());
-    }
 }
 
 /// `reflect <slot> <said> [thinking model] [turn model]`: a thinking round, then the
@@ -352,7 +350,7 @@ impl Session {
     /// The request as its conversation is told it: the character when it changed since
     /// what this conversation was told (offered now, adopted once answered), and the topic
     /// files changed since its last successful request.
-    fn message(&mut self, said: &str, context: Option<String>, engine: &str, state: &mut Conversation) -> io::Result<String> {
+    fn message(&mut self, said: &str, context: Option<String>, engine: &str, mode: Mode, state: &mut Conversation) -> io::Result<String> {
         // a compaction is the command alone: a changed character waits for the
         // next request
         let fresh = context.filter(|context| said != COMPACT && !self.seen.as_ref().is_some_and(|(key, last)| state.thread.is_some() && key == engine && last == context));
@@ -363,7 +361,7 @@ impl Session {
             }
             None => said.to_string(),
         };
-        let message = match (said != COMPACT).then(|| rules_note(&mut state.rules_seen)).flatten() {
+        let message = match (said != COMPACT).then(|| rules_note(mode, &mut state.rules_seen)).flatten() {
             Some(rules) => format!("{rules}\n\n{message}"),
             None => message,
         };
@@ -530,20 +528,6 @@ pub(crate) mod execution {
 mod tests {
     use super::character_note;
     use super::{Session, IDLE_COMPACT};
-
-    #[test]
-    fn developer_profile_is_independent_of_the_optional_home_rules() {
-        let dir = std::env::temp_dir().join(format!("wc-profile-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("dev-profile.md"), "UI preferences").unwrap();
-        let settings = wow_companion_settings::Settings::parse("player_rules = \"main, r1\"").unwrap();
-        for (slot, load, expected) in [("r1", false, true), ("l2", false, false), ("quick", true, true)] {
-            let mut text = String::new();
-            super::append_work_rules(&mut text, &settings, slot, load, &dir, Some(&dir));
-            assert_eq!(text.contains("UI preferences"), expected);
-        }
-        std::fs::remove_dir_all(dir).unwrap();
-    }
 
     #[test]
     fn an_idle_conversation_past_half_its_compaction_point_is_due() {

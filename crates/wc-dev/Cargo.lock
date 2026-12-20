@@ -1124,10 +1124,18 @@ dependencies = [
  "tempfile",
  "toml",
  "wc-build-cache",
+ "wc-landing",
  "wc-tickets",
  "which",
  "windows-sys 0.101.0",
  "wow-companion-settings",
+]
+
+[[package]]
+name = "wc-landing"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
 ]
 
 [[package]]

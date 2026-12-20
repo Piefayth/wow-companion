@@ -92,11 +92,18 @@ function vehicle(index,shown,watched)
 end
 
 local party,raid,ring=SimpleControllerGroupParty,SimpleControllerGroupRaid,SimpleControllerGroupRing
+local function auraOwners(c)
+    local owner=UnitGUID(c.unit)
+    for _,a in ipairs(c.auras) do
+        assert(SIM_AURA_OWNER(a)==owner,"stale auras on "..c.unit)
+    end
+end
 function visible(p,r)
     assert(party:IsShown()==(p>0) and raid:IsShown()==(r>0))
     for i,c in ipairs(cells) do
         assert(c:IsVisible()==(i<=p or i>5 and i<=5+r),c.unit)
         assert(c:IsShown()==UnitExists(c.unit),c.unit)
+        if c:IsVisible() then SIM_SECURE(auraOwners,c) end
     end
 end
 

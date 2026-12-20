@@ -30,6 +30,7 @@
 --   WC.SettingsPage.Toggle(open) the page in its own window, or that window closed when open
 --                                (open: never closed)
 --   WC.SettingsPage.ShowIn(f)    the page inside frame f (anchored to fill it)
+--   SETTINGS_FACTS(add)          register new facts together before the page reads them
 
 local Page = {}
 WC.SettingsPage = Page
@@ -63,17 +64,10 @@ end
 local page = CreateFrame("Frame", "WowCompanionSettingsPage", UIParent)
 page:Hide()
 
--- Three wells (WC.Style.Well), as the Chat tab is made of wells: the section
--- names down the left on the dark stone, the settings on the light stone, the
--- focused row's note under them on the dark (its name in gold), so the note
--- has a place of its own. To the page's edges; fixed while the rows scroll.
-local SEAM = WC.Style.SEAM
-local TITLE_TOP, TEXT_GAP, FOOT_PAD = 10, 4, 2
-local FOOT = TITLE_TOP + TEXT_GAP + FOOT_PAD + 3 * WC.Style.SIZE.row
+local SEAM, PAD, TEXT_GAP = WC.Style.SEAM, WC.Style.PANEL_PAD, 4
 local band = CreateFrame("Frame", nil, page)
 onFit(function() band:SetPoint("BOTTOMLEFT", SPINE - 2, 0) end)
 band:SetPoint("BOTTOMRIGHT", 0, 0)
-band:SetHeight(FOOT)
 WC.Style.PageRock(page)
 local function well(which, left, top, right, bottom, shade)
 	local t = WC.Style.Well(page, which, shade)
@@ -90,10 +84,9 @@ onFit(function()
 	names:SetPoint("BOTTOMRIGHT", page, "BOTTOMLEFT", SPINE - 2 - SEAM, 0)
 	settings:SetPoint("TOPLEFT", page, "TOPLEFT", SPINE - 2, 0)
 end)
--- a setting's name and the note's title in LABEL; the section names in HEAD (WC.Style.Heading)
 local LABEL = WC.Style.LABEL
 local bandName = band:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
-bandName:SetPoint("TOPLEFT", LABEL_X, -TITLE_TOP) -- on the rows' names' line, LABEL_X and EDGE (both 12) from the note's sides
+bandName:SetPoint("TOPLEFT", LABEL_X, -PAD)
 bandName:SetPoint("RIGHT", -EDGE, 0)
 bandName:SetJustifyH("LEFT")
 bandName:SetTextColor(unpack(LABEL))
@@ -102,28 +95,39 @@ bandText:SetPoint("TOPLEFT", bandName, "BOTTOMLEFT", 0, -TEXT_GAP)
 bandText:SetPoint("RIGHT", -EDGE, 0)
 bandText:SetWordWrap(true)
 bandText:SetJustifyH("LEFT")
-bandText:SetJustifyV("TOP")
-bandText:SetTextColor(1, 1, 1)
 -- a row's label or note: a string, or a function for one that changes
 local function textOf(v)
 	if type(v) == "function" then return v() end
 	return v
 end
--- with no row under the cursor, the band is empty. Which section the cursor is in (nil: none)
--- is told on the bus, SETTINGS_WHERE: the Companion window's header says it.
 local described
-local function describe(row)
-	described = row
-	WC.Send("SETTINGS_WHERE", row and (row.section or "General"))
-	if row and row.text then
-		bandName:SetText(textOf(row.label))
-		local why = row.off and row.off()
-		bandText:SetText(why and (WC.Style.BAD .. why .. "|r\n" .. textOf(row.text)) or textOf(row.text))
-	else
+local function showNote(row)
+	if not (row and row.text) then
 		bandName:SetText("")
 		bandText:SetText("")
+		return
 	end
-	band:SetHeight(math.max(FOOT, math.ceil(bandName:GetStringHeight() + bandText:GetStringHeight()) + TITLE_TOP + TEXT_GAP + FOOT_PAD))
+	local why = row.off and row.off()
+	local text = textOf(row.text)
+	bandName:SetText(textOf(row.label))
+	bandText:SetText(why and (WC.Style.BAD .. why .. "|r\n" .. text) or text)
+end
+
+-- Measure with the displayed strings after the column widths settle. Moving the
+-- cursor between short and long notes must leave the scroll viewport still.
+local function fitNotes()
+	local height = 0
+	for _, e in ipairs(rows) do
+		showNote(e.row)
+		height = math.max(height, bandName:GetStringHeight() + bandText:GetStringHeight())
+	end
+	band:SetHeight(2 * PAD + TEXT_GAP + math.ceil(height))
+	showNote(described)
+end
+local function describe(row)
+	described = row
+	WC.Send("SETTINGS_WHERE", row and row.section)
+	showNote(row)
 end
 
 -- the rows and section names above it, in a scroll frame the controller's
@@ -521,12 +525,10 @@ local function fact(row)
 	value:SetPoint("RIGHT", r, "RIGHT", -EDGE, 0)
 	value:SetJustifyH("RIGHT")
 	value:SetWordWrap(false)
-	local function read()
+	r.readFact = function()
 		r.name:SetText(textOf(row.label))
 		value:SetText(row.value() or "")
 	end
-	r.readFact = read
-	read()
 	return r
 end
 local KINDS = { dropdown = dropdown, slider = slider, button = button, key = key, fact = fact }
@@ -562,8 +564,10 @@ end
 local function sectionOf(e) return e.row.section end
 local function identOf(e) return e.row.section .. ":" .. e.row.key end
 
--- Layout, both input hosts and the page provider consume this same sequence.
+-- While hidden, defer sorting until either host or the page provider needs the rows.
+local sections
 local function orderRows()
+	if sections then return sections end
 	local first = {}
 	for _, e in ipairs(rows) do
 		local s = sectionOf(e)
@@ -577,6 +581,7 @@ local function orderRows()
 		if a.order ~= b.order then return a.order < b.order end
 		return a.row.key < b.row.key
 	end)
+	sections = first
 	return first
 end
 -- The vines and the scroll bar over the shadows of whatever window shows the page (WC.Style.OVER_SHADE),
@@ -664,6 +669,7 @@ local function makeRows()
 			if ok then e.frame = made
 			else
 				table.remove(rows, i)
+				sections = nil
 				if making then making:Hide() end
 				geterrorhandler()(("settings row %s: %s"):format(e.row.key, tostring(made)))
 			end
@@ -672,13 +678,8 @@ local function makeRows()
 	end
 end
 local function layout()
-	makeRows()
-	local first = orderRows()
-	for name, h in pairs(headers) do
-		h:SetShown(first[name] ~= nil)
-		if not first[name] then h.top = nil h.band:Hide() h.divider:Hide() end
-	end
 	fit()
+	fitNotes()
 	local y, section, open, count = 6, nil, nil, 0
 	-- a section's band from the divider over it to the one under it
 	local function close(bottom)
@@ -717,35 +718,33 @@ local function layout()
 	lift()
 	joints()
 	C_Timer.After(0, joints) -- once the new layout's positions are resolved
-	if K.padHost and page:IsVisible() and not WC.Mouse() then Page.PadFocus(K.padHost) end
 end
--- a page resized is fitted and laid again
-page:SetScript("OnSizeChanged", function() if page:IsShown() then layout() end end)
--- the facts read fresh while the page is shown: at once, then every second
+local function resize()
+	if not page:IsVisible() then return end
+	layout()
+	if K.padHost and not WC.Mouse() then Page.PadFocus(K.padHost) end
+end
+page:SetScript("OnSizeChanged", resize)
+-- Read the whole set together, including positions shifted by a new problem.
 local function readFacts()
 	for _, e in ipairs(rows) do
 		if e.frame and e.frame.readFact then WC.Safely("a settings fact", e.frame.readFact) end
 	end
-	if described and described.kind == "fact" then describe(described) end
+end
+local function populate()
+	makeRows()
+	local first = orderRows()
+	for name, h in pairs(headers) do
+		h:SetShown(first[name] ~= nil)
+		if not first[name] then h.top = nil h.band:Hide() h.divider:Hide() end
+	end
+	readFacts()
 end
 local since = 0
-page:SetScript("OnShow", function()
-	WC.MountRows(not K.padHost and rows or nil)
-	describe(nil)
-	layout()
-	since = 0
-	readFacts()
-end)
 page:SetScript("OnHide", function()
 	WC.MountRows(nil)
 	Page.PadBlur()
 	if K.padHost and K.padHost.clearAnchor and not page:IsShown() then K.padHost.clearAnchor() end
-end)
-page:SetScript("OnUpdate", function(_, elapsed)
-	since = since + elapsed
-	if since < 1 then return end
-	since = 0
-	readFacts()
 end)
 
 local padLit
@@ -767,12 +766,18 @@ local function withdraw(section, key)
 	end
 end
 local function arrange()
-	if page:IsShown() then layout() else orderRows() end
+	if page:IsVisible() then
+		populate()
+		resize()
+	end
 end
 function Page.Remove(section, key)
-	if withdraw(section, key) then arrange() end
+	if withdraw(section, key) then
+		sections = nil
+		arrange()
+	end
 end
-function Page.Add(definition)
+local function register(definition)
 	local section = definition.section or "General"
 	local key = definition.key or assert(type(definition.label) == "string" and definition.label)
 	withdraw(section, key)
@@ -790,16 +795,35 @@ function Page.Add(definition)
 		end
 	end
 	rows[#rows + 1] = e
+	sections = nil
 	if e.frame then
 		for _, refresh in ipairs(e.frame.refresh) do refresh() end
 		e.frame:Show()
 	end
+end
+function Page.Add(definition)
+	register(definition)
 	arrange()
 end
+
+-- Collect new facts before walking the rows. In combat only existing controls can update.
+local function collectFacts()
+	if not InCombatLockdown() then WC.Send("SETTINGS_FACTS", register) end
+end
+page:SetScript("OnUpdate", function(_, elapsed)
+	since = since + elapsed
+	if since < 1 then return end
+	since = 0
+	collectFacts()
+	if not sections then return arrange() end
+	readFacts()
+	fitNotes()
+end)
 -- how many rows were added (wowsim load-all --again asks it: a second run adds none)
 function Page.Count() return #rows end
 
 function Page.Refresh()
+	sections = nil
 	arrange()
 	for _, e in ipairs(rows) do
 		if e.frame then
@@ -936,6 +960,10 @@ if WC.Pages and WC.Pages.Register then
 		return v
 	end
 	local function groupedSections()
+		if not page:IsVisible() then
+			collectFacts()
+			orderRows()
+		end
 		local by, order = {}, {}
 		for _, e in ipairs(rows) do
 			local s = sectionOf(e)
@@ -1032,15 +1060,19 @@ if WC.Pages and WC.Pages.Register then
 	})
 end
 
--- frame is the page's area: its holder decides the margin; host is set when inside Companion
+-- Each host mounts the page on show. Build the controls before revealing them to the cursor.
 function Page.ShowIn(frame, host)
 	Page.PadBlur()
 	K.padHost = host
-	WC.MountRows(not host and rows or nil)
 	page:SetParent(frame)
 	page:ClearAllPoints()
 	page:SetAllPoints()
-	if not page:IsShown() then makeRows() end -- while hidden, where making frames costs the cursor nothing
+	describe(nil)
+	since = 0
+	collectFacts()
+	populate()
+	layout()
+	WC.MountRows(not host and rows or nil)
 	page:Show()
 	if host then Page.PadFocus(host) end
 end
@@ -1068,8 +1100,8 @@ local function buildWindow()
 	if UIPanelWindows then
 		UIPanelWindows["WowCompanionSettings"] = { area = "left", pushable = 1, whileDead = 1, allowOtherPanels = 1 }
 	end
+	f:SetScript("OnShow", function() Page.ShowIn(well) end)
 	f:SetScript("OnHide", function(self) WC.FrameHidden(self) end)
-	f.well = well
 	return f
 end
 
@@ -1081,7 +1113,6 @@ function Page.Toggle(open)
 	end
 	if WC.InCombat() then return end
 	K.window = K.window or buildWindow()
-	Page.ShowIn(K.window.well)
 	WC.ShowPanel(K.window)
 end
 

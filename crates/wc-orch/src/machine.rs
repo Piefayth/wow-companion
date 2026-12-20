@@ -307,20 +307,21 @@ pub struct EffectsState {
     pub applied: Option<ApplyResult>,
 }
 
-/// A revision together with the votes cast on it and the effects run for it.
-/// Constructing a new `RevisionState` starts with empty `votes` and empty `effects` by construction.
+/// Votes, pending review feedback and effects belong to one immutable revision.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RevisionState {
     pub id: JobId,
     #[serde(flatten)]
     pub revision: Revision,
     pub votes: BTreeMap<Gate, GateVote>,
+    #[serde(skip)]
+    review_rejection: Option<(Session, String)>,
     pub effects: EffectsState,
 }
 
 impl RevisionState {
     pub fn new(id: JobId, revision: Revision) -> Self {
-        Self { id, revision, votes: BTreeMap::new(), effects: EffectsState::default() }
+        Self { id, revision, votes: BTreeMap::new(), review_rejection: None, effects: EffectsState::default() }
     }
 
     pub fn vote(&self, gate: Gate) -> Option<&GateVote> {
@@ -353,11 +354,12 @@ pub enum Outcome {
     },
     /// Every failing test also failed on base, or the failing policy step broke there.
     BaseBroken { base: String, report: String, log: String },
-    /// The reviewer ended without a readable verdict.
+    /// The rejected reply and the diagnostic to return to its reviewer.
     NoVerdict {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session: Option<Session>,
         text: String,
+        reason: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -685,6 +687,12 @@ impl TaskState {
         self.revisions.iter().rev().find_map(|r| r.vote(Gate::Review))
     }
 
+    pub fn review_rejection(&self) -> Option<&str> {
+        let (author, reason) = self.current_revision()?.review_rejection.as_ref()?;
+        let (session, _) = self.review_session.session.as_ref()?;
+        (author == session).then_some(reason)
+    }
+
     /// A launch in a broken journal still reserves resources, but cannot be resolved.
     pub fn active_job(&self) -> Option<&Running> {
         self.running.as_ref().filter(|_| !matches!(self.stage, Stage::Broken { .. }))
@@ -975,6 +983,9 @@ impl TaskState {
                     return;
                 }
                 if let Some(cur) = self.revisions.last_mut() {
+                    if *gate == Gate::Review {
+                        cur.review_rejection = None;
+                    }
                     cur.votes.insert(*gate, GateVote::Machine(verdict.clone()));
                 }
                 match verdict {
@@ -1005,8 +1016,11 @@ impl TaskState {
                 self.slot = None;
                 self.stage = Stage::BaseBroken { base: base.clone(), report: format!("{report}\n(full output: {log})") };
             }
-            Outcome::NoVerdict { session, attachments, spec_hash, .. } => {
+            Outcome::NoVerdict { session, reason, attachments, spec_hash, .. } => {
                 self.review_session.record_turn(session, &self.slot, self.answers.len(), attachments, spec_hash.as_deref());
+                if let Some(cur) = self.revisions.last_mut() {
+                    cur.review_rejection = session.clone().map(|author| (author, reason.clone()));
+                }
                 self.spend(Stage::Gate { gate: Gate::Review }, "The reviewer gave no verdict and no tries are left.".into());
             }
             Outcome::Merged { commit, contribution, after_merge } => {
@@ -1307,7 +1321,7 @@ mod tests {
                     attachments: vec![],
                     spec_hash: None,
                 },
-                Outcome::NoVerdict { session: s(), text: "?".into(), attachments: vec![], spec_hash: None },
+                Outcome::NoVerdict { session: s(), text: "?".into(), reason: "expected value".into(), attachments: vec![], spec_hash: None },
                 Outcome::AgentFailed { session: None, reason: "crash".into() },
             ],
             JobKind::Merge => {
@@ -1596,6 +1610,43 @@ mod tests {
         assert_eq!(s2.stage, Stage::Work);
         assert_eq!(s2.remaining, before - 1);
         assert!(s2.feedback[0].contains("apply.ps1"), "{:?}", s2.feedback);
+    }
+
+    #[test]
+    fn rejection_follows_the_current_revision_until_a_vote() {
+        let rules = rules_for(false, true);
+        let mut s = TaskState::granted(5);
+        s.stage = Stage::Gate { gate: Gate::Review };
+        s.revisions.push(seed_revision_for_stage(&rules, &s.stage).unwrap());
+        for reason in ["expected value", "missing field `verdict`"] {
+            let outcome = Outcome::NoVerdict {
+                session: Some(Session { worker: "claude".into(), id: "r".into() }),
+                text: "?".into(), reason: reason.into(), attachments: vec![], spec_hash: None,
+            };
+            s.apply(&Event::Launched { job: "r".into(), kind: JobKind::Review, slot: "slot".into() });
+            s.apply(&Event::Finished { job: "r".into(), outcome, tokens: 0 });
+            assert_eq!(s.next_job(), Some(JobKind::Review));
+            assert_eq!(s.review_resumable("claude"), Some(("r", "slot")));
+            assert_eq!(s.review_rejection(), Some(reason));
+            assert_eq!(s.last_review_vote(), None);
+        }
+        let mut replaced = s.clone();
+        replaced.apply(&Event::Launched { job: "other".into(), kind: JobKind::Review, slot: "new-slot".into() });
+        let session = Some(Session { worker: "claude".into(), id: "other".into() });
+        let outcome = Outcome::AgentFailed { session, reason: "interrupted".into() };
+        replaced.apply(&Event::Finished { job: "other".into(), outcome, tokens: 0 });
+        assert_eq!(replaced.review_resumable("claude"), Some(("other", "new-slot")));
+        assert_eq!(replaced.review_rejection(), None);
+        let fix = outcomes(&rules, JobKind::Review, "rev-1").into_iter()
+            .find(|o| matches!(o, Outcome::Vote { verdict: Verdict::Fail { .. }, .. })).unwrap();
+        s.apply(&Event::Launched { job: "fix".into(), kind: JobKind::Review, slot: "slot".into() });
+        s.apply(&Event::Finished { job: "fix".into(), outcome: fix, tokens: 0 });
+        assert_eq!(s.review_rejection(), None);
+        assert_eq!(s.next_job(), Some(JobKind::Work));
+        s.apply(&Event::Launched { job: "rev-2".into(), kind: JobKind::Work, slot: "slot".into() });
+        s.apply(&Event::Finished { job: "rev-2".into(), outcome: rev_outcome(&rules, 2, vec![], None), tokens: 0 });
+        assert_eq!(s.review_rejection(), None);
+        assert_eq!(s.last_review_vote().unwrap().fail_items(), ["fix it"]);
     }
 
     #[test]

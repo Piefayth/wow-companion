@@ -1,0 +1,70 @@
+//! Compile the watcher's game-exit path independently of the companion's wire and stream modules.
+#![cfg(windows)]
+
+#[macro_use]
+extern crate wc_tickets;
+
+#[path = "../src/restart/build.rs"]
+mod restart;
+#[path = "../src/watcher/session.rs"]
+mod session;
+
+use serde_json::{Value, json};
+use std::{env, fs, io, path::Path, process::Command};
+use wow_companion_settings::{DATA_DIR, Settings, changes::OWNER};
+
+const COMPANION: &str = env!("CARGO_BIN_EXE_wow-companion");
+
+#[test]
+fn game_exit_uses_the_build_installed_during_play() -> io::Result<()> {
+    let data = tempfile::tempdir()?;
+    let addons = data.path().join("Interface/AddOns");
+    let link = addons.join("WowCompanion_Link");
+    let agent = addons.join("WowCompanion_Agent");
+    fs::File::create(data.path().join("Wow.exe"))?;
+    fs::create_dir_all(link.join("Signals"))?;
+    fs::create_dir_all(&agent)?;
+    fs::write(agent.join(OWNER), "")?;
+    fs::write(link.join(OWNER), "")?;
+    fs::write(link.join("Build.lua"), "WowCompanion_Build = \"updated\"")?;
+    let mut settings = Settings::default();
+    settings.set("addons", addons.to_str().unwrap());
+    fs::write(data.path().join("settings.toml"), settings.render())?;
+
+    let journal = data.path().join("stream.json");
+    const OLD_VERSION: u8 = 10;
+    fs::write(&journal, json!({"v": OLD_VERSION}).to_string())?;
+
+    let ready = Command::new(COMPANION).env(DATA_DIR, data.path())
+        .arg("sim-stream").arg(data.path()).output()?;
+    assert!(ready.status.success(), "{ready:?}");
+    let version = serde_json::from_slice::<Value>(&ready.stdout)?["join"]["v"].as_u64().unwrap();
+    assert!(version > u64::from(OLD_VERSION));
+
+    // The watcher's executable copies and the companion's journal share this private data home.
+    let output = Command::new(env::current_exe()?).env(DATA_DIR, data.path()).current_dir(data.path())
+        .args(["--exact", "play", "--ignored", "--nocapture"]).output()?;
+    assert!(output.status.success(), "{output:?}");
+    let state: Value = serde_json::from_slice(&fs::read(&journal)?)?;
+    assert_eq!(state["v"], version);
+    assert_eq!(state["mode"], "ready");
+    assert_eq!(state["build"], "updated");
+    assert_eq!(state["generation"], 1);
+    assert!(link.join("Stream/00000001/Bank/00001.ttf").is_file());
+    assert_eq!(fs::metadata(link.join("Signals/s-01.wav"))?.len(), 0);
+    Ok(())
+}
+
+#[test]
+#[ignore = "spawned with an isolated data home by game_exit_uses_the_build_installed_during_play"]
+fn play() -> io::Result<()> {
+    assert_eq!(wow_companion_settings::resolve_dir()?.canonicalize()?, env::current_dir()?.canonicalize()?);
+    let source = tempfile::Builder::new().suffix(".exe")
+        .tempfile_in(Path::new(COMPANION).parent().unwrap())?.into_temp_path();
+    let mut watcher = session::Session::new(&source);
+    watcher.playing();
+    fs::copy(COMPANION, &source)?;
+    watcher.stopped()?;
+    fs::remove_file(&source)?;
+    watcher.stopped()
+}

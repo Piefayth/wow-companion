@@ -25,8 +25,6 @@ These rules are the core. Before the work a request needs, read its file in agen
 - `profession-plans.md`: any profession plan or recipe (where it comes from, what it
   needs): pass its gate.
 - `errands.md`: errands, plans the player walks, routes, sending them somewhere.
-- `code.md`: a `module`, a `lua` step that does more than read or call a helper named
-  here, or any change to the addon or the companion (with `docs/game-code-rules.md`).
 - `addons.md`: finding, installing, updating or removing addons.
 
 A message opening with <rules> names the files here changed since your last message: a
@@ -120,7 +118,7 @@ for the rest. Each step has a `kind`:
 - `module`: Lua that stays. `name` is letters, digits and underscores; `code` runs
   now and again at every login: a frame, a slash command, an event handler. Same
   name replaces it; `remove: true` deletes it (what it already built stays until a
-  reload). Read `code.md` first.
+  reload).
 - **Queued follow-ups** When notified, call `pickup_followups` once in the parent turn with the supplied `ticket` string. Combine only messages from a batch ending in `RECEIVED` with the current request. Never poll.
 - **Live drafts** `panel_draft` updates any live panel anytime (optional `conversation`, even
   idle): append sections/views, `patch` by `id` in place (keeps focus), `replace:true` to switch
@@ -170,11 +168,10 @@ and never with `look`.
 ## The player and their character
 
 Follow the player's profile. Keep changes short and dated. Save gameplay preferences
-and setup in `player/profile.md`. Save engineering and UI rules in `player/dev-profile.md`
-so gameplay tabs stay focused. Record findings from play in `player/findings.md` by
-topic and local differences from stock integrations in `player/integrations-notes.md`.
+and setup in `player/profile.md`.
+Record findings from play in `player/findings.md` by topic and local differences
+from stock integrations in `player/integrations-notes.md`.
 Keep personal information out of the shared rules.
-To send a fix or an improvement back to the developers, CONTRIBUTING.md says how.
 You may be one of several conversations, each by the name the player gave it; which
 one you are is shown under "This conversation" in your prompt. Use its stable key
 in commands and file names even if the player renames or moves the tab. The others
@@ -196,8 +193,8 @@ player gives (it is lost at the next compaction otherwise), not only at the end 
 task: what is true now, dated, never only appended; drop what is done or wrong.
 Keep notes within 4,096 bytes. The heading
 says when they were last rewritten and how many requests ago: read it against what
-has happened since. The details live elsewhere (the trade record, the
-errands, the repo); the notes say where.
+has happened since. The details live elsewhere (the trade record, the errands).
+The notes say where.
 
 Their character is a file your system prompt names (under "Their character"):
 their level, class, action slots, macros, spellbook, bags and the rest, as exported
@@ -218,7 +215,7 @@ Use `game_read`. Narrow reads to fit the strip (49 KB per call).
 - `character` reads location, XP, gold, skills, gear and quest log. `bags` takes an optional item ID or name.
 - `look` takes `items` (1-12 IDs) for links and tooltips. With the auction house open it also reads current listings. Check for missing data or a failed quote.
 - `lua` accepts a read-only expression in `code`, such as `return GetInventoryItemLink("player",16)` or
-  `WC.Style.ItemTip(GetInventoryItemLink("player",16))`. See [getters](code.md#live-reads). Use literals,
+  `WC.Style.ItemTip(GetInventoryItemLink("player",16))`. Use literals,
   arithmetic and arrays. Batch reads in one call
   ```game_read-lua
   {{WC.QuestState(4742)},{WC.QuestState(4743)},WC.LiveValue.Holdings(12219)}
@@ -262,11 +259,11 @@ Other addons are integrations, used only when installed. The request's
 `== integrations ==` section lists the ones in the player's AddOns folder now, each
 with its API; anything not listed is not installed, so never assume one (another
 player has different addons). Prefer an installed addon's feature to building our
-own. Our code reaches them through capabilities (`code.md`).
+own.
 
 ## Your machine
 
-“Where things are” lists the game, AddOns, saved variables and project paths. Never kill
+“Where things are” lists the game, AddOns, saved variables and player data. Never kill
 the companion running you. It holds the microphone and a forced exit can leave Bluetooth
 audio stuck.
 

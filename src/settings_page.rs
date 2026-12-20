@@ -12,7 +12,7 @@ use std::path::Path;
 
 use wow_companion_settings::Settings;
 
-use crate::{conversation, message::Msg, typed::{default_name, named}, wire::Setting};
+use crate::{conversation::{self, Mode}, message::Msg, typed::{default_name, named}, wire::Setting};
 use wow_companion_pad as pad;
 use wow_companion_voice::{self as voice, Roster, Slot};
 
@@ -20,26 +20,6 @@ const FEEDBACK: [&str; 3] = ["rumble", "beep", "both"];
 const SPEECH: [&str; 3] = ["whisper", "streaming", "none"];
 
 const NAME_MAX: usize = 16;
-
-pub(crate) fn dev_load(file: &Settings, slot: &str) -> bool {
-    file.get(&format!("dev_load_{}", Slot::named(slot))) == Some("on")
-        && Roster::read(file).active.iter().any(|s| s.key() == slot)
-}
-
-/// No slot marker in a developer's terminal. A present, empty marker is Main.
-pub(crate) fn dev_permission(file: &Settings) -> std::io::Result<()> {
-    if let Some(slot) = std::env::var_os(wow_companion_settings::AGENT_SLOT) {
-        let slot = slot.to_string_lossy();
-        if !dev_load(file, &slot) {
-            let name = named(file, &slot);
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                format!("Live addon edits are off for the {name} conversation."),
-            ));
-        }
-    }
-    Ok(())
-}
 
 fn active(file: &Settings, wire: &str) -> Result<Slot, String> {
     Roster::read(file).active.into_iter().find(|s| s.wire() == wire)
@@ -203,7 +183,7 @@ fn conversations(settings: Msg, file: &Settings, roster: &Roster, fallback: &str
     let agents = roster.active.iter().map(|&slot| {
         let pin = roster.pins.iter().find(|p| p.1 == slot).map_or("", |p| p.0);
         agent_status(file, slot.wire(), fallback).text("name", &named(file, slot.key())).text("pin", pin)
-            .text("devLoad", if file.get(&format!("dev_load_{}", slot.wire())) == Some("on") { "on" } else { "off" })
+            .text("mode", Mode::saved(file, slot).name())
     }).collect();
     let archived = roster.archived.iter().map(|s| Msg::table().text("slot", s.wire()).text("name", &named(file, s.key()))).collect();
     let settings = if let Some(next) = roster.next() { settings.text("nextSlot", next.wire()) } else { settings };
@@ -337,9 +317,9 @@ mod tests {
         lua.load(format!("status = {}", error.lua())).exec()?;
         lua.load(r#"
             assert(WC.Wire.Check(status, "Mail.state"))
-            assert(rows.talk.off() == status.error and rows.mic.off() == status.error and rows.dev_load_main.off() == status.error)
+            assert(rows.talk.off() == status.error and rows.mic.off() == status.error and rows.mode_main.off() == status.error)
             status = { settings = {} }
-            assert(not rows.talk.off() and not rows.mic.off() and not rows.dev_load_main.off())
+            assert(not rows.talk.off() and not rows.mic.off() and not rows.mode_main.off())
         "#).exec()
     }
 
@@ -402,22 +382,28 @@ mod tests {
     fn permission_round_trips_for_only_the_selected_conversation() {
         let mut file = Settings::default();
         for slot in Roster::read(&file).active {
-            let key = format!("dev_load_{}", slot.wire());
-            assert!(!dev_load(&file, slot.key()));
-            set_conversation(&mut file, &key, "on").unwrap();
-            let saved = Settings::parse(&file.render()).unwrap();
-            for other in Roster::read(&file).active {
-                assert_eq!(dev_load(&saved, other.key()), slot == other);
+            let key = format!("mode_{}", slot.wire());
+            assert_eq!(Mode::for_slot(&file, slot.key()), Mode::Player);
+            for mode in [Mode::Dev, Mode::Live, Mode::Player] {
+                set_conversation(&mut file, &key, mode.name()).unwrap();
+                assert!(set_conversation(&mut file, &key, "yes").is_err());
+                let saved = Settings::parse(&file.render()).unwrap();
+                let roster = Roster::read(&saved);
+                for other in &roster.active {
+                    assert_eq!(Mode::for_slot(&saved, other.key()), if slot == *other { mode } else { Mode::Player });
+                }
+                let status = conversations(Msg::table(), &saved, &roster, "").lua();
+                assert!(status.contains(&format!("mode = \"{}\"", mode.name())), "{status}");
             }
-            assert!(set_conversation(&mut file, &key, "yes").is_err());
-            set_conversation(&mut file, &key, "off").unwrap();
             assert_eq!(file.get(&key), None);
         }
-        assert!(set_conversation(&mut file, "dev_load_say", "on").is_err());
+        assert!(set_conversation(&mut file, "mode_say", "live").is_err());
         for invalid in ["main", "say", "c1", "other"] {
-            file.set(&format!("dev_load_{invalid}"), "on");
-            assert!(!dev_load(&file, invalid));
+            file.set(&format!("mode_{invalid}"), "live");
+            assert_eq!(Mode::for_slot(&file, invalid), Mode::Player);
         }
+        file.set("mode_main", "invalid");
+        assert_eq!(Mode::for_slot(&file, ""), Mode::Player);
     }
 
     #[test]
@@ -557,7 +543,7 @@ mod tests {
         set_conversation(&mut file, "name_c10", "Raids").unwrap();
         set_conversation(&mut file, "tab_left", "c10").unwrap();
         set_conversation(&mut file, "tab_pin", "c10 l1").unwrap();
-        set_conversation(&mut file, "dev_load_c10", "on").unwrap();
+        set_conversation(&mut file, "mode_c10", "live").unwrap();
         let e = &conversation::CATALOGS[0];
         let model = e.models.iter().find(|m| !m.0.is_empty()).unwrap().0;
         set_conversation(&mut file, "agent_cli_c10", &format!("{} {model} {}", e.cli, e.efforts[0])).unwrap();
@@ -569,7 +555,7 @@ mod tests {
         set_conversation(&mut file, "tab_archive", "c10").unwrap();
         let mut file = Settings::parse(&file.render()).unwrap();
         assert!(!names(&file).contains(&"Raids".into()));
-        assert!(!dev_load(&file, "c10"));
+        assert_eq!(Mode::for_slot(&file, "c10"), Mode::Player);
         assert!(set_conversation(&mut file, "name_c10", "Other").is_err());
         assert_eq!(Roster::read(&file).next().unwrap().wire(), "c11");
         set_conversation(&mut file, "tab_restore", "c10").unwrap();
@@ -578,7 +564,7 @@ mod tests {
         let agent = conversation::selection(&saved, "c10");
         assert_eq!((agent.cli, agent.model, agent.effort), (e.cli, Some(model), Some(e.efforts[0])));
         assert_eq!(conversation::selection(&saved, "l2").model, Some("custom"));
-        assert!(dev_load(&saved, "c10"));
+        assert_eq!(Mode::for_slot(&saved, "c10"), Mode::Live);
         assert_eq!(Roster::read(&saved).pins[0].1.key(), "c10");
         assert_eq!(crate::stream::conversation("c10"), Some(15));
     }
@@ -626,9 +612,10 @@ fn set_conversation(file: &mut Settings, key: &str, value: &str) -> Result<(), S
     if key.starts_with("name_") {
         return rename(file, key, value);
     }
-    if let Some(wire) = key.strip_prefix("dev_load_").filter(|_| matches!(value, "on" | "off")) {
+    if let Some(wire) = key.strip_prefix("mode_") {
         active(file, wire)?;
-        file.set(key, if value == "on" { value } else { "" });
+        let mode = Mode::parse(value).ok_or_else(|| format!("{key} cannot be {value:?}."))?;
+        file.set(key, if mode == Mode::Player { "" } else { value });
         return Ok(());
     }
     Err(format!("{key} cannot be {value:?}."))
@@ -638,7 +625,7 @@ fn set_conversation(file: &mut Settings, key: &str, value: &str) -> Result<(), S
 pub(crate) fn set(key: &str, value: &str) -> Result<Setting, String> {
     let value = value.trim();
     let tab = key.starts_with("tab_");
-    if tab || key.starts_with("name_") || key.starts_with("dev_load_") || key.starts_with("agent_") {
+    if tab || key.starts_with("name_") || key.starts_with("mode_") || key.starts_with("agent_") {
         let save = || Settings::update(|file| set_conversation(file, key, value).map_err(std::io::Error::other));
         let saved = if tab { crate::ledger::edit_roster(save) } else { save().map(drop) };
         saved.map_err(|why| why.to_string())?;

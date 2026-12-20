@@ -151,7 +151,7 @@ local function modelBadge(meters)
 		GameTooltip:SetOwner(b, "ANCHOR_TOPRIGHT")
 		GameTooltip:SetText(WC.Conversations.ModelTitle(a))
 		if a.effort then
-			GameTooltip:AddLine("Effort: " .. WC.Conversations.Effort(a.effort), 1, 1, 1)
+			GameTooltip:AddLine("Effort: " .. WC.Conversations.ChoiceLabel(a.effort), 1, 1, 1)
 		end
 		GameTooltip:AddLine("Click to change model", 0.8, 0.73, 0.58)
 		GameTooltip:Show()
