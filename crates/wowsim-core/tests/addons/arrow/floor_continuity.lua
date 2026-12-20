@@ -112,21 +112,65 @@ do
     PROVIDED.release()
 end
 
--- 3. Active Harvest.Height probe after a long fall on an active route shows "Finding direction...", not "Need your floor",
---    while blocked height still reports "Need your floor".
+-- The Orgrimmar ramp runs over another surface. A mounted jump down it
+-- stays over connected ground all the way to the landing.
+do
+    local sx, sy, sz = 1965.9, -4751.1, 56.2
+    local x, y = 1955.9, -4725
+    Maps[4203] = { name = "Ramp", cont = 1, north0 = 1935.7, west0 = -4672.9 }
+    p.cont, p.north, p.west, p.speed, p.run = 1, sx, sy, 14, 14
+    Harvest = { Height = function(cb) cb(sz, .05) return true end }
+    PROVIDED.aim(4203, 0, 0, "Ramp", { z = 25.76 })
+    for _ = 1, 120 do
+        ARROW_FRAME:OnUpdate(1 / 60)
+        RunJobs(3)
+        if WC.Arrow.At() then break end
+    end
+    assert(WC.Arrow.At())
+    local _, why = T.Locate(1, x, y)
+    assert(why == "floors")
+    local landing = assert(T.Locate(1, x, y, 44))
+    Harvest.Height = function() error("asked for a height over a continuous ramp") end
+    for i = 1, 120 do
+        p.falling = i < 120
+        p.north, p.west = sx + (x - sx) * i / 120, sy + (y - sy) * i / 120
+        Clock = Clock + 1000 / 60
+        ARROW_FRAME:OnUpdate(1 / 60)
+        RunJobs(3)
+        local _, _, issue, blank, row = WC.Arrow.Observation()
+        assert(WC.Arrow.At() and not issue and blank == 0 and row[12] ~= "lost route")
+        if p.falling then
+            assert(not row[9] and row[10] == "falling" and not PROVIDED.arrived())
+        else
+            assert(row[9] == landing.p and not row[10])
+        end
+    end
+    -- In reverse the same ray ends underneath a higher deck. A gap
+    -- mid-flight also breaks continuity even if the endpoints line up.
+    assert(T.Sight(1, landing, x, y, sx, sy))
+    assert(not T.Fall(landing)(sx, sy, false))
+    local start = assert(T.Locate(1, sx, sy, sz))
+    local fall = T.Fall(start)
+    assert(not T.Sight(1, start, sx, sy, 1962, -4754))
+    fall(1962, -4754, true)
+    assert(not fall(x, y, false))
+    PROVIDED.release()
+end
+
+-- Without a horizontal track the decks need a measurement. Waiting for
+-- that measurement must not schedule a replacement for a usable walk.
 do
     local sx, sy, sz = 1805.2, -4521.4, 20.67
-    local blocked, pending = false, nil
+    local blocked, pending
     Harvest = { Height = function(cb)
-        if blocked then return false, "tooltip" end
+        if blocked then return false, blocked end
         pending = { cb = cb, n = 0 }
         return true
     end }
     Maps[4202] = { name = "Drag", cont = 1, north0 = 1690.6, west0 = -4409.4 }
     p.cont, p.north, p.west, p.facing, p.speed, p.run, p.swim, p.falling, p.taxi, p.time =
         1, sx, sy, 0, 0, 11.2, 4.72, false, false, 1000
-    PROVIDED.aim(4202, 0, 0, "Drag", { z = 21.91 })
-    for _ = 1, 120 do
+    local function frame()
         Clock = Clock + 16.667
         if pending then
             pending.n = pending.n + 1
@@ -136,29 +180,29 @@ do
             end
         end
         ARROW_FRAME:OnUpdate(1 / 60)
+    end
+    local function fall()
+        p.falling = true
+        for _ = 1, 90 do frame() end
+        p.falling = false
+    end
+    PROVIDED.aim(4202, 0, 0, "Drag", { z = 21.91 })
+    for _ = 1, 120 do
+        frame()
         RunJobs(3)
         local _, m, h = WC.Arrow.Display()
         if m == "route" and h then break end
     end
     WowCompanionNavDrops = {}
-    -- Long fall (>= 1.35s) clears aim.at on landing, triggering a 4-frame probe
-    p.falling = true
-    for _ = 1, 90 do Clock = Clock + 16.667; ARROW_FRAME:OnUpdate(1 / 60) end
-    p.falling = false
+    fall()
     local sawProbing, recovered = false, false
     for _ = 1, 20 do
-        Clock = Clock + 16.667
-        if pending then
-            pending.n = pending.n + 1
-            if pending.n >= 4 then
-                local cb = pending.cb; pending = nil
-                cb(sz, 0.05, { c = 1, x = p.north, y = p.west, z = sz, ze = 0.05 })
-            end
-        end
-        ARROW_FRAME:OnUpdate(1 / 60)
+        frame()
         local a = WC.Arrow.Display()
+        assert(not a.replan and a.planWhy ~= "lost route", "floor probe lost the route")
         if a.why == "floors" and a.floorQuery then
             sawProbing = true
+            assert(select(5, WC.Arrow.Observation())[10] == "floors")
             assert(words:GetText() == "Finding direction...", "active probe flashed: " .. tostring(words:GetText()))
         end
         RunJobs(3)
@@ -169,15 +213,20 @@ do
         assert(e.reason ~= "Need your floor", "logged Need your floor while floorQuery was active")
     end
 
-    -- Blocked height after a long fall DOES report "Need your floor"
-    blocked = true
-    p.falling = true
-    for _ = 1, 90 do Clock = Clock + 16.667; ARROW_FRAME:OnUpdate(1 / 60) end
-    p.falling = false
-    Clock = Clock + 16.667
-    ARROW_FRAME:OnUpdate(1 / 60)
+    -- A tooltip blocks measurement. A busy reader retries on the next update.
+    blocked = "tooltip"
+    fall()
+    frame()
     local a = WC.Arrow.Display()
     assert(a.why == "floors" and not a.floorQuery and words:GetText() == "Need your floor",
         "blocked height did not report Need your floor: " .. tostring(words:GetText()))
+    blocked = "busy"
+    fall()
+    assert(not WC.Arrow.At(), "a second jump revived the previous floor's direction")
+    frame()
+    assert(a.why == "floors" and not a.replan and words:GetText() == "Finding direction...")
+    blocked = nil
+    frame()
+    assert(pending and a.floorQuery)
     PROVIDED.release()
 end

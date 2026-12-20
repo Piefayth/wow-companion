@@ -108,6 +108,8 @@
 --                          corridor followed as Detour's dtPathCorridor is: its header, at the function
 --   T.Sight(c, at, x, y, tx, ty, res, to)  whether the straight line from x, y on place at to tx, ty lies on the mesh
 --                          at one speed (Detour's raycast): its header, at the function
+--   T.Fall(start)          returns a tracker for successive (x, y, falling) observations. Only a landing can
+--                          return a place, and only over uninterrupted ground with no higher floor.
 --   T.Mesh                 the reader's own (an ADT read, a polygon's neighbours and drops), for crates/wc-nav/tests/nav/walkmaps.rs
 --   T.CELL, T.CELLS        the Compendium's cell (4.17 yd) and an ADT's cells a side (128)
 local T = WC.Travel
@@ -3076,8 +3078,43 @@ function T.InPassage(at, x, y, link, z, ze, crossing)
 	return false,floorZ,t
 end
 
--- A clear ray establishes the exact polygon at a shared vertex. Between
--- sparse observations, follow connected portals around any intervening bend.
+-- Trace the surface below the flight without moving the walk's front. A gap,
+-- an unobserved crossing or a purely vertical fall leaves no track to follow.
+function T.Fall(start)
+	local c, at = start.c, start
+	return function(x, y, falling)
+		if not at then return end
+		if x ~= at.x or y ~= at.y then
+			local open, _, a, p = T.Sight(c, at, at.x, at.y, x, y)
+			if not open then at = nil return end
+			if at == start then at = {c=c, dataset=start.dataset} end
+			at.a, at.p, at.x, at.y = a, p, x, y
+		end
+		if falling or at == start or at.dataset ~= T.Dataset(c) then return end
+		-- A jump can put the player on a deck above the traced surface.
+		local A = adt(c, T.Maps[c], at.a, nil, true)
+		if not A or A == "fail" then return end
+		local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
+		local m, floors = holdingAt(A, px, pz, locCand, locFL)
+		local level
+		for i = 1, m do
+			if locCand[i] == at.p then level = locFL[i] break end
+		end
+		if not level then return end
+		if floors == 1 then return at end
+		local h = heightAt(A, at.p, px, pz)
+		if not h then return end
+		for i = 1, m do
+			if locFL[i] ~= level then
+				local other = heightAt(A, locCand[i], px, pz)
+				if not other or other >= h then return end
+			end
+		end
+		return at
+	end
+end
+
+-- A ground move can also follow portals around a bend between observations.
 function T.Advance(start,x,y)
 	local c = start.c
 	if start.dataset ~= T.Dataset(c) then return end
