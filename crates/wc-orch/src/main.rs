@@ -3,7 +3,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use wc_orch::{
-    agent::{clip, first_line},
+    agent::{self, clip, first_line},
     commands, exec,
     machine::{EffectKind, Stage},
     model::{CardId, Gate},
@@ -245,7 +245,7 @@ fn main() -> Result<()> {
     let policy = || store.queue().map(|q| q.policy);
     match cli.command {
         Cmd::Run => runner::run(&store, std::env::current_exe()?)?,
-        Cmd::Exec { job } => exec::main(&store, &job)?,
+        Cmd::Exec { job } => exec::main(&store, &job, &agent::Cli)?,
         Cmd::Status { json } => {
             let s = commands::status(&store, os::resource_hold(std::path::Path::new(&policy()?.pool)))?;
             if json {

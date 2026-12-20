@@ -34,14 +34,10 @@ impl Landing {
         self.members.last().map(|m| m.commit.as_str()).context("empty landing")
     }
 
+    /// After executor exit, resolve Git's actual result and retain the checkout
+    /// through the push, even if another writer has advanced the local branch.
     pub fn recover(self, store: &Store) -> Result<()> {
         let result = git::landing_status(&self.repo, &self.base, self.target()?)?;
-        self.finish(store, result)
-    }
-
-    /// Retain the checkout claim through the push. A retry pushes the same full commit
-    /// even if another Git writer has since advanced the local branch.
-    pub fn finish(self, store: &Store, result: Land) -> Result<()> {
         store.locked(|writer| self.settle(writer, result))?;
         let base = &self.base;
         let target = self.target()?;
@@ -118,7 +114,7 @@ impl Writer<'_> {
         Ok(())
     }
 
-    pub(crate) fn land(&self, policy: &Policy, job: &str, from: &str, members: Vec<Contribution>) -> Result<(Landing, Land)> {
+    pub(crate) fn land(&self, policy: &Policy, job: &str, from: &str, members: Vec<Contribution>) -> Result<()> {
         if let Some(pending) = self.pending_landing()? {
             bail!("pending landing {} owns the checkout", pending.job);
         }
@@ -133,16 +129,12 @@ impl Writer<'_> {
             }
         }
         write_atomic(&self.landing_path(), &serde_json::to_vec(&pending)?)?;
-        let result = match git::land(&pending.repo, &pending.base, from, target) {
-            Ok(result) => result,
-            Err(error) => match git::landing_status(&pending.repo, &pending.base, target)? {
-                Land::Landed => Land::Landed,
-                Land::BaseMoved => {
-                    fs::remove_file(self.landing_path())?;
-                    return Err(error);
-                }
-            },
-        };
-        Ok((pending, result))
+        if let Err(error) = git::land(&pending.repo, &pending.base, from, target)
+            && git::landing_status(&pending.repo, &pending.base, target)? == Land::BaseMoved
+        {
+            fs::remove_file(self.landing_path())?;
+            return Err(error);
+        }
+        Ok(())
     }
 }

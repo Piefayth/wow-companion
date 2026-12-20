@@ -10,27 +10,27 @@ use crate::{
 };
 use anyhow::{Context, Result, bail};
 use std::{
-    collections::BTreeMap,
+    collections::BTreeSet,
     path::PathBuf,
     process::{Child, Command, Stdio},
     sync::atomic::{AtomicU64, Ordering},
 };
 
-/// Starts jobs and says whether one is still running.
+/// Reap child handles independently of which reservations remain in the journal.
 pub trait Launcher {
     fn launch(&mut self, store: &Store, job: &JobSpec) -> Result<()>;
-    fn alive(&mut self, store: &Store, job: &str) -> bool;
+    fn reap(&mut self) -> Result<()> { Ok(()) }
 }
 
 /// Runs each job as `wc-orch exec <job.json>`, independent of this process's lifetime.
 pub struct Processes {
-    pub exe: PathBuf,
-    children: BTreeMap<String, Child>,
+    exe: PathBuf,
+    children: Vec<Child>,
 }
 
 impl Processes {
     pub fn new(exe: PathBuf) -> Self {
-        Self { exe, children: BTreeMap::new() }
+        Self { exe, children: Vec::new() }
     }
 }
 
@@ -38,27 +38,23 @@ impl Launcher for Processes {
     fn launch(&mut self, store: &Store, job: &JobSpec) -> Result<()> {
         let mut cmd = Command::new(&self.exe);
         cmd.args(["--dir"]).arg(&store.root).arg("exec").arg(store.job_path(&job.id));
-        // Every compile, test and check the job starts asks for CPU tickets at its card's priority.
-        cmd.env(wc_tickets::PRIORITY_ENV, job.priority.to_string());
-        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        exec::detach(&mut cmd);
-        let child = cmd.spawn()?;
-        // A runner restarted before the child claims its job still finds it alive.
-        store.locked(|writer| writer.claim(job, child.id()))?;
-        self.children.insert(job.id.clone(), child);
+        cmd.stdout(Stdio::null()).stderr(Stdio::null());
+        let mut child = exec::spawn(store, job, cmd)?;
+        drop(child.stdin.take());
+        self.children.push(child);
         Ok(())
     }
 
-    fn alive(&mut self, store: &Store, job: &str) -> bool {
-        if let Some(child) = self.children.get_mut(job) {
-            if matches!(child.try_wait(), Ok(None)) {
-                return true;
+    fn reap(&mut self) -> Result<()> {
+        let mut result = Ok(());
+        self.children.retain_mut(|child| match child.try_wait() {
+            Ok(status) => status.is_none(),
+            Err(e) => {
+                result = Err(e.into());
+                true
             }
-            self.children.remove(job);
-            return false;
-        }
-        // Launched by an earlier runner: alive while the pid it claimed with is.
-        store.claimed_pid(job).is_some_and(crate::os::pid_alive)
+        });
+        result
     }
 }
 
@@ -200,37 +196,46 @@ fn sweep_tmp(store: &Writer, max_age: std::time::Duration) {
 }
 
 pub fn tick(store: &Store, launcher: &mut dyn Launcher, hold: Option<&str>) -> Result<()> {
-    // An executor can still be pushing outside the lock. Only take over once it has exited.
-    let recovery = store.locked(|w| Ok(w.pending_landing()?.filter(|p| !launcher.alive(w, &p.job))))?;
+    launcher.reap()?;
+    let recovery = store.locked(|w| {
+        let Some(p) = w.pending_landing()? else { return Ok(None) };
+        Ok((!w.executor_alive(&p.job)?).then_some(p))
+    })?;
     let recovered = recovery.map_or(Ok(()), |pending| pending.recover(store));
-    let jobs = store.locked(|writer| writer.reserve(launcher, hold))?;
+    let jobs = store.locked(|writer| writer.reserve(hold))?;
     // Each reservation already owns its slot. One failed spawn must not strand the others.
     jobs.into_iter().map(|job| launcher.launch(store, &job?)).fold(recovered, Result::and)
 }
 
 impl Writer<'_> {
-    fn reserve(&self, launcher: &mut dyn Launcher, hold: Option<&str>) -> Result<Vec<Result<JobSpec>>> {
+    fn reserve(&self, hold: Option<&str>) -> Result<Vec<Result<JobSpec>>> {
         sweep_tmp(self, std::time::Duration::from_secs(2 * 3600));
         let mut view = self.sweep_archived(crate::store::now())?;
-        for (task, state) in view.queue.tasks.iter().zip(&mut view.states) {
-            let Some(r) = state.active_job() else { continue };
-            if view.landing.as_ref() != Some(&r.job) && !launcher.alive(self, &r.job) {
-                let tokens = self.slot_live(&r.slot).filter(|l| l.job == r.job).map_or(0, |l| l.tokens);
-                self.release(&r.slot, &r.job)?;
-                self.record(&task.id, Event::Lost { job: r.job.clone(), tokens })?;
-                *state = self.state(&task.id)?;
+        let mut jobs = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut changed = false;
+        for r in view.states.iter().filter_map(TaskState::active_job) {
+            if view.landing.as_ref() != Some(&r.job) && seen.insert(&r.job) {
+                match self.resolve(r, None) {
+                    Ok(resolved) => changed |= resolved,
+                    Err(e) => jobs.push(Err(e.context(format!("releasing {}", r.job)))),
+                }
             }
+        }
+        if changed {
+            view = View::read(self)?;
         }
         let cards = view.cards();
         let plan = view.plan(self.paused(), hold);
-        Ok(plan.launches.iter().map(|launch| {
+        jobs.extend(plan.launches.iter().map(|launch| {
             let batch: Vec<_> = launch.tasks.iter().map(|id| {
                 cards.iter().find(|c| &c.task.id == id).expect("scheduled card")
             }).collect();
             let job = describe(self, &view.queue.policy, launch, &batch)?;
             self.publish_job(&job.id, job.kind(), &job.slot, job.ids(), &serde_json::to_vec(&job)?)?;
             Ok(job)
-        }).collect())
+        }));
+        Ok(jobs)
     }
 }
 
@@ -340,5 +345,33 @@ pub fn run(store: &Store, exe: PathBuf) -> Result<()> {
             eprintln!("[wc-orch] {e:#}");
         }
         std::thread::sleep(std::time::Duration::from_secs(2));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idle_tick_reaps_successful_children_without_journal_claims() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let store = Store::open(root.path().into())?;
+        let exe = root.path().join("short.cmd");
+        std::fs::write(&exe, "@exit /b 0\r\n")?;
+        let mut launcher = Processes::new(exe);
+        for i in 0..3 {
+            let job = JobSpec {
+                id: i.to_string(), priority: 0, slot: "after-merge".into(), policy: Policy::default(),
+                input: Input::AfterMerge { ids: vec!["done".parse()?], target: String::new() },
+            };
+            launcher.launch(&store, &job)?;
+        }
+        for child in &mut launcher.children {
+            assert!(child.wait()?.success());
+        }
+        assert_eq!(launcher.children.len(), 3);
+        tick(&store, &mut launcher, None)?;
+        assert!(launcher.children.is_empty());
+        Ok(())
     }
 }

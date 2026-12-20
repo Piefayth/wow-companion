@@ -1,19 +1,19 @@
-//! One job, run in its own process: it claims the job, does it, and records the one result.
-//! After a crash the runner reconciles pending landings before accounting for lost jobs.
+//! Executors submit results. Only after exit can the store save Work and close a reservation.
 use crate::{
     agent::{self, Agents, Request, clip, first_line},
     git,
-    machine::{APPLY_SCRIPT, ApplyResult, DiffStat, Event, JobKind, Judged, Outcome, Outputs, Requirements, Revision, Session, Verdict},
+    machine::{APPLY_SCRIPT, ApplyResult, DiffStat, Event, JobKind, Judged, Outcome, Outputs, Requirements, Revision, Running, Session, Verdict},
     model::{CardId, Gate, Policy},
+    os::Process,
     prompts,
     store::{Contribution, SlotLive, Store, Writer, now},
 };
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::{
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::mpsc,
 };
 
@@ -90,86 +90,154 @@ impl JobSpec {
     }
 }
 
-impl Writer<'_> {
-    pub(crate) fn claim(&self, job: &JobSpec, pid: u32) -> Result<bool> {
-        if job.kind() == JobKind::Merge && self.pending_landing()?.is_some() {
-            return Ok(false);
+/// An executor can submit a result, but only its observer can confirm exit.
+/// Keep the submission with the process claim until the journals are settled.
+#[derive(Serialize, Deserialize)]
+struct Claim {
+    process: Process,
+    result: Option<Submission>,
+}
+
+#[derive(Serialize, Deserialize)]
+enum Submission {
+    Work(agent::Report),
+    Finished(Outcome, u64),
+    Stop(CardId),
+}
+
+impl Claim {
+    fn read(store: &Store, job: &str) -> Result<Option<Self>> {
+        match std::fs::read(store.pid_path(job)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            bytes => serde_json::from_slice(&bytes?).map(Some).with_context(|| format!("reading process claim for {job}")),
         }
-        if !owns(self, job)? {
-            return Ok(false);
-        }
-        std::fs::write(self.pid_path(&job.id), pid.to_string())?;
-        Ok(true)
     }
 
-    fn complete(&self, job: &JobSpec, outcome: Outcome, tokens: u64) -> Result<()> {
-        if job.kind() == JobKind::Merge && self.pending_landing()?.is_some() {
-            bail!("landing {} needs recovery", job.id);
+    fn save(&self, writer: &Writer, job: &str) -> Result<()> {
+        crate::atomic_file::write_atomic(&writer.pid_path(job), &serde_json::to_vec(self)?)
+    }
+}
+
+impl Writer<'_> {
+    pub(crate) fn executor_alive(&self, job: &str) -> Result<bool> {
+        Claim::read(self, job)?.map_or(Ok(false), |c| Ok(c.process.alive()?))
+    }
+
+    /// The lock excludes both new claims and late submissions. A failed save or
+    /// journal append leaves the job reserved and its decision available for retry.
+    pub(crate) fn resolve(&self, running: &Running, stop: Option<&CardId>) -> Result<bool> {
+        let id = &running.job;
+        // A reservation without a claim never had permission to touch this slot.
+        let mut claim = Claim::read(self, id)?;
+        let mut result = stop.cloned().map(Submission::Stop);
+        if let Some(owner) = &mut claim {
+            if result.is_some() {
+                owner.process.stop()?;
+                owner.result = result;
+                owner.save(self, id)?;
+            } else if owner.process.alive()? {
+                return Ok(false);
+            }
+            result = owner.result.take();
         }
-        if owns(self, job)? {
-            for id in job.ids() {
-                self.record(id, Event::Finished { job: job.id.clone(), outcome: outcome.clone(), tokens })?;
+
+        let job = JobSpec::read(&self.job_path(id))?;
+        if job.id != *id || job.slot != running.slot || job.kind() != running.kind {
+            bail!("job {id} does not match its reservation");
+        }
+        if claim.is_some() && let Input::Work(work) = &job.input {
+            git::save_work(&Path::new(&job.policy.pool).join(&job.slot), &work.branch)?;
+            if let Some(Submission::Work(report)) = result {
+                result = Some(Submission::Finished(revision(self, &job, work, &report)?, report.tokens));
             }
         }
-        self.release(&job.slot, &job.id)
+        let tokens = self.slot_live(&job.slot).filter(|l| l.job == *id).map_or(0, |l| l.tokens);
+        let mut events = Vec::new();
+        for card in job.ids() {
+            if self.state(card)?.active_job() != Some(running) {
+                continue;
+            }
+            let event = match &result {
+                Some(Submission::Finished(outcome, tokens)) => Event::Finished { job: id.clone(), outcome: outcome.clone(), tokens: *tokens },
+                Some(Submission::Stop(requested)) => running.cancel(card == requested, tokens),
+                Some(Submission::Work(_)) => bail!("unexpected worker report for {id}"),
+                None => Event::Lost { job: id.clone(), tokens },
+            };
+            events.push((card, event));
+        }
+        self.record_batch(events)?;
+        self.release(&job.slot, id)?;
+        Ok(true)
     }
 }
 
 impl JobSpec {
-    /// A stopped executor cannot recreate a deleted card's files or publish into a reused slot.
-    fn write<T>(&self, store: &Store, f: impl FnOnce(&Writer<'_>) -> Result<T>) -> Result<T> {
-        store.locked(|writer| {
-            if writer.claimed_pid(&self.id) != Some(std::process::id()) {
-                bail!("job {} no longer owns its claim", self.id);
-            }
-            f(writer)
-        })
-    }
-
     fn feed(&self, store: &Store, id: &CardId, kind: &str, msg: impl Into<String>) {
-        let _ = self.write(store, |writer| {
+        let _ = store.locked(|writer| {
             writer.feed(id, Some(&self.id), kind, msg);
             Ok(())
         });
     }
 
     fn progress(&self, store: &Store, live: &SlotLive) {
-        let _ = self.write(store, |writer| {
+        let _ = store.locked(|writer| {
             writer.set_slot_live(&self.slot, live);
             Ok(())
         });
     }
 }
 
-pub fn run(store: &Store, job: &JobSpec, agents: &dyn Agents) -> Result<()> {
-    if !store.locked(|writer| writer.claim(job, std::process::id()))? {
+/// Publish the identity from the child handle before allowing any work.
+pub fn spawn(store: &Store, job: &JobSpec, mut cmd: Command) -> Result<Child> {
+    cmd.env(wc_tickets::PRIORITY_ENV, job.priority.to_string()).stdin(Stdio::piped());
+    detach(&mut cmd);
+    let mut child = cmd.spawn()?;
+    let process = Process::child(&child)?;
+    store.locked(|writer| {
+        if owns(writer, job)? && !writer.pid_path(&job.id).try_exists()? {
+            Claim { process, result: None }.save(writer, &job.id)?;
+        }
+        Ok(())
+    })?;
+    child.stdin.as_mut().unwrap().write_all(b"\n")?;
+    Ok(child)
+}
+
+/// The launcher signals on stdin after publishing the claim. An interrupted
+/// launch cannot touch a checkout without a matching identity.
+pub fn main(store: &Store, job_path: &Path, agents: &dyn Agents) -> Result<()> {
+    std::io::stdin().read_exact(&mut [0])?;
+    wc_tickets::Job::contain_current()?;
+    let job = &JobSpec::read(job_path)?;
+    let process = Process::current()?;
+    let allowed = store.locked(|w| {
+        let Some(claim) = Claim::read(w, &job.id)? else { return Ok(false) };
+        Ok(claim.process == process && claim.result.is_none() && owns(w, job)?
+            && (job.kind() != JobKind::Merge || w.pending_landing()?.is_none()))
+    })?;
+    if !allowed {
         return Ok(());
     }
-    let mut live = SlotLive { job: job.id.clone(), pid: std::process::id(), started_at: now(), ..Default::default() };
-    // Work publishes only after checkout, when this slot can be inspected for the new job.
+    let mut live = SlotLive { job: job.id.clone(), started_at: now(), ..Default::default() };
     if job.kind() != JobKind::Work {
         job.progress(store, &live);
     }
-    let outcome = match &job.input {
-        Input::Work(w) => work(store, job, w, agents, &mut live).map(Some),
-        Input::Check { id, revision, head } => check(store, job, id, revision, head, &mut live).map(|o| Some((o, 0))),
-        Input::Review { turn, revision, judged } => review(store, job, turn, revision, judged, agents, &mut live).map(Some),
-        Input::Merge { members } => merge(store, job, members, &mut live).map(|o| o.map(|o| (o, 0))),
-        Input::AfterMerge { target, .. } => after_merge(store, job, target, &mut live).map(|o| Some((o, 0))),
-        Input::Apply { id, revision, outputs, target } => Ok(Some((apply(store, job, id, revision, outputs, target, &mut live), 0))),
-    };
-    if matches!(job.input, Input::Work(_)) && owns(store, job)? {
-        let _ = git::git_ok(&Path::new(&job.policy.pool).join(&job.slot), &["checkout", "-q", "--detach"]);
-    }
-    // Clear `SlotLive` only after `Finished` is recorded, so an error or crash before then still
-    // leaves `SlotLive.tokens` for `runner::tick` to record on `Lost`.
-    let outcome = outcome.inspect_err(|e| {
+    let finished = |o| Some(Submission::Finished(o, 0));
+    let result = match &job.input {
+        Input::Work(w) => work(store, job, w, agents, &mut live).map(|r| Some(Submission::Work(r))),
+        Input::Check { id, revision, head } => check(store, job, id, revision, head, &mut live).map(finished),
+        Input::Review { turn, revision, judged } => review(store, job, turn, revision, judged, agents, &mut live)
+            .map(|(o, tokens)| Some(Submission::Finished(o, tokens))),
+        Input::Merge { members } => merge(store, job, members, &mut live).map(|o| o.and_then(finished)),
+        Input::AfterMerge { target, .. } => after_merge(store, job, target, &mut live).map(finished),
+        Input::Apply { id, revision, outputs, target } => Ok(finished(apply(store, job, id, revision, outputs, target, &mut live))),
+    }.inspect_err(|e| {
         for id in job.ids() {
             job.feed(store, id, "error", format!("{:?} job failed: {e:#}", job.kind()));
         }
     })?;
-    if let Some((outcome, tokens)) = outcome {
-        store.locked(|writer| writer.complete(job, outcome, tokens))?;
+    if result.is_some() {
+        store.locked(|writer| Claim { process, result }.save(writer, &job.id))?;
     }
     Ok(())
 }
@@ -200,7 +268,7 @@ fn attachment_names(card: &Turn) -> Vec<String> {
     card.attachments.iter().filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).collect()
 }
 
-fn work(store: &Store, job: &JobSpec, work: &Work, agents: &dyn Agents, live: &mut SlotLive) -> Result<(Outcome, u64)> {
+fn work(store: &Store, job: &JobSpec, work: &Work, agents: &dyn Agents, live: &mut SlotLive) -> Result<agent::Report> {
     let card = &work.turn;
     let dir = git::prepare_work(&repo(job), Path::new(&job.policy.pool), &job.slot, &job.policy.base_branch, &work.branch)?;
     job.progress(store, live);
@@ -208,18 +276,22 @@ fn work(store: &Store, job: &JobSpec, work: &Work, agents: &dyn Agents, live: &m
     if let Err(e) = prepare(store, job, &dir, live) {
         job.feed(store, &card.id, "warn", format!("Building the branch's tools failed; the worker runs without them:\n{e}"));
     }
-    let outputs_dir = job.write(store, |writer| writer.prepare_outputs_dir(&card.id, &job.id, work.seed.as_deref()))?;
-    let report = run_agent(store, job, agents, &dir, card, Some(&outputs_dir), live)?;
-    git::commit_all(&dir, &format!("WIP: {} (committed by the orchestrator after the agent's turn)", card.id))?;
+    let outputs_dir = store.locked(|writer| writer.prepare_outputs_dir(&card.id, &job.id, work.seed.as_deref()))?;
+    run_agent(store, job, agents, &dir, card, Some(&outputs_dir), live)
+}
+
+fn revision(writer: &Writer, job: &JobSpec, work: &Work, report: &agent::Report) -> Result<Outcome> {
+    let card = &work.turn;
+    let dir = Path::new(&job.policy.pool).join(&job.slot);
     let head = git::rev(&dir, "HEAD")?;
     let base = git::rev(&dir, &format!("refs/heads/{}", job.policy.base_branch))?;
     let ahead: u32 = git::git(&dir, &["rev-list", "--count", &format!("{base}..{head}")])?.parse()?;
     let diff = if ahead > 0 { git::diff_stat(&dir, &base, &head)? } else { DiffStat::default() };
-    let session = report.session.map(|id| Session { worker: card.worker.clone(), id });
-    let outcome = match report.failure {
+    let session = report.session.clone().map(|id| Session { worker: card.worker.clone(), id });
+    let outcome = match report.failure.clone() {
         None => {
             let summary = clip(report.last_message.trim(), 2000);
-            let (outputs, plan) = job.write(store, |writer| writer.capture_outputs(&card.id, &job.id, &summary))?;
+            let (outputs, plan) = writer.capture_outputs(&card.id, &job.id, &summary)?;
             Outcome::Revision(Revision {
                 branch: work.branch.clone(), requirements: work.requirements.clone(), base, head, ahead, diff,
                 session, summary, attachments: attachment_names(card), outputs, plan, spec_hash: Some(card.spec_hash.clone()),
@@ -227,7 +299,7 @@ fn work(store: &Store, job: &JobSpec, work: &Work, agents: &dyn Agents, live: &m
         }
         Some(reason) => Outcome::AgentFailed { session, reason },
     };
-    Ok((outcome, report.tokens))
+    Ok(outcome)
 }
 
 fn review(
@@ -386,19 +458,14 @@ fn merge(store: &Store, job: &JobSpec, members: &[Member], live: &mut SlotLive) 
     git::verify_tree(&dir, &to)?;
     let result = store.locked(|writer| {
         if !owns(writer, job)? {
-            return Ok(None);
+            return Ok(());
         }
         let contributions = members.iter().zip(commits).map(|(c, commit)| Contribution {
             id: c.id.clone(), branch: c.branch.clone(), head: c.head.clone(), commit,
         }).collect();
-        writer.land(&job.policy, &job.id, &from, contributions).map(Some)
+        writer.land(&job.policy, &job.id, &from, contributions)
     });
-    match result {
-        Ok(Some((landing, result))) => landing.finish(store, result)?,
-        Ok(None) => return Ok(None),
-        Err(e) => return Ok(Some(failed(format!("Landing failed: {e:#}")))),
-    }
-    Ok(None)
+    Ok(result.err().map(|e| failed(format!("Landing failed: {e:#}"))))
 }
 
 fn verify_checkout(job: &JobSpec, target: &str) -> Result<()> {
@@ -443,7 +510,7 @@ fn apply(
     store: &Store, job: &JobSpec, id: &CardId, revision: &str, outputs: &Outputs, target: &str, live: &mut SlotLive,
 ) -> Outcome {
     let result = (|| -> Result<String> {
-        let dir = job.write(store, |writer| writer.action_dir(id, outputs)).context("restoring the approved action")?;
+        let dir = store.locked(|writer| writer.action_dir(id, outputs)).context("restoring the approved action")?;
         let path = dir.path().join(APPLY_SCRIPT);
         let cmd = crate::model::ps1(path.to_str().context("non-UTF8 action path")?);
         job.feed(store, id, "phase", format!("applying {APPLY_SCRIPT} at {target}"));
@@ -502,7 +569,7 @@ fn run_logged(
 ) -> std::result::Result<String, String> {
     let shown = command.join(" ");
     let result = (|| -> Result<(bool, Vec<String>)> {
-        let log = |lines: &str| job.write(store, |w| w.log(&job.id, lines));
+        let log = |lines: &str| store.locked(|w| w.log(&job.id, lines));
         log(&format!("\n$ {shown}\n"))?;
         let (prog, args) = command.split_first().context("empty command")?;
         let mut cmd = Command::new(resolve(prog, tools(job, dir).as_deref()));
@@ -584,9 +651,4 @@ impl JobSpec {
         }
         Ok(job)
     }
-}
-
-/// Entry for `wc-orch exec <job.json>`.
-pub fn main(store: &Store, job_path: &Path) -> Result<()> {
-    run(store, &JobSpec::read(job_path)?, &agent::Cli)
 }
