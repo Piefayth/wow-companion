@@ -44,7 +44,7 @@ fn native_plans() -> Result<()> {
     assert_eq!(full.prepare[1].1, WORKSPACE_BUILD);
     assert_eq!(
         full.prepare[0].1,
-        format!("{} --no-run --lib --test shipping --test cli", suites::DEV_PREFIX)
+        format!("{} --no-run --bin wc-dev --test shipping --test cli", suites::DEV_PREFIX)
     );
     assert_eq!(full.prepare[3].1, format!("{} --no-run --lib --test nav", suites::NAV_PREFIX));
     assert!(Plan::new(vec![DEV_UNIT]).prepare.is_empty());
@@ -54,7 +54,7 @@ fn native_plans() -> Result<()> {
         [(PrepKind::Dev, format!("{} --no-run --test cli", suites::DEV_PREFIX))]
     );
     let focused = Plan::new(vec![WORKSPACE_LINK, WORKSPACE_AGENT]);
-    assert_eq!(focused.prepare[0].1, "cargo test --locked --quiet --no-run --lib");
+    assert_eq!(focused.prepare[0].1, "cargo test --locked --quiet --no-run --bin wow-companion");
     let mut expected = vec![DEV_UNIT, SHIPPING, CLI];
     expected.extend(NAV_ALL);
     expected.push(SETUP);
@@ -302,7 +302,7 @@ fn addon_runtime_inputs() {
     let cold = |changed: &str| affected_checks_with(&set(changed), |_| None);
     let nav_arrow = cold("addon/WowCompanion_Nav/Arrow.lua");
     assert!(!nav_arrow.contains(&WORKSPACE));
-    assert!(!nav_arrow.iter().any(|s| s.starts_with("cargo test --lib")));
+    assert!(!nav_arrow.iter().any(|s| s.starts_with("cargo test --bin wow-companion")));
     assert!(!nav_arrow.contains(&WOWSIM_UNIT));
     for s in WOWSIM_ADDON_SUITES {
         assert!(nav_arrow.contains(&s), "cold Arrow.lua missing {s}");

@@ -4,7 +4,7 @@
 # (package.ps1). Player data (player/) and models live outside the program folder in the
 # update-safe data home (%LOCALAPPDATA%\wow-companion or the configured off-C: home).
 #
-# What the companion and its agents read beside the exe (wow_companion_settings::home), and
+# What the companion and its agents read beside the exe (home() in src/main.rs), and
 # the source. Of addon/, only what install lays down (addons.ps1); of docs/ and tools/,
 # only what the agents read or run ($Docs, $Tools). Never CLAUDE.md (the developers')
 # nor the repo's own machinery; the player's data (player/) is a repository of its own,

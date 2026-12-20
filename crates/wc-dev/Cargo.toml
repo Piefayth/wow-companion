@@ -8,13 +8,6 @@ edition = "2024"
 rust-version = "1.85"
 publish = false
 
-[lib]
-doctest = false
-
-[[bin]]
-name = "wc-dev"
-test = false
-
 [[example]]
 name = "work_clock"
 crate-type = ["cdylib"]

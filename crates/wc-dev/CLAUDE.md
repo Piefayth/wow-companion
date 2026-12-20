@@ -46,7 +46,7 @@ unchanged recorded inputs can be reused from the shared verify cache (local fall
 Checks run as CPU tickets allow (`wc-tickets status`). `wc-dev verify --suite agent` runs only the agent suite and its prerequisites.
 `wc-dev verify --help` lists the suite names from `crates/wc-dev/src/suites.rs`. Whole suites share results with `--changed`.
 Use `wc-dev verify --suite agent -- panel::` to run matching tests without reading or publishing suite records.
-The companion and wc-dev keep unit tests in their libraries. Use `wc-dev verify --suite workspace_agent -- channel::`
+Use `wc-dev verify --suite workspace_agent -- channel::`
 for a companion filter and `wc-dev verify --suite dev_unit -- verify::` for the runner.
 The wc-nav integration modules share one `nav` test binary. Use `wc-dev verify --suite nav_core -- walk::`
 for one module. Other filters are `approach::`, `fieldlap::`, `itineraries::`, `navigation::`, `passages::`,

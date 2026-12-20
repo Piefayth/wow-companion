@@ -82,21 +82,21 @@ suites! {
             &["WC_ARCHIVE_PROFILE", "WC_TEST_PERMISSION", "WC_TEST_WATCHER_LOCK_CHILD",
               "WC_TEST_MODULES_REGENERATE_CHILD", "WOW_COMPANION_ROUND"]];
     WORKSPACE_LINK =
-        "cargo test --lib --locked --quiet -- stream::channel:: wire:: strip:: settings_page::"
+        "cargo test --bin wow-companion --locked --quiet -- stream::channel:: wire:: strip:: settings_page::"
         => [VERSION, DATA, SLOT, LAUNCH, CATALOG, MARKET_TIME];
     WORKSPACE_AGENT =
-        "cargo test --lib --locked --quiet -- channel:: agent::"
+        "cargo test --bin wow-companion --locked --quiet -- channel:: agent::"
         => [VERSION, DATA, SLOT, ENGINE, CHANNEL];
     WORKSPACE_MARKET =
-        "cargo test --lib --locked --quiet -- auctions:: market::" => [VERSION, DATA, MARKET_TIME];
+        "cargo test --bin wow-companion --locked --quiet -- auctions:: market::" => [VERSION, DATA, MARKET_TIME];
     WORKSPACE_HARVEST =
-        "cargo test --lib --locked --quiet -- harvest::" => [VERSION, DATA];
-    WORKSPACE_ITEMS = "cargo test --lib --locked --quiet -- items::" => [VERSION, DATA];
+        "cargo test --bin wow-companion --locked --quiet -- harvest::" => [VERSION, DATA];
+    WORKSPACE_ITEMS = "cargo test --bin wow-companion --locked --quiet -- items::" => [VERSION, DATA];
     COMPENDIUM_INT =
         "cargo test --test compendium_characterization --test compendium_presence --locked --quiet"
         => [VERSION, DATA, COMPENDIUM];
     MCP_INT = "cargo test --test mcp --locked --quiet" => [VERSION, DATA, SLOT];
-    DEV_UNIT = release_test!("wc-dev", "--lib") => [VERSION, &["GITHUB_BASE_REF"]];
+    DEV_UNIT = release_test!("wc-dev", "--bin wc-dev") => [VERSION, &["GITHUB_BASE_REF"]];
     SHIPPING = release_test!("wc-dev", "--test shipping") => [VERSION];
     CLI = release_test!("wc-dev", "--test cli") => [VERSION, DATA, &["WC_MEMORY_PROBE"]];
     // Travel reads external flight data and runs uncached.
