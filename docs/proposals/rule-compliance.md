@@ -69,4 +69,4 @@ counts (measured), the strip's cell size (a format).
 - `wc-dev luarules` grows a rule each time a class is closed, so it cannot
   come back unnoticed.
 - CI on every push: `luacheck`, `luaglobals`, `luarules` (seconds) and
-  `cargo test` (minutes), so a broken rule fails before it reaches the game.
+  `wc-dev verify all --strict` (minutes), so a broken rule fails before it reaches the game.

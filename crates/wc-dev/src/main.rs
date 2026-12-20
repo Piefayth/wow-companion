@@ -125,7 +125,7 @@ enum Command {
     /// Run a program on one CPU ticket, below normal priority, with memory limits; stopped once it
     /// has held the ticket past the hold limit. Print job accounting to stderr.
     Queue(contain::Run),
-    /// Run Cargo with its compiles and test binaries on the machine's CPU tickets (each stopped past the hold limit) and the shared compile cache. A test run goes on past failing targets.
+    /// Run Cargo builds and programs on CPU tickets with the shared compile cache. Use verify for tests.
     Cargo {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,

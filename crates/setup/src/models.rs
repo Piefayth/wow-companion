@@ -322,7 +322,7 @@ mod tests {
     }
 
     /// The real thing: start the small model, cancel it partway, resume, check.
-    /// `cargo test -- --ignored download` (fetches 488 MB).
+    /// `wc-dev verify --suite setup -- download --ignored` (fetches 488 MB).
     #[test]
     #[ignore]
     fn download_cancels_resumes_and_checks() {

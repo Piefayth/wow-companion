@@ -1,7 +1,7 @@
 # Each line lists space-separated shape globs, a tab and the reason for unread data.
 # A gap must leave this file when a reader starts using it. Deliberate omissions may stay.
 # Set WC_COVERAGE_TABLE=1 to print shapes, counts, readers and reasons with
-# wc-dev cargo test --manifest-path crates/wowsim-core/Cargo.toml --test checklist coverage:: -- --nocapture
+# wc-dev verify --suite checklist -- coverage:: --nocapture
 harvest:unit.cd harvest:unit.cx harvest:unit.cy harvest:unit.health	deliberate: a field no longer written (health schema 1; cx, cy, cd before 12: ClosestUnitPosition never answered)
 harvest:gossip.rows.option	deliberate: a gossip option's ID: its icon (and override) says the service it offers
 harvest:back.* harvest:quest.*	deliberate: a kind no longer written (back before schema 10, quest before 7), kept for old chunks

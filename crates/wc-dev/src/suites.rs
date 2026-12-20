@@ -6,20 +6,6 @@ use std::path::Path;
 pub const SHARED_RANDOM: &str = "crates/wowsim-core/tests/shared/random.rs";
 pub const BINARY: &str = "cargo build --locked --bin wow-companion";
 pub const LINT: &str = "wc-dev lint";
-pub const WORKSPACE: &str = "cargo test --workspace --locked --quiet";
-pub const WORKSPACE_BUILD: &str = "cargo test --workspace --locked --quiet --no-run";
-pub const WORKSPACE_LINK: &str =
-    "cargo test --bin wow-companion --locked --quiet -- stream::channel:: wire:: strip:: settings_page::";
-pub const WORKSPACE_AGENT: &str =
-    "cargo test --bin wow-companion --locked --quiet -- channel:: agent::";
-pub const WORKSPACE_MARKET: &str =
-    "cargo test --bin wow-companion --locked --quiet -- auctions:: market::";
-pub const WORKSPACE_HARVEST: &str =
-    "cargo test --bin wow-companion --locked --quiet -- harvest::";
-pub const WORKSPACE_ITEMS: &str = "cargo test --bin wow-companion --locked --quiet -- items::";
-pub const COMPENDIUM_INT: &str =
-    "cargo test --test compendium_characterization --test compendium_presence --locked --quiet";
-pub const MCP_INT: &str = "cargo test --test mcp --locked --quiet";
 
 macro_rules! release_test {
     ($package:literal $(, $args:literal)?) => {
@@ -27,62 +13,94 @@ macro_rules! release_test {
     };
 }
 
+pub const WORKSPACE_BUILD: &str = "cargo test --workspace --locked --quiet --no-run";
 pub const DEV: &str =
     "cargo build --release --locked --manifest-path crates/wc-dev/Cargo.toml --bin wc-dev";
 pub const DEV_PREFIX: &str = release_test!("wc-dev");
-pub const TESTS: &str = release_test!("wc-dev", "--bin wc-dev");
-pub const SHIPPING: &str = release_test!("wc-dev", "--test shipping");
-pub const CLI: &str = release_test!("wc-dev", "--test cli");
-pub const REPOSITORY: &str = release_test!("wc-dev", "--test repository");
-
 pub const NAV_PREFIX: &str = release_test!("wc-nav");
-pub const NAVIGATION: &str = release_test!("wc-nav", "--test navigation");
-pub const NAV_WALK: &str = release_test!("wc-nav", "--test walk");
-pub const NAV_WALKMAPS: &str = release_test!("wc-nav", "--test walkmaps");
-pub const NAV_APPROACH: &str = release_test!("wc-nav", "--test approach");
-pub const NAV_TRAVEL: &str = release_test!("wc-nav", "--test travel");
-pub const NAV_REST: &str = release_test!(
-    "wc-nav",
-    "--lib --test navigation --test itineraries --test service_approach --test passages --test terrain --test fieldlap"
-);
-pub const NAV_ALL: [&str; 5] = [NAV_WALK, NAV_WALKMAPS, NAV_APPROACH, NAV_REST, NAV_TRAVEL];
-
-pub const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet";
-pub const TICKETS: &str = release_test!("wc-tickets");
-pub const ORCH: &str = release_test!("wc-orch");
-/// Built in `prepare` and run directly under `wc-dev`'s breakaway-allowing job (`run_on_ticket`),
-/// because `cargo.exe` wraps `cargo test` children in a no-breakaway job (`0x2000`).
 pub const ORCH_STACK_BUILD: &str =
     "cargo build --release --locked --manifest-path crates/wc-orch/Cargo.toml --bin wc-orch --example stack_test";
-pub const ORCH_STACK: &str = "wc-orch stack-test";
-
 pub const WOWSIM_PREFIX: &str = release_test!("wowsim-core");
-pub const WOWSIM_UNIT: &str = release_test!("wowsim-core", "--lib --test engine --test lua");
-pub const GUIDES: &str = release_test!("wowsim-core", "--bin wowsim -- navigation::");
-pub const ADDONS: &str = release_test!("wowsim-core", "--test addons");
-pub const MARKET: &str = release_test!("wowsim-core", "--test market");
-pub const MARKET_TOOLS: &str = release_test!("wowsim-core", "--test market -- tools::");
-pub const CHECKLIST: &str =
-    release_test!("wowsim-core", "--test checklist --test checklist_growth");
-pub const SIM_UI: &str = release_test!(
-    "wowsim-core",
-    "--bin wowsim -- tests::book:: tests::canvas:: tests::chat::"
-);
-pub const STREAM: &str = release_test!("wowsim-core", "--bin wowsim -- tests::stream::");
-pub const CLIENT: &str = release_test!(
-    "wowsim-core",
-    "--bin wowsim -- tests::client:: tests::thirdparty::fidelity:: tests::thirdparty::companion_stack tests::stream::"
-);
-pub const WORKBENCH: &str =
-    release_test!("wowsim-core", "--bin wowsim -- tests::client::workbench::");
-pub const WOWSIM_UI: &str = release_test!(
-    "wowsim-core",
-    "--bin wowsim -- --skip latency:: --skip tests::stream:: --skip tests::thirdparty::"
-);
-pub const THIRDPARTY: &str = release_test!("wowsim-core", "--bin wowsim -- tests::thirdparty::");
-pub const LATENCY: &str = release_test!("wowsim-core", "--bin wowsim -- latency::");
-pub const AGENT: &str = release_test!("wowsim-core", "--test agent");
-pub const AGENT_PERM: &str = release_test!("wowsim-core", "--test agent -- dev_permission");
+
+// A suite's identifier supplies its CLI name. All selectors use the same command as the cache key.
+macro_rules! suites {
+    ($($name:ident = $cmd:expr;)+) => {
+        $(pub const $name: &str = $cmd;)+
+
+        #[derive(Clone, Copy, clap::ValueEnum)]
+        #[value(rename_all = "snake_case")]
+        #[allow(non_camel_case_types)]
+        pub enum Suite { $($name,)+ }
+
+        impl Suite {
+            pub fn command(self) -> &'static str {
+                match self { $(Self::$name => $name,)+ }
+            }
+        }
+    };
+}
+
+suites! {
+    WORKSPACE = "cargo test --workspace --locked --quiet";
+    WORKSPACE_LINK =
+        "cargo test --bin wow-companion --locked --quiet -- stream::channel:: wire:: strip:: settings_page::";
+    WORKSPACE_AGENT =
+        "cargo test --bin wow-companion --locked --quiet -- channel:: agent::";
+    WORKSPACE_MARKET =
+        "cargo test --bin wow-companion --locked --quiet -- auctions:: market::";
+    WORKSPACE_HARVEST =
+        "cargo test --bin wow-companion --locked --quiet -- harvest::";
+    WORKSPACE_ITEMS = "cargo test --bin wow-companion --locked --quiet -- items::";
+    COMPENDIUM_INT =
+        "cargo test --test compendium_characterization --test compendium_presence --locked --quiet";
+    MCP_INT = "cargo test --test mcp --locked --quiet";
+    TESTS = release_test!("wc-dev", "--bin wc-dev");
+    SHIPPING = release_test!("wc-dev", "--test shipping");
+    CLI = release_test!("wc-dev", "--test cli");
+    REPOSITORY = release_test!("wc-dev", "--test repository");
+    NAVIGATION = release_test!("wc-nav", "--test navigation");
+    NAV_WALK = release_test!("wc-nav", "--test walk");
+    NAV_WALKMAPS = release_test!("wc-nav", "--test walkmaps");
+    NAV_APPROACH = release_test!("wc-nav", "--test approach");
+    NAV_TRAVEL = release_test!("wc-nav", "--test travel");
+    NAV_REST = release_test!(
+        "wc-nav",
+        "--lib --test navigation --test itineraries --test service_approach --test passages --test terrain --test fieldlap"
+    );
+    SETUP = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet";
+    TICKETS = release_test!("wc-tickets");
+    ORCH = release_test!("wc-orch");
+    // Cargo forbids breakaway. Verify builds this example and runs it directly on a ticket.
+    ORCH_STACK = "wc-orch stack-test";
+    WOWSIM_UNIT = release_test!("wowsim-core", "--lib --test engine --test lua");
+    GUIDES = release_test!("wowsim-core", "--bin wowsim -- navigation::");
+    ADDONS = release_test!("wowsim-core", "--test addons");
+    MARKET = release_test!("wowsim-core", "--test market");
+    MARKET_TOOLS = release_test!("wowsim-core", "--test market -- tools::");
+    CHECKLIST =
+        release_test!("wowsim-core", "--test checklist --test checklist_growth");
+    SIM_UI = release_test!(
+        "wowsim-core",
+        "--bin wowsim -- tests::book:: tests::canvas:: tests::chat::"
+    );
+    STREAM = release_test!("wowsim-core", "--bin wowsim -- tests::stream::");
+    CLIENT = release_test!(
+        "wowsim-core",
+        "--bin wowsim -- tests::client:: tests::thirdparty::fidelity:: tests::thirdparty::companion_stack tests::stream::"
+    );
+    WORKBENCH =
+        release_test!("wowsim-core", "--bin wowsim -- tests::client::workbench::");
+    WOWSIM_UI = release_test!(
+        "wowsim-core",
+        "--bin wowsim -- --skip latency:: --skip tests::stream:: --skip tests::thirdparty::"
+    );
+    THIRDPARTY = release_test!("wowsim-core", "--bin wowsim -- tests::thirdparty::");
+    LATENCY = release_test!("wowsim-core", "--bin wowsim -- latency::");
+    AGENT = release_test!("wowsim-core", "--test agent");
+    AGENT_PERM = release_test!("wowsim-core", "--test agent -- dev_permission");
+}
+
+pub const NAV_ALL: [&str; 5] = [NAV_WALK, NAV_WALKMAPS, NAV_APPROACH, NAV_REST, NAV_TRAVEL];
 
 pub const WOWSIM_ADDON_SUITES: [&str; 8] = [
     ADDONS, AGENT, MARKET, CHECKLIST, WOWSIM_UI, THIRDPARTY, STREAM, LATENCY,
