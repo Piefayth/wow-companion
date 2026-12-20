@@ -34,7 +34,6 @@ C_PetJournal.PetNeedsFanfare
 C_PetJournal.PickupPet
 C_ToyBox.GetToyInfo
 C_ToyBox.PickupToyBoxItem
-C_UnitAuras.AddPrivateAuraAnchor
 CreateSettingsButtonInitializer
 CreateSettingsListSectionHeaderInitializer
 PaperDollEquipmentManagerPane_Update

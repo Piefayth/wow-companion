@@ -490,7 +490,8 @@ impl Simulator {
                 ffi::load_host_chunk(l, include_bytes!("units.lua"), "@units.lua")?;
                 ffi::load_host_chunk(l, include_bytes!("secrets.lua"), "@secrets.lua")?;
                 ffi::lua_pushcfunction(l, declaration);
-                ffi::pcall(l, 7, 1)?;
+                ffi::load_host_chunk(l, include_bytes!("auras.lua"), "@auras.lua")?;
+                ffi::pcall(l, 8, 1)?;
                 ffi::lua_getfield(l, -1, c"event".as_ptr());
                 ffi::lua_setfield(l, LUA_GLOBALSINDEX, c"FIRE".as_ptr());
                 ffi::lua_getfield(l, -1, c"trigger".as_ptr());

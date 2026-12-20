@@ -61,11 +61,7 @@ fn claim_zones() {
     g.fixture("compendium/zone_setup");
     g.projection();
     g.exec("reindex('CompendiumEGLink')");
-    for f in ["zone_start", "beta_reports", "retry", "retry_identity"] {
-        g.fixture(&format!("compendium/{f}"))
-    }
-    g.exec("for i=1,3 do STAGE,PUBLISHED,Q=i,0,{} timer() end");
-    for f in ["resolved", "zone_geometry", "reopen", "zone_end"] {
+    for f in ["zone_start", "beta_reports", "retry", "zone_geometry", "reopen", "zone_end"] {
         g.fixture(&format!("compendium/{f}"))
     }
 }

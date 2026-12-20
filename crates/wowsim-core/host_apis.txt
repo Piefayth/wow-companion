@@ -340,6 +340,7 @@ C_TradeSkillUI.IsTradeSkillReady
 C_Trainer.GetTrainerType
 C_Traits.GetConfigIDByTreeID
 C_Traits.GetNodeInfo
+C_UnitAuras.AddPrivateAuraAnchor
 C_UnitAuras.GetAuraDataByAuraInstanceID
 C_UnitAuras.GetAuraDataByIndex
 C_UnitAuras.GetAuraDataBySpellName
