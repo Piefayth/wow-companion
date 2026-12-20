@@ -6,11 +6,18 @@ local nav, api, src = PROVIDED.nav, PROVIDED.compendium, PROVIDED.itemSource
 
 local function settle()
     S.sliceEnd = math.huge
-    for i = 1, 100 do
-        S.solve()
-        S.resolve()
-        TICK(0.05, true)
-    end
+    debug.getregistry().settle.run({
+        limit = 300,
+        step = function()
+            S.solve()
+            S.resolve()
+            TICK(0.05, true)
+        end,
+        pending = function()
+            if not S.claimsReady() or not X.built or next(S.jobs) then return "claims or index" end
+        end,
+        state = function() return S.solves or 0 end,
+    })
 end
 
 -- Plant K3: NPC 54 (Corina Steele) observed in Harvest with repair=false

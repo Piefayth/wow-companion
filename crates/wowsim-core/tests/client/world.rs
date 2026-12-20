@@ -141,7 +141,7 @@ fn cold_warm_reload() {
         |s| {
             s.sim.tree_mut().world.position = (1454, 0.50, 0.55);
             s.lua("FIRE('ZONE_CHANGED_NEW_AREA')");
-            s.tick(0.05, 6).unwrap();
+            s.run_until_settled(0.05, 600).unwrap();
             s.lua(r#"WowCompanionDB = WowCompanionDB or {}
 WowCompanionDB.simSentinel = { msg = "persisted", count = 7 }
 WowCompanionWindowDB = WowCompanionWindowDB or {}
@@ -155,13 +155,13 @@ WowCompanionNavBind = { zone = "Orgrimmar", x = 50.5 }
 assert(WC.Errands.Add({text="Gather Rugged Leather",place={map=1454,x=0.52,y=0.58},done={have={item=8170,count=40}}}))
 WC.Link.Dispatch({kind="panel",slot="",rev=1,page=1,job=0,writer=0,body={title="Orgrimmar Prep",lead="Saved across /reload",sections={{kind="facts",label="Status",rows={{label="Bags",kind="count",n=4}}}}}}, "Mail.state","panel")
 WowCompanionDB._e2eSetting="warm-verified""#);
-            s.tick(0.05, 4).unwrap()
+            s.run_until_settled(0.05, 600).unwrap()
         },
         |s| {
             s.lua("ShowUIPanel(WC.Companion.window()) WC.Pages.ShowTab('Compendium')");
-            s.tick(0.05, 4).unwrap();
+            s.run_until_settled(0.05, 600).unwrap();
             s.track();
-            s.tick(0.05, 4).unwrap();
+            s.run_until_settled(0.05, 600).unwrap();
             s.tracked();
             s.lua(r#"assert(WowCompanionDB.simSentinel.msg=='persisted' and WowCompanionDB.simSentinel.count==7 and WowCompanionWindowDB.windowSize==3 and WowCompanionNavBind.zone=='Orgrimmar')
 assert(WowCompanionAgentDB.panels==nil and WowCompanionBagsDB.auction==nil and WowCompanionBagsDB.marks and WowCompanionBagsDB.marks[6948]=='keep')
@@ -352,16 +352,21 @@ fn audit() {
     session(&root(), &[], |s| {
         s.do_op(json!({"op":"boot"}));
         s.do_op(json!({"op":"goto","screen":"compendium:home"}));
+        s.run_until_settled(1. / 60., 600).unwrap();
         s.track();
-        s.frames(10);
-        s.tracked();
         for combat in [true, false] {
             s.sim.combat(combat).unwrap();
-            s.frames(5)
+            s.run_until_settled(1. / 60., 120).unwrap();
         }
+        s.tracked();
         s.audit_client();
         s.lua("C_Sound.probe=1 WowCompanion_TaintAudit.Start()");
-        s.frames(120);
+        s.wait_until(
+            1. / 60.,
+            240,
+            "return WowCompanion_TaintAudit.result and WowCompanion_TaintAudit.result.done",
+        )
+        .unwrap();
         s.lua("local r=WowCompanion_TaintAudit.result assert(r.done and r.count>=1 and table.concat(r.hits):find('C_Sound.probe',1,true))");
         s.track();
         s.lua("CreateFrame('Frame','BadLeak',UIParent) assert(#draws==1 and draws[1]=='BadLeak')");
@@ -380,10 +385,10 @@ OpenHouse()
 Listings({1,13468,1,42000,45000,"HerbSeller"},{2,8170,20,25000,28000,"Skinner"})
 Navigate("counter:sell")"#,
             );
-            s.tick(0.05, 3).unwrap();
+            s.settle();
             s.track();
             s.lua("assert(GetItemInfo(13468)==nil) CacheItem(13468) FIRE('GET_ITEM_INFO_RECEIVED',13468,true)");
-            s.tick(0.05, 3).unwrap();
+            s.settle();
             s.lua("assert(GetItemInfo(13468)=='Black Lotus') assert(not pcall(PlaceAuctionBid,'list',1,45000))");
             s.hardware("PlaceAuctionBid('list',1,45000)");
             s.lua("assert(GetMoney()==455000 and GetNumAuctionItems('list')==1) bag,slot=AddBagItem(8170,5)");
@@ -391,7 +396,7 @@ Navigate("counter:sell")"#,
             s.lua("assert(GetNumAuctionItems('owner')==1)");
             s.open_mailbox();
             s.lua("ReceiveMail('Auction House','Auction sale pending: Rugged Leather',1500) assert(GetInboxNumItems()>=2)");
-            s.tick(0.05, 3).unwrap();
+            s.settle();
             s.lua("CloseMail() CloseHouse()");
             s.tracked();
         },
@@ -409,7 +414,7 @@ end"#,
         );
         s.do_op(json!({"op":"boot"}));
         s.lua("Navigate('chat') OpenHouse()");
-        s.frames(3);
+        s.wait_until(0.05, 120, "return WC.Trade.Ready()").unwrap();
         s.lua(
             r#"local ah = C_AuctionHouse
 assert(WC.Trade.Ready(), "opening queries must have settled")
@@ -455,7 +460,7 @@ TRIGGER(state.btn,"OnClick")"#);
         s.sim
             .event("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
             .unwrap();
-        s.frames(2);
+        s.wait_until(0.05, 120, "return WC.Trade.Ready()").unwrap();
         assert_eq!(s.lua("return Pending()"), "2589");
         s.lua("local a=table.concat(SAID,' ') assert(a:find('Answered') and a:find('7 listed') and not a:find('ready='))");
         let src = fs::read_to_string(docs.join("market-search.md")).unwrap();
@@ -481,7 +486,7 @@ TRIGGER(state.btn,"OnClick")"#);
         );
 
         s.lua("OpenHouse()");
-        s.frames(3);
+        s.wait_until(0.05, 120, "return WC.Trade.Ready()").unwrap();
         s.lua("SAID={} WCMarketSearchTrialFollowup()");
         s.frames(1);
         assert_eq!(s.lua("return Pending()"), "2318");
@@ -516,7 +521,7 @@ WC.Panel.Close()"#);
         s.sim
             .event("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
             .unwrap();
-        s.frames(2);
+        s.wait_until(0.05, 120, "return WC.Trade.Ready()").unwrap();
         assert_eq!(s.lua("return Pending()"), "2589");
     })
 }
@@ -525,7 +530,7 @@ fn compendium_screenshot() {
     session(&root(), &[], |s| {
         s.do_op(json!({"op":"boot"}));
         s.lua("Navigate('compendium:home')");
-        s.frames(5);
+        s.run_until_settled(0.05, 600).unwrap();
         let tmp = Temp::new("screenshot");
         let file = tmp.0.join("compendium.png");
         s.render(1, Some(0.), Some(&file)).unwrap();
@@ -557,7 +562,7 @@ fn compendium_interactive() {
         s.do_op(json!({"op":"boot"}));
         s.sim.tree_mut().world.position = (1454, 0.5, 0.55);
         s.lua("AddBagItem(8170,20) FIRE('ZONE_CHANGED_NEW_AREA') Navigate('compendium:home')");
-        s.tick(0.05, 6).unwrap();
+        s.page_ready();
         s.track();
         for page in ["home", "item", "npc", "quest", "zone", "map", "home"] {
             s.sim
@@ -567,13 +572,14 @@ fn compendium_interactive() {
                     (page == "npc").then_some(3310),
                 )
                 .unwrap();
-            s.tick(0.05, 3).unwrap();
+            s.page_ready();
         }
         s.lua("Mode(true) assert(WC.Mouse()) Mode(false) assert(not WC.Mouse())");
-        s.tick(0.05, 3).unwrap();
+        s.page_ready();
         s.sim.tree_mut().world.position = (1451, 0.518, 0.391);
         s.lua("function GetSubZoneText() return 'Cenarion Hold' end FIRE('ZONE_CHANGED_NEW_AREA') Navigate('compendium:home')");
-        s.tick(0.05, 8).unwrap();
+        s.page_ready();
+        s.wait_until(0.05, 600, "local by=HarvestChecklist.BookListModel.nearestAll() return by and by.inn and (by.inn.best or by.inn.near) ~= nil").unwrap();
         s.lua(r#"assert((function()
             local by = HarvestChecklist.BookListModel.nearestAll()
             local inn = by and by.inn and (by.inn.best or by.inn.near)
@@ -646,26 +652,26 @@ function GetUnitSpeed() return 7, 7, 0, 4.72 end
         s.track();
         s.sim.tree_mut().world.position = (1454, 0.545, 0.649);
         s.lua("function GetPlayerFacing() return 0.1 end");
-        s.tick(0.05, 3).unwrap();
+        s.wait_until(0.05, 120, "return direction() ~= nil").unwrap();
         assert!(angle(s).unwrap().is_finite());
         s.sim.combat(true).unwrap();
-        s.tick(0.05, 6).unwrap();
+        s.wait_until(0.05, 120, "return direction() ~= nil").unwrap();
         s.lua("assert(InCombatLockdown())");
         let combat = angle(s).unwrap();
         s.sim.tree_mut().world.position = (1454, 0.545, 0.647);
         s.lua("function GetPlayerFacing() return 0.2 end");
-        s.tick(0.05, 4).unwrap();
+        s.wait_until(0.05, 120, &format!("return direction() ~= nil and direction() ~= {combat}")).unwrap();
         let moved = angle(s).unwrap();
         assert!(combat.is_finite() && moved.is_finite() && combat != moved);
         s.lua("assert(InCombatLockdown())");
         s.sim.combat(false).unwrap();
-        s.tick(0.05, 6).unwrap();
+        s.wait_until(0.05, 120, "return direction() ~= nil").unwrap();
         s.lua("assert(not InCombatLockdown())");
         assert!(angle(s).unwrap().is_finite());
         s.sim.tree_mut().world.position = (1454, 0.55, 0.62);
         s.tick(0.05, 1).unwrap();
         s.lua("assert(remove())");
-        s.tick(0.05, 3).unwrap();
+        s.wait_until(0.05, 120, "return select(2, WC.Arrow.Display()) == 'idle'").unwrap();
         s.lua("assert(#WC.Errands.List()==0 and not WC.Aim.Holds('errands') and select(2, WC.Arrow.Display())=='idle')");
         s.tracked();
         s.audit_client()

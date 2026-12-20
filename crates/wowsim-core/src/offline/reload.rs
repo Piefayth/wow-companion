@@ -183,6 +183,30 @@ fn collect_ui(path: &Path, globals: &mut Names, known: &mut Methods) -> Result<(
     Ok(())
 }
 
+pub fn client_maps(build: Option<&str>) -> Result<Value> {
+    let version = match build {
+        Some(b) => b.to_owned(),
+        None => crate::installation::build()
+            .map_err(|e| ffi::Error(e.to_string()))?
+            .version,
+    };
+    let dir = crate::installation::gamedata(&version).map_err(|e| ffi::Error(e.to_string()))?;
+    let maps = crate::installation::load_maps(&dir).map_err(|e| ffi::Error(e.to_string()))?;
+    let mut data = json!({});
+    for (id, m) in maps {
+        let mut entry = json!({"name":m.name,"parent":m.parent,"type":m.kind});
+        if let Some((instance, [left, right, bottom, top])) = m.bounds {
+            entry["inst"] = json!(instance);
+            entry["left"] = json!(left);
+            entry["right"] = json!(right);
+            entry["bottom"] = json!(bottom);
+            entry["top"] = json!(top);
+        }
+        data[id.to_string()] = entry;
+    }
+    Ok(data)
+}
+
 /// The client's global functions and tables and its method names, read from every addon of
 /// its UI source in parallel on the caller's CPU tickets (`wc_tickets::par_map_init`).
 pub fn client_names() -> Result<Value> {

@@ -52,7 +52,10 @@ tick()
 assert(a.floorQuery==owner and plans==1)
 finish()
 assert(not a.z and not a.floorQuery)
-for i=1,18 do tick() end
+for _ = 1, 60 do
+    tick()
+    if done then break end
+end
 assert(done and plans==1)
 finish()
 tick()

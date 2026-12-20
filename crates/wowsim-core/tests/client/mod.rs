@@ -6,6 +6,10 @@ mod workbench;
 mod world;
 
 impl Session<'_> {
+    fn settle(&mut self) {
+        self.settle_ui().unwrap();
+        self.clean();
+    }
     fn hardware(&mut self, code: &str) {
         self.lua(&format!(
             r#"local b=ClientAction or CreateFrame("Button","ClientAction")

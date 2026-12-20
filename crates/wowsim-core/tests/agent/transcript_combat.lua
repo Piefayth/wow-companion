@@ -29,5 +29,9 @@ conversation()
 conversation()
 t:Hold(false)
 t:Layout()
-for i = 1, 4 do TICK(0.05, true) end
+for _ = 1, 60 do
+    TICK(0.05, true)
+    if not t.motion:IsActive() and not t.edit then break end
+end
+assert(not t.motion:IsActive() and not t.edit, "transcript motion did not settle")
 assert(#SIM_DRAW_FRAMES == 0, "transcript created a parented frame in combat")

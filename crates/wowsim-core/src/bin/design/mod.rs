@@ -116,8 +116,7 @@ enum Command {
 pub(crate) fn boot_populated(s: &mut Session, size: &str) -> Result<()> {
     s.run(&json!({"op": "boot", "fixtures": s.pack.fixtures()}))?;
     s.run(&json!({"op": "size", "size": size}))?;
-    s.tick(1.0 / 60.0, 120)?;
-    Ok(())
+    s.settle_ui()
 }
 
 fn resolve_roots() -> Result<(PathBuf, PathBuf)> {

@@ -77,14 +77,14 @@ local function resetTime()
     elapsed=0
 end
 C_Timer={}
-local function timer(delay,fn,n)
-    local task={due=GetTime()+delay,delay=delay,fn=fn,n=n}
+local function timer(delay,fn,n,src)
+    local task={due=GetTime()+delay,delay=delay,fn=fn,n=n,src=src or fn}
     function task:Cancel() self.cancelled=true end
     function task:IsCancelled() return self.cancelled or false end
     timers[#timers+1]=task
     return task
 end
-function C_Timer.After(delay,fn) timer(delay,function() fn() end,1) end
+function C_Timer.After(delay,fn) timer(delay,function() fn() end,1,fn) end
 function C_Timer.NewTimer(delay,fn) return timer(delay,fn,1) end
 C_Timer.NewTicker=timer
 local function resize(f)
@@ -96,6 +96,14 @@ local function resize(f)
             s.busy=true
             trigger(f,"OnSizeChanged",w,h)
             s.busy=nil
+        end
+    end
+end
+local function pendingTimer()
+    for _,t in ipairs(timers) do
+        if t.n and not t.cancelled then
+            local info=debug.getinfo(t.src,"S")
+            return "timer "..info.short_src..":"..info.linedefined
         end
     end
 end
@@ -618,5 +626,5 @@ local function keyboard(key,text)
 end
 
 model=SIM_INSTALL_SECURITY(M,explicitFrames,take("Protect"),allWidgets)
-return {tick=tick,resetTime=resetTime,event=event,trigger=trigger,click=click,mouse=mouse,keyboard=keyboard,
+return {tick=tick,pendingTimer=pendingTimer,resetTime=resetTime,event=event,trigger=trigger,click=click,mouse=mouse,keyboard=keyboard,
     guard=model.guard,secure=model.arm,combat=model.combat}

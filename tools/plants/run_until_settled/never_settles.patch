@@ -1,0 +1,12 @@
+never_settles: a background job that never completes, hitting the hard settle frame limit
+
+Expect: did not settle within
+
+diff --git a/addon/WowCompanion_Errands/Errands.lua b/addon/WowCompanion_Errands/Errands.lua
+--- a/addon/WowCompanion_Errands/Errands.lua
++++ b/addon/WowCompanion_Errands/Errands.lua
+@@ -1266 +1266,4 @@
+ end
++WC.Background(function()
++	return false
++end, "planted-never-settles")

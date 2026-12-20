@@ -217,7 +217,7 @@ fn live_invariants_and_review() {
         s.do_op(json!({"op":"snapshot"}));
         let check_clean = |s: &mut Session| {
             s.do_op(json!({"op":"goto","screen":"counter:front"}));
-            s.tick(0.05, 4).unwrap();
+            s.settle();
             let res = check_screen_invariants(s, "counter:front", "populated", None).unwrap();
             assert!(
                 !res.violations.iter().any(|v| v.severity == "error"),
@@ -229,7 +229,7 @@ fn live_invariants_and_review() {
         };
         s.do_op(json!({"op":"restore"}));
         s.lua("FIRE('AUCTION_HOUSE_SHOW'); AddBagItem(2318,10)");
-        s.tick(0.05, 4).unwrap();
+        s.settle();
         check_clean(s);
         let crawl = crawl_screen_input(s, "counter:front", 4, true)
             .unwrap()

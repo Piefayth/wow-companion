@@ -77,7 +77,7 @@ fn pages(s: &mut Session) {
         ("item", "thing:item:8170"),
     ] {
         s.do_op(json!({"op":"goto","screen":format!("compendium:{page}")}));
-        s.frames(60);
+        s.page_ready();
         assert_eq!(s.lua("return Page()"), want);
         s.clean();
     }

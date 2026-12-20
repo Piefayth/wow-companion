@@ -4,7 +4,7 @@ BOOKPAGE:Show()
 U.shift:SetSize(968,612)
 PV.frame():SetSize(500,500)
 R.scrollFrame():SetHeight(500)
-for i=1,100 do TICK(.6) end
+SETTLE(.6, 300)
 for _, r in ipairs(R.items()) do
     if r.key=="home:recent" then recent = r.dest.place end
 end
