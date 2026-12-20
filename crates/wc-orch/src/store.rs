@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
 use std::{
+    collections::BTreeSet,
     fs::{self, File, OpenOptions},
     io::{BufRead, BufReader, ErrorKind, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
@@ -440,6 +441,15 @@ impl Store {
 
     pub(crate) fn feed_path(&self, id: &CardId) -> PathBuf {
         self.root.join("feeds").join(format!("{id}.jsonl"))
+    }
+
+    /// Includes journals whose cards are no longer in the queue.
+    pub fn journal_ids(&self) -> Result<BTreeSet<CardId>> {
+        fs::read_dir(self.root.join("journal"))?.map(|entry| {
+            let path = entry?.path();
+            anyhow::ensure!(path.extension().is_some_and(|e| e == "jsonl"), "unexpected file {}", path.display());
+            path.file_stem().and_then(|s| s.to_str()).context("journal name")?.parse()
+        }).collect()
     }
 
     pub fn journal_path(&self, id: &CardId) -> PathBuf {

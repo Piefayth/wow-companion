@@ -1024,6 +1024,35 @@ mod recorded {
     }
 
     #[test]
+    fn preflight_rejects_no_verdict_without_reason_even_outside_the_queue() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        let store = Store { root: root.path().into() };
+        let queue = store.root.join("queue.toml");
+        let path = store.journal_path(&card_id("old"));
+        let check = || exec::preflight(Path::new(env!("CARGO_BIN_EXE_wc-orch")), &store);
+        fs::create_dir(path.parent().unwrap())?;
+        fs::write(&queue, "[[tasks]]\nid = 'old'\ntitle = 'Old'\n")?;
+        let previous = serde_json::json!({
+            "ts": 1, "event": "finished", "job": "1", "outcome": {"outcome": "no_verdict", "text": "reply"}
+        });
+        let mut current = previous.clone();
+        current["outcome"]["reason"] = "missing verdict".into();
+        fs::write(&path, format!("{current}\n"))?;
+        check()?;
+        fs::write(&path, format!("{previous}\n"))?;
+        let reject = || {
+            let error = check().unwrap_err().to_string();
+            assert!(error.contains("journal of old, line 1") && error.contains("missing field `reason`"), "{error}");
+        };
+        reject();
+        fs::write(queue, "")?;
+        reject();
+        assert_eq!(fs::read_to_string(path)?, format!("{previous}\n"));
+        assert!(!root.path().join("tmp").exists());
+        Ok(())
+    }
+
+    #[test]
     fn enqueue_owns_the_first_grant() -> anyhow::Result<()> {
         use wc_orch::machine::Event;
         let w = world("first-grant", vec![], |p| p.tries = 3);
