@@ -5,7 +5,7 @@
 //! Layers, each using only those above it:
 //! `atomic_file` (filename limits and writes) → `model` (what the player writes)
 //! → `machine` (revisions, votes, effects) → `schedule` (what starts)
-//! → `store` (the directory) → `git`, `agent`, `os`, `prompts` → `exec` (one job)
+//! → `git` → `store` (the directory and recovery) → `agent`, `os`, `prompts` → `exec` (one job)
 //! → `runner` (the loop) → `commands` (the player's actions and view) → `serve`, `panel`, `shot`
 //! (the board, in a browser and in game) → `stack` (keeping it all running).
 

@@ -46,8 +46,9 @@ pub fn unmet_blockers<'a>(card: &'a Card<'a>, cards: &[Card<'a>]) -> Vec<&'a Car
         .collect()
 }
 
-/// `cards` in queue order. `hold` names a resource shortage that stops every new launch.
-pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -> Plan {
+/// A resource hold stops all launches. A pending landing owns the main checkout
+/// through publication, even after every member's journal says it merged.
+pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>, landing: Option<&str>) -> Plan {
     let mut out = Plan::default();
     let mut order: Vec<usize> = (0..cards.len()).collect();
     order.sort_by_key(|&i| (cards[i].task.rank(), i));
@@ -152,7 +153,11 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -
 
     // One main-checkout effect at a time: AfterMerge (batched) → Apply → Merge, so after-merge
     // commands always finish on the landed commit before any Apply runs or a new Merge starts.
-    if main_busy {
+    if let Some(job) = landing {
+        for &i in ready_after_merge.iter().chain(&ready_apply).chain(&ready_merge) {
+            out.waiting.insert(cards[i].task.id.clone(), format!("waiting for landing {job}"));
+        }
+    } else if main_busy {
         for &i in &ready_after_merge {
             out.waiting.insert(cards[i].task.id.clone(), "waiting for main checkout".into());
         }
@@ -247,7 +252,7 @@ mod tests {
 
     fn run(tasks: &[Task], states: &[TaskState], p: &Policy) -> Plan {
         let cards: Vec<Card> = tasks.iter().zip(states).map(|(task, state)| Card { task, state }).collect();
-        plan(&cards, p, false, None)
+        plan(&cards, p, false, None, None)
     }
 
     fn launched(plan: &Plan) -> Vec<(JobKind, String, String)> {
@@ -423,6 +428,14 @@ mod tests {
         let plan = run(&tasks[..2], &[running_m, a()], &policy(4));
         assert!(plan.launches.is_empty());
         assert_eq!(plan.waiting["b"], "waiting for main checkout");
+
+        let states = [m(), am("one"), a(), at(Stage::Work, None)];
+        let cards: Vec<_> = tasks.iter().zip(&states).map(|(task, state)| Card { task, state }).collect();
+        let pending = super::plan(&cards, &policy(4), false, None, Some("batch"));
+        assert_eq!(launched(&pending), [(JobKind::Work, "d".into(), "slot-1".into())]);
+        for id in ["a", "b", "c"] {
+            assert_eq!(pending.waiting[id], "waiting for landing batch");
+        }
     }
 
     #[test]
@@ -435,7 +448,7 @@ mod tests {
             vec![(JobKind::Work, "a".into(), "slot-1".into()), (JobKind::Review, "b".into(), "slot-2".into())]
         );
         let cards: Vec<Card> = tasks.iter().zip(&states).map(|(task, state)| Card { task, state }).collect();
-        let held = super::plan(&cards, &policy(2), false, Some("low RAM"));
+        let held = super::plan(&cards, &policy(2), false, Some("low RAM"), None);
         assert!(held.launches.is_empty());
         assert_eq!(held.waiting["a"], "low RAM");
     }

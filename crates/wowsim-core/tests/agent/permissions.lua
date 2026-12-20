@@ -1,4 +1,6 @@
 for _,case in ipairs({
+    {"another addon's account save", 'return OtherLedger', true, "OtherLedger"},
+    {"an unloaded character save", '_G.OtherJournal = {}', true, "OtherJournal"},
     {"direct auction search", 'C_AuctionHouse.SendSearchQuery({itemID=2589},{},true)', true, "SendSearchQuery"},
     {"a plain frame", 'local f = CreateFrame("Frame") return f.kind', false, "Frame"},
     {"a plain button by any case", 'local f = CreateFrame("BUTTON", nil, nil, "UIPanelButtonTemplate") return f.kind', false, "BUTTON"},

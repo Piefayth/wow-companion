@@ -2,7 +2,7 @@
 -- SavedVariables at every reload and logout, its sections written by one writer for the
 -- save and for a live read alike (WowCompanion_ExportText(name): that section as it is
 -- now, for the strip); and the form notes the reach section rests on
--- (AgentStore "spellForms", per character by GUID). An addon that needs the Agent adds
+-- (per character by GUID). An addon that needs the Agent adds
 -- a section with WC.Export.Section.
 
 -- the character's forms or stances, from the game (none for most classes):
@@ -26,6 +26,9 @@ local chordFor = chords.chordFor
 local slotHas = chords.slotHas
 local spellName = chords.spellName
 local effectiveModules = WC.AgentStore.Modules
+local editForms, spellForms = WC.AgentStore.OwnTable("spellForms")
+local getContext, setContext = WC.AgentStore.Own("context")
+local getFailures, setFailures = WC.AgentStore.Own("exportFailures")
 local newline = string.char(10)
 -- every section in order, the Agent's then those added (WC.Export.Section):
 -- { name, fn(line, part) }
@@ -68,7 +71,7 @@ local function noteForms()
 	if InCombatLockdown() then
 		return
 	end
-	local forms = WC.AgentStore.Table("spellForms")
+	local forms = editForms()
 	local guid = UnitGUID("player")
 	forms[guid] = forms[guid] or {}
 	local store = forms[guid]
@@ -101,8 +104,7 @@ end
 
 local function reachLines(line, frames)
 	WC.Safely("noting forms", noteForms)
-	local forms = WC.AgentStore.Get("spellForms")
-	local store = forms and forms[UnitGUID("player")] or {}
+	local store = spellForms()[UnitGUID("player")] or {}
 	local where = {}
 	local function reach(name, place)
 		if type(name) == "string" and name ~= "" then
@@ -255,10 +257,10 @@ end
 -- The last export kept, marked with why (the character released, or the export
 -- itself failed): never a blank one, never an old one passing as current.
 local function keepLast(why)
-	local kept = (WC.AgentStore.Get("context") or ""):gsub("^%-%- kept: [^\n]*\n", "")
-	WC.AgentStore.Set("context", ("-- kept: the export at %s %s, so this is the one before it\n")
+	local kept = (getContext() or ""):gsub("^%-%- kept: [^\n]*\n", "")
+	setContext(("-- kept: the export at %s %s, so this is the one before it\n")
 		:format(date("%Y-%m-%d %H:%M:%S"), why) .. kept)
-	WC.AgentStore.Set("exportFailures", { "kept the last export: " .. why })
+	setFailures({ "kept the last export: " .. why })
 end
 
 section("character", function(line, part)
@@ -584,7 +586,7 @@ section("blocked", function(line)
 	if taint then
 		line("controller cursor taint at the first failure: " .. taint)
 	end
-	local audit = WowCompanion_TaintAudit and WowCompanion_TaintAudit.BlockedAudit and WowCompanion_TaintAudit.BlockedAudit()
+	local audit = WC.Sandbox and WC.Sandbox.BlockedAudit and WC.Sandbox.BlockedAudit()
 	if audit then line(audit) end
 end)
 
@@ -642,12 +644,12 @@ local function exportContext()
 	table.insert(out, 1, ("-- WowCompanion context, %s, client %s build %s")
 		:format(stamp, tostring(version), tostring(build)))
 	table.insert(out, 2, "")
-	if released and WC.AgentStore.Get("context") then
+	if released and getContext() then
 		keepLast("found the character released (" .. released .. ")")
 		return #out
 	end
-	WC.AgentStore.Set("exportFailures", #failures > 0 and failures or nil)
-	WC.AgentStore.Set("context", table.concat(out, newline) .. newline)
+	setFailures(#failures > 0 and failures or nil)
+	setContext(table.concat(out, newline) .. newline)
 	return #out
 end
 
@@ -661,7 +663,7 @@ WC.Export = {
 		geterrorhandler()("the export: " .. tostring(lines))
 		return 0
 	end,
-	Failures = function() return WC.AgentStore.Get("exportFailures") end,
+	Failures = getFailures,
 	NoteForms = noteForms,
 	-- an addon's own section, fn(line, part), written after the Agent's in the order added
 	Section = section,

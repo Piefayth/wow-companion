@@ -1,5 +1,10 @@
-//! The few Windows facts the runner needs: whether a process lives, and free RAM and disk.
-use std::{ffi::c_void, os::windows::ffi::OsStrExt, path::Path};
+//! Windows process identity, exit confirmation and resource readings.
+use serde::{Deserialize, Serialize};
+use std::{
+    ffi::c_void, io,
+    os::windows::{ffi::OsStrExt, io::{AsRawHandle, FromRawHandle, OwnedHandle}},
+    path::Path, process::Child,
+};
 
 /// Below these, no new job starts.
 const MIN_FREE_GB: f64 = 15.0;
@@ -21,38 +26,103 @@ unsafe extern "system" {
     fn GlobalMemoryStatusEx(buf: *mut MemoryStatusEx) -> i32;
     fn GetDiskFreeSpaceExW(dir: *const u16, avail: *mut u64, total: *mut u64, free: *mut u64) -> i32;
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
-    fn GetExitCodeProcess(process: *mut c_void, code: *mut u32) -> i32;
-    fn CloseHandle(handle: *mut c_void) -> i32;
+    fn GetCurrentProcess() -> *mut c_void;
+    fn GetProcessTimes(process: *mut c_void, created: *mut u64, exit: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
+    fn WaitForSingleObject(process: *mut c_void, milliseconds: u32) -> u32;
     fn TerminateProcess(process: *mut c_void, code: u32) -> i32;
 }
 
-/// End this one process, never its children (`agent::kill_tree` ends a whole tree).
-pub fn kill(pid: u32) {
-    const PROCESS_TERMINATE: u32 = 0x0001;
-    // SAFETY: the handle is checked before use and closed once.
-    unsafe {
-        let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
-        if !h.is_null() {
-            TerminateProcess(h, 1);
-            CloseHandle(h);
+/// A PID can be reused. Only the same process object may be waited on or stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Process {
+    pid: u32,
+    created: u64,
+}
+
+impl Process {
+    fn identify(pid: u32, handle: *mut c_void) -> io::Result<Self> {
+        let (mut created, mut exit, mut kernel, mut user) = (0, 0, 0, 0);
+        // SAFETY: each FILETIME is two DWORDs and the caller holds the process handle.
+        if unsafe { GetProcessTimes(handle, &mut created, &mut exit, &mut kernel, &mut user) } == 0 {
+            return Err(io::Error::last_os_error());
         }
+        Ok(Self { pid, created })
+    }
+
+    pub fn current() -> io::Result<Self> {
+        // SAFETY: the pseudo-handle is valid throughout this call.
+        Self::identify(std::process::id(), unsafe { GetCurrentProcess() })
+    }
+
+    pub fn child(child: &Child) -> io::Result<Self> {
+        Self::identify(child.id(), child.as_raw_handle())
+    }
+
+    pub fn pid(self) -> u32 {
+        self.pid
+    }
+
+    fn open(self, access: u32) -> io::Result<Option<OwnedHandle>> {
+        const QUERY_AND_WAIT: u32 = 0x1000 | 0x0010_0000;
+        const ERROR_INVALID_PARAMETER: i32 = 87;
+        // SAFETY: transfer the non-null result into exactly one owner.
+        let raw = unsafe { OpenProcess(QUERY_AND_WAIT | access, 0, self.pid) };
+        if raw.is_null() {
+            let e = io::Error::last_os_error();
+            // Our children grant query and wait access. Protected processes can reuse their PIDs.
+            if e.raw_os_error() == Some(ERROR_INVALID_PARAMETER)
+                || (access == 0 && e.kind() == io::ErrorKind::PermissionDenied)
+            {
+                return Ok(None);
+            }
+            return Err(e);
+        }
+        let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
+        Ok((Self::identify(self.pid, raw)? == self).then_some(handle))
+    }
+
+    pub fn alive(self) -> io::Result<bool> {
+        match self.open(0)? {
+            None => Ok(false),
+            Some(handle) => Ok(!exited(&handle, 0)?),
+        }
+    }
+
+    pub fn stop(self) -> io::Result<()> {
+        const PROCESS_TERMINATE: u32 = 1;
+        let handle = match self.open(PROCESS_TERMINATE) {
+            Ok(Some(handle)) => handle,
+            Ok(None) => return Ok(()),
+            // Denial of terminate alone never releases a verified live owner.
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied && !self.alive()? => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        if self.pid == std::process::id() {
+            return Err(io::Error::other("refusing to terminate the calling process"));
+        }
+        terminate(&handle)
     }
 }
 
-pub fn pid_alive(pid: u32) -> bool {
-    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
-    const STILL_ACTIVE: u32 = 259;
-    // SAFETY: the handle is checked before use and closed once.
-    unsafe {
-        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if h.is_null() {
-            return false;
-        }
-        let mut code = 0;
-        let ok = GetExitCodeProcess(h, &mut code);
-        CloseHandle(h);
-        ok != 0 && code == STILL_ACTIVE
+fn exited(handle: &impl AsRawHandle, ms: u32) -> io::Result<bool> {
+    // SAFETY: the owner keeps the process handle open throughout the wait.
+    match unsafe { WaitForSingleObject(handle.as_raw_handle(), ms) } {
+        0 => Ok(true),
+        258 => Ok(false),
+        _ => Err(io::Error::last_os_error()),
     }
+}
+
+pub(crate) fn terminate(handle: &impl AsRawHandle) -> io::Result<()> {
+    // SAFETY: use the same live handle for termination and confirmation, including an exit race.
+    if unsafe { TerminateProcess(handle.as_raw_handle(), 1) } == 0 {
+        let e = io::Error::last_os_error();
+        return if exited(handle, 0)? { Ok(()) } else { Err(e) };
+    }
+    if !exited(handle, 5000)? {
+        return Err(io::Error::new(io::ErrorKind::TimedOut, "process exit not confirmed"));
+    }
+    Ok(())
 }
 
 pub fn free_ram_gb() -> Option<f64> {
@@ -88,8 +158,9 @@ pub fn resource_hold(pool: &Path) -> Option<String> {
 mod tests {
     #[test]
     fn this_process_is_alive_and_readings_exist() {
-        assert!(super::pid_alive(std::process::id()));
-        assert!(!super::pid_alive(u32::MAX - 1));
+        let me = super::Process::current().unwrap();
+        assert!(me.alive().unwrap());
+        assert!(!super::Process { created: me.created + 1, ..me }.alive().unwrap());
         assert!(super::free_ram_gb().is_some_and(|g| g > 0.0));
         assert!(super::free_disk_gb(&std::env::temp_dir()).is_some());
     }
@@ -99,17 +170,21 @@ mod tests {
     fn kill_ends_one_process_and_spares_its_children() {
         use std::io::BufRead;
         let mut parent = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", "$p = Start-Process cmd -ArgumentList '/C','ping -n 30 127.0.0.1 >NUL' -WindowStyle Hidden -PassThru; $p.Id; Start-Sleep 30"])
+            .args(["-NoProfile", "-Command", r#"
+                $p = Start-Process ping -ArgumentList '-n','30','127.0.0.1' -WindowStyle Hidden -PassThru
+                @{pid=$p.Id; created=$p.StartTime.ToFileTimeUtc()} | ConvertTo-Json -Compress
+                Start-Sleep 30
+            "#])
             .stdout(std::process::Stdio::piped())
             .spawn()
             .unwrap();
         let mut line = String::new();
         std::io::BufReader::new(parent.stdout.take().unwrap()).read_line(&mut line).unwrap();
-        let child: u32 = line.trim().parse().unwrap();
-        super::kill(parent.id());
-        parent.wait().unwrap();
-        let survived = super::pid_alive(child);
-        crate::agent::kill_tree(child);
-        assert!(survived);
+        let child: super::Process = serde_json::from_str(&line).unwrap();
+        super::Process::child(&parent).unwrap().stop().unwrap();
+        assert!(!parent.wait().unwrap().success());
+        assert!(child.alive().unwrap());
+        child.stop().unwrap();
+        assert!(!child.alive().unwrap());
     }
 }

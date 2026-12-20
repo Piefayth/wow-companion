@@ -413,7 +413,7 @@ pub enum Event {
     ReviewChanged { revision: JobId, reviewer: Option<Reviewer> },
     /// A human OKs the revision waiting at `Gate::Player`. Ignored unless it names the current revision.
     Approved { revision: JobId },
-    /// A human stops the card; the running job is killed and its result ignored.
+    /// A player stops this job. Interrupted checkout effects require inspection.
     Stopped {
         #[serde(default, skip_serializing_if = "is_zero")]
         tokens: u64,
@@ -467,6 +467,21 @@ pub struct Running {
     pub job: JobId,
     pub kind: JobKind,
     pub slot: String,
+}
+
+fn interrupted(kind: JobKind) -> Stage {
+    let effect = if kind == JobKind::Apply { "action" } else { "post-merge setup" };
+    Stage::Decide { reason: format!("The {effect} may have run partially. Inspect the checkout and log before retrying.") }
+}
+
+impl Running {
+    pub(crate) fn cancel(&self, requested: bool, tokens: u64) -> Event {
+        if self.kind == JobKind::Merge && !requested {
+            Event::Released { job: self.job.clone() }
+        } else {
+            Event::Stopped { tokens }
+        }
+    }
 }
 
 /// Why a card is in (or next enters) `Stage::Work`: derived strictly from the journal event that
@@ -829,9 +844,11 @@ impl TaskState {
                 if self.is_done() {
                     return;
                 }
-                self.running = None;
                 self.slot = None;
-                self.stage = Stage::Parked;
+                self.stage = match self.running.take().map(|r| r.kind) {
+                    Some(kind @ (JobKind::AfterMerge | JobKind::Apply)) => interrupted(kind),
+                    _ => Stage::Parked,
+                };
             }
             Event::Archived => {
                 if self.is_done() {
@@ -869,9 +886,7 @@ impl TaskState {
                 // A lost post-merge or Apply effect may have partially run; never retry unseen.
                 if matches!(kind, JobKind::AfterMerge | JobKind::Apply) {
                     self.slot = None;
-                    self.stage = Stage::Decide {
-                        reason: format!("The {kind:?} job died without a result; inspect before retrying."),
-                    };
+                    self.stage = interrupted(kind);
                     return;
                 }
                 let stage = self.stage.clone();
@@ -882,7 +897,9 @@ impl TaskState {
                 }
             }
             Event::Released { job } => {
-                self.take_running(job);
+                if self.running.as_ref().is_some_and(|r| r.kind == JobKind::Merge) {
+                    self.take_running(job);
+                }
             }
             Event::Finished { job, outcome, .. } => {
                 let Some(kind) = self.take_running(job) else {
@@ -1686,7 +1703,12 @@ mod tests {
         assert!(matches!(&failed.stage, Stage::Decide { reason } if reason.contains("SQL error")), "{:?}", failed.stage);
         assert_eq!(failed.remaining, 2, "no automatic retry");
 
-        // Lost apply also goes directly to Decide.
+        let mut stopped = s.clone();
+        stopped.apply(&Event::Launched { job: "a1".into(), kind: JobKind::Apply, slot: "apply".into() });
+        stopped.apply(&Event::Stopped { tokens: 0 });
+        assert!(matches!(&stopped.stage, Stage::Decide { reason } if reason.contains("Inspect")));
+        assert_eq!(stopped.next_job(), None);
+
         let mut lost = s.clone();
         lost.apply(&Event::Launched { job: "a1".into(), kind: JobKind::Apply, slot: "apply".into() });
         lost.apply(&Event::Lost { job: "a1".into(), tokens: 0 });

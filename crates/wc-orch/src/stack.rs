@@ -3,7 +3,7 @@
 //! build output is never locked and a rebuild can always land; the supervisor pre-flights every
 //! new build against the live store before handing over and refuses any build that fails, keeping
 //! the working stack up. Jobs are their own processes: no restart touches them.
-use crate::{os::{kill, pid_alive}, store::{Store, now}};
+use crate::{atomic_file::write_atomic, os::{Process, terminate}, store::{Store, now}};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -29,11 +29,10 @@ pub struct Options {
     pub slot: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct StackState {
-    supervisor: u32,
-    started_at: u64,
-    children: Vec<(String, u32)>,
+    supervisor: Process,
+    children: Vec<(String, Process)>,
 }
 
 fn state_path(store: &Store) -> PathBuf {
@@ -101,8 +100,7 @@ fn preflight(candidate: &Path, store: &Store) -> Result<()> {
                 bail!("preflight exited with {status}{}", if tail.is_empty() { String::new() } else { format!(": {tail}") });
             }
             None if Instant::now() >= deadline => {
-                kill(child.id());
-                let _ = child.wait();
+                terminate(&child)?;
                 bail!("preflight timed out after {}s", PREFLIGHT_TIMEOUT.as_secs());
             }
             None => thread::sleep(Duration::from_millis(50)),
@@ -138,7 +136,6 @@ pub fn up(store: &Store, build: &Path, opts: &Options) -> Result<()> {
 
 /// The supervisor itself (`wc-orch supervise`), running from a copy.
 pub fn supervise(store: &Store, build: &Path, opts: &Options) -> Result<()> {
-    let _ = down(store);
     let me = std::env::current_exe()?;
     let dir = store.root.to_string_lossy().into_owned();
     let tunnel_config = store.root.join("cloudflared-wc-orch.yml");
@@ -152,9 +149,11 @@ pub fn supervise(store: &Store, build: &Path, opts: &Options) -> Result<()> {
         specs.push(("tunnel", cloudflared, args));
     }
     log_line(store, &format!("supervisor starting from {} (watching {})", me.display(), build.display()));
-    let mut children: Vec<(&str, Option<Child>)> = specs.iter().map(|(name, prog, args)| (*name, spawn(store, name, prog, args).ok())).collect();
-    if let Err(e) = write_state(store, &children) {
-        log_line(store, &format!("initial write_state failed: {e:#}"));
+    let mut children: Vec<_> = specs.iter().map(|(name, _, _)| (*name, None)).collect();
+    {
+        let _lock = stack_lock(store)?;
+        stop_stack(store)?;
+        refresh(store, &specs, &mut children)?;
     }
     let started_build = build_stamp(build);
     let mut rejected_build: Option<(SystemTime, u64)> = None;
@@ -178,12 +177,7 @@ pub fn supervise(store: &Store, build: &Path, opts: &Options) -> Result<()> {
                         log_line(store, &format!("handover REFUSED (keeping current stack alive): {e:#}"));
                     }
                     Ok(()) => {
-                        for (_, child) in &mut children {
-                            if let Some(c) = child.take() {
-                                kill(c.id());
-                            }
-                        }
-                        let _ = fs::remove_file(state_path(store));
+                        // The replacement takes the stack lock and retires this generation.
                         match launch_supervisor(store, &copy, build, opts) {
                             Ok(()) => {
                                 log_line(store, &format!("handover succeeded to {}", copy.display()));
@@ -192,23 +186,16 @@ pub fn supervise(store: &Store, build: &Path, opts: &Options) -> Result<()> {
                             Err(e) => {
                                 let _ = fs::remove_file(&copy);
                                 rejected_build = Some(t);
-                                log_line(store, &format!("handover launch failed (respawning current stack): {e:#}"));
+                                log_line(store, &format!("handover launch failed (keeping current stack): {e:#}"));
                             }
                         }
                     }
                 },
             }
         }
-        let mut changed = false;
-        for ((name, prog, args), (_, child)) in specs.iter().zip(&mut children) {
-            if child.as_mut().is_none_or(|c| !matches!(c.try_wait(), Ok(None))) {
-                log_line(store, &format!("respawning {name}"));
-                *child = spawn(store, name, prog, args).ok();
-                changed = true;
-            }
-        }
-        if changed && let Err(e) = write_state(store, &children) {
-            log_line(store, &format!("write_state failed: {e:#}"));
+        {
+            let _lock = stack_lock(store)?;
+            refresh(store, &specs, &mut children)?;
         }
         if nudged.elapsed().map_or(true, |e| e >= Duration::from_secs(6 * 3600)) {
             nudged = SystemTime::now();
@@ -225,38 +212,68 @@ fn spawn(store: &Store, name: &str, prog: &Path, args: &[String]) -> Result<Chil
     cmd.spawn().with_context(|| format!("starting {}", prog.display()))
 }
 
-fn write_state(store: &Store, children: &[(&str, Option<Child>)]) -> Result<()> {
-    let state = StackState {
-        supervisor: std::process::id(),
-        started_at: now(),
-        children: children.iter().filter_map(|(n, c)| c.as_ref().map(|c| ((*n).to_string(), c.id()))).collect(),
+/// Serialize state publication with down, including respawns during handover.
+fn stack_lock(store: &Store) -> Result<fs::File> {
+    let lock = OpenOptions::new().create(true).truncate(false).write(true).open(store.root.join("stack.lock"))?;
+    lock.lock()?;
+    Ok(lock)
+}
+
+fn refresh(store: &Store, specs: &[(&str, PathBuf, Vec<String>)], children: &mut [(&str, Option<Child>)]) -> Result<()> {
+    let mut started = Vec::new();
+    for (i, ((name, prog, args), (_, child))) in specs.iter().zip(children.iter_mut()).enumerate() {
+        if let Some(c) = child && c.try_wait()?.is_none() {
+            continue;
+        }
+        match spawn(store, name, prog, args) {
+            Ok(c) => {
+                *child = Some(c);
+                started.push(i);
+            }
+            Err(e) => log_line(store, &format!("starting {name}: {e:#}")),
+        }
+    }
+    if started.is_empty() && state_path(store).try_exists()? {
+        return Ok(());
+    }
+    let publish = || -> Result<()> {
+        let state = StackState {
+            supervisor: Process::current()?,
+            children: children.iter().filter_map(|(name, c)| c.as_ref().map(|c| {
+                Process::child(c).map(|p| (name.to_string(), p))
+            })).collect::<std::io::Result<_>>()?,
+        };
+        write_atomic(&state_path(store), &serde_json::to_vec_pretty(&state)?)
     };
-    let path = state_path(store);
-    let tmp = path.with_extension(format!("json.tmp{}", std::process::id()));
-    fs::write(&tmp, serde_json::to_vec_pretty(&state)?)?;
-    fs::rename(&tmp, &path)?;
+    if let Err(e) = publish() {
+        for i in started {
+            terminate(children[i].1.as_ref().unwrap())?;
+        }
+        return Err(e);
+    }
     Ok(())
 }
 
-/// Stop the supervisor and its children (board, runner, panel, tunnel), each alone and never as
-/// a tree: the jobs the runner started finish on their own, and a later runner picks their
-/// results up.
+fn read_state(store: &Store) -> Result<Option<StackState>> {
+    match fs::read(state_path(store)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        bytes => Ok(Some(serde_json::from_slice(&bytes?)?)),
+    }
+}
+
+/// Stop stack processes singly. Executors belong to their jobs and survive runner handover.
 pub fn down(store: &Store) -> Result<bool> {
-    let Ok(text) = fs::read_to_string(state_path(store)) else {
-        return Ok(false);
-    };
-    let _ = fs::remove_file(state_path(store));
-    let Ok(st) = serde_json::from_str::<StackState>(&text) else {
-        return Ok(false);
-    };
-    if st.supervisor != std::process::id() && pid_alive(st.supervisor) {
-        kill(st.supervisor);
+    let _lock = stack_lock(store)?;
+    stop_stack(store)
+}
+
+fn stop_stack(store: &Store) -> Result<bool> {
+    let Some(st) = read_state(store)? else { return Ok(false) };
+    st.supervisor.stop()?;
+    for (_, process) in st.children {
+        process.stop()?;
     }
-    for (_, pid) in st.children {
-        if pid_alive(pid) {
-            kill(pid);
-        }
-    }
+    fs::remove_file(state_path(store))?;
     Ok(true)
 }
 
@@ -280,7 +297,7 @@ pub fn startup_install(build: &Path, opts: &Options) -> Result<()> {
 }
 
 pub fn startup_remove(store: &Store) -> Result<()> {
-    let _ = down(store);
+    down(store)?;
     let removed = Command::new("reg").args(["delete", RUN_KEY, "/v", STARTUP_NAME, "/f"]).output()?.status.success();
     println!("{}", if removed { "Removed the sign-in start and stopped the stack." } else { "No sign-in start was registered; stopped any running stack." });
     Ok(())
@@ -288,11 +305,11 @@ pub fn startup_remove(store: &Store) -> Result<()> {
 
 pub fn startup_status(store: &Store) -> Result<()> {
     let registered = Command::new("reg").args(["query", RUN_KEY, "/v", STARTUP_NAME]).output().is_ok_and(|o| o.status.success());
-    let st = fs::read_to_string(state_path(store)).ok().and_then(|t| serde_json::from_str::<StackState>(&t).ok());
-    let running = st.as_ref().is_some_and(|s| pid_alive(s.supervisor));
+    let st = read_state(store)?;
+    let running = st.as_ref().map(|s| s.supervisor.alive()).transpose()?.unwrap_or(false);
     println!("sign-in start: {registered} | stack running: {running} | idle days: {}", idle_days(store));
-    for (name, pid) in st.into_iter().filter(|_| running).flat_map(|s| s.children) {
-        println!("  {name:<8} pid {pid} alive {}", pid_alive(pid));
+    for (name, process) in st.into_iter().filter(|_| running).flat_map(|s| s.children) {
+        println!("  {name:<8} pid {} alive {}", process.pid(), process.alive()?);
     }
     Ok(())
 }
