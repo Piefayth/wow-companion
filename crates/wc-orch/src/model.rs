@@ -3,6 +3,9 @@
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
+mod card_id;
+pub use card_id::CardId;
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct QueueFile {
@@ -75,9 +78,9 @@ impl Default for Policy {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Task {
-    pub id: String,
+    pub id: CardId,
     pub title: String,
     #[serde(default = "default_priority")]
     pub priority: String,
@@ -85,7 +88,7 @@ pub struct Task {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub player: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub depends_on: Vec<String>,
+    pub depends_on: Vec<CardId>,
     #[serde(flatten)]
     pub roles: Roles,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -179,6 +182,14 @@ fn default_priority() -> String {
 }
 
 impl Task {
+    pub fn new(id: CardId, title: impl Into<String>) -> Self {
+        Self {
+            id, title: title.into(), priority: default_priority(), player: false,
+            depends_on: Vec::new(), roles: Roles::default(), branch: None, lane: None,
+            design_ref: None, deletes: None, proof: None, notes: None,
+        }
+    }
+
     pub fn rank(&self) -> u8 {
         PRIORITIES.iter().position(|&p| p == self.priority).unwrap_or(PRIORITIES.len()) as u8
     }
@@ -235,12 +246,13 @@ mod tests {
 
     #[test]
     fn task_rank_follows_priorities_order_and_sorts_unknown_last() {
+        let mut t = Task::new("a".parse().unwrap(), "A");
         for (i, &p) in PRIORITIES.iter().enumerate() {
-            let t = Task { priority: p.into(), ..Default::default() };
+            t.priority = p.into();
             assert_eq!(t.rank(), i as u8, "{p}");
         }
-        let unknown = Task { priority: "P9".into(), ..Default::default() };
-        assert_eq!(unknown.rank(), PRIORITIES.len() as u8);
+        t.priority = "P9".into();
+        assert_eq!(t.rank(), PRIORITIES.len() as u8);
     }
 
     #[test]

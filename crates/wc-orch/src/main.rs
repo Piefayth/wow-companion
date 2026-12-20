@@ -6,7 +6,7 @@ use wc_orch::{
     agent::{clip, first_line},
     commands, exec,
     machine::{EffectKind, Stage},
-    model::Gate,
+    model::{CardId, Gate},
     os, panel, runner, serve, shot,
     stack::{self, Options},
     store::Store,
@@ -64,49 +64,49 @@ enum Cmd {
     },
     /// A card's last feed lines.
     Logs {
-        id: String,
+        id: CardId,
         #[arg(default_value_t = 40)]
         n: usize,
     },
     /// Reopen or revise a card (decide, base broken, parked, archived, waiting for OK with feedback, or done with feedback) with a fresh budget.
-    Grant { id: String, answer: Vec<String> },
+    Grant { id: CardId, answer: Vec<String> },
     /// OK a card waiting at the player gate (names its current revision).
     Approve {
-        id: String,
+        id: CardId,
         /// Revision id to approve (defaults to the card's current revision).
         #[arg(long)]
         revision: Option<String>,
     },
     /// Attach one or more image files to a card for the agent to see.
     Attach {
-        id: String,
+        id: CardId,
         #[arg(required = true)]
         files: Vec<PathBuf>,
     },
     /// Remove an attached image from a card.
-    Detach { id: String, name: String },
+    Detach { id: CardId, name: String },
     /// Make a card wait for another card to finish first.
     Block {
         /// The card that will wait.
-        id: String,
+        id: CardId,
         /// The card that must finish first.
         #[arg(long = "on")]
-        on: String,
+        on: CardId,
     },
     /// Remove a blocking relationship from a card.
     Unblock {
         /// The waiting card.
-        id: String,
+        id: CardId,
         /// The blocker card to remove.
         #[arg(long = "on")]
-        on: String,
+        on: CardId,
     },
     /// Park a card and kill its job.
-    Stop { id: String },
+    Stop { id: CardId },
     /// Archive a non-running card (hides it from the board; auto-deletes after policy.archive_days).
-    Archive { id: String },
+    Archive { id: CardId },
     /// Permanently delete a non-running card and its git branch.
-    Delete { id: String },
+    Delete { id: CardId },
     Enqueue {
         title: String,
         #[arg(long, default_value = "P1")]
@@ -117,7 +117,7 @@ enum Cmd {
         attach: Vec<PathBuf>,
         /// Card(s) that must finish before this card can start.
         #[arg(long = "depends-on")]
-        depends_on: Vec<String>,
+        depends_on: Vec<CardId>,
         /// Add the card parked so it will not auto-launch until granted.
         #[arg(long)]
         parked: bool,
@@ -127,7 +127,7 @@ enum Cmd {
     },
     /// Edit an existing card's title and/or brief (`specs/<id>.md` if present, otherwise `notes`).
     Edit {
-        id: String,
+        id: CardId,
         /// New card title (non-empty).
         #[arg(long)]
         title: Option<String>,
@@ -138,12 +138,12 @@ enum Cmd {
         #[arg(long, conflicts_with = "brief")]
         brief_file: Option<PathBuf>,
     },
-    Priority { id: String, priority: String },
+    Priority { id: CardId, priority: String },
     /// Adopt the assigned reviewer (or no review) for an idle pending revision.
-    UpdateReview { id: String, revision: String },
+    UpdateReview { id: CardId, revision: String },
     /// Set agents, models and efforts for future revisions.
     Assign {
-        id: String,
+        id: CardId,
         #[command(flatten)]
         roles: RoleArgs,
     },

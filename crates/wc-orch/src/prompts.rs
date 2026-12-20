@@ -257,7 +257,7 @@ mod tests {
     use crate::machine::{GateVote, Revision, RevisionState};
 
     fn task(player: bool) -> Task {
-        Task { id: "c1".into(), title: "Card".into(), player, ..Default::default() }
+        Task { player, ..Task::new("c1".parse().unwrap(), "Card") }
     }
 
     fn state(feedback: &[&str], answers: &[&str]) -> TaskState {

@@ -8,8 +8,9 @@
 //! - `outputs/<id>/<job>/`: Work's scratch copy. Published files live under `.objects`
 //!   and are named by the digests in the revision.
 use crate::{
+    atomic_file::write_atomic,
     machine::{APPLY_SCRIPT, ActionPlan, Event, Outcome, Outputs, TaskState},
-    model::{QueueFile, Task},
+    model::{CardId, QueueFile, Task},
 };
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -139,8 +140,12 @@ impl Store {
         out
     }
 
+    fn queue_path(&self) -> PathBuf {
+        self.root.join("queue.toml")
+    }
+
     pub fn queue(&self) -> Result<QueueFile> {
-        read_toml(&self.root.join("queue.toml"))
+        read_toml(&self.queue_path())
     }
 
     /// For the player's own commands (enqueue, priority); the engine never edits the queue.
@@ -154,18 +159,22 @@ impl Store {
 
     /// Persist an edited queue atomically. Caller holds `.lock`.
     pub fn write_queue_holding_lock(&self, q: &QueueFile) -> Result<()> {
-        write_atomic(&self.root.join("queue.toml"), toml::to_string_pretty(q)?.as_bytes())
+        write_atomic(&self.queue_path(), toml::to_string_pretty(q)?.as_bytes())
     }
 
-    pub fn spec_path(&self, id: &str) -> PathBuf {
+    #[cfg(test)]
+    pub(crate) fn block_queue_write(&self) -> PathBuf {
+        let path = crate::atomic_file::temp_path(&self.queue_path());
+        fs::create_dir(&path).unwrap();
+        path
+    }
+
+    pub fn spec_path(&self, id: &CardId) -> PathBuf {
         self.root.join("specs").join(format!("{id}.md"))
     }
 
     /// The written spec file (`specs/<id>.md`) when it exists and is non-empty.
-    pub fn written_spec(&self, id: &str) -> Option<String> {
-        if !safe_segment(id) {
-            return None;
-        }
+    pub fn written_spec(&self, id: &CardId) -> Option<String> {
         let text = fs::read_to_string(self.spec_path(id)).ok()?;
         (!text.trim().is_empty()).then_some(text)
     }
@@ -181,10 +190,7 @@ impl Store {
 
     /// Overwrite or remove `specs/<id>.md` atomically, returning its prior bytes for rollback.
     /// Caller holds `.lock`.
-    pub fn write_or_remove_spec_holding_lock(&self, id: &str, body: &str) -> Result<Option<Vec<u8>>> {
-        if !safe_segment(id) {
-            bail!("invalid card id {id:?}");
-        }
+    pub fn write_or_remove_spec_holding_lock(&self, id: &CardId, body: &str) -> Result<Option<Vec<u8>>> {
         let path = self.spec_path(id);
         let prev = fs::read(&path).ok();
         let trimmed = body.trim();
@@ -200,10 +206,7 @@ impl Store {
 
     /// Best-effort rollback of `specs/<id>.md` when persisting `queue.toml` fails afterward.
     /// Caller holds `.lock`.
-    pub fn restore_spec_holding_lock(&self, id: &str, prev: Option<Vec<u8>>) {
-        if !safe_segment(id) {
-            return;
-        }
+    pub fn restore_spec_holding_lock(&self, id: &CardId, prev: Option<Vec<u8>>) {
         let path = self.spec_path(id);
         match prev {
             Some(bytes) => {
@@ -233,7 +236,7 @@ impl Store {
         s
     }
 
-    pub fn journal(&self, id: &str) -> Result<Vec<Entry>> {
+    pub fn journal(&self, id: &CardId) -> Result<Vec<Entry>> {
         let Ok(text) = fs::read_to_string(self.journal_path(id)) else {
             return Ok(Vec::new());
         };
@@ -243,17 +246,17 @@ impl Store {
             .collect()
     }
 
-    pub fn state(&self, id: &str) -> Result<TaskState> {
+    pub fn state(&self, id: &CardId) -> Result<TaskState> {
         let entries = self.journal(id)?;
         Ok(TaskState::fold(entries.iter().map(|e| &e.event)))
     }
 
-    pub fn record(&self, id: &str, event: Event) -> Result<()> {
+    pub fn record(&self, id: &CardId, event: Event) -> Result<()> {
         self.locked(|| self.record_holding_lock(id, event))
     }
 
     /// For callers already inside `locked`.
-    pub fn record_holding_lock(&self, id: &str, event: Event) -> Result<()> {
+    pub fn record_holding_lock(&self, id: &CardId, event: Event) -> Result<()> {
         let mut line = serde_json::to_string(&Entry { ts: now(), event })?;
         line.push('\n');
         append(&self.journal_path(id), &line)
@@ -268,23 +271,23 @@ impl Store {
         fs::read_to_string(self.pid_path(job)).ok()?.trim().parse().ok()
     }
 
-    pub fn feed(&self, id: &str, job: Option<&str>, kind: &str, msg: impl Into<String>) {
+    pub fn feed(&self, id: &CardId, job: Option<&str>, kind: &str, msg: impl Into<String>) {
         let line = FeedLine { ts: now(), job: job.map(String::from), kind: kind.into(), msg: msg.into() };
         if let Ok(mut s) = serde_json::to_string(&line) {
             s.push('\n');
-            let _ = append(&self.root.join("feeds").join(format!("{id}.jsonl")), &s);
+            let _ = append(&self.feed_path(id), &s);
         }
     }
 
-    pub fn feed_tail(&self, id: &str, n: usize) -> Vec<FeedLine> {
-        let text = fs::read_to_string(self.root.join("feeds").join(format!("{id}.jsonl"))).unwrap_or_default();
+    pub fn feed_tail(&self, id: &CardId, n: usize) -> Vec<FeedLine> {
+        let text = fs::read_to_string(self.feed_path(id)).unwrap_or_default();
         let lines: Vec<FeedLine> = text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
         lines[lines.len().saturating_sub(n)..].to_vec()
     }
 
     /// The latest `said` message written by `job` in `id`'s feed.
-    pub fn latest_said(&self, id: &str, job: &str) -> Option<String> {
-        let text = fs::read_to_string(self.root.join("feeds").join(format!("{id}.jsonl"))).ok()?;
+    pub fn latest_said(&self, id: &CardId, job: &str) -> Option<String> {
+        let text = fs::read_to_string(self.feed_path(id)).ok()?;
         text.lines()
             .rev()
             .filter_map(|l| serde_json::from_str::<FeedLine>(l).ok())
@@ -338,13 +341,9 @@ impl Store {
     }
 
     /// Persist an edited queue and remove every on-disk file for deleted card `id`. Caller holds `.lock`.
-    pub fn delete_card_holding_lock(&self, id: &str, queue: &QueueFile) -> Result<()> {
-        write_atomic(&self.root.join("queue.toml"), toml::to_string_pretty(queue)?.as_bytes())?;
-        for p in [
-            self.journal_path(id),
-            self.root.join("feeds").join(format!("{id}.jsonl")),
-            self.spec_path(id),
-        ] {
+    pub fn delete_card_holding_lock(&self, id: &CardId, queue: &QueueFile) -> Result<()> {
+        self.write_queue_holding_lock(queue)?;
+        for p in [self.journal_path(id), self.feed_path(id), self.spec_path(id)] {
             let _ = fs::remove_file(p);
         }
         let _ = fs::remove_dir_all(self.attachments_dir(id));
@@ -352,17 +351,17 @@ impl Store {
         Ok(())
     }
 
-    pub fn outputs_card_dir(&self, id: &str) -> PathBuf {
-        self.root.join("outputs").join(id)
+    pub fn outputs_card_dir(&self, id: &CardId) -> PathBuf {
+        self.root.join("outputs").join(id.as_str())
     }
 
-    pub fn outputs_dir(&self, id: &str, job: &str) -> PathBuf {
+    pub fn outputs_dir(&self, id: &CardId, job: &str) -> PathBuf {
         self.outputs_card_dir(id).join(job)
     }
 
     /// Each turn starts from the previous publication, even after a reopen.
-    pub fn prepare_outputs_dir(&self, id: &str, job: &str, seed: Option<&str>) -> Result<PathBuf> {
-        if !safe_segment(id) || !safe_segment(job) {
+    pub fn prepare_outputs_dir(&self, id: &CardId, job: &str, seed: Option<&str>) -> Result<PathBuf> {
+        if !safe_segment(job) {
             bail!("invalid outputs path");
         }
         let dir = self.outputs_dir(id, job);
@@ -375,8 +374,8 @@ impl Store {
     }
 
     /// Capture each file once. Only the manifest in a completed Work event publishes it.
-    pub fn capture_outputs(&self, id: &str, job: &str, summary: &str) -> Result<(Outputs, Option<ActionPlan>)> {
-        if !safe_segment(id) || !safe_segment(job) {
+    pub fn capture_outputs(&self, id: &CardId, job: &str, summary: &str) -> Result<(Outputs, Option<ActionPlan>)> {
+        if !safe_segment(job) {
             bail!("invalid outputs path");
         }
         let dir = self.outputs_dir(id, job);
@@ -401,8 +400,8 @@ impl Store {
         Ok((files, plan))
     }
 
-    fn publication(&self, id: &str, job: &str) -> Result<Outputs> {
-        if !safe_segment(id) || !safe_segment(job) {
+    fn publication(&self, id: &CardId, job: &str) -> Result<Outputs> {
+        if !safe_segment(job) {
             bail!("invalid output path");
         }
         self.journal(id)?.into_iter().find_map(|entry| match entry.event {
@@ -411,8 +410,8 @@ impl Store {
         }).context("no published outputs")
     }
 
-    fn object(&self, id: &str, hash: &str) -> Result<Vec<u8>> {
-        if !safe_segment(id) || !safe_segment(hash) {
+    fn object(&self, id: &CardId, hash: &str) -> Result<Vec<u8>> {
+        if !safe_segment(hash) {
             bail!("invalid output object");
         }
         let bytes = fs::read(self.outputs_card_dir(id).join(".objects").join(hash))?;
@@ -422,7 +421,7 @@ impl Store {
         Ok(bytes)
     }
 
-    fn restore(&self, id: &str, files: &Outputs, dir: &Path) -> Result<()> {
+    fn restore(&self, id: &CardId, files: &Outputs, dir: &Path) -> Result<()> {
         for (name, hash) in files {
             if !name.split('/').all(safe_segment) {
                 bail!("invalid output path");
@@ -434,7 +433,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn action_dir(&self, id: &str, files: &Outputs) -> Result<tempfile::TempDir> {
+    pub fn action_dir(&self, id: &CardId, files: &Outputs) -> Result<tempfile::TempDir> {
         if !files.contains_key(APPLY_SCRIPT) {
             bail!("approved action has no {APPLY_SCRIPT}");
         }
@@ -443,21 +442,18 @@ impl Store {
         Ok(dir)
     }
 
-    pub fn read_output(&self, id: &str, job: &str, name: &str) -> Result<(Vec<u8>, &'static str)> {
+    pub fn read_output(&self, id: &CardId, job: &str, name: &str) -> Result<(Vec<u8>, &'static str)> {
         let files = self.publication(id, job)?;
         let hash = files.get(name).context("missing output")?;
         Ok((self.object(id, hash)?, output_mime(name)))
     }
 
-    pub fn attachments_dir(&self, id: &str) -> PathBuf {
-        self.root.join("attachments").join(id)
+    pub fn attachments_dir(&self, id: &CardId) -> PathBuf {
+        self.root.join("attachments").join(id.as_str())
     }
 
     /// Every valid image attached to card `id`, sorted by upload sequence number then filename.
-    pub fn attachments(&self, id: &str) -> Vec<Attachment> {
-        if !safe_segment(id) {
-            return Vec::new();
-        }
+    pub fn attachments(&self, id: &CardId) -> Vec<Attachment> {
         let Ok(entries) = fs::read_dir(self.attachments_dir(id)) else {
             return Vec::new();
         };
@@ -484,12 +480,9 @@ impl Store {
 
     /// Validate an entire batch of images before writing any file under `attachments/<id>/`.
     /// Caller holds `.lock`.
-    pub fn add_attachments_holding_lock(&self, id: &str, images: &[(&str, &[u8])]) -> Result<Vec<Attachment>> {
+    pub fn add_attachments_holding_lock(&self, id: &CardId, images: &[(&str, &[u8])]) -> Result<Vec<Attachment>> {
         if images.is_empty() {
             return Ok(Vec::new());
-        }
-        if !safe_segment(id) {
-            bail!("invalid card id {id:?}");
         }
         let checked: Vec<(&str, &str, &[u8], &str)> = images
             .iter()
@@ -545,14 +538,11 @@ impl Store {
 
     /// Move previously staged uploads from `tmp/` into `attachments/<id>/`, validating every staged
     /// file before moving any and rolling back earlier moves if a later rename fails. Caller holds `.lock`.
-    pub fn commit_staged_holding_lock(&self, id: &str, staged_names: &[String]) -> Result<StagedCommit> {
+    pub fn commit_staged_holding_lock(&self, id: &CardId, staged_names: &[String]) -> Result<StagedCommit> {
         let dir = self.attachments_dir(id);
         let dir_existed = dir.exists();
         if staged_names.is_empty() {
             return Ok(StagedCommit { moves: Vec::new(), dir, dir_existed });
-        }
-        if !safe_segment(id) {
-            bail!("invalid card id {id:?}");
         }
         let tmp = self.root.join("tmp");
         let mut sources: Vec<(PathBuf, &str)> = Vec::with_capacity(staged_names.len());
@@ -590,14 +580,14 @@ impl Store {
     }
 
     /// Read an attached image's bytes and MIME type; rejects any path traversal or non-image name.
-    pub fn read_attachment(&self, id: &str, name: &str) -> Result<(Vec<u8>, &'static str)> {
+    pub fn read_attachment(&self, id: &CardId, name: &str) -> Result<(Vec<u8>, &'static str)> {
         let (path, mime) = self.checked_attachment_path(id, name)?;
         let bytes = fs::read(&path).with_context(|| format!("reading attachment {id}/{name}"))?;
         Ok((bytes, mime))
     }
 
     /// Remove an attached image from `attachments/<id>/`. Caller holds `.lock`.
-    pub fn remove_attachment_holding_lock(&self, id: &str, name: &str) -> Result<()> {
+    pub fn remove_attachment_holding_lock(&self, id: &CardId, name: &str) -> Result<()> {
         let (path, _) = self.checked_attachment_path(id, name)?;
         fs::remove_file(&path).with_context(|| format!("removing attachment {id}/{name}"))?;
         let dir = self.attachments_dir(id);
@@ -607,8 +597,8 @@ impl Store {
         Ok(())
     }
 
-    fn checked_attachment_path(&self, id: &str, name: &str) -> Result<(PathBuf, &'static str)> {
-        if !safe_segment(id) || !safe_segment(name) {
+    fn checked_attachment_path(&self, id: &CardId, name: &str) -> Result<(PathBuf, &'static str)> {
+        if !safe_segment(name) {
             bail!("invalid attachment path");
         }
         let Some(mime) = mime_for_name(name) else {
@@ -622,7 +612,11 @@ impl Store {
         self.root.join("jobs").join(format!("{job}.last-message.txt"))
     }
 
-    fn journal_path(&self, id: &str) -> PathBuf {
+    pub(crate) fn feed_path(&self, id: &CardId) -> PathBuf {
+        self.root.join("feeds").join(format!("{id}.jsonl"))
+    }
+
+    pub fn journal_path(&self, id: &CardId) -> PathBuf {
         self.root.join("journal").join(format!("{id}.jsonl"))
     }
 
@@ -654,13 +648,6 @@ fn read_toml<T: Default + for<'de> Deserialize<'de>>(path: &Path) -> Result<T> {
 
 fn append(path: &Path, line: &str) -> Result<()> {
     OpenOptions::new().create(true).append(true).open(path)?.write_all(line.as_bytes())?;
-    Ok(())
-}
-
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    fs::write(&tmp, bytes)?;
-    fs::rename(&tmp, path)?;
     Ok(())
 }
 
@@ -803,8 +790,9 @@ pub(crate) mod tests {
     #[test]
     fn the_journal_is_the_state() -> Result<()> {
         let store = Store::open(temp("journal"))?;
-        store.record("a", Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() })?;
-        store.record("a", Event::Finished {
+        let id = "a".parse()?;
+        store.record(&id, Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() })?;
+        store.record(&id, Event::Finished {
             job: "1".into(),
             outcome: Outcome::Revision(crate::machine::Revision {
                 branch: "orch/a".into(), base: "b".into(), requirements: Default::default(),
@@ -820,9 +808,23 @@ pub(crate) mod tests {
             }),
             tokens: 0,
         })?;
-        assert_eq!(store.state("a")?.stage, Stage::Gate { gate: crate::model::Gate::Checks });
-        assert_eq!(store.journal("a")?.len(), 2);
-        assert!(store.journal("missing")?.is_empty());
+        assert_eq!(store.state(&id)?.stage, Stage::Gate { gate: crate::model::Gate::Checks });
+        assert_eq!(store.journal(&id)?.len(), 2);
+        assert!(store.journal(&"missing".parse()?)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn queue_rejects_invalid_card_ids() -> Result<()> {
+        let store = Store::open(temp("invalid-ids"))?;
+        for id in ["", ".", "..", "../a", "a/b", r"a\b", "c:drive", "a.", "a ", "A", "nul", "com1", "lpt9", &"a".repeat(256)] {
+            for fields in [format!("id = '{id}'"), format!("id = 'a'\ndepends_on = ['{id}']")] {
+                fs::write(store.queue_path(), format!("[[tasks]]\ntitle = 'A'\n{fields}\n"))?;
+                let err = store.queue().unwrap_err();
+                assert!(format!("{err:#}").contains("invalid card id"), "{fields}: {err:#}");
+            }
+        }
+        fs::remove_dir_all(store.root)?;
         Ok(())
     }
 
@@ -831,7 +833,7 @@ pub(crate) mod tests {
         let store = Store::open(temp("queue"))?;
         assert!(store.queue()?.tasks.is_empty());
         store.edit_queue(|q| {
-            q.tasks.push(Task { id: "x".into(), title: "X".into(), priority: "P0".into(), ..Default::default() });
+            q.tasks.push(Task { priority: "P0".into(), ..Task::new("x".parse()?, "X") });
             Ok(())
         })?;
         assert_eq!(store.queue()?.tasks[0].priority, "P0");
@@ -852,16 +854,17 @@ pub(crate) mod tests {
     #[test]
     fn latest_said_matches_only_the_requested_job_even_behind_many_commands() -> Result<()> {
         let store = Store::open(temp("latest-said"))?;
-        store.feed("c", Some("j1"), "info", "old reviewer verdict");
-        store.feed("c", Some("j1"), "said", "old job spoke");
-        store.feed("c", Some("j2"), "said", "first narration");
-        store.feed("c", Some("j2"), "said", "latest narration");
+        let id = "c".parse()?;
+        store.feed(&id, Some("j1"), "info", "old reviewer verdict");
+        store.feed(&id, Some("j1"), "said", "old job spoke");
+        store.feed(&id, Some("j2"), "said", "first narration");
+        store.feed(&id, Some("j2"), "said", "latest narration");
         for i in 0..20 {
-            store.feed("c", Some("j2"), "ran", format!("cmd {i}"));
+            store.feed(&id, Some("j2"), "ran", format!("cmd {i}"));
         }
-        assert_eq!(store.latest_said("c", "j2").as_deref(), Some("latest narration"));
-        assert_eq!(store.latest_said("c", "j3"), None, "another job's said never leaks");
-        assert_eq!(store.latest_said("missing", "j2"), None);
+        assert_eq!(store.latest_said(&id, "j2").as_deref(), Some("latest narration"));
+        assert_eq!(store.latest_said(&id, "j3"), None, "another job's said never leaks");
+        assert_eq!(store.latest_said(&"missing".parse()?, "j2"), None);
         Ok(())
     }
 
@@ -873,9 +876,10 @@ pub(crate) mod tests {
         let webp = b"RIFF\x00\x00\x00\x00WEBPvp8 ";
         let gif = b"GIF89afake-gif";
 
+        let [one, two, three, four] = ["c1", "c2", "c3", "c4"].map(|s| s.parse().unwrap());
         let batch = store.locked(|| {
             store.add_attachments_holding_lock(
-                "c1",
+                &one,
                 &[(r"C:\Users\me\My Screenshot (1).PNG", png), ("photo.jpeg", jpg), ("", webp), ("anim.gif", gif)],
             )
         })?;
@@ -886,60 +890,59 @@ pub(crate) mod tests {
         assert!(a3.name.starts_with("03-image-") && a3.name.ends_with(".webp"), "{}", a3.name);
         assert!(a4.name.starts_with("04-anim-") && a4.name.ends_with(".gif"), "{}", a4.name);
 
-        let list = store.attachments("c1");
+        let list = store.attachments(&one);
         assert_eq!(list.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), vec![a1.name.as_str(), a2.name.as_str(), a3.name.as_str(), a4.name.as_str()]);
-        let (read_bytes, read_mime) = store.read_attachment("c1", &a1.name)?;
+        let (read_bytes, read_mime) = store.read_attachment(&one, &a1.name)?;
         assert_eq!((read_bytes.as_slice(), read_mime), (png.as_slice(), "image/png"));
 
         // Reject non-image payloads, empty payloads, and path traversal.
-        assert!(store.locked(|| store.add_attachments_holding_lock("c1", &[("evil.html", b"<script>alert(1)</script>")])).is_err());
-        assert!(store.locked(|| store.add_attachments_holding_lock("c1", &[("empty.png", b"")])).is_err());
-        assert!(store.read_attachment("..", &a1.name).is_err());
-        assert!(store.read_attachment("c1", "../secret.png").is_err());
-        assert!(store.read_attachment("c1", "evil.html").is_err());
+        assert!(store.locked(|| store.add_attachments_holding_lock(&one, &[("evil.html", b"<script>alert(1)</script>")])).is_err());
+        assert!(store.locked(|| store.add_attachments_holding_lock(&one, &[("empty.png", b"")])).is_err());
+        assert!(store.read_attachment(&one, "../secret.png").is_err());
+        assert!(store.read_attachment(&one, "evil.html").is_err());
 
         // Removing all attachments cleans up the empty directory; re-uploading different bytes gets a new hash.
         for a in &list {
-            store.locked(|| store.remove_attachment_holding_lock("c1", &a.name))?;
+            store.locked(|| store.remove_attachment_holding_lock(&one, &a.name))?;
         }
-        assert!(store.attachments("c1").is_empty());
-        assert!(!store.attachments_dir("c1").exists());
+        assert!(store.attachments(&one).is_empty());
+        assert!(!store.attachments_dir(&one).exists());
         let a_new = store
-            .locked(|| store.add_attachments_holding_lock("c1", &[("My Screenshot (1).PNG", b"\x89PNG\r\n\x1a\ndifferent")]))?
+            .locked(|| store.add_attachments_holding_lock(&one, &[("My Screenshot (1).PNG", b"\x89PNG\r\n\x1a\ndifferent")]))?
             .pop()
             .unwrap();
         assert_ne!(a_new.name, a1.name, "different content produces a distinct filename");
 
         // Batch validation rejects the whole batch before writing any file.
-        assert!(store.locked(|| store.add_attachments_holding_lock("c2", &[("ok.png", png), ("bad.bmp", b"BM\x00\x00")])).is_err());
-        assert!(!store.attachments_dir("c2").exists(), "failed batch leaves no partial files");
+        assert!(store.locked(|| store.add_attachments_holding_lock(&two, &[("ok.png", png), ("bad.bmp", b"BM\x00\x00")])).is_err());
+        assert!(!store.attachments_dir(&two).exists(), "failed batch leaves no partial files");
 
         // Staging and committing moves staged files atomically into attachments/<id>/.
         let staged = store.stage_attachment("shot.png", png)?;
         assert!(staged.name.starts_with("staged-") && store.root.join("tmp").join(&staged.name).is_file());
-        store.locked(|| store.commit_staged_holding_lock("c3", std::slice::from_ref(&staged.name)))?;
-        let c3 = store.attachments("c3");
+        store.locked(|| store.commit_staged_holding_lock(&three, std::slice::from_ref(&staged.name)))?;
+        let c3 = store.attachments(&three);
         assert_eq!(c3.len(), 1);
         assert!(c3[0].name.starts_with("01-shot-") && c3[0].name.ends_with(".png"));
         assert!(!store.root.join("tmp").join(&staged.name).exists());
-        assert!(store.locked(|| store.commit_staged_holding_lock("c3", &["../evil.png".into()])).is_err());
+        assert!(store.locked(|| store.commit_staged_holding_lock(&three, &["../evil.png".into()])).is_err());
 
         // Sequence sorting orders numerically past 99 (`11-...` before `100-...`) and puts unnumbered last.
-        fs::write(store.attachments_dir("c3").join("11-mid.png"), png)?;
-        fs::write(store.attachments_dir("c3").join("100-late.png"), png)?;
-        fs::write(store.attachments_dir("c3").join("manual.png"), png)?;
-        let ordered: Vec<String> = store.attachments("c3").into_iter().map(|a| a.name).collect();
+        fs::write(store.attachments_dir(&three).join("11-mid.png"), png)?;
+        fs::write(store.attachments_dir(&three).join("100-late.png"), png)?;
+        fs::write(store.attachments_dir(&three).join("manual.png"), png)?;
+        let ordered: Vec<String> = store.attachments(&three).into_iter().map(|a| a.name).collect();
         assert_eq!(ordered, vec![c3[0].name.clone(), "11-mid.png".into(), "100-late.png".into(), "manual.png".into()]);
 
         // If a later rename fails mid-batch (duplicate staged name fails on second move), earlier moves roll back.
         let s1 = store.stage_attachment("one.png", png)?;
-        assert!(store.locked(|| store.commit_staged_holding_lock("c4", &[s1.name.clone(), s1.name.clone()])).is_err());
+        assert!(store.locked(|| store.commit_staged_holding_lock(&four, &[s1.name.clone(), s1.name.clone()])).is_err());
         assert!(store.root.join("tmp").join(&s1.name).is_file(), "rolled back into tmp/");
-        assert!(!store.attachments_dir("c4").exists(), "new attachment dir removed on rollback");
+        assert!(!store.attachments_dir(&four).exists(), "new attachment dir removed on rollback");
         Ok(())
     }
 
-    pub(crate) fn publish(store: &Store, id: &str, job: &str) -> Result<Vec<String>> {
+    pub(crate) fn publish(store: &Store, id: &CardId, job: &str) -> Result<Vec<String>> {
         let (outputs, plan) = store.capture_outputs(id, job, "description")?;
         let names = outputs.keys().cloned().collect();
         let revision = crate::machine::Revision {
@@ -954,29 +957,29 @@ pub(crate) mod tests {
     #[test]
     fn outputs_seed_list_read_and_guard_paths() -> Result<()> {
         let store = Store::open(temp("outputs"))?;
-        let j1 = store.prepare_outputs_dir("c1", "job-1", None)?;
+        let one = "c1".parse()?;
+        let j1 = store.prepare_outputs_dir(&one, "job-1", None)?;
         fs::write(j1.join("report.md"), "# v1\n")?;
         fs::create_dir_all(j1.join("sub"))?;
         fs::write(j1.join("sub").join("shot.png"), b"\x89PNG\r\n\x1a\npng")?;
         fs::write(j1.join(".hidden"), "ignored")?;
-        assert_eq!(publish(&store, "c1", "job-1")?, vec!["report.md", "sub/shot.png"]);
+        assert_eq!(publish(&store, &one, "job-1")?, vec!["report.md", "sub/shot.png"]);
 
         // Seeding job-2 copies job-1's files and keeps job-1 frozen when job-2 edits them.
-        let j2 = store.prepare_outputs_dir("c1", "job-2", Some("job-1"))?;
+        let j2 = store.prepare_outputs_dir(&one, "job-2", Some("job-1"))?;
         fs::write(j2.join("report.md"), "# v2\n")?;
         fs::write(j2.join("demo.html"), "<h1>hi</h1>")?;
-        assert_eq!(publish(&store, "c1", "job-2")?, vec!["demo.html", "report.md", "sub/shot.png"]);
-        assert_eq!(store.read_output("c1", "job-1", "report.md")?, (b"# v1\n".to_vec(), "text/markdown; charset=utf-8"));
-        assert_eq!(store.read_output("c1", "job-2", "report.md")?, (b"# v2\n".to_vec(), "text/markdown; charset=utf-8"));
-        assert_eq!(store.read_output("c1", "job-2", "demo.html")?, (b"<h1>hi</h1>".to_vec(), "text/html; charset=utf-8"));
-        assert_eq!(store.read_output("c1", "job-2", "sub/shot.png")?, (b"\x89PNG\r\n\x1a\npng".to_vec(), "image/png"));
+        assert_eq!(publish(&store, &one, "job-2")?, vec!["demo.html", "report.md", "sub/shot.png"]);
+        assert_eq!(store.read_output(&one, "job-1", "report.md")?, (b"# v1\n".to_vec(), "text/markdown; charset=utf-8"));
+        assert_eq!(store.read_output(&one, "job-2", "report.md")?, (b"# v2\n".to_vec(), "text/markdown; charset=utf-8"));
+        assert_eq!(store.read_output(&one, "job-2", "demo.html")?, (b"<h1>hi</h1>".to_vec(), "text/html; charset=utf-8"));
+        assert_eq!(store.read_output(&one, "job-2", "sub/shot.png")?, (b"\x89PNG\r\n\x1a\npng".to_vec(), "image/png"));
 
         // Guard rejects traversal, backslashes, dotfiles, and missing files.
         for bad in ["../job-1/report.md", "sub/../report.md", r"sub\shot.png", ".hidden", "", "missing.md"] {
-            assert!(store.read_output("c1", "job-2", bad).is_err(), "{bad}");
+            assert!(store.read_output(&one, "job-2", bad).is_err(), "{bad}");
         }
-        assert!(store.read_output("..", "job-2", "report.md").is_err());
-        assert!(store.read_output("c1", "..", "report.md").is_err());
+        assert!(store.read_output(&one, "..", "report.md").is_err());
         Ok(())
     }
 }

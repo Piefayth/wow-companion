@@ -4,7 +4,7 @@ use crate::{
     exec::JobSpec,
     git,
     machine::{Event, JobKind, Outcome, Produced, Stage, TaskState, WorktreeChanges},
-    model::{DEFAULT_WORKER, Gate, PRIORITIES, QueueFile, Roles, Task},
+    model::{CardId, DEFAULT_WORKER, Gate, PRIORITIES, QueueFile, Roles, Task},
     runner::View,
     schedule,
     store::{Attachment, Entry, FeedLine, MAX_ATTACHMENT_BYTES, SlotLive, Store, attachment_mimes},
@@ -15,10 +15,10 @@ use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 
 /// Reopen or revise a card (decide, base broken, parked, archived, waiting for player OK with
 /// feedback, or done with feedback) with a fresh budget. Checked and recorded atomically under `.lock`.
-pub fn grant(store: &Store, id: &str, answer: Option<String>) -> Result<()> {
+pub fn grant(store: &Store, id: &CardId, answer: Option<String>) -> Result<()> {
     store.locked(|| {
         let queue = store.queue()?;
-        if !queue.tasks.iter().any(|t| t.id == id) {
+        if !queue.tasks.iter().any(|t| &t.id == id) {
             bail!("no card {id}");
         }
         if let Err(why) = store.state(id)?.can_grant(answer.as_deref()) {
@@ -30,7 +30,7 @@ pub fn grant(store: &Store, id: &str, answer: Option<String>) -> Result<()> {
 
 /// Record the player's OK for `revision` on a card waiting at the player gate. Checked and
 /// recorded atomically under `.lock`.
-pub fn approve(store: &Store, id: &str, revision: &str) -> Result<()> {
+pub fn approve(store: &Store, id: &CardId, revision: &str) -> Result<()> {
     let revision = revision.trim();
     if revision.is_empty() {
         bail!("missing revision to approve");
@@ -46,10 +46,10 @@ pub fn approve(store: &Store, id: &str, revision: &str) -> Result<()> {
 
 /// Move a non-running card into the archive drawer; the runner deletes it and its branch once
 /// `policy.archive_days` pass unless restored first.
-pub fn archive(store: &Store, id: &str) -> Result<()> {
+pub fn archive(store: &Store, id: &CardId) -> Result<()> {
     store.locked(|| {
         let queue = store.queue()?;
-        let Some(task) = queue.tasks.iter().find(|t| t.id == id) else {
+        let Some(task) = queue.tasks.iter().find(|t| &t.id == id) else {
             bail!("no card {id}");
         };
         let state = store.state(&task.id)?;
@@ -70,7 +70,7 @@ pub fn archive(store: &Store, id: &str) -> Result<()> {
 /// Permanently remove a non-running card (queue entry, journal, feed, spec, attachments, outputs)
 /// and delete its git branch unless it is `base_branch`, shared with another remaining card, or
 /// checked out.
-pub fn delete(store: &Store, id: &str) -> Result<()> {
+pub fn delete(store: &Store, id: &CardId) -> Result<()> {
     crate::runner::delete(store, id)
 }
 
@@ -78,7 +78,7 @@ pub fn delete(store: &Store, id: &str) -> Result<()> {
 /// edits are committed to the branch, so the slot is free and nothing is lost when it is reused.
 /// The other cards of a killed merge batch are released to their next merge.
 /// Under the lock, so the job can neither claim itself nor record a result meanwhile.
-pub fn stop(store: &Store, id: &str) -> Result<()> {
+pub fn stop(store: &Store, id: &CardId) -> Result<()> {
     let (task, _) = card_of(store, id)?;
     let queue = store.queue()?;
     let policy = &queue.policy;
@@ -92,7 +92,7 @@ pub fn stop(store: &Store, id: &str) -> Result<()> {
                 tokens = live.tokens;
             }
             store.clear_slot_live(&r.slot, &r.job);
-            for other in queue.tasks.iter().filter(|t| t.id != id) {
+            for other in queue.tasks.iter().filter(|t| &t.id != id) {
                 if store.state(&other.id)?.running.is_some_and(|o| o.job == r.job) {
                     store.record_holding_lock(&other.id, Event::Released { job: r.job.clone() })?;
                 }
@@ -117,37 +117,28 @@ pub fn enqueue(
     priority: &str,
     notes: Option<String>,
     staged: &[String],
-    depends_on: &[String],
+    depends_on: &[CardId],
     parked: bool,
     player: bool,
-) -> Result<String> {
+) -> Result<CardId> {
     check_priority(priority)?;
     store.locked(|| {
         let mut q = store.queue()?;
         let mut deps = Vec::new();
         for dep in depends_on {
-            let dep = dep.trim();
             check_blocker(store, &q, dep)?;
-            if !deps.iter().any(|existing| existing == dep) {
-                deps.push(dep.to_string());
+            if !deps.contains(dep) {
+                deps.push(dep.clone());
             }
         }
-        let stem: String = title
-            .to_lowercase()
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-            .collect::<String>()
-            .split('-')
-            .filter(|w| !w.is_empty())
-            .take(6)
-            .collect::<Vec<_>>()
-            .join("-");
-        let id = (1..).map(|n| if n == 1 { stem.clone() } else { format!("{stem}-{n}") }).find(|c| q.tasks.iter().all(|t| &t.id != c)).unwrap_or_default();
+        let id = CardId::allocate(title, |id| q.tasks.iter().any(|t| &t.id == id))?;
         // Move staged attachments while holding `.lock` before `queue.toml` is updated, so the
         // runner can never launch the new card before its images are on disk.
         let committed = store.commit_staged_holding_lock(&id, staged)?;
-        let roles = q.policy.new_cards.clone();
-        q.tasks.push(Task { id: id.clone(), title: title.into(), priority: priority.into(), player, depends_on: deps, notes, roles, ..Default::default() });
+        q.tasks.push(Task {
+            priority: priority.into(), player, depends_on: deps, notes, roles: q.policy.new_cards.clone(),
+            ..Task::new(id.clone(), title)
+        });
         if let Err(e) = store.write_queue_holding_lock(&q) {
             committed.rollback();
             return Err(e);
@@ -162,7 +153,7 @@ pub fn enqueue(
     })
 }
 
-fn require_open(label: &str, state: &TaskState) -> Result<()> {
+fn require_open(label: impl std::fmt::Display, state: &TaskState) -> Result<()> {
     if state.is_done() {
         bail!("{label} is already done");
     }
@@ -183,14 +174,14 @@ pub fn can_block(state: &TaskState) -> Result<()> {
     Ok(())
 }
 
-fn check_blocker(store: &Store, queue: &QueueFile, blocker: &str) -> Result<()> {
-    let Some(task) = queue.tasks.iter().find(|t| t.id == blocker) else {
+fn check_blocker(store: &Store, queue: &QueueFile, blocker: &CardId) -> Result<()> {
+    let Some(task) = queue.tasks.iter().find(|t| &t.id == blocker) else {
         bail!("no card {blocker}");
     };
     require_open(blocker, &store.state(&task.id)?)
 }
 
-fn depends_on_reaches(tasks: &[Task], start: &str, target: &str) -> bool {
+fn depends_on_reaches(tasks: &[Task], start: &CardId, target: &CardId) -> bool {
     let mut stack = vec![start];
     let mut seen = BTreeSet::new();
     while let Some(cur) = stack.pop() {
@@ -200,8 +191,8 @@ fn depends_on_reaches(tasks: &[Task], start: &str, target: &str) -> bool {
         if !seen.insert(cur) {
             continue;
         }
-        if let Some(task) = tasks.iter().find(|t| t.id == cur) {
-            stack.extend(task.depends_on.iter().map(String::as_str));
+        if let Some(task) = tasks.iter().find(|t| &t.id == cur) {
+            stack.extend(&task.depends_on);
         }
     }
     false
@@ -221,21 +212,20 @@ fn validate_link(tasks: &[Task], id_pos: usize, id_state: &TaskState, blocker_po
 }
 
 /// Make `id` wait for `blocker` to land before proceeding.
-pub fn add_blocker(store: &Store, id: &str, blocker: &str) -> Result<()> {
-    let blocker = blocker.trim();
+pub fn add_blocker(store: &Store, id: &CardId, blocker: &CardId) -> Result<()> {
     store.locked(|| {
         let mut q = store.queue()?;
-        let Some(pos) = q.tasks.iter().position(|t| t.id == id) else {
+        let Some(pos) = q.tasks.iter().position(|t| &t.id == id) else {
             bail!("no card {id}");
         };
-        let Some(blocker_pos) = q.tasks.iter().position(|t| t.id == blocker) else {
+        let Some(blocker_pos) = q.tasks.iter().position(|t| &t.id == blocker) else {
             bail!("no card {blocker}");
         };
         let state = store.state(&q.tasks[pos].id)?;
         let blocker_state = store.state(&q.tasks[blocker_pos].id)?;
         validate_link(&q.tasks, pos, &state, blocker_pos, &blocker_state)?;
-        if !q.tasks[pos].depends_on.iter().any(|d| d == blocker) {
-            q.tasks[pos].depends_on.push(blocker.to_string());
+        if !q.tasks[pos].depends_on.contains(blocker) {
+            q.tasks[pos].depends_on.push(blocker.clone());
             store.write_queue_holding_lock(&q)?;
         }
         Ok(())
@@ -243,11 +233,10 @@ pub fn add_blocker(store: &Store, id: &str, blocker: &str) -> Result<()> {
 }
 
 /// Remove `blocker` from `id`'s `depends_on`.
-pub fn remove_blocker(store: &Store, id: &str, blocker: &str) -> Result<()> {
-    let blocker = blocker.trim();
+pub fn remove_blocker(store: &Store, id: &CardId, blocker: &CardId) -> Result<()> {
     store.locked(|| {
         let mut q = store.queue()?;
-        let Some(pos) = q.tasks.iter().position(|t| t.id == id) else {
+        let Some(pos) = q.tasks.iter().position(|t| &t.id == id) else {
             bail!("no card {id}");
         };
         require_open(id, &store.state(&q.tasks[pos].id)?)?;
@@ -315,7 +304,7 @@ pub fn can_edit_brief(state: &TaskState) -> Result<()> {
 /// spec file — also clearing any shadowed `task.notes` in `queue.toml` — otherwise `task.notes`).
 /// Passing `None` leaves a field untouched; passing an empty string for `brief` clears it.
 /// Rolls back `specs/<id>.md` if persisting `queue.toml` fails.
-pub fn edit_brief(store: &Store, id: &str, title: Option<&str>, brief: Option<&str>) -> Result<()> {
+pub fn edit_brief(store: &Store, id: &CardId, title: Option<&str>, brief: Option<&str>) -> Result<()> {
     if title.is_none() && brief.is_none() {
         bail!("nothing to update");
     }
@@ -332,7 +321,7 @@ pub fn edit_brief(store: &Store, id: &str, title: Option<&str>, brief: Option<&s
     let new_brief = brief.map(str::trim);
     store.locked(|| {
         let mut q = store.queue()?;
-        let Some(pos) = q.tasks.iter().position(|t| t.id == id) else {
+        let Some(pos) = q.tasks.iter().position(|t| &t.id == id) else {
             bail!("no card {id}");
         };
         let state = store.state(&q.tasks[pos].id)?;
@@ -371,7 +360,7 @@ fn read_image_file(path: &Path) -> Result<(String, Vec<u8>)> {
 }
 
 /// Attach an image to an existing card whose next run will hand it to the worker.
-pub fn attach(store: &Store, id: &str, filename: &str, bytes: &[u8]) -> Result<Attachment> {
+pub fn attach(store: &Store, id: &CardId, filename: &str, bytes: &[u8]) -> Result<Attachment> {
     store.locked(|| {
         let (_, state) = card_of(store, id)?;
         can_attach(&state)?;
@@ -380,7 +369,7 @@ pub fn attach(store: &Store, id: &str, filename: &str, bytes: &[u8]) -> Result<A
 }
 
 /// Atomically validate and attach one or more image files from disk to an existing card.
-pub fn attach_files(store: &Store, id: &str, paths: &[std::path::PathBuf]) -> Result<Vec<Attachment>> {
+pub fn attach_files(store: &Store, id: &CardId, paths: &[std::path::PathBuf]) -> Result<Vec<Attachment>> {
     if paths.is_empty() {
         return Ok(Vec::new());
     }
@@ -394,7 +383,7 @@ pub fn attach_files(store: &Store, id: &str, paths: &[std::path::PathBuf]) -> Re
 }
 
 /// Remove an attachment from an existing card whose next run will hand it to the worker.
-pub fn detach(store: &Store, id: &str, name: &str) -> Result<()> {
+pub fn detach(store: &Store, id: &CardId, name: &str) -> Result<()> {
     store.locked(|| {
         let (_, state) = card_of(store, id)?;
         can_attach(&state)?;
@@ -402,9 +391,9 @@ pub fn detach(store: &Store, id: &str, name: &str) -> Result<()> {
     })
 }
 
-pub fn set_priority(store: &Store, id: &str, priority: &str) -> Result<()> {
+pub fn set_priority(store: &Store, id: &CardId, priority: &str) -> Result<()> {
     check_priority(priority)?;
-    store.edit_queue(|q| match q.tasks.iter_mut().find(|t| t.id == id) {
+    store.edit_queue(|q| match q.tasks.iter_mut().find(|t| &t.id == id) {
         Some(t) => {
             t.priority = priority.into();
             Ok(())
@@ -414,15 +403,15 @@ pub fn set_priority(store: &Store, id: &str, priority: &str) -> Result<()> {
 }
 
 /// Assignment applies to future Work turns and their revisions.
-pub fn assign(store: &Store, id: &str, change: &Roles) -> Result<()> {
-    store.edit_queue(|q| match q.tasks.iter_mut().find(|t| t.id == id) {
+pub fn assign(store: &Store, id: &CardId, change: &Roles) -> Result<()> {
+    store.edit_queue(|q| match q.tasks.iter_mut().find(|t| &t.id == id) {
         Some(t) => t.roles.apply(change),
         None => bail!("no card {id}"),
     })
 }
 
 /// Explicitly adopt the current reviewer settings for one pending gate.
-pub fn update_review(store: &Store, id: &str, revision: &str) -> Result<()> {
+pub fn update_review(store: &Store, id: &CardId, revision: &str) -> Result<()> {
     store.locked(|| {
         let (task, state) = card_of(store, id)?;
         if !state.can_change_review(revision) {
@@ -456,9 +445,9 @@ fn check_priority(p: &str) -> Result<()> {
     Ok(())
 }
 
-fn card_of(store: &Store, id: &str) -> Result<(Task, TaskState)> {
+fn card_of(store: &Store, id: &CardId) -> Result<(Task, TaskState)> {
     let q = store.queue()?;
-    let Some(task) = q.tasks.iter().find(|t| t.id == id) else {
+    let Some(task) = q.tasks.iter().find(|t| &t.id == id) else {
         bail!("no card {id}");
     };
     Ok((task.clone(), store.state(&task.id)?))
@@ -486,7 +475,7 @@ pub struct Status {
     /// The machine's CPU tickets now; none while no broker runs (nothing is computing).
     pub tickets: Option<Tickets>,
     /// Card IDs valid as `depends_on` blockers when adding a new card.
-    pub valid_blockers: Vec<String>,
+    pub valid_blockers: Vec<CardId>,
     pub cards: Vec<CardStatus>,
 }
 
@@ -542,9 +531,9 @@ pub struct CardStatus {
     /// Why the card is not getting the job it needs, other than unmet blockers (`blocked_by`).
     pub waiting: Option<String>,
     /// Unfinished blockers currently holding this card back (`schedule::unmet_blockers`).
-    pub blocked_by: Vec<String>,
+    pub blocked_by: Vec<CardId>,
     /// Open cards currently held back by this card (inverse of `blocked_by`).
-    pub blocks: Vec<String>,
+    pub blocks: Vec<CardId>,
     pub spent: Spent,
     pub live: Option<Live>,
     /// The running job's own latest `said` message, if any.
@@ -711,7 +700,7 @@ pub fn status(store: &Store, hold: Option<String>) -> Result<Status> {
     let view = View::read(store)?;
     let paused = store.paused();
     let mut plan = view.plan(paused, hold.as_deref());
-    let valid_blockers: Vec<String> = view
+    let valid_blockers: Vec<CardId> = view
         .queue
         .tasks
         .iter()
@@ -720,11 +709,11 @@ pub fn status(store: &Store, hold: Option<String>) -> Result<Status> {
         .map(|(task, _)| task.id.clone())
         .collect();
     let all_cards = view.cards();
-    let blocked_by: Vec<Vec<String>> = all_cards
+    let blocked_by: Vec<Vec<CardId>> = all_cards
         .iter()
-        .map(|card| schedule::unmet_blockers(card, &all_cards).into_iter().map(String::from).collect())
+        .map(|card| schedule::unmet_blockers(card, &all_cards).into_iter().cloned().collect())
         .collect();
-    let mut blocks: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut blocks: BTreeMap<CardId, Vec<CardId>> = BTreeMap::new();
     for (task, deps) in view.queue.tasks.iter().zip(&blocked_by) {
         for dep in deps {
             blocks.entry(dep.clone()).or_default().push(task.id.clone());
@@ -866,36 +855,36 @@ pub struct CardDetail {
     /// Whether new blockers may be added to this card right now (`can_block`).
     pub can_block: bool,
     /// Card IDs that may be added as blockers of this card right now.
-    pub valid_blockers: Vec<String>,
+    pub valid_blockers: Vec<CardId>,
     /// Card IDs that this card may be added as a blocker of right now.
-    pub valid_dependents: Vec<String>,
+    pub valid_dependents: Vec<CardId>,
 }
 
-pub fn card(store: &Store, id: &str) -> Result<CardDetail> {
+pub fn card(store: &Store, id: &CardId) -> Result<CardDetail> {
     let view = View::read(store)?;
-    let Some(pos) = view.queue.tasks.iter().position(|t| t.id == id) else {
+    let Some(pos) = view.queue.tasks.iter().position(|t| &t.id == id) else {
         bail!("no card {id}");
     };
     let task = &view.queue.tasks[pos];
     let state = &view.states[pos];
-    let valid_blockers: Vec<String> = view
+    let valid_blockers: Vec<CardId> = view
         .queue
         .tasks
         .iter()
         .enumerate()
         .filter(|&(j, other)| {
-            !task.depends_on.iter().any(|d| d == &other.id)
+            !task.depends_on.contains(&other.id)
                 && validate_link(&view.queue.tasks, pos, state, j, &view.states[j]).is_ok()
         })
         .map(|(_, other)| other.id.clone())
         .collect();
-    let valid_dependents: Vec<String> = view
+    let valid_dependents: Vec<CardId> = view
         .queue
         .tasks
         .iter()
         .enumerate()
         .filter(|&(j, other)| {
-            !other.depends_on.iter().any(|d| d == id)
+            !other.depends_on.contains(id)
                 && validate_link(&view.queue.tasks, j, &view.states[j], pos, state).is_ok()
         })
         .map(|(_, other)| other.id.clone())
@@ -1046,52 +1035,47 @@ mod tests {
                 q.policy.repo = repo.to_string_lossy().into_owned();
                 q.policy.base_branch = "main".into();
                 q.policy.archive_days = 14;
-                q.tasks.push(Task { id: "old".into(), title: "Old".into(), priority: "P1".into(), ..Default::default() });
-                q.tasks.push(Task { id: "blast".into(), title: "Blast".into(), priority: "P1".into(), ..Default::default() });
-                q.tasks.push(Task { id: "dep".into(), title: "Dep".into(), priority: "P1".into(), ..Default::default() });
-                q.tasks.push(Task {
-                    id: "child".into(),
-                    title: "Child".into(),
-                    priority: "P1".into(),
-                    depends_on: vec!["dep".into()],
-                    ..Default::default()
-                });
                 Ok(())
             })
             .unwrap();
-        std::fs::write(store.root.join("specs").join("blast.md"), "spec").unwrap();
-        store.feed("blast", None, "info", "note");
-        let att = attach(&store, "blast", "screen.png", b"\x89PNG\r\n\x1a\nfake").unwrap();
-        assert_eq!(card(&store, "blast").unwrap().attachments, vec![att]);
-        let old_out = store.prepare_outputs_dir("old", "j1", None).unwrap();
+        let add = |title, deps: &[CardId]| enqueue(&store, title, "P1", None, &[], deps, false, false).unwrap();
+        let old = add("Old", &[]);
+        let blast = add("Blast", &[]);
+        let dep = add("Dep", &[]);
+        add("Child", std::slice::from_ref(&dep));
+        std::fs::write(store.spec_path(&blast), "spec").unwrap();
+        store.feed(&blast, None, "info", "note");
+        let att = attach(&store, &blast, "screen.png", b"\x89PNG\r\n\x1a\nfake").unwrap();
+        assert_eq!(card(&store, &blast).unwrap().attachments, vec![att]);
+        let old_out = store.prepare_outputs_dir(&old, "j1", None).unwrap();
         std::fs::write(old_out.join("report.md"), "old report").unwrap();
-        let blast_out = store.prepare_outputs_dir("blast", "j1", None).unwrap();
+        let blast_out = store.prepare_outputs_dir(&blast, "j1", None).unwrap();
         std::fs::write(blast_out.join("report.md"), "blast report").unwrap();
 
         // Dependent card blocks archive & delete of `dep`.
-        assert!(archive(&store, "dep").is_err());
-        assert!(delete(&store, "dep").is_err());
+        assert!(archive(&store, &dep).is_err());
+        assert!(delete(&store, &dep).is_err());
 
         // Restore and re-archive, then sweep either side of the expiry boundary.
-        archive(&store, "old").unwrap();
-        assert_eq!(column(&card_of(&store, "old").unwrap().1), Column::Archived);
-        grant(&store, "old", None).unwrap();
-        assert_eq!(column(&card_of(&store, "old").unwrap().1), Column::Queued);
-        archive(&store, "old").unwrap();
-        let archived_at = store.journal("old").unwrap().last().unwrap().ts;
+        archive(&store, &old).unwrap();
+        assert_eq!(column(&card_of(&store, &old).unwrap().1), Column::Archived);
+        grant(&store, &old, None).unwrap();
+        assert_eq!(column(&card_of(&store, &old).unwrap().1), Column::Queued);
+        archive(&store, &old).unwrap();
+        let archived_at = store.journal(&old).unwrap().last().unwrap().ts;
         let expires = archived_at + 14 * 86_400;
         assert!(crate::runner::sweep_archived(&store, expires - 1).unwrap().is_empty());
-        assert_eq!(crate::runner::sweep_archived(&store, expires).unwrap(), ["old"]);
-        assert!(!store.outputs_card_dir("old").exists(), "archive sweep removes outputs dir");
+        assert_eq!(crate::runner::sweep_archived(&store, expires).unwrap(), [old.clone()]);
+        assert!(!store.outputs_card_dir(&old).exists(), "archive sweep removes outputs dir");
         assert!(!git::git_ok(&repo, &["rev-parse", "--verify", "--quiet", "refs/heads/orch/old"]));
 
         // Manual delete removes queue entry, spec/feed/journal/attachments/outputs, and branch.
-        delete(&store, "blast").unwrap();
-        assert!(card_of(&store, "blast").is_err());
-        assert!(!store.root.join("specs").join("blast.md").exists());
-        assert!(!store.root.join("feeds").join("blast.jsonl").exists());
-        assert!(!store.attachments_dir("blast").exists());
-        assert!(!store.outputs_card_dir("blast").exists(), "manual delete removes outputs dir");
+        delete(&store, &blast).unwrap();
+        assert!(card_of(&store, &blast).is_err());
+        assert!(!store.spec_path(&blast).exists());
+        assert!(!store.feed_path(&blast).exists());
+        assert!(!store.attachments_dir(&blast).exists());
+        assert!(!store.outputs_card_dir(&blast).exists(), "manual delete removes outputs dir");
         assert!(!git::git_ok(&repo, &["rev-parse", "--verify", "--quiet", "refs/heads/orch/blast"]));
 
         let _ = std::fs::remove_dir_all(&root);
@@ -1138,10 +1122,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let store = Store::open(root.clone()).unwrap();
         let staged = store.stage_attachment("bug.png", b"\x89PNG\r\n\x1a\nfake").unwrap();
-        let tmp_blocker = store.root.join(format!("queue.tmp{}", std::process::id()));
-        std::fs::create_dir_all(&tmp_blocker).unwrap();
+        store.block_queue_write();
         assert!(enqueue(&store, "Card One", "P1", None, std::slice::from_ref(&staged.name), &[], false, false).is_err());
-        assert!(!store.attachments_dir("card-one").exists(), "rolled back attachments dir so next card never inherits orphan files");
+        assert!(!store.attachments_dir(&"card-one".parse().unwrap()).exists(), "rolled back attachments dir so next card never inherits orphan files");
         assert!(store.root.join("tmp").join(&staged.name).is_file(), "staged file restored to tmp/");
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1204,7 +1187,7 @@ mod tests {
         let c = enqueue(&store, "Card C", "P1", None, &[], &[b.clone(), b.clone()], false, false).unwrap();
         assert_eq!(store.queue().unwrap().tasks.iter().find(|t| t.id == c).unwrap().depends_on, vec![b.clone()]);
         let staged = store.stage_attachment("shot.png", b"\x89PNG\r\n\x1a\nfake").unwrap();
-        assert!(enqueue(&store, "Bad Dep", "P1", None, std::slice::from_ref(&staged.name), &["nope".into()], false, false).is_err());
+        assert!(enqueue(&store, "Bad Dep", "P1", None, std::slice::from_ref(&staged.name), &["nope".parse().unwrap()], false, false).is_err());
         assert!(store.root.join("tmp").join(&staged.name).is_file(), "invalid dep never consumes staged file");
 
         // Self-block, direct cycle, and transitive cycle are rejected.
@@ -1261,8 +1244,8 @@ mod tests {
         // open cards are a (depends on c), b (depends on a), c (in flight), d (depends on c).
         let st = status(&store, None).unwrap();
         assert_eq!(st.valid_blockers, vec![a.clone(), b.clone(), c.clone(), d.clone()]);
-        fn card_st<'a>(st: &'a Status, id: &str) -> &'a CardStatus {
-            st.cards.iter().find(|x| x.task.id == id).unwrap()
+        fn card_st<'a>(st: &'a Status, id: &CardId) -> &'a CardStatus {
+            st.cards.iter().find(|x| &x.task.id == id).unwrap()
         }
         assert_eq!(card_st(&st, &a).blocked_by, vec![c.clone()]);
         assert_eq!(card_st(&st, &a).blocks, vec![b.clone()]);
@@ -1348,7 +1331,7 @@ mod tests {
 
         assert!(edit_brief(&store, &id, None, None).is_err(), "empty edit rejected");
         assert!(edit_brief(&store, &id, Some("   "), None).is_err(), "blank title rejected");
-        assert!(edit_brief(&store, "missing", Some("X"), None).is_err());
+        assert!(edit_brief(&store, &"missing".parse().unwrap(), Some("X"), None).is_err());
 
         edit_brief(&store, &id, Some("  New title  "), None).unwrap();
         let det = card(&store, &id).unwrap();
@@ -1382,10 +1365,9 @@ mod tests {
         assert_eq!(std::fs::read_to_string(store.spec_path(&spec_id)).unwrap(), "# Renamed spec card\n\nUpdated markdown\n");
 
         // Queue persistence failure rolls back specs/<id>.md to its prior bytes.
-        let tmp_blocker = store.root.join(format!("queue.tmp{}", std::process::id()));
-        std::fs::create_dir_all(&tmp_blocker).unwrap();
+        let tmp_blocker = store.block_queue_write();
         assert!(edit_brief(&store, &spec_id, Some("Should fail"), Some("Should roll back")).is_err());
-        let _ = std::fs::remove_dir_all(&tmp_blocker);
+        std::fs::remove_dir(tmp_blocker).unwrap();
         assert_eq!(
             std::fs::read_to_string(store.spec_path(&spec_id)).unwrap(),
             "# Renamed spec card\n\nUpdated markdown\n",

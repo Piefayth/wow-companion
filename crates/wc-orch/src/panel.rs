@@ -249,7 +249,7 @@ mod tests {
         state.stage = stage;
         state.slot = slot.map(String::from);
         CardStatus {
-            task: Task { id: id.into(), title: format!("Title of {id}"), priority: "P1".into(), ..Default::default() },
+            task: Task::new(id.parse().unwrap(), format!("Title of {id}")),
             produced: state.produced(),
             gates: vec![Gate::Checks],
             column: commands::column(&state),

@@ -2,7 +2,7 @@
 //! reasons and the launches can never disagree.
 use crate::{
     machine::{JobKind, Stage, TaskState},
-    model::{Policy, Task, agents},
+    model::{CardId, Policy, Task, agents},
 };
 use std::collections::BTreeMap;
 
@@ -19,7 +19,7 @@ pub struct Card<'a> {
 pub struct Launch {
     pub kind: JobKind,
     /// One card, or the batch for a merge, highest priority first.
-    pub tasks: Vec<String>,
+    pub tasks: Vec<CardId>,
     pub slot: String,
 }
 
@@ -27,7 +27,7 @@ pub struct Launch {
 pub struct Plan {
     pub launches: Vec<Launch>,
     /// Why each card that needs a job is not getting one now (other than unmet blockers).
-    pub waiting: BTreeMap<String, String>,
+    pub waiting: BTreeMap<CardId, String>,
 }
 
 pub fn slot_names(policy: &Policy) -> Vec<String> {
@@ -35,15 +35,14 @@ pub fn slot_names(policy: &Policy) -> Vec<String> {
 }
 
 /// Unfinished blockers holding `card` back; a card already holding its slot, done, or archived is not blocked.
-pub fn unmet_blockers<'a>(card: &'a Card<'a>, cards: &[Card<'a>]) -> Vec<&'a str> {
+pub fn unmet_blockers<'a>(card: &'a Card<'a>, cards: &[Card<'a>]) -> Vec<&'a CardId> {
     if card.state.holds_slot() || card.state.is_done() || card.state.stage == Stage::Archived {
         return Vec::new();
     }
     card.task
         .depends_on
         .iter()
-        .map(String::as_str)
-        .filter(|d| !cards.iter().any(|o| o.task.id == *d && o.state.is_done()))
+        .filter(|d| !cards.iter().any(|o| &o.task.id == *d && o.state.is_done()))
         .collect()
 }
 
@@ -78,7 +77,7 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -
     }
     let holds = |i: usize| cards[i].state.slot.as_deref().is_some_and(|s| owner.get(s) == Some(&i));
     let mut free_slots: Vec<String> = slot_names(policy);
-    let mut lanes: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut lanes: BTreeMap<&str, &CardId> = BTreeMap::new();
     let mut main_busy = false;
     for (i, c) in cards.iter().enumerate() {
         if holds(i) {
@@ -232,7 +231,7 @@ mod tests {
     }
 
     fn task(id: &str, prio: &str) -> Task {
-        Task { id: id.into(), title: id.into(), priority: prio.into(), ..Default::default() }
+        Task { priority: prio.into(), ..Task::new(id.parse().unwrap(), id) }
     }
 
     fn at(stage: Stage, slot: Option<&str>) -> TaskState {
@@ -294,7 +293,7 @@ mod tests {
     #[test]
     fn deps_hold_a_card_without_blocking_other_slots() {
         let mut blocked = task("a", "P0");
-        blocked.depends_on = vec!["zzz".into()];
+        blocked.depends_on = vec!["zzz".parse().unwrap()];
         let tasks = [task("p1", "P1"), blocked];
         let states = [TaskState::new(4), TaskState::new(4)];
         let plan = run(&tasks, &states, &policy(4));
@@ -305,7 +304,7 @@ mod tests {
     #[test]
     fn a_ready_card_waits_for_an_unfinished_blocker_before_merging() {
         let mut blocked = task("a", "P0");
-        blocked.depends_on = vec!["b".into()];
+        blocked.depends_on = vec!["b".parse().unwrap()];
         let tasks = [blocked, task("b", "P1")];
         let merge_stage = Stage::Effect { effect: EffectKind::Merge };
         let plan = run(&tasks, &[at(merge_stage.clone(), None), TaskState::new(4)], &policy(4));
@@ -445,7 +444,7 @@ mod tests {
     fn a_merging_card_keeps_its_slot_until_done_so_lower_priority_work_cannot_jump_dependents() {
         let blocker = task("a", "P0");
         let mut dependent = task("b", "P0");
-        dependent.depends_on = vec!["a".into()];
+        dependent.depends_on = vec!["a".parse().unwrap()];
         let low = task("c", "P3");
         let tasks = [blocker, dependent, low];
 
@@ -468,13 +467,13 @@ mod tests {
     fn unmet_blockers_skips_slot_holding_done_and_archived_cards() {
         let a = task("a", "P1");
         let mut b = task("b", "P1");
-        b.depends_on = vec!["a".into(), "done".into()];
+        b.depends_on = vec!["a".parse().unwrap(), "done".parse().unwrap()];
         let mut in_slot = task("in-slot", "P1");
-        in_slot.depends_on = vec!["a".into()];
+        in_slot.depends_on = vec!["a".parse().unwrap()];
         let mut archived = task("archived", "P2");
-        archived.depends_on = vec!["a".into()];
+        archived.depends_on = vec!["a".parse().unwrap()];
         let mut done = task("done", "P1");
-        done.depends_on = vec!["a".into()];
+        done.depends_on = vec!["a".parse().unwrap()];
 
         let tasks = [a, b, in_slot, archived, done];
         let states = [
@@ -487,7 +486,7 @@ mod tests {
         let cards: Vec<Card> = tasks.iter().zip(&states).map(|(task, state)| Card { task, state }).collect();
 
         assert!(unmet_blockers(&cards[0], &cards).is_empty());
-        assert_eq!(unmet_blockers(&cards[1], &cards), vec!["a"]);
+        assert_eq!(unmet_blockers(&cards[1], &cards), vec![&tasks[0].id]);
         assert!(unmet_blockers(&cards[2], &cards).is_empty());
         assert!(unmet_blockers(&cards[3], &cards).is_empty());
         assert!(unmet_blockers(&cards[4], &cards).is_empty());

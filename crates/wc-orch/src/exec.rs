@@ -4,7 +4,7 @@ use crate::{
     agent::{self, Agents, Request, clip, first_line},
     git,
     machine::{APPLY_SCRIPT, ApplyResult, DiffStat, Event, JobKind, Judged, Outcome, Outputs, Requirements, Revision, Session, Verdict},
-    model::{Gate, Policy},
+    model::{CardId, Gate, Policy},
     prompts,
     store::{SlotLive, Store, now},
 };
@@ -32,11 +32,11 @@ pub struct JobSpec {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Input {
     Work(Work),
-    Check { id: String, revision: String, head: String },
+    Check { id: CardId, revision: String, head: String },
     Review { turn: Turn, revision: String, judged: Judged },
     Merge { members: Vec<Member> },
-    AfterMerge { ids: Vec<String>, target: String },
-    Apply { id: String, revision: String, outputs: Outputs, target: String },
+    AfterMerge { ids: Vec<CardId>, target: String },
+    Apply { id: CardId, revision: String, outputs: Outputs, target: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -49,7 +49,7 @@ pub struct Work {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Member {
-    pub id: String,
+    pub id: CardId,
     pub title: String,
     pub branch: String,
     pub head: String,
@@ -58,7 +58,7 @@ pub struct Member {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Turn {
-    pub id: String,
+    pub id: CardId,
     pub worker: String,
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -80,13 +80,13 @@ impl JobSpec {
         }
     }
 
-    pub fn ids(&self) -> Vec<&str> {
+    pub fn ids(&self) -> Vec<&CardId> {
         match &self.input {
             Input::Work(w) => vec![&w.turn.id],
             Input::Check { id, .. } | Input::Apply { id, .. } => vec![id],
             Input::Review { turn, .. } => vec![&turn.id],
-            Input::Merge { members } => members.iter().map(|m| m.id.as_str()).collect(),
-            Input::AfterMerge { ids, .. } => ids.iter().map(String::as_str).collect(),
+            Input::Merge { members } => members.iter().map(|m| &m.id).collect(),
+            Input::AfterMerge { ids, .. } => ids.iter().collect(),
         }
     }
 }
@@ -273,7 +273,7 @@ fn run_agent(
     Ok(report)
 }
 
-fn check(store: &Store, job: &JobSpec, id: &str, revision: &str, start: &str, live: &mut SlotLive) -> Result<Outcome> {
+fn check(store: &Store, job: &JobSpec, id: &CardId, revision: &str, start: &str, live: &mut SlotLive) -> Result<Outcome> {
     let dir = detached(job, start)?;
     let base = git::rev(&dir, &format!("refs/heads/{}", job.policy.base_branch))?;
     let log = store.log_path(&job.id).to_string_lossy().into_owned();
@@ -337,7 +337,7 @@ fn merge(store: &Store, job: &JobSpec, members: &[Member], live: &mut SlotLive) 
     let size = members.len();
     let log = store.log_path(&job.id).to_string_lossy().into_owned();
     let failed = |report| Outcome::MergeFailed { size, report, log: log.clone() };
-    let names = job.ids().join(", ");
+    let names = members.iter().map(|c| c.id.as_str()).collect::<Vec<_>>().join(", ");
     let mut commits = Vec::with_capacity(size);
     for c in members {
         store.feed(&c.id, Some(&job.id), "phase", format!("{names} onto {base}"));
@@ -469,7 +469,7 @@ fn after_merge(store: &Store, job: &JobSpec, target: &str, live: &mut SlotLive) 
 }
 
 fn apply(
-    store: &Store, job: &JobSpec, id: &str, revision: &str, outputs: &Outputs, target: &str, live: &mut SlotLive,
+    store: &Store, job: &JobSpec, id: &CardId, revision: &str, outputs: &Outputs, target: &str, live: &mut SlotLive,
 ) -> Outcome {
     let result = (|| -> Result<String> {
         let dir = store.action_dir(id, outputs).context("restoring the approved action")?;
