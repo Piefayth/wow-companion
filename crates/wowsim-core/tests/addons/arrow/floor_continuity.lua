@@ -157,6 +157,29 @@ do
     PROVIDED.release()
 end
 
+-- Orgrimmar ledge, sampled between waypoints. Both ends are off the
+-- planner's samples and several surfaces overlap the landing.
+do
+    local sx, sy, x, y = 1749, -4313.3, 1749.2, -4312.8
+    local start = assert(T.Locate(1, sx, sy, 30.9))
+    local landing = assert(T.Locate(1, x, y, 20))
+    assert(start.p == 5334 and landing.p == 5325)
+    assert(select(2, T.Locate(1, x, y)) == "floors")
+    local fall = T.Fall(start, sx, sy)
+    assert(not fall(1749.1, -4313, true))
+    local at = assert(fall(x, y, false), "missed off-centre ledge drop")
+    assert(at.a == landing.a and at.p == landing.p and at.x == x and at.y == y)
+    assert(not T.Fall(start, sx, sy)(1753, y, false), "accepted a point outside the landing")
+
+    -- On the next ledge only one section of the edge drops onto this triangle.
+    local tx, ty = 1752.3, -4310.2
+    local direct = assert(T.Fall(landing, x, y)(tx, ty, false))
+    assert(direct.p == 5392)
+    local diverted = T.Fall(landing, x, y)
+    diverted(1749, -4310.5, true)
+    assert(not diverted(tx, ty, false), "accepted a drop from another section of the edge")
+end
+
 -- Without a horizontal track the decks need a measurement. Waiting for
 -- that measurement must not schedule a replacement for a usable walk.
 do

@@ -41,11 +41,14 @@ function measure(id)
         local dx, dy = hit.x - p.north, hit.y - p.west
         local d = math.sqrt(dx*dx + dy*dy)
         local step = math.min(d, 7/60)
-        if d > 0 then p.north, p.west = p.north + step*dx/d, p.west + step*dy/d end
-        -- toward a drop's landing (the needle aims over the takeoff's edge at it): falling until there, as the
-        -- game's body would
+        -- Check the published landing against the directed drop before following it.
         local landing
         for _, q in ipairs(a.way and a.way.path or {}) do if q.drop and q.x == hit.x and q.y == hit.y then landing = q end end
+        if landing and not airborne then
+            local drop = WC.Travel.Fall(a.at, p.north, p.west)
+            assert(drop(hit.x, hit.y, false), "published drop did not reach its mapped landing")
+        end
+        if d > 0 then p.north, p.west = p.north + step*dx/d, p.west + step*dy/d end
         p.falling = landing ~= nil and step < d
         airborne = p.falling and landing or nil
         if landing and not p.falling then p.z = landing.z or p.z end

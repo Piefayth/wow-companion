@@ -657,8 +657,16 @@ local function neighbours(A, p)
 	end
 end
 
--- polygon p of A's drops worked out (by drop k: tx, tz the takeoff, lx, lz the landing's cell middle in A's frame,
--- lk its ADT, lq its polygon): true, nil when the bytes are not what they say
+-- Each baked drop starts on one subdivision of an open polygon edge.
+local function edgeSlots(ex, ez)
+	return max(1, ceil(sqrt(ex * ex + ez * ez) * 2 / SPACING))
+end
+
+local function dropPiece(b, o, n, i)
+	return byte(b, o + 2 * n + i) + 1, byte(b, o + 3 * n + i)
+end
+
+-- Decode the takeoff midpoint and landing cell, tile and polygon for each drop.
 local function dropsOf(A, p)
 	local b = A.b
 	local base = 0
@@ -670,15 +678,14 @@ local function dropsOf(A, p)
 			local dx, dz, lq = 0, 0, 0
 			for k = k0, k1 do
 				local i = k - base
-				local j = byte(b, o + 2 * n + i) + 1
-				local slot = byte(b, o + 3 * n + i)
+				local j, slot = dropPiece(b, o, n, i)
 				dx = dx + unzigzag(plane2(b, o + 4 * n, n, i))
 				dz = dz + unzigzag(plane2(b, o + 6 * n, n, i))
 				lq = (lq + unzigzag(plane2(b, o + 8 * n, n, i))) % 65536
 				if j > cnt then return nil end
 				local a, c = pv[e + j], pv[e + j % cnt + 1]
 				local ex, ez = vx[c] - vx[a], vz[c] - vz[a]
-				local slots = max(1, ceil(sqrt(ex * ex + ez * ez) * 2 / SPACING))
+				local slots = edgeSlots(ex, ez)
 				if slot >= slots then return nil end
 				local t = (slot + 0.5) / slots
 				local tx, tz = vx[a] + t * ex, vz[a] + t * ez
@@ -2760,7 +2767,8 @@ end
 -- ty lies on the mesh: polygon after polygon, each the one across the edge the line leaves the last by (an edge two
 -- share, or a seam's overlap holding the crossing), all ground or all water as at's is (one speed, so the line is the
 -- fastest between its ends); when clear, returns true, 1 and the final tile and polygon;
--- when not, false and the fraction of the line before what stops it. Detour's
+-- when blocked, false and the fraction travelled. At an open edge also
+-- return the exit tile, polygon and edge for landing resolution. Detour's
 -- dtNavMeshQuery::raycast: with res (a list, empty), the polygons the line crosses into it (keys ADT * 65536 +
 -- polygon, at's first), at most RES of them, as raycast's path. Only ADTs read already (a frame's read): one not read
 -- is no sight. to: the place (its a, p) tx, ty was made on (T.Locate's nearest point, off the mesh): the line ends
@@ -2822,7 +2830,8 @@ function T.Sight(c, at, x, y, tx, ty, res, to)
 				end
 			end
 		end
-		if not q or B.pw[q] ~= water then return false, out end
+		if not q then return false, out, A.key, p, jo end
+		if B.pw[q] ~= water then return false, out end
 		if res and #res < RES then res[#res + 1] = B.key * 65536 + q end
 		if out > t then
 			t, run = out, 0
@@ -3088,38 +3097,56 @@ function T.InPassage(at, x, y, link, z, ze, crossing)
 	return false,floorZ,t
 end
 
--- Test the observed endpoints in world yards. Projecting a takeoff onto its
--- polygon and back can move it off the sampled edge through rounding.
-local function crossedDrop(start, sx, sy, x, y)
-	local A, p = adt(start.c, T.Maps[start.c], start.a), start.p
+-- The ray crossed this edge between observations. Match its subdivision
+-- and require a unique linked polygon containing the actual landing.
+local function crossedDrop(at, edge, x, y)
+	local d, p = T.Maps[at.c], at.p
+	local A = adt(at.c, d, at.a)
 	if type(A) ~= "table" or not dropsOf(A,p) then return end
+	local e = (p - 1) * NVP
+	local a, b = A.pv[e + edge], A.pv[e + edge % A.pn[p] + 1]
+	local ax, az, bx, bz = A.vx[a], A.vz[a], A.vx[b], A.vz[b]
+	local _, t = segDist2((at.y - A.y0) / CS, (at.x - A.x0) / CS, ax, az, bx, bz)
+	local along = t * edgeSlots(bx - ax, bz - az)
+	local base, tile, poly = 0
 	for list = 1, 3 do
+		local n = A.nl[list]
 		for k = A.r0[list][p] or 1, A.r1[list][p] or 0 do
-			local tx, ty = dropTakeoff(A,k)
-			if sx == tx and sy == ty then
-				local lx, ly = dropLanding(A.lk[k], landingCell(A,k))
-				if x == lx and y == ly then
-					return {c=start.c,dataset=start.dataset,a=A.lk[k],p=A.lq[k],x=x,y=y}
+			local j, slot = dropPiece(A.b, A.ol[list], n, k - base)
+			if j == edge and slot <= along and along <= slot + 1 then
+				local B, q = adt(at.c, d, A.lk[k], nil, "mesh"), A.lq[k]
+				if type(B) ~= "table" then return end
+				if holds(B, q, (y - B.y0) / CS, (x - B.x0) / CS) then
+					if tile and (tile ~= B.key or poly ~= q) then return end
+					tile, poly = B.key, q
 				end
 			end
 		end
+		base = base + n
 	end
+	if tile then return {c=at.c,dataset=at.dataset,a=tile,p=poly,x=x,y=y} end
 end
 
 -- Trace the ground under the flight without moving the walk's front.
 function T.Fall(start, sx, sy)
-	local c = start.c
-	local at = not start.gap and start.x == sx and start.y == sy and start or nil
+	local c, edge = start.c
+	-- A position projected onto the mesh can start the ray on an unobserved edge.
+	local at = start.x == sx and start.y == sy and start or nil
 	return function(x, y, falling)
-		if at and (x ~= at.x or y ~= at.y) then
-			local open, _, a, p = T.Sight(c, at, at.x, at.y, x, y)
-			if open then
-				if at == start then at = {c=c, dataset=start.dataset} end
-				at.a, at.p, at.x, at.y = a, p, x, y
-			else at = nil end
+		if not at then return end
+		if not edge and (x ~= at.x or y ~= at.y) then
+			local open, t, a, p, j = T.Sight(c, at, at.x, at.y, x, y)
+			if not open and not j then at = nil return end
+			local tx, ty = x, y
+			if j then
+				edge = j
+				tx, ty = at.x + t * (x - at.x), at.y + t * (y - at.y)
+			end
+			if at == start then at = {c=c, dataset=start.dataset} end
+			at.a, at.p, at.x, at.y = a, p, tx, ty
 		end
 		if falling or at == start or start.dataset ~= T.Dataset(c) then return end
-		if not at then return crossedDrop(start, sx, sy, x, y) end
+		if edge then return crossedDrop(at, edge, x, y) end
 		-- A jump can put the player on a deck above the traced surface.
 		local A = adt(c, T.Maps[c], at.a, nil, true)
 		if not A or A == "fail" then return end
