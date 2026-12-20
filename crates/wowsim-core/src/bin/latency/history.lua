@@ -1,4 +1,4 @@
--- Fold synthetic Orgrimmar merchants through the journal writer before reloading.
+-- Include the merchants in the same chunk as the standard Orgrimmar records.
 local lines = { HarvestDB.chunks[1] }
 for i = 1, 214 do
     local npc = 900000 + i

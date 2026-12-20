@@ -12,7 +12,7 @@
       "first":  {"press":8000, "api":800, "widgets":0, "peak":5000, "peak_api":100, "settle":1},
       "repeat": {"press":8000, "api":800, "widgets":0, "peak":5000, "peak_api":100, "settle":1}},
     {"name":"Compendium", "screen":"compendium:home",
-      "first":  {"press":38000, "api":3300, "widgets":91, "peak":102000, "peak_api":3300, "settle":13},
+      "first":  {"press":38000, "api":3300, "widgets":1195, "peak":102000, "peak_api":3300, "settle":13},
       "repeat": {"press":65000, "api":1400, "widgets":0, "peak":7000, "peak_api":130, "settle":1}},
     {"name":"Counter", "screen":"counter:front",
       "first":  {"press":76000, "api":12500, "widgets":236, "peak":5000, "peak_api":100, "settle":1},

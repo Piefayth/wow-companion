@@ -141,7 +141,7 @@ impl Pack {
         &self,
         sim: &mut Simulator,
         frames: u32,
-        fixture: Option<&str>,
+        fixture: Option<crate::boot::Fixture<'_>>,
     ) -> Result<Vec<String>> {
         Ok(sim.boot_catalog(self.addons.clone(), frames, fixture)?)
     }

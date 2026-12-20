@@ -39,7 +39,6 @@ local function seedMarket()
 end
 
 local function seedHarvest()
-	if HarvestDB and (HarvestDB.seq or 0) > 0 then return end
 	local now = GetServerTime()
 	HarvestCharacterDB = HarvestCharacterDB or { id = "Kaelor-Nightslayer" }
 	HarvestDB = HarvestDB or { on = true, seq = 1, chunks = {}, install = "offline-fixture", manifest = {} }

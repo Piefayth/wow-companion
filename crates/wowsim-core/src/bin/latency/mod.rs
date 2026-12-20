@@ -130,6 +130,24 @@ static SUITE: LazyLock<Suite> = LazyLock::new(|| {
     suite
 });
 
+fn history(sim: &mut Simulator) -> wowsim_core::lua_ffi::Result<()> {
+    sim.exec_host(include_str!("history.lua"), "@history.lua")?;
+    // Run the writer on a fork so login opens cold directories from its checkpoint.
+    let start = sim.snapshot();
+    sim.load_addon("Harvest_Checklist")?;
+    sim.exec_host(
+        r#"
+        local reader = HarvestChecklist.Read()
+        while not WC.Step(reader, math.huge) do end
+        assert(HarvestChecklistDB.checkpoint)
+        "#,
+        "@fold",
+    )?;
+    let saved = saved_variables(sim, &json!(["HarvestChecklistDB"]))?;
+    sim.restore(&start);
+    sim.exec_host(&saved, "@SavedVariables/Harvest_Checklist.lua")
+}
+
 fn login(
     s: &mut Session,
     count: bool,
@@ -137,41 +155,17 @@ fn login(
     build: Option<&str>,
     frames: Option<u32>,
 ) -> Result<()> {
-    wowsim_core::offline::public_player(s.sim)?;
     s.run(&json!({"op":"probe","per_ms":if count {json!(PER_MS)}else{json!(false)}}))?;
-    let temp;
-    let history;
-    let files = if saves.is_empty() {
-        // Reload the writer's own blocks so the measured login has cold directories.
-        temp = Temp::create(&env::temp_dir(), "latency-history")?;
-        history = temp.0.join("history.lua");
-        let start = s.sim.snapshot();
-        let mut fixture = wowsim_core::record::read_to_string(s.pack.fixtures())?;
-        fixture.push('\n');
-        fixture.push_str(include_str!("history.lua"));
-        s.sim.call_global_noargs("Populate")?;
-        s.pack.boot(s.sim, 0, Some(&fixture))?;
-        s.wait_until(1. / 60., 600, "return HarvestChecklistDB.checkpoint ~= nil")?;
-        check_diagnostics(s)?;
-        save(
-            s,
-            &json!([
-                "HarvestDB",
-                "HarvestCharacterDB",
-                "HarvestChecklistDB",
-                "WowCompanionDB"
-            ]),
-            &history,
-        )?;
-        s.sim.restore(&start);
-        std::slice::from_ref(&history)
+    let q = json!({"frames":frames, "saves":saves, "build":build});
+    if saves.is_empty() {
+        let seed = fixture(s.pack.fixtures())?;
+        s.boot(&q, Some(&|sim| {
+            seed(sim)?;
+            history(sim)
+        }))?;
     } else {
-        saves
-    };
-    s.run(&json!({
-        "op":"boot", "frames":frames, "saves":files, "build":build,
-        "fixtures":saves.is_empty().then(||s.pack.fixtures())
-    }))?;
+        s.boot(&q, None)?;
+    }
     Ok(())
 }
 
@@ -274,8 +268,8 @@ impl Case {
 
         let before = s.sim.tree().widgets().count();
         self.action.dispatch(s)?;
-        let widgets = s.sim.tree().widgets().count() - before;
         let changes = timeline(s, paint)?;
+        let widgets = s.sim.tree().widgets().count() - before;
         let mut out = script(s, "return _INPUT_LATENCY.Disarm()")?;
         let tab = script(s, "return Live().tab")?;
         if tab != to.name {
@@ -483,9 +477,15 @@ fn profile(p: &V) {
     }
 }
 
+fn saved_variables(sim: &mut Simulator, names: &V) -> wowsim_core::lua_ffi::Result<String> {
+    match sim.eval_json(include_str!("save.lua"), "@save", names)? {
+        V::String(data) => Ok(data),
+        _ => Err(wowsim_core::lua_ffi::Error("invalid save".into())),
+    }
+}
+
 fn save(s: &mut Session, names: &V, path: &Path) -> Result<()> {
-    let data = s.sim.eval_json(include_str!("save.lua"), "@save", names)?;
-    fs::write(path, data.as_str().ok_or("invalid save")?)?;
+    fs::write(path, saved_variables(s.sim, names)?)?;
     Ok(())
 }
 
@@ -610,6 +610,7 @@ fn measure(
 ) -> Result<Results> {
     let pack = pack::Pack::load(root, extra)?;
     with_session(&pack, |s| {
+        wowsim_core::offline::public_player(s.sim)?;
         boot(s, !opt.time, saves, build)?;
         let mut rows = Results::new();
         if let Some(screen) = &opt.startup {

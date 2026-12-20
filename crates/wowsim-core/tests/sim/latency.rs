@@ -58,12 +58,14 @@ fn frame_budget() {
 
 #[test]
 fn planted_work() {
+    let last = SUITE.scenarios[TAB].observe + REFERENCE;
     let plans = [
         ("clean", json!({})),
         ("unpainted", json!({"paint":false})),
         ("late", json!({"paint":10})),
         ("idle", json!({"idle":140})),
         ("coincident", json!({"idle":140,"paint":140})),
+        ("deferred_widget", json!({"widget":last})),
         ("masked", json!({"frame":2,"iterations":1100})),
         ("press", json!({"press":true})),
         ("press_co", json!({"press":true,"resume":true})),
@@ -145,6 +147,8 @@ fn planted_work() {
     assert_eq!(rows["idle"].values["settle"], 3);
     assert_eq!(rows["coincident"].values["settle"], 140);
     assert!(rows["coincident"].unsettled());
+    assert_eq!(rows["deferred_widget"].values["widgets"], rows["clean"].values["widgets"] + 1);
+    check("deferred_widget", "clean", &["widgets"]);
     check("clean", "unpainted", &["settle"]);
     check("clean", "late", &[]);
     check("masked", "late", &["after"]);
