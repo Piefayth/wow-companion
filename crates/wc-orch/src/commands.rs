@@ -888,19 +888,22 @@ pub fn card(store: &Store, id: &str) -> Result<CardDetail> {
         .collect();
     let repo = std::path::Path::new(&view.queue.policy.repo);
     // Once the current revision lands, base contains it and only the landed commit still shows it.
-    // A running worker's commits and uncommitted files are both read against one pinned HEAD.
-    let landed = state.current_revision().and_then(|r| r.effects.landed.as_deref());
-    let running_work = state.running.as_ref().filter(|r| r.kind == JobKind::Work);
-    let (branch, uncommitted) = match (landed, running_work) {
-        (Some(commit), _) => (landed_now(repo, commit), Vec::new()),
-        (None, Some(r)) => read_worktree(store, &r.job, |dir, base| {
-            let head = git::rev(dir, "HEAD").ok()?;
-            Some((branch_now(dir, base, &head), git::uncommitted_files(dir, &head).ok()?))
-        })
-        .unwrap_or_default(),
-        (None, None) => {
-            (branch_now(repo, &view.queue.policy.base_branch, &format!("refs/heads/{}", task.branch_name())), Vec::new())
-        }
+    // Otherwise the branch tip is resolved once: the committed list and a running worker's uncommitted
+    // files both read against it, and the committed list stands even when the worktree cannot be read.
+    let (branch, uncommitted) = match state.current_revision().and_then(|r| r.effects.landed.as_deref()) {
+        Some(commit) => (landed_now(repo, commit), Vec::new()),
+        None => match git::rev(repo, &format!("refs/heads/{}", task.branch_name())) {
+            Err(_) => (BranchNow::default(), Vec::new()),
+            Ok(tip) => {
+                let uncommitted = state
+                    .running
+                    .as_ref()
+                    .filter(|r| r.kind == JobKind::Work)
+                    .and_then(|r| read_worktree(store, &r.job, |dir, _| git::uncommitted_files(dir, &tip).ok()))
+                    .unwrap_or_default();
+                (branch_now(repo, &view.queue.policy.base_branch, &tip), uncommitted)
+            }
+        },
     };
     let journal = store.journal(id)?;
     let output_revisions = output_revisions(&journal);

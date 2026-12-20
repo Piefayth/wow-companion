@@ -336,6 +336,25 @@ fn stopping_a_running_worker_keeps_its_edits_and_frees_its_slot() {
 }
 
 #[test]
+fn the_card_view_keeps_a_running_workers_commits_when_its_worktree_is_unreadable() {
+    let w = world("unreadable-worktree", vec![card("u", "P1")], |_| {});
+    let agents = Scripted { calls: Mutex::new(Vec::new()), act: |id: &str, _: &Request, _| worked(id) };
+    // The work job is running but never publishes its slot progress, so its worktree cannot be read.
+    let mut l = Inline { agents: &agents, crash: vec![JobKind::Work], jobs: vec![] };
+    runner::tick(&w.store, &mut l, None).unwrap();
+    let dir = wc_orch::git::prepare(&w.repo, &w.root.join("pool"), "slot-1", "main", Some("orch/u")).unwrap();
+    write_commit(&dir, "done.txt", "done\n");
+    fs::write(dir.join("half-done.txt"), "wip\n").unwrap();
+    assert!(w.store.slot_live("slot-1").is_none());
+
+    let detail = commands::card(&w.store, "u").unwrap();
+    assert_eq!(detail.branch.commits.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>(), ["done.txt"]);
+    assert!(detail.branch.diffstat.contains("done.txt"), "{}", detail.branch.diffstat);
+    assert!(detail.uncommitted.is_empty(), "{:?}", detail.uncommitted);
+    let _ = fs::remove_dir_all(&w.root);
+}
+
+#[test]
 fn a_failed_push_still_lands() {
     let w = world("push", vec![card("p", "P1")], |p| p.push = true);
     let agents = Scripted { calls: Mutex::new(Vec::new()), act: |id: &str, req: &Request, _| {
