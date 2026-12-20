@@ -306,7 +306,7 @@ fn output(dest: &Path, key: &str) -> io::Result<PathBuf> {
 }
 
 pub(crate) fn pull(args: &[String]) -> io::Result<()> {
-    crate::settings_page::dev_permission(&Settings::read()?)?;
+    crate::conversation::Mode::Dev.require(&Settings::read()?)?;
     let base = settings::made_dir()?;
     let mut env = base.join("harvest-b2.env");
     let mut dest = base.join("harvest-inbox");

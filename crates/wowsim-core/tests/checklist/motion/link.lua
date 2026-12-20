@@ -50,23 +50,26 @@ l1.onClick()
 local waiting = l1.button()
 if DONES[#DONES] then DONES[#DONES](false) end
 out.unread_bind = waiting .. " then " .. l1.button() .. ": " .. l1.text()
-local config = {}
+local config = { agents = {} }
 WC.Link.Settings = function() return config end
 local count = 0
 for _, row in ipairs(ROWS) do
-	if row.section == "Live addon edits" then
+	if row.section == "Conversation modes" then
 		count = count + 1
 		local slot = WC.Conversations.list[count]
-		local key = "dev_load_" .. WC.Conversations.Wire(slot)
-		config[key] = "off"
+		local key = "mode_" .. WC.Conversations.Wire(slot)
+		local agent = { slot = WC.Conversations.Wire(slot), mode = "player" }
+		config.agents[count] = agent
 		assert(row.key == key and row.label() == WC.Conversations.Label(slot))
-		assert(row.get() == "off" and table.concat(row.options(), ",") == "off,on")
-		row.set("on")
-		local m=COMMANDS[#COMMANDS]
-		assert(m.kind=="set" and m.field==key and m.value=="on")
-		config[key] = "on"
-		for _, fn in ipairs(BUS.COMPANION_STATUS) do fn({ settings = config }) end
-		assert(row.get() == "on" and not row.text():find("Applying"))
+		assert(row.get() == "player" and table.concat(row.options(), ",") == "player,dev,live")
+		for _, mode in ipairs({ "dev", "live", "player" }) do
+			row.set(mode)
+			local m=COMMANDS[#COMMANDS]
+			assert(m.kind=="set" and m.field==key and m.value==mode)
+			agent.mode = mode
+			for _, fn in ipairs(BUS.COMPANION_STATUS) do fn({ settings = config }) end
+			assert(row.get() == mode and not row.text():find("Applying"))
+		end
 	end
 end
 assert(count == #WC.Conversations.list)

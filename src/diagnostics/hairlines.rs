@@ -79,7 +79,7 @@ fn count(image: &RgbImage, left: f64, top: f64, unit: f64, column: u32) -> io::R
 }
 
 pub(crate) fn hairlines(args: &[String]) -> io::Result<()> {
-    crate::settings_page::dev_permission(&settings::Settings::read()?)?;
+    crate::conversation::Mode::Dev.require(&settings::Settings::read()?)?;
     let keep = match args {
         [] => None,
         [flag, path] if flag == "--keep" => Some(PathBuf::from(path)),

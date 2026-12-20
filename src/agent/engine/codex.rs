@@ -32,7 +32,7 @@ impl Engine for Codex {
         }
         let round = turn.round(turn.model.unwrap_or("codex"));
         let mut servers = turn.servers(&round);
-        if !turn.dev {
+        if turn.mode == crate::conversation::Mode::Player {
             servers[crate::mcp::DEV_SERVER] = json!({"enabled": false});
         }
         let mut thread = json!({
@@ -883,7 +883,7 @@ require('readline').createInterface({input:process.stdin}).on('line', line => {
             let job = ledger::submit(ledger::Submission::Automatic, "r1", Sender::Player, request).unwrap();
             ledger::begin("r1").unwrap().unwrap();
             wow_companion_settings::Settings::update(|settings| {
-                settings.set("dev_load_r1", if round == 1 { "on" } else { "" });
+                settings.set("mode_r1", if round == 1 { "live" } else { "" });
                 Ok(())
             }).unwrap();
             let mut slot = crate::agent::Session::resumed_slot("r1");
