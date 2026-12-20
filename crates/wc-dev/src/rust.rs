@@ -75,12 +75,31 @@ fn skip_literal(s: &str, i: usize) -> Option<usize> {
 }
 
 fn strip_comments(raw: &str) -> String {
+    strip(raw, false)
+}
+
+pub fn test_code(raw: &str, integration: bool) -> String {
+    let code = strip(raw, true);
+    if integration { return code }
+    let mut out = String::new();
+    for m in re!(r"#\[(?:test|cfg\((?:test|all\([^)]*\btest\b[^)]*\))\))\][^{;]*\{").find_iter(&code) {
+        out.push_str(&code[m.start()..block_end(&code, m.end())]);
+    }
+    out
+}
+
+fn strip(raw: &str, literals: bool) -> String {
     let bytes = raw.as_bytes();
     let mut out = String::with_capacity(raw.len());
     let mut i = 0;
     let mut seg = 0;
     while i < bytes.len() {
         if let Some(next) = skip_literal(raw, i) {
+            if literals {
+                out.push_str(&raw[seg..i]);
+                out.push(' ');
+                seg = next;
+            }
             i = next;
         } else if bytes[i..].starts_with(b"//") {
             out.push_str(&raw[seg..i]);
@@ -112,23 +131,27 @@ fn strip_comments(raw: &str) -> String {
     out
 }
 
+fn block_end(text: &str, mut end: usize) -> usize {
+    let mut depth = 1;
+    while depth > 0 && end < text.len() {
+        if let Some(next) = skip_literal(text, end) {
+            end = next;
+            continue;
+        }
+        match text.as_bytes()[end] {
+            b'{' => depth += 1,
+            b'}' => depth -= 1,
+            _ => {}
+        }
+        end += 1;
+    }
+    end
+}
+
 fn strip_cfg_test(raw: &str) -> String {
     let mut text = strip_comments(raw);
     while let Some(m) = re!(r"#\[cfg\((?:test|all\([^)]*\btest\b[^)]*\))\)\][^{;]*\{").find(&text) {
-        let mut depth = 1;
-        let mut end = m.end();
-        while depth > 0 && end < text.len() {
-            if let Some(next) = skip_literal(&text, end) {
-                end = next;
-                continue;
-            }
-            match text.as_bytes()[end] {
-                b'{' => depth += 1,
-                b'}' => depth -= 1,
-                _ => {}
-            }
-            end += 1;
-        }
+        let end = block_end(&text, m.end());
         text.replace_range(m.start()..end, "");
     }
     text

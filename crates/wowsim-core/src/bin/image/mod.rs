@@ -19,7 +19,7 @@ impl Image {
         }
     }
     pub fn read(path: &Path) -> Result<Self> {
-        let mut reader = png::Decoder::new(io::BufReader::new(fs::File::open(path)?)).read_info()?;
+        let mut reader = png::Decoder::new(io::Cursor::new(wowsim_core::record::read(path)?)).read_info()?;
         let mut bytes = vec![0; reader.output_buffer_size().ok_or("image too large")?];
         let frame = reader.next_frame(&mut bytes)?;
         let channels = frame.color_type.samples();

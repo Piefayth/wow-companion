@@ -1,6 +1,6 @@
 //! Standalone lifecycle, journal pruning, and pass-grid storage invariants.
 use super::*;
-use std::sync::OnceLock;
+use wowsim_core::record::Fixture;
 
 const TRACE: &str = include_str!("standalone.lua");
 type Saves = BTreeMap<String, Vec<u8>>;
@@ -31,14 +31,14 @@ fn save(s: &mut Session, names: &V) -> Vec<u8> {
 }
 
 fn standalone_spec() -> &'static V {
-    static SPEC: OnceLock<V> = OnceLock::new();
-    SPEC.get_or_init(|| {
+    static SPEC: Fixture<V> = Fixture::new(|| {
         session(&root(), &[], |s| {
             s.lua(TRACE);
             s.do_op(json!({"op":"boot"}));
             s.lua("return Standalone()")
         })
-    })
+    });
+    &SPEC
 }
 
 fn collect_saves(s: &mut Session, installed: &serde_json::Map<String, V>) -> Saves {

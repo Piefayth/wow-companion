@@ -126,12 +126,12 @@ fn harvest_keys() -> Reads {
     let kind = Regex::new(r#"\{\s*kind\s*=\s*"(\w+)""#).unwrap();
     let tokens = Regex::new(r"[{}]|\w+\s*=").unwrap();
     let mut out = Reads::new();
-    for file in fs::read_dir(Path::new(ROOT).join("addon/Harvest")).unwrap() {
+    for file in wowsim_core::record::read_dir(Path::new(ROOT).join("addon/Harvest")).unwrap() {
         let p = file.unwrap().path();
         if p.extension().is_none_or(|x| x != "lua") {
             continue;
         }
-        let s = wowsim_core::record::read_addon_string(&p).unwrap();
+        let s = wowsim_core::record::read_to_string(&p).unwrap();
         for m in kind.captures_iter(&s) {
             let mut depth = 0;
             let body = &s[m.get(0).unwrap().start() + 1..];
@@ -216,7 +216,7 @@ static WORDS: LazyLock<Value> = LazyLock::new(|| {
     })
 });
 fn value(r: &mut Random, flags: &Value, kind: &str, name: &str, live: bool) -> Value {
-    static TEXT: LazyLock<Names> = LazyLock::new(|| {
+    static TEXT: Fixture<Names> = Fixture::new(|| {
         let src = addon("Harvest_Checklist/Records.lua");
         let block = src
             .split_once("local TEXT = {")

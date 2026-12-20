@@ -1,10 +1,13 @@
 use std::{
     collections::BTreeMap,
-    env, fs, io,
+    env, io,
     path::{Path, PathBuf},
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub fn addons() -> Result<PathBuf> {
+    if let Some(path) = wow_companion_settings::Settings::path() {
+        crate::record::probe(&path);
+    }
     let settings = wow_companion_settings::Settings::read()?;
     Ok(PathBuf::from(
         settings
@@ -20,7 +23,7 @@ pub fn accounts() -> Result<PathBuf> {
 }
 
 pub fn files(dir: &Path) -> Result<Vec<PathBuf>> {
-    let mut paths = fs::read_dir(dir)?
+    let mut paths = crate::record::read_dir(dir)?
         .map(|e| e.map(|e| e.path()))
         .collect::<io::Result<Vec<_>>>()?;
     paths.sort();
@@ -30,7 +33,7 @@ pub fn files(dir: &Path) -> Result<Vec<PathBuf>> {
 pub fn saves(root: &Path) -> Result<Vec<PathBuf>> {
     for account in files(&accounts()?)? {
         let dir = account.join("SavedVariables");
-        if !dir.is_dir() {
+        if !crate::record::is_dir(&dir) {
             continue;
         }
         let saves: Vec<_> = files(&dir)?
@@ -40,7 +43,7 @@ pub fn saves(root: &Path) -> Result<Vec<PathBuf>> {
                     return false;
                 };
                 p.extension().is_some_and(|x| x == "lua")
-                    && root.join(name).join(name).with_extension("toc").is_file()
+                    && crate::record::is_file(root.join(name).join(name).with_extension("toc"))
             })
             .collect();
         if !saves.is_empty() {
@@ -73,7 +76,7 @@ pub fn checkout() -> Result<PathBuf> {
 pub fn build() -> Result<wc_casc::Build> {
     let addons = addons()?;
     let root = wow_companion_settings::game_root(&addons).ok_or("invalid AddOns path")?;
-    crate::record::file(&root.join(".build.info"));
+    crate::record::probe(&root.join(".build.info"));
     Ok(wc_casc::Build::read(root)?)
 }
 
@@ -91,8 +94,7 @@ pub fn table<T: serde::de::DeserializeOwned>(
     name: &str,
 ) -> Result<impl Iterator<Item = csv::Result<T>> + use<T>> {
     let path = dir.join(format!("{name}.csv"));
-    crate::record::file(&path);
-    Ok(csv::Reader::from_path(path)?.into_deserialize())
+    Ok(csv::Reader::from_reader(std::io::Cursor::new(crate::record::read(path)?)).into_deserialize())
 }
 
 #[derive(serde::Deserialize)]
@@ -217,6 +219,7 @@ pub fn load_maps(dir: &Path) -> Result<BTreeMap<u32, Map>> {
 
 #[test]
 fn map_bounds_and_unambiguous_world_points() -> Result<()> {
+    use std::fs;
     let dir = env::temp_dir().join(format!("wowsim-maps-{}", std::process::id()));
     fs::create_dir(&dir)?;
     fs::write(

@@ -59,7 +59,7 @@ fn film(name: &str) -> Vec<V> {
     assert_eq!(report["duplicate_frames"], 0);
     assert_eq!(report["blank_flashes"], 0);
     assert_eq!(report["transitions"], 3);
-    assert!(tmp.0.join("filmstrip.png").is_file());
+    assert!(wowsim_core::record::is_file(tmp.0.join("filmstrip.png")));
     let mut manifest = read(&tmp.0.join("filmstrip.json"));
     let frames = manifest["frames"].as_array_mut().unwrap();
     assert_eq!(frames.len(), 4);
@@ -128,7 +128,7 @@ fn sell_items_async() {
 }
 
 fn read(path: &Path) -> V {
-    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+    serde_json::from_slice(&wowsim_core::record::read(path).unwrap()).unwrap()
 }
 fn save(out: &Path, entries: &[V]) {
     fs::write(
@@ -154,7 +154,7 @@ fn compare(a: &Path, b: &Path) -> V {
         None,
     )
     .unwrap();
-    assert!(out.0.join("diff_sheet.png").is_file());
+    assert!(wowsim_core::record::is_file(out.0.join("diff_sheet.png")));
     let manifest = read(&out.0.join("diff.json"));
     assert_eq!(manifest["ok"], report["ok"]);
     report
@@ -194,7 +194,7 @@ fn storyboard_and_visual_diff() {
         let args = ["--out", "unused", "--list", "--json"].map(String::from);
         assert_eq!(command(cmd, args.into(), None).unwrap()[key], values);
     }
-    let mutated = std::thread::spawn(mutated_storyboard);
+    let mutated = std::thread::spawn(wc_tickets::parallel::worker(mutated_storyboard));
     let tmp = Temp::new("storyboard");
     let out = &tmp.0;
     let report = command(
@@ -261,7 +261,7 @@ fn storyboard_and_visual_diff() {
     save(out, &subset);
     for i in [7, 16] {
         let file = entries[i]["png_path"].as_str().unwrap();
-        fs::copy(out.join(file), after.0.join(file)).unwrap();
+        wowsim_core::record::copy(out.join(file), after.0.join(file)).unwrap();
     }
     [subset[1], subset[3]] = changed;
     save(&after.0, &subset);
@@ -290,7 +290,7 @@ fn review_pack_diff() {
     let mut buf = BufWriter::new(fs::File::create(&png).unwrap());
     wowsim_core::render::png(&tiny_skia::Pixmap::new(12, 12).unwrap(), &mut buf).unwrap();
     drop(buf);
-    fs::copy(&png, b.0.join("packet.png")).unwrap();
+    wowsim_core::record::copy(&png, b.0.join("packet.png")).unwrap();
     let entry = |state: &str| json!({"screen":"counter:front","state":state,"status":"PASS","png_path":"packet.png"});
     let mut before = [
         "mouse",

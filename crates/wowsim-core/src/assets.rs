@@ -14,7 +14,7 @@ pub struct Assets {
     atlases: std::rc::Rc<HashMap<String, Atlas>>,
 }
 struct Image {
-    decoded: std::cell::OnceCell<Option<Pixmap>>,
+    decoded: std::cell::OnceCell<crate::record::Cached<Option<Pixmap>>>,
     path: std::path::PathBuf,
 }
 impl Assets {
@@ -34,7 +34,7 @@ impl Assets {
         self.images.insert(
             name.to_ascii_lowercase(),
             std::rc::Rc::new(Image {
-                decoded: Some(decoded).into(),
+                decoded: crate::record::Cached::new(|| Some(decoded)).into(),
                 path: Default::default(),
             }),
         );
@@ -141,9 +141,10 @@ impl Assets {
         let asset = self.images.get(&name.to_ascii_lowercase())?;
         asset
             .decoded
-            .get_or_init(|| {
-                Self::parse(&crate::record::read_addon(&asset.path).ok()?).ok()
-            })
+            .get_or_init(|| crate::record::Cached::new(|| {
+                Self::parse(&crate::record::read(&asset.path).ok()?).ok()
+            }))
+            .get()
             .as_ref()
     }
 }

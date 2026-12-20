@@ -2,7 +2,7 @@
 [workspace]
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
 
 [package]
 name = "wowsim-core"
@@ -12,7 +12,7 @@ publish = false
 
 [features]
 default = ["lua"]
-lua = ["dep:wc-casc", "dep:anyhow", "dep:xml-rs", "dep:serde_json", "dep:base64", "dep:flate2", "dep:wowsim-lua", "dep:serde", "dep:bincode", "dep:blake3", "dep:regex", "dep:proc-macro2", "dep:syn"]
+lua = ["dep:wc-casc", "dep:anyhow", "dep:xml-rs", "dep:serde_json", "dep:blake3", "dep:base64", "dep:flate2", "dep:wowsim-lua", "dep:regex", "dep:proc-macro2", "dep:syn"]
 
 [dependencies]
 wowsim-lua = { path = "lua", optional = true }
@@ -25,9 +25,9 @@ clap = { version = "4", features = ["derive"] }
 tiny_http = "0.12"
 wow-companion-settings = { path = "../settings" }
 wc-tickets = { path = "../wc-tickets" }
-bincode = { version = "1", optional = true }
-blake3 = { version = "1", optional = true }
-serde = { version = "1", features = ["derive"], optional = true }
+bincode = "1"
+blake3 = "1"
+serde = { version = "1", features = ["derive"] }
 base64 = { version = "0.22", optional = true }
 flate2 = { version = "1", optional = true }
 serde_json = { version = "1", optional = true }
@@ -51,5 +51,6 @@ required-features = ["lua"]
 opt-level = 3
 
 [dev-dependencies]
+wowsim-harness = { path = "harness" }
 freetype-rs = "0.36"
 sha2 = "0.10"

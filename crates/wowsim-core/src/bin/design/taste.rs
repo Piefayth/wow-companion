@@ -60,10 +60,10 @@ fn ensure_array<'a>(v: &'a mut V, key: &str) -> &'a mut Vec<V> {
 
 impl TasteLedger {
     pub fn load(path: &Path) -> Result<Self> {
-        if !path.is_file() {
+        if !wowsim_core::record::is_file(&path) {
             return Err(format!("Taste ledger not found at {}", path.display()).into());
         }
-        let data: V = serde_json::from_slice(&fs::read(path)?)?;
+        let data: V = serde_json::from_slice(&wowsim_core::record::read(path)?)?;
         Ok(Self {
             path: path.to_path_buf(),
             data,

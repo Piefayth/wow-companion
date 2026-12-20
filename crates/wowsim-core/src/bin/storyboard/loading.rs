@@ -194,7 +194,7 @@ fn total(scenarios: &[V]) -> Result<usize> {
 }
 pub fn comparison(path: &Path, scenarios: &[V]) -> Result<V> {
     let after = total(scenarios)?;
-    let old: V = serde_json::from_slice(&fs::read(path)?)?;
+    let old: V = serde_json::from_slice(&wowsim_core::record::read(path)?)?;
     let mut full = 0;
     let mut before = 0;
     let mut unrun = vec![];

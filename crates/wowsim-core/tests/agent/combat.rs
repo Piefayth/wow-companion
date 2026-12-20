@@ -148,17 +148,17 @@ fn templates() {
         r#"(?:WC\.ChildFrame\s*\(|pcall\s*\(\s*WC\.ChildFrame\s*,)[^;)]*?"([^"]+)"\s*\)"#,
     )
     .unwrap();
-    for dir in std::fs::read_dir(wowsim_core::offline::addon())
+    for dir in wowsim_core::record::read_dir(wowsim_core::offline::addon())
         .unwrap()
         .flatten()
-        .filter(|d| d.path().is_dir())
+        .filter(|d| wowsim_core::record::is_dir(d.path()))
     {
-        for path in std::fs::read_dir(dir.path())
+        for path in wowsim_core::record::read_dir(dir.path())
             .unwrap()
             .map(|f| f.unwrap().path())
             .filter(|p| p.extension().is_some_and(|e| e == "lua"))
         {
-            let src = wowsim_core::record::read_addon_string(&path).unwrap();
+            let src = wowsim_core::record::read_to_string(&path).unwrap();
             for caps in re.captures_iter(&src) {
                 let prefix = &src[caps.get(0).unwrap().start()..caps.get(1).unwrap().start()];
                 if prefix.matches(',').count() >= 4 + usize::from(prefix.starts_with("pcall")) {
@@ -184,32 +184,23 @@ fn templates() {
 
 #[test]
 fn records_loaded_addon_files_end_to_end() {
-    use std::{collections::BTreeSet, env, fs, path::Path, process::Command};
-    let dir = super::temp::Temp::new("addon-deps");
-    let log = dir.0.join("deps.txt");
-    let addon_root = Path::new(game::ROOT).join("addon");
-    let exe = env::current_exe().unwrap();
-
-    let ok = Command::new(&exe)
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .env("WC_ADDON_DEPS", &log)
-        .env("WC_ADDON_DEPS_ROOT", &addon_root)
+    use std::{env, process::Command};
+    use wowsim_core::record::{self, evidence::{Test, DIRECTORY}};
+    let dir = super::temp::Temp::new("test-records");
+    let run = |path: &std::path::Path| Command::new(env::current_exe().unwrap())
+        .env(DIRECTORY, path)
         .args(["--exact", "combat::controller_replays"])
-        .output()
-        .unwrap();
-    assert!(
-        ok.status.success(),
-        "stdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&ok.stdout),
-        String::from_utf8_lossy(&ok.stderr)
-    );
-    let recorded: BTreeSet<String> = fs::read_to_string(&log)
-        .unwrap()
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(String::from)
-        .collect();
+        .output().unwrap();
+    let ok = run(&dir.0);
+    assert!(ok.status.success(), "{ok:?}");
+    let mut files = record::read_dir(&dir.0).unwrap();
+    let file = files.next().unwrap().unwrap().path();
+    assert!(files.next().is_none());
+    let test: Test = bincode::deserialize(&record::read(&file).unwrap()).unwrap();
+    record::adopt(&test);
+    assert_eq!(test.name, "agent::combat::controller_replays");
+    assert!(!test.evidence.functions.is_empty());
+    let recorded: std::collections::BTreeSet<_> = test.evidence.files.into_iter().map(|(p, _)| p).collect();
     for expected in [
         "addon/SimpleController_Spin/Spin.lua",
         "addon/SimpleController_Keyboard/ChatSend.lua",
@@ -218,18 +209,6 @@ fn records_loaded_addon_files_end_to_end() {
     ] {
         assert!(recorded.contains(expected), "missing {expected} in {recorded:?}");
     }
-    assert!(
-        !recorded.contains("addon/WowCompanion_Market/Coins.lua"),
-        "unexpected Coins.lua in {recorded:?}"
-    );
-
-    // An uncreatable WC_ADDON_DEPS path must fail loudly instead of silently recording nothing.
-    let bad = Command::new(&exe)
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .env("WC_ADDON_DEPS", dir.0.join("no-such-dir/deps.txt"))
-        .env("WC_ADDON_DEPS_ROOT", &addon_root)
-        .args(["--exact", "combat::controller_replays"])
-        .output()
-        .unwrap();
-    assert!(!bad.status.success(), "broken WC_ADDON_DEPS must fail loudly");
+    assert!(!recorded.contains("addon/WowCompanion_Market/Coins.lua"));
+    assert!(!run(&file).status.success(), "unwritable evidence must fail loudly");
 }

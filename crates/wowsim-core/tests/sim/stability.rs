@@ -86,13 +86,13 @@ fn forced_yields() {
     for &(file, predicates) in guards {
         let folder = Path::new(file).parent().unwrap();
         let target = temp.0.join(folder);
-        if !target.exists() {
+        if !wowsim_core::record::exists(&target) {
             mirror(&root().join(folder), &target, |a, b| {
-                fs::write(b, wowsim_core::record::read_addon(a).unwrap()).unwrap();
+                fs::write(b, wowsim_core::record::read(a).unwrap()).unwrap();
             });
         }
         let path = temp.0.join(file);
-        let mut source = fs::read_to_string(&path).unwrap();
+        let mut source = wowsim_core::record::read_to_string(&path).unwrap();
         for &guard in predicates {
             assert!(source.contains(guard), "{file}: {guard}");
             let predicate = guard.split(" then").next().unwrap();
@@ -110,12 +110,12 @@ fn forced_yields() {
         }
         fs::write(path, source).unwrap();
     }
-    let extra: Vec<_> = fs::read_dir(root())
+    let extra: Vec<_> = wowsim_core::record::read_dir(root())
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| {
-            !temp.0.join(p.file_name().unwrap()).exists()
-                && p.join(p.file_name().unwrap()).with_extension("toc").is_file()
+            !wowsim_core::record::exists(temp.0.join(p.file_name().unwrap()))
+                && wowsim_core::record::is_file(p.join(p.file_name().unwrap()).with_extension("toc"))
         })
         .collect();
     session(&temp.0, &extra, |s| {

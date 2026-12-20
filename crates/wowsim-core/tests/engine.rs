@@ -1,5 +1,5 @@
 #[macro_use]
-extern crate wc_tickets;
+extern crate wowsim_harness;
 
 use wowsim_core::{
     assets::Assets,
@@ -14,13 +14,12 @@ use wowsim_core::{
 };
 
 fn fonts() -> Fonts {
-    static FONT: std::sync::OnceLock<ab_glyph::FontArc> = std::sync::OnceLock::new();
-    let font = FONT.get_or_init(|| {
+    static FONT: wowsim_core::record::Fixture<ab_glyph::FontArc> = wowsim_core::record::Fixture::new(|| {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../addon/WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf");
-        ab_glyph::FontArc::try_from_vec(wowsim_core::record::read_addon(&path).unwrap()).unwrap()
+        ab_glyph::FontArc::try_from_vec(wowsim_core::record::read(&path).unwrap()).unwrap()
     });
-    Fonts::new(font.clone())
+    Fonts::new(FONT.clone())
 }
 fn scene() -> Tree {
     Tree::new(200, 120, fonts())

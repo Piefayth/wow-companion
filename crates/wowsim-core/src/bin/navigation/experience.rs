@@ -373,7 +373,7 @@ pub(super) fn execute(args: Options) -> super::Result<()> {
     let cases = vm.eval_json(include_str!("cases.lua"), "@cases.lua", &Value::Null)?;
     let mut trips = cases.as_array().ok_or("expected array of trips")?.clone();
     if let Some(path) = args.walks {
-        trips.extend(serde_json::from_slice::<Vec<Value>>(&fs::read(path)?)?)
+        trips.extend(serde_json::from_slice::<Vec<Value>>(&wowsim_core::record::read(path)?)?)
     }
     trips.sort_by_key(|r| r["name"].to_string());
     for name in &args.names {
@@ -469,7 +469,7 @@ fn check(r: &Value) -> bool {
     }
 }
 pub(super) fn verify(path: PathBuf) -> super::Result<()> {
-    let report: Value = serde_json::from_slice(&fs::read(path)?)?;
+    let report: Value = serde_json::from_slice(&wowsim_core::record::read(path)?)?;
     let failures: Vec<_> = report["trips"]
         .as_array()
         .ok_or("expected trips")?

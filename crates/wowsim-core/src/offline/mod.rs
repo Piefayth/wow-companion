@@ -3,7 +3,7 @@ pub mod arrow;
 pub mod reload;
 use crate::{assets::Assets, lua_ffi::Result, text::Fonts, tree::Tree, vm::Simulator};
 use serde_json::{Value, json};
-use std::{fs, path::Path};
+use std::path::Path;
 
 pub fn addon() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../addon"))
@@ -31,7 +31,7 @@ pub fn simulator() -> Result<Simulator> {
 }
 
 pub fn spec(root: &Path, name: &str) -> Result<Value> {
-    let toc = crate::boot::parse(&fs::read_to_string(
+    let toc = crate::boot::parse(&crate::record::read_to_string(
         root.join(name).join(format!("{name}.toc")),
     )?);
     Ok(
@@ -52,7 +52,7 @@ pub fn install(sim: &mut Simulator, specs: &Value) -> Result<()> {
 }
 
 pub fn kept(sim: &mut Simulator) -> Result<()> {
-    let startup = crate::record::read_addon_string(&addon().join("WowCompanion/Startup.lua"))?;
+    let startup = crate::record::read_to_string(&addon().join("WowCompanion/Startup.lua"))?;
     let body = startup
         .split_once("-- kept >>>")
         .unwrap()

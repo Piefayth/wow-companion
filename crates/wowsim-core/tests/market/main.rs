@@ -1,7 +1,7 @@
 #![cfg(feature = "lua")]
 
 #[macro_use]
-extern crate wc_tickets;
+extern crate wowsim_harness;
 
 mod bags;
 mod game;
@@ -272,12 +272,12 @@ fn errand_kinds() {
         "\nend"
     ));
     g.fixture("errand_kinds");
-    let rules = std::fs::read_dir(std::path::Path::new(game::ROOT).join("agent"))
+    let rules = wowsim_core::record::read_dir(std::path::Path::new(game::ROOT).join("agent"))
         .unwrap()
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|e| e == "md"))
-        .map(|p| std::fs::read_to_string(p).unwrap())
+        .map(|p| wowsim_core::record::read_to_string(p).unwrap())
         .collect::<String>();
     for kind in "have collected bid bought posted visit reach quest level skill known scanned sent currency cancelled".split_whitespace(){
  assert!(regex::Regex::new(&format!(r#""{kind}"\s*:"#)).unwrap().is_match(&rules),"{kind}");

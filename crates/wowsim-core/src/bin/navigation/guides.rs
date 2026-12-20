@@ -83,7 +83,7 @@ fn runtime(journal: bool) -> Result<Simulator> {
 pub(super) fn services(opt: Services) -> Result<()> {
     let mut s = runtime(opt.journal)?;
     if let Some(path) = opt.guides {
-        let guides: Vec<V> = serde_json::from_slice(&fs::read(path)?)?;
+        let guides: Vec<V> = serde_json::from_slice(&wowsim_core::record::read(path)?)?;
         for g in guides {
             let out=s.eval_json(r#"local id,map,x,y,role,name=unpack(...) assert(map==1456)
                 local pin=goal(id,map,x,y,role)
@@ -218,11 +218,11 @@ pub(super) fn audit(opt: Audit) -> Result<()> {
         if opt
             .csv
             .as_ref()
-            .is_some_and(|p| p.exists() && p.canonicalize().ok() == path.canonicalize().ok())
+            .is_some_and(|p| wowsim_core::record::exists(&p) && wowsim_core::record::canonicalize(p).ok() == wowsim_core::record::canonicalize(&path).ok())
         {
             return Err("keep prior CSV separate".into());
         }
-        let mut csv = csv::Reader::from_path(path)?;
+        let mut csv = csv::Reader::from_reader(std::io::Cursor::new(wowsim_core::record::read(path)?));
         if !csv.headers()?.iter().eq(HEADER) {
             return Err("expected guide audit CSV".into());
         }

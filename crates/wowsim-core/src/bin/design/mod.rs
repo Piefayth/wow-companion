@@ -124,7 +124,7 @@ fn resolve_roots() -> Result<(PathBuf, PathBuf)> {
     let addon = env::var_os("WOWSIM_ADDONS")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("addon"));
-    let addon = addon.canonicalize().unwrap_or(addon);
+    let addon = wowsim_core::record::canonicalize(&addon).unwrap_or(addon);
     let repo = addon
         .parent()
         .map(Path::to_path_buf)

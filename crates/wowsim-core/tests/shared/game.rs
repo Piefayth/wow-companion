@@ -1,9 +1,9 @@
 use serde_json::{Value, json};
 use std::{path::Path, sync::OnceLock};
-use wowsim_core::{pack::load_headless, record, vm::Simulator};
+use wowsim_core::{lua_ffi as ffi, pack::load_headless, record, vm::{PushArgs, Simulator}};
 pub const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../");
 pub fn read(path: &str) -> String {
-    record::read_addon_string(&Path::new(ROOT).join(path))
+    record::read_to_string(&Path::new(ROOT).join(path))
         .unwrap_or_else(|e| panic!("{path}: {e}"))
         .replace('\r', "")
 }
@@ -30,6 +30,25 @@ pub fn function<'a>(src: &'a str, start: &str) -> &'a str {
     let end = format!("\n{}end\n", &line[..line.len() - line.trim_start().len()]);
     &tail[..tail.find(&end).unwrap() + end.len()]
 }
+struct Addon<'a>(&'a str);
+
+impl PushArgs for Addon<'_> {
+    unsafe fn push(self, l: *mut ffi::lua_State) -> i32 {
+        unsafe {
+            ffi::push_str(l, self.0);
+            if self.0 == "WowCompanion_Market" {
+                ffi::lua_getfield(l, ffi::LUA_GLOBALSINDEX, c"Market".as_ptr());
+                if ffi::lua_toboolean(l, -1) != 0 {
+                    return 2;
+                }
+                ffi::lua_pop(l, 1);
+            }
+            ffi::lua_newtable(l);
+        }
+        2
+    }
+}
+
 pub struct Game(Simulator);
 impl From<Simulator> for Game {
     fn from(sim: Simulator) -> Self {
@@ -83,22 +102,10 @@ impl Game {
             .unwrap()
     }
     pub fn files(&mut self, dir: &str, files: &str) {
-        let private = if dir == "_Market" {
-            "Market or {}"
-        } else {
-            "{}"
-        };
+        let addon = format!("WowCompanion{dir}");
         for name in files.split_whitespace() {
-            let path = format!("{dir}/{name}");
-            self.0
-                .exec_named(
-                    &format!(
-                        "(function(...)\n{}\nend)('WowCompanion{dir}',{private})",
-                        addon(&path)
-                    ),
-                    &format!("@{name}.lua"),
-                )
-                .unwrap()
+            let path = Path::new(ROOT).join("addon").join(&addon).join(format!("{name}.lua"));
+            self.0.call_file(&path, &format!("@{name}.lua"), Addon(&addon)).unwrap()
         }
     }
     pub fn eval(&mut self, s: &str) -> Value {

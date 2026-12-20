@@ -11,15 +11,15 @@ fn world(chunks: Value) -> Game {
     g
 }
 fn planted() -> Value {
-    static CHUNKS: LazyLock<Value> =
-        LazyLock::new(|| Game::setup(Input::Planted, false).eval("return HarvestDB.chunks"));
+    static CHUNKS: Fixture<Value> =
+        Fixture::new(|| Game::setup(Input::Planted, false).eval("return HarvestDB.chunks"));
     CHUNKS.clone()
 }
 fn save(g: &mut Game) -> String {
     g.eval("return 'HarvestChecklistDB='..SAVE_LITERAL(HarvestChecklistDB)..' HarvestDB.manifest='..SAVE_LITERAL(HarvestDB.manifest)").as_str().unwrap().to_owned()
 }
 fn checkpoint() -> &'static str {
-    static SAVED: LazyLock<String> = LazyLock::new(|| {
+    static SAVED: Fixture<String> = Fixture::new(|| {
         let mut g = world(planted());
         g.exec("commit() cold() budget()");
         save(&mut g)

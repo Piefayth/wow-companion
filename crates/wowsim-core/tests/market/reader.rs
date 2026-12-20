@@ -1,7 +1,7 @@
 use super::{Value, json, model};
-use std::sync::LazyLock;
+use wowsim_core::record::Fixture;
 
-pub(super) static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
+pub(super) static SCHEMA: Fixture<Value> = Fixture::new(|| {
     model().eval(
         r#"
     local s=M.Schema

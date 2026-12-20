@@ -19,6 +19,9 @@ pub fn check() -> Result<()> {
     let files: Set = source::git(&["ls-files", "--cached", "--others", "--exclude-standard", "-z"])?
         .split_terminator('\0').map(String::from).collect();
     parts(&files)?;
+    for path in files.iter().filter(|p| (p.starts_with("crates/wowsim-core/tests/") || p.starts_with("crates/wowsim-core/src/")) && p.ends_with(".rs")) {
+        fixture_reads(&crate::rust::test_code(&read(path)?, path.starts_with("crates/wowsim-core/tests/"))).with_context(|| path.clone())?;
+    }
     ticket_gates(&files)
 }
 
@@ -518,11 +521,36 @@ fn no_scratch_paths() -> Result<()> {
     Ok(())
 }
 
-// A test target imports wc_tickets' test macro exactly when one of its modules uses it.
+fn fixture_reads(text: &str) -> Result<()> {
+    let forbidden = re!(r"(?x)
+        \bfs\s*(?:as\b|::\s*(?:\{|\*|read\w*|exists|metadata|symlink_metadata|canonicalize|copy|hard_link|File\s+as\b))
+        |\bFile\s*::\s*(?:open|options)\b
+        |\b(?:OpenOptions|from_path)\b
+        |(?:\b(?:Path|PathBuf)\s*::|\.)\s*(?:try_exists|exists|is_file|is_dir|is_symlink|metadata|read_dir|canonicalize|symlink_metadata|read_link)\b");
+    if let Some(found) = forbidden.find(text) {
+        anyhow::bail!("route fixture reads through wowsim_core::record, found {}", found.as_str());
+    }
+    Ok(())
+}
+
+#[test]
+fn fixture_reads_require_the_simulator_recorder() {
+    for direct in ["std::fs::read(x)", "fs :: read_to_string(x)", "use std::fs::{read as file};",
+        "use std::fs as disk;", "File::open(x)", "use std::fs::File as F;", "Path::exists(x)", "path.exists()", "dir.read_dir()"] {
+        assert!(fixture_reads(direct).is_err(), "{direct}");
+    }
+    let unit = "#[test] fn checks() { fs::exists(path); }";
+    assert!(fixture_reads(&crate::rust::test_code(unit, false)).is_err());
+    let source = "record::read(path)?; fs::write(out, \"fs::read(fake)\")?;";
+    fixture_reads(&crate::rust::test_code(source, true)).unwrap();
+}
+
+// The simulator's recording attribute wraps the ticket attribute.
 fn ticket_gates(files: &Set) -> Result<()> {
     let root_shape = re!(r"^(src/(lib|main)\.rs|src/bin/[^/]+\.rs|tests/[^/]+\.rs|tests/[^/]+/main\.rs)$");
     let test_attr = re!(r"(?m)^\s*#\[test\]");
     let gate = re!(r"(?m)^\s*(#\[cfg\(test\)\]\s*)?#\[macro_use\]\s*extern crate wc_tickets(_macros)?;");
+    let sim_gate = re!(r"(?m)^\s*#\[macro_use\]\s*extern crate wowsim_harness;");
     let mut wrong = Vec::new();
     let packages: Vec<_> = files.iter().filter_map(|f| f.strip_suffix("Cargo.toml")).collect();
     for &package in &packages {
@@ -535,6 +563,7 @@ fn ticket_gates(files: &Set) -> Result<()> {
         for root_file in roots {
             let mut tests = false;
             crate::rust::visit_target(Path::new(""), root_file, true, |_, text| tests |= test_attr.is_match(text))?;
+            let gate = if package == "crates/wowsim-core/" { sim_gate } else { gate };
             if tests != gate.is_match(&read(root_file)?) {
                 wrong.push(format!("{root_file}: {}", if tests { "tests without the gate" } else { "the gate without tests" }));
             }

@@ -1,7 +1,7 @@
 #![cfg(feature = "lua")]
 
 #[macro_use]
-extern crate wc_tickets;
+extern crate wowsim_harness;
 
 #[path = "../shared/game.rs"]
 mod game;

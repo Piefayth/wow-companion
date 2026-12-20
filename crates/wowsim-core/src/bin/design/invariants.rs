@@ -187,7 +187,7 @@ pub fn check_style_purity(lua_paths: &[PathBuf], repo_root: &Path) -> Result<Vec
 
     let mut violations = Vec::new();
     for path in lua_paths {
-        if !path.is_file()
+        if !wowsim_core::record::is_file(&path)
             || !path
                 .extension()
                 .and_then(|e| e.to_str())
@@ -207,7 +207,7 @@ pub fn check_style_purity(lua_paths: &[PathBuf], repo_root: &Path) -> Result<Vec
             .unwrap_or(path)
             .to_string_lossy()
             .replace('\\', "/");
-        let raw = wowsim_core::record::read_addon(path)?;
+        let raw = wowsim_core::record::read(path)?;
         let text = String::from_utf8_lossy(&raw);
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
         for (idx, line) in text.lines().enumerate() {

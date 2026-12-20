@@ -6,13 +6,13 @@ use std::collections::BTreeSet;
 fn assets() {
     let cache = pack::cache_dir().unwrap();
     let read =
-        |file: &str| serde_json::from_slice::<V>(&fs::read(cache.join(file)).unwrap()).unwrap();
+        |file: &str| serde_json::from_slice::<V>(&wowsim_core::record::read(cache.join(file)).unwrap()).unwrap();
     assert!(read("native.json")["manifest_entries"].as_u64().unwrap() > 100000);
     let atlases = read("atlases.json");
     assert!(atlases.as_object().unwrap().len() > 15000);
     let fonts = read("font_objects.json");
     assert!(fonts.as_object().unwrap().len() >= 100);
-    let files = fs::read_dir(cache.join("fonts"))
+    let files = wowsim_core::record::read_dir(cache.join("fonts"))
         .unwrap()
         .map(|f| f.unwrap().file_name().to_string_lossy().to_lowercase())
         .collect::<BTreeSet<_>>();
@@ -58,7 +58,7 @@ fn assets() {
     }
     session(&root(), &[], |s| {
         for addon in ["WowCompanion", "WowCompanion_Window"] {
-            for f in fs::read_dir(root().join(addon).join("Art")).unwrap() {
+            for f in wowsim_core::record::read_dir(root().join(addon).join("Art")).unwrap() {
                 let p = f.unwrap().path();
                 if p.extension().is_some_and(|x| x == "tga") {
                     let key = format!(
@@ -335,7 +335,7 @@ impl Workbench<'_, '_, '_> {
         let tmp = Temp::create(&path, "workbench").unwrap();
         let p = tmp.0.join("snapshot.png");
         self.main.render(1, Some(0.), Some(&p)).unwrap();
-        assert!(p.is_file() && p.starts_with(&path));
+        assert!(wowsim_core::record::is_file(&p) && p.starts_with(&path));
         let compare = tmp.0.join("compare.png");
         self.compare.render(1, None, Some(&compare)).unwrap();
         self.main.render(1, None, None).unwrap();
@@ -344,8 +344,8 @@ impl Workbench<'_, '_, '_> {
         let (_, heat) = current.diff(&other);
         let diff = tmp.0.join("diff.png");
         image::sheet(&diff, 1, &[("Difference".into(), Some(&heat))]).unwrap();
-        let bytes = fs::read(compare).unwrap();
-        let diff = fs::read(diff).unwrap();
+        let bytes = wowsim_core::record::read(compare).unwrap();
+        let diff = wowsim_core::record::read(diff).unwrap();
         assert!(bytes.len() > 1000 && diff.len() > 1000 && bytes != diff);
         self.state();
         self.compare.clean();

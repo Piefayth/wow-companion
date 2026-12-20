@@ -3,7 +3,9 @@
 
 #[cfg(test)]
 #[macro_use]
-extern crate wc_tickets;
+extern crate wowsim_harness;
+#[cfg(test)]
+extern crate self as wowsim_core;
 
 #[cfg(feature = "lua")]
 mod alloc;

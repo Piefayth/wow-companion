@@ -2,7 +2,7 @@
 #![cfg(feature = "lua")]
 
 #[macro_use]
-extern crate wc_tickets;
+extern crate wowsim_harness;
 
 #[path = "checklist/journal.rs"]
 mod journal;
@@ -37,7 +37,7 @@ fn committed() -> usize {
 }
 #[cfg(not(windows))]
 fn committed() -> usize {
-    let s = std::fs::read_to_string("/proc/self/status").unwrap();
+    let s = wowsim_core::record::read_to_string("/proc/self/status").unwrap();
     s.lines()
         .find_map(|s| s.strip_prefix("VmRSS:"))
         .unwrap()
