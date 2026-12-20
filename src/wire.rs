@@ -234,8 +234,7 @@ macro_rules! record {
     };
 }
 
-record!(Variant { id: Line, label: Line });
-record!(Model { short: Line, id: Option<Line>, preferred: Option<Line>, variants: Option<List<Variant>> });
+record!(Model { short: Line, id: Line });
 record!(Engine { cli: Line, label: Line, models: List<Model>, preferred: Line, efforts: List<Line> });
 record!(Agent { slot: Line, cli: Line, model: Line, full: Line, label: Option<Line>, icon: Option<Line>,
     short: Option<Line>, rank: Option<Word>, effort: Option<Line>, name: Line, pin: Line, dev_load: Line });

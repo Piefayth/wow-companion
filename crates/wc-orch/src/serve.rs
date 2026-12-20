@@ -608,12 +608,15 @@ mod tests {
         assert!(post(port, "/api/priority/c1", r#"{"priority":"P5"}"#, "").starts_with("HTTP/1.1 400"));
         assert!(post(port, "/api/priority/c1", r#"{"priority":"P9"}"#, "").starts_with("HTTP/1.1 400"));
         assert_eq!(store.queue().unwrap().tasks[0].priority, "P0");
-        let assign = r#"{"worker":"agy","model":"gemini-4-neon-high","reviewer":"claude","review_model":"opus"}"#;
+        let assign = r#"{"worker":"agy","model":"gemini-4-neon","effort":"low","reviewer":"claude","review_model":"opus","review_effort":"high"}"#;
         assert!(post(port, "/api/assign/c1", assign, "").contains("\"ok\":true"));
         assert!(post(port, "/api/assign/c1", r#"{"model":""}"#, "").contains("\"ok\":true"));
+        assert!(post(port, "/api/assign/c1", r#"{"effort":"medium"}"#, "").starts_with("HTTP/1.1 400"), "agy takes no medium effort");
+        assert!(post(port, "/api/assign/c1", r#"{"worker":"claude","effort":"medium"}"#, "").contains("\"ok\":true"));
+        assert!(post(port, "/api/assign/c1", r#"{"worker":"agy","effort":"","review_effort":""}"#, "").contains("\"ok\":true"));
         assert!(post(port, "/api/assign/c1", r#"{"worker":"gpt"}"#, "").starts_with("HTTP/1.1 400"));
         assert!(post(port, "/api/assign/c1", r#"{"reviewer":"opus"}"#, "").starts_with("HTTP/1.1 400"), "a reviewer is an agent");
-        let agy_reviewed_by_opus = Roles { worker: Some("agy".into()), model: None, reviewer: Some("claude".into()), review_model: Some("opus".into()) };
+        let agy_reviewed_by_opus = Roles { worker: Some("agy".into()), reviewer: Some("claude".into()), review_model: Some("opus".into()), ..Roles::default() };
         assert_eq!(store.queue().unwrap().tasks[0].roles, agy_reviewed_by_opus);
         assert!(post(port, "/api/defaults", r#"{"worker":"agy","reviewer":"claude","review_model":"opus"}"#, "").contains("\"ok\":true"));
         assert!(post(port, "/api/enqueue", r#"{"title":"Agy does this"}"#, "").contains("\"ok\":true"));

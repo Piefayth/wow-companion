@@ -17,7 +17,9 @@ use std::{
 
 pub struct Request<'a> {
     pub worker: &'a str,
+    /// The chosen model and effort; the catalog's (`agent_catalog::Catalog::args`) default when unset.
     pub model: Option<&'a str>,
+    pub effort: Option<&'a str>,
     pub dir: &'a Path,
     pub prompt: &'a str,
     pub resume: Option<&'a str>,
@@ -112,6 +114,9 @@ fn extra_dirs<'a>(attachments: &'a [PathBuf], outputs_dir: Option<&'a Path>) -> 
 }
 
 fn build_command(req: &Request) -> Result<Command> {
+    let catalog = agent_catalog::find(req.worker)
+        .with_context(|| format!("unknown agent {:?}; agents are {:?}", req.worker, agents()))?;
+    let (model, effort) = catalog.args(req.model, req.effort);
     let mut cmd = match req.worker {
         "codex" => {
             let mut c = Command::new("cmd");
@@ -124,8 +129,11 @@ fn build_command(req: &Request) -> Result<Command> {
                 c.arg("--image").arg(img);
             }
             c.args(["--json", "--dangerously-bypass-approvals-and-sandbox", "-o"]).arg(req.last_message);
-            if let Some(m) = req.model {
+            if let Some(m) = &model {
                 c.args(["-m", m]);
+            }
+            if let Some(e) = effort {
+                c.arg("-c").arg(format!("model_reasoning_effort={e}"));
             }
             if let Some(id) = req.resume {
                 c.arg(id);
@@ -145,10 +153,11 @@ fn build_command(req: &Request) -> Result<Command> {
                 "--verbose",
                 "--strict-mcp-config",
                 "--dangerously-skip-permissions",
-                "--effort",
-                "medium",
             ]);
-            if let Some(m) = req.model {
+            if let Some(e) = effort {
+                c.args(["--effort", e]);
+            }
+            if let Some(m) = &model {
                 c.args(["--model", m]);
             }
             if let Some(id) = req.resume {
@@ -166,7 +175,7 @@ fn build_command(req: &Request) -> Result<Command> {
                 c.arg("--add-dir").arg(dir);
             }
             c.args(["--dangerously-skip-permissions", "--disable-slash-commands"]);
-            if let Some(m) = req.model {
+            if let Some(m) = &model {
                 c.args(["--model", m]);
             }
             if let Some(id) = req.resume {
@@ -174,7 +183,7 @@ fn build_command(req: &Request) -> Result<Command> {
             }
             c
         }
-        other => anyhow::bail!("unknown agent {other:?}; agents are {:?}", agents()),
+        other => unreachable!("{other:?} is in the catalog but has no command"),
     };
     cmd.current_dir(req.dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     if let Some(outputs) = req.outputs_dir {
@@ -885,6 +894,7 @@ mod tests {
             let req = Request {
                 worker: "agy",
                 model: None,
+                effort: None,
                 dir: &dir,
                 prompt,
                 resume,
@@ -919,6 +929,41 @@ mod tests {
     }
 
     #[test]
+    fn build_command_gives_each_agent_its_model_and_effort() {
+        let dir = Path::new(r"S:\wc-pool\slot-1");
+        let args = |worker: &str, model: Option<&str>, effort: Option<&str>| -> Vec<String> {
+            let req = Request {
+                worker,
+                model,
+                effort,
+                dir,
+                prompt: "hi",
+                resume: None,
+                attachments: &[],
+                outputs_dir: None,
+                path_first: None,
+                temp_dir: None,
+                last_message: Path::new("last.txt"),
+            };
+            build_command(&req).unwrap().get_args().map(|a| a.to_string_lossy().into_owned()).collect()
+        };
+        let after = |args: &[String], flag: &str| args.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone());
+
+        let codex = args("codex", Some("gpt-6.3-astra"), Some("high"));
+        assert_eq!(after(&codex, "-m").as_deref(), Some("gpt-6.3-astra"));
+        assert_eq!(after(&codex, "-c").as_deref(), Some("model_reasoning_effort=high"));
+        assert_eq!(after(&args("codex", None, None), "-c"), None);
+
+        let claude = args("claude", Some("opus"), Some("low"));
+        assert_eq!((after(&claude, "--model").as_deref(), after(&claude, "--effort").as_deref()), (Some("opus"), Some("low")));
+        assert_eq!(after(&args("claude", None, None), "--effort").as_deref(), Some("medium"));
+
+        let agy = args("agy", Some("gemini-4-neon"), Some("low"));
+        assert_eq!(after(&agy, "--model").as_deref(), Some("gemini-4-neon-low"));
+        assert!(!agy.iter().any(|a| a == "--effort"));
+    }
+
+    #[test]
     fn build_command_wires_attachments_for_each_agent() {
         let dir = Path::new(r"S:\wc-pool\slot-1");
         let last = Path::new(r"S:\wc-orch\jobs\j1.last-message.txt");
@@ -931,6 +976,7 @@ mod tests {
             let req = Request {
                 worker,
                 model: None,
+                effort: None,
                 dir,
                 prompt: "hi",
                 resume,

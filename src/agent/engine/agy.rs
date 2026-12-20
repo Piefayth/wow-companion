@@ -41,8 +41,8 @@
 //!   compact` only tidies files on disk) and no size of the conversation reported: a long
 //!   one is started over by hand.
 //! - No silent-site probe before a page is read (hook.rs `fetch` is WebFetch's), no
-//!   reasoning shown as it streams, no `--effort` (agy's models carry their tier in their
-//!   name). The player's own agy settings, rules and configured MCP servers are not kept
+//!   reasoning shown as it streams, no `--effort`: the catalog's Neon takes its effort in
+//!   its model ID (`agent_catalog::Catalog::args`). The player's own agy settings, rules and configured MCP servers are not kept
 //!   out of the process (no flag does it); its MCP tools are not the agent's (above).
 //! - The model, unless `agent_model_<conversation>` (or `think_<conversation>` during
 //!   thinking) names one, is agy's own default.
@@ -119,7 +119,8 @@ impl Engine for Agy {
             .arg("--dangerously-skip-permissions")
             .arg("--disable-slash-commands")
             .arg("--json-schema").arg(schema);
-        if let Some(model) = turn.model {
+        let (model, _) = self.catalog().args(turn.model, turn.effort);
+        if let Some(model) = &model {
             agy.args(["--model", model]);
         }
         if let Some(thread) = turn.state.thread.as_deref() {
@@ -127,7 +128,7 @@ impl Engine for Agy {
         }
         // The strip reader the rules start, and the round recorded in the journal.
         agy.env("WOW_COMPANION_EXE", turn.exe)
-            .env(crate::turn::ROUND_ENV, turn.round(turn.model.unwrap_or("agy")));
+            .env(crate::turn::ROUND_ENV, turn.round(model.as_deref().unwrap_or("agy")));
         Ok((agy, stdin(turn)?))
     }
 
@@ -756,7 +757,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             return;
         }
         let dir = wow_companion_settings::made_dir().unwrap();
-        fs::write(dir.join("settings.toml"), "agent_cli_l2 = \"agy\"\nagent_model_l2 = \"m1\"\nthink_l2 = \"m-think\"\n").unwrap();
+        fs::write(dir.join("settings.toml"), "agent_cli_l2 = \"agy\"\nagent_model_l2 = \"gemini-4-neon\"\nagent_effort_l2 = \"low\"\nthink_l2 = \"m-think\"\n").unwrap();
         use crate::conversation::Conversation;
         let claude = Conversation { thread: Some("claude-thread".into()), ..Default::default() };
         claude.save("claude", "l2").unwrap();
@@ -818,9 +819,9 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         assert_eq!(seen.len(), 4);
         let argv = |at: usize| -> Vec<String> { seen[at]["argv"].as_array().unwrap().iter().map(|arg| arg.as_str().unwrap().to_string()).collect() };
         let after = |at: usize, flag: &str| argv(at).iter().position(|arg| arg == flag).map(|i| argv(at)[i + 1].clone());
-        assert_eq!(after(0, "--model").as_deref(), Some("m1"));
+        assert_eq!(after(0, "--model").as_deref(), Some("gemini-4-neon-low"));
         assert_eq!(after(2, "--model").as_deref(), Some("m-think"));
-        assert_eq!(after(3, "--model").as_deref(), Some("m1"));
+        assert_eq!(after(3, "--model").as_deref(), Some("gemini-4-neon-low"));
         assert_eq!(after(0, "--agent").as_deref(), Some(AGENT));
         assert_eq!(after(0, "--conversation"), None);
         assert_eq!(after(1, "--conversation").as_deref(), Some("c-new"));
@@ -916,8 +917,8 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
                 launch: None,
                 source: &exe,
                 slot: "quick",
-                model: Some("gemini-4-neon-low"),
-                effort: None,
+                model: Some("gemini-4-neon"),
+                effort: Some("low"),
                 state: &mut Default::default(),
                 rules: &dir.join("rules.md"),
                 appended: &dir.join("appended.md"),

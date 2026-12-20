@@ -289,6 +289,7 @@ fn describe(store: &Store, view: &View, launch: &schedule::Launch) -> Result<Job
                 branch: task.branch_name(),
                 worker,
                 model: if launch.kind == JobKind::Review { task.roles.review_model.clone() } else { task.roles.model.clone() },
+                effort: if launch.kind == JobKind::Review { task.roles.review_effort.clone() } else { task.roles.effort.clone() },
                 prompt,
                 resume,
                 attachments,

@@ -460,7 +460,7 @@ pub struct Status {
     pub slots: usize,
     /// Days archived cards stay before automatic deletion (0 disables).
     pub archive_days: u32,
-    /// The agents a card's roles may name, each with the models it offers (`agent_catalog`).
+    /// The agents a card's roles may name, each with the models and efforts it offers (`agent_catalog`).
     pub agents: Vec<Agent>,
     /// The agent working a card that names none.
     pub default_worker: &'static str,
@@ -478,17 +478,21 @@ pub struct Status {
     pub cards: Vec<CardStatus>,
 }
 
-/// An engine of `agent_catalog` as the board offers it: its models as `(id, label)`, the CLI's own
-/// default (`""`) first.
+/// An engine of `agent_catalog` as the board offers it: its models as `(id, label)` (`""` the CLI's
+/// own default), the efforts it takes low to high, and the effort it runs at when none is chosen.
 #[derive(Serialize)]
 pub struct Agent {
     pub cli: &'static str,
     pub label: &'static str,
-    pub models: Vec<(&'static str, String)>,
+    pub models: &'static [(&'static str, &'static str)],
+    pub efforts: &'static [&'static str],
+    pub default_effort: Option<&'static str>,
 }
 
 pub fn agents() -> Vec<Agent> {
-    agent_catalog::catalogs().map(|c| Agent { cli: c.cli, label: c.label, models: c.choices().collect() }).collect()
+    agent_catalog::catalogs()
+        .map(|c| Agent { cli: c.cli, label: c.label, models: c.models, efforts: c.efforts, default_effort: c.default_effort })
+        .collect()
 }
 
 #[derive(Serialize)]

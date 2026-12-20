@@ -103,7 +103,8 @@ pub struct Task {
     pub notes: Option<String>,
 }
 
-/// Who works a card and who reviews it: each an agent (an engine of `agent_catalog`) and its model.
+/// Who works a card and who reviews it: each an agent (an engine of `agent_catalog`), its model
+/// and its effort.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Roles {
     /// `codex`, `claude` or `agy` (Antigravity); `DEFAULT_WORKER` when unset.
@@ -113,34 +114,49 @@ pub struct Roles {
     /// when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The worker's effort, one its catalog takes; the catalog's default when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     /// The agent that reviews the branch after it passes its checks; no review when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reviewer: Option<String>,
     /// The reviewer's model; the CLI's own default when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_model: Option<String>,
+    /// The reviewer's effort; the catalog's default when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_effort: Option<String>,
 }
 
 impl Roles {
-    /// Sets every field `change` names, an empty one to unset; a change naming an unknown agent
-    /// changes nothing.
+    /// Sets every field `change` names, an empty one to unset; a change naming an unknown agent,
+    /// or an effort its agent does not take, changes nothing.
     pub fn apply(&mut self, change: &Roles) -> Result<()> {
         let set = |s: &String| Some(s.trim()).filter(|s| !s.is_empty()).map(String::from);
-        for agent in [&change.worker, &change.reviewer].into_iter().flatten().filter_map(set) {
-            if agent_catalog::find(&agent).is_none() {
-                bail!("{agent:?} is not an agent; agents are {:?}", agents());
-            }
-        }
+        let mut next = self.clone();
         for (field, new) in [
-            (&mut self.worker, &change.worker),
-            (&mut self.model, &change.model),
-            (&mut self.reviewer, &change.reviewer),
-            (&mut self.review_model, &change.review_model),
+            (&mut next.worker, &change.worker),
+            (&mut next.model, &change.model),
+            (&mut next.effort, &change.effort),
+            (&mut next.reviewer, &change.reviewer),
+            (&mut next.review_model, &change.review_model),
+            (&mut next.review_effort, &change.review_effort),
         ] {
             if let Some(v) = new {
                 *field = set(v);
             }
         }
+        let worker = next.worker.as_deref().unwrap_or(DEFAULT_WORKER);
+        for (agent, effort) in [(Some(worker), &next.effort), (next.reviewer.as_deref(), &next.review_effort)] {
+            let Some(agent) = agent else { continue };
+            let Some(catalog) = agent_catalog::find(agent) else {
+                bail!("{agent:?} is not an agent; agents are {:?}", agents());
+            };
+            if let Some(e) = effort.as_deref().filter(|e| !catalog.efforts.contains(e)) {
+                bail!("{agent} takes no effort {e:?}; its efforts are {:?}", catalog.efforts);
+            }
+        }
+        *self = next;
         Ok(())
     }
 }

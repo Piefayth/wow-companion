@@ -37,6 +37,7 @@ pub struct JobCard {
     pub branch: String,
     pub worker: String,
     pub model: Option<String>,
+    pub effort: Option<String>,
     pub prompt: String,
     pub resume: Option<String>,
     /// Image files attached to this job's turn.
@@ -237,6 +238,7 @@ fn run_agent(
     let req = Request {
         worker,
         model: card.model.as_deref(),
+        effort: card.effort.as_deref(),
         dir,
         prompt,
         resume,

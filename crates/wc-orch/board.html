@@ -719,19 +719,29 @@ function modelLabel(cli, id) {
   const m = agentOf(cli) && agentOf(cli).models.find(([mid]) => mid === id);
   return m ? m[1] : id;
 }
+const effortLabel = e => e.charAt(0).toUpperCase() + e.slice(1);
 function modelOptions(cli, pick) {
   const models = agentOf(cli) ? agentOf(cli).models.slice() : [['', 'Default']];
   if (pick && !models.some(([id]) => id === pick)) models.push([pick, `${pick} (not in the catalog)`]);
   return models.map(([id, label]) => `<option value="${esc(id)}"${id === (pick || '') ? ' selected' : ''}>${esc(label)}</option>`).join('');
 }
+function effortOptions(cli, pick) {
+  const a = agentOf(cli);
+  const unset = a && a.default_effort ? `${effortLabel(a.default_effort)} (default)` : 'Default';
+  return [['', unset]].concat((a ? a.efforts : []).map(e => [e, effortLabel(e)]))
+    .map(([id, label]) => `<option value="${esc(id)}"${id === (pick || '') ? ' selected' : ''}>${esc(label)}</option>`).join('');
+}
 function roleAgent(c, role) {
   return role === 'work' ? c.task.worker || STATE.default_worker : c.task.reviewer;
 }
+// The role's chosen model (the CLI's own report while it runs one left to its default) and effort.
 function roleModel(c, role) {
   const s = c.state;
+  const cli = roleAgent(c, role);
   const running = s.running && s.running.kind === role && c.live && c.live.model;
-  const id = running || (role === 'work' ? c.task.model : c.task.review_model);
-  return id ? modelLabel(roleAgent(c, role), id) : '';
+  const id = (role === 'work' ? c.task.model : c.task.review_model) || running;
+  const effort = (role === 'work' ? c.task.effort : c.task.review_effort) || (agentOf(cli) && agentOf(cli).default_effort);
+  return [id ? modelLabel(cli, id) : '', effort ? effortLabel(effort) : ''].filter(Boolean).join(' ');
 }
 function roleName(c, role) {
   const m = roleModel(c, role);
@@ -1716,24 +1726,27 @@ function rolesForm(r, url) {
   const agents = (pick, none) => [`<option value=""${pick ? '' : ' selected'}>${esc(none)}</option>`]
     .concat(STATE.agents.map(a => `<option value="${esc(a.cli)}"${a.cli === pick ? ' selected' : ''}>${esc(a.label)}</option>`)).join('');
   return `<form class="fields" onsubmit="saveRoles(event, '${esc(url)}')">
-    <label>Worker</label><select name="worker" onchange="pickAgent(this, 'model')">${agents(r.worker, `${agentLabel(STATE.default_worker)} (default)`)}</select>
+    <label>Worker</label><select name="worker" onchange="pickAgent(this, 'model', 'effort')">${agents(r.worker, `${agentLabel(STATE.default_worker)} (default)`)}</select>
     <label>Model</label><select name="model">${modelOptions(r.worker || STATE.default_worker, r.model)}</select>
+    <label>Effort</label><select name="effort">${effortOptions(r.worker || STATE.default_worker, r.effort)}</select>
     <div class="sep"></div>
-    <label>Reviewer</label><select name="reviewer" onchange="pickAgent(this, 'review_model')">${agents(r.reviewer, 'No review')}</select>
+    <label>Reviewer</label><select name="reviewer" onchange="pickAgent(this, 'review_model', 'review_effort')">${agents(r.reviewer, 'No review')}</select>
     <label>Model</label><select name="review_model"${r.reviewer ? '' : ' disabled'}>${modelOptions(r.reviewer, r.review_model)}</select>
+    <label>Effort</label><select name="review_effort"${r.reviewer ? '' : ' disabled'}>${effortOptions(r.reviewer, r.review_effort)}</select>
     <div class="full"><button class="primary">Save</button></div>
   </form>`;
 }
-function pickAgent(sel, field) {
-  const cli = sel.value || (field === 'model' ? STATE.default_worker : '');
-  const models = sel.form[field];
+function pickAgent(sel, modelField, effortField) {
+  const cli = sel.value || (modelField === 'model' ? STATE.default_worker : '');
+  const [models, efforts] = [sel.form[modelField], sel.form[effortField]];
   models.innerHTML = modelOptions(cli, '');
-  models.disabled = !cli;
+  efforts.innerHTML = effortOptions(cli, '');
+  models.disabled = efforts.disabled = !cli;
 }
 async function saveRoles(ev, url) {
   ev.preventDefault();
   const f = ev.target;
-  const roles = { worker: f.worker.value, model: f.model.value, reviewer: f.reviewer.value, review_model: f.review_model.value };
+  const roles = { worker: f.worker.value, model: f.model.value, effort: f.effort.value, reviewer: f.reviewer.value, review_model: f.review_model.value, review_effort: f.review_effort.value };
   await postAction(url, roles, f.querySelector('button'));
 }
 
