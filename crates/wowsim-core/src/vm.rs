@@ -486,8 +486,8 @@ impl Simulator {
                 ffi::load_host_chunk(l, include_bytes!("widgets.lua"), "@widgets.lua")?;
                 api::install(l);
                 ffi::load_host_chunk(l, include_bytes!("secure.lua"), "@secure.lua")?;
-                ffi::lua_pushcfunction(l, api::protected_frames);
                 ffi::lua_pushcfunction(l, api::all_frames);
+                ffi::load_host_chunk(l, include_bytes!("units.lua"), "@units.lua")?;
                 ffi::load_host_chunk(l, include_bytes!("secrets.lua"), "@secrets.lua")?;
                 ffi::lua_pushcfunction(l, declaration);
                 ffi::pcall(l, 7, 1)?;

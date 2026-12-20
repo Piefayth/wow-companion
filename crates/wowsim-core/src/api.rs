@@ -159,7 +159,7 @@ const WIDGETS: &[(Kind, &str, Option<&str>)] = {
         (Cooldown, "Frame", Some("FrameAPICooldown")),
         (GameTooltip, "Frame", Some("FrameAPITooltip")),
         (Texture, "TextureBase", Some("SimpleTextureAPI")),
-        (FontString, "Region", Some("SimpleFontStringAPI")),
+        (FontString, "LayeredRegion", Some("SimpleFontStringAPI")),
         (Line, "TextureBase", Some("SimpleLineAPI")),
     ]
 };
@@ -325,6 +325,7 @@ macro_rules! prop_bool {
 prop_bool!(set_ignore_parent_scale, is_ignoring_parent_scale, ignore_parent_scale);
 prop_number!(set_scale, get_scale, scale);
 prop_bool!(set_clips_children, get_clips_children, clip);
+prop_bool!(set_reverse_fill, get_reverse_fill, reverse_fill);
 prop_number!(set_vertical_scroll, get_vertical_scroll, scroll[1]);
 prop_number!(set_horizontal_scroll, get_horizontal_scroll, scroll[0]);
 prop_number!(set_value, get_value, range[2]);
@@ -423,22 +424,11 @@ unsafe extern "C-unwind" fn protect(l: *mut lua_State) -> c_int {
     }
 }
 
-/// The frames made protected explicitly (a protected template, a state driver), for security.lua.
-pub(crate) unsafe extern "C-unwind" fn protected_frames(l: *mut lua_State) -> c_int {
-    unsafe { push_frames(l, |n| n.protected) }
-}
-
 /// Every frame, for security.lua's taint snapshot of their Lua fields.
 pub(crate) unsafe extern "C-unwind" fn all_frames(l: *mut lua_State) -> c_int {
-    unsafe { push_frames(l, |_| true) }
-}
-
-unsafe fn push_frames(l: *mut lua_State, keep: fn(&crate::tree::Widget) -> bool) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
-            let ids: Vec<NodeId> = with_tree(l, |t| {
-                t.nodes.iter().filter(|(_, n)| keep(n)).map(|(id, _)| id).collect()
-            });
+            let ids: Vec<NodeId> = with_tree(l, |t| t.nodes.keys().collect());
             ffi::lua_createtable(l, ids.len() as c_int, 0);
             for (i, id) in ids.into_iter().enumerate() {
                 push_node(l, id);
@@ -453,9 +443,10 @@ unsafe extern "C-unwind" fn is_protected(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            let v = with_tree(l, |t| t[i].protected as c_int);
-            ffi::lua_pushboolean(l, v);
-            Ok(1)
+            let (protected, explicit) = with_tree(l, |t| (t.is_protected(i), t[i].protected));
+            ffi::lua_pushboolean(l, protected as c_int);
+            ffi::lua_pushboolean(l, explicit as c_int);
+            Ok(2)
         })
     }
 }
@@ -1522,6 +1513,8 @@ pub(crate) unsafe fn install(l: *mut lua_State) {
             (c"SetOrientation", set_orientation),
             (c"FillRaw", fill_raw),
             (c"GetStatusBarTexture", get_status_bar_texture),
+            (c"SetReverseFill", set_reverse_fill),
+            (c"GetReverseFill", get_reverse_fill),
             (c"EnableMouse", enable_mouse),
             (c"IsMouseOver", is_mouse_over),
             (c"SetHitRectInsets", set_hit_rect_insets),

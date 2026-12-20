@@ -126,10 +126,11 @@ impl Tree {
             } else {
                 0.
             };
-            if host.vertical {
-                s.rect.t = s.rect.b + p.rect.height() * f
-            } else {
-                s.rect.r = s.rect.l + p.rect.width() * f
+            match (host.vertical, host.reverse_fill) {
+                (true, false) => s.rect.t = s.rect.b + p.rect.height() * f,
+                (true, true) => s.rect.b = s.rect.t - p.rect.height() * f,
+                (false, false) => s.rect.r = s.rect.l + p.rect.width() * f,
+                (false, true) => s.rect.l = s.rect.r - p.rect.width() * f,
             }
             s.ui_size = [s.rect.width() / scale, s.rect.height() / scale];
             s.visible &= f > 0.;

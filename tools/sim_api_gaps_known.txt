@@ -20,7 +20,6 @@ C_EditMode.SetActiveLayout
 C_GamePad.ButtonBindingToIndex
 C_GamepadTargeting.Disable
 C_GamepadTargeting.Enable
-C_IncomingSummon.HasIncomingSummon
 C_IncomingSummon.IncomingSummonStatus
 C_MountJournal.GetDisplayedMountID
 C_MountJournal.GetDisplayedMountInfo

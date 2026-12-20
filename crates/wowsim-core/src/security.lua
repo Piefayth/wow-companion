@@ -3,7 +3,7 @@
 -- docs/wow-ui-source). A rule reported only elsewhere (the wiki) is not modelled. Where the
 -- simulator and a measured rule disagree, the simulator is wrong.
 --
--- A protected action refusal does nothing in the caller, and
+-- A taint refusal does nothing without raising a Lua error in the caller:
 --  * a protected call fires ADDON_ACTION_BLOCKED (addon, function) (M: ReloadUI, history.md);
 --  * a call SmartNavigation's SecureHelper wraps shows "Interface action failed" and fires
 --    nothing (M: game-code-rules.md, "with no ADDON_ACTION_BLOCKED");
@@ -12,10 +12,10 @@
 -- Each refusal is also kept in SIM_REFUSED, so a test sees what the player's game would refuse.
 --
 -- Install on a client's widget methods, guard its Blizzard APIs once they exist, and arm
--- the snapshot before the first addon loads. Combat transitions re-evaluate state drivers.
+-- the snapshot before the first addon loads.
 local setsecure, issecure = SIM_SETSECURE, issecure
 SIM_SETSECURE = nil
-function SIM_INSTALL_SECURITY(M, explicitFrames, protect, allFrames)
+function SIM_INSTALL_SECURITY(M, protect, allFrames)
 local function insecure() return not issecure() end
 local function fighting() return InCombatLockdown() and insecure() end
 -- SecureHelper's test (Blizzard_GamepadSmartNavigation/SecureHelper.lua:26)
@@ -131,36 +131,9 @@ function SIM_PROTECTED_TEMPLATE(template)
 	return false
 end
 
--- Protection spreads to a protected frame's parents and to the frames it anchors to (M
--- 2026-11-28: the chat legend's anchor target turned protected), and on from a frame protected
--- that way (M 2026-12-10, CombatProbe 1A: WCWindowState's parent FrameGlow turned protected, and so
--- did NineSlice, which FrameGlow anchors to, S: FocusEffects.lua FrameGlowMixin). Worked out when
--- asked, from the client's tree, so it cannot go stale.
-local explicit = M.IsProtected
-local function protectedSet()
-	local set, work = {}, explicitFrames()
-	for i = 1, #work do set[work[i]] = true end
-	local i = 1
-	while work[i] do
-		local f = work[i]
-		i = i + 1
-		local up = f:GetParent()
-		if up and not set[up] then set[up] = true work[#work + 1] = up end
-		for n = 1, f:GetNumPoints() do
-			local _, to = f:GetPoint(n)
-			if type(to) == "string" then to = _G[to] end
-			if to and not set[to] then set[to] = true work[#work + 1] = to end
-		end
-	end
-	return set
-end
-local function protected(f)
-	return explicit(f) or protectedSet()[f] == true
-end
-function M:IsProtected()
-	if explicit(self) then return true, true end
-	return protectedSet()[self] == true, false
-end
+-- Protection spreads to parents and anchor targets, including their own
+-- (M: FloatingChatFrame, CombatProbe 1A). Follow live links on each query.
+local protected = M.IsProtected
 function M:CanChangeProtectedState()
 	return not (fighting() and protected(self))
 end
@@ -168,11 +141,38 @@ end
 -- same test as the attribute refusal below
 M.CanChangeAttribute = M.CanChangeProtectedState
 
--- the windows the controller manages: marked focusable, or shown to the controls manager
-local managed = setmetatable({}, { __mode = "k" })
+-- M 2026-11-28 (FloatingChatFrame): invalid even for a secure caller, before layout changes.
+local function anchorToRegion(f)
+	if M.IsObjectType(f, "Frame") and protected(f) then
+		local reason = "Cannot anchor protected frames to regions"
+		SIM_REFUSED[#SIM_REFUSED + 1] = reason
+		error(reason, 3)
+	end
+end
+
+-- SecureStateDriver.lua writes both driver and watch results through the secure manager.
+local watches = {}
+local function assign(f, name, value)
+	if M.GetAttribute(f, name) ~= value then SIM_SECURE(M.SetAttribute, f, name, value) end
+end
+local function visibility(f, shown)
+	SIM_SECURE(M.SetShown, f, shown)
+	assign(f, "statehidden", not shown or nil)
+end
+local function updateWatch(f)
+	local unit = M.GetAttribute(f, "unit")
+	local exists = unit and UnitExists(unit) or false
+	if watches[f] then assign(f, "state-unitexists", exists) else visibility(f, exists) end
+end
+local setAttribute = M.SetAttribute
+function M:SetAttribute(name, value)
+	setAttribute(self, name, value)
+	if name == "unit" and watches[self] ~= nil then updateWatch(self) end
+end
 
 -- M 2026-11-14: SmartNavigation hooks the hide of every window it has focused, a wrapped call:
 -- in a fight the window closed, "Interface action failed", and the pad stayed on it
+local managed = setmetatable({}, { __mode = "k" })
 do
 	local setShown = M.SetShown
 	function M:SetShown(on, ...)
@@ -216,30 +216,37 @@ function CreateFrame(kind, name, parent, ...)
 	return f
 end
 
--- A protected action of a secure button (its macro) runs only in the player's own press: a key
--- bound to the button, a click of the mouse. A Lua Click runs PostClick but never the macro
--- (M 2026-11-14, game-code-rules.md). The clients ask this before running a button's macro.
-function SIM_PRESS(button)
-	if not explicit(button) or not insecure() or IsHardwareEvent() then return true end
-	SIM_REFUSED[#SIM_REFUSED + 1] = "press: " .. tostring(button:GetName() or button:GetObjectType()) .. " macro"
+-- M 2026-11-14: a Lua Click runs PostClick without the protected action.
+function SIM_PRESS(button, action)
+	if not insecure() or IsHardwareEvent() then return true end
+	local _, explicit = protected(button)
+	if not explicit then return true end
+	SIM_REFUSED[#SIM_REFUSED + 1] = "press: " .. tostring(button:GetName() or button:GetObjectType()) .. " " .. action
 	return false
 end
 
--- State drivers: Blizzard's secure code sets a frame's state (or shows it) as the macro
--- conditions change, in a fight too (M: taint model, "Secure snippets ... state drivers").
--- Only the conditions the clients can know are true: [combat] and [nocombat]; any other
--- condition (a unit, a group) is false, as with no unit and no group.
-local drivers = setmetatable({}, { __mode = "k" })
-local function conditional(expr)
-	local combat = InCombatLockdown()
+-- Only [combat], [group], [group:party], [group:raid] and their no- forms are
+-- modelled. Every other condition is false, including @unit, exists, mod:*,
+-- harm, help, vehicleui and target=unit.
+local function matches(k)
+	local negate = k:sub(1, 2) == "no"
+	if negate then k = k:sub(3) end
+	local yes
+	if k == "combat" then yes = InCombatLockdown()
+	elseif k == "group" then yes = IsInGroup()
+	elseif k == "group:party" then yes = IsInGroup() and not IsInRaid()
+	elseif k == "group:raid" then yes = IsInRaid()
+	else return false end
+	return (not yes) == negate
+end
+function SecureCmdOptionParse(expr)
 	for part in expr:gmatch("[^;]+") do
 		local groups, value = part:match("^%s*(%[.*%])%s*(.-)%s*$")
 		if not groups then return (part:match("^%s*(.-)%s*$")) end
 		for group in groups:gmatch("%[(.-)%]") do
 			local match = true
 			for token in group:gmatch("[^,]+") do
-				local k = token:match("^%s*(.-)%s*$"):lower()
-				if k == "combat" and not combat or k == "nocombat" and combat or k ~= "combat" and k ~= "nocombat" then
+				if not matches(token:match("^%s*(.-)%s*$"):lower()) then
 					match = false
 					break
 				end
@@ -248,13 +255,17 @@ local function conditional(expr)
 		end
 	end
 end
+local drivers = {}
 local function update(f, state, expr)
-	local value = conditional(expr)
-	value = tonumber(value) or value
+	local value = SecureCmdOptionParse(expr)
+	-- S: SecureStateDriver.lua resolveDriver ignores a missing result. The
+	-- literal result "nil" clears a non-visibility attribute.
+	if not value then return end
 	if state == "visibility" then
-		if value == "show" or value == "hide" then SIM_SECURE(M.SetShown, f, value == "show") end
-	elseif f:GetAttribute("state-" .. state) ~= value then
-		SIM_SECURE(M.SetAttribute, f, "state-" .. state, value)
+		if value == "show" or value == "hide" then visibility(f, value == "show") end
+	else
+		if value == "nil" then value = nil end
+		assign(f, "state-" .. state, tonumber(value) or value)
 	end
 end
 function RegisterStateDriver(f, state, expr)
@@ -268,10 +279,21 @@ function UnregisterStateDriver(f, state)
 	if not f:CanChangeProtectedState() then return blocked("UnregisterStateDriver()") end
 	if not state then drivers[f] = nil elseif drivers[f] then drivers[f][state] = nil end
 end
-local function combat()
+function RegisterUnitWatch(f, asState)
+	if not f:CanChangeProtectedState() then return blocked("RegisterUnitWatch()") end
+	watches[f] = not not asState
+	updateWatch(f)
+end
+function UnitWatchRegistered(f) return watches[f] ~= nil end
+function UnregisterUnitWatch(f)
+	if not f:CanChangeProtectedState() then return blocked("UnregisterUnitWatch()") end
+	watches[f] = nil
+end
+local function refresh()
 	for f, states in pairs(drivers) do
 		for state, expr in pairs(states) do update(f, state, expr) end
 	end
+	for f in pairs(watches) do updateWatch(f) end
 end
 
 -- Install the management hooks first so refused calls never reach them.
@@ -427,5 +449,6 @@ local function arm(engine)
 		return false, "Addon"
 	end
 end
-return { guard = guard, arm = arm, combat = combat, dialog = dialog, driven = function(f) return drivers[f] ~= nil end }
+return { guard = guard, arm = arm, refresh = refresh, anchorToRegion = anchorToRegion, dialog = dialog,
+	driven = function(f) return drivers[f] ~= nil end }
 end
