@@ -443,9 +443,13 @@ impl Store {
         self.root.join("feeds").join(format!("{id}.jsonl"))
     }
 
-    /// Includes journals whose cards are no longer in the queue.
+    /// All stored journals, including cards outside the queue. A fresh store has none.
     pub fn journal_ids(&self) -> Result<BTreeSet<CardId>> {
-        fs::read_dir(self.root.join("journal"))?.map(|entry| {
+        let entries = match fs::read_dir(self.root.join("journal")) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(BTreeSet::new()),
+            result => result?,
+        };
+        entries.map(|entry| {
             let path = entry?.path();
             anyhow::ensure!(path.extension().is_some_and(|e| e == "jsonl"), "unexpected file {}", path.display());
             path.file_stem().and_then(|s| s.to_str()).context("journal name")?.parse()

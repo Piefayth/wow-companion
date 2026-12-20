@@ -1030,6 +1030,9 @@ mod recorded {
         let queue = store.root.join("queue.toml");
         let path = store.journal_path(&card_id("old"));
         let check = || exec::preflight(Path::new(env!("CARGO_BIN_EXE_wc-orch")), &store);
+        check()?;
+        assert!(fs::read_dir(&store.root)?.next().is_none());
+
         fs::create_dir(path.parent().unwrap())?;
         fs::write(&queue, "[[tasks]]\nid = 'old'\ntitle = 'Old'\n")?;
         let previous = serde_json::json!({
