@@ -9,7 +9,7 @@ use crate::{
     suites::{
         self, ADDONS, AGENT, AGENT_PERM, BINARY, CHECKLIST, CLI, CLIENT, COMPENDIUM_INT, DEV,
         DEV_PREFIX, GUIDES, LATENCY, LINT, MARKET, MARKET_TOOLS, MCP_INT, NAV_PREFIX, NAV_REST,
-        NAV_TRAVEL, ORCH, ORCH_STACK, ORCH_STACK_BUILD, REPOSITORY, SHIPPING, SIM_UI, STREAM,
+        NAV_TRAVEL, ORCH, ORCH_STACK, ORCH_STACK_BUILD, SHIPPING, SIM_UI, STREAM,
         TESTS, THIRDPARTY, WORKBENCH, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_BUILD,
         WORKSPACE_HARVEST, WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET, WOWSIM_ADDON_SUITES,
         WOWSIM_PREFIX, WOWSIM_UI, WOWSIM_UNIT, by_area,
@@ -99,7 +99,7 @@ fn needs_binary(name: &str) -> bool {
 }
 
 fn needs_dev(name: &str) -> bool {
-    matches!(name, LINT | TESTS | SHIPPING | CLI | REPOSITORY)
+    name == LINT || is_dev_test(name)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -214,15 +214,8 @@ enum State {
 }
 
 impl Plan {
-    fn new(mut checks: Vec<&'static str>) -> Self {
-        if !checks.is_empty() && !checks.contains(&LINT) {
-            checks.push(LINT);
-        }
-        Self::for_checks(checks)
-    }
-
     /// Build a plan with only the prepare steps required by `checks`.
-    fn for_checks(checks: Vec<&'static str>) -> Self {
+    fn new(checks: Vec<&'static str>) -> Self {
         let mut prepare = Vec::new();
         if checks.iter().any(|s| needs_dev(s)) {
             prepare.push((PrepKind::Dev, DEV.to_owned()));
@@ -461,7 +454,8 @@ struct FileHasher {
 impl FileHasher {
     fn ui_files(&self, env: &Environment) -> Option<Vec<PathBuf>> {
         let dir = self.ui_pack.get_or_init(|| ui_pack(env)).as_ref()?;
-        self.list(dir, "").ok()
+        // The extracted pack belongs to this checkout. Keep the slot path out of the pass.
+        self.list(source::relative(dir).ok()?, "").ok()
     }
 
     fn list(&self, dir: impl AsRef<Path>, ext: &str) -> Result<Vec<PathBuf>> {
@@ -607,9 +601,9 @@ fn collect_dir_files(dir: &Path, exts: &[&str], hasher: &FileHasher, out: &mut V
     Some(())
 }
 
-/// Select Cargo tests for `changed`, routing `addon/` edits via each WoWSim target's recorded
+/// Select checks for `changed`, routing `addon/` edits via each WoWSim target's recorded
 /// loaded-file list keyed by `cargo_suite_digest(suite, None, &hasher)`.
-pub(crate) fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
+pub(crate) fn affected_checks(changed: &Set) -> Vec<&'static str> {
     let has_addon = changed.iter().any(|p| p.starts_with("addon/"));
     let (cache, keys) = if has_addon {
         let hasher = FileHasher::default();
@@ -622,7 +616,7 @@ pub(crate) fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
     } else {
         (PathBuf::new(), HashMap::new())
     };
-    suites::affected_cargo_suites(changed, |suite| load_addon_deps(&cache, keys.get(suite)?))
+    suites::affected_checks(changed, |suite| load_addon_deps(&cache, keys.get(suite)?))
 }
 
 fn player_root() -> Option<PathBuf> {
@@ -773,29 +767,11 @@ fn hash_suite_inputs(
     if let Some(env) = env {
         h.update(rustc_version().as_bytes());
         h.update(&[0]);
-        for (k, v) in env {
-            if k.starts_with("WC_")
-                || k.starts_with("WOW_")
-                || k.starts_with("WOWSIM_")
-                || k.starts_with("RUST")
-                || k.starts_with("CARGO_")
-                || k == "LOCALAPPDATA"
-            {
-                // Ignore ticket scheduling metadata and test-cache-unrelated path envs.
-                if matches!(
-                    k.as_str(),
-                    "WC_TICKETS_PRIORITY"
-                        | "WC_TICKETS_PIPE"
-                        | "WC_TICKETS_JOBSERVER"
-                        | contain::UI_RUN
-                        | ADDON_DEPS_ENV
-                        | ADDON_DEPS_ROOT_ENV
-                ) {
-                    continue;
-                }
-                h.update(k.as_bytes());
+        for key in suites::environment(name)? {
+            if let Some(value) = env.get(key) {
+                h.update(key.as_bytes());
                 h.update(b"=");
-                h.update(v.as_bytes());
+                h.update(value.as_bytes());
                 h.update(&[0]);
             }
         }
@@ -811,18 +787,15 @@ fn hash_suite_inputs(
 
 /// Content-addressed digest for `name`:
 /// - `Some(env)`: full pass-cache digest (crate sources + runtime inputs including addon bodies +
-///   `rustc` + filtered env); returns `None` if `name`'s runtime inputs extend outside the digest.
+///   `rustc` + declared environment); returns `None` if `name`'s runtime inputs extend outside the digest.
 /// - `None`: loaded-addon `.d` digest (that target's crate sources + addon `.toc` manifests only,
 ///   never addon bodies, so addon edits cannot invalidate the loaded-file list).
 fn cargo_suite_digest(name: &str, env: Option<&Environment>, hasher: &FileHasher) -> Option<[u8; 32]> {
-    if !name.starts_with("cargo test ") && name != ORCH_STACK {
-        return None;
-    }
     let Some(env) = env else {
         let files = addon_deps_files(Path::new(""), name, hasher)?;
         return hash_suite_inputs(name, files, blake3::Hasher::new().finalize().as_bytes(), None, hasher);
     };
-    if matches!(name, REPOSITORY | THIRDPARTY | CLIENT | NAV_TRAVEL) {
+    if matches!(name, LINT | THIRDPARTY | CLIENT | NAV_TRAVEL) {
         return None;
     }
     let manifest = manifest_of(name);
@@ -1204,12 +1177,12 @@ pub fn run(opts: Options) -> Result<bool> {
         if !opts.filter.is_empty() {
             summary.push_str(&format!(" -- {}", opts.filter.join(" ")));
         }
-        (summary, Plan::for_checks(vec![name]))
+        (summary, Plan::new(vec![name]))
     } else if opts.changed {
         match suites::changed_paths(Path::new("."), opts.base.as_deref(), opts.head.as_deref()) {
             Ok((base, files)) => (
                 format!("{} changed paths (base {:.8})", files.len(), base),
-                Plan::new(affected_cargo_suites(&files)),
+                Plan::new(affected_checks(&files)),
             ),
             Err(err) => (
                 format!("invalid comparison base ({err}): all"),
@@ -1279,7 +1252,7 @@ pub fn run(opts: Options) -> Result<bool> {
         remaining.push(name);
     }
 
-    let runnable = Plan::for_checks(remaining);
+    let runnable = Plan::new(remaining);
     let ran = runnable.schedule(|id| {
         let digest = digests.get(id).copied();
         let deps_key = deps_keys.get(id).copied();

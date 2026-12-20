@@ -46,7 +46,7 @@ Build with `./crates/wc-dev/bootstrap.ps1`. The runner in `crates/wc-dev/target/
 
 ## Developer tools and tests
 
-- **Verification & lint:** `wc-dev verify`, `wc-dev cargo`, `wc-dev queue`, `tools/guard.py`, `crates/wc-dev/tests/repository.rs`
+- **Verification & lint:** `wc-dev verify`, `wc-dev cargo`, `wc-dev queue`, `tools/guard.py`, `wc-dev lint` (`crates/wc-dev/src/repository.rs`)
 - `wc-dev verify` runs the Lua scenarios in `crates/wowsim-core/tests/`, including the Agent, checklist and market suites. Channel tests live in `src/stream/channel/`. Navigation uses `crates/wc-nav/src/harness.rs`.
 - The first WoWSim consumer in a `wc-dev` run resolves the pack under the checkout's `target/wowsim`. The runner shares the directory with test binaries, Python and verification through `WC_WOWSIM_RUN`. `wowsim extract` prints that directory. Verification hashes only that pack.
 - The client assets depend on the active Forever build, Rust extractor, fixture lists, companion census and map tables. The simulator generates enums and font definitions under a separate key. A new pack hard-links unchanged files and retires superseded packs once no run or simulator holds them.

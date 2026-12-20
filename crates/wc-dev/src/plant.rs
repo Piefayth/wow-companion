@@ -626,7 +626,7 @@ fn repository(root: &Path) -> Result<blake3::Hash> {
 }
 
 /// Every path the patch reads or writes (`git apply --numstat -z`: a rename names both).
-fn patched(patch: &Path) -> Result<BTreeSet<String>> {
+pub(crate) fn patched(patch: &Path) -> Result<BTreeSet<String>> {
     let out = source::git_bytes(&["apply", "--numstat", "-z", &patch.to_string_lossy()])?;
     parse_numstat(&String::from_utf8(out)?)
 }
