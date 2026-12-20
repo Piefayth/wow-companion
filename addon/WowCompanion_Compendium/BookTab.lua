@@ -360,7 +360,10 @@ local function publish(ent, model, items, stop, facts)
 	local onMap = ent.place.kind == "map"
 	local onChart = ent.place.kind == "chart"
 	local mode = onMap and "map" or onChart and "chart" or ent.place.kind == "home" and "home" or "list"
-	if UI.wasMode ~= mode or UI.wasMouse ~= WC.Mouse() or UI.dockItems ~= model.items then
+	local bw, bh = UI.body:GetWidth(), UI.body:GetHeight()
+	local sizeChanged = bw > 0 and bh > 0 and (UI.laidW ~= bw or UI.laidH ~= bh)
+	if sizeChanged then UI.shift:SetSize(bw, bh) end
+	if sizeChanged or UI.wasMode ~= mode or UI.wasMouse ~= WC.Mouse() or UI.dockItems ~= model.items then
 		UI.dockItems = model.items
 		UI.wasMouse = WC.Mouse()
 		UI.wasMode = mode
@@ -424,7 +427,9 @@ local draw = WC.Perf.Wrap("Compendium", function()
 	cancelPaint()
 	if not (UI.page and UI.page:IsVisible()) then return end
 	local ent = nav:Top()
-	publish(ent, modelFor(ent))
+	local model = Store.press(modelFor, ent)
+	cancelPaint()
+	publish(ent, model)
 end)
 Compendium.BookRedraw = draw
 
@@ -840,10 +845,16 @@ function UI.attachSearch()
 end
 
 -- Measure the combinations available on the whole page. Spell catalogue
--- rows are doors and never expose a selection.
+-- rows are doors (no selection), and Market rows only ever offer Open.
 local function dockRows(width)
 	local p = nav:Top().place
 	if not UI.model or p.set == "spells" then return 0 end
+	if p.set == "market" then
+		for _, it in ipairs(UI.model.items) do
+			if Row.Kind(it, p.id) == "thing" and it.dest then return 1 end
+		end
+		return 0
+	end
 	local guide = p.kind == "thing" and P.thingOf(p.key)
 	local n = guide and 1 or 0
 	local seen = {}
@@ -869,6 +880,7 @@ end
 function UI.lay()
 	local W, H = UI.shift:GetWidth(), UI.shift:GetHeight()
 	if W <= 0 or H <= 0 then return end
+	UI.laidW, UI.laidH = W, H
 	local kind = nav:Top().place.kind
 	local full = kind == "map" or kind == "chart"
 	local left = kind == "home" and Rows.homeSplit(W) or split(W)
@@ -1039,6 +1051,7 @@ function UI.bindPage(p)
 	end)
 	UI.header.back:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	UI.body:SetScript("OnSizeChanged", function(_, width, height)
+		if width == UI.laidW and height == UI.laidH then return end
 		UI.shift:SetSize(width, height)
 		UI.lay()
 		dirty()
@@ -1085,7 +1098,10 @@ function UI.bindPage(p)
 	UI.since = UI.since or 0
 	local function foreground()
 		Map.refreshLive()
-		if UI.waiting and not Store.spent() then Rows.reserve() end
+		if UI.waiting and not Store.spent() and UI.reservedFrame ~= WC.WorkStats.frames then
+			UI.reservedFrame = WC.WorkStats.frames
+			Rows.reserve()
+		end
 		Map.fogMore()
 	end
 	if UI.reader then UI.reader.close() end

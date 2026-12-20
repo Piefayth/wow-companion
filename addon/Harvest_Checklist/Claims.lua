@@ -732,11 +732,12 @@ function Cl.ItemIds(pace)
 	return has
 end
 
-function Cl.QuestsOn(map, journal)
+function Cl.QuestsOn(map, seen)
 	local d = data()
 	local out = {}
 	for q, area in (d and d.zoneQuests and d.zoneQuests[map] or ""):gmatch("(%d+)@?(%d*)") do
-		if journal[tonumber(q)] or Cl.QuestSeen(tonumber(q)) then out[#out + 1] = { quest = tonumber(q), area = tonumber(area) } end
+		local id = tonumber(q)
+		if seen(id) or Cl.QuestSeen(id) then out[#out + 1] = { quest = id, area = tonumber(area) } end
 	end
 	return out
 end
