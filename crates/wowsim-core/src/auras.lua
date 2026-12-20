@@ -12,14 +12,12 @@ local function valid(enum,value)
     return false
 end
 
-local anchors, serial = {}, 0
+local serial = 0
 function C_UnitAuras.AddPrivateAuraAnchor(args)
     assert(type(args.unitToken)=="string" and type(args.auraIndex)=="number" and args.parent:IsObjectType("Frame"))
     serial=serial+1
-    anchors[serial]=args
     return serial
 end
-function C_UnitAuras.RemovePrivateAuraAnchor(id) anchors[id]=nil end
 
 local function element(slot, object, kind)
     assert(object:IsObjectType(kind),kind)

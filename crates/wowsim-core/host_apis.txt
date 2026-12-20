@@ -345,7 +345,6 @@ C_UnitAuras.GetAuraDataByAuraInstanceID
 C_UnitAuras.GetAuraDataByIndex
 C_UnitAuras.GetAuraDataBySpellName
 C_UnitAuras.GetPlayerAuraBySpellID
-C_UnitAuras.RemovePrivateAuraAnchor
 C_VignetteInfo.GetVignetteInfo
 C_VignetteInfo.GetVignettePosition
 C_VignetteInfo.GetVignettes
