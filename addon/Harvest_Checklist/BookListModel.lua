@@ -98,9 +98,6 @@ local function toLater() return LATER.key end
 local function claimsWaiting()
 	return not Store.mapsReady() and not (C.Ready() and Store.claimsFailed())
 end
-local function pendingRow()
-	return { { key = "pending", kind = "fact", name = Fmt.PENDING, quiet = true } }
-end
 
 -- A list of the things of one map: the player's (Nearby: nearest first, under "Within 100 yd",
 -- "Farther", "Spot not known") or another's (by name, a heading a part of the zone the game names
@@ -219,7 +216,7 @@ end
 local function haulList(ent)
 	local D = Src.Loot()
 	if not (D and D.Haul) then return { { note = "Tallies not loaded", key = "note" } }, false, "" end
-	if not C.Ready() then return pendingRow(), true, "" end
+	if not C.Ready() then return nil, true, "" end
 	local scope = (ent.filter or "all") == "all" and "session" or "all"
 	local out, sum = {}, { missing = 0 }
 	for _, r in ipairs(D.Haul(scope).runs) do
@@ -248,7 +245,7 @@ local function haulHere(map)
 	return { heading = "Your haul here", right = appraisal(sum, rows), key = "head:haul" }, rows, count
 end
 local function haulHereList(ent)
-	if not C.Ready() then return pendingRow(), true end
+	if not C.Ready() then return nil, true end
 	local head, rows = haulHere(ent.place.arg)
 	if not head then return { { note = "Gone", key = "note" } }, false end
 	local out = { head }
@@ -315,7 +312,7 @@ end
 -- shown until they have caught up after a reload (the page's status says what it waits on)
 local function zonesList(ent)
 	if claimsWaiting() or not FX.isZonesCaught() then
-		return pendingRow(), true
+		return nil, true
 	end
 	local pmap = player()
 	local counts = FX.zoneCounts(Store.entryOf)
@@ -653,13 +650,14 @@ local function hitRow(row)
 	if it.resolve then it.resolve(it); it.resolve = nil end
 	for k,v in pairs(it) do row[k] = v end
 end
-local function findRows(ent, out, search, result, prevItems)
+local function findRows(ent, search, result, prevItems)
+	local out = ent.items
 	-- Keep the previous list visible until the new query publishes.
 	if result.query == nil or result.query == "" then
 		if prevItems and #prevItems > 1 then
 			for i = 2, #prevItems do out[#out + 1] = prevItems[i] end
 		else
-			out[#out + 1] = { key = "pending", kind = "fact", name = Fmt.PENDING, quiet = true }
+			Fmt.placeholder(ent)
 		end
 		return
 	end
@@ -685,8 +683,8 @@ local function findRows(ent, out, search, result, prevItems)
 	local heading = whole and "Matches" or "Matches so far"
 	for _, it in ipairs(grouped(items, o, { { key = "hits", name = heading } })) do out[#out + 1] = it end
 	if result.n == 0 then
-		out[#out + 1] = whole and { note = "0 matches", key = "note" }
-			or { key = "pending", kind = "fact", name = Fmt.PENDING, quiet = true }
+		if whole then out[#out + 1] = { note = "0 matches", key = "note" }
+		else Fmt.placeholder(ent) end
 	end
 	if (result.top.count or 0) > #result.top then page(1, "Next results") end
 end
@@ -727,23 +725,20 @@ function List.resolve(spec)
 	return row
 end
 -- Reference lists stay on the page. Layout visits only the rows it needs.
-local function thingList(ent)
-	local key = ent.place.key
+local function thingModel(ent)
+	local sections = List.sectionsOf(ent.place.key, ent.links, ent.place.to)
+	if not sections or #sections == 0 and not C.Ready() then
+		return Fmt.placeholder({ items = {}, waiting = true })
+	end
 	local out = {}
-	-- (nil while what it is made of is made: the page's status says so)
-	local sections = List.sectionsOf(key, ent.links, ent.place.to)
-	if not sections then return pendingRow(), true end
 	for _, s in ipairs(sections) do
 		local part = s.part or s.way
 		out[#out + 1] = WC.Row.Block { heading = s.label, part = part, right = s.right,
 			key = "head:" .. (part or s.rows[1] and s.rows[1].key or #out+1), cols = s.cols }
 		for _, r in ipairs(s.rows) do out[#out + 1] = r end
 	end
-	if #out == 0 then
-		if not C.Ready() then return pendingRow(), true end
-		out[1] = { note = "Nothing more known", key = "note" }
-	end
-	return out, false
+	if #out == 0 then out[1] = { note = "Nothing more known", key = "note" } end
+	return { items = out, waiting = false }
 end
 
 local function homeFacts(state, todo)
@@ -792,7 +787,7 @@ end
 local function searchModel(ent, search, answer, prevItems)
 	local result = { items = {homeField(search)}, homeFacts = ent.homeFacts or homeFacts(), after = ent.after,
 		order = ent.order, query = ent.query, reorder = ent.reorder or answer.rerank }
-	findRows(result, result.items, search, answer, prevItems)
+	findRows(result, search, answer, prevItems)
 	result.waiting = (answer.job ~= nil or not FX.isBuilt()) or nil
 	return result
 end
@@ -1036,10 +1031,7 @@ local function model(ent)
 		local items = place.items or List.of(place.from).items
 		return { items = items, map = true }
 	end
-	if place.kind == "thing" then
-		local items, waiting = thingList(ent)
-		return { items = items, waiting = waiting }
-	end
+	if place.kind == "thing" then return thingModel(ent) end
 	if place.kind == "chart" then return { items = {}, chart = true } end
 	local set = place.set
 	local items, waiting, right, claimsPending
@@ -1212,20 +1204,22 @@ local function model(ent)
 		end
 	end
 	if set == "zone" then items = zoneRows(ent, items) end
-	items = items or {}
-	if (waiting or claimsPending) and #items == 0 then
-		items = pendingRow()
+	local result = { items = items or {}, chips = chips, chip = ent.filter or "all", waiting = waiting,
+		claimsPending = claimsPending or nil, right = right }
+	if #result.items == 0 then
+		if waiting or claimsPending then
+			Fmt.placeholder(result)
+		else
+			result.items[1] = { key = "empty", note = set == "todo" and "No quests to take or turn in here."
+				or chips and "Nothing in this view. Choose another filter." or "Nothing recorded here yet." }
+		end
 	end
 	local rows = 0
-	for _, it in ipairs(items) do
+	for _, it in ipairs(result.items) do
 		if not (it.heading or it.note) then rows = rows + 1 end
 	end
-	if #items == 0 and not waiting and not claimsPending then
-		items[1] = { key = "empty", note = set == "todo" and "No quests to take or turn in here."
-			or chips and "Nothing in this view. Choose another filter." or "Nothing recorded here yet." }
-	end
-	return { items = items, chips = chips, chip = ent.filter or "all", waiting = waiting,
-		claimsPending = claimsPending or nil, count = not claimsPending and rows or nil, right = right }
+	result.count = not claimsPending and rows or nil
+	return result
 end
 
 function List.rowsOf(ent, e)
@@ -1309,18 +1303,14 @@ local function keepField(held, ent)
 	held.chip, held.waiting = ent.filter or "all", true
 	return held
 end
-local function coldItems(ent)
+local function coldField(ent)
 	local place = ent.place
 	if place.set == "spells" or (place.set == "recipes" and place.arg) then
 		local typed = ent.find or ""
 		local key = place.set == "spells" and "spells:find" or "recipes:find"
 		local hint = place.set == "spells" and "Search spells" or ("Search " .. (place.name or "recipes"))
-		return {
-			{ key = key, name = typed ~= "" and typed or hint, kind = "field", widget = { type = "search" }, placeholder = typed == "", asked = typed ~= "" },
-			{ key = "pending", kind = "fact", name = Fmt.PENDING, quiet = true },
-		}
+		return { key = key, name = typed ~= "" and typed or hint, kind = "field", widget = { type = "search" }, placeholder = typed == "", asked = typed ~= "" }
 	end
-	return pendingRow()
 end
 local function buildModel(ent, links, prevItems)
 	local reader = Store.reader()
@@ -1361,8 +1351,8 @@ function List.prepare(ent,links,reader)
 	local place = q.place
 	local home = place.kind=="home" and not FX.asked(reader.search)
 	if not home and (not (q.tx and q.tx.restored) or place.kind=="chart" or place.kind=="map" or place.kind=="home") then
-		local prevItems = q.held and q.held.items or q.last and q.last.items or nil
-		local res = Store.read(reader, buildModel, ent, links, prevItems)
+		local prev = q.held or q.last
+		local res = Store.read(reader, buildModel, ent, links, prev and not prev.placeholder and prev.items or nil)
 		q.last = res
 		return res
 	end
@@ -1439,6 +1429,6 @@ function List.prepare(ent,links,reader)
 		reader.awaited = q.skeleton.awaited
 		return q.skeleton
 	end
-	return { items = coldItems(ent), chips = staticChips(place), chip = ent.filter or "all",
-		waiting = true, pendingModel = true, awaited = {}, wants = { items = {}, spells = {}, quests = {}, npcs = {} } }
+	return Fmt.placeholder({ items = { coldField(ent) }, chips = staticChips(place), chip = ent.filter or "all",
+		waiting = true, pendingModel = true, awaited = {}, wants = { items = {}, spells = {}, quests = {}, npcs = {} } })
 end

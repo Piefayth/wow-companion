@@ -741,13 +741,21 @@ function scaleRestore()
     assert(not X.cachedPosting("byMap", 77), "opened an unrelated map list")
     assert(elapsed + n <= 6 and reads < 30, table.concat({elapsed, n, reads}, ","))
     assert(emptyYields == 0, "empty yields before scale ready: " .. tostring(emptyYields))
+    local deferred = false
     for _, place in ipairs({P.thing("item:159"), P.list("zone", 77, "Remote")}) do
         local before = count
         U.push(place)
         assert(count == before, place.id .. " decoded " .. (count - before) .. " blocks during push")
-        untilDone(function() return not U.model.pendingModel end)
+        untilDone(function()
+            if not U.model.pendingModel then return true end
+            deferred = true
+            assert(U.model.placeholder, "unbuilt page reported content")
+            assert(not U.motion:IsActive() and U.shift:GetAlpha() == 1, "placeholder spent the slide")
+        end)
         assert(#WowCompanionCompendium.BookList.items() > 0 and WowCompanionCompendium.BookNav:Top().place.id == place.id and not C.LoadLog.jobError)
+        assert(U.motion:IsActive() and U.shift.ox > 0 and U.shift:GetAlpha() < 1, place.id .. " arrived without a slide")
     end
+    assert(deferred, "expected a cold page to wait for its model")
     TICK = step
 end
 

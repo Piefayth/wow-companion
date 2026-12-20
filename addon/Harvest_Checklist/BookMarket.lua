@@ -403,15 +403,14 @@ function MK.list(place, filter, heldRow, marketRow)
 		if #out == 0 then out[1] = { note = "None of yours read", key = "note" } end
 		return out, false, ("%s   %s"):format(MK.house(), MK.ago(latest.taken))
 	end
-	-- its rows not made yet: step within the active press slice, else retain prior rows (SWR) or show a placeholder
+	-- Keep the previous rows if the new view outlasts the press slice.
 	if not MK.queue then MK.queue = Mk.Items(MK.house()) end
 	local made = MK.made[filter]
 	if not made and marketRow and Store.sliceLeft() then
 		if MK.work(place, filter, marketRow) then made = MK.made[filter] end
 	end
 	if not made then
-		local held = MK.staleMade and MK.staleMade[filter]
-		return held or { { key = "pending", kind = "fact", name = Fmt.PENDING or "…", quiet = true } }, true
+		return MK.staleMade and MK.staleMade[filter], true
 	end
 	return made, false, ("%s   %s"):format(MK.house(), MK.ago(latest.taken))
 end

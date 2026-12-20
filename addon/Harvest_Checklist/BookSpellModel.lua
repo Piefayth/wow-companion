@@ -311,20 +311,18 @@ function M.list(ent)
 				chips = chips, chip = filter, clear = text ~= "", failed = true }
 		end
 	end
-	local shown = items
-	if not shown then
-		if held and #held > 0 then
-			if held[1] and held[1].kind == "field" then
-				held[1].name = text ~= "" and text or "Search spells"
-				held[1].placeholder, held[1].asked = text == "", text ~= ""
-			end
-			shown = held
-		else
-			shown = { field(text), { key = "pending", kind = "fact", name = Fmt.PENDING or "…", quiet = true } }
-		end
-	end
-	return { items = shown, waiting = not items, chips = chips, chip = filter,
+	local model = { items = items or held, waiting = not items, chips = chips, chip = filter,
 		clear = text ~= "", count = items and items.count }
+	if items then return model end
+	if not held or #held == 0 then
+		model.items = { field(text) }
+		return Fmt.placeholder(model)
+	end
+	if held[1].kind == "field" then
+		held[1].name = text ~= "" and text or "Search spells"
+		held[1].placeholder, held[1].asked = text == "", text ~= ""
+	end
+	return model
 end
 
 -- Counts are combat-log events. A start need not succeed and a live
