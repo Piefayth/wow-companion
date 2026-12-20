@@ -29,6 +29,7 @@ pub fn linked<T>(
         extra.push(path);
     }
     with_session(&pack::Pack::load(root, &extra)?, |s| {
+        wowsim_core::offline::public_player(s.sim)?;
         s.sim.exec_host(r#"
             WowCompanion_Build="sim"
             WowCompanionLinkDB={mailOwner=UnitGUID("player")}

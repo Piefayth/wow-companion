@@ -5,6 +5,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/count.h");
     println!("cargo:rerun-if-changed=src/record.h");
     println!("cargo:rerun-if-changed=src/blocks.h");
+    println!("cargo:rerun-if-changed=src/secrets.h");
     // lua-src exposes its compiled library and public headers only. Locate the
     // locked sources through Cargo, including when using a vendored registry.
     let data = cargo_metadata();
@@ -146,7 +147,7 @@ fn main() {
     edit(
         "lstate.h",
         "stringtable strt;",
-        "stringtable strt; unsigned int serial; struct { lua_Number clock, ours, api, blocks; int active, profile, clock_on; } counts;",
+        "stringtable strt; unsigned int serial; int secure; struct { lua_Number clock, ours, api, blocks; int active, profile, clock_on; } counts;",
     );
     edit(
         "lstate.h",
@@ -166,7 +167,7 @@ fn main() {
     edit(
         "lstate.cpp",
         "L->tt = LUA_TTHREAD;",
-        "L->tt = LUA_TTHREAD; L->hash = g->serial = 0;\n\
+        "L->tt = LUA_TTHREAD; L->hash = g->serial = g->secure = 0;\n\
          g->slices = NULL; g->nslices = 0;\n\
          g->cov_seen = NULL; g->cov_size = g->recording = 0;\n\
          g->counts.active = g->counts.profile = g->counts.clock_on = 0;\n\
@@ -197,6 +198,74 @@ fn main() {
         "  cl = luaF_newLclosure(L, tf->nups, hvalue(gt(L)));",
         "  if (G(L)->recording) { unsigned int slot = 0; wowsim_index(tf, slot); }\n  cl = luaF_newLclosure(L, tf->nups, hvalue(gt(L)));",
     );
+    // TValue copies (including table slots and upvalues) copy the whole tag.
+    // Constructors overwrite it. GC and type dispatch see only the Lua type.
+    edit(
+        "lobject.h",
+        "#define ttype(o)\t((o)->tt)",
+        "#define SECRET_BIT 0x100\n#define issecret(o) ((o)->tt & SECRET_BIT)\n#define ttype(o) ((o)->tt & ~SECRET_BIT)",
+    );
+    edit(
+        "lobject.h",
+        "#define setttype(obj, tt) (ttype(obj) = (tt))",
+        "#define setttype(obj, tag) ((obj)->tt = (tag))",
+    );
+    edit(
+        "lstate.h",
+        "#define G(L)\t(L->l_G)",
+        "#define G(L)\t(L->l_G)\n#define checksecret(L,o,op) do { if (issecret(o) && !G(L)->secure) luaG_runerror(L, \"attempt to \" op \" a secret value\"); } while (0)",
+    );
+    for (op, values, action) in [
+        ("NOT", "RB(i)", "test"),
+        ("TEST", "ra", "test"),
+        ("TESTSET", "RB(i)", "test"),
+        ("EQ", "RKB(i) RKC(i)", "compare"),
+        ("LE", "RKB(i) RKC(i)", "compare"),
+        ("UNM", "RB(i)", "perform arithmetic on"),
+        ("LEN", "RB(i)", "get length of"),
+        ("FORPREP", "ra ra+1 ra+2", "perform arithmetic on"),
+    ] {
+        let case = format!("case OP_{op}: {{");
+        let mut guarded = case.clone();
+        for value in values.split_whitespace() {
+            guarded.push_str(&format!("\n        guard({value}, \"{action}\");"));
+        }
+        edit("lvm.cpp", &case, &guarded);
+    }
+    edit(
+        "lvm.cpp",
+        "#define arith_op(op,tm) {",
+        "#define guard(o,op) do { if (issecret(o)) Protect(checksecret(L,o,op)); } while (0)\n\
+         #define arith_op(op,tm) { \\\n        guard(RKB(i), \"perform arithmetic on\"); guard(RKC(i), \"perform arithmetic on\");",
+    );
+    for op in ["gettable", "settable"] {
+        let start = format!("void luaV_{op} (lua_State *L, const TValue *t, TValue *key, StkId val) {{");
+        edit("lvm.cpp", &start, &format!("{start}\n  checksecret(L, key, \"index with\");"));
+    }
+    edit(
+        "lvm.cpp",
+        "void luaV_concat (lua_State *L, int total, int last) {",
+        "void luaV_concat (lua_State *L, int total, int last) {\n  for (int i = 0; i < total; ++i) checksecret(L, L->base + last - i, \"concatenate\");",
+    );
+    for (line, value, op) in [
+        ("setobj2s(L, L->top - 1, luaH_get(hvalue(t), L->top - 1));", "L->top-1", "index with"),
+        ("setobj2t(L, luaH_set(L, hvalue(t), L->top-2), L->top-1);", "L->top-2", "index with"),
+        ("more = luaH_next(L, hvalue(t), L->top - 1);", "L->top-1", "index with"),
+        ("return !l_isfalse(o);", "o", "test"),
+    ] {
+        edit("lapi.cpp", line, &format!("checksecret(L, {value}, \"{op}\");\n  {line}"));
+    }
+    for line in ["return (o1 == luaO_nilobject", "i = (o1 == luaO_nilobject || o2 == luaO_nilobject) ? 0 : equalobj"] {
+        edit("lapi.cpp", line, &format!("checksecret(L, o1, \"compare\"); checksecret(L, o2, \"compare\");\n  {line}"));
+    }
+    edit("lvm.cpp", "if (!ttisnil(cb))", "guard(cb, \"test\");\n        if (!ttisnil(cb))");
+    edit(
+        "lvm.cpp",
+        "int luaV_lessthan (lua_State *L, const TValue *l, const TValue *r) {",
+        "int luaV_lessthan (lua_State *L, const TValue *l, const TValue *r) {\n  checksecret(L, l, \"compare\"); checksecret(L, r, \"compare\");",
+    );
+    edit("lbaselib.cpp", "static const luaL_Reg base_funcs[] = {", include_str!("src/secrets.h"));
+
     // Reentry covers calls, returns, tail calls and coroutine resumes. Charge the
     // innermost named scope once, without a profiler callback on each instruction.
     edit(

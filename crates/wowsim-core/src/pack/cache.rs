@@ -260,7 +260,7 @@ fn resolve() -> Result<(PathBuf, File)> {
     if let Some(active) = selected(run.as_deref())? {
         return Ok(active);
     }
-    let cache = crate::offline::addon().parent().unwrap().join("target/wowsim");
+    let cache = super::worktree().join("target/wowsim");
     publish(&std::path::absolute(cache)?, run.as_deref())
 }
 

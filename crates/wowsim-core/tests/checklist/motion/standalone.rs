@@ -41,6 +41,7 @@ fn client() -> Game {
         })
     });
     let mut g = Game(pack::assemble(tree, Assets::default(), &items, &json!({})).unwrap());
+    wowsim_core::offline::public_player(&mut g.0).unwrap();
     g.0.exec_host(include_str!("../../../src/session.lua"), "@session.lua")
         .unwrap();
     g.0.manage_addons(&Path::new(ROOT).join("addon"), &[], Default::default())

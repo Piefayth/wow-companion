@@ -1,6 +1,5 @@
 -- One state per runtime. Dispatch always uses the current script followed by its hooks.
 FRAMES, SHOWN, LEAKS = {}, {}, {}
-SECRET_MADE = false
 local rawget = rawget
 local focus, elapsed, timers = nil, 0, {}
 function TRIGGER(f, key, ...)
@@ -1591,23 +1590,12 @@ local methods = {
 		TRIGGER(s, "PostClick", button, down)
 	end,
 }
--- a secret value handed to a frame (text, texture, rotation...) is one the addon never turned
--- into unknown (Game.lua's job): kept, and failed by the test (LEAKS)
-local rawtype, getmetatable, select = type, getmetatable, select
-local function leak(k, a, b, ...)
-	-- (none to leak until SECRETS has made one: a world that hides nothing makes none)
-	if not SECRET_MADE then return end
-	if rawtype(a) == "table" and getmetatable(a) == SECRET_MT then LEAKS[#LEAKS + 1] = k end
-	if rawtype(b) == "table" and getmetatable(b) == SECRET_MT then LEAKS[#LEAKS + 1] = k end
-	for i = 1, select("#", ...) do
-		local v = (select(i, ...))
-		if rawtype(v) == "table" and getmetatable(v) == SECRET_MT then LEAKS[#LEAKS + 1] = k end
-	end
-end
+-- The checklist expects its renderer to receive only public values.
+local hasSecrets = hasanysecretvalues
 for k, fn in pairs(methods) do
 	if k:match("^Set") or k == "AddLine" then
 		methods[k] = function(s, ...)
-			leak(k, ...)
+			if hasSecrets(...) then LEAKS[#LEAKS + 1] = k end
 			return fn(s, ...)
 		end
 	end
@@ -1624,7 +1612,9 @@ local inert = [[
 	SetMaxBytes SetTextInsets SetNumeric
 ]]
 for k in inert:gmatch("%S+") do
-	if not methods[k] and Known(k) then methods[k] = function(_, ...) leak(k, ...) end end
+	if not methods[k] and Known(k) then
+		methods[k] = function(_, ...) if hasSecrets(...) then LEAKS[#LEAKS + 1] = k end end
+	end
 end
 -- Enable and Disable go through the methods table's SetEnabled (guarded by the combat model),
 -- never a SetEnabled field an addon set on its frame

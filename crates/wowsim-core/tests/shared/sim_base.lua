@@ -16,14 +16,6 @@ if not EnumerateFrames then
 	end
 end
 
--- WoW 12.1 / Forever 1.60.1 secret-value engine predicates
-issecretvalue = issecretvalue or function() return false end
-issecrettable = issecrettable or function() return false end
-canaccessvalue = canaccessvalue or function() return true end
-canaccesstable = canaccesstable or function() return true end
-canaccessobject = canaccessobject or function() return true end
-scrubsecretvalues = scrubsecretvalues or function(...) return ... end
-
 -- WoW's Lua 5.1 engine forwards extra arguments through xpcall(fn, err, ...), unlike stock Lua 5.1.
 do
 	local raw_xpcall = xpcall
@@ -262,11 +254,6 @@ function LoggingCombat(on)
 	if on ~= nil then SIM_COMBAT_LOG = not not on end
 	return SIM_COMBAT_LOG == true
 end
-C_RestrictedActions = {
-	IsAddOnRestrictionActive = function(kind)
-		return LOCKDOWN == true and kind == Enum.AddOnRestrictionType.Combat
-	end,
-}
 C_Traits = {
 	GetConfigIDByTreeID = function() return nil end,
 	GetNodeInfo = function() return nil end,
@@ -1625,7 +1612,7 @@ do
 		GetNumActiveChannels = function() return 0 end,
 		GetNumReservedChatWindows = function() return 3 end,
 		IsValidChatLine = function() return false end,
-		InChatMessagingLockdown = function() return false end,
+		InChatMessagingLockdown = C_ChatInfo.InChatMessagingLockdown,
 		AreOutgoingAddonChatMessagesRestricted = function() return false end,
 		CanPlayerSpeakLanguage = function() return true end,
 		ReplaceIconAndGroupExpressions = function(s) return tostring(s or "") end,
@@ -1721,17 +1708,6 @@ do
 		return names[id] or "Normal", gtype, (id == 2 or id == 15), false, (id == 16 or id == 23), false, nil, false, 5
 	end
 end
-C_Secrets = {
-	HasSecretRestrictions = function() return false end,
-	CanCompareUnitTokens = function() return true end,
-	ShouldUnitIdentityBeSecret = function() return false end,
-	ShouldAurasBeSecret = function() return false end,
-	ShouldCooldownsBeSecret = function() return false end,
-	ShouldSpellCooldownBeSecret = function() return false end,
-	ShouldUnitHealthMaxBeSecret = function() return false end,
-	ShouldUnitPowerBeSecret = function() return false end,
-	ShouldUnitSpellCastBeSecret = function() return false end,
-}
 C_NamePlate = { GetNamePlateForUnit = function() return nil end }
 C_NamePlateManager = { IsNamePlateUnitBehindCamera = function() return false end }
 

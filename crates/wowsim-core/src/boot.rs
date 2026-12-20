@@ -475,7 +475,7 @@ mod tests {
             .join("../../addon/WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf");
         let bytes = crate::record::read(&path)?;
         let font = ab_glyph::FontArc::try_from_vec(bytes).unwrap();
-        let mut sim = Simulator::new(Tree::new(100, 100, Fonts::new(font)), Assets::default(), &[])?;
+        let mut sim = crate::pack::simulator(Tree::new(100, 100, Fonts::new(font)), Assets::default(), &[])?;
         sim.exec("C_AddOns, log, events = {}, {}, {}")?;
         let l = sim.raw_state();
         unsafe {

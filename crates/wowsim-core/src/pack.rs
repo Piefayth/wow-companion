@@ -32,6 +32,14 @@ fn add_art(art: &mut Assets, dir: &Path) -> Result<()> {
 
 pub use cache::cache_dir;
 
+pub(crate) fn worktree() -> &'static Path {
+    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+}
+
+pub fn simulator(tree: Tree, art: Assets, items: &[Value]) -> crate::lua_ffi::Result<Simulator> {
+    Simulator::new(tree, art, items, ui::declaration)
+}
+
 fn font(cache: &Path, name: &str) -> Result<ab_glyph::FontArc> {
     let path = cache.join("fonts").join(name);
     Ok(ab_glyph::FontArc::try_from_vec(crate::record::read(&path)?)?)
@@ -77,7 +85,7 @@ fn assets(root: &Path, extra: &[PathBuf], cache: &Path) -> Result<(Fonts, Assets
 pub fn load_headless(maps: BTreeMap<u32, crate::tree::Map>) -> Result<Simulator> {
     let mut tree = Tree::new(0, 0, Fonts::default());
     tree.world.maps = maps;
-    let mut sim = Simulator::new(tree, Assets::default(), &[])?;
+    let mut sim = simulator(tree, Assets::default(), &[])?;
     sim.exec_host("function print(...) end", "@print")?;
     Ok(sim)
 }
@@ -161,7 +169,7 @@ impl Pack {
 
 /// The simulator a `wowsim` session runs: the host, the art pack's map answers, a silent print.
 pub fn assemble(tree: Tree, art: Assets, items: &[Value], art_data: &Value) -> Result<Simulator> {
-    let mut sim = Simulator::new(tree, art, items)?;
+    let mut sim = simulator(tree, art, items)?;
     sim.call_host_chunk_json(include_str!("art.lua"), "@art.lua", art_data)?;
     sim.exec_host("function print(...) end", "@print")?;
     Ok(sim)

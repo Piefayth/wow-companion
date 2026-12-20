@@ -144,6 +144,26 @@ fn point(s: &str) -> Result<Point, String> {
         .ok_or_else(|| format!("bad point {s}"))
 }
 
+// Register each constructible widget with its base and the interface it adds.
+const WIDGETS: &[(Kind, &str, Option<&str>)] = {
+    use Kind::*;
+    &[
+        (Frame, "ScriptRegion", Some("SimpleFrameAPI")),
+        (Button, "Frame", Some("SimpleButtonAPI")),
+        (CheckButton, "Button", Some("SimpleCheckboxAPI")),
+        (ItemButton, "Button", None),
+        (EditBox, "Frame", Some("SimpleEditBoxAPI")),
+        (ScrollFrame, "Frame", Some("SimpleScrollFrameAPI")),
+        (Slider, "Frame", Some("SimpleSliderAPI")),
+        (StatusBar, "Frame", Some("SimpleStatusBarAPI")),
+        (Cooldown, "Frame", Some("FrameAPICooldown")),
+        (GameTooltip, "Frame", Some("FrameAPITooltip")),
+        (Texture, "TextureBase", Some("SimpleTextureAPI")),
+        (FontString, "Region", Some("SimpleFontStringAPI")),
+        (Line, "TextureBase", Some("SimpleLineAPI")),
+    ]
+};
+
 unsafe extern "C-unwind" fn new_widget(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
@@ -151,25 +171,10 @@ unsafe extern "C-unwind" fn new_widget(l: *mut lua_State) -> c_int {
             let name = ffi::opt_string(l, 2)?;
             let parent = opt_node(l, 3)?;
             let protected = ffi::arg_bool(l, 4);
-            use Kind::*;
-            let k = [
-                Frame,
-                Button,
-                CheckButton,
-                ItemButton,
-                EditBox,
-                ScrollFrame,
-                Slider,
-                StatusBar,
-                Cooldown,
-                GameTooltip,
-                Texture,
-                FontString,
-                Line,
-            ]
-            .into_iter()
-            .find(|k| format!("{k:?}").eq_ignore_ascii_case(&kind))
-            .ok_or_else(|| format!("unknown widget {kind}"))?;
+            let &(k, _, _) = WIDGETS
+                .iter()
+                .find(|(k, _, _)| format!("{k:?}").eq_ignore_ascii_case(&kind))
+                .ok_or_else(|| format!("unknown widget {kind}"))?;
             let id = with_tree_mut(l, |t| {
                 let id = t.create(k, name, parent);
                 t.nodes[id].protected = protected;
@@ -1417,8 +1422,7 @@ unsafe extern "C-unwind" fn gradient_raw(l: *mut lua_State) -> c_int {
     }
 }
 
-/// Install widget metatables, globals (`UIParent`, `NewWidget`, `GetCurrentKeyBoardFocus`,
-/// `ScreenFingerprint`), and leave the `methods` table on top of the Lua stack.
+/// Install widget metatables and globals, leaving methods and classes for widgets.lua.
 pub(crate) unsafe fn install(l: *mut lua_State) {
     unsafe {
         // Handle metatable: forwards __index/__newindex to per-handle fenv table.
@@ -1431,7 +1435,6 @@ pub(crate) unsafe fn install(l: *mut lua_State) {
         ffi::lua_newtable(l);
         ffi::lua_setfield(l, LUA_REGISTRYINDEX, HANDLES_KEY.as_ptr());
 
-        // Methods table (left on top of stack on return).
         ffi::lua_newtable(l);
         let m = ffi::lua_gettop(l);
 
@@ -1563,5 +1566,6 @@ pub(crate) unsafe fn install(l: *mut lua_State) {
         for &(name, func) in methods {
             ffi::set_field_cfunc(l, m, name, func);
         }
+        ffi::push_json(l, &serde_json::json!(WIDGETS));
     }
 }

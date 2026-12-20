@@ -114,6 +114,7 @@ enum Command {
 }
 
 pub(crate) fn boot_populated(s: &mut Session, size: &str) -> Result<()> {
+    wowsim_core::offline::public_player(s.sim)?;
     s.run(&json!({"op": "boot", "fixtures": s.pack.fixtures()}))?;
     s.run(&json!({"op": "size", "size": size}))?;
     s.settle_ui()
