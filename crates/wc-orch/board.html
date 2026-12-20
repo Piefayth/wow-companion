@@ -20,6 +20,7 @@
   @media (pointer: coarse) { :root { --tap: 44px; } }
   * { box-sizing: border-box; }
   html { -webkit-text-size-adjust: 100%; }
+  html, #sheet { scrollbar-gutter: stable; }
   body {
     margin: 0; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     background: var(--bg); color: var(--text); -webkit-tap-highlight-color: transparent;
@@ -34,20 +35,17 @@
   }
   @media (hover: hover) { button:hover { border-color: #3a4659; } }
   button:disabled { opacity: .5; cursor: progress; }
-  /* A press shows on touch-down (iOS needs the touchstart listener in the script); aria-busy, set only by syncBusy, marks the
-     press or card open still being carried out. Busy text uses text-fill-color, which no variant sets, so every button hides its label the same way. */
+  /* Keep the label in layout while syncBusy shows the spinner. */
   button:active:not(:disabled) { transform: scale(.96); filter: brightness(1.3); }
   .card:active:not(:has(button:active, textarea:active)), .row:active:not(:has(button:active)),
   .say:active, summary:active { background: var(--line-soft); }
   .thumb img:active, .out-img:active { filter: brightness(1.3); }
   button[aria-busy=true] { opacity: 1; -webkit-text-fill-color: transparent; position: relative; }
-  [aria-busy=true]::after {
+  body[inert]::after, [aria-busy=true]::after {
     content: ""; position: absolute; inset: 0; margin: auto; width: 16px; height: 16px; border-radius: 50%;
     border: 2px solid var(--faint); border-top-color: var(--text); animation: spin .7s linear infinite;
   }
   .row[aria-busy=true]::after { inset: 0 16px 0 auto; }
-  .rel-row[aria-busy=true]::after { position: static; flex: none; }
-  .loading { position: relative; min-height: 96px; }
   @keyframes spin { to { transform: rotate(360deg); } }
   button.primary { background: #1e3a5f; border-color: #2f5b8f; }
   button.ok { background: #163b2d; border-color: #25664b; color: var(--green-t); }
@@ -147,14 +145,10 @@
   }
   .sec-head button { min-height: 28px; padding: 0 10px; font-size: 12px; }
   .drop-on { outline: 2px dashed var(--blue); outline-offset: -4px; }
-  dialog.lightbox { max-width: 96vw; width: auto; max-height: 94vh; background: var(--sunk); }
-  .lb-img { display: block; max-width: 92vw; max-height: calc(90vh - 64px); object-fit: contain; margin: 0 auto; }
-  @media (max-width: 680px) {
-    dialog.lightbox { width: 100vw; max-width: none; height: 100dvh; max-height: none; }
-    .lb-img { max-width: 100vw; max-height: calc(100dvh - 72px); }
-  }
 
   /* ---- Board ---- */
+  /* Counts and the banners above the columns arrive together in the first snapshot. */
+  body[inert] .tabs, body[inert] .board { visibility: hidden; }
   .board {
     display: grid; gap: 16px; padding: 16px; align-items: start;
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -222,17 +216,8 @@
     background: var(--raised); border: 1px solid var(--line); border-top-color: var(--line-soft);
     padding: 12px 16px; cursor: pointer; min-width: 0; position: relative; overflow: hidden;
   }
-  .row.blocked { background: var(--surface); }
-  .row.blocked::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--amber); }
+  .row[data-op] { padding-right: calc(16px + var(--tap)); }
   @media (hover: hover) { .card:hover, .row:hover { background: #1a2029; } }
-  .q-deps { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 8px; }
-  .q-dep { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-  .q-dep-k { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); }
-  .q-dep.is-blocker .q-dep-k { color: var(--amber-t); }
-  .q-dep-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-  .q-dep-list li { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 12px; line-height: 1.35; }
-  .q-dep-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #c8d3e4; }
-  .q-dep-s { margin-left: auto; flex: none; font-size: 11px; font-weight: 600; white-space: nowrap; }
   .row + .row { border-top-width: 1px; margin-top: -1px; }
   :not(.row) + .row, .row:first-child { border-top-color: var(--line); border-radius: 12px 12px 0 0; }
   .row:last-child, .row:has(+ :not(.row)) { border-radius: 0 0 12px 12px; margin-bottom: 12px; }
@@ -244,6 +229,7 @@
   .meta .att-cnt { flex: none; white-space: nowrap; font-size: 11px; color: var(--blue-t); }
   .meta .state { margin-left: auto; flex: none; font-weight: 600; white-space: nowrap; }
   .meta .dur { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .meta.why { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pri { flex: none; font-size: 11px; font-weight: 700; letter-spacing: .02em; }
   .p0 { color: var(--red-t); } .p1 { color: var(--amber-t); } .p2 { color: var(--blue-t); }
   .p3 { color: var(--purple-t); } .p4 { color: var(--muted); }
@@ -288,16 +274,17 @@
   .out-head .mono { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
   .out-head a { color: var(--blue-t); text-decoration: none; font-weight: 600; flex: none; }
   @media (hover: hover) { .out-head a:hover { text-decoration: underline; } }
-  .out-md-body { padding: 16px; color: #d8e1ee; }
-  .out-code { margin: 0; padding: 12px 16px; font-family: var(--mono); font-size: 12px; line-height: 1.5; color: #d8e1ee; overflow: auto; max-height: 360px; white-space: pre; }
-  .out-img-wrap { padding: 12px; display: flex; justify-content: center; background: var(--bg); }
-  .out-img { display: block; max-width: 100%; height: auto; border-radius: 6px; cursor: pointer; }
+  .out-file > :is(.out-md-body, .out-code, .out-img) { height: min(var(--preview-limit), 50dvh); }
+  .out-md-body { padding: 16px; color: #d8e1ee; overflow: auto; }
+  .out-code { margin: 0; padding: 12px 16px; font-family: var(--mono); font-size: 12px; line-height: 1.5; color: #d8e1ee; overflow: auto; white-space: pre; }
+  .out-img { display: block; width: 100%; padding: 12px; object-fit: scale-down; background: var(--bg); cursor: pointer; }
   .out-frame { display: block; width: 100%; height: 520px; border: 0; background: #fff; }
   .ev-outputs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
   .ev-outputs button { min-height: 24px; padding: 0 8px; font-size: 11px; font-weight: 600; color: var(--blue-t); }
 
   .callout { border-radius: 10px; padding: 12px 16px; border: 1px solid; margin-top: 12px; }
   .callout .md { font-size: 13px; }
+  .callout > pre { max-height: var(--preview-limit); }
   .callout.ask { background: #24151a; border-color: #52262e; color: #ffd4d4; }
   .callout.warn { background: #2a2111; border-color: #5c4720; color: #ffe0a3; }
   .callout.you { background: #12231c; border-color: #234c3b; color: #c9f5e2; }
@@ -317,10 +304,13 @@
   /* ---- Sheet ---- */
   dialog {
     background: var(--surface); color: var(--text); border: 1px solid var(--line);
-    border-radius: 14px; max-width: 720px; width: 94vw; max-height: 90vh; padding: 0;
+    border-radius: 14px; max-width: 720px; width: 94vw; height: 90dvh; max-height: none; padding: 0;
     overscroll-behavior: contain;
   }
   dialog::backdrop { background: rgba(0, 0, 0, .65); }
+  .lightbox { max-width: none; width: 96vw; height: 94dvh; background: var(--sunk); }
+  .lightbox[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+  .lb-img { width: 100%; height: 100%; object-fit: scale-down; }
   .sh-head {
     position: sticky; top: 0; z-index: 1; background: var(--surface); border-bottom: 1px solid var(--line);
     display: flex; align-items: flex-start; gap: 16px; padding: 12px 12px 12px 16px;
@@ -329,8 +319,8 @@
   .sh-head button { flex: none; font-weight: 400; color: var(--muted); }
   #sheetBody { padding: 16px 16px 32px; }
   @media (max-width: 680px) {
-    dialog {
-      width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0;
+    dialog, .lightbox {
+      width: 100vw; max-width: none; height: 100dvh; margin: 0; border: 0; border-radius: 0;
       padding-bottom: env(safe-area-inset-bottom);
     }
     .sh-head { padding-top: calc(12px + env(safe-area-inset-top)); }
@@ -405,7 +395,7 @@
   .fold-lines code, .fold pre { font-family: var(--mono); font-size: 11px; color: #c8d3e4; overflow-wrap: anywhere; white-space: pre-wrap; margin: 0; }
   .fold pre { border-top: 1px solid var(--line-soft); padding: 8px 12px 12px; max-height: 320px; overflow: auto; }
 
-  .stand { display: flex; flex-direction: column; gap: 12px; }
+  .stand { --preview-limit: 360px; display: flex; flex-direction: column; gap: 12px; }
   .summary-box { border: 1px solid var(--line); border-radius: 10px; background: var(--sunk); padding: 12px 16px; }
   .summary-box .md { font-size: 13px; color: #d8e1ee; }
   .commits { list-style: none; margin: 0; padding: 8px 12px; border-top: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 4px; }
@@ -472,14 +462,14 @@
   }
 </style>
 </head>
-<body data-tab="in_flight">
+<body inert>
 <header>
   <div class="bar">
     <nav class="tabs" role="tablist">
-      <button class="tab you" role="tab" data-col="you" onclick="selectTab('you')">You<b id="tab-you">0</b></button>
-      <button class="tab in_flight" role="tab" data-col="in_flight" onclick="selectTab('in_flight')">Flight<b id="tab-in_flight">0</b></button>
-      <button class="tab queued" role="tab" data-col="queued" onclick="selectTab('queued')">Queued<b id="tab-queued">0</b></button>
-      <button class="tab done" role="tab" data-col="done" onclick="selectTab('done')">Done<b id="tab-done">0</b></button>
+      <button class="tab you" role="tab" data-col="you" onclick="selectTab('you')">You<b id="tab-you"></b></button>
+      <button class="tab in_flight" role="tab" data-col="in_flight" onclick="selectTab('in_flight')">Flight<b id="tab-in_flight"></b></button>
+      <button class="tab queued" role="tab" data-col="queued" onclick="selectTab('queued')">Queued<b id="tab-queued"></b></button>
+      <button class="tab done" role="tab" data-col="done" onclick="selectTab('done')">Done<b id="tab-done"></b></button>
     </nav>
     <div class="acts">
       <button class="icon gear" aria-label="Settings" onclick="openSettings()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg></button>
@@ -518,10 +508,10 @@
 </div>
 
 <main class="board">
-  <section class="col you"><div class="col-head">You<span id="cnt-you" class="cnt">0</span></div><div id="col-you" class="list"></div></section>
-  <section class="col in_flight"><div class="col-head">In flight<span id="cnt-in_flight" class="cnt">0</span></div><div id="col-in_flight" class="list"></div></section>
-  <section class="col queued"><div class="col-head">Queued<span id="cnt-queued" class="cnt">0</span></div><div id="col-queued" class="list"></div></section>
-  <section class="col done"><div class="col-head">Done<span id="cnt-done" class="cnt">0</span></div><div id="col-done" class="list"></div></section>
+  <section class="col you"><div class="col-head">You<span id="cnt-you" class="cnt"></span></div><div id="col-you" class="list"></div></section>
+  <section class="col in_flight"><div class="col-head">In flight<span id="cnt-in_flight" class="cnt"></span></div><div id="col-in_flight" class="list"></div></section>
+  <section class="col queued"><div class="col-head">Queued<span id="cnt-queued" class="cnt"></span></div><div id="col-queued" class="list"></div></section>
+  <section class="col done"><div class="col-head">Done<span id="cnt-done" class="cnt"></span></div><div id="col-done" class="list"></div></section>
 </main>
 
 <dialog id="sheet" onclick="if (event.target === this) this.close()">
@@ -717,13 +707,14 @@ function md(text, full = false) {
 
 function liveHtml(c, byId) {
   if (c.live) return `<button class="cs live" onclick="openCard('${esc(c.task.id)}', 'history')"><code>${esc(c.live.last_line || '…')}</code></button>`;
-  if (c.waiting) return `<div class="cs warn">${esc(c.waiting)}</div>`;
+  const why = waitingText(c, byId);
+  return why ? `<div class="cs warn">${esc(why)}</div>` : '';
+}
+// Board twin of `CardStatus::waiting_text`, naming blockers by title.
+function waitingText(c, byId) {
+  if (c.waiting) return c.waiting;
   const blockedBy = c.blocked_by || [];
-  if (blockedBy.length) {
-    const names = blockedBy.map(id => byId?.get(id)?.task.title || id).join(', ');
-    return `<div class="cs warn">Blocked by ${esc(names)}</div>`;
-  }
-  return '';
+  return blockedBy.length ? `waiting on ${blockedBy.map(id => byId?.get(id)?.task.title || id).join(', ')}` : '';
 }
 
 const STEPS = {
@@ -985,7 +976,7 @@ function renderOutputFiles(cardId, rev) {
     const kind = outputKind(name);
     const head = `<div class="out-head"><span class="mono">${esc(name)}</span><a href="${url}" target="_blank" rel="noopener">${kind === 'html' ? 'Open in tab' : 'Open'}</a></div>`;
     if (kind === 'md') return `<div class="out-file">${head}<div class="out-md-body" data-md-url="${url}">Loading…</div></div>`;
-    if (kind === 'img') return `<div class="out-file">${head}<div class="out-img-wrap"><img class="out-img" src="${url}" alt="${esc(name)}" loading="lazy" data-name="${esc(name)}" onclick="openLightbox(this.src, this.dataset.name, 0)" /></div></div>`;
+    if (kind === 'img') return `<div class="out-file">${head}<img class="out-img" src="${url}" alt="${esc(name)}" loading="lazy" data-name="${esc(name)}" onclick="openLightbox(this.src, this.dataset.name, 0)" /></div>`;
     if (kind === 'html') return `<div class="out-file">${head}<iframe class="out-frame" sandbox="allow-scripts" src="${url}" title="${esc(name)}"></iframe></div>`;
     if (kind === 'text') return `<div class="out-file">${head}<pre class="out-code" data-text-url="${url}">Loading…</pre></div>`;
     return `<div class="out-file">${head}</div>`;
@@ -1285,6 +1276,7 @@ function applyTab() {
 const slotsBusy = st => st.cards.filter(c => c.state.slot).length;
 function render(st) {
   STATE = st;
+  document.body.inert = false;
   const cols = { you: [], in_flight: [], queued: [], done: [] };
   for (const c of st.cards) if (cols[c.column]) cols[c.column].push(c);
   cols.you.sort((a, b) => needsYou(b) - needsYou(a) || b.since - a.since);
@@ -1456,39 +1448,13 @@ function faceActionsHtml(c) {
   const label = (GRANT[s.stage] || [])[1] || 'Continue';
   return `<div class="cs act grant"><textarea rows="1" placeholder="Note" enterkeyhint="done"></textarea><button class="ok" data-op="grant:${id}" onclick="grantCard('${id}', this)">${label}</button></div>`;
 }
-function queuedBlockingHtml(blockedBy, blocks, byId) {
-  const parts = [];
-  if (blockedBy.length) {
-    const items = blockedBy.map(id => {
-      const o = byId.get(id);
-      const [word, tone] = o ? faceStage(o) : ['Missing', 's-ask'];
-      return `<li><span class="q-dep-t">${esc(o ? o.task.title : id)}</span>${word ? `<span class="q-dep-s ${tone}">${esc(word)}</span>` : ''}</li>`;
-    }).join('');
-    parts.push(`<div class="q-dep is-blocker"><span class="q-dep-k">Blocked by</span><ul class="q-dep-list">${items}</ul></div>`);
-  }
-  if (blocks.length) {
-    const items = blocks.map(id => {
-      const o = byId.get(id);
-      return `<li><span class="q-dep-t">${esc(o ? o.task.title : id)}</span></li>`;
-    }).join('');
-    parts.push(`<div class="q-dep"><span class="q-dep-k">Blocks</span><ul class="q-dep-list">${items}</ul></div>`);
-  }
-  return parts.length ? `<div class="q-deps">${parts.join('')}</div>` : '';
-}
 function renderCard(c, byId) {
   const t = c.task, s = c.state;
   const open = `onclick="onCardClick(event, '${esc(t.id)}')"`;
   const asks = c.column === 'you' && needsYou(c);
   if (!asks && c.column !== 'in_flight' && c.column !== 'done') {
-    if (c.column === 'queued') {
-      const blockedBy = c.blocked_by || [];
-      const blocks = c.blocks || [];
-      const rowCls = blockedBy.length ? 'row blocked' : 'row';
-      const why = c.waiting ? `<div class="meta">${esc(c.waiting)}</div>` : '';
-      const deps = queuedBlockingHtml(blockedBy, blocks, byId);
-      return `<article class="${rowCls}" ${open}><div class="title">${esc(t.title)}</div>${metaHtml(c)}${why}${deps}</article>`;
-    }
-    return `<article class="row" ${open}><div class="title">${esc(t.title)}</div>${metaHtml(c)}</article>`;
+    const why = c.column === 'queued' ? waitingText(c, byId) : '';
+    return `<article class="row" ${open}><div class="title">${esc(t.title)}</div>${metaHtml(c)}${why ? `<div class="meta why">${esc(why)}</div>` : ''}</article>`;
   }
   const [word, tone] = faceStage(c);
   const spent = spentTotal(c);
@@ -1698,8 +1664,7 @@ async function saveBrief(ev, id) {
   });
 }
 
-// Hold `target` just below the sticky sheet header until the player scrolls, touches or types, so
-// previews loading above it (output files, images) cannot push it out of view.
+// Keep the linked section below the sticky header across resizes until the player interacts.
 let unpinSheet = null;
 function pinSheetTo(target) {
   unpinSheet?.();
@@ -1717,9 +1682,9 @@ function pinSheetTo(target) {
   for (const e of stops) modal.addEventListener(e, unpinSheet, { passive: true });
   ro.observe(document.getElementById('sheetBody'));
 }
-// Opening a card keeps whatever the sheet shows (and its drafts) until the card arrives; from the board it shows a loading sheet at once.
-// nav is the one open in flight: a newer open replaces it, only it may land, only on the view it started from, and while it is
-// pending a second press on the same card in that view does nothing. `to` names a `data-to` section to open and pin in view.
+
+// Keep the current sheet and drafts until the latest request lands on its original view.
+// Only that request may open and pin a linked section.
 let nav = null;
 async function openCard(id, to) {
   const modal = document.getElementById('sheet');
@@ -1730,7 +1695,7 @@ async function openCard(id, to) {
     openCardId = null;
     sheetView++;
     const known = STATE.cards.find(x => x.task.id === id);
-    showSheet(known ? known.task.title : id, `<div class="loading" data-op="${esc(OP.open(id))}"></div>`);
+    showSheet(known ? known.task.title : id, `<div data-op="${esc(OP.open(id))}"></div>`);
   }
   const mine = nav = { id, view: sheetView };
   syncBusy();
