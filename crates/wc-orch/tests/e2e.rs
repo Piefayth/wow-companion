@@ -1315,62 +1315,65 @@ fn player_ok_flag_gates_both_code_changes_and_outputs_before_finishing() {
 
 #[test]
 fn in_flight_work_reports_live_file_changes_before_and_after_commit() {
+    use std::{io::{BufRead, BufReader, Write}, net::TcpStream, time::Duration};
     use wc_orch::{
         agent::Line,
         machine::{DiffStat, WorktreeChanges},
+        serve,
     };
     let w = world("live-file-changes", vec![card("c1", "P1")], |_| {});
-    let store_path = w.store.root.clone();
-    let seen = Mutex::new(Vec::<Option<WorktreeChanges>>::new());
-    struct LiveCheck<'a> {
-        store_path: PathBuf,
-        seen: &'a Mutex<Vec<Option<WorktreeChanges>>>,
-    }
+    struct LiveCheck<'a>(&'a Store);
     impl Agents for LiveCheck<'_> {
         fn run(&self, req: &Request, progress: &mut dyn FnMut(&Progress)) -> anyhow::Result<Report> {
-            let store = Store::open(self.store_path.clone())?;
-            let read_live = || commands::status(&store, None).unwrap().cards[0].live.as_ref().and_then(|l| l.changes);
+            let status = || commands::status(self.0, None).unwrap();
+            let clean = status().with_worktree_changes(self.0);
+            assert_eq!(clean.cards[0].live.as_ref().unwrap().changes, None, "clean worktree");
 
-            // 1. Before any commit: modify tracked `shared.txt` and create untracked `fresh.txt`.
+            // An edit notification updates progress alone. The board also sees the silent write.
             fs::write(req.dir.join("shared.txt"), "changed\nadded\n")?;
+            progress(&Progress { line: Some(Line::Edited("shared.txt".into())), turns: 1, tokens: 1000, model: None });
             fs::write(req.dir.join("fresh.txt"), "one\ntwo\nthree\n")?;
-            progress(&Progress { line: Some(Line::Edited("fresh.txt".into())), turns: 1, tokens: 1000, model: None });
-            self.seen.lock().unwrap().push(read_live());
+            let plain = status();
+            let live = plain.cards[0].live.as_ref().unwrap();
+            assert_eq!(live.progress.tokens, 1000);
+            assert_eq!(live.changes, None);
+            let board = plain.with_worktree_changes(self.0);
+            let dirty = DiffStat { files: 2, added: 5, removed: 1 };
+            assert_eq!(board.cards[0].live.as_ref().unwrap().changes, Some(WorktreeChanges { commits: 0, total: dirty, uncommitted: dirty }));
 
-            // 2. Commit those changes mid-turn, then make one more uncommitted edit to `shared.txt`.
+            let index = req.dir.join(git(req.dir, &["rev-parse", "--git-path", "index"])?);
+            let saved = index.with_extension("saved");
+            fs::rename(&index, &saved)?;
+            let failed = board.with_worktree_changes(self.0);
+            assert_eq!(failed.cards[0].live.as_ref().unwrap().changes, None, "Git failure clears the snapshot");
+            fs::rename(saved, index)?;
+
+            // No more stdout. A commit and a new dirty delta must still reach the board.
             git(req.dir, &["add", "-A"])?;
             git(req.dir, &["commit", "-q", "-m", "mid-turn"])?;
             fs::write(req.dir.join("shared.txt"), "changed\nadded\nmore\n")?;
-            progress(&Progress { line: Some(Line::Edited("shared.txt".into())), turns: 2, tokens: 2000, model: None });
-            self.seen.lock().unwrap().push(read_live());
+            let port = serve::spawn(serve::Board { root: self.0.root.clone(), repo: req.dir.into(), token: None, fixture: None })?;
+            let mut stream = TcpStream::connect(("127.0.0.1", port))?;
+            stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+            stream.write_all(b"GET /api/events HTTP/1.1\r\n\r\n")?;
+            let frame = BufReader::new(stream).lines().map_while(Result::ok).find(|l| l.starts_with("data: ")).unwrap();
+            let snapshot: serde_json::Value = serde_json::from_str(frame.trim_start_matches("data: "))?;
+            let live = &snapshot["cards"][0]["live"];
+            assert_eq!(live["last_line"], "shared.txt");
+            let mixed = WorktreeChanges {
+                commits: 1,
+                total: DiffStat { files: 2, added: 6, removed: 1 },
+                uncommitted: DiffStat { files: 1, added: 1, removed: 0 },
+            };
+            assert_eq!(live["changes"], serde_json::to_value(mixed)?);
 
             Ok(Report { session: Some("sess-c1".into()), last_message: "done".into(), tokens: 2500, ..Default::default() })
         }
     }
-    let agents = LiveCheck { store_path, seen: &seen };
+    let agents = LiveCheck(&w.store);
     let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
     let v = settle(&w, &mut l);
     assert!(matches!(stage(&v, "c1"), Stage::Done { landed: Some(_), applied: None }));
-
-    let snapshots = seen.into_inner().unwrap();
-    assert_eq!(
-        snapshots[0],
-        Some(WorktreeChanges {
-            commits: 0,
-            total: DiffStat { files: 2, added: 5, removed: 1 },
-            uncommitted: DiffStat { files: 2, added: 5, removed: 1 },
-        }),
-        "live status exposes uncommitted file changes before any commit"
-    );
-    assert_eq!(
-        snapshots[1],
-        Some(WorktreeChanges {
-            commits: 1,
-            total: DiffStat { files: 2, added: 6, removed: 1 },
-            uncommitted: DiffStat { files: 1, added: 1, removed: 0 },
-        }),
-        "mid-turn commit + uncommitted edit reports net total and dirty delta without double-counting"
-    );
 
     let rev = &v.states[0].current_revision().unwrap().revision;
     assert_eq!(rev.ahead, 2, "mid-turn commit + orchestrator WIP commit");

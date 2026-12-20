@@ -2108,35 +2108,37 @@ document.addEventListener('paste', ev => {
   }
 });
 async function refresh() {
+  if (document.hidden) return;
   const res = await fetch('/api/state');
   if (res.status === 401) { location.reload(); return; }
   if (res.ok) render(await res.json());
 }
 
-function connectSSE() {
-  const es = new EventSource('/api/events');
-  es.onmessage = ev => {
-    try { render(JSON.parse(ev.data)); } catch {}
-  };
-  es.onerror = () => {
-    document.body.classList.add('offline');
-    es.close();
-    setTimeout(connectSSE, 2000);
-  };
-}
 // iOS Safari applies :active on touch only when a touchstart listener exists.
 document.addEventListener('touchstart', () => {}, { passive: true });
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) scheduleTick();
-  else { tickTimers(); refresh(); }
-});
 const LINK = new URLSearchParams(location.hash.slice(1));
 if (LINK.get('tab')) pickedTab = LINK.get('tab');
-refresh().then(() => {
-  if (LINK.has('settings')) openSettings();
-  else if (LINK.get('open')) openCard(LINK.get('open'));
-});
-connectSSE();
+let events, reconnect;
+function watchBoard() {
+  clearTimeout(reconnect);
+  events?.close();
+  if (document.hidden) return scheduleTick();
+  tickTimers();
+  events = new EventSource('/api/events');
+  events.onmessage = ev => {
+    const first = !STATE;
+    render(JSON.parse(ev.data));
+    if (first && LINK.has('settings')) openSettings();
+    else if (first && LINK.get('open')) openCard(LINK.get('open'));
+  };
+  events.onerror = () => {
+    document.body.classList.add('offline');
+    events.close();
+    reconnect = setTimeout(watchBoard, 2000);
+  };
+}
+document.addEventListener('visibilitychange', watchBoard);
+watchBoard();
 </script>
 </body>
 </html>
