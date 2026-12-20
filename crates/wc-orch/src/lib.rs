@@ -7,6 +7,11 @@
 //! → `store` (the directory) → `git`, `agent`, `os`, `prompts` → `exec` (one job)
 //! → `runner` (the loop) → `commands` (the player's actions and view) → `serve`, `panel`, `shot`
 //! (the board, in a browser and in game) → `stack` (keeping it all running) and `migrate` (once).
+
+#[cfg(test)]
+#[macro_use]
+extern crate wc_tickets;
+
 pub mod agent;
 pub mod commands;
 pub mod exec;

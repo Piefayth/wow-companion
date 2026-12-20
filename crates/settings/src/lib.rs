@@ -25,6 +25,10 @@
 //! (off when unset, read live), and `player_rules`, the conversations given the player's own `~/.claude/CLAUDE.md` in their
 //! prompt (a comma list of keys, `main, r1`; none unless set; the companion's src/agent.rs).
 
+#[cfg(test)]
+#[macro_use]
+extern crate wc_tickets;
+
 pub mod blizzard;
 pub mod changes;
 pub mod harvest;

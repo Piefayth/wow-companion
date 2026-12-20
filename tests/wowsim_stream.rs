@@ -1,4 +1,8 @@
 //! Keep WoWSim's standalone FSB2 recordings in sync with the companion's wire catalog.
+
+#[macro_use]
+extern crate wc_tickets;
+
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::{Command, Stdio}};
 

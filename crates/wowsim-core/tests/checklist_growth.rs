@@ -1,5 +1,9 @@
 //! Isolated so that other tests' simultaneous VM allocations cannot affect process growth.
 #![cfg(feature = "lua")]
+
+#[macro_use]
+extern crate wc_tickets;
+
 #[path = "checklist/journal.rs"]
 mod journal;
 #[path = "checklist/support.rs"]

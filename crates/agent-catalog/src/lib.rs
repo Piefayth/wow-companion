@@ -1,6 +1,10 @@
 //! The agent CLIs (engines) and the models each offers, for the companion's conversations and the
 //! orchestrator's cards alike. Every engine is configured the same way: a model and an effort.
 
+#[cfg(test)]
+#[macro_use]
+extern crate wc_tickets;
+
 /// Every effort any engine takes, low to high; an effort's rank is its place here (1-based).
 pub const EFFORTS: &[&str] = &["low", "medium", "high"];
 
