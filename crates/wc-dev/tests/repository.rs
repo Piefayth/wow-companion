@@ -1,3 +1,6 @@
+#[macro_use]
+extern crate wc_tickets;
+
 use fancy_regex::Regex as Pattern;
 use regex::Regex;
 use std::{
@@ -531,4 +534,66 @@ fn no_scratch_paths() {
         .unwrap();
     let hits = String::from_utf8_lossy(&out.stdout);
     assert!(hits.trim().is_empty(), "tracked code references scratch folder:\n{hits}");
+}
+
+/// Every test holds a CPU ticket while it runs: a target whose modules declare a `#[test]` takes
+/// `wc_tickets`' `#[test]` at its root (`#[macro_use] extern crate wc_tickets;`), and a target
+/// without tests has no such line (the compiler would call it unused).
+#[test]
+fn every_test_holds_a_cpu_ticket() {
+    let files = paths(&["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "*.rs", "*Cargo.toml"], "");
+    let packages: Vec<&str> = files
+        .iter()
+        .filter_map(|f| f.strip_suffix("Cargo.toml"))
+        .filter(|dir| read(&format!("{dir}Cargo.toml")).lines().any(|l| l.trim() == "[package]"))
+        .collect();
+    let root_shape = Regex::new(r"^(src/(lib|main)\.rs|src/bin/[^/]+\.rs|tests/[^/]+\.rs|tests/[^/]+/main\.rs)$").unwrap();
+    let module = Regex::new(r#"((?:#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;"#).unwrap();
+    let path_attr = Regex::new(r#"#\[path\s*=\s*"([^"]+)"\]"#).unwrap();
+    let test_attr = Regex::new(r"(?m)^\s*#\[test\]").unwrap();
+    let gate = Regex::new(r"(?m)^\s*(#\[cfg\(test\)\]\s*)?#\[macro_use\]\s*extern crate wc_tickets(_macros)?;").unwrap();
+    let mut wrong = Vec::new();
+    for package in packages {
+        let roots = files.iter().filter(|f| {
+            f.strip_prefix(package).is_some_and(|rel| root_shape.is_match(rel)) && owned_by(package, f, &files)
+        });
+        for root_file in roots {
+            // The target's modules: `mod name;` resolved as rustc does, `#[path]` included.
+            let (mut seen, mut queue, mut tests) = (Set::new(), vec![root_file.clone()], false);
+            while let Some(file) = queue.pop() {
+                if !seen.insert(file.clone()) || !root().join(&file).is_file() {
+                    continue;
+                }
+                let text = read(&file);
+                tests |= test_attr.is_match(&text);
+                let dir = file.rsplit_once('/').map_or("", |(d, _)| d);
+                let stem = file.rsplit('/').next().unwrap().trim_end_matches(".rs");
+                let owns_dir = file == *root_file || stem == "mod";
+                let base = if owns_dir { dir.to_string() } else { join(dir, stem) };
+                for m in module.captures_iter(&text) {
+                    if let Some(p) = path_attr.captures(&m[1]) {
+                        queue.push(join(dir, &p[1]));
+                    } else {
+                        queue.push(join(&base, &format!("{}.rs", &m[2])));
+                        queue.push(join(&base, &format!("{}/mod.rs", &m[2])));
+                    }
+                }
+            }
+            if tests != gate.is_match(&read(root_file)) {
+                wrong.push(format!("{root_file}: {}", if tests { "tests without the gate" } else { "the gate without tests" }));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Whether `file` belongs to `package` rather than to a package nested inside it.
+fn owned_by(package: &str, file: &str, files: &Set) -> bool {
+    !files.iter().any(|f| {
+        f.strip_suffix("Cargo.toml").is_some_and(|dir| dir.len() > package.len() && dir.starts_with(package) && file.starts_with(dir))
+    })
+}
+
+fn join(dir: &str, rel: &str) -> String {
+    if dir.is_empty() { rel.to_string() } else { format!("{dir}/{rel}") }
 }

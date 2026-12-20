@@ -1,12 +1,12 @@
 //! Dynamic ticket-backed parallel execution for tests.
 //!
-//! A test thread already holds one ticket from `wc-tickets tests`. Rather than spawning a fixed
-//! Rayon pool (which either oversubscribes when the machine is busy or stays single-threaded after
-//! tickets free), each extra worker acquires a one-ticket lease from the broker while items remain
-//! in the queue. Leases live in a shared bag rather than on individual threads, so whichever
+//! A test thread already holds one ticket (`gate`). Rather than spawning a fixed Rayon pool (which
+//! either oversubscribes when the machine is busy or stays single-threaded after tickets free),
+//! each extra worker takes one ticket through the gate, within the process's one cap, while items
+//! remain in the queue. Tickets live in a shared bag rather than on individual threads, so whichever
 //! thread goes idle first (including the calling thread waiting to join) returns an extra ticket
 //! at once: held tickets always match actively computing threads.
-use crate::{EXTRA_MAX_ENV, INHERITED_ENV, Lease, Want, acquire_cancelable, pipe_name, priority, win};
+use crate::{INHERITED_ENV, gate, win};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -14,7 +14,7 @@ use std::sync::{
 
 enum Mode {
     Sequential,
-    Broker { pipe: String, extra_max: usize },
+    Gated { extra_max: usize },
     Unbounded { extra_max: usize },
 }
 
@@ -23,12 +23,8 @@ fn mode(cap: usize, items: usize) -> Mode {
     if want <= 1 {
         return Mode::Sequential;
     }
-    if let Some(extra) = std::env::var(EXTRA_MAX_ENV).ok().and_then(|s| s.parse::<usize>().ok()) {
-        let extra_max = extra.min(want - 1);
-        if extra_max == 0 {
-            return Mode::Sequential;
-        }
-        return Mode::Broker { pipe: pipe_name(), extra_max };
+    if gate::active() {
+        return Mode::Gated { extra_max: want - 1 };
     }
     if std::env::var_os(INHERITED_ENV).is_some_and(|v| !v.is_empty()) {
         return Mode::Sequential;
@@ -42,10 +38,10 @@ fn mode(cap: usize, items: usize) -> Mode {
     }
 }
 
-/// Shared accounting for extra tickets leased during one parallel block.
-/// Invariant: while any worker computes, `leases.len() == running.saturating_sub(1)`.
+/// Shared accounting for extra tickets taken during one parallel block.
+/// Invariant: while any worker computes, `tickets.len() == running.saturating_sub(1)`.
 struct ExtraTickets {
-    state: Mutex<(usize, Vec<Lease>)>,
+    state: Mutex<(usize, Vec<gate::Ticket>)>,
 }
 
 impl ExtraTickets {
@@ -54,10 +50,10 @@ impl ExtraTickets {
         Self { state: Mutex::new((1, Vec::new())) }
     }
 
-    fn add_worker(&self, lease: Lease) {
+    fn add_worker(&self, ticket: gate::Ticket) {
         let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
         g.0 += 1;
-        g.1.push(lease);
+        g.1.push(ticket);
     }
 
     /// Call whenever any thread (calling thread or extra worker) finishes computing and goes idle.
@@ -151,30 +147,25 @@ fn dispatch<T, S>(
                 run_loop(items, &next, stop, cancel, None, &init, &f);
             });
         }
-        Mode::Broker { pipe, extra_max } => {
+        Mode::Gated { extra_max } => {
             let next = AtomicUsize::new(0);
             let tickets = ExtraTickets::new();
-            let prio = priority();
-            let want = Want { min: 1, max: 1, priority: prio };
             let (next_ref, tickets_ref, init_ref, f_ref) = (&next, &tickets, &init, &f);
             let cancel_ref = cancel.as_ref();
             std::thread::scope(|scope| {
-                // Acquires optional extra 1-ticket leases while work remains, stopping at once
+                // Takes optional extra tickets while work remains, stopping at once
                 // when the last item is claimed or any worker stops/panics.
                 scope.spawn(move || {
                     for _ in 0..extra_max {
                         if stop.load(Ordering::Acquire) || next_ref.load(Ordering::Acquire) >= items.len() {
                             break;
                         }
-                        let lease = match acquire_cancelable(&pipe, want, cancel_ref) {
-                            Ok(Some(l)) => l,
-                            _ => break,
-                        };
+                        let Some(ticket) = gate::take(cancel_ref) else { break };
                         if stop.load(Ordering::Acquire) || next_ref.load(Ordering::Acquire) >= items.len() {
-                            drop(lease);
+                            drop(ticket);
                             break;
                         }
-                        tickets_ref.add_worker(lease);
+                        tickets_ref.add_worker(ticket);
                         scope.spawn(move || {
                             run_loop(items, next_ref, stop, cancel_ref, Some(tickets_ref), init_ref, f_ref);
                         });

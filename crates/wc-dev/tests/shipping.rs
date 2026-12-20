@@ -1,4 +1,8 @@
 //! The player's private trading terminology must never appear in a release.
+
+#[macro_use]
+extern crate wc_tickets;
+
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::{Decompress, FlushDecompress, Status};
 use regex::Regex;

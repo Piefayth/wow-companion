@@ -1,4 +1,8 @@
 //! Travel facts and flight rules against what players recorded.
+
+#[macro_use]
+extern crate wc_tickets;
+
 use mlua::{Function, Table};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;

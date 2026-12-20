@@ -194,7 +194,7 @@ pub fn companion(args: &[String]) -> Result<Command> {
     let (args, env) = companion_plan(args, engine)?;
     let mut cmd = Command::new("cargo");
     cmd.args(args).envs(env);
-    with_build_env(&mut cmd, "build", |k| std::env::var_os(k))?;
+    with_build_env(&mut cmd, |k| std::env::var_os(k))?;
     Ok(cmd)
 }
 
@@ -229,7 +229,7 @@ fn engine() -> Result<Engine> {
 pub fn cargo(args: &[String]) -> Result<Command> {
     let mut cmd = Command::new("cargo");
     cmd.args(plan(args)?);
-    with_build_env(&mut cmd, args.first().map_or("", String::as_str), |k| std::env::var_os(k))?;
+    with_build_env(&mut cmd, |k| std::env::var_os(k))?;
     Ok(cmd)
 }
 
@@ -237,7 +237,7 @@ pub fn cargo(args: &[String]) -> Result<Command> {
 pub fn cargo_with_env(args: &[String], env: &BTreeMap<String, String>) -> Result<Command> {
     let mut cmd = Command::new("cargo");
     cmd.args(plan(args)?).env_clear().envs(env);
-    with_build_env(&mut cmd, args.first().map_or("", String::as_str), |k| env.get(k).map(OsString::from))?;
+    with_build_env(&mut cmd, |k| env.get(k).map(OsString::from))?;
     Ok(cmd)
 }
 
@@ -278,15 +278,13 @@ pub(crate) fn count_cache_resolutions<T>(f: impl FnOnce() -> T) -> (T, usize) {
 fn apply_build_env(
     cmd: &mut Command,
     tickets: &Path,
-    subcommand: &str,
     env: impl Fn(&str) -> Option<OsString>,
     candidates: impl FnOnce() -> Vec<PathBuf>,
     roots: impl FnOnce() -> Vec<PathBuf>,
 ) {
     #[cfg(test)]
     CACHE_RESOLUTIONS.with(|c| c.set(c.get() + 1));
-    let mode = if matches!(subcommand, "test" | "bench") { "tests" } else { "run" };
-    cmd.env("RUSTC_WRAPPER", tickets).env(RUNNER_ENV, format!("{} {mode}", tickets.display()));
+    cmd.env("RUSTC_WRAPPER", tickets).env(RUNNER_ENV, format!("{} tests", tickets.display()));
     // Cargo schedules with its own private jobserver; only its wrapped compilers draw tickets. A
     // cargo holding tokens from the pool its compilers wait on could deadlock.
     for key in ["CARGO_MAKEFLAGS", "MAKEFLAGS", "MFLAGS"] {
@@ -338,8 +336,7 @@ fn apply_build_env(
         .env("SCCACHE_ALLOW_INCREMENTAL", "1");
 }
 
-/// Cargo's target runner for this machine's binaries: `wc-tickets tests` for `cargo test` and `bench`,
-/// whose binaries are always `libtest`'s; `wc-tickets run` for anything else Cargo runs (`cargo run`).
+/// Cargo's target runner for every binary Cargo runs here (tests, doctests, `run`): `wc-tickets tests`.
 const RUNNER_ENV: &str = "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER";
 
 /// High, unallocated port band for `sccache` servers (away from Windows/IANA services like 4800
@@ -372,8 +369,8 @@ fn worktree_roots() -> Vec<PathBuf> {
         .collect()
 }
 
-fn with_build_env(cmd: &mut Command, subcommand: &str, env: impl Fn(&str) -> Option<OsString>) -> Result<()> {
-    apply_build_env(cmd, &tickets_exe()?, subcommand, env, default_cache_candidates, worktree_roots);
+fn with_build_env(cmd: &mut Command, env: impl Fn(&str) -> Option<OsString>) -> Result<()> {
+    apply_build_env(cmd, &tickets_exe()?, env, default_cache_candidates, worktree_roots);
     Ok(())
 }
 
@@ -716,7 +713,7 @@ mod tests {
             let map: HashMap<String, OsString> = map.iter().map(|(k, v)| (k.to_string(), OsString::from(v))).collect();
             let mut cmd = Command::new("cargo");
             let mut discovered = false;
-            apply_build_env(&mut cmd, &tickets, "test", |k| map.get(k).cloned(), || {
+            apply_build_env(&mut cmd, &tickets, |k| map.get(k).cloned(), || {
                 discovered = true;
                 candidates.to_vec()
             }, || roots.clone());
@@ -734,11 +731,6 @@ mod tests {
         let (bare, discovered) = envs(&[("PATH", "")], &mixed);
         assert_eq!(bare["RUSTC_WRAPPER"], r"S:\bin\wc-tickets.exe");
         assert_eq!(bare[RUNNER_ENV], r"S:\bin\wc-tickets.exe tests");
-        // Anything else Cargo runs is a program, not a `libtest` binary.
-        let mut run = Command::new("cargo");
-        apply_build_env(&mut run, &tickets, "run", |_| None, Vec::new, Vec::new);
-        let runner = run.get_envs().find(|(k, _)| *k == RUNNER_ENV).and_then(|(_, v)| v);
-        assert_eq!(runner, Some(std::ffi::OsStr::new(r"S:\bin\wc-tickets.exe run")));
         assert!(bare[wc_tickets::NEXT_WRAPPER_ENV].is_empty() && !discovered);
 
         let defaults = [("PATH", path), ("SYSTEMDRIVE", "C:")];

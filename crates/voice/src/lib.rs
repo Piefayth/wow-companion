@@ -11,6 +11,10 @@
 //! (Cargo.toml says why), so they sit beside every exe: the bin copy and the
 //! release copy them. Feedback is rumble with a pad, beeps without one.
 
+#[cfg(test)]
+#[macro_use]
+extern crate wc_tickets;
+
 use std::{
     io,
     sync::{

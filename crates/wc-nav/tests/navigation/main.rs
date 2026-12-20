@@ -1,3 +1,6 @@
+#[macro_use]
+extern crate wc_tickets;
+
 use anyhow::Result;
 use fastrand::Rng;
 use mlua::{Function, Lua, ObjectLike, Table};

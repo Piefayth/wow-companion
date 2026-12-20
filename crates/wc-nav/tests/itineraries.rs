@@ -1,4 +1,8 @@
 //! Compare sliced and unsliced `Plan.lua` itineraries against independent Dijkstra.
+
+#[macro_use]
+extern crate wc_tickets;
+
 use mlua::Function;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};

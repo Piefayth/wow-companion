@@ -799,6 +799,13 @@ dependencies = [
 [[package]]
 name = "wc-tickets"
 version = "0.1.0"
+dependencies = [
+ "wc-tickets-macros",
+]
+
+[[package]]
+name = "wc-tickets-macros"
+version = "0.1.0"
 
 [[package]]
 name = "winapi"

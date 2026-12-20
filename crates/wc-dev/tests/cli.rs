@@ -1,3 +1,6 @@
+#[macro_use]
+extern crate wc_tickets;
+
 mod common;
 use std::{fs, path::Path, process::Command};
 
@@ -313,11 +316,11 @@ impl Tickets {
     }
 
     /// Wait until the broker's status satisfies `ok`.
-    fn until(&self, what: &str, ok: impl Fn(wc_tickets::Status) -> bool) {
+    fn until(&self, what: &str, ok: impl Fn(&wc_tickets::Status) -> bool) {
         let deadline = std::time::Instant::now() + PATIENCE;
         loop {
             let now = wc_tickets::status(&self.pipe);
-            if now.as_ref().is_ok_and(|s| ok(*s)) {
+            if now.as_ref().is_ok_and(&ok) {
                 return;
             }
             assert!(std::time::Instant::now() < deadline, "waited too long for: {what} (last: {now:?})");
@@ -566,20 +569,30 @@ fn work_nested_under_a_held_ticket_draws_from_it_and_cannot_deadlock() {
     assert_eq!(peak_compilers(&ws), 1);
 }
 
+/// `wc-dev cargo -q test` on a gated crate: each running test holds one ticket and gives it back as it
+/// ends, and its doctest runs under the same target runner.
 #[test]
 fn a_test_binary_holds_one_ticket_per_running_test() {
     let t = tickets("threads", 3);
     let dir = t.dir.join("crate");
     fs::create_dir_all(dir.join("src")).unwrap();
-    fs::write(dir.join("Cargo.toml"), "[package]\nname = \"threads\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+    let gate = Path::new(env!("CARGO_MANIFEST_DIR")).join("../wc-tickets").display().to_string().replace('\\', "/");
+    fs::write(
+        dir.join("Cargo.toml"),
+        format!("[package]\nname = \"threads\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dev-dependencies]\nwc-tickets = {{ path = \"{gate}\" }}\n"),
+    )
+    .unwrap();
     fs::write(
         dir.join("src/lib.rs"),
         r#"
+#[cfg(test)]
+#[macro_use]
+extern crate wc_tickets;
+
 fn run(name: &str) {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let rt = std::env::var("RUST_TEST_THREADS").unwrap();
     let ry = std::env::var("RAYON_NUM_THREADS").unwrap();
-    std::fs::write(root.join(format!("started-{name}")), format!("{rt} {ry}")).unwrap();
+    std::fs::write(root.join(format!("started-{name}")), ry).unwrap();
     while !root.join(format!("gate-{name}")).exists() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
@@ -587,13 +600,19 @@ fn run(name: &str) {
 #[test] fn a() { run("a"); }
 #[test] fn b() { run("b"); }
 #[test] fn slow() { run("slow"); }
+/// A doctest: rustdoc runs it under the same target runner.
+///
+/// ```
+/// assert_eq!(threads::two(), 2);
+/// ```
+pub fn two() -> u32 { 2 }
 "#,
     )
     .unwrap();
     let child = t
         .cmd()
         .current_dir(&dir)
-        .args(["cargo", "test", "--offline", "-q"])
+        .args(["cargo", "-q", "test", "--offline"])
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -606,7 +625,7 @@ fn run(name: &str) {
             assert!(std::time::Instant::now() < deadline, "waiting for {name}");
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert_eq!(fs::read_to_string(&started).unwrap(), "1 1");
+        assert_eq!(fs::read_to_string(&started).unwrap(), "1");
     }
     fs::write(dir.join("gate-a"), "").unwrap();
     fs::write(dir.join("gate-b"), "").unwrap();
@@ -614,6 +633,7 @@ fn run(name: &str) {
     fs::write(dir.join("gate-slow"), "").unwrap();
     let out = child.wait_with_output().unwrap();
     assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("running 1 test\n"), "the doctest ran: {out:?}");
     t.until("all tickets back", |s| s.held == 0 && s.waiting == 0);
 }
 

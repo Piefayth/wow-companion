@@ -1,4 +1,8 @@
 #![cfg(feature = "lua")]
+
+#[macro_use]
+extern crate wc_tickets;
+
 use regex::Regex;
 use serde_json::{Value, json};
 use std::{

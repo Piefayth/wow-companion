@@ -1,6 +1,10 @@
 //! The PC half of WoW Companion: its commands are src/commands.rs, and `run`, the
 //! companion itself, is src/run.rs.
 
+#[cfg(test)]
+#[macro_use]
+extern crate wc_tickets;
+
 mod agent;
 mod commands;
 mod companion;

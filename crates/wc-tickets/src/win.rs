@@ -56,6 +56,7 @@ unsafe extern "system" {
     fn SetInformationJobObject(job: Handle, class: u32, info: *const ExtendedLimitInformation, size: u32) -> i32;
     fn ResumeThread(thread: Handle) -> u32;
     fn TerminateProcess(process: Handle, code: u32) -> i32;
+    fn GetNamedPipeClientProcessId(pipe: Handle, pid: *mut u32) -> i32;
 }
 
 #[link(name = "ntdll")]
@@ -84,6 +85,13 @@ pub fn event() -> io::Result<Owned> {
     if h.is_null() { Err(io::Error::last_os_error()) } else { Ok(Owned(h)) }
 }
 
+/// A manual-reset event other processes reach by `name`: created unset, or opened if it exists.
+pub fn named_event(name: &str) -> io::Result<Owned> {
+    // SAFETY: a named manual-reset event; an existing one of that name is opened.
+    let h = unsafe { CreateEventW(null(), 1, 0, wide(name).as_ptr()) };
+    if h.is_null() { Err(io::Error::last_os_error()) } else { Ok(Owned(h)) }
+}
+
 pub fn set(ev: &Owned) {
     // SAFETY: a live event handle.
     unsafe { SetEvent(ev.0) };
@@ -91,9 +99,22 @@ pub fn set(ev: &Owned) {
 
 /// Index of the first signalled handle.
 pub fn wait_any(handles: &[Handle]) -> usize {
+    wait_any_for(handles, INFINITE).expect("an infinite wait ends signalled")
+}
+
+/// Index of the first handle signalled within `ms`, or `None` once it passes.
+pub fn wait_any_for(handles: &[Handle], ms: u32) -> Option<usize> {
     // SAFETY: every handle is live for the call.
-    let r = unsafe { WaitForMultipleObjects(handles.len() as u32, handles.as_ptr(), 0, INFINITE) };
-    (r - WAIT_OBJECT_0) as usize
+    let r = unsafe { WaitForMultipleObjects(handles.len() as u32, handles.as_ptr(), 0, ms) };
+    (r < WAIT_OBJECT_0 + handles.len() as u32).then(|| (r - WAIT_OBJECT_0) as usize)
+}
+
+/// The process at the other end of a connected pipe (0 if Windows cannot say).
+pub fn client_pid(pipe: &Owned) -> u32 {
+    let mut pid = 0;
+    // SAFETY: `pipe` is a live server end; `pid` is a valid out pointer.
+    unsafe { GetNamedPipeClientProcessId(pipe.0, &mut pid) };
+    pid
 }
 
 pub fn pipe_path(name: &str) -> String {
@@ -195,10 +216,12 @@ pub fn open_pipe_overlapped(name: &str) -> io::Result<Owned> {
     }
 }
 
-/// A named semaphore holding `tokens`, as a jobserver for one child process tree.
-pub fn semaphore(name: &str, tokens: u32) -> io::Result<Owned> {
-    // SAFETY: a new named semaphore; max is at least 1 as Windows requires.
-    let h = unsafe { CreateSemaphoreW(null(), tokens as i32, tokens.max(1) as i32, wide(name).as_ptr()) };
+/// A semaphore holding `tokens` of at most `max`: named, as a jobserver for one child process
+/// tree, or unnamed for one process.
+pub fn semaphore(name: Option<&str>, tokens: u32, max: u32) -> io::Result<Owned> {
+    let name = name.map(wide);
+    // SAFETY: a new semaphore; max is at least 1 as Windows requires.
+    let h = unsafe { CreateSemaphoreW(null(), tokens as i32, max.max(1) as i32, name.as_ref().map_or(null(), |n| n.as_ptr())) };
     if h.is_null() { Err(io::Error::last_os_error()) } else { Ok(Owned(h)) }
 }
 
@@ -261,11 +284,17 @@ unsafe extern "system" {
 
 /// Whether a process with one of these executable names runs on this machine.
 pub fn process_running(names: &[&str]) -> bool {
+    processes().iter().any(|(_, exe)| names.iter().any(|n| exe.eq_ignore_ascii_case(n)))
+}
+
+/// Every process on this machine: its id and executable name.
+pub fn processes() -> Vec<(u32, String)> {
+    let mut out = Vec::new();
     // SAFETY: the snapshot is checked, closed by `Owned`, and walked with a sized entry.
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if snap == INVALID || snap.is_null() {
-            return false;
+            return out;
         }
         let snap = Owned(snap);
         let mut e: ProcessEntry = std::mem::zeroed();
@@ -273,14 +302,11 @@ pub fn process_running(names: &[&str]) -> bool {
         let mut more = Process32FirstW(snap.0, &mut e) != 0;
         while more {
             let len = e.exe.iter().position(|&c| c == 0).unwrap_or(e.exe.len());
-            let exe = String::from_utf16_lossy(&e.exe[..len]);
-            if names.iter().any(|n| exe.eq_ignore_ascii_case(n)) {
-                return true;
-            }
+            out.push((e.pid, String::from_utf16_lossy(&e.exe[..len])));
             more = Process32NextW(snap.0, &mut e) != 0;
         }
-        false
     }
+    out
 }
 
 pub fn free_ram_gb() -> Option<f64> {
