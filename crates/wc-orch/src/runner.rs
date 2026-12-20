@@ -1,5 +1,4 @@
-//! The one process that drives a directory: it records lost jobs, asks the scheduler what
-//! starts, describes each job, records its launch, and hands it to a launcher.
+//! Reserve the current schedule in one transaction, then spawn its jobs outside the store lock.
 use crate::{
     exec::{self, Input, JobSpec, Member, Turn, Work},
     git,
@@ -7,7 +6,7 @@ use crate::{
     model::{CardId, Policy, QueueFile, Task},
     prompts,
     schedule::{self, Card, Plan},
-    store::{Entry, Store},
+    store::{Entry, Store, Writer},
 };
 use anyhow::{Context, Result, bail};
 use std::{
@@ -45,7 +44,7 @@ impl Launcher for Processes {
         exec::detach(&mut cmd);
         let child = cmd.spawn()?;
         // A runner restarted before the child claims its job still finds it alive.
-        std::fs::write(store.pid_path(&job.id), child.id().to_string())?;
+        store.locked(|writer| writer.claim(job, child.id()))?;
         self.children.insert(job.id.clone(), child);
         Ok(())
     }
@@ -90,86 +89,82 @@ impl View {
     pub fn plan(&self, paused: bool, hold: Option<&str>) -> Plan {
         schedule::plan(&self.cards(), &self.queue.policy, paused, hold)
     }
-}
 
-/// Open cards (neither done nor archived) that list `id` in `depends_on`.
-pub(crate) fn open_dependents(store: &Store, queue: &QueueFile, id: &CardId) -> Result<Vec<CardId>> {
-    let mut waiting = Vec::new();
-    for other in &queue.tasks {
-        if &other.id == id || !other.depends_on.contains(id) {
-            continue;
+    pub(crate) fn state(&self, id: &CardId) -> Result<&TaskState> {
+        let pos = self.queue.tasks.iter().position(|t| &t.id == id).with_context(|| format!("no card {id}"))?;
+        let state = &self.states[pos];
+        if let Stage::Broken { reason } = &state.stage {
+            bail!("{reason}");
         }
-        let st = store.state(&other.id)?;
-        if !matches!(st.stage, Stage::Done { .. } | Stage::Archived) {
-            waiting.push(other.id.clone());
-        }
+        Ok(state)
     }
-    Ok(waiting)
+
+    pub(crate) fn open_dependents(&self, id: &CardId) -> Vec<CardId> {
+        self.queue.tasks.iter().zip(&self.states)
+            .filter(|(task, state)| task.depends_on.contains(id) && !matches!(state.stage, Stage::Done { .. } | Stage::Archived))
+            .map(|(task, _)| task.id.clone()).collect()
+    }
 }
 
-/// Permanently remove a non-running card (queue entry, journal, feed, spec, attachments, outputs)
-/// and delete its git branch unless it is `base_branch`, shared with another remaining card, or
-/// checked out.
-pub fn delete(store: &Store, id: &CardId) -> Result<()> {
-    store.locked(|| {
-        let mut queue = store.queue()?;
-        let Some(pos) = queue.tasks.iter().position(|t| &t.id == id) else {
-            bail!("no card {id}");
-        };
-        let state = store.state(id)?;
-        if state.running.is_some() {
+impl Writer<'_> {
+    pub(crate) fn delete(&self, id: &CardId) -> Result<()> {
+        let mut view = View::read(self)?;
+        let pos = view.queue.tasks.iter().position(|t| &t.id == id).with_context(|| format!("no card {id}"))?;
+        self.remove(&mut view, pos)
+    }
+
+    fn remove(&self, view: &mut View, pos: usize) -> Result<()> {
+        let task = &view.queue.tasks[pos];
+        let id = &task.id;
+        if view.state(id)?.running.is_some() {
             bail!("{id} is running; stop it first");
         }
-        let deps = open_dependents(store, &queue, id)?;
+        let deps = view.open_dependents(id);
         if !deps.is_empty() {
             bail!("cannot delete {id}: waited on by {}", deps.join(", "));
         }
-        let removed = queue.tasks.remove(pos);
-        let branch = removed.branch_name();
-        let shared = queue.tasks.iter().any(|t| t.branch_name() == branch);
-        store.delete_card_holding_lock(id, &queue)?;
-        let repo = std::path::Path::new(&queue.policy.repo);
-        if branch != queue.policy.base_branch
-            && !shared
-            && repo.exists()
-            && git::git_ok(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")])
-        {
-            let _ = git::git_ok(repo, &["branch", "-D", &branch]);
+        let branch = task.branch_name();
+        let policy = &view.queue.policy;
+        let repo = std::path::Path::new(&policy.repo);
+        let shared = view.queue.tasks.iter().any(|t| &t.id != id && t.branch_name() == branch);
+        if branch != policy.base_branch && !shared && repo.try_exists()? {
+            let reference = format!("refs/heads/{branch}");
+            let refs = git::git(repo, &["for-each-ref", "--format=%(refname):%(worktreepath)", "--", &reference])?;
+            if refs.lines().any(|line| line.strip_suffix(':') == Some(&reference)) {
+                git::git(repo, &["branch", "-D", "--", &branch])?;
+            }
         }
-        Ok(())
-    })
-}
+        let others = view.journals.iter().enumerate().filter(|(i, _)| *i != pos).flat_map(|(_, entries)| entries);
+        self.remove_artifacts(id, &view.journals[pos], others)?;
+        let removed = view.queue.tasks.remove(pos);
+        view.states.remove(pos);
+        view.journals.remove(pos);
+        self.write_queue(&view.queue)?;
+        self.remove_journal(&removed.id)
+    }
 
-/// Delete cards once they have been archived for `policy.archive_days` days.
-pub(crate) fn sweep_archived(store: &Store, now_ts: u64) -> Result<Vec<CardId>> {
-    let queue = store.queue()?;
-    if queue.policy.archive_days == 0 {
-        return Ok(Vec::new());
-    }
-    let cutoff = u64::from(queue.policy.archive_days) * 86_400;
-    let mut expired = Vec::new();
-    for task in &queue.tasks {
-        let (state, entries) = store.snapshot(&task.id);
-        if state.stage != Stage::Archived {
-            continue;
+    /// Only the current archive event can expire. No candidate survives a lock boundary.
+    pub(crate) fn sweep_archived(&self, now: u64) -> Result<View> {
+        let mut view = View::read(self)?;
+        let lifetime = u64::from(view.queue.policy.archive_days) * 86_400;
+        if lifetime == 0 || self.paused() {
+            return Ok(view);
         }
-        let since = entries.last().map_or(0, |e| e.ts);
-        if since > 0 && now_ts.saturating_sub(since) >= cutoff {
-            expired.push(task.id.clone());
+        for pos in (0..view.states.len()).rev() {
+            if view.states[pos].stage == Stage::Archived
+                && let Some(archive) = view.journals[pos].iter().rev().find(|e| matches!(e.event, Event::Archived))
+                && archive.ts > 0 && now.saturating_sub(archive.ts) >= lifetime
+            {
+                self.remove(&mut view, pos)?;
+            }
         }
+        Ok(view)
     }
-    let mut deleted = Vec::new();
-    for id in expired {
-        if delete(store, &id).is_ok() {
-            deleted.push(id);
-        }
-    }
-    Ok(deleted)
 }
 
 /// Remove stale entries inside `store.root/tmp` older than `max_age` without ever removing the
 /// `tmp` directory itself (shared daemons like `sccache` keep `TEMP` pointing there).
-fn sweep_tmp(store: &Store, max_age: std::time::Duration) {
+fn sweep_tmp(store: &Writer, max_age: std::time::Duration) {
     let Ok(entries) = std::fs::read_dir(store.root.join("tmp")) else { return };
     for entry in entries.flatten() {
         let stale = entry
@@ -189,60 +184,39 @@ fn sweep_tmp(store: &Store, max_age: std::time::Duration) {
     }
 }
 
-/// One pass: sweep expired archived cards (when not paused) and stale temp entries, record lost
-/// jobs, then launch every job the plan allows.
 pub fn tick(store: &Store, launcher: &mut dyn Launcher, hold: Option<&str>) -> Result<()> {
-    sweep_tmp(store, std::time::Duration::from_secs(2 * 3600));
-    if !store.paused() {
-        let _ = sweep_archived(store, crate::store::now());
-    }
-    let view = View::read(store)?;
-    let mut lost = false;
-    for (task, state) in view.queue.tasks.iter().zip(&view.states) {
-        let Some(r) = state.active_job() else { continue };
-        // Under the lock, so a job claiming itself right now is either seen alive or refused,
-        // and a result recorded since the read above is not overtaken.
-        lost |= store.locked(|| {
-            let (now, _) = store.snapshot(&task.id);
-            let still = now.active_job().is_some_and(|job| job.job == r.job);
-            if still && !launcher.alive(store, &r.job) {
-                let tokens = store.slot_live(&r.slot).filter(|l| l.job == r.job).map_or(0, |l| l.tokens);
-                store.clear_slot_live(&r.slot, &r.job);
-                store.record_holding_lock(&task.id, Event::Lost { job: r.job.clone(), tokens })?;
-                return Ok(true);
+    let jobs = store.locked(|writer| writer.reserve(launcher, hold))?;
+    // Each reservation already owns its slot. One failed spawn must not strand the others.
+    jobs.into_iter().map(|job| launcher.launch(store, &job?)).fold(Ok(()), Result::and)
+}
+
+impl Writer<'_> {
+    fn reserve(&self, launcher: &mut dyn Launcher, hold: Option<&str>) -> Result<Vec<Result<JobSpec>>> {
+        sweep_tmp(self, std::time::Duration::from_secs(2 * 3600));
+        let mut view = self.sweep_archived(crate::store::now())?;
+        for (task, state) in view.queue.tasks.iter().zip(&mut view.states) {
+            let Some(r) = state.active_job() else { continue };
+            if !launcher.alive(self, &r.job) {
+                let tokens = self.slot_live(&r.slot).filter(|l| l.job == r.job).map_or(0, |l| l.tokens);
+                self.release(&r.slot, &r.job)?;
+                self.record(&task.id, Event::Lost { job: r.job.clone(), tokens })?;
+                *state = self.state(&task.id)?;
             }
-            Ok(false)
-        })?;
-    }
-    let view = if lost { View::read(store)? } else { view };
-    let plan = view.plan(store.paused(), hold);
-    for launch in plan.launches {
-        let reserved = store.locked(|| {
-            let now = View::read(store)?;
-            let cards = now.cards();
-            let mut batch = Vec::new();
-            for id in &launch.tasks {
-                let Some(card) = cards.iter().find(|c| &c.task.id == id) else {
-                    return Ok(None);
-                };
-                if card.state.next_job() != Some(launch.kind) || !schedule::unmet_blockers(card, &cards).is_empty() {
-                    return Ok(None);
-                }
-                batch.push(card);
-            }
-            let job = describe(store, &now.queue.policy, &launch, &batch)?;
-            std::fs::write(store.job_path(&job.id), serde_json::to_vec_pretty(&job)?)?;
-            for card in batch {
-                let id = &card.task.id;
-                store.record_holding_lock(id, Event::Launched { job: job.id.clone(), kind: job.kind(), slot: job.slot.clone() })?;
-            }
-            Ok(Some(job))
-        })?;
-        if let Some(job) = reserved {
-            launcher.launch(store, &job)?;
         }
+        let cards = view.cards();
+        let plan = schedule::plan(&cards, &view.queue.policy, self.paused(), hold);
+        Ok(plan.launches.iter().map(|launch| {
+            let batch: Vec<_> = launch.tasks.iter().map(|id| {
+                cards.iter().find(|c| &c.task.id == id).expect("scheduled card")
+            }).collect();
+            let job = describe(self, &view.queue.policy, launch, &batch)?;
+            for id in job.ids() {
+                self.record(id, Event::Launched { job: job.id.clone(), kind: job.kind(), slot: job.slot.clone() })?;
+            }
+            crate::atomic_file::write_atomic(&self.job_path(&job.id), &serde_json::to_vec(&job)?)?;
+            Ok(job)
+        }).collect())
     }
-    Ok(())
 }
 
 fn describe(store: &Store, policy: &Policy, launch: &schedule::Launch, cards: &[&Card]) -> Result<JobSpec> {

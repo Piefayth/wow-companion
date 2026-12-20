@@ -233,6 +233,17 @@ pub enum Land {
     BaseMoved,
 }
 
+/// Base may have advanced again since a crash. Only a definite negative permits a retry.
+pub(crate) fn landing_status(repo: &Path, base: &str, target: &str) -> Result<Land> {
+    let out = Command::new("git").current_dir(repo)
+        .args(["merge-base", "--is-ancestor", target, &format!("refs/heads/{base}")]).output()?;
+    match out.status.code() {
+        Some(0) => Ok(Land::Landed),
+        Some(1) => Ok(Land::BaseMoved),
+        _ => bail!("cannot verify landing of {target} on {base}: {}", String::from_utf8_lossy(&out.stderr)),
+    }
+}
+
 /// Move `base` from `from` to `to` in the main checkout, reporting `Land::BaseMoved` if `base`
 /// moved meanwhile. When the main checkout has `base` checked out, a fast-forward merge keeps its
 /// files in step (git refuses if that would overwrite someone's uncommitted edits).
