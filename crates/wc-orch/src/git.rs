@@ -58,15 +58,14 @@ impl Drop for TempIndex {
 /// Copy `dir`'s git index to a private temp file and mark untracked non-ignored files with
 /// `git add -N -A`, so git itself owns binary sniffing, ignore rules, and line counting without
 /// touching or locking the worktree's real index.
-fn temp_index_with_untracked(dir: &Path) -> Result<TempIndex> {
+fn temp_index_with_untracked(dir: &Path, real_index: &Path) -> Result<TempIndex> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
-    let real_index = dir.join(git_ro(dir, &["rev-parse", "--git-path", "index"])?);
     let tmp = std::env::temp_dir().join(format!(
         "wc-orch-index-{}-{}",
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
     ));
-    fs::copy(&real_index, &tmp)
+    fs::copy(real_index, &tmp)
         .with_context(|| format!("copying git index {} to {}", real_index.display(), tmp.display()))?;
     let guard = TempIndex(tmp);
     run_git(dir, true, Some(&guard.0), &["add", "-N", "-A"])?;
@@ -82,21 +81,26 @@ pub fn diff_stat(dir: &Path, base: &str, head: &str) -> Result<DiffStat> {
 /// net diff from `merge-base(base, HEAD)` to the working tree (including untracked non-ignored
 /// files), and uncommitted diff relative to `HEAD`.
 pub fn worktree_changes(dir: &Path, base: &str) -> Result<WorktreeChanges> {
-    let head = git_ro(dir, &["rev-parse", "HEAD"])?;
-    let merge_base = git_ro(dir, &["merge-base", base, "HEAD"])?;
+    // A worker can commit during a board read. Pin both revisions for the whole snapshot.
+    let resolved = git_ro(dir, &["rev-parse", "HEAD", base, "--git-path", "index", "--"])?;
+    let mut lines = resolved.lines();
+    let (Some(head), Some(base_commit), Some(index_path)) = (lines.next(), lines.next(), lines.next()) else {
+        bail!("could not resolve HEAD, {base} and the worktree index");
+    };
+    let merge_base = git_ro(dir, &["merge-base", base_commit, head])?;
     let commits = if head == merge_base {
         0
     } else {
-        let raw = git_ro(dir, &["rev-list", "--count", &format!("{base}..HEAD")])?;
+        let raw = git_ro(dir, &["rev-list", "--count", &format!("{base_commit}..{head}")])?;
         raw.parse::<u32>()
             .with_context(|| format!("parsing commit count {raw:?} beyond {base}"))?
     };
-    let index = temp_index_with_untracked(dir)?;
+    let index = temp_index_with_untracked(dir, &dir.join(index_path))?;
     let total = parse_numstat(&run_git(dir, true, Some(&index.0), &["diff", "--numstat", &merge_base])?)?;
     let uncommitted = if head == merge_base {
         total
     } else {
-        parse_numstat(&run_git(dir, true, Some(&index.0), &["diff", "--numstat", "HEAD"])?)?
+        parse_numstat(&run_git(dir, true, Some(&index.0), &["diff", "--numstat", head])?)?
     };
     Ok(WorktreeChanges { commits, total, uncommitted })
 }

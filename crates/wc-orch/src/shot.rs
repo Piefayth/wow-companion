@@ -146,7 +146,7 @@ pub fn run(root: &Path, repo: &Path, opts: ShotOptions) -> Result<()> {
     )?;
     ws.call("Page.navigate", serde_json::json!({ "url": target_url }), deadline)?;
 
-    // Wait for DOM load + initial /api/state fetch + hash sheet paint without waiting on open SSE.
+    // Allow the first SSE snapshot and any linked sheet to paint while the stream stays open.
     let wait = Duration::from_millis(opts.wait_ms.max(150)).min(remaining(deadline, "paint wait")?);
     thread::sleep(wait);
 
