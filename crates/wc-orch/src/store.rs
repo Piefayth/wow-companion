@@ -1,4 +1,4 @@
-//! The orchestration directory. Each file has one writer:
+//! The orchestration directory. Store reads files. Only a scoped Writer changes card state.
 //! - `queue.toml`, `specs/<id>.md`, `attachments/<id>/*`: the player (and the board's player commands).
 //! - `journal/<id>.jsonl`: a card's lifecycle events, the only record of its progress.
 //! - `feeds/<id>.jsonl`: what a card's jobs are doing, for people to read; never read for decisions.
@@ -7,9 +7,12 @@
 //! - `logs/<job>.log`: a job's full command output.
 //! - `outputs/<id>/<job>/`: Work's scratch copy. Published files live under `.objects`
 //!   and are named by the digests in the revision.
+mod landing;
+pub(crate) use landing::Contribution;
+
 use crate::{
     atomic_file::write_atomic,
-    machine::{APPLY_SCRIPT, ActionPlan, Event, Outcome, Outputs, Stage, TaskState},
+    machine::{APPLY_SCRIPT, ActionPlan, Event, JobKind, Outcome, Outputs, Stage, TaskState},
     model::{CardId, QueueFile, Task},
 };
 use anyhow::{Context, Result, bail};
@@ -18,7 +21,7 @@ use sha1::{Digest, Sha1};
 use sha2::Sha256;
 use std::{
     fs::{self, File, OpenOptions},
-    io::{BufRead, BufReader, ErrorKind, Write},
+    io::{BufRead, BufReader, ErrorKind, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
@@ -54,14 +57,14 @@ pub fn attachment_mimes() -> Vec<&'static str> {
 }
 
 /// Moved staged files that can be rolled back if persisting `queue.toml` fails afterward.
-pub struct StagedCommit {
+struct StagedCommit {
     moves: Vec<(PathBuf, PathBuf)>,
     dir: PathBuf,
     dir_existed: bool,
 }
 
 impl StagedCommit {
-    pub fn rollback(self) {
+    fn rollback(self) {
         for (src, dst) in self.moves.into_iter().rev() {
             let _ = fs::rename(dst, src);
         }
@@ -76,6 +79,21 @@ pub struct Attachment {
     pub name: String,
     pub mime: String,
     pub bytes: u64,
+}
+
+#[cfg(test)]
+thread_local! {
+    static JOURNAL_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+pub struct Writer<'a>(&'a Store);
+
+impl std::ops::Deref for Writer<'_> {
+    type Target = Store;
+
+    fn deref(&self) -> &Store {
+        self.0
+    }
 }
 
 pub struct Store {
@@ -125,19 +143,17 @@ pub fn now() -> u64 {
 
 impl Store {
     pub fn open(root: PathBuf) -> Result<Self> {
-        for d in ["journal", "feeds", "jobs", "slots", "logs", "specs", "attachments", "outputs"] {
+        for d in ["journal", "feeds", "jobs", "slots", "logs", "specs", "attachments", "outputs", "tmp"] {
             fs::create_dir_all(root.join(d)).with_context(|| format!("creating {}", root.join(d).display()))?;
         }
         Ok(Self { root })
     }
 
-    /// Serializes every read-modify-write and append across processes.
-    pub fn locked<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+    /// Closing the file releases the process lock, including on an error or unwind.
+    pub fn locked<T>(&self, f: impl FnOnce(&Writer<'_>) -> Result<T>) -> Result<T> {
         let file = OpenOptions::new().create(true).truncate(false).write(true).open(self.root.join(".lock"))?;
         file.lock()?;
-        let out = f();
-        let _ = file.unlock();
-        out
+        f(&Writer(self))
     }
 
     fn queue_path(&self) -> PathBuf {
@@ -148,18 +164,13 @@ impl Store {
         read_toml(&self.queue_path())
     }
 
-    /// For the player's own commands (enqueue, priority); the engine never edits the queue.
+    /// Apply a player edit to the current queue.
     pub fn edit_queue(&self, f: impl FnOnce(&mut QueueFile) -> Result<()>) -> Result<()> {
-        self.locked(|| {
-            let mut q = self.queue()?;
+        self.locked(|writer| {
+            let mut q = writer.queue()?;
             f(&mut q)?;
-            self.write_queue_holding_lock(&q)
+            writer.write_queue(&q)
         })
-    }
-
-    /// Persist an edited queue atomically. Caller holds `.lock`.
-    pub fn write_queue_holding_lock(&self, q: &QueueFile) -> Result<()> {
-        write_atomic(&self.queue_path(), toml::to_string_pretty(q)?.as_bytes())
     }
 
     #[cfg(test)]
@@ -188,36 +199,6 @@ impl Store {
         task.notes.as_deref().map(str::trim).unwrap_or("").to_string()
     }
 
-    /// Overwrite or remove `specs/<id>.md` atomically, returning its prior bytes for rollback.
-    /// Caller holds `.lock`.
-    pub fn write_or_remove_spec_holding_lock(&self, id: &CardId, body: &str) -> Result<Option<Vec<u8>>> {
-        let path = self.spec_path(id);
-        let prev = fs::read(&path).ok();
-        let trimmed = body.trim();
-        if trimmed.is_empty() {
-            if path.exists() {
-                fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
-            }
-        } else {
-            write_atomic(&path, format!("{trimmed}\n").as_bytes())?;
-        }
-        Ok(prev)
-    }
-
-    /// Best-effort rollback of `specs/<id>.md` when persisting `queue.toml` fails afterward.
-    /// Caller holds `.lock`.
-    pub fn restore_spec_holding_lock(&self, id: &CardId, prev: Option<Vec<u8>>) {
-        let path = self.spec_path(id);
-        match prev {
-            Some(bytes) => {
-                let _ = write_atomic(&path, &bytes);
-            }
-            None => {
-                let _ = fs::remove_file(&path);
-            }
-        }
-    }
-
     pub fn spec(&self, task: &Task) -> String {
         if let Some(written) = self.written_spec(&task.id) {
             return written;
@@ -236,9 +217,16 @@ impl Store {
         s
     }
 
+    #[cfg(test)]
+    pub(crate) fn journal_reads() -> usize {
+        JOURNAL_READS.get()
+    }
+
     /// Keep each complete record before the first failure for the board. A writer always
     /// terminates a record with a newline, even when the JSON itself is complete.
     fn read_journal(&self, id: &CardId, entries: &mut Vec<Entry>) -> Result<()> {
+        #[cfg(test)]
+        JOURNAL_READS.set(JOURNAL_READS.get() + 1);
         let file = match File::open(self.journal_path(id)) {
             Ok(file) => file,
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
@@ -288,18 +276,12 @@ impl Store {
         Ok(state)
     }
 
-    pub fn record(&self, id: &CardId, event: Event) -> Result<()> {
-        self.locked(|| {
-            self.journal(id)?;
-            self.record_holding_lock(id, event)
+    #[cfg(test)]
+    pub(crate) fn record(&self, id: &CardId, event: Event) -> Result<()> {
+        self.locked(|writer| {
+            writer.journal(id)?;
+            writer.record(id, event)
         })
-    }
-
-    /// Caller holds the lock and has checked the journal before appending.
-    pub(crate) fn record_holding_lock(&self, id: &CardId, event: Event) -> Result<()> {
-        let mut line = serde_json::to_string(&Entry { ts: now(), event })?;
-        line.push('\n');
-        append(&self.journal_path(id), &line)
     }
 
     pub fn pid_path(&self, job: &str) -> PathBuf {
@@ -309,14 +291,6 @@ impl Store {
     /// The pid a job's process claimed it with.
     pub fn claimed_pid(&self, job: &str) -> Option<u32> {
         fs::read_to_string(self.pid_path(job)).ok()?.trim().parse().ok()
-    }
-
-    pub fn feed(&self, id: &CardId, job: Option<&str>, kind: &str, msg: impl Into<String>) {
-        let line = FeedLine { ts: now(), job: job.map(String::from), kind: kind.into(), msg: msg.into() };
-        if let Ok(mut s) = serde_json::to_string(&line) {
-            s.push('\n');
-            let _ = append(&self.feed_path(id), &s);
-        }
     }
 
     pub fn feed_tail(&self, id: &CardId, n: usize) -> Vec<FeedLine> {
@@ -347,30 +321,8 @@ impl Store {
         serde_json::from_str(&fs::read_to_string(self.slot_path(slot)).ok()?).ok()
     }
 
-    pub fn set_slot_live(&self, slot: &str, live: &SlotLive) {
-        if let Ok(text) = serde_json::to_vec(live) {
-            let _ = write_atomic(&self.slot_path(slot), &text);
-        }
-    }
-
-    pub fn clear_slot_live(&self, slot: &str, job: &str) {
-        if self.slot_live(slot).is_some_and(|l| l.job == job) {
-            let _ = fs::remove_file(self.slot_path(slot));
-        }
-    }
-
     pub fn paused(&self) -> bool {
         self.root.join("paused").exists()
-    }
-
-    pub fn set_paused(&self, paused: bool) -> Result<()> {
-        let p = self.root.join("paused");
-        if paused {
-            fs::write(p, b"")?;
-        } else if p.exists() {
-            fs::remove_file(p)?;
-        }
-        Ok(())
     }
 
     /// Held for the runner's lifetime so two runners never drive one directory.
@@ -380,64 +332,12 @@ impl Store {
         Ok(f)
     }
 
-    /// Persist an edited queue and remove every on-disk file for deleted card `id`. Caller holds `.lock`.
-    pub fn delete_card_holding_lock(&self, id: &CardId, queue: &QueueFile) -> Result<()> {
-        self.write_queue_holding_lock(queue)?;
-        for p in [self.journal_path(id), self.feed_path(id), self.spec_path(id)] {
-            let _ = fs::remove_file(p);
-        }
-        let _ = fs::remove_dir_all(self.attachments_dir(id));
-        let _ = fs::remove_dir_all(self.outputs_card_dir(id));
-        Ok(())
-    }
-
     pub fn outputs_card_dir(&self, id: &CardId) -> PathBuf {
         self.root.join("outputs").join(id.as_str())
     }
 
     pub fn outputs_dir(&self, id: &CardId, job: &str) -> PathBuf {
         self.outputs_card_dir(id).join(job)
-    }
-
-    /// Each turn starts from the previous publication, even after a reopen.
-    pub fn prepare_outputs_dir(&self, id: &CardId, job: &str, seed: Option<&str>) -> Result<PathBuf> {
-        if !safe_segment(job) {
-            bail!("invalid outputs path");
-        }
-        let dir = self.outputs_dir(id, job);
-        fs::create_dir_all(self.outputs_card_dir(id))?;
-        fs::create_dir(&dir)?;
-        if let Some(prev) = seed {
-            self.restore(id, &self.publication(id, prev)?, &dir)?;
-        }
-        Ok(dir)
-    }
-
-    /// Capture each file once. Only the manifest in a completed Work event publishes it.
-    pub fn capture_outputs(&self, id: &CardId, job: &str, summary: &str) -> Result<(Outputs, Option<ActionPlan>)> {
-        if !safe_segment(job) {
-            bail!("invalid outputs path");
-        }
-        let dir = self.outputs_dir(id, job);
-        let objects = self.outputs_card_dir(id).join(".objects");
-        fs::create_dir_all(&objects)?;
-        let mut files = Outputs::new();
-        let mut plan = None;
-        visit_outputs(&dir, &mut |path| {
-            let name = path.strip_prefix(&dir)?.to_str().context("non-UTF8 output")?.replace('\\', "/");
-            let bytes = fs::read(path)?;
-            if name == APPLY_SCRIPT && !summary.trim().is_empty() && std::str::from_utf8(&bytes).is_ok_and(|script| !script.trim().is_empty()) {
-                plan = Some(ActionPlan { description: summary.to_owned() });
-            }
-            let hash = content_hash(&bytes);
-            let object = objects.join(&hash);
-            if !object.exists() {
-                write_atomic(&object, &bytes)?;
-            }
-            files.insert(name, hash);
-            Ok(())
-        })?;
-        Ok((files, plan))
     }
 
     fn publication(&self, id: &CardId, job: &str) -> Result<Outputs> {
@@ -473,18 +373,9 @@ impl Store {
         Ok(())
     }
 
-    pub fn action_dir(&self, id: &CardId, files: &Outputs) -> Result<tempfile::TempDir> {
-        if !files.contains_key(APPLY_SCRIPT) {
-            bail!("approved action has no {APPLY_SCRIPT}");
-        }
-        let dir = tempfile::tempdir_in(self.outputs_card_dir(id))?;
-        self.restore(id, files, dir.path())?;
-        Ok(dir)
-    }
-
     #[cfg(test)]
     pub(crate) fn publish_fixture(&self, id: &CardId, job: &str) -> Result<Vec<String>> {
-        let (outputs, plan) = self.capture_outputs(id, job, "description")?;
+        let (outputs, plan) = self.locked(|w| w.capture_outputs(id, job, "description"))?;
         let names = outputs.keys().cloned().collect();
         let revision = crate::machine::Revision {
             branch: format!("orch/{id}"), base: "base".into(), requirements: Default::default(),
@@ -531,9 +422,250 @@ impl Store {
         out
     }
 
+    /// Read an attached image's bytes and MIME type; rejects any path traversal or non-image name.
+    pub fn read_attachment(&self, id: &CardId, name: &str) -> Result<(Vec<u8>, &'static str)> {
+        let (path, mime) = self.checked_attachment_path(id, name)?;
+        let bytes = fs::read(&path).with_context(|| format!("reading attachment {id}/{name}"))?;
+        Ok((bytes, mime))
+    }
+
+    fn checked_attachment_path(&self, id: &CardId, name: &str) -> Result<(PathBuf, &'static str)> {
+        if !safe_segment(name) {
+            bail!("invalid attachment path");
+        }
+        let Some(mime) = mime_for_name(name) else {
+            bail!("unsupported image filename {name:?}");
+        };
+        Ok((self.attachments_dir(id).join(name), mime))
+    }
+
+    /// Where a Codex job writes its last message.
+    pub fn last_message_path(&self, job: &str) -> PathBuf {
+        self.root.join("jobs").join(format!("{job}.last-message.txt"))
+    }
+
+    pub(crate) fn feed_path(&self, id: &CardId) -> PathBuf {
+        self.root.join("feeds").join(format!("{id}.jsonl"))
+    }
+
+    pub fn journal_path(&self, id: &CardId) -> PathBuf {
+        self.root.join("journal").join(format!("{id}.jsonl"))
+    }
+
+    fn card_files(&self, id: &CardId) -> [PathBuf; 5] {
+        [self.feed_path(id), self.spec_path(id), self.attachments_dir(id), self.outputs_card_dir(id), self.journal_path(id)]
+    }
+
+    pub(crate) fn has_card_files(&self, id: &CardId) -> Result<bool> {
+        for path in self.card_files(id) {
+            if path.try_exists()? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn slot_path(&self, slot: &str) -> PathBuf {
+        self.root.join("slots").join(format!("{slot}.json"))
+    }
+}
+
+fn remove_file(path: PathBuf) -> Result<()> {
+    match fs::remove_file(&path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        result => result.with_context(|| format!("removing {}", path.display())),
+    }
+}
+
+impl Writer<'_> {
+    /// Launch events own job files. Only the log is still needed by surviving batch members.
+    pub(crate) fn remove_artifacts<'a>(&self, id: &CardId, entries: &[Entry], others: impl Iterator<Item = &'a Entry>) -> Result<()> {
+        let launched = |e: &'a Entry| match &e.event {
+            Event::Launched { job, .. } => Some(job.as_str()),
+            _ => None,
+        };
+        let shared: std::collections::BTreeSet<_> = others.filter_map(launched).collect();
+        for entry in entries {
+            let Event::Launched { job, slot, .. } = &entry.event else { continue };
+            if !safe_segment(job) || !safe_segment(slot) {
+                bail!("invalid job or slot in journal of {id}");
+            }
+            self.release(slot, job)?;
+            remove_file(self.last_message_path(job))?;
+            remove_file(self.job_path(job))?;
+            if !shared.contains(job.as_str()) {
+                remove_file(self.log_path(job))?;
+            }
+        }
+        let [feed, spec, attachments, outputs, _] = self.card_files(id);
+        for dir in [attachments, outputs] {
+            if dir.try_exists()? {
+                fs::remove_dir_all(&dir).with_context(|| format!("removing {}", dir.display()))?;
+            }
+        }
+        remove_file(feed)?;
+        remove_file(spec)
+    }
+
+    pub(crate) fn remove_journal(&self, id: &CardId) -> Result<()> {
+        remove_file(self.journal_path(id))
+    }
+
+    /// Persist an edited queue atomically.
+    pub(crate) fn write_queue(&self, q: &QueueFile) -> Result<()> {
+        write_atomic(&self.queue_path(), toml::to_string_pretty(q)?.as_bytes())
+    }
+
+    /// Overwrite or remove `specs/<id>.md` atomically, returning its prior bytes for rollback.
+    pub(crate) fn write_or_remove_spec(&self, id: &CardId, body: &str) -> Result<Option<Vec<u8>>> {
+        let path = self.spec_path(id);
+        let prev = fs::read(&path).ok();
+        let trimmed = body.trim();
+        if trimmed.is_empty() {
+            if path.exists() {
+                fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
+            }
+        } else {
+            write_atomic(&path, format!("{trimmed}\n").as_bytes())?;
+        }
+        Ok(prev)
+    }
+
+    /// Best-effort rollback of `specs/<id>.md` when persisting `queue.toml` fails afterward.
+    pub(crate) fn restore_spec(&self, id: &CardId, prev: Option<Vec<u8>>) {
+        let path = self.spec_path(id);
+        match prev {
+            Some(bytes) => {
+                let _ = write_atomic(&path, &bytes);
+            }
+            None => {
+                let _ = fs::remove_file(&path);
+            }
+        }
+    }
+
+    fn journal_line(event: Event) -> Result<String> {
+        let mut line = serde_json::to_string(&Entry { ts: now(), event })?;
+        line.push('\n');
+        Ok(line)
+    }
+
+    pub fn record(&self, id: &CardId, event: Event) -> Result<()> {
+        append(&self.journal_path(id), &Self::journal_line(event)?)
+    }
+
+    /// Every launch follows a grant. Acquire all existing journals before publishing,
+    /// keeping their original lengths so even a short write can be rolled back.
+    pub(crate) fn publish_job(&self, job: &str, kind: JobKind, slot: &str, ids: Vec<&CardId>, bytes: &[u8]) -> Result<()> {
+        let line = Self::journal_line(Event::Launched { job: job.into(), kind, slot: slot.into() })?;
+        let mut journals = Vec::with_capacity(ids.len());
+        for id in ids {
+            let mut file = OpenOptions::new().write(true).open(self.journal_path(id))
+                .with_context(|| format!("reserving {id} for job {job}"))?;
+            let end = file.seek(SeekFrom::End(0))?;
+            journals.push((file, end));
+        }
+        let path = self.job_path(job);
+        write_atomic(&path, bytes)?;
+        for i in 0..journals.len() {
+            if let Err(e) = journals[i].0.write_all(line.as_bytes()) {
+                for (file, end) in &journals[..=i] {
+                    file.set_len(*end)?;
+                }
+                remove_file(path)?;
+                return Err(e).with_context(|| format!("recording job {job}"));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn feed(&self, id: &CardId, job: Option<&str>, kind: &str, msg: impl Into<String>) {
+        let line = FeedLine { ts: now(), job: job.map(String::from), kind: kind.into(), msg: msg.into() };
+        if let Ok(mut s) = serde_json::to_string(&line) {
+            s.push('\n');
+            let _ = append(&self.feed_path(id), &s);
+        }
+    }
+
+    pub fn set_slot_live(&self, slot: &str, live: &SlotLive) {
+        if let Ok(text) = serde_json::to_vec(live) {
+            let _ = write_atomic(&self.slot_path(slot), &text);
+        }
+    }
+
+    pub(crate) fn release(&self, slot: &str, job: &str) -> Result<()> {
+        if self.slot_live(slot).is_some_and(|l| l.job == job) {
+            remove_file(self.slot_path(slot))?;
+        }
+        remove_file(self.pid_path(job))
+    }
+
+    pub(crate) fn log(&self, job: &str, lines: &str) -> Result<()> {
+        append(&self.log_path(job), lines)
+    }
+
+    pub fn set_paused(&self, paused: bool) -> Result<()> {
+        let p = self.root.join("paused");
+        if paused {
+            fs::write(p, b"")?;
+        } else if p.exists() {
+            fs::remove_file(p)?;
+        }
+        Ok(())
+    }
+
+    /// Each turn starts from the previous publication, even after a reopen.
+    pub fn prepare_outputs_dir(&self, id: &CardId, job: &str, seed: Option<&str>) -> Result<PathBuf> {
+        if !safe_segment(job) {
+            bail!("invalid outputs path");
+        }
+        let dir = self.outputs_dir(id, job);
+        fs::create_dir_all(self.outputs_card_dir(id))?;
+        fs::create_dir(&dir)?;
+        if let Some(prev) = seed {
+            self.restore(id, &self.publication(id, prev)?, &dir)?;
+        }
+        Ok(dir)
+    }
+
+    /// Capture each file once. Only the manifest in a completed Work event publishes it.
+    pub fn capture_outputs(&self, id: &CardId, job: &str, summary: &str) -> Result<(Outputs, Option<ActionPlan>)> {
+        if !safe_segment(job) {
+            bail!("invalid outputs path");
+        }
+        let dir = self.outputs_dir(id, job);
+        let objects = self.outputs_card_dir(id).join(".objects");
+        fs::create_dir_all(&objects)?;
+        let mut files = Outputs::new();
+        let mut plan = None;
+        visit_outputs(&dir, &mut |path| {
+            let name = path.strip_prefix(&dir)?.to_str().context("non-UTF8 output")?.replace('\\', "/");
+            let bytes = fs::read(path)?;
+            if name == APPLY_SCRIPT && !summary.trim().is_empty() && std::str::from_utf8(&bytes).is_ok_and(|script| !script.trim().is_empty()) {
+                plan = Some(ActionPlan { description: summary.to_owned() });
+            }
+            let hash = content_hash(&bytes);
+            let object = objects.join(&hash);
+            if !object.exists() {
+                write_atomic(&object, &bytes)?;
+            }
+            files.insert(name, hash);
+            Ok(())
+        })?;
+        Ok((files, plan))
+    }
+
+    pub fn action_dir(&self, id: &CardId, files: &Outputs) -> Result<tempfile::TempDir> {
+        if !files.contains_key(APPLY_SCRIPT) {
+            bail!("approved action has no {APPLY_SCRIPT}");
+        }
+        let dir = tempfile::tempdir_in(self.outputs_card_dir(id))?;
+        self.restore(id, files, dir.path())?;
+        Ok(dir)
+    }
+
     /// Validate an entire batch of images before writing any file under `attachments/<id>/`.
-    /// Caller holds `.lock`.
-    pub fn add_attachments_holding_lock(&self, id: &CardId, images: &[(&str, &[u8])]) -> Result<Vec<Attachment>> {
+    pub(crate) fn add_attachments(&self, id: &CardId, images: &[(&str, &[u8])]) -> Result<Vec<Attachment>> {
         if images.is_empty() {
             return Ok(Vec::new());
         }
@@ -574,7 +706,6 @@ impl Store {
     pub fn stage_attachment(&self, filename: &str, bytes: &[u8]) -> Result<Attachment> {
         let (ext, mime) = validate_attachment(bytes)?;
         let tmp = self.root.join("tmp");
-        fs::create_dir_all(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
         static SEQ: AtomicU64 = AtomicU64::new(0);
         let seq = SEQ.fetch_add(1, Ordering::Relaxed);
         let name = format!("staged-{}-{seq}-{}-{}.{ext}", std::process::id(), clean_stem(filename), short_hash(bytes));
@@ -589,9 +720,14 @@ impl Store {
         }
     }
 
+    pub(crate) fn enqueue(&self, id: &CardId, staged: &[String], queue: &QueueFile) -> Result<()> {
+        let committed = self.commit_staged(id, staged)?;
+        self.write_queue(queue).inspect_err(|_| committed.rollback())
+    }
+
     /// Move previously staged uploads from `tmp/` into `attachments/<id>/`, validating every staged
-    /// file before moving any and rolling back earlier moves if a later rename fails. Caller holds `.lock`.
-    pub fn commit_staged_holding_lock(&self, id: &CardId, staged_names: &[String]) -> Result<StagedCommit> {
+    /// file before moving any and rolling back earlier moves if a later rename fails.
+    fn commit_staged(&self, id: &CardId, staged_names: &[String]) -> Result<StagedCommit> {
         let dir = self.attachments_dir(id);
         let dir_existed = dir.exists();
         if staged_names.is_empty() {
@@ -632,15 +768,8 @@ impl Store {
         Ok(commit)
     }
 
-    /// Read an attached image's bytes and MIME type; rejects any path traversal or non-image name.
-    pub fn read_attachment(&self, id: &CardId, name: &str) -> Result<(Vec<u8>, &'static str)> {
-        let (path, mime) = self.checked_attachment_path(id, name)?;
-        let bytes = fs::read(&path).with_context(|| format!("reading attachment {id}/{name}"))?;
-        Ok((bytes, mime))
-    }
-
-    /// Remove an attached image from `attachments/<id>/`. Caller holds `.lock`.
-    pub fn remove_attachment_holding_lock(&self, id: &CardId, name: &str) -> Result<()> {
+    /// Remove an attached image from `attachments/<id>/`.
+    pub(crate) fn remove_attachment(&self, id: &CardId, name: &str) -> Result<()> {
         let (path, _) = self.checked_attachment_path(id, name)?;
         fs::remove_file(&path).with_context(|| format!("removing attachment {id}/{name}"))?;
         let dir = self.attachments_dir(id);
@@ -648,33 +777,6 @@ impl Store {
             let _ = fs::remove_dir(dir);
         }
         Ok(())
-    }
-
-    fn checked_attachment_path(&self, id: &CardId, name: &str) -> Result<(PathBuf, &'static str)> {
-        if !safe_segment(name) {
-            bail!("invalid attachment path");
-        }
-        let Some(mime) = mime_for_name(name) else {
-            bail!("unsupported image filename {name:?}");
-        };
-        Ok((self.attachments_dir(id).join(name), mime))
-    }
-
-    /// Where a Codex job writes its last message.
-    pub fn last_message_path(&self, job: &str) -> PathBuf {
-        self.root.join("jobs").join(format!("{job}.last-message.txt"))
-    }
-
-    pub(crate) fn feed_path(&self, id: &CardId) -> PathBuf {
-        self.root.join("feeds").join(format!("{id}.jsonl"))
-    }
-
-    pub fn journal_path(&self, id: &CardId) -> PathBuf {
-        self.root.join("journal").join(format!("{id}.jsonl"))
-    }
-
-    fn slot_path(&self, slot: &str) -> PathBuf {
-        self.root.join("slots").join(format!("{slot}.json"))
     }
 }
 
@@ -937,25 +1039,30 @@ mod tests {
     #[test]
     fn a_slot_file_is_cleared_only_by_its_own_job() -> Result<()> {
         let store = Store::open(temp("slots"))?;
-        store.set_slot_live("slot-1", &SlotLive { job: "a".into(), ..Default::default() });
-        store.clear_slot_live("slot-1", "b");
-        assert!(store.slot_live("slot-1").is_some());
-        store.clear_slot_live("slot-1", "a");
-        assert!(store.slot_live("slot-1").is_none());
-        Ok(())
+        store.locked(|w| {
+            w.set_slot_live("slot-1", &SlotLive { job: "a".into(), ..Default::default() });
+            w.release("slot-1", "b")?;
+            assert!(w.slot_live("slot-1").is_some());
+            w.release("slot-1", "a")?;
+            assert!(w.slot_live("slot-1").is_none());
+            Ok(())
+        })
     }
 
     #[test]
     fn latest_said_matches_only_the_requested_job_even_behind_many_commands() -> Result<()> {
         let store = Store::open(temp("latest-said"))?;
         let id = "c".parse()?;
-        store.feed(&id, Some("j1"), "info", "old reviewer verdict");
-        store.feed(&id, Some("j1"), "said", "old job spoke");
-        store.feed(&id, Some("j2"), "said", "first narration");
-        store.feed(&id, Some("j2"), "said", "latest narration");
-        for i in 0..20 {
-            store.feed(&id, Some("j2"), "ran", format!("cmd {i}"));
-        }
+        store.locked(|w| {
+            w.feed(&id, Some("j1"), "info", "old reviewer verdict");
+            w.feed(&id, Some("j1"), "said", "old job spoke");
+            w.feed(&id, Some("j2"), "said", "first narration");
+            w.feed(&id, Some("j2"), "said", "latest narration");
+            for i in 0..20 {
+                w.feed(&id, Some("j2"), "ran", format!("cmd {i}"));
+            }
+            Ok(())
+        })?;
         assert_eq!(store.latest_said(&id, "j2").as_deref(), Some("latest narration"));
         assert_eq!(store.latest_said(&id, "j3"), None, "another job's said never leaks");
         assert_eq!(store.latest_said(&"missing".parse()?, "j2"), None);
@@ -971,8 +1078,8 @@ mod tests {
         let gif = b"GIF89afake-gif";
 
         let [one, two, three, four] = ["c1", "c2", "c3", "c4"].map(|s| s.parse().unwrap());
-        let batch = store.locked(|| {
-            store.add_attachments_holding_lock(
+        let batch = store.locked(|store| {
+            store.add_attachments(
                 &one,
                 &[(r"C:\Users\me\My Screenshot (1).PNG", png), ("photo.jpeg", jpg), ("", webp), ("anim.gif", gif)],
             )
@@ -990,36 +1097,36 @@ mod tests {
         assert_eq!((read_bytes.as_slice(), read_mime), (png.as_slice(), "image/png"));
 
         // Reject non-image payloads, empty payloads, and path traversal.
-        assert!(store.locked(|| store.add_attachments_holding_lock(&one, &[("evil.html", b"<script>alert(1)</script>")])).is_err());
-        assert!(store.locked(|| store.add_attachments_holding_lock(&one, &[("empty.png", b"")])).is_err());
+        assert!(store.locked(|store| store.add_attachments(&one, &[("evil.html", b"<script>alert(1)</script>")])).is_err());
+        assert!(store.locked(|store| store.add_attachments(&one, &[("empty.png", b"")])).is_err());
         assert!(store.read_attachment(&one, "../secret.png").is_err());
         assert!(store.read_attachment(&one, "evil.html").is_err());
 
         // Removing all attachments cleans up the empty directory; re-uploading different bytes gets a new hash.
         for a in &list {
-            store.locked(|| store.remove_attachment_holding_lock(&one, &a.name))?;
+            store.locked(|store| store.remove_attachment(&one, &a.name))?;
         }
         assert!(store.attachments(&one).is_empty());
         assert!(!store.attachments_dir(&one).exists());
         let a_new = store
-            .locked(|| store.add_attachments_holding_lock(&one, &[("My Screenshot (1).PNG", b"\x89PNG\r\n\x1a\ndifferent")]))?
+            .locked(|store| store.add_attachments(&one, &[("My Screenshot (1).PNG", b"\x89PNG\r\n\x1a\ndifferent")]))?
             .pop()
             .unwrap();
         assert_ne!(a_new.name, a1.name, "different content produces a distinct filename");
 
         // Batch validation rejects the whole batch before writing any file.
-        assert!(store.locked(|| store.add_attachments_holding_lock(&two, &[("ok.png", png), ("bad.bmp", b"BM\x00\x00")])).is_err());
+        assert!(store.locked(|store| store.add_attachments(&two, &[("ok.png", png), ("bad.bmp", b"BM\x00\x00")])).is_err());
         assert!(!store.attachments_dir(&two).exists(), "failed batch leaves no partial files");
 
         // Staging and committing moves staged files atomically into attachments/<id>/.
-        let staged = store.stage_attachment("shot.png", png)?;
+        let staged = store.locked(|w| w.stage_attachment("shot.png", png))?;
         assert!(staged.name.starts_with("staged-") && store.root.join("tmp").join(&staged.name).is_file());
-        store.locked(|| store.commit_staged_holding_lock(&three, std::slice::from_ref(&staged.name)))?;
+        store.locked(|store| store.commit_staged(&three, std::slice::from_ref(&staged.name)))?;
         let c3 = store.attachments(&three);
         assert_eq!(c3.len(), 1);
         assert!(c3[0].name.starts_with("01-shot-") && c3[0].name.ends_with(".png"));
         assert!(!store.root.join("tmp").join(&staged.name).exists());
-        assert!(store.locked(|| store.commit_staged_holding_lock(&three, &["../evil.png".into()])).is_err());
+        assert!(store.locked(|store| store.commit_staged(&three, &["../evil.png".into()])).is_err());
 
         // Sequence sorting orders numerically past 99 (`11-...` before `100-...`) and puts unnumbered last.
         fs::write(store.attachments_dir(&three).join("11-mid.png"), png)?;
@@ -1029,8 +1136,8 @@ mod tests {
         assert_eq!(ordered, vec![c3[0].name.clone(), "11-mid.png".into(), "100-late.png".into(), "manual.png".into()]);
 
         // If a later rename fails mid-batch (duplicate staged name fails on second move), earlier moves roll back.
-        let s1 = store.stage_attachment("one.png", png)?;
-        assert!(store.locked(|| store.commit_staged_holding_lock(&four, &[s1.name.clone(), s1.name.clone()])).is_err());
+        let s1 = store.locked(|w| w.stage_attachment("one.png", png))?;
+        assert!(store.locked(|store| store.commit_staged(&four, &[s1.name.clone(), s1.name.clone()])).is_err());
         assert!(store.root.join("tmp").join(&s1.name).is_file(), "rolled back into tmp/");
         assert!(!store.attachments_dir(&four).exists(), "new attachment dir removed on rollback");
         Ok(())
@@ -1040,7 +1147,7 @@ mod tests {
     fn outputs_seed_list_read_and_guard_paths() -> Result<()> {
         let store = Store::open(temp("outputs"))?;
         let one = "c1".parse()?;
-        let j1 = store.prepare_outputs_dir(&one, "job-1", None)?;
+        let j1 = store.locked(|w| w.prepare_outputs_dir(&one, "job-1", None))?;
         fs::write(j1.join("report.md"), "# v1\n")?;
         fs::create_dir_all(j1.join("sub"))?;
         fs::write(j1.join("sub").join("shot.png"), b"\x89PNG\r\n\x1a\npng")?;
@@ -1049,7 +1156,7 @@ mod tests {
 
         // A changed scratch copy cannot affect either publication or the next turn.
         fs::write(j1.join("report.md"), "replacement")?;
-        let j2 = store.prepare_outputs_dir(&one, "job-2", Some("job-1"))?;
+        let j2 = store.locked(|w| w.prepare_outputs_dir(&one, "job-2", Some("job-1")))?;
         assert_eq!(fs::read(j2.join("report.md"))?, b"# v1\n");
         fs::write(j2.join("report.md"), "# v2\n")?;
         fs::write(j2.join("demo.html"), "<h1>hi</h1>")?;

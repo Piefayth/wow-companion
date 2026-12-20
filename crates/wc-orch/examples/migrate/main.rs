@@ -14,7 +14,7 @@ use wc_orch::{
     git,
     machine::{APPLY_SCRIPT, Event, JobKind, Outcome, Requirements, Reviewer, Stage},
     model::{CardId, Policy, Task},
-    store::{Entry, Store, now},
+    store::{Entry, Store, Writer, now},
 };
 
 fn commit(repo: &Path, name: &str) -> Result<String> {
@@ -49,7 +49,7 @@ fn contribution(store: &Store, repo: &Path, task: &Task, job: &str, tip: &str) -
     Ok(found[0].0.into())
 }
 
-fn revision(store: &Store, task: &Task, repo: &Path, base: &str, job: &str, o: &mut Value, later: &[Value]) -> Result<()> {
+fn revision(store: &Writer<'_>, task: &Task, repo: &Path, base: &str, job: &str, o: &mut Value, later: &[Value]) -> Result<()> {
     ensure!(o.get("requirements").is_none(), "already converted revision");
     let mut requirements = Requirements::from(task);
     let mut judged_base = None;
@@ -94,7 +94,7 @@ fn revision(store: &Store, task: &Task, repo: &Path, base: &str, job: &str, o: &
     Ok(())
 }
 
-fn convert(src: &Store, dest: &Store, task: &Task, policy: &Policy, base: &str, source: Option<&[u8]>) -> Result<usize> {
+fn convert(src: &Writer<'_>, dest: &Store, task: &Task, policy: &Policy, base: &str, source: Option<&[u8]>) -> Result<usize> {
     let id = &task.id;
     let repo = Path::new(&policy.repo);
     let mut lines: Vec<Value> = Vec::new();
@@ -169,7 +169,7 @@ fn sources(store: &Store) -> Result<BTreeMap<CardId, Vec<u8>>> {
 
 const BACKUP: &str = "journal-before-revisions";
 
-fn stage(src: &Store, dir: &Path) -> Result<Store> {
+fn stage(src: &Writer<'_>, dir: &Path) -> Result<Store> {
     ensure!(!src.root.join(BACKUP).try_exists()?, "backup already exists");
     let dir_new = dir.join("new");
     fs::create_dir(&dir_new)?;
@@ -196,7 +196,7 @@ fn stage(src: &Store, dir: &Path) -> Result<Store> {
     Ok(dest)
 }
 
-fn prepare(src: &Store, dir: &Path, old: &Path) -> Result<()> {
+fn prepare(src: &Writer<'_>, dir: &Path, old: &Path) -> Result<()> {
     let output = Command::new(old).arg("--dir").arg(&src.root).args(["status", "--json"]).output()?;
     ensure!(output.status.success(), "legacy status failed: {}", String::from_utf8_lossy(&output.stderr));
     let status: Value = serde_json::from_slice(&output.stdout)?;
@@ -212,7 +212,7 @@ fn prepare(src: &Store, dir: &Path, old: &Path) -> Result<()> {
     Ok(())
 }
 
-fn publish(src: &Store, dir: &Path) -> Result<()> {
+fn publish(src: &Writer<'_>, dir: &Path) -> Result<()> {
     let dest = Store { root: dir.join("new") };
     ensure!(fs::read(src.root.join("queue.toml"))? == fs::read(dest.root.join("queue.toml"))?, "queue changed");
     let mut expected = sources(&Store { root: dir.join("old") })?;
@@ -272,11 +272,11 @@ enum Step {
 fn main() -> Result<()> {
     let Args { root, staging, step } = Args::parse();
     let store = Store { root };
-    store.locked(|| {
+    store.locked(|store| {
         ensure!(store.paused(), "pause scheduling before conversion");
         match step {
-            Step::Prepare { legacy } => prepare(&store, &staging, &legacy),
-            Step::Publish => publish(&store, &staging),
+            Step::Prepare { legacy } => prepare(store, &staging, &legacy),
+            Step::Publish => publish(store, &staging),
         }
     })
 }

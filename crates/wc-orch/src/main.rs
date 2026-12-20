@@ -326,7 +326,12 @@ fn main() -> Result<()> {
         Cmd::Enqueue { title, priority, notes, attach, depends_on, parked, player } => {
             let staged = commands::stage_files(&store, &attach)?;
             let id = commands::enqueue(&store, &title, &priority, notes, &staged, &depends_on, parked, player)
-                .inspect_err(|_| staged.iter().for_each(|n| store.discard_staged(n)))?;
+                .inspect_err(|_| {
+                    let _ = store.locked(|w| {
+                        staged.iter().for_each(|n| w.discard_staged(n));
+                        Ok(())
+                    });
+                })?;
             println!("{id}");
         }
         Cmd::Edit { id, title, brief, brief_file } => {
@@ -351,8 +356,8 @@ fn main() -> Result<()> {
         Cmd::Assign { id, roles } => commands::assign(&store, &id, &roles.into())?,
         Cmd::Defaults { roles } => commands::set_defaults(&store, &roles.into())?,
         Cmd::Slots { n } => commands::set_slots(&store, n)?,
-        Cmd::Pause => store.set_paused(true)?,
-        Cmd::Resume => store.set_paused(false)?,
+        Cmd::Pause => store.locked(|w| w.set_paused(true))?,
+        Cmd::Resume => store.locked(|w| w.set_paused(false))?,
         Cmd::Serve { port, fixture } => {
             let token = match fixture {
                 Some(_) => None,
