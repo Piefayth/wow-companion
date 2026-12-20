@@ -126,6 +126,88 @@ fn back_in_combat() {
         end"#])
 }
 #[test]
+fn cold_home() {
+    session(&root(), &[], |s| {
+        s.do_op(json!({"op":"probe","per_ms":latency::PER_MS}));
+        s.do_op(json!({"op":"boot"}));
+        s.sim.tree_mut().world.position = (1451, 0.518, 0.391);
+        s.lua(
+            r#"
+            FIRE("ZONE_CHANGED_NEW_AREA")
+            Resize("medium") Mode(false) WC.Pages.ShowTab("Chat")
+            local c = HarvestChecklist
+            c.Read()
+            WaitForScreen(function() return not c.BookStore.zoneWarmed() end, 1/60, 600)
+            local w = WowCompanionCompendium
+            local u, rows = w.BookUI, w.BookList
+            local function waiting() return u.waiting or u.model.waiting or c.BookStore.pending("Compendium paint") end
+            WC.Pages.ShowTab("Compendium")
+            assert(rows.paintedSelected().entry.key == "home:find")
+            assert(#rows.pool() == 1 and #rows.stops() > 1, "Home built its row pool on the press")
+            assert(c.BookStore.pending(u.reader.model) and not u.model.services, "inline service scan")
+            u.move(0, 1)
+            assert(rows.paintedSelected().entry.key == "home:here" and rows.paintedSelected().isLit)
+            WC.Pages.ShowTab("Chat")
+            local count = #rows.pool()
+            debug.getregistry().dispatch.tick(1/60)
+            assert(#rows.pool() == count, "hidden Home kept building rows")
+            WC.Pages.ShowTab("Compendium")
+            for _ = 1, 120 do
+                debug.getregistry().dispatch.tick(1/60)
+                assert(#rows.pool() <= count + 1, "Home grew by more than one button in a frame")
+                count = #rows.pool()
+                if not waiting() then break end
+            end
+            assert(not u.waiting and not u.model.waiting and u.model.services and u.model.map == 1451)
+            assert(rows.paintedSelected().entry.key == "home:here")
+            local selected = rows.paintedSelected()
+            WC.Pages.ShowTab("Chat")
+            WC.Pages.ShowTab("Compendium")
+            assert(not u.waiting and rows.paintedSelected() == selected, "warm return relaid Home")
+            for stop, slot in ipairs(rows.slotOf()) do
+                if slot.top < rows.viewH() then assert(rows.painted()[stop]:IsVisible()) end
+            end
+            local prior = u.model
+            WC.Pages.ShowTab("Chat")
+            FIRE("QUEST_LOG_UPDATE")
+            WC.Pages.ShowTab("Compendium")
+            assert(c.BookStore.pending(u.reader.model) and rows.paintedSelected() == selected)
+            WaitForScreen(waiting, 1/60, 120)
+            assert(u.model.quests ~= prior.quests and u.model.services == prior.services)
+
+            WC.Pages.ShowTab("Chat")
+            c.BookStore.onRecord({kind="vendor", npc=15174, map=1451, x=518, y=391, rows={}}, 1, "test")
+            WC.Pages.ShowTab("Compendium")
+            assert(c.BookStore.pending(u.reader.model))
+            WaitForScreen(waiting, 1/60, 120)
+            assert(u.model.services and u.model.services ~= prior.services, "stale service candidates")
+
+            WC.Pages.ShowTab("Chat")
+            c.BookIndex.SetHomePick(1, "pet")
+            WC.Pages.ShowTab("Compendium")
+            assert(c.BookStore.pending(u.reader.model) and u.model.picks[1].key == "pet")
+            c.BookIndex.SetHomePick(1, "riding")
+            w.BookRedraw()
+            assert(u.model.picks[1].key == "riding", "stale service tile during refresh")
+            WaitForScreen(waiting, 1/60, 120)
+            assert(u.model.services and u.model.picks[1].key == "riding")
+
+            Resize("530x254")
+            w.BookRedraw()
+            rows.layAll()
+            local last = #rows.stops()
+            rows.choose(last - 1)
+            assert(rows.scroll() > 0 and #rows.pool() < last)
+            Resize("large")
+            w.BookRedraw()
+            assert(rows.selected() == last - 1 and rows.slotOf()[last].top < rows.viewH())
+            assert(rows.painted()[last] and rows.painted()[last]:IsVisible(), "resize left the last tile unpainted")
+            "#,
+        );
+        s.clean();
+    });
+}
+#[test]
 fn first_frame_tabs() {
     book(&[r#"
         warm()

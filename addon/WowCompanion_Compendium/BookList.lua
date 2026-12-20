@@ -166,13 +166,6 @@ end
 function Rows.viewH() return max(1, st.scroll:GetHeight() or 1) end
 function Rows.most() return max(0, st.total - Rows.viewH()) end
 
--- While a result is pending, grow the pool one button per frame up to the most single-line rows
--- the viewport can show at any scroll: paint takes every row touching it, a part one at each edge.
-function Rows.reserve()
-	local i = #st.rowPool + 1
-	if i <= floor(Rows.viewH() / ROW_H) + 2 then makeRow(i):Hide() end
-end
-
 -- the row button of stop i, while it is painted
 local function rowOf(i) return st.painted[i] end
 Rows.DIM = { 0.55, 0.53, 0.5 }
@@ -245,12 +238,8 @@ function Rows.setLit(b, on)
 	-- words bright, a tile Ember alone (its name as at rest)
 	b.lit:SetShown(on and not box and not tile)
 	if b.field then b.field:Lit(on and box) end
-	if tile then
-		b.ember = b.ember or S.Ember(b)
-		b.ember:SetShown(on)
-	elseif b.ember then
-		b.ember:SetShown(false)
-	end
+	if tile and on and not b.ember then b.ember = S.Ember(b) end
+	if b.ember then b.ember:SetShown(tile and on) end
 	local c = (on and not tile) and (box and S.PARCHMENT or S.GOLD) or b.base or S.PARCHMENT
 	b.name:SetTextColor(c[1], c[2], c[3], c[4] or 1)
 	local right = on and not tile and S.PARCHMENT or b.rightBase or S.CAPTION
@@ -822,11 +811,47 @@ local function viewport(first,last)
 	end
 	C.BookStore.follow("lookahead",1,list)
 end
+function Rows.beginViewport()
+	if not st.rowPool[1] then st.pending = {} end
+end
+local function visibleSlot(s, at)
+	return s and s.top + s.h > at and s.top < at + Rows.viewH()
+end
+-- The layout already owns all stops. Paint one new button per foreground
+-- turn, or through the stop the controller just selected.
+local function fill(through)
+	if through and (st.painted[through] or not visibleSlot(st.slotOf[through], st.vscroll)) then return end
+	while st.pending do
+		local nr = st.rowPool.used + 1
+		local s = st.pending[nr]
+		paintItem(st.items[s.item], s, nil, nr)
+		st.rowPool.used = nr
+		if not st.pending[nr + 1] then st.pending = nil end
+		if not through or s.stop == through then break end
+	end
+end
+function Rows.pending() return st.pending ~= nil end
+function Rows.reserve()
+	if st.pending then
+		fill()
+		local pointed = Rows.pointerRow()
+		Rows.hover(pointed and pointed.stop)
+	else
+		-- Allow a partial row at both edges while waiting for a list.
+		local i = #st.rowPool + 1
+		if i <= floor(Rows.viewH() / ROW_H) + 2 then makeRow(i):Hide() end
+	end
+end
 function Rows.paint()
 	local h = Rows.viewH()
 	local lo, hi = st.vscroll, st.vscroll + h
 	Rows.layTo(hi + 1, hi + h)
 	local slots, items = st.slots, st.items
+	-- A new page, scroll or reflow needs its entire viewport immediately.
+	local pending = st.pending
+	local filling = pending and (not pending.W or pending.W == st.rowsLaid.W and pending.page == top()
+		and pending.query == top().query and st.paintedTop == lo and st.paintedHeight == h)
+	st.pending = nil
 	wipe(st.painted)
 	st.fade:SetShown(hi < st.total - 1)
 	-- The open run follows the completed ones.
@@ -859,7 +884,12 @@ function Rows.paint()
 			if it.heading and nextSlot and nextSlot.top >= hi and s.top >= lo then break end
 			if it.heading or it.note then nh = nh + 1 else nr = nr + 1 end
 			first,last = first or s.item,s.item
-			paintItem(it, s, nh, nr)
+			if filling and nr > 1 and not (it.heading or it.note or st.rowPool[nr]) then
+				st.pending = st.pending or { W = st.rowsLaid.W, page = top(), query = top().query }
+				st.pending[nr] = s
+			else
+				paintItem(it, s, nh, nr)
+			end
 		end
 	end
 	viewport(first,last)
@@ -868,7 +898,7 @@ function Rows.paint()
 		st.rowPool[i]:Hide()
 		st.rowPool[i].stop, st.rowPool[i].entry = nil, nil
 	end
-	st.rowPool.used = nr
+	st.rowPool.used = min(nr, #st.rowPool)
 	S.HideUnused(st.headPool, nh)
 	st.content:SetHeight(h)
 	-- rows dealt anew under a still pointer (a scroll, a list laid again) fire no OnEnter
@@ -886,9 +916,6 @@ function Rows.setScroll(v)
 	if v == st.vscroll and next(st.painted) then return end
 	st.vscroll = v
 	Rows.paint()
-end
-local function visibleSlot(s, at)
-	return s and s.top + s.h > at and s.top < at + Rows.viewH()
 end
 function Rows.padStop()
 	if visibleSlot(st.slotOf[st.sel], st.vscroll) then return st.sel end
@@ -1145,6 +1172,7 @@ function Rows.show(specs, ent, prepared, stop)
 		Rows.layRows(specs)
 	end
 	st.sel = prepared == st.items and stop or selection(st.rowsLaid, ent)
+	if st.pending then fill(st.sel) end
 	if st.sel > 0 then ent.row, ent.cursor = st.sel, Rows.ident(st.sel) end
 	local pointed = Rows.pointerRow()
 	st.hoverAt = pointed and pointed.stop
@@ -1204,6 +1232,7 @@ function Rows.choose(i)
 	if was then Rows.setLit(was, false) end
 	st.sel = i
 	if not WC.Mouse() then inView(i) end
+	if st.pending then fill(i) end
 	local b = rowOf(Rows.shownStop())
 	if b then Rows.setLit(b, true) end
 	if host then host.onAnchor(b) end
@@ -1248,6 +1277,7 @@ function Rows.layout(left, wellPad, bottomReserve, shift)
 	st.content:SetWidth(max(1, left - 2 * wellPad))
 end
 function Rows.clear(items)
+	st.pending = nil
 	st.items = items
 	st.stops, st.sel, st.hoverAt = {}, 0, nil
 	Rows.rowTip(nil)

@@ -103,9 +103,8 @@ pinWarm.step = function(stop)
 			if lk then have[lk] = (have[lk] or 0) + 1 end
 		end
 		local q = {}
-		Store.eachWarmedPlace(function(e, p)
+		Store.eachWarmedPlace(function(_, p, atlas)
 			if not p.reference and p.spots and #p.spots > 0 then
-				local atlas = entryAtlas(e)
 				local other = p.claimed
 				local lk = pinLookKey(atlas, nil, nil, other, "spot")
 				local n = #p.spots

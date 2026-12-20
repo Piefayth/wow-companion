@@ -157,14 +157,10 @@ fn convert(src: &Writer<'_>, dest: &Store, task: &Task, policy: &Policy, base: &
 }
 
 fn sources(store: &Store) -> Result<BTreeMap<CardId, Vec<u8>>> {
-    let mut map = BTreeMap::new();
-    for entry in fs::read_dir(store.root.join("journal"))? {
-        let path = entry?.path();
-        ensure!(path.extension().is_some_and(|e| e == "jsonl"), "unexpected file {}", path.display());
-        let id = path.file_stem().and_then(|s| s.to_str()).context("journal name")?.parse()?;
-        map.insert(id, fs::read(path)?);
-    }
-    Ok(map)
+    store.journal_ids()?.into_iter().map(|id| {
+        let bytes = fs::read(store.journal_path(&id))?;
+        Ok((id, bytes))
+    }).collect()
 }
 
 const BACKUP: &str = "journal-before-revisions";

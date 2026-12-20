@@ -104,7 +104,7 @@ impl Process {
     }
 }
 
-fn exited(handle: &impl AsRawHandle, ms: u32) -> io::Result<bool> {
+pub(crate) fn exited(handle: &impl AsRawHandle, ms: u32) -> io::Result<bool> {
     // SAFETY: the owner keeps the process handle open throughout the wait.
     match unsafe { WaitForSingleObject(handle.as_raw_handle(), ms) } {
         0 => Ok(true),
