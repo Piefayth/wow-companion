@@ -1,12 +1,8 @@
-//! Restarts that never cut a request off: run from a copy, hand over.
-//!
-//! Windows will not let a running .exe be replaced, so `cargo build` failed while
-//! the companion ran, and the only way onto a new build was to kill it, losing any
-//! reply in flight. So `run` executes from a copy, with its DLLs, in
-//! `%LOCALAPPDATA%\wow-companion\bin`, leaving the
-//! real one free to rebuild; `restart` leaves a request, and the running copy acts
-//! on it only when no request is in flight and no button is held: it starts the
-//! newest build from its own folder and exits once that copy is ready.
+//! Run from a private copy. On a restart request the incumbent waits for
+//! idle, starts a fresh copy and exits once that copy is ready.
+
+mod build;
+pub(crate) use build::copy_aside;
 
 use std::{env, fs, io, path::{Path, PathBuf}, sync::atomic::Ordering, thread, time::{Duration, Instant}};
 use crate::lifecycle;
@@ -29,27 +25,6 @@ pub(crate) fn request_restart() -> io::Result<()> {
     fs::write(restart_request()?, "")?;
     println!("asked the companion to restart onto the newest build once it is idle");
     Ok(())
-}
-
-
-/// Copy the build aside into `bin\<name>\`: the exe as `<name>.exe` and every DLL
-/// beside it (the streaming engine's sherpa-onnx and ONNX Runtime). A folder per
-/// copy, because Windows locks a loaded DLL: during a restart's overlap the old
-/// copy holds its own while the new one loads its own.
-pub(crate) fn copy_aside(source: &Path, name: &str) -> io::Result<PathBuf> {
-    let folder = wow_companion_settings::made_dir()?.join("bin").join(name);
-    fs::create_dir_all(&folder)?;
-    let exe = folder.join(format!("{name}.exe"));
-    fs::copy(source, &exe)?;
-    if let Some(beside) = source.parent() {
-        for entry in fs::read_dir(beside)?.flatten() {
-            let path = entry.path();
-            if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dll")) {
-                fs::copy(&path, folder.join(entry.file_name()))?;
-            }
-        }
-    }
-    Ok(exe)
 }
 
 /// Remove the copies in `bin` that are not running, keeping `keep`'s folder. A

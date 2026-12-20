@@ -1,8 +1,9 @@
 //! `wow-companion start`: the companion wakes with WoW.
 //!
-//! The tray watcher can outlive many builds. Both `run` when Wow.exe appears
-//! and `game-exit` after WoW and the companion stop use the executable now at
-//! the original path. The watcher never writes wire state from its own copy.
+//! The tray watcher can outlive many builds. It takes a fresh copy from
+//! the original path for `run` when Wow.exe appears and again for `game-exit`
+//! when that client and the companion stop. Only the current build writes
+//! wire state. Windows leaves the build target free throughout both commands.
 //!
 //! If the companion crashes while the game runs, it is started again, at most 3
 //! times in 10 minutes. Then the watcher gives up until the game is restarted,
@@ -16,14 +17,13 @@
 //! and extensions. `stop` and the icon's Quit end these with the watcher.
 //!
 //! The watcher owns the tray icon (src/tray.rs) and writes what it is doing to
-//! `status.txt` for the setup window. It runs from a copy in the companion's
-//! bin folder, as `run` does, so the build stays free to rebuild.
+//! `status.txt` for the setup window.
 
 mod session;
 pub(crate) use session::GAME_EXIT;
 
 use std::{env, fs, io, path::{Path, PathBuf}, process::Command, sync::mpsc, thread, time::{Duration, Instant}};
-use crate::{game::{self, Identity}, lifecycle::{self, Instance}, logfile, tray};
+use crate::{game, lifecycle::{self, Instance}, logfile, tray};
 use crate::tray::{Choice, Look};
 use wow_companion_settings::{WATCH_SOURCE, platform};
 
@@ -76,15 +76,8 @@ fn setup_exe() -> Option<PathBuf> {
         .find(|exe| exe.exists())
 }
 
-fn launch(source: &Path, game: &platform::Process) -> io::Result<std::process::Child> {
-    // Track the actual mic owner throughout startup, including before it opens the mutex.
-    let copy = crate::restart::copy_aside(source, &format!("companion-{}", std::process::id()))?;
-    let mut command = Command::new(copy);
-    command.arg("run").env(wow_companion_settings::SOURCE_EXE, source)
-        .env_remove(WATCH_SOURCE)
-        .env_remove("WOW_COMPANION_READY_FILE")
-        .env(lifecycle::WATCHED, Instance::of(game).to_string());
-    platform::hide_window(&mut command).spawn()
+fn launch(session: &session::Session<'_>, game: &platform::Process) -> io::Result<std::process::Child> {
+    session.command()?.arg("run").env(lifecycle::WATCHED, Instance::of(game).to_string()).spawn()
 }
 
 fn say(look: Look, tip: &str, said: &mut Option<(Look, String)>) {
@@ -106,7 +99,7 @@ fn watch(source: &Path, choices: mpsc::Receiver<Choice>) {
     let mut launched: Option<std::process::Child> = None;
     let mut relaunches: Vec<Instant> = Vec::new();
     let mut was_running = false;
-    let mut session = session::Session::new(Command::new(source));
+    let mut session = session::Session::new(source);
     let mut gave_up = false;
     // stopped on purpose (`stop`) while the game runs: not again until it restarts
     let mut quiet = false;
@@ -150,22 +143,15 @@ fn watch(source: &Path, choices: mpsc::Receiver<Choice>) {
             tray::close();
             return;
         }
-        let identity = wow_companion_settings::Settings::read().ok().and_then(|settings| {
-            Some(game::identity(Path::new(settings.get("addons")?)))
-        });
-        let client = match identity {
-            Some(Identity::Single { pid, created }) => {
+        let client = wow_companion_settings::Settings::read().ok().and_then(|settings| {
+            let client = game::client(Path::new(settings.get("addons")?)).ok()?;
+            if client.is_some() {
                 session.playing();
-                Instance { pid, started: created }.open()
+            } else if !running && launched.is_none() && let Err(err) = session.stopped() {
+                logfile::failed(&format!("watcher: {GAME_EXIT} failed: {err}"));
             }
-            Some(Identity::None) if !running && launched.is_none() => {
-                if let Err(err) = session.stopped() {
-                    logfile::failed(&format!("watcher: {GAME_EXIT} failed: {err}"));
-                }
-                None
-            }
-            _ => None,
-        };
+            client
+        });
         let game = client.is_some();
         if !game {
             // a new game session gets a fresh start
@@ -216,7 +202,7 @@ fn watch(source: &Path, choices: mpsc::Receiver<Choice>) {
         } else if quiet {
             say(Look::Waiting, "stopped; starts again with the next game", &mut said);
         } else {
-            match launch(source, client.as_ref().unwrap()) {
+            match launch(&session, client.as_ref().unwrap()) {
                 Ok(child) => {
                     watched = platform::Process::open(child.id()).map(|process| Instance::of(&process));
                     launched = Some(child);

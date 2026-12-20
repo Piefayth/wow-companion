@@ -24,8 +24,9 @@ Loaded automatically when working on `src/`. See root `CLAUDE.md` for global rul
 - **For players: `wow-companion start`** (the setup window's Start with Windows): a watcher
   with a tray icon starts `run` hidden when Wow.exe appears; the companion exits cleanly when
   the game closes (only when the watcher started it), and a crash is restarted at most 3 times
-  in 10 minutes. Once WoW and the companion have both exited, the watcher launches
-  `game-exit` from the current executable at the path that started it. That build and
+  in 10 minutes. Once the selected client and the companion have both exited, the
+  watcher copies the current build from its original path and runs `game-exit`
+  from that copy, leaving the target free to rebuild. That build and
   the installer own closed-game stream maintenance (`stream.json` and Link's Stream
   and Signals files). Wire version changes need no watcher restart.
   `stop` ends companion and watcher cleanly. A second `run` refuses. Logs:

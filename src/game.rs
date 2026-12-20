@@ -1,6 +1,6 @@
-//! Process identity for mailbox admission and change detection.
+//! Process identity for the selected install and for global mailbox admission.
 
-use std::{fs, path::Path, sync::Mutex};
+use std::{io, path::{Path, PathBuf}, sync::Mutex};
 
 use wow_companion_settings::platform::Process;
 
@@ -19,6 +19,35 @@ struct Observation {
 }
 
 static GAME: Mutex<Observation> = Mutex::new(Observation { identity: None, process: None });
+
+fn executable(addons: &Path) -> io::Result<PathBuf> {
+    let folder = wow_companion_settings::client_dir(addons)
+        .ok_or_else(|| io::Error::other("missing client folder"))?;
+    Ok(folder.join("Wow.exe"))
+}
+
+/// Recheck the image on the open handle, since a snapshot PID can be reused.
+fn matches_client(exe: &Path, process: &Process) -> io::Result<bool> {
+    Ok(process.executable()?.canonicalize()? == exe.canonicalize()? && process.running())
+}
+
+/// Maintenance requires this install to be closed. Launch still requires a sole client.
+pub(crate) fn client(addons: &Path) -> io::Result<Option<Process>> {
+    client_in(&executable(addons)?, &Process::matching("Wow.exe")?)
+}
+
+fn client_in(exe: &Path, ids: &[u32]) -> io::Result<Option<Process>> {
+    for &pid in ids {
+        let process = Process::open(pid).ok_or_else(|| io::Error::other("cannot inspect game process"))?;
+        if matches_client(exe, &process)? {
+            if ids.len() != 1 {
+                return Err(io::Error::other("cannot verify a sole running client"));
+            }
+            return Ok(Some(process));
+        }
+    }
+    Ok(None)
+}
 
 /// A window count misses loading clients. A cached handle misses a second client.
 pub(crate) fn identity(addons: &Path) -> Identity {
@@ -41,9 +70,8 @@ fn observe(cache: &Mutex<Observation>, ids: Option<&[u32]>, verify: impl FnOnce(
 }
 
 fn verify(addons: &Path, process: &Process) -> Option<Identity> {
-    let expected = wow_companion_settings::client_dir(addons)?.join("Wow.exe").canonicalize().ok()?;
-    let actual = process.executable().and_then(fs::canonicalize).ok()?;
-    (actual == expected && process.running()).then(|| Identity::Single { pid: process.pid, created: process.started() })
+    matches_client(&executable(addons).ok()?, process).ok()?
+        .then(|| Identity::Single { pid: process.pid, created: process.started() })
 }
 
 /// A hint to re-read, never authority to publish. The periodic client check
@@ -98,6 +126,21 @@ pub(crate) fn clients(addons: &Path) -> usize {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+    use std::fs;
+
+    #[test]
+    fn only_a_verified_other_client_leaves_the_install_closed() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let other = executable(&dir.path().join("Interface/AddOns"))?;
+        fs::File::create(&other)?;
+        let local = std::env::current_exe()?;
+        let pid = std::process::id();
+        assert!(client_in(&other, &[pid])?.is_none());
+        assert_eq!(client_in(&local, &[pid])?.unwrap().pid, pid);
+        assert!(client_in(&local, &[pid, 0]).is_err());
+        assert!(client_in(&other, &[0]).is_err());
+        Ok(())
+    }
 
     #[test]
     fn process_verification_never_holds_the_handle_cache() {
