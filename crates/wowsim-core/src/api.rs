@@ -152,6 +152,8 @@ const WIDGETS: &[(Kind, &str, Option<&str>)] = {
         (Button, "Frame", Some("SimpleButtonAPI")),
         (CheckButton, "Button", Some("SimpleCheckboxAPI")),
         (ItemButton, "Button", None),
+        (AuraButton, "Button", None),
+        (AuraContainer, "Frame", None),
         (EditBox, "Frame", Some("SimpleEditBoxAPI")),
         (ScrollFrame, "Frame", Some("SimpleScrollFrameAPI")),
         (Slider, "Frame", Some("SimpleSliderAPI")),

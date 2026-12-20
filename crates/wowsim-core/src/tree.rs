@@ -120,6 +120,8 @@ pub enum Kind {
     Button,
     CheckButton,
     ItemButton,
+    AuraButton,
+    AuraContainer,
     EditBox,
     ScrollFrame,
     Slider,
@@ -434,7 +436,10 @@ impl Tree {
                 align: [0., 0.5],
                 ..Paint::default()
             },
-            mouse: matches!(kind, Kind::Button | Kind::CheckButton | Kind::ItemButton | Kind::EditBox),
+            mouse: matches!(
+                kind,
+                Kind::Button | Kind::CheckButton | Kind::ItemButton | Kind::AuraButton | Kind::EditBox
+            ),
             hit_insets: [0.; 4],
             protected: false,
             solved: Solved::default(),
