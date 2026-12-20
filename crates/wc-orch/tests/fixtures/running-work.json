@@ -32,7 +32,6 @@
         "gate": "player",
         "slot": null,
         "running": null,
-        "budget": 6,
         "remaining": 5,
         "revisions": [
           {
@@ -95,7 +94,6 @@
         "stage": "work",
         "slot": "slot-1",
         "running": { "job": "j-work-2", "kind": "work", "slot": "slot-1" },
-        "budget": 6,
         "remaining": 4,
         "work_reason": "fix_review",
         "revisions": [
@@ -185,7 +183,6 @@
         "stage": "done",
         "slot": null,
         "running": null,
-        "budget": 6,
         "remaining": 5,
         "revisions": [
           {

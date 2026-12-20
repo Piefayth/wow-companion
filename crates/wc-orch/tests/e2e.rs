@@ -86,6 +86,9 @@ fn world(name: &str, tasks: Vec<Task>, tune: impl FnOnce(&mut Policy)) -> World 
     tune(&mut policy);
     let store = Store::open(root.join("orch")).unwrap();
     fs::write(root.join("orch/queue.toml"), toml::to_string(&QueueFile { policy, tasks }).unwrap()).unwrap();
+    for task in store.queue().unwrap().tasks {
+        commands::grant(&store, &task.id, None).unwrap();
+    }
     World { root, repo, store }
 }
 
@@ -460,7 +463,6 @@ fn ready(w: &World, ids: &[&str]) {
         let head = git(&dir, &["rev-parse", "HEAD"]).unwrap();
         git(&dir, &["checkout", "-q", "--detach"]).unwrap();
         for e in [
-            Event::Granted { tries: queue.policy.tries, answer: None },
             Event::Launched { job: format!("w-{id}"), kind: JobKind::Work, slot: slot.clone() },
             Event::Finished {
                 job: format!("w-{id}"),
@@ -499,6 +501,39 @@ fn ready(w: &World, ids: &[&str]) {
             w.store.record(&card_id(id), e).unwrap();
         }
     }
+}
+
+#[test]
+fn broken_journal_keeps_its_slot_lane_and_main_checkout_until_repaired() -> anyhow::Result<()> {
+    use wc_orch::{machine::Event, schedule::MERGE_SLOT};
+
+    let lane = |id| Task { lane: Some("shared".into()), ..card(id, "P1") };
+    let w = world("broken", vec![lane("a"), lane("b"), card("c", "P1")], |_| {});
+    ready(&w, &["a"]);
+    let id = card_id("a");
+    w.store.record(&id, Event::Launched { job: "m".into(), kind: JobKind::Merge, slot: MERGE_SLOT.into() })?;
+    let path = w.store.journal_path(&id);
+    let prefix = fs::read(&path)?;
+    let damaged = [prefix.as_slice(), b"\xff"].concat();
+    fs::write(&path, &damaged)?;
+
+    let agents = Scripted { calls: Mutex::new(Vec::new()), act: |id: &str, req: &Request, _| {
+        assert_eq!(id, "c");
+        assert!(req.dir.ends_with("slot-2"));
+        write_commit(req.dir, "c.txt", "ok\n");
+        worked(id)
+    } };
+    let mut launcher = Inline { agents: &agents, crash: vec![], jobs: vec![] };
+    let view = settle(&w, &mut launcher);
+    assert!(matches!(stage(&view, "a"), Stage::Broken { .. }));
+    assert_eq!(fs::read(&path)?, damaged);
+    let waiting = view.plan(false, None).waiting;
+    assert_eq!(waiting[&card_id("b")], "lane shared is used by a");
+    assert_eq!(waiting[&card_id("c")], "next merge");
+
+    fs::write(path, prefix)?;
+    assert_eq!(View::read(&w.store)?.states[0].active_job().unwrap().job, "m");
+    Ok(())
 }
 
 #[test]
@@ -551,6 +586,41 @@ mod recorded {
 
     fn reviewer(name: &str) -> Roles {
         Roles { reviewer: Some(name.into()), ..Default::default() }
+    }
+
+    #[test]
+    fn handover_requires_readable_journals() -> anyhow::Result<()> {
+        let w = world("preflight", vec![card("old", "P0")], |_| {});
+        let status = || std::process::Command::new(env!("CARGO_BIN_EXE_wc-orch"))
+            .arg("--dir").arg(&w.store.root).arg("status").output();
+        assert!(status()?.status.success());
+        fs::write(w.store.journal_path(&card_id("old")), b"{\"ts\":1,\"event\":\"granted\"}\n")?;
+        let rejected = status()?;
+        assert!(!rejected.status.success());
+        assert!(String::from_utf8(rejected.stdout)?.contains("BROKEN: journal of old"));
+        Ok(())
+    }
+
+    #[test]
+    fn enqueue_owns_the_first_grant() -> anyhow::Result<()> {
+        use wc_orch::machine::Event;
+        let w = world("first-grant", vec![], |p| p.tries = 3);
+        let enqueue = |name, parked| commands::enqueue(&w.store, name, "P0", None, &[], &[], parked, false);
+        let id = enqueue("start", false)?;
+        let later = enqueue("later", true)?;
+        w.store.edit_queue(|q| { q.policy.tries = 9; Ok(()) })?;
+        assert!(commands::grant(&w.store, &id, None).is_err());
+        let agents = Scripted { calls: Mutex::new(Vec::new()), act: |id: &str, _: &Request, _| worked(id) };
+        let mut l = Inline { agents: &agents, crash: vec![JobKind::Work], jobs: vec![] };
+        runner::tick(&w.store, &mut l, None)?;
+        let events: Vec<_> = w.store.journal(&id)?.into_iter().map(|e| e.event).collect();
+        assert!(matches!(events.as_slice(), [Event::Granted { tries: 3, .. }, Event::Launched { .. }]));
+        assert_eq!(w.store.state(&id)?.remaining, 2);
+        assert_eq!(w.store.state(&later)?.stage, Stage::Parked);
+        assert!(w.store.journal(&later)?.is_empty());
+        commands::grant(&w.store, &later, None)?;
+        assert_eq!(w.store.state(&later)?.remaining, 8);
+        Ok(())
     }
 
     #[test]
@@ -702,7 +772,7 @@ git -C "$common/.." reset --hard {b1}
     }
 
     #[test]
-    fn action_uses_only_published_files_and_requires_the_approved_checkout() {
+    fn action_uses_only_published_files_and_pins_the_checkout_at_reservation() {
         let agents = Scripted {
             calls: Mutex::new(Vec::new()),
             act: |id, req, _| {
@@ -713,11 +783,14 @@ git -C "$common/.." reset --hard {b1}
                 worked(id)
             },
         };
-        for case in ["edited", "corrupt", "missing", "other-branch", "moved", "dirty"] {
+        for case in ["edited", "corrupt", "missing", "other-branch", "while-waiting", "after-reservation", "dirty"] {
             let w = world(&format!("action-{case}"), vec![card("act", "P0")], |_| {});
             let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
             let v = settle(&w, &mut l);
             let rev = v.states[0].current_revision().unwrap();
+            if case == "while-waiting" {
+                write_commit(&w.repo, "later", "another landing before approval");
+            }
             commands::approve(&w.store, &card_id("act"), &rev.id).unwrap();
             let out = w.store.outputs_dir(&card_id("act"), &rev.id);
             let blob = w.store.outputs_card_dir(&card_id("act")).join(".objects").join(&rev.revision.outputs["lib/value"]);
@@ -731,12 +804,22 @@ git -C "$common/.." reset --hard {b1}
                 "corrupt" => fs::write(blob, "replacement").unwrap(),
                 "missing" => fs::remove_file(blob).unwrap(),
                 "other-branch" => { git(&w.repo, &["checkout", "-b", "other"]).unwrap(); }
-                "moved" => write_commit(&w.repo, "later", "new landing"),
+                "while-waiting" => {}
+                "after-reservation" => {
+                    l.crash.push(JobKind::Apply);
+                    runner::tick(&w.store, &mut l, None).unwrap();
+                    let job = w.store.state(&card_id("act")).unwrap().running.unwrap().job;
+                    let spec = serde_json::from_slice(&fs::read(w.store.job_path(&job)).unwrap()).unwrap();
+                    write_commit(&w.repo, "later", "checkout moved after reservation");
+                    exec::run(&w.store, &spec, &agents).unwrap();
+                }
                 "dirty" => fs::write(w.repo.join("shared.txt"), "local changes").unwrap(),
                 _ => unreachable!(),
             }
             let result = settle(&w, &mut l);
-            if case == "edited" {
+            if matches!(case, "edited" | "while-waiting") {
+                let applied = result.states[0].current_revision().unwrap().effects.applied.as_ref().unwrap();
+                assert_eq!(applied.at, git(&w.repo, &["rev-parse", "HEAD"]).unwrap());
                 assert!(result.states[0].is_done(), "{:?}", result.states[0].stage);
                 assert_eq!(fs::read_to_string(w.repo.join("marker")).unwrap().trim(), "approved");
             } else {

@@ -323,14 +323,6 @@ impl RevisionState {
         Self { id, revision, votes: BTreeMap::new(), effects: EffectsState::default() }
     }
 
-    pub fn apply_target(&self) -> Option<&str> {
-        if self.revision.produced().change {
-            self.effects.landed.as_deref()
-        } else {
-            Some(&self.revision.base)
-        }
-    }
-
     pub fn vote(&self, gate: Gate) -> Option<&GateVote> {
         self.votes.get(&gate)
     }
@@ -461,6 +453,8 @@ pub enum Stage {
         applied: Option<ApplyResult>,
     },
     Decide { reason: String },
+    /// Only a prefix of the journal could be read. Its resource claims stand until recovery.
+    Broken { reason: String },
     /// Base fails the card's checks without it. Nothing an agent does helps; once base is fixed,
     /// a grant checks the card again (or hands it to its worker, when the grant says something).
     BaseBroken { base: String, report: String },
@@ -583,8 +577,6 @@ impl SessionMemory {
 pub struct TaskState {
     #[serde(flatten)]
     pub stage: Stage,
-    /// Zero until the first grant is journaled.
-    pub budget: u32,
     /// Tries left in this grant.
     pub remaining: u32,
     pub running: Option<Running>,
@@ -615,11 +607,15 @@ pub struct TaskState {
 }
 
 impl TaskState {
-    pub fn new(tries: u32) -> Self {
-        Self {
-            stage: Stage::Work,
-            budget: tries,
-            remaining: tries.saturating_sub(1),
+    #[cfg(test)]
+    pub fn granted(tries: u32) -> Self {
+        Self::fold([&Event::Granted { tries, answer: None }])
+    }
+
+    pub fn fold<'a>(events: impl IntoIterator<Item = &'a Event>) -> Self {
+        let mut s = Self {
+            stage: Stage::Parked,
+            remaining: 0,
             running: None,
             slot: None,
             worker_session: SessionMemory::default(),
@@ -632,11 +628,7 @@ impl TaskState {
             batch_limit: usize::MAX,
             backlog: Vec::new(),
             tally: Tally::default(),
-        }
-    }
-
-    pub fn fold<'a>(events: impl IntoIterator<Item = &'a Event>) -> Self {
-        let mut s = Self::new(0);
+        };
         for e in events {
             s.apply(e);
         }
@@ -679,6 +671,11 @@ impl TaskState {
         self.revisions.iter().rev().find_map(|r| r.vote(Gate::Review))
     }
 
+    /// A launch in a broken journal still reserves resources, but cannot be resolved.
+    pub fn active_job(&self) -> Option<&Running> {
+        self.running.as_ref().filter(|_| !matches!(self.stage, Stage::Broken { .. }))
+    }
+
     /// The job this card needs next, if it needs one and none is running.
     pub fn next_job(&self) -> Option<JobKind> {
         if self.running.is_some() {
@@ -692,14 +689,14 @@ impl TaskState {
             Stage::Effect { effect: EffectKind::Merge } => Some(JobKind::Merge),
             Stage::Effect { effect: EffectKind::AfterMerge } => Some(JobKind::AfterMerge),
             Stage::Effect { effect: EffectKind::Apply } => Some(JobKind::Apply),
-            Stage::Done { .. } | Stage::Decide { .. } | Stage::BaseBroken { .. } | Stage::Parked | Stage::Archived => None,
+            Stage::Done { .. } | Stage::Decide { .. } | Stage::BaseBroken { .. } | Stage::Broken { .. } | Stage::Parked | Stage::Archived => None,
         }
     }
 
     /// True while the card owns its slot's worktree (including while landing its effects).
     pub fn holds_slot(&self) -> bool {
         self.slot.is_some()
-            && matches!(self.stage, Stage::Work | Stage::Gate { gate: Gate::Checks | Gate::Review } | Stage::Effect { .. })
+            && matches!(self.stage, Stage::Work | Stage::Gate { gate: Gate::Checks | Gate::Review } | Stage::Effect { .. } | Stage::Broken { .. })
     }
 
     pub fn is_done(&self) -> bool {
@@ -750,7 +747,7 @@ impl TaskState {
             && self.current_revision().is_some_and(|r| r.id == revision)
     }
 
-    pub fn apply(&mut self, event: &Event) {
+    fn apply(&mut self, event: &Event) {
         match event {
             Event::Approved { revision } => {
                 if self.can_approve(revision).is_err() {
@@ -768,8 +765,7 @@ impl TaskState {
                 }
             }
             Event::Granted { tries, answer } => {
-                let initial = self.budget == 0 && self.stage == Stage::Work && self.tally.work == 0;
-                if !initial && self.can_grant(answer.as_deref()).is_err() {
+                if self.can_grant(answer.as_deref()).is_err() {
                     return;
                 }
                 let answered = answer.as_deref().map(str::trim).filter(|a| !a.is_empty());
@@ -812,8 +808,7 @@ impl TaskState {
                     }
                     _ => {}
                 }
-                self.budget = (*tries).max(1);
-                self.remaining = self.budget - 1;
+                self.remaining = tries.saturating_sub(1);
                 self.answers.extend(answered.map(String::from));
                 if answered.is_some() {
                     self.work_reason = WorkReason::Answer;
@@ -1034,7 +1029,7 @@ impl TaskState {
             }
             Outcome::Applied(result) => {
                 let matches_current = self.current_revision().is_some_and(|r| {
-                    r.id == result.revision && Some(result.at.as_str()) == r.apply_target()
+                    r.id == result.revision && r.effects.landed.as_ref().is_none_or(|commit| commit == &result.at)
                 });
                 if !matches_current {
                     self.slot = None;
@@ -1206,6 +1201,7 @@ mod tests {
             | Stage::Decide { .. }
             | Stage::BaseBroken { .. }
             | Stage::Parked
+            | Stage::Broken { .. }
             | Stage::Archived => return None,
         };
         Some((s.remaining, pos, s.batch_limit, u8::from(s.running.is_none())))
@@ -1385,7 +1381,7 @@ mod tests {
             for remaining in 0..3 {
                 for batch_limit in 1..=4 {
                     for running in [false, true] {
-                        let mut s = TaskState::new(3);
+                        let mut s = TaskState::granted(3);
                         s.stage = stage.clone();
                         s.remaining = remaining;
                         s.batch_limit = batch_limit;
@@ -1500,7 +1496,7 @@ mod tests {
                     (true, true, true) => &[Checks, Review, Player],
                 };
                 for after_merge in [false, true] {
-                    let mut s = TaskState::new(3);
+                    let mut s = TaskState::granted(3);
                     let mut seq = 0u32;
                     let mut visited = Vec::new();
                     loop {
@@ -1569,7 +1565,7 @@ mod tests {
         let r = rules_for(false, false);
 
         // Producing nothing spends a try and returns to Work.
-        let mut s = TaskState::new(3);
+        let mut s = TaskState::granted(3);
         let before = s.remaining;
         s.apply(&Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() });
         s.apply(&Event::Finished { job: "j1".into(), outcome: rev_outcome(&r, 0, vec![], None), tokens: 0 });
@@ -1578,7 +1574,7 @@ mod tests {
         assert!(s.feedback[0].contains("produced nothing"), "{:?}", s.feedback);
 
         // Writing apply.ps1 without a valid plan (empty script or missing description) spends a try.
-        let mut s2 = TaskState::new(3);
+        let mut s2 = TaskState::granted(3);
         s2.apply(&Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() });
         s2.apply(&Event::Finished { job: "j1".into(), outcome: rev_outcome(&r, 0, vec![APPLY_SCRIPT.into()], None), tokens: 0 });
         assert_eq!(s2.stage, Stage::Work);
@@ -1589,7 +1585,7 @@ mod tests {
     #[test]
     fn stale_player_ok_is_ignored_and_new_revision_clears_votes() {
         let r = rules_for(true, true);
-        let mut s = TaskState::new(3);
+        let mut s = TaskState::granted(3);
         s.apply(&Event::Launched { job: "rev1".into(), kind: JobKind::Work, slot: "slot-1".into() });
         s.apply(&Event::Finished { job: "rev1".into(), outcome: rev_outcome(&r, 1, vec![], None), tokens: 0 });
         s.apply(&Event::Launched { job: "c1".into(), kind: JobKind::Check, slot: "slot-1".into() });
@@ -1672,7 +1668,7 @@ mod tests {
     #[test]
     fn failed_or_lost_apply_goes_to_decide_never_back_to_worker() {
         let r = rules_for(false, false);
-        let mut s = TaskState::new(3);
+        let mut s = TaskState::granted(3);
         s.apply(&Event::Launched { job: "rev1".into(), kind: JobKind::Work, slot: "slot-1".into() });
         s.apply(&Event::Finished { job: "rev1".into(), outcome: rev_outcome(&r, 0, vec![APPLY_SCRIPT.into()], Some(sample_plan())), tokens: 0 });
         s.apply(&Event::Approved { revision: "rev1".into() });
@@ -1700,7 +1696,7 @@ mod tests {
     #[test]
     fn after_merge_effect_runs_between_merge_and_apply_and_failure_goes_to_decide() {
         let r = rules_for(false, false);
-        let mut s = TaskState::new(3);
+        let mut s = TaskState::granted(3);
         s.apply(&Event::Launched { job: "rev1".into(), kind: JobKind::Work, slot: "slot-1".into() });
         s.apply(&Event::Finished { job: "rev1".into(), outcome: rev_outcome(&r, 1, vec![APPLY_SCRIPT.into()], Some(sample_plan())), tokens: 0 });
         s.apply(&Event::Launched { job: "c1".into(), kind: JobKind::Check, slot: "slot-1".into() });
@@ -1815,7 +1811,7 @@ mod tests {
     #[test]
     fn a_base_break_frees_the_slot_and_a_grant_rechecks_or_hands_the_answer_to_the_worker() {
         let r = rules_for(false, false);
-        let mut s = TaskState::new(3);
+        let mut s = TaskState::granted(3);
         for e in [
             Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() },
             Event::Finished { job: "1".into(), outcome: rev_outcome(&r, 1, vec![], None), tokens: 0 },
@@ -1834,7 +1830,7 @@ mod tests {
 
     #[test]
     fn a_failed_batch_shrinks_until_the_card_merges_alone_and_release_spends_nothing() {
-        let mut s = TaskState::new(3);
+        let mut s = TaskState::granted(3);
         s.slot = Some("slot-1".into());
         s.stage = Stage::Effect { effect: EffectKind::Merge };
         s.apply(&Event::Launched { job: "m".into(), kind: JobKind::Merge, slot: "merge".into() });
@@ -1860,7 +1856,7 @@ mod tests {
     #[test]
     fn stop_parks_from_anywhere_but_done_and_ignores_late_results() {
         let r = rules_for(false, false);
-        let mut s = TaskState::new(3);
+        let mut s = TaskState::granted(3);
         s.apply(&Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() });
         s.apply(&Event::Stopped { tokens: 0 });
         assert_eq!(s.stage, Stage::Parked);
@@ -1868,7 +1864,7 @@ mod tests {
         s.apply(&Event::Finished { job: "1".into(), outcome: rev_outcome(&r, 1, vec![], None), tokens: 0 });
         assert_eq!(s, parked);
 
-        let mut done = TaskState::new(3);
+        let mut done = TaskState::granted(3);
         done.stage = Stage::Done { landed: Some("c".into()), applied: None };
         done.apply(&Event::Stopped { tokens: 0 });
         assert!(done.is_done());

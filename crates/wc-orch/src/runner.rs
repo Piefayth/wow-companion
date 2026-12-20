@@ -4,10 +4,10 @@ use crate::{
     exec::{self, Input, JobSpec, Member, Turn, Work},
     git,
     machine::{Event, JobKind, Stage, TaskState},
-    model::{CardId, QueueFile},
+    model::{CardId, Policy, QueueFile, Task},
     prompts,
     schedule::{self, Card, Plan},
-    store::Store,
+    store::{Entry, Store},
 };
 use anyhow::{Context, Result, bail};
 use std::{
@@ -67,13 +67,20 @@ impl Launcher for Processes {
 pub struct View {
     pub queue: QueueFile,
     pub states: Vec<TaskState>,
+    journals: Vec<Vec<Entry>>,
 }
 
 impl View {
     pub fn read(store: &Store) -> Result<Self> {
         let queue = store.queue()?;
-        let states = queue.tasks.iter().map(|t| store.state(&t.id)).collect::<Result<_>>()?;
-        Ok(Self { queue, states })
+        let (states, journals) = queue.tasks.iter().map(|t| store.snapshot(&t.id)).unzip();
+        Ok(Self { queue, states, journals })
+    }
+
+    pub(crate) fn into_histories(self) -> (Policy, impl Iterator<Item = (Task, TaskState, Vec<Entry>)>) {
+        let histories = self.queue.tasks.into_iter().zip(self.states).zip(self.journals)
+            .map(|((task, state), entries)| (task, state, entries));
+        (self.queue.policy, histories)
     }
 
     pub fn cards(&self) -> Vec<Card<'_>> {
@@ -142,10 +149,11 @@ pub(crate) fn sweep_archived(store: &Store, now_ts: u64) -> Result<Vec<CardId>> 
     let cutoff = u64::from(queue.policy.archive_days) * 86_400;
     let mut expired = Vec::new();
     for task in &queue.tasks {
-        if store.state(&task.id)?.stage != Stage::Archived {
+        let (state, entries) = store.snapshot(&task.id);
+        if state.stage != Stage::Archived {
             continue;
         }
-        let since = store.journal(&task.id)?.last().map_or(0, |e| e.ts);
+        let since = entries.last().map_or(0, |e| e.ts);
         if since > 0 && now_ts.saturating_sub(since) >= cutoff {
             expired.push(task.id.clone());
         }
@@ -191,11 +199,12 @@ pub fn tick(store: &Store, launcher: &mut dyn Launcher, hold: Option<&str>) -> R
     let view = View::read(store)?;
     let mut lost = false;
     for (task, state) in view.queue.tasks.iter().zip(&view.states) {
-        let Some(r) = &state.running else { continue };
+        let Some(r) = state.active_job() else { continue };
         // Under the lock, so a job claiming itself right now is either seen alive or refused,
         // and a result recorded since the read above is not overtaken.
         lost |= store.locked(|| {
-            let still = store.state(&task.id)?.running.is_some_and(|now| now.job == r.job);
+            let (now, _) = store.snapshot(&task.id);
+            let still = now.active_job().is_some_and(|job| job.job == r.job);
             if still && !launcher.alive(store, &r.job) {
                 let tokens = store.slot_live(&r.slot).filter(|l| l.job == r.job).map_or(0, |l| l.tokens);
                 store.clear_slot_live(&r.slot, &r.job);
@@ -225,9 +234,6 @@ pub fn tick(store: &Store, launcher: &mut dyn Launcher, hold: Option<&str>) -> R
             std::fs::write(store.job_path(&job.id), serde_json::to_vec_pretty(&job)?)?;
             for card in batch {
                 let id = &card.task.id;
-                if card.state.budget == 0 {
-                    store.record_holding_lock(id, Event::Granted { tries: job.policy.tries, answer: None })?;
-                }
                 store.record_holding_lock(id, Event::Launched { job: job.id.clone(), kind: job.kind(), slot: job.slot.clone() })?;
             }
             Ok(Some(job))
@@ -239,7 +245,7 @@ pub fn tick(store: &Store, launcher: &mut dyn Launcher, hold: Option<&str>) -> R
     Ok(())
 }
 
-fn describe(store: &Store, policy: &crate::model::Policy, launch: &schedule::Launch, cards: &[&Card]) -> Result<JobSpec> {
+fn describe(store: &Store, policy: &Policy, launch: &schedule::Launch, cards: &[&Card]) -> Result<JobSpec> {
     let job_id = new_job_id();
     let priority = cards.iter().map(|c| c.task.rank()).min().context("empty launch")?;
     let Card { task, state } = *cards[0];
@@ -316,7 +322,10 @@ fn describe(store: &Store, policy: &crate::model::Policy, launch: &schedule::Lau
             let r = revision()?;
             Input::Apply {
                 id, revision: r.id.clone(), outputs: r.revision.outputs.clone(),
-                target: r.apply_target().context("Apply requires a checkout target")?.into(),
+                target: match &r.effects.landed {
+                    Some(commit) => commit.clone(),
+                    None => git::rev(std::path::Path::new(&policy.repo), "HEAD")?,
+                },
             }
         }
     };

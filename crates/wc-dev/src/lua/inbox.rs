@@ -3,7 +3,7 @@ use anyhow::{Context, Result, ensure};
 use std::{collections::HashSet, path::PathBuf};
 
 const CATALOG: &str = "addon/WowCompanion_Link/Catalog.lua";
-const HANDLERS: [&str; 3] = ["addon/WowCompanion_Link", "addon/WowCompanion_Agent", "addon/WowCompanion_Panels"];
+pub(crate) const HANDLERS: [&str; 3] = ["addon/WowCompanion_Link", "addon/WowCompanion_Agent", "addon/WowCompanion_Panels"];
 
 // Steps, dev_load and answers are themselves handler inputs. Walk the inline
 // records of each kind, excluding carrier names, page definitions and the key dictionary.

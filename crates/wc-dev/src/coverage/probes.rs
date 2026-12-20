@@ -103,19 +103,21 @@ pub(super) fn instrument(file: &str, code: &str) -> Result<String> {
     Ok(text)
 }
 
+pub(crate) const SOURCES: &[&str] = &[
+    "WowCompanion_Window/WindowKeys.lua",
+    "WowCompanion_Window/Window.lua",
+    "WowCompanion_ToolPage/ToolPage.lua",
+    "WowCompanion_Compendium/BookTab.lua",
+    "WowCompanion_Panels/Panel.lua",
+    "WowCompanion/StyleList.lua",
+    "WowCompanion_Compendium/BookList.lua",
+    "WowCompanion/PageChrome.lua",
+];
+
 #[test]
 fn probes_match_current_addon_sources() -> Result<()> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon");
-    for file in [
-        "WowCompanion_Window/WindowKeys.lua",
-        "WowCompanion_Window/Window.lua",
-        "WowCompanion_ToolPage/ToolPage.lua",
-        "WowCompanion_Compendium/BookTab.lua",
-        "WowCompanion_Panels/Panel.lua",
-        "WowCompanion/StyleList.lua",
-        "WowCompanion_Compendium/BookList.lua",
-        "WowCompanion/PageChrome.lua",
-    ] {
+    for &file in SOURCES {
         let code = crate::source::read(root.join(file))?;
         let out = instrument(file, code.trim_start_matches('\u{feff}'))?;
         assert_ne!(out, code.trim_start_matches('\u{feff}'), "{file}");

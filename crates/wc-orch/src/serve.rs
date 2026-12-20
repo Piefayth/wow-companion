@@ -98,7 +98,8 @@ impl Board {
         }
         match commands::card(&self.store()?, id) {
             Ok(c) => Ok(Some(serde_json::to_vec(&c)?)),
-            Err(_) => Ok(None),
+            Err(e) if e.is::<commands::MissingCard>() => Ok(None),
+            Err(e) => Err(e),
         }
     }
 }
@@ -314,9 +315,10 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
                 Ok(id) => id,
                 Err(e) => return err_json(&mut stream, e),
             };
-            match board.card_json(&id)? {
-                Some(card) => respond(&mut stream, "200 OK", "application/json", &card),
-                None => respond(&mut stream, "404 Not Found", "application/json", br#"{"error":"not found"}"#),
+            match board.card_json(&id) {
+                Ok(Some(card)) => respond(&mut stream, "200 OK", "application/json", &card),
+                Ok(None) => respond(&mut stream, "404 Not Found", "application/json", br#"{"error":"not found"}"#),
+                Err(e) => respond(&mut stream, "500 Internal Server Error", "application/json", serde_json::json!({ "error": format!("{e:#}") }).to_string().as_bytes()),
             }
         }
         ("GET", Some(("attachment", raw))) => {
@@ -540,10 +542,7 @@ fn percent_decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        model::{Roles, Task},
-        store::Store,
-    };
+    use crate::{model::Roles, store::Store};
     use std::fs;
 
     fn get(port: u16, request: &str) -> String {
@@ -562,12 +561,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("wc-orch-serve-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let store = Store::open(root.clone()).unwrap();
-        store
-            .edit_queue(|q| {
-                q.tasks.push(Task::new("c1".parse()?, "One"));
-                Ok(())
-            })
-            .unwrap();
+        commands::enqueue(&store, "c1", "P2", None, &[], &[], false, false).unwrap();
         let repo = root.join("repo");
         fs::create_dir_all(repo.join("crates/wc-orch")).unwrap();
         fs::write(repo.join(BOARD_HTML), "<html>board</html>").unwrap();
@@ -633,6 +627,43 @@ mod tests {
         assert_eq!(fs::read(dir.join("report.md"))?, b"sibling");
         assert_eq!(store.read_output(&sibling, "j1", "report.md")?.0, b"sibling");
         fs::remove_dir_all(store.root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn broken_journal_preserves_history_and_other_cards() -> Result<()> {
+        use crate::machine::{Event, JobKind};
+
+        let (store, port) = board("broken-journal", None);
+        let id = "c1".parse()?;
+        commands::enqueue(&store, "c2", "P2", None, &[], &[], false, false)?;
+        store.record(&id, Event::Stopped { tokens: 42 })?;
+        commands::grant(&store, &id, Some("keep history".into()))?;
+        store.record(&id, Event::Launched { job: "w".into(), kind: JobKind::Work, slot: "slot-1".into() })?;
+        fs::OpenOptions::new().append(true).open(store.journal_path(&id))?.write_all(b"{\"ts\":")?;
+
+        let json = |path: &str| {
+            let response = get(port, &format!("GET /api/{path} HTTP/1.1\r\n\r\n"));
+            assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+            serde_json::from_str::<serde_json::Value>(response.split_once("\r\n\r\n").unwrap().1).unwrap()
+        };
+        let state = json("state");
+        let broken = &state["cards"][0];
+        assert_eq!(broken["column"], "you");
+        assert_eq!(broken["state"]["stage"], "broken");
+        assert!(broken["state"]["reason"].as_str().unwrap().contains("journal of c1, line 5: truncated"));
+        assert_eq!(broken["spent"]["tokens"], 42);
+        let detail = json("card/c1");
+        assert_eq!(detail["state"], broken["state"]);
+        assert_eq!(detail["journal"][2]["answer"], "keep history");
+        assert_eq!(detail["runs"][0]["job"], "w");
+        assert_eq!(detail["can_edit_brief"], false);
+        assert_eq!(json("card/c2")["state"]["stage"], "work");
+        assert!(post(port, "/api/stop/c1", "", "").contains("truncated"));
+
+        fs::write(store.root.join("queue.toml"), "[")?;
+        let failed = get(port, "GET /api/card/c1 HTTP/1.1\r\n\r\n");
+        assert!(failed.starts_with("HTTP/1.1 500") && failed.contains("queue.toml"), "{failed}");
         Ok(())
     }
 
@@ -733,12 +764,7 @@ mod tests {
             model::Gate,
         };
         let (store, port) = board("running-said", None);
-        store
-            .edit_queue(|q| {
-                q.tasks.push(Task { priority: "P2".into(), ..Task::new("c2".parse()?, "Fresh") });
-                Ok(())
-            })
-            .unwrap();
+        commands::enqueue(&store, "c2", "P2", None, &[], &[], false, false).unwrap();
         let must_fix = |rev: &str, sum: &str, item: &str| Outcome::Vote {
             gate: Gate::Review,
             revision: rev.into(),

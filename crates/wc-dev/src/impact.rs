@@ -107,9 +107,9 @@ impl Impact {
     }
 }
 
-pub fn analyze(index: &Index, files: Set) -> Impact {
+pub fn analyze(index: &Index, files: Set) -> Result<Impact> {
     let rust_includes = rust::included_files(Path::new("src")).unwrap_or_default();
-    let (linters, tests) = verify::affected_checks(&files).into_iter().partition(|&c| c == suites::LINT);
+    let (linters, tests) = verify::affected_checks(&files)?.into_iter().partition(|&c| c == suites::LINT);
     let mut result = Impact {
         linters,
         tests,
@@ -160,5 +160,5 @@ pub fn analyze(index: &Index, files: Set) -> Impact {
             result.cargo_filters.push(format!("{m}::"));
         }
     }
-    result
+    Ok(result)
 }

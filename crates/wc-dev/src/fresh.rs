@@ -1,11 +1,34 @@
-//! Whether this wc-dev is built from the sources it was compiled from as they are now. A verdict
-//! (impact's selection, lint, verify, coverage) is the rules the binary was built with, so a binary
-//! older than any input Cargo compiled it from refuses to judge until it is rebuilt: a checkout
-//! merged forward without rebuilding once selected tests by a rule the sources had already
-//! replaced. Cargo's own dep-info beside the binary (`wc-dev.d`) is the one list of those inputs.
-//! Running, queueing and Cargo judge nothing and stay available.
-use anyhow::{Result, bail};
-use std::{fs, path::Path, time::SystemTime};
+//! Cargo dep-info paths are relative to the producing workspace, including examples.
+//! A stale wc-dev must never select checks or issue verdicts.
+use anyhow::{Context, Result, bail};
+use std::{fs, path::{Path, PathBuf}, time::SystemTime};
+
+/// A Makefile rule as Cargo writes dep-info: `targets: inputs`, spaces in paths escaped.
+pub fn parse_dep_info(text: &str) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+    let line = text.lines().next().unwrap_or_default();
+    let split = line.find(": ").context("malformed dep-info")?;
+    let words = |s: &str| -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        let mut word = String::new();
+        let mut chars = s.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' if chars.peek() == Some(&' ') => word.push(chars.next().unwrap()),
+                ' ' => out.extend((!word.is_empty()).then(|| PathBuf::from(std::mem::take(&mut word)))),
+                _ => word.push(c),
+            }
+        }
+        out.extend((!word.is_empty()).then(|| PathBuf::from(word)));
+        out
+    };
+    Ok((words(&line[..split]), words(&line[split + 2..])))
+}
+
+pub fn inputs(dir: &Path, info: &str) -> Result<Vec<PathBuf>> {
+    let (_, paths) = parse_dep_info(info)?;
+    anyhow::ensure!(!paths.is_empty(), "empty dep-info");
+    Ok(paths.into_iter().map(|p| dir.join(p)).collect())
+}
 
 pub fn check() -> Result<()> {
     let exe = std::env::current_exe()?;
@@ -13,94 +36,70 @@ pub fn check() -> Result<()> {
         return Ok(());
     };
     let built = fs::metadata(&exe)?.modified()?;
-    if let Some(input) = newer_input(&info, built) {
+    if let Some(input) = newer_input(inputs(Path::new(env!("CARGO_MANIFEST_DIR")), &info)?, built) {
         bail!(
-            "{} is older than {input}, one of the sources it was built from: rebuild it with ./crates/wc-dev/bootstrap.ps1",
-            exe.display()
+            "{} is older than {}, one of the sources it was built from: rebuild it with ./crates/wc-dev/bootstrap.ps1",
+            exe.display(), input.display()
         );
     }
     Ok(())
 }
 
-/// True when `exe` and its Cargo dep-info (`.d`) exist and every compiled input plus every
-/// manifest in `extra` still exists and is no newer than `exe`.
-pub fn binary_fresh(exe: &Path, extra: &[std::path::PathBuf]) -> bool {
+pub fn binary_fresh(exe: &Path, dir: &Path, extra: &[PathBuf]) -> bool {
     let Ok(built) = fs::metadata(exe).and_then(|m| m.modified()) else {
         return false;
     };
     let Ok(info) = fs::read_to_string(exe.with_extension("d")) else {
         return false;
     };
-    if newer_input(&info, built).is_some() {
-        return false;
-    }
-    extra
-        .iter()
-        .all(|p| fs::metadata(p).and_then(|m| m.modified()).is_ok_and(|t| t <= built))
+    let Ok(mut paths) = inputs(dir, &info) else { return false };
+    paths.extend_from_slice(extra);
+    newer_input(paths, built).is_none()
 }
 
-/// The first input of a dep-info record changed (or gone) since `built`.
-fn newer_input(info: &str, built: SystemTime) -> Option<String> {
-    let line = info.lines().next()?;
-    // the target, then its inputs: a space ends a path unless escaped ("\ ")
-    let (_, inputs) = line.split_once(": ")?;
-    let mut paths = vec![String::new()];
-    let mut chars = inputs.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' if chars.peek() == Some(&' ') => paths.last_mut().unwrap().push(chars.next().unwrap()),
-            ' ' => paths.push(String::new()),
-            _ => paths.last_mut().unwrap().push(c),
-        }
-    }
-    paths.into_iter().filter(|p| !p.is_empty()).find(|p| {
-        fs::metadata(Path::new(p)).and_then(|m| m.modified()).map_or(true, |t| t > built)
+fn newer_input(paths: Vec<PathBuf>, built: SystemTime) -> Option<PathBuf> {
+    paths.into_iter().find(|p| {
+        fs::metadata(p).and_then(|m| m.modified()).map_or(true, |t| t > built)
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
-
-    #[test]
-    fn an_input_changed_after_the_build_or_gone_makes_the_binary_stale() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("wc-dev-fresh-{}", std::process::id()));
-        fs::create_dir_all(dir.join("with space"))?;
-        let old = dir.join("with space").join("old.rs");
-        fs::write(&old, "")?;
-        let built = SystemTime::now() + Duration::from_secs(5);
-        let record = |extra: &str| format!("exe: {} {extra}\n", old.display().to_string().replace(' ', "\\ "));
-        assert_eq!(newer_input(&record(""), built), None, "an input older than the build is fresh");
-        let gone = dir.join("gone.rs").display().to_string();
-        assert_eq!(newer_input(&record(&gone), built), Some(gone), "an input gone since the build is stale");
-        assert!(newer_input(&record(""), SystemTime::UNIX_EPOCH).is_some(), "an input newer than the build is stale");
-        fs::remove_file(&old)?;
-        fs::remove_dir(dir.join("with space"))?;
-        fs::remove_dir(&dir)?;
-        Ok(())
-    }
 
     #[test]
     fn binary_fresh_tracks_dep_info_and_extra_manifests() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("wc-dev-bin-fresh-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir)?;
-        let src = dir.join("lib.rs");
-        let toml = dir.join("Cargo.toml");
-        let exe = dir.join("app.exe");
-        let dep = dir.join("app.d");
-        fs::write(&src, "pub fn f() {}\n")?;
-        fs::write(&toml, "[package]\n")?;
-        std::thread::sleep(Duration::from_millis(30));
-        fs::write(&exe, b"bin")?;
-        fs::write(&dep, format!("{}: {}\n", exe.display(), src.display()))?;
-        assert!(binary_fresh(&exe, &[toml.clone()]));
-        std::thread::sleep(Duration::from_millis(30));
-        fs::write(&toml, "[package]\nversion = \"1\"\n")?;
-        assert!(!binary_fresh(&exe, &[toml.clone()]), "newer Cargo.toml must invalidate binary_fresh");
-        assert!(!binary_fresh(&exe, &[dir.join("missing.toml")]), "missing extra manifest must invalidate");
-        fs::remove_dir_all(&dir)?;
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path();
+        let src = dir.join("examples/stack_test.rs");
+        let absolute = dir.join("with space.rs");
+        let manifest = dir.join("Cargo.toml");
+        let exe = dir.join("target/release/examples/stack_test.exe");
+        fs::create_dir_all(src.parent().unwrap())?;
+        fs::create_dir_all(exe.parent().unwrap())?;
+        for p in [&src, &absolute, &manifest, &exe] {
+            fs::write(p, "")?;
+        }
+        let dep = exe.with_extension("d");
+        let fresh = || binary_fresh(&exe, dir, std::slice::from_ref(&manifest));
+        assert!(!fresh());
+        fs::write(&dep, "malformed")?;
+        assert!(!fresh());
+        fs::write(&dep, format!(r"{}: examples\stack_test.rs {}", dep.display(),
+            absolute.display().to_string().replace(' ', "\\ ")))?;
+        assert!(fresh());
+        let built = fs::metadata(&exe)?.modified()?;
+        for p in [&src, &absolute, &manifest] {
+            let file = fs::File::options().write(true).open(p)?;
+            file.set_modified(built + std::time::Duration::from_secs(1))?;
+            assert!(!fresh(), "newer {}", p.display());
+            file.set_modified(built)?;
+            assert!(fresh());
+            drop(file);
+            fs::remove_file(p)?;
+            assert!(!fresh(), "missing {}", p.display());
+            fs::File::create(p)?.set_modified(built)?;
+        }
         Ok(())
     }
 }

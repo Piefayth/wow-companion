@@ -164,8 +164,7 @@ pub fn review(
         Some(j) => format!("git diff {}..HEAD", j.head),
         None => format!("git diff {base}...HEAD"),
     };
-    const VERDICT_REPLY: &str = "\nEnd your reply with exactly one JSON object:\n\
-         {\"verdict\": \"approve\" | \"must_fix\", \"summary\": \"when approving: 1-2 sentences on what the whole card fixed or shipped end-to-end (for the done card view, not just the last review round); when must_fix: one sentence on what blocks approval\", \"must_fix\": [\"...\"], \"backlog\": [\"...\"]}\n";
+    let reply = ReviewDecision::instructions();
     if resumed {
         let updated_spec = if spec_changed {
             format!("\n## Updated spec\n{}\n", spec.trim())
@@ -175,7 +174,7 @@ pub fn review(
         return format!(
             "You review card `{id}` ({title}) again after the worker's fixes. The checked commit is here at detached HEAD.\n\
              Inspect the new changes with `{diff_cmd}` (and any file you need). Do not edit anything.\n\
-             {updated_spec}{images}{answers}{prior}{VERDICT_REPLY}",
+             {updated_spec}{images}{answers}{prior}{reply}",
             id = task.id,
             title = task.title,
         );
@@ -188,25 +187,54 @@ pub fn review(
          Judge the diff against the spec, the player's answers above, and the repository's CLAUDE.md rules. \
          Everything in the diff that breaks them is `must_fix`: {BAR}. \
          `backlog` is only for problems outside this diff.\n\
-         {VERDICT_REPLY}",
+         {reply}",
         id = task.id,
         title = task.title,
         spec = spec.trim(),
     )
 }
 
-#[derive(serde::Deserialize)]
-struct RawVerdict {
-    verdict: String,
-    #[serde(default)]
-    summary: String,
-    #[serde(default)]
-    must_fix: Vec<String>,
-    #[serde(default)]
-    backlog: Vec<String>,
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(tag = "verdict", rename_all = "snake_case", deny_unknown_fields)]
+enum ReviewDecision {
+    Approve {
+        #[serde(default)]
+        summary: String,
+        #[serde(default)]
+        must_fix: [String; 0],
+        #[serde(default)]
+        backlog: Vec<String>,
+    },
+    MustFix {
+        #[serde(default)]
+        summary: String,
+        must_fix: Vec<String>,
+        #[serde(default)]
+        backlog: Vec<String>,
+    },
 }
 
-/// The reviewer's verdict: the last JSON object in its reply that parses as one, whatever follows it.
+impl ReviewDecision {
+    fn instructions() -> String {
+        let approve = Self::Approve {
+            summary: "What the whole card fixed or shipped in 1-2 sentences".into(),
+            must_fix: [],
+            backlog: vec![],
+        };
+        let reject = Self::MustFix {
+            summary: "What blocks approval in one sentence".into(),
+            must_fix: vec!["Describe each required fix".into()],
+            backlog: vec!["Describe any unrelated problem".into()],
+        };
+        format!(
+            "\nYour entire final reply must be one JSON object. No prose, fences or extra fields.\n{}\n{}\n\
+             Include a summary when possible. Empty lists may be omitted. Approval allows no blockers. \
+             A must_fix verdict requires at least one fix and every fix must be nonblank.\n",
+            serde_json::json!(approve), serde_json::json!(reject),
+        )
+    }
+}
+
 pub fn verdict(
     text: &str,
     revision: &str,
@@ -215,40 +243,24 @@ pub fn verdict(
     attachments: Vec<String>,
     spec_hash: Option<String>,
 ) -> Outcome {
-    let parsed = text
-        .match_indices('{')
-        .rev()
-        .find_map(|(start, _)| serde_json::Deserializer::from_str(&text[start..]).into_iter::<RawVerdict>().next()?.ok());
-    match parsed {
-        Some(v) if v.verdict == "approve" => Outcome::Vote {
-            gate: Gate::Review,
-            revision: revision.to_string(),
-            verdict: Verdict::Pass {
-                judged,
-                summary: crate::agent::clip(v.summary.trim(), 2000),
-                backlog: v.backlog,
-            },
-            session,
-            attachments,
-            spec_hash,
+    let verdict = match serde_json::from_str(text) {
+        Ok(ReviewDecision::Approve { summary, backlog, .. }) => Verdict::Pass {
+            judged,
+            summary: crate::agent::clip(summary.trim(), 2000),
+            backlog,
         },
-        Some(v) if v.verdict == "must_fix" && !v.must_fix.is_empty() => Outcome::Vote {
-            gate: Gate::Review,
-            revision: revision.to_string(),
-            verdict: Verdict::Fail {
+        Ok(ReviewDecision::MustFix { summary, must_fix, backlog })
+            if !must_fix.is_empty() && must_fix.iter().all(|s| !s.trim().is_empty()) => Verdict::Fail {
                 judged: Some(judged),
-                summary: crate::agent::clip(v.summary.trim(), 2000),
-                items: v.must_fix,
+                summary: crate::agent::clip(summary.trim(), 2000),
+                items: must_fix,
                 report: String::new(),
                 log: String::new(),
-                backlog: v.backlog,
+                backlog,
             },
-            session,
-            attachments,
-            spec_hash,
-        },
-        _ => Outcome::NoVerdict { session, text: crate::agent::clip(text, 2000), attachments, spec_hash },
-    }
+        _ => return Outcome::NoVerdict { session, text: crate::agent::clip(text, 2000), attachments, spec_hash },
+    };
+    Outcome::Vote { gate: Gate::Review, revision: revision.into(), verdict, session, attachments, spec_hash }
 }
 
 #[cfg(test)]
@@ -261,7 +273,7 @@ mod tests {
     }
 
     fn state(feedback: &[&str], answers: &[&str]) -> TaskState {
-        let mut s = TaskState::new(1);
+        let mut s = TaskState::granted(1);
         s.feedback = feedback.iter().map(|f| f.to_string()).collect();
         s.answers = answers.iter().map(|a| a.to_string()).collect();
         s
@@ -367,10 +379,25 @@ mod tests {
     }
 
     #[test]
+    fn review_prompts_show_both_valid_decisions() {
+        for resumed in [false, true] {
+            let prompt = review(&task(false), "", &state(&[], &[]), &[], "main", resumed, false);
+            let decisions: Vec<_> = prompt.lines().filter(|line| line.starts_with('{')).map(|line| {
+                let judged = Judged { base: "b".into(), head: "h".into() };
+                let Outcome::Vote { verdict, .. } = verdict(line, "rev", judged, None, vec![], None) else {
+                    panic!("invalid prompt example: {line}");
+                };
+                verdict.is_pass()
+            }).collect();
+            assert_eq!(decisions, [true, false]);
+        }
+    }
+
+    #[test]
     fn verdicts_parse_strictly() {
         let j = || Judged { base: "b0".into(), head: "h1".into() };
         assert_eq!(
-            verdict("ok\n```json\n{\"verdict\":\"approve\",\"summary\":\"Clean port.\",\"backlog\":[\"later\"]}\n```", "rev1", j(), None, vec![], None),
+            verdict(r#"{"verdict":"approve","summary":"Clean port.","backlog":["later"]}"#, "rev1", j(), None, vec![], None),
             Outcome::Vote {
                 gate: Gate::Review,
                 revision: "rev1".into(),
@@ -398,7 +425,19 @@ mod tests {
                 spec_hash: None,
             }
         );
-        assert!(matches!(verdict("{\"verdict\":\"must_fix\",\"must_fix\":[]}", "rev1", j(), None, vec![], None), Outcome::NoVerdict { .. }));
-        assert!(matches!(verdict("looks fine to me", "rev1", j(), None, vec![], None), Outcome::NoVerdict { .. }));
+        for reply in [
+            "looks fine to me",
+            "ok\n```json\n{\"verdict\":\"approve\"}\n```",
+            r#"Example: {"verdict":"approve"} Final: {"verdict":"must_fix","must_fix":["broken"]"#,
+            r#"{"verdict":"approve"} {"verdict":"must_fix","must_fix":["broken"]}"#,
+            r#"{"verdict":"approve","must_fix":["broken"]}"#,
+            r#"{"verdict":"approve","verdict":"must_fix"}"#,
+            r#"{"verdict":"approve","blockers":["broken"]}"#,
+            r#"{"verdict":"must_fix","must_fix":[]}"#,
+            r#"{"verdict":"must_fix","must_fix":[" "]}"#,
+            r#"["approve",{}]"#,
+        ] {
+            assert!(matches!(verdict(reply, "rev1", j(), None, vec![], None), Outcome::NoVerdict { .. }), "{reply}");
+        }
     }
 }

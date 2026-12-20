@@ -161,7 +161,7 @@ pub fn payload(st: &Status) -> Value {
                             "Review and OK to merge"
                         }
                     }
-                    Stage::Decide { reason } => reason.as_str(),
+                    Stage::Decide { reason } | Stage::Broken { reason } => reason.as_str(),
                     Stage::BaseBroken { report, .. } => report.as_str(),
                     _ => "parked",
                 };
@@ -245,7 +245,7 @@ mod tests {
     };
 
     fn card(id: &str, stage: Stage, slot: Option<&str>, since: u64) -> CardStatus {
-        let mut state = TaskState::new(3);
+        let mut state = TaskState::granted(3);
         state.stage = stage;
         state.slot = slot.map(String::from);
         CardStatus {

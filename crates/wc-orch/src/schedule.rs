@@ -235,7 +235,7 @@ mod tests {
     }
 
     fn at(stage: Stage, slot: Option<&str>) -> TaskState {
-        let mut s = TaskState::new(4);
+        let mut s = TaskState::granted(4);
         s.stage = stage;
         s.slot = slot.map(String::from);
         s
@@ -275,7 +275,7 @@ mod tests {
     #[test]
     fn higher_priority_cards_claim_slots_first_and_lower_fill_the_rest() {
         let tasks = [task("p4", "P4"), task("p2", "P2"), task("p3", "P3"), task("p1", "P1"), task("a", "P0"), task("pre", "P0-PRE")];
-        let states = vec![TaskState::new(4); tasks.len()];
+        let states = vec![TaskState::granted(4); tasks.len()];
         let plan = run(&tasks, &states, &policy(5));
         assert_eq!(
             launched(&plan),
@@ -295,7 +295,7 @@ mod tests {
         let mut blocked = task("a", "P0");
         blocked.depends_on = vec!["zzz".parse().unwrap()];
         let tasks = [task("p1", "P1"), blocked];
-        let states = [TaskState::new(4), TaskState::new(4)];
+        let states = [TaskState::granted(4), TaskState::granted(4)];
         let plan = run(&tasks, &states, &policy(4));
         assert_eq!(launched(&plan), vec![(JobKind::Work, "p1".into(), "slot-1".into())]);
         assert!(!plan.waiting.contains_key("a"));
@@ -307,7 +307,7 @@ mod tests {
         blocked.depends_on = vec!["b".parse().unwrap()];
         let tasks = [blocked, task("b", "P1")];
         let merge_stage = Stage::Effect { effect: EffectKind::Merge };
-        let plan = run(&tasks, &[at(merge_stage.clone(), None), TaskState::new(4)], &policy(4));
+        let plan = run(&tasks, &[at(merge_stage.clone(), None), TaskState::granted(4)], &policy(4));
         assert_eq!(launched(&plan), vec![(JobKind::Work, "b".into(), "slot-1".into())]);
         assert!(!plan.waiting.contains_key("a"));
 
@@ -324,7 +324,7 @@ mod tests {
         let mut b = task("b", "P1");
         b.lane = Some("x".into());
         let tasks = [a, b, task("c", "P1"), task("d", "P1")];
-        let states = [TaskState::new(4), TaskState::new(4), TaskState::new(4), TaskState::new(4)];
+        let states = [TaskState::granted(4), TaskState::granted(4), TaskState::granted(4), TaskState::granted(4)];
         let plan = run(&tasks, &states, &policy(2));
         assert_eq!(launched(&plan).len(), 2);
         assert_eq!(plan.waiting["b"], "lane x is used by a");
@@ -333,7 +333,7 @@ mod tests {
 
     #[test]
     fn a_card_returns_to_the_slot_holding_its_agent_session() {
-        let mut s = TaskState::new(4);
+        let mut s = TaskState::granted(4);
         s.worker_session.session = Some((crate::machine::Session { worker: "codex".into(), id: "sess".into() }, "slot-3".into()));
         let plan = run(&[task("a", "P1")], &[s], &policy(4));
         assert_eq!(launched(&plan), vec![(JobKind::Work, "a".into(), "slot-3".into())]);
@@ -379,7 +379,7 @@ mod tests {
         pending.revisions.push(revision(&review));
         review.roles.reviewer = None;
         let tasks = [neon, typo, review];
-        let plan = run(&tasks, &[TaskState::new(4), TaskState::new(4), pending], &policy(4));
+        let plan = run(&tasks, &[TaskState::granted(4), TaskState::granted(4), pending], &policy(4));
         assert_eq!(launched(&plan), vec![(JobKind::Work, "n".into(), "slot-1".into())]);
         assert!(plan.waiting["t"].starts_with("unknown agent \"gemini\""));
         assert!(plan.waiting["r"].starts_with("unknown agent \"opus\""));
@@ -451,14 +451,14 @@ mod tests {
         // While `a` is merging, it still holds `slot-1`: it runs on MERGE_SLOT, `b` waits on `a`,
         // and `c` does NOT steal `slot-1`.
         let merging_a = at(Stage::Effect { effect: EffectKind::Merge }, Some("slot-1"));
-        let plan = run(&tasks, &[merging_a, TaskState::new(4), TaskState::new(4)], &policy(1));
+        let plan = run(&tasks, &[merging_a, TaskState::granted(4), TaskState::granted(4)], &policy(1));
         assert_eq!(launched(&plan), vec![(JobKind::Merge, "a".into(), MERGE_SLOT.into())]);
         assert!(!plan.waiting.contains_key("b"));
         assert_eq!(plan.waiting["c"], "all slots busy");
 
         // The tick `a` finishes and releases `slot-1`, `b` unblocks and wins `slot-1` ahead of `c`.
         let done_a = at(Stage::Done { landed: Some("abc".into()), applied: None }, None);
-        let plan = run(&tasks, &[done_a, TaskState::new(4), TaskState::new(4)], &policy(1));
+        let plan = run(&tasks, &[done_a, TaskState::granted(4), TaskState::granted(4)], &policy(1));
         assert_eq!(launched(&plan), vec![(JobKind::Work, "b".into(), "slot-1".into())]);
         assert_eq!(plan.waiting["c"], "all slots busy");
     }
@@ -477,8 +477,8 @@ mod tests {
 
         let tasks = [a, b, in_slot, archived, done];
         let states = [
-            TaskState::new(4),
-            TaskState::new(4),
+            TaskState::granted(4),
+            TaskState::granted(4),
             at(Stage::Work, Some("slot-1")),
             at(Stage::Archived, None),
             at(Stage::Done { landed: Some("abc".into()), applied: None }, None),
