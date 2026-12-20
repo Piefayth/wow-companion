@@ -153,10 +153,13 @@ impl Writer<'_> {
         }
         let tokens = self.slot_live(&job.slot).filter(|l| l.job == *id).map_or(0, |l| l.tokens);
         let mut events = Vec::new();
+        let mut worktrees = Vec::new();
         for card in job.ids() {
-            if self.state(card)?.active_job() != Some(running) {
+            let state = self.state(card)?;
+            if state.active_job() != Some(running) {
                 continue;
             }
+            worktrees.extend(state.slot);
             let event = match &result {
                 Some(Submission::Finished(outcome, tokens)) => Event::Finished { job: id.clone(), outcome: outcome.clone(), tokens: *tokens },
                 Some(Submission::Stop(requested)) => running.cancel(card == requested, tokens),
@@ -166,7 +169,7 @@ impl Writer<'_> {
             events.push((card, event));
         }
         self.record_batch(events)?;
-        self.release(&job.slot, id)?;
+        self.release(&job.slot, id, worktrees)?;
         Ok(true)
     }
 }

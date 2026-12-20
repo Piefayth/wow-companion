@@ -1,4 +1,5 @@
-//! Reserve the current schedule in one transaction, then spawn its jobs outside the store lock.
+//! Resolve and reserve under the store lock. Retire released builds before spawning their successors.
+mod cleanup;
 use crate::{
     exec::{self, Input, JobSpec, Member, Turn, Work},
     git,
@@ -11,7 +12,7 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use std::{
     collections::BTreeSet,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -68,7 +69,10 @@ pub struct View {
 
 impl View {
     pub fn read(store: &Store) -> Result<Self> {
-        let queue = store.queue()?;
+        Self::snapshot(store, store.queue()?)
+    }
+
+    fn snapshot(store: &Store, queue: QueueFile) -> Result<Self> {
         let (states, journals) = queue.tasks.iter().map(|t| store.snapshot(&t.id)).unzip();
         let landing = store.pending_landing()?.map(|p| p.job);
         Ok(Self { queue, states, journals, landing })
@@ -140,7 +144,9 @@ impl Writer<'_> {
             view.queue.tasks.insert(pos, removed);
             return Err(e);
         }
-        view.states.remove(pos);
+        if let Some(slot) = view.states.remove(pos).slot {
+            self.return_worktree(&slot);
+        }
         view.journals.remove(pos);
         self.remove_journal(&removed.id)
     }
@@ -195,20 +201,30 @@ fn sweep_tmp(store: &Writer, max_age: std::time::Duration) {
     }
 }
 
-pub fn tick(store: &Store, launcher: &mut dyn Launcher, hold: Option<&str>) -> Result<()> {
-    launcher.reap()?;
-    let recovery = store.locked(|w| {
-        let Some(p) = w.pending_landing()? else { return Ok(None) };
-        Ok((!w.executor_alive(&p.job)?).then_some(p))
-    })?;
-    let recovered = recovery.map_or(Ok(()), |pending| pending.recover(store));
-    let jobs = store.locked(|writer| writer.reserve(hold))?;
-    // Each reservation already owns its slot. One failed spawn must not strand the others.
-    jobs.into_iter().map(|job| launcher.launch(store, &job?)).fold(recovered, Result::and)
+#[derive(Default)]
+pub struct Runner {
+    cleanup: Option<cleanup::Cleanup>,
+}
+
+impl Runner {
+    pub fn tick(&mut self, store: &Store, launcher: &mut dyn Launcher, probe: impl Fn(&Path) -> Option<crate::os::Hold>) -> Result<()> {
+        launcher.reap()?;
+        let recovery = store.locked(|w| {
+            let Some(p) = w.pending_landing()? else { return Ok(None) };
+            Ok((!w.executor_alive(&p.job)?).then_some(p))
+        })?;
+        let recovered = recovery.map_or(Ok(()), |pending| pending.recover(store));
+        let ready = self.cleanup.as_ref().is_none_or(cleanup::Cleanup::ready);
+        let (jobs, work) = store.locked(|writer| writer.reserve(ready, probe))?;
+        let cleanup = self.cleanup.get_or_insert_with(|| work.recover());
+        let cleaned = cleanup.run(store, work);
+        // Each reservation already owns its slot. One failed spawn must not strand the others.
+        jobs.into_iter().map(|job| launcher.launch(store, &job?)).fold(recovered.and(cleaned), Result::and)
+    }
 }
 
 impl Writer<'_> {
-    fn reserve(&self, hold: Option<&str>) -> Result<Vec<Result<JobSpec>>> {
+    fn reserve(&self, ready: bool, probe: impl FnOnce(&Path) -> Option<crate::os::Hold>) -> Result<(Vec<Result<JobSpec>>, cleanup::Work)> {
         sweep_tmp(self, std::time::Duration::from_secs(2 * 3600));
         let mut view = self.sweep_archived(crate::store::now())?;
         let mut jobs = Vec::new();
@@ -223,10 +239,13 @@ impl Writer<'_> {
             }
         }
         if changed {
-            view = View::read(self)?;
+            view = View::snapshot(self, view.queue)?;
         }
+        let hold = probe(Path::new(&view.queue.policy.pool));
+        let pressure = ready && matches!(hold, Some(crate::os::Hold::Pool(_)));
+        let reason = hold.map(crate::os::Hold::reason);
         let cards = view.cards();
-        let plan = view.plan(self.paused(), hold);
+        let plan = view.plan(self.paused(), reason.as_deref());
         jobs.extend(plan.launches.iter().map(|launch| {
             let batch: Vec<_> = launch.tasks.iter().map(|id| {
                 cards.iter().find(|c| &c.task.id == id).expect("scheduled card")
@@ -235,7 +254,7 @@ impl Writer<'_> {
             self.publish_job(&job.id, job.kind(), &job.slot, job.ids(), &serde_json::to_vec(&job)?)?;
             Ok(job)
         }));
-        Ok(jobs)
+        Ok((jobs, cleanup::Work::prepare(view, self.releases(), pressure)))
     }
 }
 
@@ -336,12 +355,9 @@ fn new_job_id() -> String {
 pub fn run(store: &Store, exe: PathBuf) -> Result<()> {
     let _lock = store.runner_lock()?;
     let mut launcher = Processes::new(exe);
+    let mut runner = Runner::default();
     loop {
-        let step = store.queue().and_then(|q| {
-            let hold = crate::os::resource_hold(std::path::Path::new(&q.policy.pool));
-            tick(store, &mut launcher, hold.as_deref())
-        });
-        if let Err(e) = step {
+        if let Err(e) = runner.tick(store, &mut launcher, crate::os::resource_hold) {
             eprintln!("[wc-orch] {e:#}");
         }
         std::thread::sleep(std::time::Duration::from_secs(2));
@@ -353,9 +369,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn releases_without_linked_checkouts_are_acknowledged() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let store = Store::open(root.path().into())?;
+        let pool = root.path().join("pool");
+        std::fs::create_dir_all(pool.join("slot-2"))?;
+        store.edit_queue(|q| {
+            q.policy.pool = pool.to_string_lossy().into();
+            Ok(())
+        })?;
+        store.locked(|writer| {
+            writer.return_worktree("slot-1");
+            writer.return_worktree("slot-2");
+            assert_eq!(writer.releases().len(), 2);
+            Ok(())
+        })?;
+        Runner::default().tick(&store, &mut Processes::new(PathBuf::new()), |_| None)?;
+        store.locked(|writer| {
+            assert!(writer.releases().is_empty());
+            Ok(())
+        })
+    }
+
+    #[test]
     fn idle_tick_reaps_successful_children_without_journal_claims() -> Result<()> {
         let root = tempfile::tempdir()?;
         let store = Store::open(root.path().into())?;
+        store.edit_queue(|q| {
+            q.policy.pool = root.path().join("pool").to_string_lossy().into();
+            Ok(())
+        })?;
         let exe = root.path().join("short.cmd");
         std::fs::write(&exe, "@exit /b 0\r\n")?;
         let mut launcher = Processes::new(exe);
@@ -370,7 +413,7 @@ mod tests {
             assert!(child.wait()?.success());
         }
         assert_eq!(launcher.children.len(), 3);
-        tick(&store, &mut launcher, None)?;
+        Runner::default().tick(&store, &mut launcher, |_| None)?;
         assert!(launcher.children.is_empty());
         Ok(())
     }
