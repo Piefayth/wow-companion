@@ -1,4 +1,5 @@
--- Blizzard_AuraContainer: the custom template's setup on an empty aura list.
+-- Blizzard_AuraContainer: custom slot setup and the owner of the last full
+-- aura rebuild. Individual aura data and incremental UNIT_AURA updates are not modelled.
 -- Blizzard_AuraContainerShared.lua allocates a batch even for a one-icon limit.
 local guardMethods, forbid = ...
 local batchSize = 10
@@ -87,10 +88,24 @@ local function container(f)
     end
 end
 
+-- Capture the client's unit lookup before addon secret restrictions are installed.
+local guid, owners = UnitGUID, {}
+function SIM_AURA_OWNER(container)
+    assert(issecure())
+    return owners[container]
+end
+
 return function(f,kind,template)
     if kind=="AuraContainer" then
         local unit="none"
-        function f:SetUnit(token) assert(type(token)=="string") unit=token end
+        function f:UpdateAllAuras() owners[self]=guid(unit) end
+        f:HookScript("OnShow",f.UpdateAllAuras)
+        function f:SetUnit(token)
+            assert(type(token)=="string")
+            if unit==token then return end
+            unit=token
+            self:UpdateAllAuras()
+        end
         function f:GetUnit() return unit end
         if template=="CustomAuraContainerTemplate" then container(f) end
     elseif template=="CustomAuraButtonTemplate" then
