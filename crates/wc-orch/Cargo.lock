@@ -485,6 +485,13 @@ name = "wc-build-cache"
 version = "0.1.0"
 
 [[package]]
+name = "wc-landing"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+]
+
+[[package]]
 name = "wc-orch"
 version = "0.1.0"
 dependencies = [
@@ -498,6 +505,7 @@ dependencies = [
  "tempfile",
  "toml",
  "wc-build-cache",
+ "wc-landing",
  "wc-tickets",
  "which",
  "wow-companion-settings",

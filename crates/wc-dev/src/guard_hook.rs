@@ -3,12 +3,10 @@
 //!   1. Blocks sleep/poll loops inside agent turns.
 //!   2. Directs tests to verify and other Cargo commands to the build wrapper.
 //!   3. Blocks destructive recursive deletes targeting `player/` or checkout roots.
-//! - Repository git `pre-commit` hook (`wc-dev install-hooks`), installed into
-//!   `<git-common-dir>/hooks/pre-commit` so it is shared by every worktree and enforced for every
-//!   agent and shell: refuses `git commit` when the worktree where the commit lands is on the base
-//!   branch (`suites::SHARED_BASE`).
+//! - Git's shared reference-transaction hook protects base in every worktree,
+//!   including fast-forwards, which never invoke pre-commit.
 use crate::source;
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use std::{
     fs,
     io::{self, Read},
@@ -68,36 +66,18 @@ pub fn check_command(cmd: &str) -> Option<&'static str> {
     None
 }
 
-fn pre_commit_script(base: &str) -> Result<String> {
-    ensure!(
-        !base.is_empty() && !base.contains(['\'', '\n', '\r']),
-        "invalid base branch name: {base:?}"
-    );
-    Ok(format!(
-        "#!/bin/sh\n\
-         # Managed by wc-dev (`wc-dev install-hooks`).\n\
-         branch=$(git symbolic-ref -q --short HEAD 2>/dev/null || true)\n\
-         if [ \"$branch\" = '{base}' ]; then\n\
-           echo \"Refused: never commit directly to $branch.\" >&2\n\
-           echo \"Work on an isolated branch or worktree, pass 'wc-dev verify --changed', then fast-forward or enqueue via wc-orch.\" >&2\n\
-           exit 1\n\
-         fi\n"
-    ))
-}
+const HEADER: &str = "#!/bin/sh\n# Managed by wc-dev (`wc-dev install-hooks`).\n";
 
-/// Install the repository's `pre-commit` hook into `<git-common-dir>/hooks/pre-commit` so every
-/// worktree refuses direct commits on `base` while allowing commits on any other branch or
-/// detached HEAD. Idempotent and atomic (temp file + rename).
 pub fn install_git_hook(repo: &Path, base: &str) -> Result<PathBuf> {
-    let script = pre_commit_script(base)?;
+    let script = format!("{HEADER}{}", wc_landing::hook(base)?);
     let common = source::git_at(repo, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?
         .trim()
         .to_string();
     let hooks_dir = PathBuf::from(common).join("hooks");
     fs::create_dir_all(&hooks_dir)?;
-    let hook = hooks_dir.join("pre-commit");
+    let hook = hooks_dir.join("reference-transaction");
     if fs::read(&hook).ok().as_deref() != Some(script.as_bytes()) {
-        let tmp = hooks_dir.join(format!("pre-commit.tmp-{}", std::process::id()));
+        let tmp = hooks_dir.join(format!("reference-transaction.tmp-{}", std::process::id()));
         fs::write(&tmp, script.as_bytes())?;
         if let Err(err) = fs::rename(&tmp, &hook) {
             let _ = fs::remove_file(&tmp);
@@ -105,6 +85,10 @@ pub fn install_git_hook(repo: &Path, base: &str) -> Result<PathBuf> {
                 return Err(err.into());
             }
         }
+    }
+    let obsolete = hooks_dir.join("pre-commit");
+    if fs::read(&obsolete).is_ok_and(|bytes| bytes.starts_with(HEADER.as_bytes())) {
+        fs::remove_file(obsolete)?;
     }
     if let Ok(custom) = source::git_at(repo, &["config", "--get", "core.hooksPath"]) {
         let custom = custom.trim();
@@ -152,14 +136,12 @@ mod tests {
         assert!(check_command("wc-dev verify --suite workspace").is_none());
         assert!(check_command("./crates/wc-dev/target/bin/wc-dev.exe cargo build").is_none());
         assert!(check_command("git status").is_none());
-        // Direct commits on base are refused by the git pre-commit hook in the target worktree,
-        // never by matching `git commit` command strings against the session's checkout.
         assert!(check_command("git commit -m fix").is_none());
         assert!(check_command("git -C ../other-worktree commit -m fix").is_none());
     }
 
     #[test]
-    fn pre_commit_hook_decides_by_target_worktree_branch_and_keeps_ff_merges_working() {
+    fn only_orch_can_move_base_across_worktrees() {
         let tmp = tempfile::tempdir().unwrap();
         let main = tmp.path().join("main");
         let wt_branch = tmp.path().join("wt-branch");
@@ -174,10 +156,14 @@ mod tests {
         git_ok(&main, &["add", "-A"]);
         git_ok(&main, &["commit", "-q", "-m", "initial"]);
 
+        let old_hook = main.join(".git/hooks/pre-commit");
+        fs::write(&old_hook, super::HEADER).unwrap();
         let hook = install_git_hook(&main, SHARED_BASE).unwrap();
+        assert!(!old_hook.exists());
         assert!(hook.is_file());
-        // Idempotent second install leaves the same hook intact.
+        fs::write(&old_hook, "#!/bin/sh\nexit 0\n").unwrap();
         assert_eq!(install_git_hook(&main, SHARED_BASE).unwrap(), hook);
+        assert!(old_hook.exists());
 
         // Linked worktree on its own branch while the main checkout remains on SHARED_BASE.
         git_ok(&main, &["worktree", "add", "-q", "-b", "orch/card", wt_branch.to_str().unwrap(), SHARED_BASE]);
@@ -209,23 +195,43 @@ mod tests {
         let ok_direct = git_out(&wt_branch, &["commit", "-q", "-m", "work direct"]);
         assert!(ok_direct.status.success(), "{ok_direct:?}");
 
-        // 3. wc-orch's merge flow (detached `--no-ff` merge in a worktree, then `--ff-only`
-        // landing onto base in the main checkout) succeeds with the hook installed.
+        // Even the exact detached merge commit cannot be landed by hand.
         let wt_merge = tmp.path().join("wt-merge");
         git_ok(&main, &["worktree", "add", "-q", "--detach", wt_merge.to_str().unwrap(), SHARED_BASE]);
         git_ok(&wt_merge, &["merge", "--no-ff", "-q", "-m", "Merge orch/card", "orch/card"]);
-        let merged = String::from_utf8(git_out(&wt_merge, &["rev-parse", "HEAD"]).stdout).unwrap();
-        git_ok(&main, &["merge", "--ff-only", "-q", merged.trim()]);
+        let head = |dir: &Path| String::from_utf8(git_out(dir, &["rev-parse", "HEAD"]).stdout).unwrap().trim().to_owned();
+        let from = head(&main);
+        let merged = head(&wt_merge);
+        let reference = format!("refs/heads/{SHARED_BASE}");
+        let refuse = |out: std::process::Output| {
+            assert!(!out.status.success());
+            assert!(String::from_utf8_lossy(&out.stderr).contains("wc-orch enqueue"), "{out:?}");
+            assert_eq!(head(&main), from);
+            git_ok(&main, &["reset", "--hard", "-q"]);
+        };
+        refuse(git_out(&main, &["merge", "--ff-only", "-q", &merged]));
+        // The same target authorized from a different base must also be refused.
+        refuse(wc_landing::command(&reference, &head(&wt_branch), &merged, true).current_dir(&main).output().unwrap());
+        let land = |from, to, checked_out| {
+            let out = wc_landing::command(&reference, from, to, checked_out).current_dir(&main).output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+        };
+        land(&from, &merged, true);
+        assert_eq!(head(&main), merged);
 
-        // 4. Detaching main and checking out base in another worktree still refuses commits on
-        // base there, while detached HEAD allows commits.
+        // Detached HEAD stays writable. The base ref remains protected.
         git_ok(&main, &["checkout", "-q", "--detach"]);
         fs::write(main.join("detached.txt"), "detached\n").unwrap();
         git_ok(&main, &["add", "detached.txt"]);
         let ok_detached = git_out(&main, &["commit", "-q", "-m", "detached"]);
         assert!(ok_detached.status.success(), "{ok_detached:?}");
+        let detached = head(&main);
+        let refused = git_out(&main, &["update-ref", &reference, &detached, &merged]);
+        assert!(!refused.status.success());
+        land(&merged, &detached, false);
 
         git_ok(&main, &["worktree", "add", "-q", wt_base.to_str().unwrap(), SHARED_BASE]);
+        assert_eq!(head(&wt_base), detached);
         fs::write(wt_base.join("bad2.txt"), "bad2\n").unwrap();
         git_ok(&wt_base, &["add", "bad2.txt"]);
         let refused_wt = git_out(&wt_base, &["commit", "-m", "direct on base in worktree"]);

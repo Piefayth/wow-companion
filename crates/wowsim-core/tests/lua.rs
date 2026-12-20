@@ -630,6 +630,10 @@ fn secure_group_cursor() -> Result<()> {
     sim.exec(
         r#"
         visible(0,0)
+        SetRoster("raid",{1,2,3})
+        visible(0,3)
+        SetRoster("raid",{1,4,2,3})
+        visible(0,4)
         SetRoster("party",{1,2,3})
         visible(3,0)
         SetGroupLeader("player")

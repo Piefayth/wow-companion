@@ -8,7 +8,7 @@ use crate::{
     git,
     machine::{APPLY_SCRIPT, ApplyResult, DiffStat, Event, JobKind, Judged, Outcome, Outputs, Requirements, Revision, Running, Session, Verdict},
     model::{CardId, Gate, Policy},
-    os::Process,
+    os::{self, Process},
     prompts,
     store::{Contribution, SlotLive, Store, Writer, now},
 };
@@ -344,6 +344,7 @@ fn run_agent(
         effort: card.effort.as_deref(),
         dir,
         prompt: &card.prompt,
+        output_schema: (job.kind() == JobKind::Review).then_some(prompts::REVIEW_SCHEMA),
         resume,
         attachments: &card.attachments,
         outputs_dir,
@@ -417,6 +418,27 @@ fn check(store: &Store, job: &JobSpec, revision: &str, start: &str, live: &mut S
     Ok(if broken { Outcome::BaseBroken { base, report, log } } else { fail(report, log) })
 }
 
+/// Landing and stack handover both require the candidate's own reader to accept the store.
+pub fn preflight(candidate: &Path, store: &Store) -> Result<()> {
+    const TIMEOUT_SECS: u32 = 15;
+    let mut cmd = Command::new(candidate);
+    cmd.arg("--dir").arg(&store.root).arg("status").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    detach(&mut cmd);
+    let mut child = cmd.spawn().with_context(|| format!("spawning preflight for {}", candidate.display()))?;
+    let stderr = child.stderr.take().unwrap();
+    let diagnostic = std::thread::spawn(move || std::io::read_to_string(stderr));
+    if !os::exited(&child, TIMEOUT_SECS * 1000)? {
+        os::terminate(&child)?;
+        bail!("preflight timed out after {TIMEOUT_SECS}s");
+    }
+    let status = child.wait()?;
+    let error = diagnostic.join().unwrap()?;
+    if !status.success() {
+        bail!("preflight exited with {status}: {}", error.trim());
+    }
+    Ok(())
+}
+
 fn merge(store: &Store, job: &JobSpec, members: &[Member], live: &mut SlotLive) -> Result<Option<Outcome>> {
     let base = &job.policy.base_branch;
     let repo = repo(job);
@@ -446,10 +468,37 @@ fn merge(store: &Store, job: &JobSpec, members: &[Member], live: &mut SlotLive) 
     if !checked && let Some((_, failure)) = judge(store, job, &dir, &from, &to, live)? {
         return Ok(Some(failed(failure)));
     }
+    const ORCH: &str = "crates/wc-orch";
+    let changed = git::git(&dir, &["diff", "--name-only", "--no-renames", &from, &to, "--", ORCH])?;
+    let candidate = if changed.is_empty() {
+        None
+    } else {
+        if checked && let Err(report) = prepare(store, job, &dir, live) {
+            return Ok(Some(failed(report)));
+        }
+        // A reused slot must never supply an earlier executable if Cargo's output layout changes.
+        let target = format!("{ORCH}/target");
+        let candidate = dir.join(&target).join("release/wc-orch.exe");
+        if candidate.try_exists()? {
+            std::fs::remove_file(&candidate)?;
+        }
+        let build = [
+            "wc-dev", "cargo", "build", "--release", "--locked", "--manifest-path",
+            &format!("{ORCH}/Cargo.toml"), "--target-dir", &target, "--bin", "wc-orch",
+        ].map(String::from);
+        if let Err(report) = run_logged(store, job, &dir, &build, live) {
+            return Ok(Some(failed(report)));
+        }
+        Some(candidate)
+    };
     git::verify_tree(&dir, &to)?;
     let result = store.locked(|writer| {
         if !owns(writer, job)? {
             return Ok(());
+        }
+        // A checked tree can be reused, but journals can change right up to this lock.
+        if let Some(candidate) = candidate {
+            preflight(&candidate, writer)?;
         }
         let contributions = members.iter().zip(commits).map(|(c, commit)| Contribution {
             id: c.id.clone(), branch: c.branch.clone(), head: c.head.clone(), commit,

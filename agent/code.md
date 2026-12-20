@@ -1,12 +1,36 @@
-# Writing game code
+# Development
 
-Sections: Lua in this client; modules; other addons; speed and errors; changing the
-companion.
+Repo changes use `wc-orch enqueue` with a self-contained brief.
+Never commit to or fast-forward base. Never run `wc-orch up` or host the stack.
+Read agent/code.md and docs/game-code-rules.md before Lua or edits.
+Save dev rules in player/dev-profile.md. See CONTRIBUTING.md.
 
-Read before a `module` step, a `lua` step that does more than read or call a helper
-the rules name, or any change to the addon. The measured rules every piece of game code
-follows (taint, protected calls, the controller's focus, what Blizzard's frames forbid)
-are `docs/game-code-rules.md`: read them too.
+## Changing the companion
+
+For a new repo change, run `wc-orch enqueue "Title" --notes "Brief"`. The worker
+gets its own checkout and no conversation history. Give it the goal, evidence,
+constraints and how to verify the result. Add `--depends-on <id>` for a prerequisite
+or use `wc-orch block <id> --on <prerequisite>` for an existing card.
+
+If you're the assigned worker, make the change on your card's branch. Keep
+`player/` read-only there. Use `wc-dev cargo` for builds, `wc-dev lint` and
+`wc-dev verify --suite <name> -- <test> --exact` for tests you change.
+The orchestrator handles full checks, review and landing.
+
+Track cards with `wc-orch status` and `wc-orch logs <id>`. Use `wc-orch grant <id> "Feedback"`
+to resume or revise a card and `wc-orch stop <id>` to park it. If the stack is
+stopped, tell Sean so he can start it from a normal shell or sign in again.
+
+Build only in a developer checkout. Install only authorized, committed changes
+from the main checkout with `wc-dev install`. Reload the UI or restart the game
+for new folders. Run `target/companion/wow-companion.exe restart` to switch the
+running companion while keeping the conversation.
+
+A player's own PC-side program goes in `player/extensions/<name>/main.py`. The watcher
+starts each with `pythonw` beside the companion and restarts it if it exits. It must exit
+when the process `WOW_COMPANION_PARENT` names is gone (src/extensions.rs). New ones start
+at the watcher's next start. When you build something other agents should call, add it to
+`agent/rules.md` (or the topic file it belongs in) so every conversation learns it.
 
 ## Lua in this client
 
@@ -132,30 +156,3 @@ time anything else with `WC.Perf.Wrap(label, fn)` or `WC.Perf.Call(label, fn, ..
 spike points, and prove a fix with `WC.Perf.Bench(fn, n)` before and after. Offline Lua
 validation (syntax, globals, rules), delivery audit, taint audit and PC-side benchmark
 helpers have no player MCP tool yet.
-
-## Changing the companion
-
-Build only in a developer checkout. Read the checkout's `CLAUDE.md` first.
-Use `wc-dev cargo` for builds and `wc-dev verify --suite <name> [-- <test filter>]` for tests.
-Never invoke Cargo directly. If `wc-dev` is missing, build it with
-`./crates/wc-dev/bootstrap.ps1` or skip builds and report that limitation.
-In worktrees check changes with `wc-dev verify --changed`. In the main checkout, `wc-dev companion` builds the player's companion
-(`target/companion/wow-companion.exe`, for this PC's speech backend); for an authorized install from a
-clean commit, then run `target/companion/wow-companion.exe install <AddOns>`.
-Reload the UI, or restart the game for new folders. To switch the running companion to the
-new build, run `target/companion/wow-companion.exe restart`. It moves within seconds, even
-while you work: you keep running, the new copy delivers your answer, and the
-conversation carries over. A player's own PC-side program goes in `player/extensions/<name>/main.py`: the watcher
-starts each with `pythonw` beside the companion and restarts it if it exits; it must exit
-when the process `WOW_COMPANION_PARENT` names is gone (src/extensions.rs). New ones start
-at the watcher's next start. When you build something other agents should call, add it to
-`agent/rules.md` (or the topic file it belongs in) so every conversation learns it.
-
-## Subagents & Handoff Contract
-Use foreground helpers for read-only exploration and independent diff verification. Await them.
-Give each writer a dedicated branch and worktree (where the profile says worktrees go).
-Assign disjoint files. Keep `player/` untouched in worktrees. Coordinate a single guarded build runner.
-Never install uncommitted changes. Coordinate live installs with the owner.
-Hand off the branch, HEAD and base SHAs, and absolute worktree path.
-State whether anything was installed, where, and which exact checks passed or failed.
-List outstanding risks and follow-ups, including who owns the merge.
