@@ -175,6 +175,17 @@ fn cold_home() {
             assert(u.model.picks[1].key == "riding", "stale service tile during refresh")
             WaitForScreen(function() return u.waiting or u.model.waiting or c.BookStore.pending("Compendium paint") end, 1/60, 120)
             assert(u.model.services and u.model.picks[1].key == "riding")
+
+            Resize("530x254")
+            w.BookRedraw()
+            rows.layAll()
+            local last = #rows.stops()
+            rows.choose(last - 1)
+            assert(rows.scroll() > 0 and #rows.pool() < last)
+            Resize("large")
+            w.BookRedraw()
+            assert(rows.selected() == last - 1 and rows.slotOf()[last].top < rows.viewH())
+            assert(rows.painted()[last] and rows.painted()[last]:IsVisible(), "resize left the last tile unpainted")
             "#,
         );
         s.clean();

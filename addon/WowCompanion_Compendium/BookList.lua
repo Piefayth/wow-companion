@@ -848,8 +848,11 @@ function Rows.paint()
 	local lo, hi = st.vscroll, st.vscroll + h
 	Rows.layTo(hi + 1, hi + h)
 	local slots, items = st.slots, st.items
+	-- Only the first viewport grows the pool in slices. Scrolling or resizing
+	-- must paint every newly visible stop, including the rest of a tile line.
+	local continuing = st.pending and st.pending.W == st.rowsLaid.W and st.paintedTop == lo and st.paintedHeight == h
+	local filling = (not st.rowPool[1] or continuing) and homeGrid()
 	st.pending = nil
-	local home = homeGrid()
 	wipe(st.painted)
 	st.fade:SetShown(hi < st.total - 1)
 	-- The open run follows the completed ones.
@@ -882,8 +885,8 @@ function Rows.paint()
 			if it.heading and nextSlot and nextSlot.top >= hi and s.top >= lo then break end
 			if it.heading or it.note then nh = nh + 1 else nr = nr + 1 end
 			first,last = first or s.item,s.item
-			if home and s.stop and it.kind ~= "field" and not st.rowPool[nr] then
-				st.pending = st.pending or {}
+			if filling and s.stop and it.kind ~= "field" and not st.rowPool[nr] then
+				st.pending = st.pending or { W = st.rowsLaid.W }
 				st.pending[nr] = s
 			else
 				paintItem(it, s, nh, nr)
