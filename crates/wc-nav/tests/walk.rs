@@ -1,5 +1,9 @@
 //! Walk correctness, Dijkstra search equivalence, slicing, work units, Arrow follow,
 //! Detour raycast sight, fixed contacts, and the 41 Kalimdor walks.
+
+#[macro_use]
+extern crate wc_tickets;
+
 use mlua::{Function, Lua, Table, Value};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};

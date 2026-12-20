@@ -4143,6 +4143,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "wc-tickets"
+version = "0.1.0"
+dependencies = [
+ "wc-tickets-macros",
+]
+
+[[package]]
+name = "wc-tickets-macros"
+version = "0.1.0"
+
+[[package]]
 name = "web-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4721,6 +4732,7 @@ dependencies = [
  "tar",
  "ureq",
  "wc-casc",
+ "wc-tickets",
  "wow-companion-pad",
  "wow-companion-settings",
 ]

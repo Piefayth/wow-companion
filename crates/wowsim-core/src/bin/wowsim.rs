@@ -1,4 +1,9 @@
 //! Trusted local simulator. stdio accepts one JSON command per line. batch reads an array.
+
+#[cfg(test)]
+#[macro_use]
+extern crate wc_tickets;
+
 mod archive;
 #[cfg(test)]
 mod background;

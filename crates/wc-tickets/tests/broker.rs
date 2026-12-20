@@ -2,6 +2,9 @@
 //! cargo build under the wrapper. Each test runs its own broker on its own pipe. Holders keep
 //! their tickets until the test opens their gate, and tests wait on the broker's own status, so
 //! nothing depends on how fast a loaded machine starts a process.
+#[macro_use]
+extern crate wc_tickets;
+
 use std::{
     fs,
     path::PathBuf,
@@ -76,11 +79,11 @@ impl Broker {
     }
 
     /// Wait until the broker's status satisfies `ok`.
-    fn until(&self, what: &str, ok: impl Fn(wc_tickets::Status) -> bool) -> wc_tickets::Status {
+    fn until(&self, what: &str, ok: impl Fn(&wc_tickets::Status) -> bool) -> wc_tickets::Status {
         let deadline = Instant::now() + PATIENCE;
         loop {
             if let Ok(s) = wc_tickets::status(&self.pipe)
-                && ok(s)
+                && ok(&s)
             {
                 return s;
             }
@@ -365,26 +368,244 @@ fn a_nested_build_draws_from_its_ancestor_and_cannot_deadlock() {
     drop(lease);
 }
 
-/// A test binary runs one thread per ticket: all that are free, what an ancestor can spare, or
-/// a configured most.
+fn wait_file(path: &std::path::Path) {
+    let deadline = Instant::now() + PATIENCE;
+    while !path.exists() {
+        assert!(Instant::now() < deadline, "timed out waiting for {}", path.display());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// How many of a suite's tests have started; which ones start first is the scheduler's choice.
+fn started(dir: &std::path::Path) -> usize {
+    fs::read_dir(dir).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with("started-")).count()
+}
+
+/// The tickets the suite running in `dir` holds, by the probe's process id.
+fn held_by(s: &wc_tickets::Status, dir: &std::path::Path) -> u32 {
+    let pid: u32 = fs::read_to_string(dir.join("pid")).map_or(0, |p| p.parse().unwrap());
+    s.holders.iter().filter(|(p, _)| *p == pid).map(|(_, n)| n).sum()
+}
+
+fn wait_started(dir: &std::path::Path, n: usize) {
+    let deadline = Instant::now() + PATIENCE;
+    while started(dir) < n {
+        assert!(Instant::now() < deadline, "timed out waiting for {n} started tests in {}", dir.display());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// A test binary under `wc-tickets tests`: the probe running `tests` as libtest would, each test
+/// taking its ticket as `#[test]` does.
+fn spawn_suite(b: &Broker, dir: &std::path::Path, tests: &str, extra_env: &[(&str, &str)]) -> Child {
+    fs::create_dir_all(dir).unwrap();
+    let mut cmd = fresh(TICKETS);
+    cmd.arg("tests")
+        .arg(probe())
+        .env(wc_tickets::PIPE_ENV, &b.pipe)
+        .env("WC_PROBE_SUITE_DIR", dir)
+        .env("WC_PROBE_TESTS", tests)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    cmd.spawn().unwrap()
+}
+
+/// No tail hoarding: a suite holding 5 tickets for 5 running tests drops to 1 as soon as 4 finish
+/// while the 5th still runs, in one process.
 #[test]
-fn a_test_binary_runs_one_thread_per_ticket() {
-    let b = broker("tests", 5);
-    let threads = |env: &[(&str, &str)], tag: &str| {
-        let log = b.dir.join(format!("{tag}.threads"));
-        tickets(&b, &["tests".as_ref(), probe().as_os_str(), "threads".as_ref(), log.as_os_str()], env);
-        read_num(&log)
-    };
-    assert_eq!(threads(&[], "all"), 5);
-    assert_eq!(threads(&[(wc_tickets::TESTS_MAX_ENV, "2")], "capped"), 2);
-    let hog = b.hold("hog", 3, 3, 2);
-    b.until("hog holds three", |s| s.held == 3);
-    assert_eq!(threads(&[], "busy"), 2);
-    let lease = wc_tickets::acquire(&b.pipe, wc_tickets::Want { min: 2, max: 2, priority: 2 }).unwrap();
-    let exported = lease.export().unwrap();
-    assert_eq!(threads(&[(wc_tickets::INHERITED_ENV, exported.name.as_str())], "inherited"), 2);
+fn test_binary_releases_tickets_as_threads_go_idle_and_never_hoards_tail() {
+    let b = broker("tail", 5);
+    let suite_dir = b.dir.join("suite");
+    let suite = spawn_suite(&b, &suite_dir, "t0,t1,t2,t3,slow", &[]);
+    b.until("all five tests running on five tickets", |s| s.held == 5 && s.waiting == 0);
+    for t in ["t0", "t1", "t2", "t3", "slow"] {
+        wait_file(&suite_dir.join(format!("started-{t}")));
+        assert_eq!(fs::read_to_string(suite_dir.join(format!("started-{t}"))).unwrap(), "1", "Rayon sized to one ticket");
+    }
+    for t in ["t0", "t1", "t2", "t3"] {
+        fs::write(suite_dir.join(format!("gate-{t}")), "").unwrap();
+    }
+    b.until("four idle tickets returned while slow test still runs", |s| s.held == 1 && s.waiting == 0);
+    fs::write(suite_dir.join("gate-slow"), "").unwrap();
+    let out = suite.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    b.until("all tickets returned", |s| s.held == 0 && s.waiting == 0);
+}
+
+/// No starvation: a suite launched while 4 of 5 tickets are held runs one test, waiting in the
+/// broker's queue once, and runs five at a time as soon as those 4 tickets free up.
+#[test]
+fn test_binary_started_while_busy_speeds_up_when_tickets_free() {
+    let b = broker("starve", 5);
+    let hog = b.hold("hog", 4, 4, 2);
+    b.until("hog holds four", |s| s.held == 4);
+    let suite_dir = b.dir.join("suite");
+    let suite = spawn_suite(&b, &suite_dir, "t0,t1,t2,t3,t4", &[]);
+    wait_started(&suite_dir, 1);
+    b.until("suite runs one test and asks once for the next", |s| s.held == 5 && s.waiting == 1);
+    assert_eq!(started(&suite_dir), 1);
     b.release("hog");
     finish(vec![hog]);
+    b.until("suite scaled up to all five freed tickets", |s| s.held == 5 && s.waiting == 0);
+    wait_started(&suite_dir, 5);
+    for t in ["t0", "t1", "t2", "t3", "t4"] {
+        fs::write(suite_dir.join(format!("gate-{t}")), "").unwrap();
+    }
+    assert!(suite.wait_with_output().unwrap().status.success());
+    b.until("all tickets back", |s| s.held == 0 && s.waiting == 0);
+}
+
+/// Two suites started together never hold more tickets than they have running tests (each suite's
+/// holding, by process, in the broker's status), share tickets as tests complete, and step down
+/// 1-for-1 as tests finish.
+#[test]
+fn two_suites_together_share_tickets_and_never_hold_idle_tickets() {
+    let b = broker("two-suites", 4);
+    let dir_a = b.dir.join("a");
+    let dir_b = b.dir.join("b");
+    let a = spawn_suite(&b, &dir_a, "a0,a1,a2", &[]);
+    b.until("suite a holds three for three tests, leaving one free", |s| held_by(s, &dir_a) == 3 && s.held == 3 && s.waiting == 0);
+    let suite_b = spawn_suite(&b, &dir_b, "b0,b1,b2", &[]);
+    wait_started(&dir_b, 1);
+    b.until("suite b takes the free ticket and asks once for more", |s| {
+        (held_by(s, &dir_a), held_by(s, &dir_b), s.waiting) == (3, 1, 1)
+    });
+    fs::write(dir_a.join("gate-a0"), "").unwrap();
+    fs::write(dir_a.join("gate-a1"), "").unwrap();
+    wait_started(&dir_b, 3);
+    b.until("a2 plus b0..b2 running", |s| (held_by(s, &dir_a), held_by(s, &dir_b), s.waiting) == (1, 3, 0));
+    fs::write(dir_b.join("gate-b0"), "").unwrap();
+    fs::write(dir_b.join("gate-b1"), "").unwrap();
+    b.until("a2 and b2 running", |s| (held_by(s, &dir_a), held_by(s, &dir_b), s.held) == (1, 1, 2));
+    fs::write(dir_a.join("gate-a2"), "").unwrap();
+    b.until("only b2 running", |s| (held_by(s, &dir_a), held_by(s, &dir_b), s.held) == (0, 1, 1));
+    fs::write(dir_b.join("gate-b2"), "").unwrap();
+    assert!(a.wait_with_output().unwrap().status.success());
+    assert!(suite_b.wait_with_output().unwrap().status.success());
+    b.until("all returned", |s| s.held == 0 && s.waiting == 0);
+}
+
+/// The runner holds one ticket for a program that takes none of its own (a test binary with no
+/// tests, a doctest, a `cargo run` program); TESTS_MAX_ENV and `INHERITED_ENV` bound a suite.
+#[test]
+fn programs_without_tests_capped_and_inherited_suites_respect_bounds() {
+    let b = broker("bounds", 5);
+    let hog = b.hold("hog", 5, 5, 2);
+    b.until("budget full", |s| s.held == 5);
+    let zero_dir = b.dir.join("zero");
+    let zero = spawn_suite(&b, &zero_dir, "", &[]);
+    b.until("a program waits for the runner's ticket before it starts", |s| s.waiting == 1);
+    b.release("hog");
+    finish(vec![hog]);
+    assert!(zero.wait_with_output().unwrap().status.success());
+    b.until("budget empty", |s| s.held == 0 && s.waiting == 0);
+
+    // TESTS_MAX_ENV=2 caps concurrent tests to 2 on a 5-ticket broker.
+    let cap_dir = b.dir.join("capped");
+    let capped = spawn_suite(&b, &cap_dir, "c0,c1,c2,c3", &[(wc_tickets::TESTS_MAX_ENV, "2")]);
+    wait_started(&cap_dir, 2);
+    b.until("capped holds two", |s| s.held == 2 && s.waiting == 0);
+    assert_eq!(started(&cap_dir), 2);
+    for t in ["c0", "c1", "c2", "c3"] {
+        fs::write(cap_dir.join(format!("gate-{t}")), "").unwrap();
+    }
+    assert!(capped.wait_with_output().unwrap().status.success());
+
+    // An inherited allotment of 2 tokens runs 2 at a time without asking the broker.
+    let lease = wc_tickets::acquire(&b.pipe, wc_tickets::Want { min: 2, max: 2, priority: 2 }).unwrap();
+    let exported = lease.export().unwrap();
+    let inh_dir = b.dir.join("inherited");
+    let inh = spawn_suite(&b, &inh_dir, "i0,i1,i2,i3", &[(wc_tickets::INHERITED_ENV, exported.name.as_str())]);
+    wait_started(&inh_dir, 2);
+    assert_eq!(started(&inh_dir), 2);
+    let s = wc_tickets::status(&b.pipe).unwrap();
+    assert_eq!((s.held, s.waiting), (2, 0), "inherited suite must never ask broker");
+    for t in ["i0", "i1", "i2", "i3"] {
+        fs::write(inh_dir.join(format!("gate-{t}")), "").unwrap();
+    }
+    assert!(inh.wait_with_output().unwrap().status.success());
+    drop(lease);
+    b.until("all returned", |s| s.held == 0 && s.waiting == 0);
+}
+
+/// Parallel work inside a test (`par_map_init`) runs on the test's 1 ticket while busy, scales up
+/// as soon as tickets free up, and drops extra tickets immediately during its tail.
+#[test]
+fn parallel_work_inside_a_test_follows_free_tickets_and_drops_on_tail() {
+    let b = broker("par", 5);
+    let hog = b.hold("hog", 4, 4, 2);
+    b.until("hog holds four", |s| s.held == 4);
+    let par_dir = b.dir.join("par");
+    let suite = spawn_suite(&b, &par_dir, "heavy", &[("WC_PROBE_PAR", "5:4")]);
+    wait_file(&par_dir.join("item-started-heavy-0"));
+    b.until("heavy runs item 0 on its own ticket and waits for extra", |s| s.held == 5 && s.waiting == 1);
+    assert!(!par_dir.join("item-started-heavy-1").exists());
+    b.release("hog");
+    finish(vec![hog]);
+    b.until("heavy scaled up to cap 4", |s| s.held == 4 && s.waiting == 0);
+    for i in 0..4 {
+        wait_file(&par_dir.join(format!("item-started-heavy-{i}")));
+    }
+    for i in 0..4 {
+        fs::write(par_dir.join(format!("item-gate-heavy-{i}")), "").unwrap();
+    }
+    wait_file(&par_dir.join("item-started-heavy-4"));
+    b.until("tail of par_map_init holds only 1 ticket", |s| s.held == 1 && s.waiting == 0);
+    fs::write(par_dir.join("item-gate-heavy-4"), "").unwrap();
+    let out = suite.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    b.until("all returned", |s| s.held == 0 && s.waiting == 0);
+}
+
+/// One cap covers a binary's tests and their parallel threads together: two tests each wanting
+/// four threads under TESTS_MAX_ENV=3 never hold more than 3 tickets.
+#[test]
+fn tests_and_their_parallel_threads_share_one_cap() {
+    let b = broker("shared-cap", 8);
+    let dir = b.dir.join("suite");
+    let suite = spawn_suite(&b, &dir, "p,q", &[("WC_PROBE_PAR", "4:4"), (wc_tickets::TESTS_MAX_ENV, "3")]);
+    wait_file(&dir.join("item-started-p-0"));
+    wait_file(&dir.join("item-started-q-0"));
+    let started = || {
+        let of = |name: &str| (0..4).filter(|i| dir.join(format!("item-started-{name}-{i}")).exists()).count();
+        of("p") + of("q")
+    };
+    // A thread holds its ticket a moment before its item says it started.
+    let deadline = Instant::now() + PATIENCE;
+    while started() < 3 {
+        assert!(Instant::now() < deadline, "waited too long for three threads");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    b.until("both tests and one extra thread run on three tickets", |s| s.held == 3);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(started(), 3, "no fourth thread past the cap");
+    for name in ["p", "q"] {
+        for i in 0..4 {
+            fs::write(dir.join(format!("item-gate-{name}-{i}")), "").unwrap();
+        }
+    }
+    let out = suite.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+
+    b.until("all returned", |s| s.held == 0 && s.waiting == 0);
+}
+
+/// A failing test fails its binary, the other tests still run, and every ticket comes back.
+#[test]
+fn failing_test_fails_the_binary_and_returns_tickets() {
+    let b = broker("fail", 3);
+    let dir = b.dir.join("fail");
+    let suite = spawn_suite(&b, &dir, "good,bad", &[("WC_PROBE_FAIL", "bad")]);
+    fs::write(dir.join("gate-good"), "").unwrap();
+    fs::write(dir.join("gate-bad"), "").unwrap();
+    let out = suite.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(101));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("intentional failure in bad"), "{out:?}");
+    assert!(dir.join("started-good").exists());
+    b.until("all tickets returned after failure", |s| s.held == 0 && s.waiting == 0);
 }
 
 /// With no broker running, the first program that needs tickets starts one, which stays up
@@ -474,9 +695,9 @@ fn a_broker_started_on_demand_never_holds_its_starter_s_pipes() {
 /// tickets does not count against it.
 #[test]
 fn a_holder_past_its_hold_limit_is_stopped() {
-    let b = broker("overtime", 1);
-    let hog = b.hold("hog", 1, 1, 2);
-    b.until("hog holds the only ticket", |s| s.held == 1);
+    let b = broker("overtime", 2);
+    let hog = b.hold("hog", 2, 2, 2);
+    b.until("hog holds both tickets", |s| s.held == 2);
     let run = |hold: &str, program: &[&str]| {
         fresh(TICKETS)
             .arg("tests")
@@ -505,6 +726,14 @@ fn a_holder_past_its_hold_limit_is_stopped() {
     assert!(String::from_utf8_lossy(&out.stderr).contains(wc_tickets::OVERTIME));
     // ping, a grandchild holding stderr open, would keep the output open had it survived.
     assert!(started.elapsed() < Duration::from_secs(4), "it and everything it started stopped at its limit");
+
+    // Multi-test suite overtime stops every worker and returns all tickets.
+    let stuck_dir = b.dir.join("stuck");
+    let stuck = spawn_suite(&b, &stuck_dir, "s0,s1,s2", &[(wc_tickets::HOLD_ENV, "1")]);
+    let out = stuck.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(wc_tickets::OVERTIME_EXIT));
+    assert!(String::from_utf8_lossy(&out.stderr).contains(wc_tickets::OVERTIME));
+    b.until("overtime suite returned every ticket", |s| s.held == 0 && s.waiting == 0);
 }
 
 /// Cargo's `rustc -vV` and `--print=...` probes must never go through `NEXT_WRAPPER_ENV`

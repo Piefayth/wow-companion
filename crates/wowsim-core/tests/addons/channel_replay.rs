@@ -320,33 +320,24 @@ fn channel_replay() -> Result<()> {
     traces.truncate(count);
     assert!(!traces.is_empty(), "no replay traces selected");
     let specs = catalog()?;
-    let size = traces
-        .len()
-        .div_ceil(std::thread::available_parallelism()?.get());
-    std::thread::scope(|scope| {
-        let workers: Vec<_> = traces
-            .chunks(size)
-            .map(|batch| scope.spawn(|| run(&specs, batch)))
-            .collect();
-        for worker in workers {
-            worker.join().unwrap()?;
+    // Each worker boots one simulator, then replays trace after trace from its fresh snapshot.
+    let replayed = wc_tickets::par_map_init(&traces, usize::MAX, || booted(&specs), |booted, _, (seed, path)| -> Result<()> {
+        let (sim, fresh) = booted.as_mut().map_err(|e| e.clone())?;
+        eprintln!("seed-{seed}");
+        let trace: Vec<Value> = serde_json::from_slice(&fs::read(path)?).unwrap();
+        replay(sim, fresh, &trace, false)?;
+        if *seed == 204 {
+            replay(sim, fresh, &trace, true)?
         }
         Ok(())
-    })
+    });
+    replayed.into_iter().collect()
 }
 
-fn run(specs: &Value, traces: &[(u64, PathBuf)]) -> Result<()> {
+fn booted(specs: &Value) -> Result<(Simulator, Snapshot)> {
     let mut sim = simulator()?;
     install(&mut sim, specs)?;
     sim.exec_host(include_str!("channel.lua"), "@channel.lua")?;
     let fresh = sim.snapshot();
-    for (seed, path) in traces {
-        eprintln!("seed-{seed}");
-        let trace: Vec<Value> = serde_json::from_slice(&fs::read(path)?).unwrap();
-        replay(&mut sim, &fresh, &trace, false)?;
-        if *seed == 204 {
-            replay(&mut sim, &fresh, &trace, true)?
-        }
-    }
-    Ok(())
+    Ok((sim, fresh))
 }

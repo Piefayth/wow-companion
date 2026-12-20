@@ -151,14 +151,13 @@ fn interface() -> Result<PathBuf> {
 type Names = BTreeMap<String, &'static str>;
 type Methods = BTreeMap<String, bool>;
 
-fn collect_ui(entry: fs::DirEntry, globals: &mut Names, known: &mut Methods) -> Result<()> {
-    let path = entry.path();
-    if entry.file_type()?.is_dir() {
+fn collect_ui(path: &Path, globals: &mut Names, known: &mut Methods) -> Result<()> {
+    if fs::symlink_metadata(path)?.is_dir() {
         for entry in fs::read_dir(path)? {
-            collect_ui(entry?, globals, known)?;
+            collect_ui(&entry?.path(), globals, known)?;
         }
     } else if path.extension().is_some_and(|s| s == "lua") {
-        let bytes = crate::record::read_addon(&path)?;
+        let bytes = crate::record::read_addon(path)?;
         for line in String::from_utf8_lossy(&bytes).lines() {
             if let Some(rest) = line.trim_start().strip_prefix("function ") {
                 if let Some((name, _)) = rest.split_once('(') {
@@ -208,38 +207,29 @@ pub fn client_maps(build: Option<&str>) -> Result<Value> {
     Ok(data)
 }
 
+/// The client's global functions and tables and its method names, read from every addon of
+/// its UI source in parallel on the caller's CPU tickets (`wc_tickets::par_map_init`).
 pub fn client_names() -> Result<Value> {
-    let dirs = std::sync::Mutex::new(fs::read_dir(interface()?.join("AddOns"))?);
+    let dirs = fs::read_dir(interface()?.join("AddOns"))?
+        .map(|entry| Ok(entry?.path()))
+        .collect::<Result<Vec<PathBuf>>>()?;
+    let found = wc_tickets::par_map_init(&dirs, usize::MAX, || (), |_, _, dir| {
+        let (mut names, mut methods) = (Names::new(), Methods::new());
+        collect_ui(dir, &mut names, &mut methods).map(|()| (names, methods))
+    });
     let mut globals = Names::new();
     let mut known = Methods::new();
-    std::thread::scope(|scope| -> Result<()> {
-        let mut readers = Vec::new();
-        for _ in 0..std::thread::available_parallelism()?.get() {
-            readers.push(scope.spawn(|| -> Result<_> {
-                let mut names = Names::new();
-                let mut methods = Methods::new();
-                loop {
-                    let Some(dir) = dirs.lock().unwrap().next() else {
-                        break;
-                    };
-                    collect_ui(dir?, &mut names, &mut methods)?;
-                }
-                Ok((names, methods))
-            }));
-        }
-        for reader in readers {
-            let (names, methods) = reader.join().unwrap()?;
-            for (name, kind) in names {
-                if kind == "function" {
-                    globals.insert(name, kind);
-                } else {
-                    globals.entry(name).or_insert(kind);
-                }
+    for found in found {
+        let (names, methods) = found?;
+        for (name, kind) in names {
+            if kind == "function" {
+                globals.insert(name, kind);
+            } else {
+                globals.entry(name).or_insert(kind);
             }
-            known.extend(methods);
         }
-        Ok(())
-    })?;
+        known.extend(methods);
+    }
     Ok(json!([globals, known]))
 }
 

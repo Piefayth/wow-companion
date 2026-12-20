@@ -1,3 +1,6 @@
+#[macro_use]
+extern crate wc_tickets;
+
 use wowsim_core::{
     assets::Assets,
     render::Renderer,

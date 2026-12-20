@@ -1,5 +1,4 @@
 use super::*;
-use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 type Names = BTreeSet<String>;
 type Reads = BTreeMap<String, Names>;
@@ -366,14 +365,14 @@ impl Schema {
         }
         rec
     }
-    fn chunk(&self, model: &mut Game, version: u32, fields: &Fields, heads: Vec<Value>) -> String {
+    fn chunk(&self, model: &mut Game, version: u32, fields: &Fields, heads: &[Value]) -> String {
         let mut streams = fields
             .keys()
             .map(|k| Random::from_text(&format!("{version}:{k}")))
             .collect::<Vec<_>>();
         let mut lines = Vec::with_capacity(heads.len() * (1 + 30 * fields.len()));
         for head in heads {
-            lines.push(Value::Array(vec![json!(0), head]));
+            lines.push(Value::Array(vec![json!(0), head.clone()]));
             for i in 0..30 {
                 for ((k, names), r) in fields.iter().zip(&mut streams) {
                     let mut rec = self.make(r, k, names, false);
@@ -573,12 +572,14 @@ fn harvest() {
         sessions.push((s, fields, heads));
     }
     // Generate the independent schema chunks concurrently, then replay one ordered journal.
-    let chunks = sessions
-        .into_par_iter()
-        .map_init(Game::model, |model, (version, fields, heads)| {
-            Value::String(schema.chunk(model, version, fields, heads))
-        })
-        .collect();
+    let chunks = wc_tickets::par_map_init(
+        &sessions,
+        usize::MAX,
+        Game::model,
+        |model, _, (version, fields, heads)| {
+            Value::String(schema.chunk(model, *version, fields, heads))
+        },
+    );
     let mut live = vec![];
     for _ in 0..300 {
         for (k, fields) in &schema.fields {
