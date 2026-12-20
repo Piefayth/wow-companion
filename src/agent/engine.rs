@@ -822,11 +822,13 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         let submit = |words| ledger::submit(ledger::Submission::Automatic, "r1", Sender::Player, words).unwrap();
         let lead = submit("start");
         ledger::begin("r1").unwrap().unwrap();
-        let edit = crate::wire::ask(crate::wire::Ask::Lease { owner: "test".into(), release: false }, "test", 30, Some(("r1", lead, 1))).unwrap();
+        let [renew, release] = [false, true].map(|release| crate::wire::ask(
+            crate::wire::Ask::Lease { owner: "test".into(), release }, "test", 30, Some(("r1", lead, 1))).unwrap());
         let settings = wow_companion_settings::made_dir().unwrap().join("settings.toml");
         for mode in ["live", "dev", "player", "live"] {
             std::fs::write(&settings, format!("mode_r1 = \"{mode}\"\n")).unwrap();
-            assert_eq!(crate::strip::authorized(&edit), mode == "live");
+            assert_eq!(crate::strip::authorized(&renew), mode == "live");
+            assert!(crate::strip::authorized(&release));
         }
         let first = submit("change one");
         let ticket = submit("change two");
@@ -859,7 +861,8 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         ledger::accept_fixture(Line::new("r1", "claude", "combined"), lead, &ids).unwrap().unwrap();
         for id in [lead, first, ticket] { assert_eq!(ledger::state("r1", id).unwrap(), State::Answered); }
         assert_eq!(ledger::state("r1", late).unwrap(), State::Queued);
-        assert!(!crate::strip::authorized(&edit));
+        assert!(!crate::strip::authorized(&renew));
+        assert!(!crate::strip::authorized(&release));
         assert!(matches!(ledger::begin("r1").unwrap(), Some(ledger::Work::Launch { lead, .. }) if lead == late));
         println!("joined once");
     }

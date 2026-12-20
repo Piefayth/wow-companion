@@ -34,9 +34,11 @@ pub(crate) enum Mode<'a> {
     Preview { id: &'a str, previous: &'a str, seconds: u32 },
 }
 
-/// Operate on an existing lease even when combat holds sandboxed Lua asks.
+/// A preview can still clean up after its conversation leaves Live.
 pub(crate) fn lease(id: &str, release: bool) -> io::Result<()> {
-    ConversationMode::Live.require(&Settings::read()?)?;
+    if !release {
+        ConversationMode::Live.require(&Settings::read()?)?;
+    }
     let reply = strip::ask(Ask::Lease { owner: id.into(), release }, SECONDS, None)?;
     println!("{reply}");
     Ok(())
@@ -322,11 +324,11 @@ mod tests {
     #[test]
     fn the_command_and_help_use_the_callers_conversation() {
         let local = std::env::temp_dir().join(format!("wc-permission-{}", std::process::id()));
-        write(&local, "wow-companion/settings.toml", "name_main = \"Workshop\"\nmode_l2 = \"dev\"\nmode_r2 = \"live\"\n");
+        write(&local, "settings.toml", "name_main = \"Workshop\"\nmode_l2 = \"dev\"\nmode_r2 = \"live\"\n");
         for (slot, outcome) in [(None, "allowed"), (Some(""), "Workshop"), (Some("l2"), "Three"), (Some("r2"), "allowed")] {
             let mut child = Command::new(std::env::current_exe().unwrap());
             child.args(["--exact", "dev_load::tests::caller", "--ignored"])
-                .env("LOCALAPPDATA", &local).env("WC_TEST_PERMISSION", outcome).env_remove(wow_companion_settings::AGENT_SLOT);
+                .env(wow_companion_settings::DATA_DIR, &local).env("WC_TEST_PERMISSION", outcome).env_remove(wow_companion_settings::AGENT_SLOT);
             if let Some(slot) = slot { child.env(wow_companion_settings::AGENT_SLOT, slot); }
             let out = child.output().unwrap();
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
@@ -351,9 +353,13 @@ mod tests {
         }
         let load = crate::mcp::dev::DevTool::DevLoad.prepare(serde_json::json!({"action":"load","worktree":"."}));
         assert_eq!(load.is_ok(), live);
-        if !live {
-            for release in [false, true] {
-                assert_eq!(lease("test", release).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        for release in [false, true] {
+            let err = lease("test", release).unwrap_err();
+            if release || live {
+                // No companion serves this isolated data home.
+                assert!(err.to_string().ends_with(" is not running"), "{err}");
+            } else {
+                assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
             }
         }
         for mode in [Mode::Load, Mode::Restore, Mode::Preview { id: "test", previous: "none", seconds: 120 }] {
