@@ -36,17 +36,13 @@ const VERSION: &[&str] = &["WOW_COMPANION_VERSION"];
 const DATA: &[&str] = &["LOCALAPPDATA", wow_companion_settings::DATA_DIR];
 const SLOT: &[&str] = &[wow_companion_settings::AGENT_SLOT];
 const LAUNCH: &[&str] = &["WOW_COMPANION_LAUNCH"];
-const ENGINE: &[&str] = &["WC_OWN_COMPANION"];
+const OWN_COMPANION: &[&str] = &["WC_OWN_COMPANION"];
 const CHANNEL: &[&str] = &["WC_HARNESS_SEEDS", "WC_HARNESS_WRITE_TRACES", "WC_HARNESS_TRACE"];
 const CATALOG: &[&str] = &["WC_WRITE_CATALOG"];
 const COMPENDIUM: &[&str] = &["WC_PRESENCE_AUDIT", "WC_RECORD_GOLDEN"];
 const MARKET_TIME: &[&str] = &["WC_MARKET_AS_OF"];
 const COMPANION_EXE: &str = "WOW_COMPANION_EXE";
 const COMPANION: &[&str] = &[COMPANION_EXE];
-const COVERAGE: &[&str] = &[
-    "WC_COVERAGE", "WC_COVERAGE_SOURCE", "WC_COVERAGE_PROBES", "WC_COVERAGE_SIZE", "WC_COVERAGE_ROOT",
-];
-const WORKBENCH_ENV: &[&str] = &["WOWSIM_ADDONS", "WC_UI_THINK_DIR"];
 
 macro_rules! suites {
     ($($name:ident = $cmd:expr => [$($inputs:expr),*];)+) => {
@@ -82,7 +78,7 @@ macro_rules! suites {
 
 suites! {
     WORKSPACE = "cargo test --workspace --locked --quiet"
-        => [VERSION, DATA, SLOT, LAUNCH, ENGINE, CHANNEL, CATALOG, COMPENDIUM, MARKET_TIME, COMPANION,
+        => [VERSION, DATA, SLOT, LAUNCH, OWN_COMPANION, CHANNEL, CATALOG, COMPENDIUM, MARKET_TIME, COMPANION,
             &["WC_ARCHIVE_PROFILE", "WC_TEST_PERMISSION", "WC_TEST_WATCHER_LOCK_CHILD",
               "WC_TEST_MODULES_REGENERATE_CHILD", "WOW_COMPANION_ROUND"]];
     WORKSPACE_LINK =
@@ -90,7 +86,7 @@ suites! {
         => [VERSION, DATA, SLOT, LAUNCH, CATALOG, MARKET_TIME];
     WORKSPACE_AGENT =
         "cargo test --bin wow-companion --locked --quiet -- channel:: agent::"
-        => [VERSION, DATA, SLOT, ENGINE, CHANNEL];
+        => [VERSION, DATA, SLOT, OWN_COMPANION, CHANNEL];
     WORKSPACE_MARKET =
         "cargo test --bin wow-companion --locked --quiet -- auctions:: market::" => [VERSION, DATA, MARKET_TIME];
     WORKSPACE_HARVEST =
@@ -113,50 +109,38 @@ suites! {
     ORCH = release_test!("wc-orch") => [VERSION];
     // Cargo forbids breakaway. Verify builds this example and runs it directly on a ticket.
     ORCH_STACK = "wc-orch stack-test" => [VERSION];
-    WOWSIM_UNIT = release_test!("wowsim-core", "--lib --test engine --test lua") => [VERSION, DATA, COVERAGE];
-    GUIDES = release_test!("wowsim-core", "--bin wowsim -- navigation::")
-        => [VERSION, DATA, COVERAGE, &["FOLLOW_PATH"]];
-    ADDONS = release_test!("wowsim-core", "--test addons")
-        => [VERSION, DATA, COVERAGE,
-            &["WC_FIELDLAP_POSES", "WC_REPLAY_TRACES", "WC_REPLAY_SEEDS", "WOWSIM_RELOAD_CHECKOUT"]];
-    MARKET = release_test!("wowsim-core", "--test market") => [VERSION, DATA, COVERAGE, COMPANION, MARKET_TIME];
-    MARKET_TOOLS = release_test!("wowsim-core", "--test market -- tools::") => [VERSION, COMPANION, MARKET_TIME];
-    CHECKLIST =
-        release_test!("wowsim-core", "--test checklist --test checklist_growth")
-        => [VERSION, DATA, COVERAGE, &["WC_COVERAGE_TABLE", "SYSTEMDRIVE"]];
+    WOWSIM_UNIT = release_test!("wowsim-core", "--lib") => [];
+    ENGINE = release_test!("wowsim-core", "--test engine") => [];
+    LUA = release_test!("wowsim-core", "--test lua") => [];
+    GUIDES = release_test!("wowsim-core", "--bin wowsim -- navigation::") => [];
+    ADDONS = release_test!("wowsim-core", "--test addons") => [];
+    MARKET = release_test!("wowsim-core", "--test market") => [];
+    CHECKLIST = release_test!("wowsim-core", "--test checklist") => [];
+    CHECKLIST_GROWTH = release_test!("wowsim-core", "--test checklist_growth") => [];
     SIM_UI = release_test!(
         "wowsim-core",
         "--bin wowsim -- tests::book:: tests::canvas:: tests::chat::"
-    ) => [VERSION, DATA, COVERAGE];
-    STREAM = release_test!("wowsim-core", "--bin wowsim -- tests::stream::")
-        => [VERSION, DATA, COVERAGE, COMPANION];
+    ) => [];
+    STREAM = release_test!("wowsim-core", "--bin wowsim -- tests::stream::") => [];
     CLIENT = release_test!(
         "wowsim-core",
         "--bin wowsim -- tests::client:: tests::thirdparty::fidelity:: tests::thirdparty::companion_stack tests::stream::"
-    ) => [VERSION, DATA, COVERAGE, COMPANION, WORKBENCH_ENV];
+    ) => [];
     WORKBENCH =
-        release_test!("wowsim-core", "--bin wowsim -- tests::client::workbench::")
-        => [VERSION, DATA, COVERAGE, WORKBENCH_ENV];
+        release_test!("wowsim-core", "--bin wowsim -- tests::client::workbench::") => [];
     WOWSIM_UI = release_test!(
         "wowsim-core",
         "--bin wowsim -- --skip latency:: --skip tests::stream:: --skip tests::thirdparty::"
-    ) => [VERSION, DATA, COVERAGE, WORKBENCH_ENV, &["FOLLOW_PATH"]];
-    THIRDPARTY = release_test!("wowsim-core", "--bin wowsim -- tests::thirdparty::") => [VERSION, DATA, COVERAGE];
-    LATENCY = release_test!("wowsim-core", "--bin wowsim -- latency::")
-        => [VERSION, DATA, COVERAGE, &["WOWSIM_ADDONS", "WOWSIM_RELOCATED_TEST"]];
-    AGENT = release_test!("wowsim-core", "--test agent")
-        => [VERSION, DATA, COVERAGE, COMPANION, &["WC_PREVIEW_TEST_LOCK"]];
-    AGENT_PERM = release_test!("wowsim-core", "--test agent -- dev_permission")
-        => [VERSION, DATA, COVERAGE, COMPANION];
+    ) => [];
+    THIRDPARTY = release_test!("wowsim-core", "--bin wowsim -- tests::thirdparty::") => [];
+    LATENCY = release_test!("wowsim-core", "--bin wowsim -- latency::") => [];
+    AGENT = release_test!("wowsim-core", "--test agent") => [];
 }
 
 pub const NAV_ALL: [&str; 2] = [NAV_CORE, NAV_TRAVEL];
 
-pub const WOWSIM_ADDON_SUITES: [&str; 8] = [
-    ADDONS, AGENT, MARKET, CHECKLIST, WOWSIM_UI, THIRDPARTY, STREAM, LATENCY,
-];
-pub const WOWSIM_ALL: [&str; 9] = [
-    WOWSIM_UNIT,
+pub const WOWSIM_ALL: [&str; 12] = [
+    WOWSIM_UNIT, ENGINE, LUA, CHECKLIST_GROWTH,
     ADDONS,
     AGENT,
     MARKET,
@@ -218,7 +202,7 @@ pub fn by_area(areas: &Set) -> Vec<&'static str> {
             cargo.push(GUIDES);
         }
         if areas.iter().any(|area| area != "common") {
-            cargo.push(CHECKLIST);
+            cargo.extend([CHECKLIST, CHECKLIST_GROWTH]);
         }
         if areas.contains("agent") || areas.contains("motion") {
             cargo.push(SIM_UI);
@@ -239,7 +223,7 @@ pub fn by_area(areas: &Set) -> Vec<&'static str> {
 }
 
 pub const WOWSIM_EXE: &str = "crates/wowsim-core/target/release/wowsim.exe";
-pub const COMPANION_PATH: &str = "target/debug/wow-companion.exe";
+pub use crate::evidence::COMPANION as COMPANION_PATH;
 pub const PREBUILT: [(&str, &str); 2] = [
     ("WC_WOWSIM_EXE", WOWSIM_EXE),
     (COMPANION_EXE, COMPANION_PATH),

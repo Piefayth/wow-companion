@@ -64,11 +64,11 @@ local function listen(owner, message, fn)
 	listeners[message] = listeners[message] or {}
 	listeners[message][owner] = fn
 end
-WC = {
+WC = WC or {}
+local overrides = {
 	House = { Pays = function(c, h) return math.floor(c * (h == "Neutral" and 0.85 or 0.95)) end },
 	Saved = function(_, global) _G[global] = _G[global] or {} end,
 	Mouse = function() return MOUSE end, ChatLink = function() return false end, Pointed = function() return nil end,
-	IsFocused = function(page) return page:IsVisible() end,
 	Has = function() return false end, Use = function() return {} end,
 	Provide = function(cap, _, impl) PROVIDED[cap] = impl end,
 	Safely = function(_, fn, ...) return fn(...) end,
@@ -86,6 +86,7 @@ WC = {
 		AddTab = function(name, build) TABS[#TABS + 1] = { name = name, build = build } TAB = TAB or TABS[1] end },
 	ScrollBar = { ROOM = 20, Build = function(parent) return CreateFrame("Frame", nil, parent) end },
 }
+for k, v in pairs(overrides) do WC[k] = v end
 TABS, SAID, PROVIDED = {}, {}, {}
 UnitGUID = function(unit) return UNITGUIDS and UNITGUIDS[unit] end
 function WC.Window.Views(p, names, pick)

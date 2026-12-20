@@ -44,9 +44,7 @@ pub struct Policy {
     pub prepare: Vec<String>,
     /// Inside a worktree, where `prepare` puts the tools; first on the PATH of agents and checks.
     pub tool_dir: String,
-    /// Commands a branch must pass, in order. `{base}` is replaced by the resolved base commit and `{head}`
-    /// by the commit under judgment, so a check judges that change and nothing else. A failing
-    /// card is checked again on base with the same `{head}`, which tells its fault from base's.
+    /// Ordered gates on the synchronized tree, with resolved {base} and {head} commits.
     pub checks: Vec<Vec<String>>,
     /// Commands run in the main checkout as the after-merge effect after every merge (before any
     /// `apply.ps1` runs).

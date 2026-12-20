@@ -1,19 +1,19 @@
 use super::{
-    evidence, AddonDeps, Environment, FileHasher, Plan, PrepKind,
-    Scratch, State, Repo, Inputs, addon_deps_path, attach_records,
-    cargo_suite_digest, command, hash_suite_inputs, load_addon_deps, plan,
-    prerequisites, test_records, save_addon_deps,
+    evidence, Environment, FileHasher, Plan, PrepKind,
+    Scratch, State, Repo, Inputs, attach_records,
+    cargo_suite_digest, command, hash_suite_inputs, plan,
+    prerequisites, test_records,
 };
 use crate::{
     contain,
     graph::Set,
     source,
     suites::{
-        self, ADDONS, AGENT, AGENT_PERM, BINARY, CHECKLIST, CLI, CLIENT, COMPENDIUM_INT,
-        DEV_UNIT, GUIDES, LATENCY, LINT, MARKET, MARKET_TOOLS, MCP_INT, NAV_ALL, NAV_CORE,
+        self, ADDONS, AGENT, CHECKLIST, CLI, CLIENT, COMPENDIUM_INT,
+        DEV_UNIT, GUIDES, LATENCY, LINT, MARKET, MCP_INT, NAV_ALL, NAV_CORE,
         NAV_TRAVEL, NAVIGATION, ORCH, ORCH_STACK, SETUP, SHIPPING, STREAM, THIRDPARTY,
         TICKETS, WORKBENCH, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_BUILD, WORKSPACE_HARVEST,
-        WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET, WOWSIM_ADDON_SUITES, WOWSIM_ALL,
+        WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET, WOWSIM_ALL,
         WOWSIM_UI, WOWSIM_UNIT,
     },
 };
@@ -78,6 +78,7 @@ fn native_plans() -> Result<()> {
             !matches!(area, "common" | "compendium" | "market")
         );
         assert_eq!(p.checks.contains(&CHECKLIST), area != "common");
+        assert_eq!(p.checks.contains(&suites::CHECKLIST_GROWTH), area != "common");
         assert_eq!(
             p.checks.contains(&MARKET),
             !matches!(area, "agent" | "common")
@@ -178,7 +179,7 @@ pub(super) fn checkout() -> Result<Repo> {
 fn non_rust_edits_plan_only_readers() -> Result<()> {
     let mut repo = checkout()?;
     for doc in ["docs/CLAUDE.md", "CLAUDE.md", "addon/CLAUDE.md", "docs/architecture.md"] {
-        let plan = Plan::new(repo.affected(&set(doc), |_, _, _| None)?);
+        let plan = Plan::new(repo.affected(&set(doc))?);
         assert_eq!(plan.checks, [LINT], "{doc}");
         assert!(plan.prepare.is_empty(), "{doc}");
     }
@@ -188,7 +189,7 @@ fn non_rust_edits_plan_only_readers() -> Result<()> {
         ("crates/wc-orch/tests/fixtures/running-work.json", vec![LINT, SHIPPING, ORCH]),
         ("crates/wc-dev/bootstrap.ps1", vec![LINT, SHIPPING]),
     ] {
-        let plan = Plan::new(repo.affected(&set(path), |_, _, _| None)?);
+        let plan = Plan::new(repo.affected(&set(path))?);
         assert!(plan.prepare.is_empty(), "{path}");
         assert_eq!(plan.checks, readers, "{path}");
         for suite in [SHIPPING, ORCH, ORCH_STACK, DEV_UNIT, CLI, WORKSPACE] {
@@ -199,25 +200,29 @@ fn non_rust_edits_plan_only_readers() -> Result<()> {
 }
 
 #[test]
-fn addon_runtime_inputs() -> Result<()> {
-    let repo = std::cell::RefCell::new(checkout()?);
-    let affected_checks_with = |changed: &Set, loaded: fn(&str) -> Option<Set>| {
-        repo.borrow_mut().affected(changed, |s, _, _| loaded(s)).unwrap()
+fn compiler_and_non_simulator_inputs() -> Result<()> {
+    let mut repo = checkout()?;
+    let mut affected_checks = |changed: &Set| {
+        let mut checks = repo.affected(changed).unwrap();
+        for name in WOWSIM_ALL {
+            let inputs = repo.inputs(name).unwrap();
+            if !inputs.compiled().is_disjoint(changed) { checks.push(name); }
+        }
+        checks
     };
-    let affected_checks = |changed: &Set| affected_checks_with(changed, |_| None);
     for (path, expected) in [
-        ("crates/wowsim-core/tests/shared/random.rs", vec![LINT, WORKSPACE, SHIPPING, AGENT, MARKET, CHECKLIST]),
-        ("tools/channel_traces/seed-204.json", vec![LINT, WORKSPACE_AGENT, ADDONS]),
-        ("tools/data_coverage_allow.txt", vec![LINT, CHECKLIST]),
-        ("src/mcp/live/place.lua", vec![LINT, WORKSPACE, SHIPPING, AGENT_PERM, MARKET_TOOLS, CHECKLIST, STREAM]),
-        ("crates/wc-orch/src/machine.rs", vec![LINT, SHIPPING, CLI, ORCH, ORCH_STACK, MARKET_TOOLS]),
-        ("crates/agent-catalog/src/lib.rs", vec![LINT, WORKSPACE, SHIPPING, CLI, ORCH, ORCH_STACK, AGENT_PERM, MARKET_TOOLS, STREAM]),
-        ("crates/wowsim-core/tests/addons/arrow/bounds.lua", vec![LINT, SHIPPING, ADDONS, MARKET_TOOLS]),
-        ("crates/wowsim-core/tests/agent/main.rs", vec![LINT, SHIPPING, AGENT, MARKET_TOOLS]),
+        ("crates/wowsim-core/tests/shared/random.rs", vec![LINT, WORKSPACE, SHIPPING, suites::CHECKLIST_GROWTH, AGENT, MARKET, CHECKLIST]),
+        ("tools/channel_traces/seed-204.json", vec![LINT, WORKSPACE_AGENT]),
+        ("tools/data_coverage_allow.txt", vec![LINT]),
+        ("src/mcp/live/place.lua", vec![LINT, WORKSPACE, SHIPPING]),
+        ("crates/wc-orch/src/machine.rs", vec![LINT, SHIPPING, CLI, ORCH, ORCH_STACK]),
+        ("crates/agent-catalog/src/lib.rs", vec![LINT, WORKSPACE, SHIPPING, CLI, ORCH, ORCH_STACK]),
+        ("crates/wowsim-core/tests/addons/arrow/bounds.lua", vec![LINT, SHIPPING, ADDONS]),
+        ("crates/wowsim-core/tests/agent/main.rs", vec![LINT, SHIPPING, AGENT]),
         ("crates/wowsim-core/tests/market/schedules.rs", vec![LINT, SHIPPING, MARKET]),
-        ("crates/wowsim-core/tests/market/admission.lua", vec![LINT, SHIPPING, MARKET]),
-        ("crates/wowsim-core/tests/checklist/cache.rs", vec![LINT, SHIPPING, MARKET_TOOLS, CHECKLIST]),
-        ("crates/wowsim-core/tests/lua.rs", vec![LINT, SHIPPING, WOWSIM_UNIT, MARKET_TOOLS]),
+        ("crates/wowsim-core/tests/market/admission.lua", vec![LINT, SHIPPING]),
+        ("crates/wowsim-core/tests/checklist/cache.rs", vec![LINT, SHIPPING, CHECKLIST]),
+        ("crates/wowsim-core/tests/lua.rs", vec![LINT, SHIPPING, suites::LUA]),
         ("crates/wowsim-core/tests/checklist/golden.json", vec![LINT, SHIPPING, CHECKLIST]),
         ("crates/wowsim-core/tests/market/records.json", vec![LINT, SHIPPING, MARKET]),
         ("crates/wc-nav/tests/nav/walks.json", vec![LINT, SHIPPING, NAV_CORE, NAV_TRAVEL]),
@@ -226,22 +231,19 @@ fn addon_runtime_inputs() -> Result<()> {
     }
     for path in ["crates/wowsim-core/tests/client/probe.lua", "crates/wowsim-core/tests/client/forever_1601_golden.json"] {
         let mut expected = vec![LINT, SHIPPING];
-        if path.ends_with(".lua") { expected.push(MARKET_TOOLS); }
         expected.extend([WOWSIM_UI, THIRDPARTY, STREAM, LATENCY]);
         assert_eq!(affected_checks(&set(path)), expected, "{path}");
     }
     for input in ["src/items.rs", "src/items/gamedata.rs", "src/commands.rs", "src/stream/mod.rs", "src/turn/draft.rs"] {
-        assert_eq!(affected_checks(&set(input)), [LINT, WORKSPACE, SHIPPING, CLI, AGENT_PERM, MARKET_TOOLS, STREAM], "{input}");
+        assert_eq!(affected_checks(&set(input)), [LINT, WORKSPACE, SHIPPING, CLI], "{input}");
     }
     for input in ["tools/compendium.py", "tools/data/eglink_pack.py"] {
-        assert_eq!(affected_checks(&set(input)), [LINT, CLI, MARKET_TOOLS], "{input}");
+        assert_eq!(affected_checks(&set(input)), [LINT, CLI], "{input}");
     }
     for input in suites::shipped_tools() {
         let checks = affected_checks(&set(input));
         assert!(checks.contains(&SHIPPING), "{input}");
         assert_eq!(checks.contains(&DEV_UNIT), input.ends_with(".py") || matches!(input, "tools/requirements.txt" | "tools/luarules_control.lua"), "{input}");
-        assert_eq!(checks.contains(&MARKET_TOOLS), input.ends_with(".py") || input.ends_with(".lua"), "{input}");
-        assert_eq!(checks.contains(&AGENT), input == "tools/preview.py", "{input}");
     }
     for input in ["crates/wc-tickets/src/lib.rs", "crates/settings/src/platform.rs", "crates/settings/src/lib.rs", "crates/wc-casc/src/lib.rs"] {
         let mut expected = vec![LINT, WORKSPACE];
@@ -261,75 +263,11 @@ fn addon_runtime_inputs() -> Result<()> {
         }
         assert!(checks.contains(&if input.ends_with(".txt") { ADDONS } else { CHECKLIST }));
     }
-    // Leaf addon edits run only the exact workspace suites that read them (never full WORKSPACE).
-    // With missing/stale loaded-file lists, every WoWSim addon target runs conservatively.
-    let cold = |changed: &str| affected_checks_with(&set(changed), |_| None);
+    let mut cold = |changed: &str| affected_checks(&set(changed));
     let nav_arrow = cold("addon/WowCompanion_Nav/Arrow.lua");
     assert!(!nav_arrow.contains(&WORKSPACE));
     assert!(!nav_arrow.iter().any(|s| s.starts_with("cargo test --bin wow-companion")));
-    assert!(!nav_arrow.contains(&WOWSIM_UNIT));
-    for s in WOWSIM_ADDON_SUITES {
-        assert!(nav_arrow.contains(&s), "cold Arrow.lua missing {s}");
-    }
     assert!(nav_arrow.contains(&NAV_CORE) && !nav_arrow.contains(&NAV_TRAVEL));
-
-    // The ownership scan also reads sources the simulated game never loads.
-    let recorded = |suite: &str| -> Option<Set> {
-        Some(match suite {
-            ADDONS => set("addon/SimpleController_Spin/Spin.lua addon/SimpleController_Interact/Interact.lua addon/WowCompanion_Walk0/Map.lua addon/WowCompanion_Nav/Arrow.lua"),
-            AGENT => set("addon/SimpleController_Spin/Spin.lua addon/WowCompanion_Agent/Steps.lua"),
-            MARKET => set("addon/WowCompanion_Bags/BagsEvaluate.lua addon/WowCompanion_Market/Coins.lua"),
-            CHECKLIST => set("addon/SimpleController/Keys.lua addon/Harvest_Checklist/Book.lua"),
-            WOWSIM_UI => set("addon/WowCompanion/Art/Slate-6.tga addon/WowCompanion_Walk0/Map.lua"),
-            THIRDPARTY => set("addon/SimpleController_Spin/Spin.lua addon/SimpleController_Interact/Interact.lua"),
-            STREAM | LATENCY => set("addon/WowCompanion/Startup.lua"),
-            _ => return None,
-        })
-    };
-    let spin = affected_checks_with(&set("addon/SimpleController_Spin/Spin.lua"), recorded);
-    assert!(spin.contains(&ADDONS) && spin.contains(&AGENT) && spin.contains(&THIRDPARTY));
-    assert!(spin.contains(&MARKET_TOOLS));
-    let both = affected_checks_with(&set("addon/SimpleController_Spin/Spin.lua addon/WowCompanion_Bags/BagsEvaluate.lua"), recorded);
-    assert!(both.contains(&MARKET) && !both.contains(&MARKET_TOOLS));
-    for skipped in [MARKET, CHECKLIST, WOWSIM_UI, STREAM, LATENCY] {
-        assert!(!spin.contains(&skipped), "Spin.lua should not plan {skipped}");
-    }
-    let interact = affected_checks_with(&set("addon/SimpleController_Interact/Interact.lua"), recorded);
-    assert!(interact.contains(&ADDONS) && interact.contains(&THIRDPARTY) && interact.contains(&MARKET_TOOLS));
-    assert!(!interact.contains(&AGENT) && !interact.contains(&MARKET) && !interact.contains(&STREAM));
-    assert!(Plan::new(interact).prepare.iter().any(|(kind, _)| *kind == PrepKind::Companion));
-    // The manifest affects the same loaded addons without triggering the source scan.
-    let toc = affected_checks_with(&set("addon/SimpleController_Interact/SimpleController_Interact.toc"), recorded);
-    assert!(toc.contains(&ADDONS) && toc.contains(&THIRDPARTY));
-    assert!(!toc.contains(&MARKET_TOOLS) && !toc.contains(&MARKET));
-    let interact_plan = Plan::new(toc);
-    assert!(
-        !interact_plan.prepare.iter().any(|(k, _)| *k == PrepKind::Companion),
-        "non-binary addon targets must not build wow-companion.exe: {:?}",
-        interact_plan.prepare
-    );
-    // A .toc edit counts as an edit to every file of that addon.
-    let spin_toc = affected_checks_with(&set("addon/SimpleController_Spin/SimpleController_Spin.toc"), recorded);
-    assert!(spin_toc.contains(&ADDONS) && spin_toc.contains(&AGENT) && spin_toc.contains(&THIRDPARTY));
-    for skipped in [MARKET, CHECKLIST, WOWSIM_UI, STREAM, LATENCY] {
-        assert!(!spin_toc.contains(&skipped), "Spin.toc should not plan {skipped}");
-    }
-    let sc_toc = affected_checks_with(&set("addon/SimpleController/SimpleController.toc"), recorded);
-    assert!(sc_toc.contains(&CHECKLIST) && !sc_toc.contains(&MARKET) && !sc_toc.contains(&STREAM));
-    // One target with a missing/stale list runs while valid non-matching targets stay skipped.
-    let partial = repo.borrow_mut().affected(&set("addon/SimpleController_Spin/Spin.lua"), |s, _, _| {
-        if s == LATENCY { None } else { recorded(s) }
-    })?;
-    assert!(partial.contains(&LATENCY) && !partial.contains(&MARKET) && !partial.contains(&STREAM));
-    // Walk tile edits route via recorded lists too.
-    let walk = affected_checks_with(&set("addon/WowCompanion_Walk0/Map.lua"), recorded);
-    assert!(walk.contains(&NAV_CORE) && walk.contains(&ADDONS) && walk.contains(&WOWSIM_UI));
-    assert!(!walk.contains(&LATENCY) && !walk.contains(&CHECKLIST) && !walk.contains(&AGENT));
-    // Non-loaded addon docs plan zero WoWSim suites.
-    let docs = affected_checks_with(&set("addon/CLAUDE.md"), recorded);
-    for s in WOWSIM_ADDON_SUITES {
-        assert!(!docs.contains(&s), "addon/CLAUDE.md should not plan {s}");
-    }
 
     // Addon-specific workspace filters stay exact.
     assert!(cold("addon/WowCompanion_Link/Stream.lua").contains(&WORKSPACE_LINK));
@@ -349,9 +287,6 @@ fn addon_runtime_inputs() -> Result<()> {
         ("crates/wc-nav/audit_manifest.json", ADDONS),
         ("crates/wowsim-core/src/addons.lua", WOWSIM_UNIT),
         ("addon/Harvest_Checklist/Grid.lua", NAVIGATION),
-        ("addon/SimpleController/SimpleController.toc", CHECKLIST),
-        ("addon/WowCompanion_Bags/BagsEvaluate.lua", MARKET),
-        ("addon/WowCompanion/Art/Slate-6.tga", WOWSIM_UI),
         ("crates/wowsim-core/src/layout.rs", WOWSIM_UNIT),
         ("crates/agent-catalog/src/lib.rs", WORKSPACE),
         ("CLAUDE.md", LINT),
@@ -359,7 +294,7 @@ fn addon_runtime_inputs() -> Result<()> {
         ("src/backups.rs", LINT),
     ] {
         assert!(
-            affected_checks_with(&set(path), recorded).contains(&suite),
+            cold(path).contains(&suite),
             "{path}"
         );
     }
@@ -368,7 +303,7 @@ fn addon_runtime_inputs() -> Result<()> {
     // Lint and suites with untracked external inputs always run.
     let empty_env = Environment::new();
     let hasher = FileHasher::default();
-    for uncached in [LINT, THIRDPARTY, CLIENT, NAV_TRAVEL] {
+    for uncached in [LINT, CLIENT, NAV_TRAVEL].into_iter().chain(WOWSIM_ALL) {
         assert!(
             cargo_suite_digest(uncached, &Inputs::default(), &empty_env, &hasher).is_none(),
             "{uncached} must not be cached"
@@ -390,12 +325,12 @@ fn pass_inputs_are_suite_specific() {
     }
     let output = Environment::from([("CARGO_TARGET_DIR".into(), "slot/target".into())]);
     assert_eq!(key(ADDONS, &empty), key(ADDONS, &output));
-    let mut env = Environment::from([("WC_REPLAY_SEEDS".into(), "3".into())]);
-    assert_ne!(key(ADDONS, &empty), key(ADDONS, &env));
+    let mut env = Environment::from([("WC_HARNESS_SEEDS".into(), "3".into())]);
+    assert_ne!(key(WORKSPACE_AGENT, &empty), key(WORKSPACE_AGENT, &env));
     assert_eq!(key(CHECKLIST, &empty), key(CHECKLIST, &env));
-    let recorded = key(ADDONS, &env);
-    env.insert("WC_REPLAY_SEEDS".into(), "4".into());
-    assert_ne!(key(ADDONS, &env), recorded);
+    let recorded = key(WORKSPACE_AGENT, &env);
+    env.insert("WC_HARNESS_SEEDS".into(), "4".into());
+    assert_ne!(key(WORKSPACE_AGENT, &env), recorded);
 
     for (name, value) in [
         ("CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS", "true"),
@@ -468,19 +403,8 @@ fn changed_paths_defaults_to_shared_merge_base_and_plans_from_impact() -> Result
     assert_eq!(at_head, set("CLAUDE.md"));
 
     let mut repo = checkout()?;
-    let mut affected_checks = |changed: &Set| repo.affected(changed, |_, _, _| None).unwrap();
+    let mut affected_checks = |changed: &Set| repo.affected(changed).unwrap();
     assert_eq!(affected_checks(&committed_paths), [LINT]);
-    let sim = Plan::new(affected_checks(&set(
-        "crates/wowsim-core/tests/agent/main.rs",
-    )));
-    assert_eq!(sim.checks, [LINT, SHIPPING, AGENT, MARKET_TOOLS]);
-    assert_eq!(
-        sim.prepare,
-        [
-            (PrepKind::Companion, BINARY.to_owned()),
-            (PrepKind::Wowsim, format!("{} --no-run --test agent --test market", suites::WOWSIM_PREFIX))
-        ]
-    );
     let nav = affected_checks(&set("crates/wc-nav/src/lib.rs"));
     assert!(nav.contains(&LINT));
     for s in NAV_ALL {
@@ -566,24 +490,6 @@ fn verify_cargo_runs_on_tickets_with_the_cache_resolved_once_against_its_env() -
 }
 
 #[test]
-fn ui_files_only_include_the_selected_pack() -> Result<()> {
-    let tmp = tempfile::tempdir_in("target")?;
-    let pack = std::path::absolute(tmp.path())?.join("current");
-    fs::create_dir_all(pack.join("fonts"))?;
-    fs::create_dir(tmp.path().join("other"))?;
-    fs::create_dir(tmp.path().join("current.part"))?;
-    for path in ["current/fonts/font.ttf", "other/native.json", "current.lock", "current.part/native.json", "casc-all-roots-build.bin"] {
-        fs::write(tmp.path().join(path), path)?;
-    }
-    let hasher = FileHasher::default();
-    hasher.ui_pack.set(Some(pack.clone())).unwrap();
-    let files = hasher.ui_files(&Environment::new()).unwrap();
-    assert_eq!(files, [pack.strip_prefix(env::current_dir()?)?.join("fonts/font.ttf")]);
-    assert!(files[0].is_file());
-    Ok(())
-}
-
-#[test]
 fn content_addressed_cache_and_file_hasher() -> Result<()> {
     let tmp = Scratch::new(&env::temp_dir())?;
     let a = tmp.0.join("a.txt");
@@ -643,8 +549,6 @@ fn pass_keys_include_native_build_and_runtime_inputs() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     for (suite, path) in [
         (ORCH, "crates/wc-orch/tests/fixtures/running-work.json"),
-        (MARKET, "addon/SimpleController_Spin/Spin.lua"),
-        (MARKET_TOOLS, "addon/SimpleController_Spin/Spin.lua"),
         (WOWSIM_UNIT, "crates/wowsim-core/lua/src/blocks.h"),
         (WOWSIM_UNIT, "crates/wowsim-core/lua/src/count.h"),
         (NAV_CORE, "crates/wc-nav/cpp/rcbake_lib.cpp"),
@@ -670,23 +574,7 @@ fn pass_keys_include_native_build_and_runtime_inputs() -> Result<()> {
 }
 
 #[test]
-fn addon_deps_key_excludes_addon_bodies_and_rejects_empty_or_relative_recordings() -> Result<()> {
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let hasher = FileHasher::default();
-    let mut catalog = checkout()?;
-    let inputs: Vec<_> = catalog.inputs(AGENT)?.addon_files(&catalog).into_iter().map(|p| repo.join(p)).collect();
-    let paths: Vec<String> = inputs.iter().map(|p| source::slash(p)).collect();
-    assert!(paths.iter().any(|p| p.ends_with("addon/SimpleController_Spin/SimpleController_Spin.toc")));
-    assert!(!paths.iter().any(|p| p.contains("addon/") && !p.ends_with(".toc")));
-
-    // Keys come from the single suite-digest hasher and are distinct per suite (including THIRDPARTY).
-    let zero_extra = [0u8; 32];
-    let key_agent = hash_suite_inputs(AGENT, inputs.clone(), &zero_extra, None, &hasher).unwrap();
-    let key_market = hash_suite_inputs(MARKET, inputs.clone(), &zero_extra, None, &hasher).unwrap();
-    let key_thirdparty = hash_suite_inputs(THIRDPARTY, inputs, &zero_extra, None, &hasher).unwrap();
-    assert_ne!(key_agent, key_market);
-    assert_ne!(key_agent, key_thirdparty);
-
+fn records_require_an_absolute_output_and_complete_rows() -> Result<()> {
     let scratch = Scratch::new(std::path::Path::new("target/verify-test-rel"))?;
     let mut cmd = std::process::Command::new("cargo");
     let attached = attach_records(&mut cmd, &scratch)?;
@@ -697,17 +585,6 @@ fn addon_deps_key_excludes_addon_bodies_and_rejects_empty_or_relative_recordings
     assert!(test_records(&attached).is_err());
     fs::write(attached.join("partial.bin"), [])?;
     assert!(test_records(&attached).is_err());
-    let tmp = Scratch::new(&env::temp_dir())?;
-    assert!(save_addon_deps(&tmp.0, key_agent, Set::new()).is_err());
-    fs::write(
-        addon_deps_path(&tmp.0, &key_market),
-        serde_json::to_vec(&AddonDeps {
-            key: key_market,
-            files: Set::new(),
-        })?,
-    )?;
-    assert_eq!(load_addon_deps(&tmp.0, &key_market), None);
-
     let files = set("addon/SimpleController_Spin/Spin.lua addon/WowCompanion_Agent/Steps.lua");
     let row = evidence::Test {
         name: "agent::load".into(), binary: evidence::Binary::Harness([1; 32]), cpu_ns: 100,
@@ -717,9 +594,9 @@ fn addon_deps_key_excludes_addon_bodies_and_rejects_empty_or_relative_recordings
         },
     };
     fs::write(attached.join("partial.bin"), bincode::serialize(&row)?)?;
-    assert_eq!(catalog.inputs(AGENT)?.loaded(&test_records(&attached)?), files);
-    save_addon_deps(&tmp.0, key_agent, files.clone())?;
-    assert_eq!(load_addon_deps(&tmp.0, &key_agent), Some(files));
-    assert_eq!(load_addon_deps(&tmp.0, &key_thirdparty), None);
+    let records = test_records(&attached)?;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].name, row.name);
+    assert_eq!(records[0].evidence.files, row.evidence.files);
     Ok(())
 }

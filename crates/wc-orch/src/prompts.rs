@@ -66,10 +66,6 @@ fn prior_review_section(state: &TaskState) -> String {
     s
 }
 
-fn checks_line(checks: &[Vec<String>]) -> String {
-    checks.iter().map(|c| format!("`{}`", c.join(" "))).collect::<Vec<_>>().join(", ")
-}
-
 /// The worker's prompt: explains what each kind of produced output does so the worker decides
 /// directly from the card's text without asking the player. A fresh session gets the full spec;
 /// a resumed one gets only what changed.
@@ -79,7 +75,6 @@ pub fn work(
     spec: &str,
     state: &TaskState,
     base: &str,
-    checks: &[Vec<String>],
     attachments: &[PathBuf],
     outputs_dir: &Path,
     resumed: bool,
@@ -104,7 +99,7 @@ pub fn work(
             "{updated_spec}{images}{answers}{news}\nContinue card `{id}` ({title}): act on what is above (commit code changes on this branch; \
              put files for the player in this job's `${OUTPUTS_ENV}` (`{out_path}`, seeded with a copy of your previous outputs — \
              write only here, not to earlier job directories); for an action, update `${OUTPUTS_ENV}\\{APPLY_SCRIPT}` and describe \
-             what it will do in your closing message without running it yourself). End your turn with a short summary of what changed.\n",
+             what it will do in your closing message without running it yourself). Run lint and only your changed tests by name. Leave full verification and base comparisons to Checks. End your turn with a short summary of what changed.\n",
             id = task.id,
             title = task.title,
         );
@@ -122,13 +117,12 @@ pub fn work(
          \x20 - **Code change** (commits on this branch): checked, reviewed, and merged onto `{base}` (anything left uncommitted is committed for you when you end your turn). \
          Do NOT edit or commit repository files unless the card asks for a code change. \
          The reviewer will reject any diff containing: {BAR}. Self-check your diff against that bar before finishing. \
-         While iterating, run only the tests you wrote or changed, by name (`wc-dev verify --suite <name> -- <test filter>`). `wc-dev verify --help` lists suites. Filtered runs are uncached. \
-         Before ending a code-change turn, run `wc-dev lint` and `wc-dev verify --changed --base {base}`. After merging `{base}`, the orchestrator runs {checks} and reuses recorded passes whose inputs are unchanged. Any failure comes back to you in this same session.\n\
+         Run `wc-dev lint` and only the tests you wrote or changed, by name (`wc-dev verify --suite <name> -- <test filter> --exact`). `wc-dev verify --help` lists suites. \
+         The orchestrator runs full verification in Checks and reports each failing test against base. Do not rerun verification or test base.\n\
          \x20 - **Files for the player to view** (reports, designs, research, screenshots, benchmarks, interactive HTML): write them into `${OUTPUTS_ENV}` (`{out_path}`). \
          They are shown on the board; if you make no commits on the branch, nothing is checked or merged.\n\
          \x20 - **Action to run for the player** (migrations, installs, cleanup, machine or repo side effects): write an executable PowerShell script `${OUTPUTS_ENV}\\{APPLY_SCRIPT}` (`{out_path}\\{APPLY_SCRIPT}`) and describe in plain language what it will do in your closing message. Reference companion files in this output directory via `$PSScriptRoot`. \
          **Do NOT perform the action yourself** — the card waits for the player's OK, then the engine runs `{APPLY_SCRIPT}` from the main checkout.\n",
-        checks = checks_line(checks),
     ));
     if task.player {
         how.push_str("- The player asked to review and OK your revision before this card finishes.\n");
@@ -284,17 +278,17 @@ mod tests {
         let s = state(&["The checks failed:\nFAIL x"], &[]);
         let out = Path::new(r"S:\wc-orch\outputs\c1\j1");
         let t = task(false);
-        let p = work(&t, "SPEC", &s, "main", &[vec!["wc-dev".into(), "lint".into()]], &[], out, true, false);
+        let p = work(&t, "SPEC", &s, "main", &[], out, true, false);
         assert!(p.contains("FAIL x") && !p.contains("SPEC") && p.contains(OUTPUTS_ENV) && p.contains(r"outputs\c1\j1") && p.contains(APPLY_SCRIPT));
-        let p_changed = work(&t, "UPDATED SPEC", &s, "main", &[], &[], out, true, true);
+        let p_changed = work(&t, "UPDATED SPEC", &s, "main", &[], out, true, true);
         assert!(p_changed.contains("## Updated spec\nUPDATED SPEC") && p_changed.contains("FAIL x"));
-        let p = work(&t, "SPEC", &s, "main", &[vec!["wc-dev".into(), "lint".into()]], &[], out, false, false);
+        let p = work(&t, "SPEC", &s, "main", &[], out, false, false);
         assert!(
             p.contains("SPEC")
                 && p.contains("FAIL x")
                 && p.contains("`wc-dev lint`")
                 && p.contains("wc-dev verify --suite <name> -- <test filter>")
-                && p.contains("wc-dev verify --changed --base main")
+                && !p.contains("verify --changed") && p.contains("Do not rerun")
                 && p.contains("Follow-ups:")
                 && p.contains(BAR)
                 && p.contains(OUTPUTS_ENV)
@@ -308,8 +302,8 @@ mod tests {
     fn player_flag_adds_ok_note_only_when_set() {
         let s = state(&[], &[]);
         let out = Path::new(r"S:\wc-orch\outputs\c1\j1");
-        let without = work(&task(false), "SPEC", &s, "main", &[], &[], out, false, false);
-        let with = work(&task(true), "SPEC", &s, "main", &[], &[], out, false, false);
+        let without = work(&task(false), "SPEC", &s, "main", &[], out, false, false);
+        let with = work(&task(true), "SPEC", &s, "main", &[], out, false, false);
         assert!(!without.contains("asked to review and OK"));
         assert!(with.contains("asked to review and OK"));
     }
@@ -320,8 +314,8 @@ mod tests {
         let img = vec![PathBuf::from(r"S:\wc-orch\attachments\c1\01-bug-abcdef.png")];
         let out = Path::new(r"S:\wc-orch\outputs\c1\j1");
         let t = task(false);
-        let fresh = work(&t, "", &s, "main", &[], &img, out, false, false);
-        let resumed = work(&t, "", &s, "main", &[], &img, out, true, false);
+        let fresh = work(&t, "", &s, "main", &img, out, false, false);
+        let resumed = work(&t, "", &s, "main", &img, out, true, false);
         let rev = review(&t, "", &s, &img, "main", false, false);
         for p in [&fresh, &resumed, &rev] {
             assert!(p.contains("Keep the pack tests"), "{p}");

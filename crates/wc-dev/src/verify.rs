@@ -1,8 +1,9 @@
 //! Prepare shared builds once, then run every check as the machine's CPU tickets allow.
 mod inputs;
-#[path = "../../wowsim-core/src/record/evidence.rs"]
-mod evidence;
-pub mod replay;
+use crate::evidence;
+mod receipt;
+mod selection;
+use selection::Selection;
 use inputs::{Inputs, Repo};
 #[cfg(test)]
 mod tests;
@@ -12,12 +13,11 @@ use crate::{
     graph::Set,
     rust, source,
     suites::{
-        self, ADDONS, AGENT, AGENT_PERM, BINARY, CHECKLIST, CLIENT, COMPENDIUM_INT,
-        DEV_PREFIX, GUIDES, LATENCY, LINT, MARKET, MARKET_TOOLS, MCP_INT, NAV_CORE,
-        NAV_PREFIX, NAV_TRAVEL, ORCH, ORCH_STACK, ORCH_STACK_BUILD, SIM_UI, STREAM,
-        THIRDPARTY, WORKBENCH, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_BUILD,
-        WORKSPACE_HARVEST, WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET, WOWSIM_ADDON_SUITES,
-        WOWSIM_PREFIX, WOWSIM_UI, WOWSIM_UNIT, by_area,
+        self, AGENT, BINARY, CLIENT, COMPENDIUM_INT, DEV_PREFIX, LINT, MARKET, MCP_INT, NAV_CORE,
+        NAV_PREFIX, NAV_TRAVEL, ORCH, ORCH_STACK, ORCH_STACK_BUILD, STREAM,
+        WORKSPACE, WORKSPACE_AGENT, WORKSPACE_BUILD,
+        WORKSPACE_HARVEST, WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET,
+        WOWSIM_PREFIX, by_area,
     },
     ui,
 };
@@ -29,7 +29,7 @@ use std::{
     path::{Path, PathBuf},
     process::{self, Command},
     sync::{
-        Condvar, LazyLock, Mutex, OnceLock,
+        Condvar, LazyLock, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     time::{Instant, SystemTime},
@@ -51,8 +51,7 @@ pub struct Options {
     changed: bool,
     #[arg(long, requires = "changed")]
     base: Option<String>,
-    /// Choose checks from the change between base and this commit instead of the working tree,
-    /// and still run them on the working tree: run on base, they tell whether base breaks them.
+    /// Compare the checked-out commit to base.
     #[arg(long, requires = "changed")]
     head: Option<String>,
     #[arg(long)]
@@ -97,7 +96,7 @@ fn is_workspace_check(name: &str) -> bool {
 fn needs_binary(name: &str) -> bool {
     matches!(
         name,
-        AGENT | AGENT_PERM | MARKET | MARKET_TOOLS | STREAM | CLIENT
+        AGENT | MARKET | STREAM | CLIENT
     )
 }
 
@@ -182,8 +181,11 @@ enum State {
 }
 
 impl Plan {
-    /// Build a plan with only the prepare steps required by `checks`.
     fn new(checks: Vec<&'static str>) -> Self {
+        Self::selected(checks, &Selection::default())
+    }
+
+    fn selected(checks: Vec<&'static str>, selection: &Selection) -> Self {
         let mut prepare = Vec::new();
         let dev_checks: Vec<_> = checks.iter().copied().filter(|s| is_dev_test(s)).collect();
         if dev_checks.len() >= 2 {
@@ -191,7 +193,7 @@ impl Plan {
         }
         let ws_checks: Vec<_> =
             checks.iter().copied().filter(|s| is_workspace_check(s)).collect();
-        let sim_needs_bin = checks.iter().any(|s| needs_binary(s));
+        let sim_needs_bin = checks.iter().any(|&s| needs_binary(s) && (!selection.exact.contains_key(s) || selection.companion.contains(s)));
         // Build the companion with the selected tests' features before simulators open the exe.
         let workspace = ws_checks.contains(&WORKSPACE);
         let builds_exe = workspace || ws_checks.contains(&COMPENDIUM_INT) || ws_checks.contains(&MCP_INT);
@@ -332,12 +334,6 @@ struct CargoPass {
     when: SystemTime,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
-struct AddonDeps {
-    key: [u8; 32],
-    files: Set,
-}
-
 fn rustc_version() -> &'static str {
     static VER: LazyLock<String> = LazyLock::new(|| {
         Command::new("rustc")
@@ -358,22 +354,6 @@ fn pass_cache_path(dir: &Path, digest: &[u8; 32]) -> PathBuf {
     dir.join(format!("pass-{}.json", blake3::Hash::from(*digest).to_hex()))
 }
 
-fn addon_deps_path(dir: &Path, key: &[u8; 32]) -> PathBuf {
-    dir.join(format!("deps-{}.json", blake3::Hash::from(*key).to_hex()))
-}
-
-fn load_addon_deps(dir: &Path, key: &[u8; 32]) -> Option<Set> {
-    let bytes = fs::read(addon_deps_path(dir, key)).ok()?;
-    let manifest: AddonDeps = serde_json::from_slice(&bytes).ok()?;
-    (manifest.key == *key && !manifest.files.is_empty()).then_some(manifest.files)
-}
-
-fn matches_filter(cmd: &str, name: &str) -> bool {
-    let (_, filter) = cmd.split_once(" -- ").unwrap();
-    let (_, test) = name.split_once("::").unwrap();
-    filter.split_whitespace().any(|f| test.contains(f))
-}
-
 fn test_records(dir: &Path) -> Result<Vec<evidence::Test>> {
     let mut tests = Vec::new();
     for entry in fs::read_dir(dir)? {
@@ -383,49 +363,20 @@ fn test_records(dir: &Path) -> Result<Vec<evidence::Test>> {
     Ok(tests)
 }
 
-fn save_addon_deps(dir: &Path, key: [u8; 32], files: Set) -> Result<()> {
-    ensure!(!files.is_empty(), "refusing to save empty addon-deps list");
-    let scratch = Scratch::new(dir)?;
-    let bytes = serde_json::to_vec(&AddonDeps { key, files })?;
-    scratch.publish(&addon_deps_path(dir, &key), &bytes)
-}
-
 fn attach_records(cmd: &mut Command, scratch: &Scratch) -> Result<PathBuf> {
     let path = std::path::absolute(scratch.0.join("records"))?;
     cmd.env(evidence::DIRECTORY, &path);
     Ok(path)
 }
 
-fn record_path(name: &str) -> PathBuf {
-    Path::new(LOCAL_CACHE).join(format!("{}.bin", suites::label(name)))
-}
-
 /// In-memory blake3 cache for files hashed during one command run, so overlapping suites never
 /// re-read the same file from disk.
 #[derive(Default)]
 struct FileHasher {
-    ui_pack: OnceLock<Option<PathBuf>>,
     files: Mutex<HashMap<PathBuf, Option<[u8; 32]>>>,
-    dirs: Mutex<HashMap<(PathBuf, String), Vec<PathBuf>>>,
 }
 
 impl FileHasher {
-    fn ui_files(&self, env: &Environment) -> Option<Vec<PathBuf>> {
-        let dir = self.ui_pack.get_or_init(|| ui_pack(env)).as_ref()?;
-        // The extracted pack belongs to this checkout. Keep the slot path out of the pass.
-        self.list(source::relative(dir).ok()?, "").ok()
-    }
-
-    fn list(&self, dir: impl AsRef<Path>, ext: &str) -> Result<Vec<PathBuf>> {
-        let key = (dir.as_ref().to_path_buf(), ext.to_owned());
-        if let Some(cached) = self.dirs.lock().unwrap().get(&key) {
-            return Ok(cached.clone());
-        }
-        let found = source::files(&key.0, &key.1)?;
-        self.dirs.lock().unwrap().insert(key, found.clone());
-        Ok(found)
-    }
-
     fn hash_many(&self, paths: &[PathBuf]) -> Option<Vec<(PathBuf, [u8; 32])>> {
         let missing: Vec<PathBuf> = {
             let guard = self.files.lock().unwrap();
@@ -469,15 +420,11 @@ impl FileHasher {
     }
 }
 
-fn affected(repo: &mut Repo, changed: &Set, cache: &Path) -> Result<Vec<&'static str>> {
-    repo.affected(changed, |name, inputs, repo| {
-        load_addon_deps(cache, &inputs.addon_key(name, repo)?)
-    })
-}
-
-pub(crate) fn affected_checks(changed: &Set) -> Result<Vec<&'static str>> {
-    let cache = pass_cache_dir();
-    affected(&mut Repo::new(Path::new("."), cache.clone(), changed)?, changed, &cache)
+pub(crate) fn affected_checks(changed: &Set, explicit: &Set, base: &str) -> Result<Vec<&'static str>> {
+    let mut repo = Repo::new(Path::new("."), pass_cache_dir(), changed)?;
+    let mut checks = repo.affected(changed)?;
+    Selection::changed(&mut repo, base, changed, explicit, &environment(), &mut checks)?;
+    Ok(checks)
 }
 
 fn player_root() -> Option<PathBuf> {
@@ -497,107 +444,6 @@ fn hash_optional_file(h: &mut blake3::Hasher, label: &str, path: &Path, hasher: 
         }
     }
     Some(())
-}
-
-/// Hash the newest SavedVariables file matching `filename` across `accounts`, mirroring
-/// `crates/wowsim-core/tests/checklist/characterization.rs::newest`.
-fn hash_newest_save(
-    h: &mut blake3::Hasher,
-    accounts: &Path,
-    filename: &str,
-    hasher: &FileHasher,
-) -> Option<()> {
-    let mut saves = Vec::new();
-    if accounts.is_dir() {
-        for entry in fs::read_dir(accounts).ok()? {
-            let p = entry.ok()?.path().join("SavedVariables").join(filename);
-            if p.try_exists().ok()? {
-                saves.push((p.metadata().ok()?.modified().ok()?, p));
-            }
-        }
-    }
-    saves.sort_unstable();
-    let Some((time, p)) = saves.pop() else {
-        h.update(&[0]);
-        return Some(());
-    };
-    if saves.last().is_some_and(|(t, _)| *t == time) {
-        return None;
-    }
-    let digest = hasher.hash_many(&[p])?[0].1;
-    h.update(&[1]);
-    h.update(&digest);
-    Some(())
-}
-
-fn hash_checklist_externals(h: &mut blake3::Hasher, hasher: &FileHasher) -> Option<()> {
-    h.update(b"checklist-ext\0");
-    let baseline = env::temp_dir().join("tier3-baseline/QuestieDB-Forever/QuestieDB/QuestieDB_Forever.toc");
-    hash_optional_file(h, "baseline-toc", &baseline, hasher)?;
-
-    if let Some(home) = wow_companion_settings::dir() {
-        let settings_path = home.join("settings.toml");
-        hash_optional_file(h, "settings", &settings_path, hasher)?;
-        if settings_path.is_file() {
-            let text = fs::read_to_string(&settings_path).ok()?;
-            if let Some(m) = re!(r#"(?m)^addons\s*=\s*"(.*)""#).captures(&text) {
-                let addons = m[1].replace("\\\\", "\\").replace("\\\"", "\"");
-                if let Some(accounts) = Path::new(&addons).ancestors().nth(2).map(|p| p.join("WTF/Account")) {
-                    hash_newest_save(h, &accounts, "Harvest.lua", hasher)?;
-                    hash_newest_save(h, &accounts, "WowCompanion_Loot.lua", hasher)?;
-                }
-            }
-        }
-        let harvest_dir = home.join("harvest");
-        if harvest_dir.is_dir() {
-            let mut chunks = hasher.list(&harvest_dir, "txt").ok()?;
-            chunks.sort();
-            for (p, digest) in hasher.hash_many(&chunks)? {
-                h.update(source::slash(&p).as_bytes());
-                h.update(&digest);
-            }
-        }
-        // `catalog_db2` reads SpellName/SpellMisc/SpellCooldowns CSVs for the build in Compendium_Spells.
-        let gamedata = home.join("gamedata");
-        if gamedata.is_dir() {
-            let mut csvs = Vec::new();
-            for entry in fs::read_dir(&gamedata).ok()? {
-                let dir = entry.ok()?.path();
-                if !dir.is_dir() {
-                    continue;
-                }
-                for name in ["SpellName.csv", "SpellMisc.csv", "SpellCooldowns.csv"] {
-                    let f = dir.join(name);
-                    if f.is_file() {
-                        csvs.push(f);
-                    }
-                }
-            }
-            csvs.sort();
-            for (p, digest) in hasher.hash_many(&csvs)? {
-                h.update(source::slash(&p).as_bytes());
-                h.update(&digest);
-            }
-        }
-    }
-    Some(())
-}
-
-// Pass lookup precedes build preparation. Without a current extractor there is
-// no proof of the active pack, so let the suite run without a cached verdict.
-fn ui_pack(env: &Environment) -> Option<PathBuf> {
-    let exe = Path::new(suites::WOWSIM_EXE);
-    if !binary_fresh(exe, Path::new("crates/wowsim-core/Cargo.toml")) {
-        return None;
-    }
-    let output = Path::new(env.get(contain::UI_RUN)?).join("pack");
-    let mut cmd = Command::new(exe);
-    cmd.arg("extract").env_clear().envs(env).stdout(std::process::Stdio::null());
-    if contain::run_on_ticket(&mut cmd).ok()?.exit_code != Some(0) {
-        return None;
-    }
-    let path = PathBuf::from(fs::read_to_string(output).ok()?.trim());
-    path.is_dir().then_some(path)
 }
 
 fn hash_suite_inputs(
@@ -639,10 +485,10 @@ fn hash_suite_inputs(
 }
 
 fn cargo_suite_digest(name: &str, inputs: &Inputs, env: &Environment, hasher: &FileHasher) -> Option<[u8; 32]> {
-    let mut files: Vec<PathBuf> = inputs.files().into_iter().map(PathBuf::from).collect();
+    let files: Vec<PathBuf> = inputs.files().into_iter().map(PathBuf::from).collect();
     let mut extra = blake3::Hasher::new();
     match name {
-        LINT | THIRDPARTY | CLIENT | NAV_TRAVEL => return None,
+        LINT | NAV_TRAVEL => return None,
         NAV_CORE => {
             let fl = player_root()?.join("addons/WowCompanion_Preferences/FieldLap.lua");
             hash_optional_file(&mut extra, "fieldlap", &fl, hasher)?;
@@ -653,16 +499,7 @@ fn cargo_suite_digest(name: &str, inputs: &Inputs, env: &Environment, hasher: &F
             }
             extra.update(b"status-absent\0");
         }
-        ADDONS | WOWSIM_UNIT => {
-            let ui_rev = source::git_at(&ui::interface().ok()?, &["rev-parse", "HEAD"]).ok()?;
-            extra.update(ui_rev.trim().as_bytes());
-            if name == ADDONS {
-                let inc = player_root()?.join("addons/WowCompanion_Preferences/ArrowIncidents.lua");
-                hash_optional_file(&mut extra, "arrow-incidents", &inc, hasher)?;
-            }
-        }
-        CHECKLIST => hash_checklist_externals(&mut extra, hasher)?,
-        AGENT | SIM_UI | WORKBENCH | GUIDES | STREAM | WOWSIM_UI | LATENCY => files.extend(hasher.ui_files(env)?),
+        _ if is_wowsim(name) => return None,
         _ => {}
     }
     hash_suite_inputs(name, files, extra.finalize().as_bytes(), Some(env), hasher)
@@ -710,6 +547,7 @@ fn environment() -> Environment {
     env.remove("WOW_COMPANION_SOURCE_EXE");
     env.remove("WOW_COMPANION_WATCH_SOURCE");
     env.remove(evidence::DIRECTORY);
+    env.remove(receipt::OUTPUT);
     env
 }
 
@@ -786,6 +624,20 @@ fn cached_hit(cache_dir: &Path, name: &str, digest: &[u8; 32]) -> bool {
     false
 }
 
+fn outcomes(log: &str) -> (Set, Set) {
+    let mut passed = Set::new();
+    let mut failed = Set::new();
+    for line in log.lines() {
+        let Some((name, status)) = line.strip_prefix("test ").and_then(|l| l.rsplit_once(" ... ")) else { continue };
+        match status {
+            "ok" => { passed.insert(name.to_owned()); }
+            "FAILED" => { failed.insert(name.to_owned()); }
+            _ => {}
+        }
+    }
+    (passed, failed)
+}
+
 fn check(
     name: &str,
     opts: &Options,
@@ -793,6 +645,8 @@ fn check(
     cache_dir: &Path,
     precomputed: Option<[u8; 32]>,
     record: Option<(&Repo, Inputs)>,
+    selection: &Selection,
+    report: Option<&Mutex<receipt::Receipt>>,
 ) -> Result<State> {
     if !opts.no_cache && !opts.strict && prepare_fresh(name) {
         println!("same {name} (fresh)");
@@ -804,17 +658,24 @@ fn check(
     let output = fs::File::create(&log)?;
     let filtered = !opts.filter.is_empty() && opts.suite.map(suites::Suite::command) == Some(name);
     let mut cmd = if filtered {
-        filtered_command(name, env, &opts.filter, &scratch)?
-    } else if record.is_some() && name.starts_with("cargo ") {
+        let mut cmd = filtered_command(name, env, &opts.filter, &scratch)?;
+        if report.is_some() { cmd.arg("--format=pretty"); }
+        cmd
+    } else if name.starts_with("cargo test ") && !name.contains(" --no-run") {
         let (target, filter) = name.split_once(" -- ").unwrap_or((name, ""));
         let mut cmd = command(target, env)?;
-        cmd.arg("--message-format=json-render-diagnostics");
-        if !filter.is_empty() { cmd.arg("--").args(filter.split_whitespace()); }
+        if record.is_some() { cmd.arg("--message-format=json-render-diagnostics"); }
+        cmd.args(["--", "--format", "pretty"]);
+        if let Some(tests) = selection.exact.get(name) {
+            cmd.arg("--exact").args(tests);
+        } else {
+            cmd.args(filter.split_whitespace());
+        }
         cmd
     } else {
         command(name, env)?
     };
-    let records = if record.is_some() && is_wowsim(name) {
+    let records = if report.is_some() && record.is_some() && is_wowsim(name) {
         Some(attach_records(&mut cmd, &scratch)?)
     } else {
         None
@@ -848,6 +709,17 @@ fn check(
             }
         }
     }
+    let mut passed = Set::new();
+    if (report.is_some() && (record.is_some() || filtered) && name.starts_with("cargo test ")) || selection.exact.contains_key(name) {
+        let (ran, failed) = outcomes(&String::from_utf8_lossy(&fs::read(&log)?));
+        if !failed.is_empty() && let Some(report) = report {
+            report.lock().unwrap().failed.insert(suites::label(name), failed);
+        }
+        if ok && let Some(expected) = selection.exact.get(name) {
+            ensure!(&ran == expected, "expected {expected:?}, ran {ran:?}");
+        }
+        passed = ran;
+    }
     if !ok {
         if let Some(digest) = precomputed {
             let _ = fs::remove_file(pass_cache_path(cache_dir, &digest));
@@ -856,16 +728,13 @@ fn check(
     }
     if let Some((repo, mut inputs)) = record {
         inputs.record(name, &log)?;
-        if let Some(path) = records {
-            let tests = test_records(&path).with_context(|| format!("recording {name}"))?;
-            if WOWSIM_ADDON_SUITES.contains(&name) {
-                let files = inputs.loaded(&tests);
-                if let Some(key) = inputs.addon_key(name, repo) {
-                    save_addon_deps(cache_dir, key, files.clone())?;
-                }
-                inputs.addons(files);
-            }
-            scratch.publish(&record_path(name), &bincode::serialize(&tests)?)?;
+        if let Some(report) = report {
+            let suite = if let Some(path) = records {
+                selection.record(name, repo, &inputs, passed, &path, &log)?
+            } else {
+                receipt::Suite { build: None, passed: passed.into_iter().map(|n| (n, None)).collect() }
+            };
+            report.lock().unwrap().suites.insert(suites::label(name), suite);
         }
         if inputs.recorded() && let Some(digest) = cargo_suite_digest(name, &inputs, env, repo.hasher()) {
             let pass = CargoPass { digest, stats, when: SystemTime::now() };
@@ -879,6 +748,9 @@ pub fn run(opts: Options) -> Result<bool> {
     let start = Instant::now();
     let cache_dir = pass_cache_dir();
     let mut repo = None;
+    let mut env = environment();
+    let mut selection = Selection::default();
+    let output = env::var_os(receipt::OUTPUT).filter(|_| (opts.head.is_some() || !opts.filter.is_empty()) && !opts.no_cache);
     let (summary, plan) = if let Some(suite) = opts.suite {
         let name = suite.command();
         ensure!(opts.filter.is_empty() || name != ORCH_STACK, "orch_stack is a standalone program with no test filter");
@@ -892,10 +764,17 @@ pub fn run(opts: Options) -> Result<bool> {
         match suites::changed_paths(Path::new("."), opts.base.as_deref(), opts.head.as_deref()) {
             Ok((base, files)) => {
                 let mut inputs = Repo::new(Path::new("."), cache_dir.clone(), &files)?;
-                let checks = affected(&mut inputs, &files, &cache_dir)?;
+                let mut checks = inputs.affected(&files)?;
+                selection = Selection::changed(&mut inputs, &base, &files, &Set::new(), &env, &mut checks)?;
+                if let Some(head) = &opts.head {
+                    let commit = source::git(&["rev-parse", "--verify", head])?;
+                    ensure!(commit == source::git(&["rev-parse", "HEAD"])?, "--head must be checked out");
+                    selection.tree = source::git(&["rev-parse", "HEAD^{tree}"])?.trim().into();
+                }
                 repo = Some(inputs);
-                (format!("{} changed paths (base {:.8})", files.len(), base), Plan::new(checks))
+                (format!("{} changed paths (base {:.8})", files.len(), base), Plan::selected(checks, &selection))
             }
+            Err(err) if output.is_some() => return Err(err),
             Err(err) => (
                 format!("invalid comparison base ({err}): all"),
                 plan(&["all".into()])?,
@@ -915,12 +794,15 @@ pub fn run(opts: Options) -> Result<bool> {
         println!("  {name}")
     }
     for name in &plan.checks {
-        println!("  {name}")
+        if let Some(tests) = selection.exact.get(name) {
+            println!("  {} -- --exact {}", name.split(" -- ").next().unwrap(), crate::graph::join(tests, " "));
+        } else {
+            println!("  {name}");
+        }
     }
     if opts.plan || plan.checks.is_empty() {
         return Ok(true);
     }
-    let mut env = environment();
     let run = contain::UiRun::new()?;
     env.insert(contain::UI_RUN.into(), run.path().to_str().context("non-UTF8 run directory")?.into());
     if plan.checks.iter().any(|s| *s != LINT) { which::which("cargo").context("Cargo is required")?; }
@@ -943,10 +825,6 @@ pub fn run(opts: Options) -> Result<bool> {
     let digests: HashMap<_, _> = records.par_iter().filter_map(|(&name, inputs)| {
         let repo = repo.as_ref()?;
         if !inputs.recorded() { return None; }
-        let mut inputs = inputs.clone();
-        if WOWSIM_ADDON_SUITES.contains(&name) {
-            inputs.addons(load_addon_deps(&cache_dir, &inputs.addon_key(name, repo)?)?);
-        }
         Some((name, cargo_suite_digest(name, &inputs, &env, repo.hasher())?))
     }).collect();
 
@@ -963,16 +841,27 @@ pub fn run(opts: Options) -> Result<bool> {
         remaining.push(name);
     }
 
-    let runnable = Plan::new(remaining);
+    let report = Mutex::new(receipt::Receipt::default());
+    let runnable = Plan::selected(remaining, &selection);
     let ran = runnable.schedule(|id| {
         let digest = digests.get(id).copied();
         let record = repo.as_ref().zip(records.get(id).cloned());
-        check(id, &opts, &env, &cache_dir, digest, record).unwrap_or_else(|e| {
+        check(id, &opts, &env, &cache_dir, digest, record, &selection, output.as_ref().map(|_| &report)).unwrap_or_else(|e| {
             eprintln!("FAIL {id}: {e:#}");
             State::Fail
         })
     })?;
     results.extend(ran);
+    if let Some(path) = output {
+        let updated = report.into_inner().unwrap();
+        for &name in &plan.checks {
+            if name != LINT { selection.receipt.suites.remove(&suites::label(name)); }
+        }
+        selection.receipt.suites.extend(updated.suites);
+        selection.receipt.other_failure = results.values().filter(|s| **s == State::Fail).count() > updated.failed.len();
+        selection.receipt.failed = updated.failed;
+        fs::write(path, serde_json::to_vec(&selection.receipt)?)?;
+    }
 
     let count = |state| results.values().filter(|s| **s == state).count();
     println!(

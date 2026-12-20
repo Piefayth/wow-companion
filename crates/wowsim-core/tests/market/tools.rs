@@ -15,7 +15,7 @@ fn item_tables() {
     let data = root.0.join("wow-companion/gamedata/1.2.3.456");
     fs::create_dir_all(&data).unwrap();
     fs::write(data.join("ItemSparse.csv"), "ID,Display_lang\n1,Secret\n").unwrap();
-    let exe = Path::new(ROOT).join("target/debug/wow-companion.exe");
+    let exe = wowsim_core::record::companion();
     let cli = |args: &[&str]| {
         Command::new(&exe)
             .arg("items")
@@ -105,7 +105,7 @@ fn source_ownership() {
     )
     .unwrap();
     let root = Path::new(ROOT);
-    let files = ownership::files(root, wowsim_core::record::read_dir, wowsim_core::record::is_dir).unwrap();
+    let files = ownership::files(root).unwrap();
     wc_tickets::par_for_each(&files, usize::MAX, |project| {
         let ext = project.extension().and_then(|s| s.to_str()).unwrap_or("");
         let path = root.join(project);

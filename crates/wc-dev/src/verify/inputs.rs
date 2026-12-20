@@ -1,17 +1,13 @@
 //! Repository inputs for selection and pass records. Resolve targets without invoking Cargo.
 //! Only a successful build can supply compiler dependencies for a reusable pass.
-use super::{FileHasher, Scratch, hash_suite_inputs, needs_binary};
+use super::{FileHasher, Scratch, hash_suite_inputs};
 use crate::{fresh, graph::Set, rust, source, suites::{
-    self, ADDONS, AGENT, AGENT_PERM, BINARY, CHECKLIST, CLI, CLIENT, COMPENDIUM_INT, DEV_UNIT,
-    LINT, MARKET, MARKET_TOOLS, NAV_CORE, NAV_TRAVEL, NAVIGATION, ORCH, ORCH_STACK,
+    self, CLI, COMPENDIUM_INT, DEV_UNIT, LINT, NAV_CORE, NAV_TRAVEL, NAVIGATION, ORCH, ORCH_STACK,
     ORCH_STACK_BUILD, SHIPPING, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_HARVEST,
-    WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET, WOWSIM_ALL, WOWSIM_UI, WOWSIM_UNIT,
+    WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET,
 }};
 use anyhow::{Context, Result, ensure};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}};
-
-#[path = "../../../wowsim-core/tests/market/ownership.rs"]
-mod ownership;
 
 #[derive(Clone, Default)]
 struct Build {
@@ -44,70 +40,27 @@ pub(super) struct Inputs {
     target: Build,
     runtime: Set,
     subset: Option<(&'static str, Set)>,
-    companion: Option<Build>,
 }
 
 impl Inputs {
     pub fn recorded(&self) -> bool {
-        std::iter::once(&self.target).chain(&self.companion)
-            .all(|b| b.recorded().is_some_and(|files| files == b.compiled))
+        self.target.recorded().is_some_and(|files| files == self.target.compiled)
     }
 
     pub fn files(&self) -> Set {
         self.target.files().chain(&self.runtime)
             .chain(self.subset.iter().flat_map(|(_, files)| files))
-            .chain(self.companion.iter().flat_map(Build::files)).cloned().collect()
-    }
-
-    pub fn addon_files(&self, repo: &Repo) -> Vec<PathBuf> {
-        self.target.files().chain(&repo.tocs)
-            .filter(|p| !p.starts_with("addon/") || p.ends_with(".toc"))
-            .map(PathBuf::from).collect()
-    }
-
-    pub fn addon_key(&self, name: &str, repo: &Repo) -> Option<[u8; 32]> {
-        hash_suite_inputs(name, self.addon_files(repo), &[0; 32], None, repo.hasher())
+            .cloned().collect()
     }
 
     pub fn compiled(&self) -> Set {
         self.target.files().cloned().collect()
-    }
-
-    pub fn companion(&self) -> Set {
-        self.companion.iter().flat_map(Build::files).cloned().collect()
-    }
-
-    pub fn subset(&self) -> Option<&'static str> {
-        self.subset.as_ref().map(|(part, _)| *part)
-    }
-
-    // A declared subset already routes its own reads (including the repository ownership scan).
-    pub fn loaded(&self, tests: &[super::evidence::Test]) -> Set {
-        use super::evidence::Input;
-        tests.iter().flat_map(|test| {
-            let subset = self.subset.as_ref().filter(|(cmd, _)| super::matches_filter(cmd, &test.name));
-            test.evidence.files.iter().filter_map(move |(path, input)| {
-                (path.starts_with("addon/") && matches!(input, Input::Data(_) | Input::Lua(..))
-                    && !subset.is_some_and(|(_, files)| files.contains(path))).then(|| path.clone())
-            })
-        }).collect()
-    }
-
-    pub fn addons(&mut self, loaded: Set) {
-        for file in loaded {
-            if let Some((name, _)) = file.strip_prefix("addon/").and_then(|p| p.split_once('/'))
-            {
-                self.runtime.insert(format!("addon/{name}/{name}.toc"));
-            }
-            self.runtime.insert(file);
-        }
     }
 }
 
 pub(super) struct Repo {
     root: PathBuf,
     files: Set,
-    tocs: Set,
     cache: PathBuf,
     targets: HashMap<(String, bool), Set>,
     builds: HashMap<String, Build>,
@@ -132,8 +85,7 @@ impl Repo {
         let mut files: Set = source::git_at(root, &["ls-files", "-z", "--cached", "--others", "--exclude-standard"])?
             .split_terminator('\0').map(String::from).collect();
         files.extend(changed.iter().cloned());
-        let tocs = files.iter().filter(|p| p.starts_with("addon/") && p.ends_with(".toc")).cloned().collect();
-        Ok(Self { root: std::path::absolute(root)?, files, tocs, cache, targets: HashMap::new(), suites: HashMap::new(), hasher: FileHasher::default(), builds: HashMap::new() })
+        Ok(Self { root: std::path::absolute(root)?, files, cache, targets: HashMap::new(), suites: HashMap::new(), hasher: FileHasher::default(), builds: HashMap::new() })
     }
 
     fn paths<'a>(&'a self, prefix: &'a str) -> impl Iterator<Item = &'a String> {
@@ -344,17 +296,6 @@ impl Repo {
                 "addon/Harvest_Checklist/BookStore.lua", "addon/Harvest_Checklist/Records.lua",
                 "addon/WowCompanion_Walk*/Map.lua", "addon/WowCompanion_Walk*/Tiles.lua"]),
             NAV_TRAVEL => add(&["addon/WowCompanion_Travel/Travel.lua", "addon/WowCompanion_Travel/TravelData.lua"]),
-            WOWSIM_UNIT => add(&["crates/wowsim-core/host_apis.txt", "addon/WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf"]),
-            ADDONS => add(&["tools/channel_traces/*.json"]),
-            AGENT => add(&["agent/*.md", "tools/preview.py", "tools/panel_contract.txt", "docs/ui-style.md",
-                "docs/proposals/agent-panel.md", "crates/wowsim-core/tests/agent/*.lua"]),
-            MARKET => add(&["agent/*.md", "docs/proposals/ah-trading.md", "crates/wowsim-core/tests/market/*.lua"]),
-            MARKET_TOOLS => {
-                files.extend(ownership::files(&self.root, fs::read_dir, |p| p.is_dir())?.iter().map(|path| source::slash(path)));
-            }
-            CHECKLIST => add(&["tools/data_coverage_allow.txt", "src/mcp/live/place.lua",
-                "crates/wowsim-core/tests/checklist/*.lua"]),
-            CLIENT | WOWSIM_UI => add(&["docs/trials/market-search-trial.lua", "docs/trials/market-search.md", "docs/ui-taste.json"]),
             _ => {}
         }
         Ok(())
@@ -365,30 +306,21 @@ impl Repo {
         let mut inputs = Inputs::default();
         if name != LINT && self.root.join(workspace(build(name))).join("Cargo.toml").is_file() {
             inputs.target = self.compiled(name)?;
-            if needs_binary(name) { inputs.companion = Some(self.compiled(BINARY)?); }
             self.runtime(name, &mut inputs.runtime)?;
             if name == WORKSPACE {
                 for part in WORKSPACE_PARTS {
                     inputs.runtime.extend(self.inputs(part)?.runtime);
                 }
             }
-            // A filtered check covers its own reads only. A file can also be read by other
-            // tests in the same binary, for example a Lua source loaded by a market scenario.
-            let subset = match name {
-                MARKET => Some(MARKET_TOOLS),
-                NAV_CORE => Some(NAVIGATION),
-                AGENT => Some(AGENT_PERM),
-                _ => None,
-            };
-            if let Some(part) = subset {
-                inputs.subset = Some((part, self.inputs(part)?.runtime));
+            if name == NAV_CORE {
+                inputs.subset = Some((NAVIGATION, self.inputs(NAVIGATION)?.runtime));
             }
             self.suites.insert(name.into(), inputs.clone());
         }
         Ok(inputs)
     }
 
-    pub fn affected(&mut self, changed: &Set, loaded: impl Fn(&str, &Inputs, &Repo) -> Option<Set>) -> Result<Vec<&'static str>> {
+    pub fn affected(&mut self, changed: &Set) -> Result<Vec<&'static str>> {
         if changed.is_empty() { return Ok(vec![]); }
         let mut checks = vec![LINT];
         let workspace = self.inputs(WORKSPACE)?.files();
@@ -405,29 +337,15 @@ impl Repo {
             if remaining.is_empty() { checks.extend(parts); } else { checks.push(WORKSPACE); }
         }
         for name in [DEV_UNIT, SHIPPING, CLI, suites::TICKETS, ORCH, ORCH_STACK, NAV_CORE, NAV_TRAVEL, suites::SETUP]
-            .into_iter().chain(WOWSIM_ALL)
         {
-            let mut inputs = self.inputs(name)?;
-            if suites::WOWSIM_ADDON_SUITES.contains(&name) && changed.iter().any(|p| p.starts_with("addon/")) {
-                let files = loaded(name, &inputs, self).unwrap_or_else(|| self.addon_candidates());
-                inputs.addons(files);
-            }
+            let inputs = self.inputs(name)?;
             if inputs.target.files().any(|p| changed.contains(p)) || !inputs.runtime.is_disjoint(changed) {
                 checks.push(name);
-                continue;
-            }
-            let companion = inputs.companion.iter().flat_map(Build::files).any(|p| changed.contains(p));
-            match inputs.subset {
-                Some((part, paths)) if companion || !paths.is_disjoint(changed) => checks.push(part),
-                None if companion => checks.push(name),
-                _ => {}
+            } else if let Some((part, paths)) = inputs.subset && !paths.is_disjoint(changed) {
+                checks.push(part);
             }
         }
         Ok(checks)
-    }
-
-    fn addon_candidates(&self) -> Set {
-        self.files.iter().filter(|p| p.starts_with("addon/") && p[6..].contains('/')).cloned().collect()
     }
 }
 
@@ -477,13 +395,6 @@ impl Inputs {
             }
         }
         ensure!(!files.is_empty(), "no local Cargo dep-info for {name}");
-        self.target.save(files)?;
-        if let Some(companion) = &mut self.companion && super::prepare_fresh(BINARY) {
-            let mut binary = Set::new();
-            let exe = Path::new(suites::COMPANION_PATH);
-            dep_info(Path::new(""), &exe.with_extension("d"), &mut binary)?;
-            companion.save(binary)?;
-        }
-        Ok(())
+        self.target.save(files)
     }
 }

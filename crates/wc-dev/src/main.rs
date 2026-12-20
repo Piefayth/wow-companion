@@ -41,6 +41,8 @@ mod seams;
 mod shipping;
 mod sim_gaps;
 mod source;
+#[path = "../../wowsim-core/src/record/evidence.rs"]
+mod evidence;
 mod suites;
 mod ui;
 mod verify;
@@ -144,8 +146,6 @@ enum Command {
     McpDev,
     /// Plan or run verification suites.
     Verify(verify::Options),
-    /// Measure the last 50 first-parent merges against local simulator test recordings.
-    Replay { base: String },
     /// Prove a test catches a fault: run it on an overlay of this checkout with the patch applied (exit 0 when it fails). The checkout is never written.
     Plant(plant::Plant),
     /// On-demand addon line and behaviour coverage. Never part of verification.
@@ -385,7 +385,6 @@ fn run() -> Result<bool> {
         Command::Companion { args } => contain::run(&mut contain::companion(&args)?)?,
         Command::McpDev => return contain::mcp_dev(),
         Command::Verify(options) => return verify::run(options),
-        Command::Replay { base } => return verify::replay::run(&base).map(|_| true),
         Command::Plant(plant) => return plant::run(plant),
         Command::AddonScan(s) => return scan::run(s),
         Command::ApiNames => return api::names().map(|_| true),

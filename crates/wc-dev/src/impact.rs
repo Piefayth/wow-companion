@@ -9,15 +9,23 @@ use anyhow::Result;
 use serde::Serialize;
 use std::path::Path;
 
-pub fn paths(mut files: Vec<String>, git: bool, base: Option<&str>) -> Result<Set> {
-    if git || base.is_some() {
-        files.extend(suites::changed_paths(Path::new("."), base, None)?.1)
-    }
-    files
-        .into_iter()
-        .filter(|f| !f.trim().is_empty())
+pub struct Paths {
+    files: Set,
+    explicit: Set,
+    base: String,
+}
+
+pub fn paths(files: Vec<String>, git: bool, base: Option<&str>) -> Result<Paths> {
+    let explicit: Set = files.into_iter().filter(|f| !f.trim().is_empty())
         .map(|f| Ok(source::slash(&source::relative(Path::new(&f))?)))
-        .collect()
+        .collect::<Result<_>>()?;
+    let (base, mut files) = if git || base.is_some() {
+        suites::changed_paths(Path::new("."), base, None)?
+    } else {
+        (suites::resolve_base(Path::new("."), None)?, Set::new())
+    };
+    files.extend(explicit.iter().cloned());
+    Ok(Paths { files, explicit, base })
 }
 
 #[derive(Default, Serialize)]
@@ -107,9 +115,9 @@ impl Impact {
     }
 }
 
-pub fn analyze(index: &Index, files: Set) -> Result<Impact> {
+pub fn analyze(index: &Index, Paths { files, explicit, base }: Paths) -> Result<Impact> {
     let rust_includes = rust::included_files(Path::new("src")).unwrap_or_default();
-    let (linters, tests) = verify::affected_checks(&files)?.into_iter().partition(|&c| c == suites::LINT);
+    let (linters, tests) = verify::affected_checks(&files, &explicit, &base)?.into_iter().partition(|&c| c == suites::LINT);
     let mut result = Impact {
         linters,
         tests,

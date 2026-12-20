@@ -123,7 +123,7 @@ fn worlds() {
         &seeds,
         8,
         || {
-            let g = Game::journal_world_base();
+            let g = Game::journal_world_base("");
             let snap = g.0.snapshot();
             (g, snap)
         },

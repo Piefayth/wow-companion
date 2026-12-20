@@ -213,7 +213,10 @@ fn repository_impact() {
         "cargo test --manifest-path crates/wowsim-core/Cargo.toml --release --locked --quiet";
     let has_sim = |v: &Value, suffix: &str| has(&v["tests"], &format!("{sim_prefix} {suffix}"));
     assert!(has_sim(&pins, "--test addons"));
-    assert!(has_sim(&analyze(&["crates/wowsim-core/src/addons.lua"]), "--lib --test engine --test lua"));
+    let engine = analyze(&["crates/wowsim-core/src/addons.lua"]);
+    for target in ["--lib", "--test engine", "--test lua"] {
+        assert!(has_sim(&engine, target));
+    }
     let sandbox = analyze(&["crates/wowsim-core/tests/agent/sandbox.lua"]);
     assert!(has_sim(&sandbox, "--test agent"));
     assert!(has(&sandbox["tests"], "cargo test --workspace --locked --quiet"));
@@ -263,7 +266,7 @@ fn repository_impact() {
     assert!(has(&catalog["tests"], "cargo test --manifest-path crates/wc-dev/Cargo.toml --release --locked --quiet --test shipping"));
 
     let claude_doc = analyze(&["CLAUDE.md"]);
-    assert_eq!(claude_doc["tests"], json!([]));
+    assert!(claude_doc["tests"].as_array().unwrap().iter().all(|s| s.as_str().unwrap().starts_with(sim_prefix)));
     assert_eq!(claude_doc["linters"], json!(["wc-dev lint"]));
 }
 
