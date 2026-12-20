@@ -1,6 +1,5 @@
 //! What the player can do to cards, from the CLI or the board, and what they can see.
 use crate::{
-    agent::kill_tree,
     exec::JobSpec,
     git,
     machine::{Event, JobKind, Outcome, Produced, Stage, TaskState, WorktreeChanges},
@@ -71,39 +70,17 @@ pub fn delete(store: &Store, id: &CardId) -> Result<()> {
     store.locked(|writer| writer.delete(id))
 }
 
-/// Park a card. Its running job's whole process tree dies first, and a worker's uncommitted
-/// edits are committed to the branch, so the slot is free and nothing is lost when it is reused.
-/// The other cards of a killed merge batch are released to their next merge.
-/// Under the lock, so the job can neither claim itself nor record a result meanwhile.
+/// A pending landing owns the checkout until its actual Git result is known.
 pub fn stop(store: &Store, id: &CardId) -> Result<()> {
-    store.locked(|store| {
-        store.check_landing(id)?;
-        let queue = store.queue()?;
-        let policy = &queue.policy;
-        let task = queue.tasks.iter().find(|t| &t.id == id).with_context(|| format!("no card {id}"))?;
-        let mut tokens = 0;
-        if let Some(r) = store.state(&task.id)?.running {
-            if let Some(pid) = store.claimed_pid(&r.job) {
-                kill_tree(pid);
-            }
-            if let Some(live) = store.slot_live(&r.slot).filter(|l| l.job == r.job) {
-                tokens = live.tokens;
-            }
-            store.release(&r.slot, &r.job)?;
-            for other in queue.tasks.iter().filter(|t| &t.id != id) {
-                let (state, _) = store.snapshot(&other.id);
-                if state.active_job().is_some_and(|o| o.job == r.job) {
-                    store.record(&other.id, Event::Released { job: r.job.clone() })?;
-                }
-            }
-            let dir = std::path::Path::new(&policy.pool).join(&r.slot);
-            if r.kind == JobKind::Work
-                && git::git(&dir, &["symbolic-ref", "-q", "--short", "HEAD"]).is_ok_and(|b| b == task.branch_name())
-            {
-                git::commit_all(&dir, &format!("WIP: {id} (stopped by the player)"))?;
-            }
+    store.locked(|writer| {
+        writer.check_landing(id)?;
+        let (_, state) = card_of(writer, id)?;
+        if let Some(r) = state.active_job() {
+            writer.resolve(r, Some(id))?;
+            Ok(())
+        } else {
+            writer.record(id, Event::Stopped { tokens: 0 })
         }
-        store.record(id, Event::Stopped { tokens })
     })
 }
 
