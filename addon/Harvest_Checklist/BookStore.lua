@@ -66,6 +66,12 @@ function Store.member(kind,id)
 	if not side[id] then side[id]=setmetatable({[kind]=id},personal) end
 	return side[id]
 end
+-- B.Add advances EntityRev for every personal observation, including object
+-- positions. Only positions on the catalogue entry itself need a separate check.
+function Store.entryRevision(e)
+	local npc = rawget(e, "npc")
+	return B.EntityRev(npc and "npc" or "object", npc or e.object), rawget(e, "positionRev")
+end
 local function join(kind,id,claim)
 	local side = kind=="npc" and "npcs" or "objects"
 	local e = catalogue[side][id]
@@ -2596,18 +2602,14 @@ do
 		Store.zoneWarmListeners[#Store.zoneWarmListeners + 1] = { name = name, fn = fn }
 	end
 	function Store.zoneWarmed()
-		local d = Store.during
-		return d and d.warmed == true or false
+		return not not (Store.during and Store.during.warmed)
 	end
+	-- Pin preallocation uses the completed warm pass, independent of later
+	-- list invalidations. Displayed places still resolve against live facts.
 	function Store.eachWarmedPlace(fn)
-		local map, d = Store.warmedMap, Store.during
-		if not (map and d and d.warmed) then return end
-		for _, e in ipairs(FX.forMap(map) or {}) do
-			if e.maps[map] then
-				local p, pending = resolvePlace(e, map, nil, false, false)
-				if p and not pending then fn(e, p) end
-			end
-		end
+		local d = Store.during
+		if not (d and d.warmed) then return end
+		for _, row in ipairs(d.warmed) do fn(row.e, row.placed, row.atlas) end
 	end
 	local function cacheRow(d, e, map, p, x, y)
 		if not x then
@@ -2646,14 +2648,13 @@ do
 	local function warmPlace(e, map, d)
 		local key = keyOf(e)
 		local row = d.rows[key]
-		if row and row.e == e and row.claim == e.claims and row.rev == e.positionRev then return end
+		if row and row.e == e and row.claim == e.claims and row.rev == e.positionRev then return row end
 		local o, waited = owner("zone"), {}
 		while Store.during == d and Store.warmedMap == map and C.Ready() and Store.mapsReady() do
 			o.lastPlace = nil
 			local _, pending, stale = resolvePlace(e, map, "zone", true, true)
 			if not (pending or stale) then
-				cacheRow(d, e, map, resolvePlace(e, map, nil, false, false))
-				return
+				return cacheRow(d, e, map, resolvePlace(e, map, nil, false, false))
 			end
 			local slot = o.lastPlace
 			if not slot or not jobs[slot] or waited[slot] then return end
@@ -2664,7 +2665,7 @@ do
 			coroutine.yield("park")
 		end
 	end
-	local function warmPace()
+	function Store.warmPace()
 		if spent() then coroutine.yield("frame") end
 	end
 	local function prewarmZone()
@@ -2674,22 +2675,29 @@ do
 		if existing and existing.id == d and existing.id2 == map and existing.parked and jobs[existing.waitingSlot] then return end
 		if Store.reuse("zone", "warm", Store.RANK.zone, d, map) then return end
 		local j = Store.want("zone", "warm", Store.RANK.zone, function()
+			local warmPace = Store.warmPace
 			C.Checkpoint.Slice(warmPace)
 			local entries = FX.posting("byMap", map, warmPace)
 			if entries then Store.retainProduct("zone", "byMap:" .. map, entries) end
-			-- Prewarm order from facts: Home/Services for the current zone first, then remaining zone entities.
+			-- Warm services before the remaining zone entries.
 			for _, warmer in ipairs(Store.zoneWarmers) do
 				warmer.fn(map, function(e) warmPlace(e, map, d) end)
 				warmPace()
 			end
+			local warmed = {}
 			for _, e in ipairs(entries or {}) do
 				warmPace()
-				if e.maps[map] then warmPlace(e, map, d) end
+				local row = e.maps[map] and warmPlace(e, map, d)
+				if row and row.placed then
+					local p = row.placed
+					if not p.reference and p.spots and p.spots[1] then row.atlas = Fmt.entryAtlas(e) end
+					warmed[#warmed + 1] = row
+				end
 			end
 			C.Checkpoint.Slice(nil)
 			return function()
 				if Store.during == d and Store.warmedMap == map then
-					d.warmed = true
+					d.warmed = warmed
 					if WC.StartupMark then WC.StartupMark("Zone places found", map) end
 					for _, l in ipairs(Store.zoneWarmListeners) do l.fn(map) end
 				end
