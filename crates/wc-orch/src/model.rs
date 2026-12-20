@@ -110,8 +110,8 @@ pub struct Roles {
     /// `codex`, `claude` or `agy` (Antigravity); `DEFAULT_WORKER` when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker: Option<String>,
-    /// The worker's model, one its catalog offers or another the CLI takes; the CLI's own default
-    /// when unset.
+    /// The worker's model, one its catalog offers or another the CLI takes; the catalog's default
+    /// (`Catalog::resolve`: Neon for agy, the CLI's own for the others) when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// The worker's effort, one its catalog takes; the catalog's default when unset.
@@ -120,7 +120,7 @@ pub struct Roles {
     /// The agent that reviews the branch after it passes its checks; no review when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reviewer: Option<String>,
-    /// The reviewer's model; the CLI's own default when unset.
+    /// The reviewer's model; the catalog's default (as `model`) when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_model: Option<String>,
     /// The reviewer's effort; the catalog's default when unset.

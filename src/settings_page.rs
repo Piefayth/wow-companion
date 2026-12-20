@@ -165,18 +165,20 @@ fn now() -> Running {
     }
 }
 
+/// The slot's model is the one it runs (`Catalog::resolve`: an unset model is the catalog's default).
 fn agent_status(file: &Settings, wire: &str, fallback: &str) -> Msg {
     let saved = conversation::selection(file, wire);
-    let model = saved.model.unwrap_or_default();
-    let mut agent = Msg::table().text("slot", wire).text("cli", saved.cli)
-        .text("model", model).text("full", saved.model_or(fallback).unwrap_or_default());
-    if let Some(e) = conversation::catalogs().find(|e| e.cli == saved.cli) {
-        let runs = e.resolve(Some(model));
-        let effort = e.effort(Some(model), saved.effort).unwrap_or_default();
-        agent = agent.text("label", e.label).text("icon", e.icon).text("short", e.model(runs).unwrap_or(runs))
-            .int("rank", agent_catalog::rank(effort)).texts("efforts", offered(e, model));
-        if !e.efforts(Some(model)).is_empty() { agent = agent.text("effort", effort); }
-    }
+    let Some(e) = conversation::catalogs().find(|e| e.cli == saved.cli) else {
+        let model = saved.model.unwrap_or_default();
+        return Msg::table().text("slot", wire).text("cli", saved.cli).text("model", model).text("full", model);
+    };
+    let model = e.resolve(saved.model);
+    let full = saved.model_or(fallback).filter(|m| !m.is_empty()).unwrap_or(model);
+    let effort = e.effort(Some(model), saved.effort).unwrap_or_default();
+    let mut agent = Msg::table().text("slot", wire).text("cli", saved.cli).text("model", model).text("full", full)
+        .text("label", e.label).text("icon", e.icon).text("short", e.model(model).unwrap_or(model))
+        .int("rank", agent_catalog::rank(effort)).texts("efforts", offered(e, model));
+    if !e.efforts(Some(model)).is_empty() { agent = agent.text("effort", effort); }
     agent
 }
 
@@ -466,6 +468,26 @@ mod tests {
         assert!(!active.contains("effort = ") && active.contains("rank = 0"), "{active}");
     }
 
+    /// A slot with no saved model shows, offers and accepts the model it runs, the catalog's
+    /// default, as its menu's one row for it.
+    #[test]
+    fn an_unset_model_is_the_catalogs_default_everywhere() {
+        let agy = conversation::catalogs().find(|e| !e.default_model.is_empty()).unwrap();
+        let mut file = Settings::default();
+        file.set("agent_cli_main", agy.cli);
+        let active = agent_status(&file, "main", "").lua();
+        let label = agy.model(agy.default_model).unwrap();
+        for (key, value) in [("model", agy.default_model), ("full", agy.default_model), ("short", label), ("effort", agy.default_effort.unwrap())] {
+            assert!(active.contains(&format!("{key} = {value:?}")), "{active}");
+        }
+        let low = agy.efforts[0];
+        for value in [format!("{} - {low}", agy.cli), format!("{} {} {low}", agy.cli, agy.default_model)] {
+            let mut file = file.clone();
+            set_conversation(&mut file, "agent_cli_main", &value).unwrap();
+            assert!(agent_status(&file, "main", "").lua().contains(&format!("effort = {low:?}")));
+        }
+    }
+
     #[test]
     fn switching_engines_is_atomic_and_rejects_unknown_values() {
         let mut file = Settings::default();
@@ -585,7 +607,7 @@ fn set_agent(file: &mut Settings, key: &str, value: &str) -> Result<(), String> 
     let model = if model == "-" { "" } else { model };
     let effort = if effort == "-" { "" } else { effort };
     let saved = conversation::selection(file, wire);
-    if !(saved.cli == cli && saved.model == Some(model)) && e.model(model).is_none() { return Err(invalid()); }
+    if !(saved.cli == cli && saved.model == Some(model)) && e.model(e.resolve(Some(model))).is_none() { return Err(invalid()); }
     e.check(Some(model), Some(effort)).map_err(|_| invalid())?;
     let switching = saved.cli != cli;
     file.set(key, cli);

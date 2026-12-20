@@ -45,7 +45,7 @@
 //!   its model ID (`agent_catalog::Catalog::args`). The player's own agy settings, rules and configured MCP servers are not kept
 //!   out of the process (no flag does it); its MCP tools are not the agent's (above).
 //! - The model, unless `agent_model_<conversation>` (or `think_<conversation>` during
-//!   thinking) names one, is agy's own default.
+//!   thinking) names one, is the catalog's default, Neon (`Catalog::resolve`).
 
 use std::{fs, io, io::Read as _, process::Command};
 
