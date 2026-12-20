@@ -541,9 +541,9 @@ end
 -- item itself.
 local BID_ICON = [[Interface\Icons\INV_Misc_Coin_04]]
 local bidsPlace = K.bidsPlace or { id = "bids", title = "Bids", empty = "None", icon = function() return BID_ICON end }
-function bidsPlace.head()
+function bidsPlace.head(t)
 	local read = T().Bids(house())
-	return gold(), read and ago(read.at) or "never read"
+	return gold(), read and read.at and t.Ago(read.at) or "never read"
 end
 local bidID, bidItem, bidHouse, bidOrder
 function bidsPlace.verbs()
@@ -569,8 +569,7 @@ function bidsPlace.panel(t, item)
 	if not b then return t:Lines({}) end
 	if b.ended then return t:Lines({ { text = "Outbid" } }) end
 	if b.unseen then
-		-- a bid of the record the house's list does not name: its sum and age, and that no more is known
-		return t:Lines({ { text = "Your bid", value = b.bid and money(b.bid) or WC.Style.UNKNOWN }, { text = "Made", value = ago(b.at) },
+		return t:Lines({ { text = "Your bid", value = b.bid and money(b.bid) or WC.Style.UNKNOWN }, { text = "Made", value = b.at and t.Ago(b.at) or "never read" },
 			{ text = "Outcome", value = "not seen" } })
 	end
 	if open() and not b.mine then
@@ -607,17 +606,17 @@ local function scanWords()
 	return mine
 end
 local function scan() Mk().Scan() end
+local function scanAction(why) return { words = "Scan", secure = true, fn = scan, cant = why } end
 function counter.verbs()
 	return { { label = "Refresh", disabled = not open() and "At the auction house" or nil, run = function()
 		T().AskOwned()
 		T().AskBids()
 	end } }
 end
-function counter.head()
-	-- away from the house, the age of its newest read, whoever made it (which house, and that it is
-	-- open, is the band's house light: Market's banner)
+function counter.head(t)
+	if open() then return gold() end
 	local any = Mk().Latest(house())
-	return gold(), not open() and (any and ago(any.taken) or "never") or nil
+	return gold(), any and t.Ago(any.taken) or "never"
 end
 -- a scan being read: how far along, in Market's stages (its listings, its gear's links, its records);
 -- asked and not answered yet, said so on an empty bar
@@ -629,7 +628,7 @@ function counter.progress()
 	end
 	if done then return done, total, nil, stage, stages end
 end
-function counter.items()
+function counter.items(t)
 	-- Count all stock, including items still waiting for a price.
 	frontPlan = WC.AuctionPlan()
 	local post, about, checking, failed, unpriced, held = 0, 0, 0, 0, 0, 0
@@ -646,14 +645,14 @@ function counter.items()
 	if failed > 0 then sells[#sells + 1] = ("%d no answer"):format(failed) end
 	if unpriced > 0 then sells[#sells + 1] = ("%d no price"):format(unpriced) end
 	if held > 0 then sells[#sells + 1] = ("%d held back"):format(held) end
-	local posts, active = B.PostSummary(house())
+	local posts, active = B.PostSummary(house(), t.Ago)
 	-- the player's records (Posts, Bids, Inbox) open to read anywhere; Sell and Buy only at the house and
 	-- Send only at a mailbox (the player, 2026-12-08: away "a bunch of labels just change to 'not here'";
 	-- an item looked up away is the Compendium's): away they are dim doors, saying where they open, as
 	-- is Scan when it cannot scan (dim: no stop, no click)
 	local box, atHouse = WC.Mail.Open(), open()
 	local out = { WC.Row.Command { key = "scan", name = "Scan", label = "AT THE HOUSE",
-		icon = { file = [[Interface\Icons\INV_Misc_Spyglass_02]] }, detail = scanWords(), action = { words = "Scan", secure = true, fn = scan, cant = select(2, Mk().CanScan()) } } }
+		icon = { file = [[Interface\Icons\INV_Misc_Spyglass_02]] }, detail = scanWords(), action = scanAction(select(2, Mk().CanScan())) } }
 	out[#out + 1] = WC.Row.Door { key = "selling", name = "Sell", detail = not atHouse and AWAY or #sells > 0 and table.concat(sells, ", ") or "none",
 		right = atHouse and post > 0 and money(about) or nil, icon = { file = SELLING_ICON }, dest = atHouse and { place = selling } or nil, disabled = not atHouse }
 	out[#out + 1] = WC.Row.Door { key = "yours", name = "Posts", detail = posts,
@@ -674,7 +673,7 @@ function counter.items()
 	local MP = WC.MailPlaces
 	if MP then
 		out[#out + 1] = WC.Row.Door { key = "inbox", name = "Inbox", label = "AT THE MAILBOX", icon = { file = COLLECT_ICON }, dest = { place = MP.inbox },
-			detail = MP.inbox.summary() }
+			detail = MP.inbox.summary(t.Ago) }
 		out[#out + 1] = WC.Row.Door { key = "send", name = "Send", icon = { file = [[Interface\Icons\INV_Letter_17]] }, dest = box and { place = MP.send } or nil, disabled = not box,
 			detail = MP.send.summary() }
 	end
@@ -754,6 +753,7 @@ end
 -- the day itself, never by an age's words ("35 h ago" and "2 d ago" were one day in two lines, the
 -- player, 2026-12-06), each saying how many of its reads were hourly and how many scans. It lists
 -- every read there is a record of (Market's Reads): a list named READS that left some out was untrue.
+local scanDay
 function behind.scan(lines)
 	-- two tables on the same columns: when (a day, or today the time of day), whose (today's reads), the
 	-- hourly reads and the scans of an earlier day, each count under its title; today's items stand
@@ -763,6 +763,7 @@ function behind.scan(lines)
 	lines[#lines + 1] = { text = "TODAY", kind = "head", cols = { nil, nil, nil, "items" } }
 	local reads = Mk().Reads(house())
 	local today, older = dayOf(time()), {}
+	scanDay = today
 	for _, r in ipairs(reads) do
 		local day = dayOf(r.taken)
 		if day == today then
@@ -918,10 +919,10 @@ function behind.buying(lines)
 	layRuns(lines, { { label = "BOUGHT THIS VISIT", items = X.boughtThisVisit(), pictured = true,
 		line = function(t) return itemLine(t.id, nil, t.units or 1, money(t.total)) end } })
 end
-function behind.inbox(lines)
+function behind.inbox(lines, t)
 	local letters, more, at, status = WC.Mail.Letters()
 	if status == "new" or not letters or #letters == 0 then
-		lines[1] = { text = WC.MailPlaces.inbox.summary(), kind = "dim" }
+		lines[1] = { text = WC.MailPlaces.inbox.summary(t.Ago), kind = "dim" }
 		return
 	end
 	lines.striped, lines.cols = true, { { title = "from" } }
@@ -931,8 +932,9 @@ function behind.inbox(lines)
 	if more > 0 then lines[1].value = ("%d of %d loaded"):format(#letters, #letters + more) end
 end
 function counter.panel(t, item)
+	scanDay = nil
 	local lines = {}
-	if item and behind[item.key] then behind[item.key](lines) end
+	if item and behind[item.key] then behind[item.key](lines, t) end
 	t:Lines(lines)
 end
 
@@ -944,7 +946,7 @@ if WC.Window and WC.Window.AddTab and not K.counter then
 		-- what the tab's places show changes with the plans, the purchases and posts, the reads, the
 		-- house, the mail, the bags (Sell's rows) and the gold
 		local tool = WC.ToolPage(p, counter, "Counter",
-			{ "INPUT_MODE", "AUCTION_PLAN_CHANGED", "AH_BUY", "AH_BOUGHT", "AH_LOOK", "AH_BIDS", "AH_CANCEL", "AUCTION_POSTED", "AUCTION_POST_ENDED", "AUCTION_POST", "MARKET_SCAN",
+			{ "AUCTION_PLAN_CHANGED", "AH_BUY", "AH_BOUGHT", "AH_LOOK", "AH_BIDS", "AH_CANCEL", "AUCTION_POSTED", "AUCTION_POST_ENDED", "AUCTION_POST", "MARKET_SCAN",
 				"MAIL_CHANGED", "MAIL_TAKE", "MAIL_SEND", "MAIL_COMMAND", "AH_OWNED", "MARKET_SCAN_STATE" },
 			{ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "OWNED_AUCTIONS_UPDATED", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "MAIL_INBOX_UPDATE", "PLAYER_MONEY",
 				"BAG_UPDATE_DELAYED", "COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED", "AUCTION_HOUSE_THROTTLED_SYSTEM_READY",
@@ -989,8 +991,20 @@ if WC.Window and WC.Window.AddTab and not K.counter then
 	end, { combat = true })
 end
 
--- Update the displayed countdown each second. Crossing the availability boundary
--- redraws the list so its cursor and command surface move together.
+-- Check the countdown on return as well as each visible second. Only a change
+-- in availability moves the cursor and rebuilds the command surface.
+function counter.stale(tool)
+	if scanDay and scanDay ~= dayOf(time()) then return true end
+	local it = tool.items[tool.list:Find(tool.items, "scan")]
+	local words, why = scanWords(), select(2, Mk().CanScan())
+	if (why == nil) ~= (it.action.cant == nil) then return true end
+	if words ~= it.detail or why ~= it.action.cant then
+		it.action = scanAction(why)
+		it.detail = words
+		local row = tool.list:RowOf(it.ident)
+		if row then row:SetLines(it.name, words) end
+	end
+end
 local since = 0
 WC.KeptUpdate("AuctionCounter", function(_, elapsed)
 	local tool = X.Tool()
@@ -998,22 +1012,6 @@ WC.KeptUpdate("AuctionCounter", function(_, elapsed)
 	if since < 1 then return end
 	since = 0
 	if not (tool and tool.page.scroll:IsVisible()) then return end
-	if X.Expired(time()) then tool:Later() end
-	if tool:Top() ~= counter then return end
-	for _, it in ipairs(tool.items or {}) do
-		if it.key == "scan" then
-			local words = scanWords()
-			local _, why = Mk().CanScan()
-			if (why == nil) ~= (it.action.cant == nil) then return tool:Later() end
-			if words ~= it.detail or why ~= it.action.cant then
-				-- Replace the displayed terms together. The source spec stays a snapshot.
-				it.action = { words = "Scan", secure = true, fn = scan, cant = why }
-				it.detail = words
-				local row = tool.list:RowOf(it.ident)
-				if row then row:SetLines(it.name, words) end
-			end
-			return
-		end
-	end
+	if X.Expired(time()) or tool:Top() == counter and counter.stale(tool) then tool:Later() end
 end)
 

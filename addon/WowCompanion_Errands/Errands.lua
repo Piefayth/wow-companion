@@ -447,12 +447,10 @@ end
 E.OnChanged(drawPins)
 
 -- the agent's calls ------------------------------------------------------------------
--- the list holding it, its index there, the errand
 local function find(what)
-	for _, list in ipairs(E.Lists()) do
-		for i, e in ipairs(list) do
-			if e.id == what or (type(what) == "string" and e.text:lower():find(what:lower(), 1, true)) then return list, i, e end
-		end
+	local text = type(what) == "string" and what:lower()
+	for i, e in ipairs(E.All()) do
+		if e.id == what or (text and e.text:lower():find(text, 1, true)) then return e, i end
 	end
 end
 local function checkPlan(e)
@@ -510,7 +508,7 @@ function E.Add(e)
 	local item = E.Insert({ added = time(), text = e.text, note = e.note, place = e.place,
 		done = e.done,
 		plan = e.plan, step = e.step, after = e.after, needs = e.needs, due = e.due,
-		everyone = e.everyone and true or nil }, e.everyone)
+		everyone = e.everyone and true or nil })
 	invalidate(item)
 	E.Resolve(item)
 	E.RouteChanged(item.plan)
@@ -518,9 +516,9 @@ function E.Add(e)
 	return item.id
 end
 function E.Remove(what)
-	local list, i = find(what)
-	if not list then return nil, "no errand like " .. tostring(what) end
-	local e = table.remove(list, i)
+	local e, i = find(what)
+	if not e then return nil, "no errand like " .. tostring(what) end
+	E.Delete(i)
 	forget(e)
 	invalidate(e)
 	if WC.Aim.Holds("errands", e.id) then WC.Aim.Release("errands") end
@@ -529,7 +527,7 @@ function E.Remove(what)
 	return true
 end
 function E.Edit(what, fields)
-	local _, _, e = find(what)
+	local e = find(what)
 	if not e then return nil, "no errand like " .. tostring(what) end
 	if type(fields) ~= "table" then return nil, "nothing to change" end
 	local why = checkPlace(fields.place) or checkDue(fields.due)
@@ -595,18 +593,17 @@ local function sweep()
 end
 -- A saved macro has no terms the errand can safely act on. Drop open orders in that shape.
 local function dropMacroTerms()
-	for _, list in ipairs(E.Lists()) do
-		for i = #list, 1, -1 do
-			local e = list[i]
-			local d = e.done or {}
-			local stale = e.press
-				or d.posted and not (num(d.posted.each) and num(d.posted.length))
-			if stale and not e.doneAt then
-				forget(e)
-				invalidate(e)
-				table.remove(list, i)
-				WC.Say(("Errand dropped, its terms were a macro's (add it again): %s"):format(e.text))
-			end
+	local list = E.All()
+	for i = #list, 1, -1 do
+		local e = list[i]
+		local d = e.done or {}
+		local stale = e.press
+			or d.posted and not (num(d.posted.each) and num(d.posted.length))
+		if stale and not e.doneAt then
+			forget(e)
+			invalidate(e)
+			E.Delete(i)
+			WC.Say(("Errand dropped, its terms were a macro's (add it again): %s"):format(e.text))
 		end
 	end
 end

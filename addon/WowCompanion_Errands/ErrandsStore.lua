@@ -64,22 +64,30 @@ function E.InvalidatePlan(plan, everyone)
 	end
 end
 
--- this character's errands and the account's, as one list
+-- Read-only membership, character first. Edits and completions change the records
+-- in place. Appends grow the total, and a deletion invalidates even if an append
+-- restores the old count before the next read.
+local combined, character, shared
 function E.All()
+	local mine, theirs = store().items, account().items
+	if character == mine and shared == theirs and combined and #combined == #mine + #theirs then return combined end
 	local out = {}
-	for _, list in ipairs({ store().items, account().items }) do
-		for _, e in ipairs(list) do out[#out + 1] = e end
-	end
+	for i, e in ipairs(mine) do out[i] = e end
+	for i, e in ipairs(theirs) do out[#mine + i] = e end
+	combined, character, shared = out, mine, theirs
 	return out
 end
-function E.Lists()
-	return { store().items, account().items }
+function E.Delete(i)
+	combined = nil
+	local mine = store().items
+	if i <= #mine then return table.remove(mine, i) end
+	return table.remove(account().items, i - #mine)
 end
-function E.Insert(item, everyone)
+function E.Insert(item)
 	local db = WowCompanionErrandsDB
 	db.next = (db.next or 1) + 1
 	item.id = db.next - 1
-	local list = everyone and account().items or store().items
+	local list = item.everyone and account().items or store().items
 	list[#list + 1] = item
 	return item
 end
