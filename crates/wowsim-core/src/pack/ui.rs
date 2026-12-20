@@ -85,10 +85,7 @@ pub(super) struct Sources {
 
 impl Sources {
     pub(super) fn load() -> Result<Self> {
-        let local = crate::offline::addon()
-            .parent()
-            .unwrap()
-            .join("docs/wow-ui-source");
+        let local = super::worktree().join("docs/wow-ui-source");
         let root = if local.join(ADDONS).is_dir() {
             local
         } else {
@@ -126,15 +123,92 @@ impl Sources {
     }
 }
 
-pub(super) const OUTPUTS: [&str; 4] = ["enums.json", "font_objects.json", "fonts.lua", SOURCE];
+const SECRETS: &str = "secrets.json";
+pub(super) const OUTPUTS: [&str; 5] = ["enums.json", "font_objects.json", "fonts.lua", SOURCE, SECRETS];
+
+fn secrets() -> crate::lua_ffi::Result<&'static V> {
+    use std::sync::LazyLock;
+    static RULES: LazyLock<std::result::Result<V, String>> = LazyLock::new(|| {
+        let load = || -> Result<V> {
+            let path = super::cache_dir()?.join(SECRETS);
+            Ok(serde_json::from_slice(&crate::record::read_addon(&path)?)?)
+        };
+        load().map_err(|e| e.to_string())
+    });
+    RULES.as_ref().map_err(|e| crate::lua_ffi::Error(e.clone()))
+}
+
+// Keep the declaration index outside the snapshotted Lua heap. Each client
+// only needs the rules for installed APIs and the structures they return.
+pub(super) unsafe extern "C-unwind" fn declaration(l: *mut crate::lua_ffi::lua_State) -> i32 {
+    use crate::lua_ffi as ffi;
+    unsafe {
+        ffi::callback(l, |l| {
+            let mut value = secrets().map_err(|e| e.0)?;
+            for i in 1..=ffi::lua_gettop(l) {
+                let key = ffi::arg_string(l, i)?;
+                let Some(child) = value.get(key) else { return Ok(0) };
+                value = child;
+            }
+            ffi::push_json(l, value);
+            Ok(1)
+        })
+    }
+}
+
+#[test]
+fn secret_annotations_follow_blizzard() -> Result<()> {
+    let rules = secrets()?;
+    let mut counts = BTreeMap::new();
+    for path in Sources::load()?.docs {
+        let text = fs::read_to_string(path)?;
+        for line in text.lines().map(str::trim) {
+            if let Some((name, value)) = line.split_once(" = ") {
+                if name.starts_with("SecretWhen") && value == "true," {
+                    *counts.entry(name.to_owned()).or_insert(0usize) += 1;
+                } else if name == "SecretArguments" {
+                    *counts.entry(value.trim_matches([',', '"']).to_owned()).or_default() += 1;
+                }
+            }
+            if line.contains(" NeverSecret = true") {
+                *counts.entry("NeverSecret".into()).or_default() += 1;
+            }
+        }
+    }
+    let mut actual = BTreeMap::<String, usize>::new();
+    fn entries(v: &V) -> impl Iterator<Item = &V> { v.as_object().unwrap().values() }
+    for rule in entries(&rules["functions"]).chain(entries(&rules["methods"]))
+        .flat_map(entries).chain(entries(&rules["events"])) {
+        if let Some(args) = rule["args"].as_str() {
+            *actual.entry(args.to_owned()).or_default() += 1;
+        }
+        for key in rule["when"].as_array().into_iter().flatten() {
+            let name = key.as_str().unwrap();
+            if name.starts_with("SecretWhen") {
+                *actual.entry(name.to_owned()).or_default() += 1;
+            }
+        }
+        *actual.entry("NeverSecret".into()).or_default() +=
+            rule["public"].as_array().map_or(0, Vec::len)
+            + rule["results"].as_array().into_iter().flatten().filter(|v| **v == false).count();
+    }
+    *actual.get_mut("NeverSecret").unwrap() += entries(&rules["structures"])
+        .flat_map(entries).filter(|v| **v == false).count();
+    assert_eq!(counts, actual);
+    Ok(())
+}
 
 pub(super) fn extract(ui: &Sources, dir: &Path) -> Result<()> {
-    let [enums_path, objects_path, scripts_path, source_path] = OUTPUTS.map(|name| dir.join(name));
+    let [enums_path, objects_path, scripts_path, source_path, secrets_path] = OUTPUTS.map(|name| dir.join(name));
     fs::write(
         source_path,
         ui.root.to_str().ok_or("non-UTF8 UI source path")?,
     )?;
-    let mut sim = crate::offline::simulator()?;
+    // The game API is built from these declarations. Extraction needs only Lua.
+    let mut sim = crate::vm::Simulator::runtime(
+        crate::tree::Tree::new(0, 0, crate::text::Fonts::default()),
+        crate::assets::Assets::default(),
+    )?;
     let engine: V = serde_json::from_str(include_str!("forever_1601_engine_data.json"))?;
     sim.call_host_chunk_json(include_str!("documentation.lua"), "@documentation", &engine)?;
     for path in &ui.docs {
@@ -146,6 +220,8 @@ pub(super) fn extract(ui: &Sources, dir: &Path) -> Result<()> {
     }
     let enums = sim.eval_json("return Documentation()", "@enums", &V::Null)?;
     fs::write(enums_path, serde_json::to_vec(&enums)?)?;
+    let rules = sim.eval_json("return SecretRules()", "@secrets", &V::Null)?;
+    fs::write(secrets_path, serde_json::to_vec(&rules)?)?;
     let mut objects = vec![];
     let mut scripts = String::new();
     for file in &ui.fonts {

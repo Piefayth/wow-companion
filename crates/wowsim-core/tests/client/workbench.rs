@@ -268,7 +268,7 @@ impl Workbench<'_, '_, '_> {
         self.go("compendium:home");
         let normal = self.frame();
         self.post("combat", json!({"combat":true}));
-        assert!(self.main.sim.tree().world.combat);
+        self.main.sim.exec("assert(InCombatLockdown())").unwrap();
         assert!(self.frame() != normal);
         self.post("combat", json!({"combat":false}));
         for (size, w) in [("small", 560), ("medium", 760), ("large", 980)] {

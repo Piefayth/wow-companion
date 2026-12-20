@@ -3,14 +3,19 @@ pub mod arrow;
 pub mod reload;
 use crate::{assets::Assets, lua_ffi::Result, text::Fonts, tree::Tree, vm::Simulator};
 use serde_json::{Value, json};
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::LazyLock,
+};
 
 pub fn addon() -> &'static Path {
-    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../addon"))
+    static ADDON: LazyLock<PathBuf> = LazyLock::new(|| crate::pack::worktree().join("addon"));
+    &ADDON
 }
 
 pub fn simulator() -> Result<Simulator> {
-    Simulator::new(
+    crate::pack::simulator(
         Tree::new(1280, 800, Fonts::default()),
         Assets::default(),
         &[],
