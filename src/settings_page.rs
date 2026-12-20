@@ -165,7 +165,9 @@ fn now() -> Running {
     }
 }
 
-/// The slot's model is the one it runs (`Catalog::resolve`: an unset model is the catalog's default).
+/// A slot's `model` is its catalog row's ID, the saved model resolved by `Catalog::resolve` (an
+/// unset one is the catalog's default, `""` for an engine whose default is the CLI's own) or a
+/// custom ID as saved; `full` names what it launches, the companion's fallback for an unset Claude.
 fn agent_status(file: &Settings, wire: &str, fallback: &str) -> Msg {
     let saved = conversation::selection(file, wire);
     let Some(e) = conversation::catalogs().find(|e| e.cli == saved.cli) else {
@@ -190,8 +192,7 @@ fn offered(e: &conversation::Catalog, model: &str) -> Vec<String> {
     auto.into_iter().chain(takes.iter().map(|s| s.to_string())).collect()
 }
 
-/// The catalog describes the choices once. Each slot also carries its raw model
-/// (including a custom ID) and the effective model when the default is known.
+/// The catalog describes the choices once; each slot carries its own (`agent_status`).
 fn conversations(settings: Msg, file: &Settings, roster: &Roster, fallback: &str) -> Msg {
     let catalog = conversation::catalogs().map(|e| {
         let models = e.models.iter()
