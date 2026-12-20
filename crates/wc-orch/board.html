@@ -34,6 +34,16 @@
   }
   @media (hover: hover) { button:hover { border-color: #3a4659; } }
   button:disabled { opacity: .5; cursor: progress; }
+  /* A press shows on touch-down (iOS needs the touchstart listener in the script); aria-busy marks a press still being carried out. */
+  button:active:not(:disabled) { transform: scale(.96); filter: brightness(1.3); }
+  .card:active:not(:has(button:active, textarea:active)), .row:active:not(:has(button:active)) { background: #1f2631; }
+  button[aria-busy=true] { opacity: 1; color: transparent; position: relative; }
+  [aria-busy=true]::after {
+    content: ""; position: absolute; inset: 0; margin: auto; width: 16px; height: 16px; border-radius: 50%;
+    border: 2px solid var(--faint); border-top-color: var(--text); animation: spin .7s linear infinite;
+  }
+  .loading { position: relative; min-height: 96px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
   button.primary { background: #1e3a5f; border-color: #2f5b8f; }
   button.ok { background: #163b2d; border-color: #25664b; color: var(--green-t); }
   button.danger { background: none; border-color: #6a3039; color: #ffb3b3; }
@@ -1611,13 +1621,36 @@ async function saveBrief(ev, id) {
 
 async function openCard(id, keepDraft) {
   const modal = document.getElementById('sheet');
+  // A new open shows the sheet at once; the loading marker names the open it belongs to, so a dismissed or replaced one is dropped.
+  const fresh = openCardId !== id;
+  const marker = `[data-loading="${CSS.escape(id)}"]`;
+  if (fresh) {
+    settingsOpen = false;
+    openCardId = null;
+    const known = STATE.cards.find(x => x.task.id === id);
+    showSheet(known ? known.task.title : id, `<div class="loading" aria-busy="true" data-loading="${esc(id)}"></div>`);
+  }
+  const stale = () => fresh && !(modal.open && modal.querySelector(marker));
   const draft = keepDraft && openCardId === id ? modal.querySelector('.grant textarea')?.value ?? null : null;
   const briefForm = keepDraft && openCardId === id ? modal.querySelector('#briefEdit:not([hidden])') : null;
   const briefDraft = briefForm ? { title: briefForm.elements.title.value, brief: briefForm.elements.brief.value } : null;
-  const res = await fetch('/api/card/' + encodeURIComponent(id));
+  let res, data;
+  try {
+    res = await fetch('/api/card/' + encodeURIComponent(id));
+    if (res.ok) data = await res.json();
+  } catch (e) {
+    if (stale()) return;
+    if (fresh) modal.close();
+    toast(`Could not load ${id}: ${e.message}`, 'err');
+    return;
+  }
+  if (stale()) return;
   if (res.status === 401) { location.reload(); return; }
-  if (!res.ok) { toast(`Could not load ${id} (${res.status})`, 'err'); return; }
-  const data = await res.json();
+  if (!res.ok) {
+    if (fresh) modal.close();
+    toast(`Could not load ${id} (${res.status})`, 'err');
+    return;
+  }
   const t = data.task, s = data.state;
   const c = { ...(STATE.cards.find(x => x.task.id === t.id) || { column: null, spent: {} }), task: t, state: s, produced: data.produced, gates: data.gates };
   const byId = cardsById(STATE.cards);
@@ -1737,25 +1770,33 @@ async function saveRoles(ev, url) {
   await postAction(url, roles, f.querySelector('button'));
 }
 
-async function postAction(url, body, btn, keepOpen = false) {
-  if (btn) btn.disabled = true;
+// The pressed button stays busy until its work, including the refreshed board, is done.
+async function whileBusy(btn, work) {
+  if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
   try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: body ? JSON.stringify(body) : '{}'
-    });
-    if (res.status === 401) { location.reload(); return false; }
-    if (!res.ok) { toast(`${url} failed: ${await errText(res)}`, 'err'); return false; }
-    if (!keepOpen && btn && btn.closest('dialog')) btn.closest('dialog').close();
-    await refresh();
-    return true;
-  } catch (e) {
-    toast(`${url} failed: ${e.message}`, 'err');
-    return false;
+    return await work();
   } finally {
-    if (btn) btn.disabled = false;
+    if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); }
   }
+}
+function postAction(url, body, btn, keepOpen = false) {
+  return whileBusy(btn, async () => {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: body ? JSON.stringify(body) : '{}'
+      });
+      if (res.status === 401) { location.reload(); return false; }
+      if (!res.ok) { toast(`${url} failed: ${await errText(res)}`, 'err'); return false; }
+      if (!keepOpen && btn && btn.closest('dialog')) btn.closest('dialog').close();
+      await refresh();
+      return true;
+    } catch (e) {
+      toast(`${url} failed: ${e.message}`, 'err');
+      return false;
+    }
+  });
 }
 async function stopCard(id, btn) {
   if (!confirm(`Stop ${id}?\n\nIts job and everything it started are killed, and the card is parked.`)) return;
@@ -1871,27 +1912,25 @@ async function submitAdd(btn, parked = false) {
   const notes = document.getElementById('addNotes').value.trim();
   if (!title) { document.getElementById('addTitle').focus(); return; }
   const player = document.getElementById('addPlayerOk').checked;
-  const staged = [];
-  if (stagedAdd.length) {
-    if (btn) btn.disabled = true;
+  const ok = await whileBusy(btn, async () => {
+    const staged = [];
     try {
       for (const it of stagedAdd) {
         const att = await uploadImage('/api/attach', it.file);
-        if (!att) return;
+        if (!att) return false;
         staged.push(att.name);
       }
     } catch (e) {
       toast(e.message, 'err');
-      if (btn) btn.disabled = false;
-      return;
+      return false;
     }
-  }
-  const body = { title, priority, notes };
-  if (player) body.player = true;
-  if (staged.length) body.staged = staged;
-  if (stagedBlockers.length) body.depends_on = stagedBlockers;
-  if (parked) body.parked = true;
-  const ok = await postAction('/api/enqueue', body, btn);
+    const body = { title, priority, notes };
+    if (player) body.player = true;
+    if (staged.length) body.staged = staged;
+    if (stagedBlockers.length) body.depends_on = stagedBlockers;
+    if (parked) body.parked = true;
+    return postAction('/api/enqueue', body, null);
+  });
   if (!ok) return;
   document.getElementById('addTitle').value = '';
   document.getElementById('addNotes').value = '';
@@ -1936,18 +1975,17 @@ async function uploadCardFiles(files) {
 }
 async function detachCardImage(id, name, btn) {
   if (!confirm(`Remove ${name}?`)) return;
-  if (btn) btn.disabled = true;
-  try {
-    const res = await fetch(`/api/detach/${encodeURIComponent(id)}/${encodeURIComponent(name)}`, { method: 'POST' });
-    if (res.status === 401) { location.reload(); return; }
-    if (!res.ok) { toast(await errText(res), 'err'); return; }
-    await refresh();
-    if (openCardId === id) await openCard(id, true);
-  } catch (e) {
-    toast(`Remove failed: ${e.message}`, 'err');
-  } finally {
-    if (btn) btn.disabled = false;
-  }
+  await whileBusy(btn, async () => {
+    try {
+      const res = await fetch(`/api/detach/${encodeURIComponent(id)}/${encodeURIComponent(name)}`, { method: 'POST' });
+      if (res.status === 401) { location.reload(); return; }
+      if (!res.ok) { toast(await errText(res), 'err'); return; }
+      await refresh();
+      if (openCardId === id) await openCard(id, true);
+    } catch (e) {
+      toast(`Remove failed: ${e.message}`, 'err');
+    }
+  });
 }
 function bindDropZone(el, canDrop, onFiles) {
   el.addEventListener('dragover', ev => {
@@ -1995,6 +2033,8 @@ function connectSSE() {
     setTimeout(connectSSE, 2000);
   };
 }
+// iOS Safari applies :active on touch only when a touchstart listener exists.
+document.addEventListener('touchstart', () => {}, { passive: true });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 const LINK = new URLSearchParams(location.hash.slice(1));
 if (LINK.get('tab')) pickedTab = LINK.get('tab');
