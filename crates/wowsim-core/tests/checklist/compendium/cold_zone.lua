@@ -49,10 +49,18 @@ for frame = 1, 200 do
         end
     end
     shown = now
+    if #now == 1 and now[1] == "pending" then
+        assert(u.model.placeholder, "loading fact reported content")
+        assert(not u.motion:IsActive() and u.shift:GetAlpha() == 1, "loading fact started a slide")
+    end
     if #rows.stops() > 0 then
         if not firstFrame then
             firstFrame, firstShown = frame, #now
+            assert(not u.model.placeholder, "partial zone rows are readable")
             assert(rows.selected() == 1 and nav:Top().cursor == rows.ident(1), "first paint selects stop 1")
+            assert(u.motion:IsActive() and u.shift.ox > 0, "first readable zone rows did not slide in")
+        elseif frame >= firstFrame + 3 then
+            assert(not u.motion:IsActive() and u.shift.ox == 0, "later zone rows restarted the slide")
         end
         if not pressed and #rows.stops() >= 2 then
             local second = rows.ident(2)

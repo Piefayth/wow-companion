@@ -37,8 +37,15 @@ function Fmt.wide(map)
 	end
 	return w
 end
--- Canonical inline loading dingo for Context B (single pending value inside a known layout).
 Fmt.PENDING = "…"
+
+-- A page can still be waiting after it has rows to read. Only the
+-- loading fact in place of those rows makes it a placeholder.
+function Fmt.placeholder(model)
+	model.placeholder = true
+	model.items[#model.items + 1] = { key = "pending", kind = "fact", name = Fmt.PENDING, quiet = true }
+	return model
+end
 
 -- Pages and cached sections record wanted IDs; per-ID arrival sequence numbers invalidate only awaited caches.
 Fmt.arrivedSeq = (Fmt.arrivedSeq or 0) + 1
