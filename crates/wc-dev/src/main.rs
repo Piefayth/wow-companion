@@ -14,6 +14,9 @@ macro_rules! re {
 mod addons;
 mod api;
 mod bindings;
+#[cfg(test)]
+#[path = "../build-cache/tests.rs"]
+mod build_cache;
 mod clock;
 mod contain;
 mod coverage;

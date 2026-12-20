@@ -3,7 +3,7 @@
 //! - `journal/<id>.jsonl`: a card's lifecycle events, the only record of its progress.
 //! - `feeds/<id>.jsonl`: what a card's jobs are doing, for people to read; never read for decisions.
 //! - `jobs/<job>.json`: the reserved job. Its `.pid` holds the process identity and pending result.
-//! - `slots/<slot>.json`: the job running in that slot, while it runs.
+//! - `slots/<slot>.json`: live job progress. A release hands its slot to the runner via `.released`.
 //! - `logs/<job>.log`: a job's full command output.
 //! - `outputs/<id>/<job>/`: Work's scratch copy. Published files live under `.objects`
 //!   and are named by the digests in the revision.
@@ -484,7 +484,7 @@ impl Writer<'_> {
             if !safe_segment(job) || !safe_segment(slot) {
                 bail!("invalid job or slot in journal of {id}");
             }
-            self.release(slot, job)?;
+            self.clear_claim(slot, job)?;
             remove_file(self.last_message_path(job))?;
             remove_file(self.job_path(job))?;
             if !shared.contains(job.as_str()) {
@@ -594,11 +594,50 @@ impl Writer<'_> {
         }
     }
 
-    pub(crate) fn release(&self, slot: &str, job: &str) -> Result<()> {
+    fn clear_claim(&self, slot: &str, job: &str) -> Result<()> {
         if self.slot_live(slot).is_some_and(|l| l.job == job) {
             remove_file(self.slot_path(slot))?;
         }
         remove_file(self.pid_path(job))
+    }
+
+    /// Stop can run in another process. Hand off only committed releases to the
+    /// runner, which alone can order cleanup before the next launch.
+    pub(crate) fn release(&self, slot: &str, job: &str, worktrees: impl IntoIterator<Item = String>) -> Result<()> {
+        self.clear_claim(slot, job)?;
+        for name in worktrees {
+            self.return_worktree(&name);
+        }
+        if slot == crate::schedule::MERGE_SLOT {
+            self.return_worktree(slot);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn park(&self, id: &CardId, state: &TaskState, event: Event) -> Result<()> {
+        self.record(id, event)?;
+        if let Some(slot) = &state.slot {
+            self.return_worktree(slot);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn return_worktree(&self, slot: &str) {
+        if safe_segment(slot) {
+            let _ = File::create_new(self.slot_path(slot).with_extension("released"));
+        }
+    }
+
+    pub(crate) fn take_releases(&self) -> Vec<String> {
+        fs::read_dir(self.root.join("slots")).into_iter().flatten().flatten().filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let slot = name.strip_suffix(".released")?;
+            if !safe_segment(slot) {
+                return None;
+            }
+            fs::remove_file(entry.path()).ok()?;
+            Some(slot.into())
+        }).collect()
     }
 
     pub(crate) fn log(&self, job: &str, lines: &str) -> Result<()> {
@@ -1042,9 +1081,9 @@ mod tests {
         let store = Store::open(temp("slots"))?;
         store.locked(|w| {
             w.set_slot_live("slot-1", &SlotLive { job: "a".into(), ..Default::default() });
-            w.release("slot-1", "b")?;
+            w.release("slot-1", "b", [])?;
             assert!(w.slot_live("slot-1").is_some());
-            w.release("slot-1", "a")?;
+            w.release("slot-1", "a", [])?;
             assert!(w.slot_live("slot-1").is_none());
             Ok(())
         })

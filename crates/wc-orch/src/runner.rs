@@ -69,7 +69,10 @@ pub struct View {
 
 impl View {
     pub fn read(store: &Store) -> Result<Self> {
-        let queue = store.queue()?;
+        Self::snapshot(store, store.queue()?)
+    }
+
+    fn snapshot(store: &Store, queue: QueueFile) -> Result<Self> {
         let (states, journals) = queue.tasks.iter().map(|t| store.snapshot(&t.id)).unzip();
         let landing = store.pending_landing()?.map(|p| p.job);
         Ok(Self { queue, states, journals, landing })
@@ -141,7 +144,9 @@ impl Writer<'_> {
             view.queue.tasks.insert(pos, removed);
             return Err(e);
         }
-        view.states.remove(pos);
+        if let Some(slot) = view.states.remove(pos).slot {
+            self.return_worktree(&slot);
+        }
         view.journals.remove(pos);
         self.remove_journal(&removed.id)
     }
@@ -209,19 +214,15 @@ impl Runner {
             Ok((!w.executor_alive(&p.job)?).then_some(p))
         })?;
         let recovered = recovery.map_or(Ok(()), |pending| pending.recover(store));
-        let pool = store.queue()?.policy.pool;
-        let hold = probe(Path::new(&pool));
-        let pressure = matches!(hold, Some(crate::os::Hold::Pool(_)));
-        let reason = hold.map(crate::os::Hold::reason);
-        let (jobs, policy, slots) = store.locked(|writer| writer.reserve(reason.as_deref()))?;
-        self.cleanup.release(&policy, slots, pressure && policy.pool == pool, probe);
+        let jobs = store.locked(|writer| writer.reserve(&mut self.cleanup, probe))?;
+        self.cleanup.run();
         // Each reservation already owns its slot. One failed spawn must not strand the others.
         jobs.into_iter().map(|job| launcher.launch(store, &job?)).fold(recovered, Result::and)
     }
 }
 
 impl Writer<'_> {
-    fn reserve(&self, hold: Option<&str>) -> Result<(Vec<Result<JobSpec>>, Policy, schedule::Pool)> {
+    fn reserve(&self, cleanup: &mut cleanup::Cleanup, probe: impl FnOnce(&Path) -> Option<crate::os::Hold>) -> Result<Vec<Result<JobSpec>>> {
         sweep_tmp(self, std::time::Duration::from_secs(2 * 3600));
         let mut view = self.sweep_archived(crate::store::now())?;
         let mut jobs = Vec::new();
@@ -236,10 +237,14 @@ impl Writer<'_> {
             }
         }
         if changed {
-            view = View::read(self)?;
+            view = View::snapshot(self, view.queue)?;
         }
+        let ready = cleanup.ready();
+        let hold = probe(Path::new(&view.queue.policy.pool));
+        cleanup.prepare(&view, self.take_releases(), ready && matches!(hold, Some(crate::os::Hold::Pool(_))));
+        let reason = hold.map(crate::os::Hold::reason);
         let cards = view.cards();
-        let plan = view.plan(self.paused(), hold);
+        let plan = view.plan(self.paused(), reason.as_deref());
         jobs.extend(plan.launches.iter().map(|launch| {
             let batch: Vec<_> = launch.tasks.iter().map(|id| {
                 cards.iter().find(|c| &c.task.id == id).expect("scheduled card")
@@ -248,7 +253,7 @@ impl Writer<'_> {
             self.publish_job(&job.id, job.kind(), &job.slot, job.ids(), &serde_json::to_vec(&job)?)?;
             Ok(job)
         }));
-        Ok((jobs, view.queue.policy, plan.pool))
+        Ok(jobs)
     }
 }
 

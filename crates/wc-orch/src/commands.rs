@@ -61,7 +61,7 @@ pub fn archive(store: &Store, id: &CardId) -> Result<()> {
         if !deps.is_empty() {
             bail!("cannot archive {id}: waited on by {}", deps.join(", "));
         }
-        store.record(id, Event::Archived)
+        store.park(id, state, Event::Archived)
     })
 }
 
@@ -79,7 +79,7 @@ pub fn stop(store: &Store, id: &CardId) -> Result<()> {
             writer.resolve(r, Some(id))?;
             Ok(())
         } else {
-            writer.record(id, Event::Stopped { tokens: 0 })
+            writer.park(id, &state, Event::Stopped { tokens: 0 })
         }
     })
 }

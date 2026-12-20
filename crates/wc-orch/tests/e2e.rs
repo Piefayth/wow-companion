@@ -177,137 +177,6 @@ fn stage<'a>(v: &'a View, id: &str) -> &'a Stage {
     &v.states[v.queue.tasks.iter().position(|t| t.id.as_str() == id).unwrap()].stage
 }
 
-#[test]
-fn pool_cleanup_skips_unverified_builds_and_junctions() -> anyhow::Result<()> {
-    use wc_build_cache::{Checkout, Scope};
-    let w = world("unowned", vec![], |_| {});
-    let pool = w.root.join("pool");
-    let slot = wc_orch::git::detached(&w.repo, &pool, "slot-1", "main")?;
-    let checkout = Checkout::linked(&w.repo, &slot).unwrap();
-    assert!(Checkout::linked(&pool, &slot).is_none());
-    fs::write(slot.join("Cargo.toml"), "[workspace]")?;
-    let debug = slot.join("target").join("debug");
-    let inc = debug.join("incremental");
-    fs::create_dir_all(&inc)?;
-    fs::write(inc.join("keep"), "mine")?;
-    assert!(checkout.release(Scope::Debug).is_empty());
-    assert!(checkout.release(Scope::Incremental).is_empty());
-    assert!(inc.join("keep").exists());
-    let junction = |link: &Path, dir: &Path| -> anyhow::Result<()> {
-        let status = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(link).arg(dir).status()?;
-        assert!(status.success());
-        Ok(())
-    };
-    let outside = w.root.join("outside");
-    fs::rename(&inc, &outside)?;
-    junction(&inc, &outside)?;
-    for file in [".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock"] {
-        fs::write(debug.join(file), "")?;
-    }
-    assert!(checkout.release(Scope::Incremental).is_empty());
-    let batches = checkout.release(Scope::Debug);
-    assert_eq!(batches.len(), 1);
-    for batch in batches {
-        batch.remove()?;
-    }
-    assert!(outside.join("keep").exists());
-    junction(&pool.join("slot-2"), &slot)?;
-    assert!(Checkout::linked(&w.repo, &pool.join("slot-2")).is_none());
-    fs::remove_dir_all(w.root)?;
-    Ok(())
-}
-
-#[test]
-fn pool_cleanup_across_release_restart_and_pressure() -> anyhow::Result<()> {
-    use wc_build_cache::{Checkout, Scope, build};
-    use wc_orch::os::{Hold, free_disk_gb};
-    let w = world("cleanup", vec![card("changes", "P0"), card("report", "P1")], |p| p.max_wip = 1);
-    write_commit(&w.repo, ".gitignore", "target/\n");
-    write_commit(&w.repo, "Cargo.toml", "[package]\nname='sample'\nversion='0.1.0'\n[lib]\npath='lib.rs'\n");
-    write_commit(&w.repo, "lib.rs", "pub fn answer() -> u8 { 1 }\n");
-    let pool = w.root.join("pool");
-    let slot = pool.join("slot-1");
-    let merge = pool.join("merge");
-    let debug = slot.join("target/debug");
-    let inc = debug.join("incremental");
-    let compile = |dir: &Path| {
-        let start = std::time::Instant::now();
-        let dev = Path::new(env!("CARGO_MANIFEST_DIR")).join("../wc-dev/target/bin/wc-dev.exe");
-        let status = std::process::Command::new(dev).current_dir(dir)
-            .args(["cargo", "build", "--offline", "--quiet"]).env("CARGO_INCREMENTAL", "1")
-            .env_remove("CARGO_TARGET_DIR").status().unwrap();
-        assert!(status.success());
-        assert!(dir.join("target/debug/incremental").is_dir());
-        start.elapsed()
-    };
-    let agents = Scripted { calls: Mutex::default(), act: |id, req, n| {
-        if id == "changes" {
-            fs::write(req.dir.join("lib.rs"), "pub fn answer() -> u8 { 2 }\n").unwrap();
-            compile(req.dir);
-        } else {
-            assert!(!inc.exists(), "reuse must follow the rename");
-            assert!(debug.join("deps").is_dir());
-            fs::write(req.outputs_dir.unwrap().join("result.txt"), n.to_string()).unwrap();
-        }
-        worked(id)
-    } };
-    let mut driver = Driver { agents: &agents, crash: vec![], jobs: vec![] };
-    tick(&w.store, &mut driver)?;
-    collect(&w, &mut driver)?;
-    assert!(inc.exists(), "the check still owns the slot");
-    let busy = build(&slot)?;
-    let also_busy = build(&slot)?;
-    let low = |_: &Path| Some(Hold::Pool(14.0));
-    drop(busy);
-    runner::Runner::default().tick(&w.store, &mut driver, low)?;
-    assert!(inc.exists());
-    drop(also_busy);
-    runner::Runner::default().tick(&w.store, &mut driver, low)?;
-    assert!(!debug.exists(), "a disk hold can recover even between jobs of one card");
-    assert_eq!(driver.jobs.len(), 1);
-    compile(&slot);
-    tick(&w.store, &mut driver)?;
-    assert!(inc.exists());
-    tick(&w.store, &mut driver)?;
-    assert!(merge.is_dir() && inc.exists());
-    compile(&merge);
-    let v = settle(&w, &mut driver);
-    assert!(v.states.iter().all(|s| s.is_done()));
-    assert!(!merge.join("target/debug/incremental").exists());
-    let id = card_id("report");
-    let first = w.store.state(&id)?.last_work_job.unwrap();
-    commands::grant(&w.store, &id, Some("another report".into()))?;
-    assert!(settle(&w, &mut driver).states.iter().all(|s| s.is_done()));
-    assert_eq!(w.store.read_output(&id, &first, "result.txt")?.0, b"0");
-
-    let checkout = Checkout::linked(&w.repo, &slot).unwrap();
-    assert!(Checkout::linked(&w.repo, &w.repo).is_none());
-    fs::write(slot.join("payload"), vec![1u8; 1 << 20])?;
-    fs::write(slot.join("lib.rs"), r#"pub const PAYLOAD: &[u8] = include_bytes!("payload");"#)?;
-    compile(&slot);
-    assert!(fs::read_dir(&inc)?.next().is_some());
-    let free = || (free_disk_gb(&pool).unwrap() * (1u64 << 30) as f64) as i64;
-    let before = free();
-    assert_eq!(checkout.release(Scope::Incremental).len(), 1);
-    assert_eq!(checkout.pending().len(), 1);
-    tick(&w.store, &mut driver)?;
-    assert!(checkout.pending().is_empty());
-    let recovered = free() - before;
-    fs::write(slot.join("lib.rs"), "pub fn answer() -> u8 { 4 }\n")?;
-    eprintln!("Free space change {recovered} bytes, next build {:?}", compile(&slot));
-
-    collect(&w, &mut driver)?;
-    runner::Runner::default().tick(&w.store, &mut driver, low)?;
-    let builds = || [debug.exists(), merge.join("target/debug").exists()];
-    let survivors = builds();
-    assert_ne!(survivors[0], survivors[1]);
-    tick(&w.store, &mut driver)?;
-    assert_eq!(builds(), survivors);
-    assert_eq!(w.store.read_output(&id, &first, "result.txt")?.0, b"0");
-    fs::remove_dir_all(w.root)?;
-    Ok(())
-}
-
 /// A worker that, told of a conflict with base, takes base's side and adds its own file.
 fn resolve_or(id: &str, req: &Request, n: usize, otherwise: impl FnOnce()) {
     if req.prompt.contains("conflicts in") || req.prompt.contains("Merging your branch") {
@@ -481,16 +350,39 @@ fn interrupt_work(w: &World) -> PathBuf {
 }
 
 #[test]
-fn stopping_a_running_worker_keeps_its_edits_and_frees_its_slot() {
+fn stopping_a_running_worker_keeps_its_edits_and_frees_its_slot() -> anyhow::Result<()> {
     let w = world("stopwork", vec![card("s", "P1")], |_| {});
+    let mut runner = runner::Runner::default();
+    let agent = Scripted { calls: Mutex::default(), act: |_, _, _| panic!("launch while held") };
+    let mut driver = Driver { agents: &agent, crash: vec![], jobs: vec![] };
+    let held = |_: &Path| Some(wc_orch::os::Hold::Other("paused".into()));
+    runner.tick(&w.store, &mut driver, held)?;
     let dir = interrupt_work(&w);
-
-    commands::stop(&w.store, &card_id("s")).unwrap();
+    let debug = dir.join("target/debug");
+    let inc = debug.join("incremental");
+    fs::write(dir.join("Cargo.toml"), "[workspace]")?;
+    fs::write(dir.join(".gitignore"), "target/\n")?;
+    fs::create_dir_all(&inc)?;
+    for file in [".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock"] {
+        fs::write(debug.join(file), "")?;
+    }
+    let reader = wc_build_cache::build(&dir)?;
+    commands::stop(&w.store, &card_id("s"))?;
+    runner.tick(&w.store, &mut driver, held)?;
+    assert!(inc.exists());
+    drop(reader);
+    runner.tick(&w.store, &mut driver, held)?;
+    assert!(debug.exists() && !inc.exists());
+    fs::create_dir(&inc)?;
+    runner.tick(&w.store, &mut driver, held)?;
+    assert!(inc.exists(), "an idle tick is not a second release");
+    drop(runner);
     let v = View::read(&w.store).unwrap();
     assert_eq!(*stage(&v, "s"), Stage::Parked);
     assert!(!v.states[0].holds_slot());
     assert!(git(&dir, &["branch", "--show-current"]).unwrap().is_empty());
     assert!(git(&w.repo, &["show", "orch/s:half-done.txt"]).is_ok(), "the edit is committed on the branch");
+    Ok(())
 }
 
 #[test]

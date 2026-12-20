@@ -38,7 +38,7 @@ impl Landing {
     /// through the push, even if another writer has advanced the local branch.
     pub fn recover(self, store: &Store) -> Result<()> {
         let result = git::landing_status(&self.repo, &self.base, self.target()?)?;
-        store.locked(|writer| self.settle(writer, result))?;
+        let worktrees = store.locked(|writer| self.settle(writer, result))?;
         let base = &self.base;
         let target = self.target()?;
         let warning = (result == Land::Landed && self.push)
@@ -46,7 +46,7 @@ impl Landing {
             .and_then(Result::err)
             .map(|e| format!("Landed but not pushed: {e:#}"));
         store.locked(|writer| {
-            writer.release(crate::schedule::MERGE_SLOT, &self.job)?;
+            writer.release(crate::schedule::MERGE_SLOT, &self.job, worktrees)?;
             let (kind, message) = match result {
                 Land::Landed => ("done", format!("Landed on {base} at {target}")),
                 Land::BaseMoved => ("info", format!("{base} moved while the batch was being checked; retrying merge on the new {base}")),
@@ -62,11 +62,14 @@ impl Landing {
         })
     }
 
-    fn settle(&self, writer: &Writer, result: Land) -> Result<()> {
+    fn settle(&self, writer: &Writer, result: Land) -> Result<Vec<String>> {
+        let mut worktrees = Vec::new();
         for member in &self.members {
-            if writer.state(&member.id)?.active_job().is_none_or(|r| r.job != self.job) {
+            let state = writer.state(&member.id)?;
+            if state.active_job().is_none_or(|r| r.job != self.job) {
                 continue;
             }
+            worktrees.extend(state.slot);
             let job = self.job.clone();
             let event = match result {
                 Land::Landed => Event::Finished {
@@ -86,7 +89,7 @@ impl Landing {
                 let _ = git::git_ok(&self.repo, &["update-ref", "-d", &reference, &member.head]);
             }
         }
-        Ok(())
+        Ok(worktrees)
     }
 }
 

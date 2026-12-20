@@ -46,19 +46,6 @@ fn ensure_directory(path: &Path) -> io::Result<()> {
 pub struct Checkout(PathBuf);
 
 impl Checkout {
-    pub fn pool(repo: &Path, pool: &Path, slot: impl Fn(&str) -> bool) -> Vec<(String, Self)> {
-        if !directory(pool) {
-            return vec![];
-        }
-        fs::read_dir(pool).into_iter().flatten().flatten().filter_map(|e| {
-            let name = e.file_name().into_string().ok()?;
-            if !slot(&name) {
-                return None;
-            }
-            Some((name, Self::linked(repo, &e.path())?))
-        }).collect()
-    }
-
     pub fn linked(repo: &Path, root: &Path) -> Option<Self> {
         if !directory(root) {
             return None;
@@ -111,10 +98,9 @@ impl Checkout {
     }
 
     /// Under pressure return after one workspace so the caller can measure actual recovery.
-    pub fn release(&self, scope: Scope) -> Vec<Retired> {
-        let mut batches = Vec::new();
+    pub fn release(&self, scope: Scope, batches: &mut Vec<Retired>) -> io::Result<()> {
         const EXCLUSIVE_NOWAIT: u32 = 2 | 1;
-        let Ok(_exclusive) = lease::lock(&self.0, EXCLUSIVE_NOWAIT) else { return batches };
+        let _exclusive = lease::lock(&self.0, EXCLUSIVE_NOWAIT)?;
         for workspace in WORKSPACES {
             let dir = self.0.join(workspace);
             let debug = dir.join("target/debug");
@@ -125,15 +111,14 @@ impl Checkout {
             if directory(&source) && plain(&dir.join("Cargo.toml")).is_some_and(|m| m.is_file())
                 && [".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock"].iter()
                     .all(|file| plain(&debug.join(file)).is_some_and(|m| m.is_file()))
-                && let Ok(batch) = self.retire(&source)
             {
-                batches.push(batch);
+                batches.push(self.retire(&source)?);
                 if matches!(scope, Scope::Debug) {
                     break;
                 }
             }
         }
-        batches
+        Ok(())
     }
 }
 
@@ -149,7 +134,11 @@ impl Retired {
         directory(&self.0) && plain(&self.0.join("owned")).is_some_and(|m| m.is_file())
     }
 
-    pub fn remove(self) -> io::Result<()> {
+    pub fn remove(self) -> Result<(), Self> {
+        self.delete().map_err(|_| self)
+    }
+
+    fn delete(&self) -> io::Result<()> {
         if !self.owned() {
             return Ok(());
         }
@@ -164,6 +153,6 @@ impl Retired {
             }
         }
         fs::remove_file(self.0.join("owned"))?;
-        fs::remove_dir(self.0)
+        fs::remove_dir(&self.0)
     }
 }
