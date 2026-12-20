@@ -603,6 +603,8 @@ mod tests {
         let image = commands::attach(&store, &sibling, "sibling.png", png)?;
         let dir = store.prepare_outputs_dir(&sibling, "j1", None)?;
         fs::write(dir.join("report.md"), "sibling")?;
+        assert!(store.read_output(&sibling, "j1", "report.md").is_err());
+        store.publish_fixture(&sibling, "j1")?;
 
         for title in ["修正", "!!!", "CON"] {
             let body = serde_json::json!({ "title": title }).to_string();
@@ -628,6 +630,7 @@ mod tests {
         }
         assert_eq!(store.queue()?.tasks[0].id, sibling);
         assert_eq!(store.read_attachment(&sibling, &image.name)?.0, png);
+        assert_eq!(fs::read(dir.join("report.md"))?, b"sibling");
         assert_eq!(store.read_output(&sibling, "j1", "report.md")?.0, b"sibling");
         fs::remove_dir_all(store.root)?;
         Ok(())
