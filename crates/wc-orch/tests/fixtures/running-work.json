@@ -36,12 +36,12 @@
         "revisions": [
           {
             "id": "j-mig-1",
+            "branch": "orch/migrate-settings-v2", "base": "7f3a120", "requirements": {"player":false,"reviewer":null},
             "head": "7f3a120",
             "ahead": 0,
             "summary": "1. Back up `%LOCALAPPDATA%\\wow-companion\\settings.toml` to `settings.toml.bak`.\n2. Rename legacy `panel_slots` keys to `panels`.\n3. Verify the migrated file parses cleanly with `wow-companion data-home`.",
-            "outputs": ["apply.ps1"],
+            "outputs": {"apply.ps1": "script-digest"},
             "plan": {
-              "script": "apply.ps1",
               "description": "1. Back up `%LOCALAPPDATA%\\wow-companion\\settings.toml` to `settings.toml.bak`.\n2. Rename legacy `panel_slots` keys to `panels`.\n3. Verify the migrated file parses cleanly with `wow-companion data-home`."
             },
             "votes": {},
@@ -70,8 +70,9 @@
       "brief": "Write a safe, idempotent PowerShell migration script.",
       "can_edit_brief": true,
       "journal": [
+        { "ts": 1797643008, "event": "granted", "tries": 6, "answer": null },
         { "ts": 1797643008, "event": "launched", "job": "j-mig-1", "kind": "work", "slot": "slot-2" },
-        { "ts": 1797643100, "event": "finished", "job": "j-mig-1", "outcome": { "outcome": "revision", "head": "7f3a120", "ahead": 0, "summary": "Backs up settings.toml and migrates keys.", "outputs": ["apply.ps1"], "plan": { "script": "apply.ps1", "description": "Backs up settings.toml and migrates keys." } } }
+        { "ts": 1797643100, "event": "finished", "job": "j-mig-1", "outcome": { "outcome": "revision", "branch": "orch/migrate-settings-v2", "base": "7f3a120", "requirements": {"player":false,"reviewer":null}, "head": "7f3a120", "ahead": 0, "summary": "Backs up settings.toml and migrates keys.", "outputs": {"apply.ps1": "script-digest"}, "plan": { "description": "Backs up settings.toml and migrates keys." } } }
       ],
       "feed": []
     },
@@ -98,6 +99,7 @@
         "revisions": [
           {
             "id": "j-work-1",
+            "branch": "orch/wowsim-rust-casc", "base": "14d786d2c", "requirements": {"player":false,"reviewer":{"agent":"claude","model":"opus","effort":null}},
             "head": "9a4c11e000",
             "ahead": 1,
             "diff": { "files": 1, "added": 142, "removed": 0 },
@@ -147,8 +149,9 @@
       "brief": "Parse index entries without panicking on missing keys.",
       "can_edit_brief": false,
       "journal": [
+        { "ts": 1797639000, "event": "granted", "tries": 6, "answer": null },
         { "ts": 1797639000, "event": "launched", "job": "j-work-1", "kind": "work", "slot": "slot-1" },
-        { "ts": 1797639310, "event": "finished", "job": "j-work-1", "outcome": { "outcome": "revision", "head": "9a4c11e000", "ahead": 1, "summary": "Added initial CASC reader." } },
+        { "ts": 1797639310, "event": "finished", "job": "j-work-1", "outcome": { "outcome": "revision", "branch": "orch/wowsim-rust-casc", "base": "14d786d2c", "requirements": {"player":false,"reviewer":{"agent":"claude","model":"opus","effort":null}}, "head": "9a4c11e000", "ahead": 1, "summary": "Added initial CASC reader." } },
         { "ts": 1797639320, "event": "launched", "job": "j-check-1", "kind": "check", "slot": "slot-1" },
         { "ts": 1797639415, "event": "finished", "job": "j-check-1", "outcome": { "outcome": "vote", "gate": "checks", "revision": "j-work-1", "verdict": { "verdict": "pass", "judged": { "base": "14d786d2c", "head": "9a4c11e000" } } } },
         { "ts": 1797639420, "event": "launched", "job": "j-rev-1", "kind": "review", "slot": "slot-1" },
@@ -184,10 +187,11 @@
         "revisions": [
           {
             "id": "j-concept-1",
+            "branch": "orch/panel-layout-concept", "base": "14d786d2c", "requirements": {"player":false,"reviewer":null},
             "head": "14d786d2c",
             "ahead": 0,
             "summary": "Delivered an interactive mockup and spacing breakdown in `concept.html` and `notes.md`.",
-            "outputs": ["notes.md", "concept.html"],
+            "outputs": {"notes.md": "notes-digest", "concept.html": "concept-digest"},
             "votes": {},
             "effects": {}
           }
@@ -214,8 +218,9 @@
       "brief": "",
       "can_edit_brief": true,
       "journal": [
+        { "ts": 1797642655, "event": "granted", "tries": 6, "answer": null },
         { "ts": 1797642655, "event": "launched", "job": "j-concept-1", "kind": "work", "slot": "slot-2" },
-        { "ts": 1797642800, "event": "finished", "job": "j-concept-1", "outcome": { "outcome": "revision", "head": "14d786d2c", "ahead": 0, "summary": "Delivered an interactive mockup and spacing breakdown.", "outputs": ["notes.md", "concept.html"] } }
+        { "ts": 1797642800, "event": "finished", "job": "j-concept-1", "outcome": { "outcome": "revision", "branch": "orch/panel-layout-concept", "base": "14d786d2c", "requirements": {"player":false,"reviewer":null}, "head": "14d786d2c", "ahead": 0, "summary": "Delivered an interactive mockup and spacing breakdown.", "outputs": {"notes.md": "notes-digest", "concept.html": "concept-digest"} } }
       ],
       "feed": []
     }

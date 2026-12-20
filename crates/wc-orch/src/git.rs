@@ -40,7 +40,21 @@ pub fn git_ok(dir: &Path, args: &[&str]) -> bool {
 }
 
 pub fn rev(dir: &Path, what: &str) -> Result<String> {
-    git(dir, &["rev-parse", what])
+    git(dir, &["rev-parse", "--verify", what])
+}
+
+/// A checked commit must still own HEAD, the index and tracked working files.
+/// Setup and actions may themselves produce untracked outputs.
+pub fn verify_tree(dir: &Path, target: &str) -> Result<()> {
+    let head = rev(dir, "HEAD")?;
+    if head != target {
+        bail!("expected checkout at {target}, found {head}");
+    }
+    let changes = git_ro(dir, &["status", "--porcelain", "--untracked-files=no", "--ignore-submodules=none"])?;
+    if !changes.is_empty() {
+        bail!("tracked files differ from {target}:\n{changes}");
+    }
+    Ok(())
 }
 
 /// Read-only git command that never touches `.git/index.lock`, safe while an agent runs in `dir`.
@@ -151,25 +165,32 @@ pub fn uncommitted_files(dir: &Path, head: &str) -> Result<Vec<FileStat>> {
     parse_numstat_files(&run_git(dir, true, Some(&index.0), &["diff", "--numstat", head])?)
 }
 
-/// A clean worktree at `pool/slot`, on `branch` (created from `base` when new), or detached at
-/// `base` when `branch` is `None`. Build outputs survive so the next build stays warm.
-pub fn prepare(repo: &Path, pool: &Path, slot: &str, base: &str, branch: Option<&str>) -> Result<PathBuf> {
+/// Prepare the reusable slot without selecting a branch. Build outputs stay warm.
+fn slot_dir(repo: &Path, pool: &Path, slot: &str, start: &str) -> Result<PathBuf> {
     fs::create_dir_all(pool)?;
     let dir = pool.join(slot);
     if !dir.join(".git").exists() {
         if dir.exists() {
             fs::remove_dir_all(&dir)?;
         }
-        git(repo, &["worktree", "add", "--detach", &dir.to_string_lossy(), base])?;
+        git(repo, &["worktree", "add", "--detach", &dir.to_string_lossy(), start])?;
+    } else {
+        clean(&dir)?;
     }
-    clean(&dir)?;
-    match branch {
-        None => git(&dir, &["checkout", "-q", "--detach", base])?,
-        Some(branch) => match git(&dir, &["checkout", "-q", branch]) {
-            Ok(out) => out,
-            Err(_) => git(&dir, &["checkout", "-q", "-b", branch, base])?,
-        },
-    };
+    Ok(dir)
+}
+
+pub fn prepare_work(repo: &Path, pool: &Path, slot: &str, base: &str, branch: &str) -> Result<PathBuf> {
+    let dir = slot_dir(repo, pool, slot, base)?;
+    if !git_ok(&dir, &["switch", "-q", "--no-guess", branch]) {
+        git(&dir, &["switch", "-q", "-c", branch, base])?;
+    }
+    Ok(dir)
+}
+
+pub fn detached(repo: &Path, pool: &Path, slot: &str, commit: &str) -> Result<PathBuf> {
+    let dir = slot_dir(repo, pool, slot, commit)?;
+    git(&dir, &["switch", "-q", "--detach", commit])?;
     Ok(dir)
 }
 
@@ -191,7 +212,7 @@ pub fn commit_all(dir: &Path, message: &str) -> Result<()> {
     Ok(())
 }
 
-/// Merge `base` into the checked-out branch. `Err` carries the conflict, already aborted.
+/// Merge the resolved base into the detached revision. `Err` carries the conflict, already aborted.
 pub fn sync(dir: &Path, base: &str) -> Result<std::result::Result<(), String>> {
     if git_ok(dir, &["merge-base", "--is-ancestor", base, "HEAD"]) {
         return Ok(Ok(()));

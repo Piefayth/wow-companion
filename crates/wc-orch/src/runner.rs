@@ -1,7 +1,7 @@
 //! The one process that drives a directory: it records lost jobs, asks the scheduler what
 //! starts, describes each job, records its launch, and hands it to a launcher.
 use crate::{
-    exec::{self, JobCard, JobSpec},
+    exec::{self, Input, JobSpec, Member, Turn, Work},
     git,
     machine::{Event, JobKind, Stage, TaskState},
     model::{CardId, Policy, QueueFile, Task},
@@ -9,7 +9,7 @@ use crate::{
     schedule::{self, Card, Plan},
     store::{Entry, Store},
 };
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use std::{
     collections::BTreeMap,
     path::PathBuf,
@@ -73,7 +73,7 @@ pub struct View {
 impl View {
     pub fn read(store: &Store) -> Result<Self> {
         let queue = store.queue()?;
-        let (states, journals) = queue.tasks.iter().map(|t| store.snapshot(t, &queue.policy)).unzip();
+        let (states, journals) = queue.tasks.iter().map(|t| store.snapshot(&t.id)).unzip();
         Ok(Self { queue, states, journals })
     }
 
@@ -99,7 +99,7 @@ pub(crate) fn open_dependents(store: &Store, queue: &QueueFile, id: &CardId) -> 
         if &other.id == id || !other.depends_on.contains(id) {
             continue;
         }
-        let st = store.state(other, &queue.policy)?;
+        let st = store.state(&other.id)?;
         if !matches!(st.stage, Stage::Done { .. } | Stage::Archived) {
             waiting.push(other.id.clone());
         }
@@ -116,7 +116,7 @@ pub fn delete(store: &Store, id: &CardId) -> Result<()> {
         let Some(pos) = queue.tasks.iter().position(|t| &t.id == id) else {
             bail!("no card {id}");
         };
-        let state = store.state(&queue.tasks[pos], &queue.policy)?;
+        let state = store.state(id)?;
         if state.running.is_some() {
             bail!("{id} is running; stop it first");
         }
@@ -149,7 +149,7 @@ pub(crate) fn sweep_archived(store: &Store, now_ts: u64) -> Result<Vec<CardId>> 
     let cutoff = u64::from(queue.policy.archive_days) * 86_400;
     let mut expired = Vec::new();
     for task in &queue.tasks {
-        let (state, entries) = store.snapshot(task, &queue.policy);
+        let (state, entries) = store.snapshot(&task.id);
         if state.stage != Stage::Archived {
             continue;
         }
@@ -203,7 +203,7 @@ pub fn tick(store: &Store, launcher: &mut dyn Launcher, hold: Option<&str>) -> R
         // Under the lock, so a job claiming itself right now is either seen alive or refused,
         // and a result recorded since the read above is not overtaken.
         lost |= store.locked(|| {
-            let (now, _) = store.snapshot(task, &view.queue.policy);
+            let (now, _) = store.snapshot(&task.id);
             let still = now.active_job().is_some_and(|job| job.job == r.job);
             if still && !launcher.alive(store, &r.job) {
                 let tokens = store.slot_live(&r.slot).filter(|l| l.job == r.job).map_or(0, |l| l.tokens);
@@ -217,101 +217,119 @@ pub fn tick(store: &Store, launcher: &mut dyn Launcher, hold: Option<&str>) -> R
     let view = if lost { View::read(store)? } else { view };
     let plan = view.plan(store.paused(), hold);
     for launch in plan.launches {
-        let job = describe(store, &view, &launch)?;
-        std::fs::write(store.job_path(&job.id), serde_json::to_vec_pretty(&job)?)?;
-        // All of the job's cards or none, under the lock: a card the player stopped or blocked
-        // since the read above takes its batch's launch with it, and `stop` / `add_blocker` see
-        // every card or none running.
-        let launched = store.locked(|| {
+        let reserved = store.locked(|| {
             let now = View::read(store)?;
             let cards = now.cards();
+            let mut batch = Vec::new();
             for id in &launch.tasks {
                 let Some(card) = cards.iter().find(|c| &c.task.id == id) else {
-                    return Ok(false);
+                    return Ok(None);
                 };
                 if card.state.next_job() != Some(launch.kind) || !schedule::unmet_blockers(card, &cards).is_empty() {
-                    return Ok(false);
+                    return Ok(None);
                 }
-                if let Some(planned_hash) = job.cards.iter().find(|c| &c.id == id).and_then(|c| c.spec_hash.as_deref()) {
-                    let cur_spec = store.spec(card.task);
-                    if crate::store::spec_hash(&card.task.title, &cur_spec) != planned_hash {
-                        return Ok(false);
-                    }
-                }
+                batch.push(card);
             }
-            for id in &launch.tasks {
-                store.record_holding_lock(id, Event::Launched { job: job.id.clone(), kind: launch.kind, slot: launch.slot.clone() })?;
+            let job = describe(store, &now.queue.policy, &launch, &batch)?;
+            std::fs::write(store.job_path(&job.id), serde_json::to_vec_pretty(&job)?)?;
+            for card in batch {
+                let id = &card.task.id;
+                store.record_holding_lock(id, Event::Launched { job: job.id.clone(), kind: job.kind(), slot: job.slot.clone() })?;
             }
-            Ok(true)
+            Ok(Some(job))
         })?;
-        if launched {
+        if let Some(job) = reserved {
             launcher.launch(store, &job)?;
         }
     }
     Ok(())
 }
 
-fn describe(store: &Store, view: &View, launch: &schedule::Launch) -> Result<JobSpec> {
-    let policy = &view.queue.policy;
+fn describe(store: &Store, policy: &Policy, launch: &schedule::Launch, cards: &[&Card]) -> Result<JobSpec> {
     let job_id = new_job_id();
-    let cards = launch
-        .tasks
-        .iter()
-        .map(|id| {
-            let i = view.queue.tasks.iter().position(|t| &t.id == id).expect("planned cards exist");
-            let (task, state): (&Task, &TaskState) = (&view.queue.tasks[i], &view.states[i]);
-            let worker = if launch.kind == JobKind::Review { task.roles.reviewer.clone().unwrap_or_default() } else { task.worker().to_string() };
-            let resume = match launch.kind {
-                JobKind::Work => state.resumable(&worker),
-                JobKind::Review => state.review_resumable(&worker),
-                JobKind::Check | JobKind::Merge | JobKind::AfterMerge | JobKind::Apply => None,
+    let priority = cards.iter().map(|c| c.task.rank()).min().context("empty launch")?;
+    let Card { task, state } = *cards[0];
+    let id = task.id.clone();
+    let revision = || state.current_revision().context("missing revision");
+    let resume = |session: Option<(&str, &str)>| session.filter(|(_, slot)| *slot == launch.slot).map(|(id, _)| id.to_owned());
+    let brief = || {
+        let spec = store.spec(task);
+        let hash = crate::store::spec_hash(&task.title, &spec);
+        let names = store.attachments(&id).into_iter().map(|a| a.name).collect::<Vec<_>>();
+        (spec, hash, names)
+    };
+    let paths = |names: Vec<&str>| {
+        let dir = store.attachments_dir(&id);
+        names.into_iter().map(|n| dir.join(n)).collect::<Vec<_>>()
+    };
+    let input = match launch.kind {
+        JobKind::Work => {
+            let (spec, spec_hash, names) = brief();
+            let worker = task.worker();
+            let resume = resume(state.resumable(worker));
+            let resumed = resume.is_some();
+            let attachments = paths(state.attachments_for(&names, resumed));
+            let prompt = prompts::work(
+                task, &spec, state, &policy.base_branch, &policy.checks, &attachments,
+                &store.outputs_dir(&id, &job_id), resumed, state.spec_changed(&spec_hash, resumed),
+            );
+            Input::Work(Work {
+                turn: Turn {
+                    id, worker: worker.into(), model: task.roles.model.clone(), effort: task.roles.effort.clone(),
+                    prompt, resume, attachments, spec_hash,
+                },
+                branch: task.branch_name(), requirements: task.into(), seed: state.last_work_job.clone(),
+            })
+        }
+        JobKind::Check => {
+            let r = revision()?;
+            Input::Check { id, revision: r.id.clone(), head: r.revision.head.clone() }
+        }
+        JobKind::Review => {
+            let (spec, spec_hash, names) = brief();
+            let reviewer = state.reviewer().context("review requires a reviewer")?;
+            let judged = state.checks_judged().context("review requires passing checks")?.clone();
+            let resume = resume(state.review_resumable(&reviewer.agent));
+            let resumed = resume.is_some();
+            let attachments = paths(state.review_attachments_for(&names, resumed));
+            let prompt = prompts::review(task, &spec, state, &attachments, &judged.base, resumed, state.review_spec_changed(&spec_hash, resumed));
+            Input::Review {
+                turn: Turn {
+                    id, worker: reviewer.agent.clone(), model: reviewer.model.clone(), effort: reviewer.effort.clone(),
+                    prompt, resume, attachments, spec_hash,
+                },
+                revision: revision()?.id.clone(), judged,
             }
-            .filter(|(_, slot)| *slot == launch.slot)
-            .map(|(id, _)| id.to_string());
-            let spec = store.spec(task);
-            let spec_hash = matches!(launch.kind, JobKind::Work | JobKind::Review)
-                .then(|| crate::store::spec_hash(&task.title, &spec));
-            let all_attachments: Vec<String> = store.attachments(&task.id).into_iter().map(|a| a.name).collect();
-            let att_dir = store.attachments_dir(&task.id);
-            let attachments: Vec<PathBuf> = match launch.kind {
-                JobKind::Work => state.attachments_for(&all_attachments, resume.is_some()).into_iter().map(|n| att_dir.join(n)).collect(),
-                JobKind::Review => state.review_attachments_for(&all_attachments, resume.is_some()).into_iter().map(|n| att_dir.join(n)).collect(),
-                JobKind::Check | JobKind::Merge | JobKind::AfterMerge | JobKind::Apply => Vec::new(),
-            };
-            let outputs_dir = store.outputs_dir(&task.id, &job_id);
-            let prompt = match launch.kind {
-                JobKind::Work => {
-                    let changed = spec_hash.as_deref().is_some_and(|h| state.spec_changed(h, resume.is_some()));
-                    prompts::work(task, &spec, state, &policy.base_branch, &policy.checks, &attachments, &outputs_dir, resume.is_some(), changed)
-                }
-                JobKind::Review => {
-                    let changed = spec_hash.as_deref().is_some_and(|h| state.review_spec_changed(h, resume.is_some()));
-                    prompts::review(task, &spec, state, &attachments, &policy.base_branch, resume.is_some(), changed)
-                }
-                JobKind::Check | JobKind::Merge | JobKind::AfterMerge | JobKind::Apply => String::new(),
-            };
-            let seed_outputs_from = (launch.kind == JobKind::Work).then(|| state.last_work_job.clone()).flatten();
-            let cur_rev = state.current_revision();
-            JobCard {
-                id: task.id.clone(),
-                title: task.title.clone(),
-                branch: task.branch_name(),
-                worker,
-                model: if launch.kind == JobKind::Review { task.roles.review_model.clone() } else { task.roles.model.clone() },
-                effort: if launch.kind == JobKind::Review { task.roles.review_effort.clone() } else { task.roles.effort.clone() },
-                prompt,
-                resume,
-                attachments,
-                seed_outputs_from,
-                revision_id: cur_rev.map(|r| r.revision.id.clone()),
-                judged: state.checks_judged().cloned(),
-                apply_script: cur_rev.and_then(|r| r.revision.plan.as_ref()).map(|p| p.script.clone()),
-                spec_hash,
+        }
+        JobKind::Merge => {
+            let members = cards.iter().map(|c| {
+                let rev = &c.state.current_revision().context("merge requires a revision")?.revision;
+                Ok(Member {
+                    id: c.task.id.clone(), title: c.task.title.clone(), branch: rev.branch.clone(), head: rev.head.clone(),
+                    judged: c.state.checks_judged().context("merge requires passing checks")?.clone(),
+                })
+            }).collect::<Result<_>>()?;
+            Input::Merge { members }
+        }
+        JobKind::AfterMerge => {
+            let target = state.landing().context("setup requires a landing")?;
+            if cards.iter().any(|c| c.state.landing() != Some(target)) {
+                bail!("setup batch spans different landings");
             }
-        })
-        .collect();
-    let priority = launch.tasks.iter().filter_map(|id| view.queue.tasks.iter().find(|t| &t.id == id)).map(Task::rank).min().unwrap_or(2);
-    Ok(JobSpec { id: job_id, priority, kind: launch.kind, slot: launch.slot.clone(), cards, policy: policy.clone() })
+            Input::AfterMerge { ids: launch.tasks.clone(), target: target.into() }
+        }
+        JobKind::Apply => {
+            let r = revision()?;
+            Input::Apply {
+                id, revision: r.id.clone(), outputs: r.revision.outputs.clone(),
+                target: match &r.effects.landed {
+                    Some(commit) => commit.clone(),
+                    None => git::rev(std::path::Path::new(&policy.repo), "HEAD")?,
+                },
+            }
+        }
+    };
+    Ok(JobSpec { id: job_id, priority, slot: launch.slot.clone(), input, policy: policy.clone() })
 }
 
 fn new_job_id() -> String {

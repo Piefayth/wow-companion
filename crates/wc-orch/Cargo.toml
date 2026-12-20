@@ -9,6 +9,10 @@ edition = "2024"
 rust-version = "1.89"
 publish = false
 
+[[example]]
+name = "migrate"
+test = true
+
 [dependencies]
 agent-catalog = { path = "../agent-catalog" }
 anyhow = "1"
@@ -16,6 +20,8 @@ clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha1 = "0.11"
+sha2 = "0.11"
+tempfile = "3"
 toml = "0.8"
 which = "8"
 wc-tickets = { path = "../wc-tickets" }

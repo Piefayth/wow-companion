@@ -57,7 +57,7 @@ impl From<RoleArgs> for wc_orch::model::Roles {
 enum Cmd {
     /// Drive the directory until killed (the stack runs this).
     Run,
-    /// Cards, stages and why each waits.
+    /// Cards, stages and why each waits. An unreadable journal fails the stack's status preflight.
     Status {
         #[arg(long)]
         json: bool,
@@ -139,7 +139,9 @@ enum Cmd {
         brief_file: Option<PathBuf>,
     },
     Priority { id: CardId, priority: String },
-    /// Which agents, models and efforts work and review a card.
+    /// Adopt the assigned reviewer (or no review) for an idle pending revision.
+    UpdateReview { id: CardId, revision: String },
+    /// Set agents, models and efforts for future revisions.
     Assign {
         id: CardId,
         #[command(flatten)]
@@ -252,6 +254,7 @@ fn main() -> Result<()> {
             }
             let cpu = s.tickets.as_ref().map_or_else(|| "CPU idle".into(), |t| format!("CPU {} of {} tickets", t.held, t.budget));
             println!("base {} | slots {} | paused {} | {cpu} | {}", s.base_branch, s.slots, s.paused, s.hold.as_deref().unwrap_or("resources ok"));
+            let mut broken = 0;
             for c in &s.cards {
                 let stage = match &c.state.stage {
                     Stage::Done { landed: Some(commit), applied: Some(_) } => format!("done ({commit} + applied)"),
@@ -260,7 +263,10 @@ fn main() -> Result<()> {
                     Stage::Done { landed: None, applied: None } => "done (delivered)".into(),
                     Stage::Gate { gate: Gate::Player } => "NEEDS YOUR OK".into(),
                     Stage::Decide { reason } => format!("DECIDE: {}", clip(first_line(reason), 70)),
-                    Stage::Broken { reason } => format!("BROKEN: {reason}"),
+                    Stage::Broken { reason } => {
+                        broken += 1;
+                        format!("BROKEN: {reason}")
+                    }
                     Stage::BaseBroken { base, report } => format!("BASE BROKEN at {base:.8}: {}", clip(first_line(report), 60)),
                     other => {
                         let name = match other {
@@ -286,6 +292,7 @@ fn main() -> Result<()> {
                 };
                 println!("[{:<6}] {:<28} {} tries left  {stage}", c.task.priority, c.task.id, c.state.remaining);
             }
+            anyhow::ensure!(broken == 0, "{broken} unreadable card journals");
         }
         Cmd::Logs { id, n } => {
             for l in store.feed_tail(&id, n) {
@@ -299,7 +306,7 @@ fn main() -> Result<()> {
                 None => commands::card(&store, &id)?
                     .state
                     .current_revision()
-                    .map(|r| r.revision.id.clone())
+                    .map(|r| r.id.clone())
                     .with_context(|| format!("{id} has no revision to approve"))?,
             };
             commands::approve(&store, &id, &rev)?;
@@ -340,6 +347,7 @@ fn main() -> Result<()> {
             commands::edit_brief(&store, &id, title.as_deref(), brief.as_deref())?;
         }
         Cmd::Priority { id, priority } => commands::set_priority(&store, &id, &priority)?,
+        Cmd::UpdateReview { id, revision } => commands::update_review(&store, &id, &revision)?,
         Cmd::Assign { id, roles } => commands::assign(&store, &id, &roles.into())?,
         Cmd::Defaults { roles } => commands::set_defaults(&store, &roles.into())?,
         Cmd::Slots { n } => commands::set_slots(&store, n)?,

@@ -105,7 +105,7 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -
         let next = c.state.next_job().expect("pending");
         let agent = match next {
             JobKind::Work => Some(c.task.worker()),
-            JobKind::Review => c.task.roles.reviewer.as_deref(),
+            JobKind::Review => c.state.reviewer().map(|r| r.agent.as_str()),
             JobKind::Check | JobKind::Merge | JobKind::AfterMerge | JobKind::Apply => None,
         };
         if let Some(a) = agent
@@ -163,7 +163,16 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -
             out.waiting.insert(cards[i].task.id.clone(), "next merge".into());
         }
     } else if !ready_after_merge.is_empty() {
-        let tasks = ready_after_merge.iter().map(|&i| cards[i].task.id.clone()).collect();
+        let target = cards[ready_after_merge[0]].state.landing();
+        let mut tasks = Vec::new();
+        for i in ready_after_merge {
+            let id = cards[i].task.id.clone();
+            if cards[i].state.landing() == target {
+                tasks.push(id);
+            } else {
+                out.waiting.insert(id, "waiting for post-land setup".into());
+            }
+        }
         out.launches.push(Launch { kind: JobKind::AfterMerge, tasks, slot: AFTER_MERGE_SLOT.into() });
         for &i in &ready_apply {
             out.waiting.insert(cards[i].task.id.clone(), "waiting for post-land setup".into());
@@ -209,12 +218,16 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -
 mod tests {
     use super::*;
     use crate::{
-        machine::{EffectKind, Rules, Running, Stage},
+        machine::{EffectKind, Revision, RevisionState, Running, Stage},
         model::Gate,
     };
 
-    fn default_rules() -> Rules {
-        Rules { tries: 4, max_batch: 4, has_reviewer: false, player: false }
+    fn revision(task: &Task) -> RevisionState {
+        RevisionState::new("r".into(), Revision {
+            branch: task.branch_name(), base: "base".into(), requirements: task.into(), spec_hash: None,
+            head: "head".into(), ahead: 1, session: None, diff: Default::default(), summary: String::new(),
+            attachments: vec![], outputs: Default::default(), plan: None,
+        })
     }
 
     fn task(id: &str, prio: &str) -> Task {
@@ -222,7 +235,7 @@ mod tests {
     }
 
     fn at(stage: Stage, slot: Option<&str>) -> TaskState {
-        let mut s = TaskState::new(&default_rules());
+        let mut s = TaskState::granted(4);
         s.stage = stage;
         s.slot = slot.map(String::from);
         s
@@ -261,9 +274,8 @@ mod tests {
 
     #[test]
     fn higher_priority_cards_claim_slots_first_and_lower_fill_the_rest() {
-        let r = default_rules();
         let tasks = [task("p4", "P4"), task("p2", "P2"), task("p3", "P3"), task("p1", "P1"), task("a", "P0"), task("pre", "P0-PRE")];
-        let states = vec![TaskState::new(&r); tasks.len()];
+        let states = vec![TaskState::granted(4); tasks.len()];
         let plan = run(&tasks, &states, &policy(5));
         assert_eq!(
             launched(&plan),
@@ -280,11 +292,10 @@ mod tests {
 
     #[test]
     fn deps_hold_a_card_without_blocking_other_slots() {
-        let r = default_rules();
         let mut blocked = task("a", "P0");
         blocked.depends_on = vec!["zzz".parse().unwrap()];
         let tasks = [task("p1", "P1"), blocked];
-        let states = [TaskState::new(&r), TaskState::new(&r)];
+        let states = [TaskState::granted(4), TaskState::granted(4)];
         let plan = run(&tasks, &states, &policy(4));
         assert_eq!(launched(&plan), vec![(JobKind::Work, "p1".into(), "slot-1".into())]);
         assert!(!plan.waiting.contains_key("a"));
@@ -292,12 +303,11 @@ mod tests {
 
     #[test]
     fn a_ready_card_waits_for_an_unfinished_blocker_before_merging() {
-        let r = default_rules();
         let mut blocked = task("a", "P0");
         blocked.depends_on = vec!["b".parse().unwrap()];
         let tasks = [blocked, task("b", "P1")];
         let merge_stage = Stage::Effect { effect: EffectKind::Merge };
-        let plan = run(&tasks, &[at(merge_stage.clone(), None), TaskState::new(&r)], &policy(4));
+        let plan = run(&tasks, &[at(merge_stage.clone(), None), TaskState::granted(4)], &policy(4));
         assert_eq!(launched(&plan), vec![(JobKind::Work, "b".into(), "slot-1".into())]);
         assert!(!plan.waiting.contains_key("a"));
 
@@ -309,13 +319,12 @@ mod tests {
 
     #[test]
     fn lanes_and_slots_bound_new_work() {
-        let r = default_rules();
         let mut a = task("a", "P1");
         a.lane = Some("x".into());
         let mut b = task("b", "P1");
         b.lane = Some("x".into());
         let tasks = [a, b, task("c", "P1"), task("d", "P1")];
-        let states = [TaskState::new(&r), TaskState::new(&r), TaskState::new(&r), TaskState::new(&r)];
+        let states = [TaskState::granted(4), TaskState::granted(4), TaskState::granted(4), TaskState::granted(4)];
         let plan = run(&tasks, &states, &policy(2));
         assert_eq!(launched(&plan).len(), 2);
         assert_eq!(plan.waiting["b"], "lane x is used by a");
@@ -324,7 +333,7 @@ mod tests {
 
     #[test]
     fn a_card_returns_to_the_slot_holding_its_agent_session() {
-        let mut s = TaskState::new(&default_rules());
+        let mut s = TaskState::granted(4);
         s.worker_session.session = Some((crate::machine::Session { worker: "codex".into(), id: "sess".into() }, "slot-3".into()));
         let plan = run(&[task("a", "P1")], &[s], &policy(4));
         assert_eq!(launched(&plan), vec![(JobKind::Work, "a".into(), "slot-3".into())]);
@@ -359,7 +368,6 @@ mod tests {
 
     #[test]
     fn a_card_naming_an_unknown_agent_waits_and_says_why() {
-        let r = default_rules();
         let mut neon = task("n", "P1");
         neon.roles.worker = Some("agy".into());
         neon.roles.model = Some("gemini-4-neon".into());
@@ -367,8 +375,11 @@ mod tests {
         typo.roles.worker = Some("gemini".into());
         let mut review = task("r", "P1");
         review.roles.reviewer = Some("opus".into());
+        let mut pending = at(Stage::Gate { gate: Gate::Review }, Some("slot-2"));
+        pending.revisions.push(revision(&review));
+        review.roles.reviewer = None;
         let tasks = [neon, typo, review];
-        let plan = run(&tasks, &[TaskState::new(&r), TaskState::new(&r), at(Stage::Gate { gate: Gate::Review }, Some("slot-2"))], &policy(4));
+        let plan = run(&tasks, &[TaskState::granted(4), TaskState::granted(4), pending], &policy(4));
         assert_eq!(launched(&plan), vec![(JobKind::Work, "n".into(), "slot-1".into())]);
         assert!(plan.waiting["t"].starts_with("unknown agent \"gemini\""));
         assert!(plan.waiting["r"].starts_with("unknown agent \"opus\""));
@@ -377,7 +388,13 @@ mod tests {
     #[test]
     fn a_merge_batch_respects_every_member_limit_and_effects_serialize_on_main() {
         let m = || at(Stage::Effect { effect: EffectKind::Merge }, None);
-        let am = || at(Stage::Effect { effect: EffectKind::AfterMerge }, None);
+        let am = |commit: &str| {
+            let mut state = at(Stage::Effect { effect: EffectKind::AfterMerge }, None);
+            let mut rev = revision(&task("setup", "P1"));
+            rev.effects.landed = Some(commit.into());
+            state.revisions.push(rev);
+            state
+        };
         let a = || at(Stage::Effect { effect: EffectKind::Apply }, None);
         let tasks = [task("a", "P1"), task("b", "P0"), task("c", "P1"), task("d", "P1")];
         let mut c = m();
@@ -387,8 +404,11 @@ mod tests {
         assert_eq!(launched(&plan), vec![(JobKind::Merge, "b+a+d".into(), MERGE_SLOT.into())]);
         assert_eq!(plan.waiting["c"], "next merge");
 
-        // AfterMerge batches all pending cards and runs before Apply and new Merges.
-        let plan = run(&tasks, &[m(), am(), a(), am()], &policy(4));
+        // Setup is shared only by members of the same landing.
+        let plan = run(&tasks, &[m(), am("one"), a(), am("two")], &policy(4));
+        assert_eq!(launched(&plan), vec![(JobKind::AfterMerge, "b".into(), AFTER_MERGE_SLOT.into())]);
+        assert_eq!(plan.waiting["d"], "waiting for post-land setup");
+        let plan = run(&tasks, &[m(), am("one"), a(), am("one")], &policy(4));
         assert_eq!(launched(&plan), vec![(JobKind::AfterMerge, "b+d".into(), AFTER_MERGE_SLOT.into())]);
         assert_eq!(plan.waiting["a"], "waiting for post-land setup");
         assert_eq!(plan.waiting["c"], "waiting for post-land setup");
@@ -422,7 +442,6 @@ mod tests {
 
     #[test]
     fn a_merging_card_keeps_its_slot_until_done_so_lower_priority_work_cannot_jump_dependents() {
-        let r = default_rules();
         let blocker = task("a", "P0");
         let mut dependent = task("b", "P0");
         dependent.depends_on = vec!["a".parse().unwrap()];
@@ -432,21 +451,20 @@ mod tests {
         // While `a` is merging, it still holds `slot-1`: it runs on MERGE_SLOT, `b` waits on `a`,
         // and `c` does NOT steal `slot-1`.
         let merging_a = at(Stage::Effect { effect: EffectKind::Merge }, Some("slot-1"));
-        let plan = run(&tasks, &[merging_a, TaskState::new(&r), TaskState::new(&r)], &policy(1));
+        let plan = run(&tasks, &[merging_a, TaskState::granted(4), TaskState::granted(4)], &policy(1));
         assert_eq!(launched(&plan), vec![(JobKind::Merge, "a".into(), MERGE_SLOT.into())]);
         assert!(!plan.waiting.contains_key("b"));
         assert_eq!(plan.waiting["c"], "all slots busy");
 
         // The tick `a` finishes and releases `slot-1`, `b` unblocks and wins `slot-1` ahead of `c`.
         let done_a = at(Stage::Done { landed: Some("abc".into()), applied: None }, None);
-        let plan = run(&tasks, &[done_a, TaskState::new(&r), TaskState::new(&r)], &policy(1));
+        let plan = run(&tasks, &[done_a, TaskState::granted(4), TaskState::granted(4)], &policy(1));
         assert_eq!(launched(&plan), vec![(JobKind::Work, "b".into(), "slot-1".into())]);
         assert_eq!(plan.waiting["c"], "all slots busy");
     }
 
     #[test]
     fn unmet_blockers_skips_slot_holding_done_and_archived_cards() {
-        let r = default_rules();
         let a = task("a", "P1");
         let mut b = task("b", "P1");
         b.depends_on = vec!["a".parse().unwrap(), "done".parse().unwrap()];
@@ -459,8 +477,8 @@ mod tests {
 
         let tasks = [a, b, in_slot, archived, done];
         let states = [
-            TaskState::new(&r),
-            TaskState::new(&r),
+            TaskState::granted(4),
+            TaskState::granted(4),
             at(Stage::Work, Some("slot-1")),
             at(Stage::Archived, None),
             at(Stage::Done { landed: Some("abc".into()), applied: None }, None),

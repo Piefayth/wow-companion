@@ -542,10 +542,7 @@ fn percent_decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        model::{Roles, Task},
-        store::Store,
-    };
+    use crate::{model::Roles, store::Store};
     use std::fs;
 
     fn get(port: u16, request: &str) -> String {
@@ -564,12 +561,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("wc-orch-serve-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let store = Store::open(root.clone()).unwrap();
-        store
-            .edit_queue(|q| {
-                q.tasks.push(Task::new("c1".parse()?, "One"));
-                Ok(())
-            })
-            .unwrap();
+        commands::enqueue(&store, "c1", "P2", None, &[], &[], false, false).unwrap();
         let repo = root.join("repo");
         fs::create_dir_all(repo.join("crates/wc-orch")).unwrap();
         fs::write(repo.join(BOARD_HTML), "<html>board</html>").unwrap();
@@ -605,6 +597,8 @@ mod tests {
         let image = commands::attach(&store, &sibling, "sibling.png", png)?;
         let dir = store.prepare_outputs_dir(&sibling, "j1", None)?;
         fs::write(dir.join("report.md"), "sibling")?;
+        assert!(store.read_output(&sibling, "j1", "report.md").is_err());
+        store.publish_fixture(&sibling, "j1")?;
 
         for title in ["修正", "!!!", "CON"] {
             let body = serde_json::json!({ "title": title }).to_string();
@@ -630,6 +624,7 @@ mod tests {
         }
         assert_eq!(store.queue()?.tasks[0].id, sibling);
         assert_eq!(store.read_attachment(&sibling, &image.name)?.0, png);
+        assert_eq!(fs::read(dir.join("report.md"))?, b"sibling");
         assert_eq!(store.read_output(&sibling, "j1", "report.md")?.0, b"sibling");
         fs::remove_dir_all(store.root)?;
         Ok(())
@@ -641,12 +636,9 @@ mod tests {
 
         let (store, port) = board("broken-journal", None);
         let id = "c1".parse()?;
-        store.edit_queue(|q| {
-            q.tasks.push(Task::new("c2".parse()?, "Two"));
-            Ok(())
-        })?;
+        commands::enqueue(&store, "c2", "P2", None, &[], &[], false, false)?;
         store.record(&id, Event::Stopped { tokens: 42 })?;
-        store.record(&id, Event::Granted { answer: Some("keep history".into()) })?;
+        commands::grant(&store, &id, Some("keep history".into()))?;
         store.record(&id, Event::Launched { job: "w".into(), kind: JobKind::Work, slot: "slot-1".into() })?;
         fs::OpenOptions::new().append(true).open(store.journal_path(&id))?.write_all(b"{\"ts\":")?;
 
@@ -659,11 +651,11 @@ mod tests {
         let broken = &state["cards"][0];
         assert_eq!(broken["column"], "you");
         assert_eq!(broken["state"]["stage"], "broken");
-        assert!(broken["state"]["reason"].as_str().unwrap().contains("journal of c1, line 4: truncated"));
+        assert!(broken["state"]["reason"].as_str().unwrap().contains("journal of c1, line 5: truncated"));
         assert_eq!(broken["spent"]["tokens"], 42);
         let detail = json("card/c1");
         assert_eq!(detail["state"], broken["state"]);
-        assert_eq!(detail["journal"][1]["answer"], "keep history");
+        assert_eq!(detail["journal"][2]["answer"], "keep history");
         assert_eq!(detail["runs"][0]["job"], "w");
         assert_eq!(detail["can_edit_brief"], false);
         assert_eq!(json("card/c2")["state"]["stage"], "work");
@@ -772,12 +764,7 @@ mod tests {
             model::Gate,
         };
         let (store, port) = board("running-said", None);
-        store
-            .edit_queue(|q| {
-                q.tasks.push(Task { priority: "P2".into(), ..Task::new("c2".parse()?, "Fresh") });
-                Ok(())
-            })
-            .unwrap();
+        commands::enqueue(&store, "c2", "P2", None, &[], &[], false, false).unwrap();
         let must_fix = |rev: &str, sum: &str, item: &str| Outcome::Vote {
             gate: Gate::Review,
             revision: rev.into(),
@@ -942,6 +929,8 @@ mod tests {
         fs::create_dir_all(dir.join("sub")).unwrap();
         fs::write(dir.join("sub").join("chart.png"), png).unwrap();
         fs::write(dir.join(".secret"), "hidden").unwrap();
+        store.publish_fixture(&"c1".parse().unwrap(), "j1").unwrap();
+        fs::write(dir.join("report.md"), "replacement").unwrap();
 
         let split = |raw: Vec<u8>| -> (String, Vec<u8>) {
             let sep = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
@@ -999,17 +988,18 @@ mod tests {
                 &task.id,
                 Event::Finished {
                     job: "j1".into(),
-                    outcome: Outcome::Revision {
+                    outcome: Outcome::Revision(crate::machine::Revision {
+                        branch: task.branch_name(), base: "b".into(), requirements: (&task).into(),
                         session: None,
                         head: "h".into(),
                         ahead: 0,
                         diff: Default::default(),
                         summary: "done".into(),
                         attachments: vec![],
-                        outputs: vec!["report.md".into()],
+                        outputs: [("report.md".into(), "digest".into())].into(),
                         plan: None,
                         spec_hash: None,
-                    },
+                    }),
                     tokens: 0,
                 },
             )
@@ -1053,7 +1043,7 @@ mod tests {
             Event::Launched { job: "j1".into(), kind: JobKind::Work, slot: "slot-1".into() },
             Event::Finished {
                 job: "j1".into(),
-                outcome: Outcome::Revision { session: None, head: "h".into(), ahead: 1, diff: Default::default(), summary: "v1".into(), attachments: vec![], outputs: vec![], plan: None, spec_hash: None },
+                outcome: Outcome::Revision(crate::machine::Revision { branch: "orch/test".into(), base: "b".into(), requirements: Default::default(), session: None, head: "h".into(), ahead: 1, diff: Default::default(), summary: "v1".into(), attachments: vec![], outputs: Default::default(), plan: None, spec_hash: None }),
                 tokens: 0,
             },
             Event::Launched { job: "j2".into(), kind: JobKind::Check, slot: "slot-1".into() },
@@ -1070,7 +1060,7 @@ mod tests {
                 tokens: 0,
             },
             Event::Launched { job: "j3".into(), kind: JobKind::Merge, slot: "merge".into() },
-            Event::Finished { job: "j3".into(), outcome: Outcome::Merged { commit: "abc1234".into(), after_merge: false }, tokens: 0 },
+            Event::Finished { job: "j3".into(), outcome: Outcome::Merged { commit: "abc1234".into(), contribution: "abc1234".into(), after_merge: false }, tokens: 0 },
         ] {
             store.record(&id, e).unwrap();
         }

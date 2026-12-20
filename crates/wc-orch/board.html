@@ -790,22 +790,10 @@ function effortOptions(cli, model, pick) {
   const unset = !takes.length ? 'None' : d ? `${effortLabel(d)} (default)` : 'Default';
   return options([['', unset]].concat(takes.map(e => [e, effortLabel(e)])), pick);
 }
-function roleAgent(c, role) {
-  return role === 'work' ? c.task.worker || STATE.default_worker : c.task.reviewer;
-}
-// The role's chosen model (the CLI's own report while it runs one left to its default) and effort.
-function roleModel(c, role) {
-  const s = c.state;
-  const cli = roleAgent(c, role);
-  const running = s.running && s.running.kind === role && c.live && c.live.model;
-  const model = role === 'work' ? c.task.model : c.task.review_model;
-  const id = model || (agentOf(cli) && agentOf(cli).default_model) || running;
-  const effort = effortOf(cli, model, role === 'work' ? c.task.effort : c.task.review_effort);
-  return [id ? modelLabel(cli, id) : '', effort ? effortLabel(effort) : ''].filter(Boolean).join(' ');
-}
-function roleName(c, role) {
-  const m = roleModel(c, role);
-  return esc(agentLabel(roleAgent(c, role)) + (m ? ` ${m}` : ''));
+function roleName(cli, model, effort) {
+  const id = model || agentOf(cli)?.default_model;
+  const level = effortOf(cli, model, effort);
+  return esc([agentLabel(cli), id && modelLabel(cli, id), level && effortLabel(level)].filter(Boolean).join(' '));
 }
 
 // ---- History timeline (displays the chronological event log; never drives current state) ----
@@ -832,8 +820,8 @@ function historyOf(journal, spans, feed, running) {
   const items = runSpans(spans, running), runs = {};
   for (const r of items) runs[r.job] = r;
   for (const e of journal) {
-    if (e.event === 'granted' || e.event === 'approved' || e.event === 'stopped' || e.event === 'archived') {
-      items.push({ type: e.event, ts: e.ts, answer: e.answer || '', revision: e.revision || '' });
+    if (e.event === 'granted' || e.event === 'review_changed' || e.event === 'approved' || e.event === 'stopped' || e.event === 'archived') {
+      items.push({ type: e.event, ts: e.ts, answer: e.answer, revision: e.revision, reviewer: e.reviewer, tries: e.tries });
     }
   }
   for (const l of feed) {
@@ -897,8 +885,9 @@ function runHtml(r) {
   if (r.ended === 'released') body.push('<div class="ev-text">Merge batch released; nothing spent.</div>');
   const v = o.outcome === 'vote' ? (o.verdict || {}) : o;
   if (v.summary) body.push(md(v.summary));
-  if (o.outputs && o.outputs.length) {
-    body.push(`<div class="ev-outputs"><span>Files: ${o.outputs.map(f => `<code>${esc(f)}</code>`).join(', ')}</span><button type="button" data-job="${esc(r.job)}" onclick="jumpToOutputJob(this.dataset.job)">View</button></div>`);
+  const files = Object.keys(o.outputs || {});
+  if (files.length) {
+    body.push(`<div class="ev-outputs"><span>Files: ${files.map(f => `<code>${esc(f)}</code>`).join(', ')}</span><button type="button" data-job="${esc(r.job)}" onclick="jumpToOutputJob(this.dataset.job)">View</button></div>`);
   }
   if (v.items && v.items.length) body.push(md(v.items.map(i => `- ${i}`).join('\n')));
   if (o.reason) body.push(`<div class="ln bad">${mdInline(o.reason)}</div>`);
@@ -1148,7 +1137,8 @@ function historyHtml(journal, spans, feed, running) {
     if (it.type === 'run') return runHtml(it);
     const when = `<span class="ev-when">${fmtTs(it.ts)}</span>`;
     if (it.type === 'approved') return `<li class="ev ok"><div class="ev-head"><span class="ev-name">You gave your OK</span>${when}</div></li>`;
-    if (it.type === 'granted') return `<li class="ev you"><div class="ev-head"><span class="ev-name">You replied</span>${when}</div>${it.answer ? `<div class="ev-body">${md(it.answer)}</div>` : ''}</li>`;
+    if (it.type === 'review_changed') return `<li class="ev you"><div class="ev-head"><span class="ev-name">Review for ${esc(it.revision)} · ${esc(it.reviewer?.agent || 'No review')}</span>${when}</div></li>`;
+    if (it.type === 'granted') return `<li class="ev you"><div class="ev-head"><span class="ev-name">${it.answer ? 'You replied' : 'Work granted'} · ${plural(it.tries, 'try', 'tries')}</span>${when}</div>${it.answer ? `<div class="ev-body">${md(it.answer)}</div>` : ''}</li>`;
     if (it.type === 'stopped') return `<li class="ev you"><div class="ev-head"><span class="ev-name">You stopped it</span>${when}</div></li>`;
     if (it.type === 'archived') return `<li class="ev you"><div class="ev-head"><span class="ev-name">You archived it</span>${when}</div></li>`;
     if (it.lines.length === 1) return `<li class="ev note"><div class="ev-head"><span class="ev-text">${mdInline(it.lines[0].msg)}</span>${when}</div></li>`;
@@ -1424,7 +1414,7 @@ function outputsHtml(c) {
   const tint = s.stage === 'done' ? 'var(--ok-text)' : 'var(--accent-text)', rows = [];
   const row = (to, body) => rows.push(`<button class="o" onclick="openCard('${esc(c.task.id)}', '${to}')">${body}</button>`);
   if (ch.commits) {
-    const ref = s.landed && s.landed !== 'unknown' ? `<code>${esc(String(s.landed).slice(0, 9))}</code>` : '';
+    const ref = r?.effects.contribution ? `<code>${esc(r.effects.contribution.slice(0, 9))}</code>` : '';
     row('code', `${outIcon('commits', tint)}<b>${ch.commits}</b><span>${ch.commits === 1 ? 'commit' : 'commits'}</span>${ref}`);
   }
   if (ch.total || ch.uncommitted) {
@@ -1432,8 +1422,8 @@ function outputsHtml(c) {
     const changeTint = ch.dirty ? 'var(--warn-text)' : tint;
     row('code', `${outIcon('changes', changeTint)}<b>${d.files}</b><span>${cardChangeLabel(ch)}</span>${diffDeltaHtml(d)}`);
   }
-  if (r && r.outputs && r.outputs.length) {
-    const n = r.outputs.length;
+  const n = Object.keys(r?.outputs || {}).length;
+  if (n) {
     row('outputs', `${outIcon('files', tint)}<b>${n}</b><span>${n === 1 ? 'file' : 'files'}</span>`);
   }
   if (r && r.plan) row('action', `${outIcon('action', 'var(--warn-text)')}<b>1</b><span>action</span><code>apply.ps1</code>`);
@@ -1574,7 +1564,7 @@ function nowHtml(c, byId) {
   }
   if (c.column === 'done') {
     const meta = [];
-    if (s.landed) meta.push(`merged at <code>${esc(s.landed)}</code>`);
+    if (s.landed) meta.push(`merged at <code>${esc(currentRev(s).effects.contribution.slice(0, 9))}</code>`);
     if (s.applied) meta.push('action ran');
     if (!meta.length) meta.push('delivered');
     if (c.since) meta.push(fmtTs(c.since));
@@ -1788,18 +1778,19 @@ function showCardSheet(data, keep) {
   html += briefHtml(t, s, data);
   html += blockingHtml(c, data, byId);
 
+  const cur = currentRev(s);
+  const reviewer = cur?.requirements.reviewer;
   let settings = '';
   if (!isBroken(s) && s.stage !== 'done') {
     settings += `<div class="fields"><label>Priority</label><div class="seg">${STATE.priorities.map(p => p === t.priority
       ? `<button class="on ${priClass(p)}" disabled>${p}</button>`
       : `<button data-op="priority:${eid}" data-pick="${p}" onclick="act(this, '/api/priority/${eid}', { priority: '${p}' })">${p}</button>`).join('')}</div></div>`;
-    settings += `<div class="sub">Agents</div>${rolesForm(t, `/api/assign/${encodeURIComponent(t.id)}`)}`;
+    settings += `<div class="sub">Agents for future revisions</div>${rolesForm(t, `/api/assign/${encodeURIComponent(t.id)}`)}`;
   } else {
-    settings += fieldsHtml([['Worker', roleName(c, 'work')], ['Reviewer', t.reviewer ? roleName(c, 'review') : 'None']]);
+    settings += fieldsHtml([['Assigned worker', roleName(t.worker || STATE.default_worker, t.model, t.effort)]]);
   }
   // Engine details live only in Details, never on primary surfaces.
   const facts = [];
-  const cur = currentRev(s);
   const p = data.produced || {};
   const produced = [];
   if (p.change) produced.push('code change');
@@ -1815,7 +1806,8 @@ function showCardSheet(data, keep) {
     });
     if (voteBits.length) facts.push(['Votes', esc(voteBits.join(' · ')), true]);
   }
-  if (t.player) facts.push(['Approval', 'Waits for your OK before finishing']);
+  if (data.gates.includes('review')) facts.push(['Revision reviewer', roleName(reviewer.agent, reviewer.model, reviewer.effort)]);
+  if (data.gates.includes('player')) facts.push(['Approval', 'Waits for your OK before finishing']);
   if (s.running) facts.push(['Job', `${esc(s.running.kind)} <code>${esc(s.running.job)}</code>`]);
   if (s.running || s.slot) facts.push(['Slot', esc(s.running ? s.running.slot : s.slot), true]);
   if (t.lane) facts.push(['Lane', esc(t.lane), true]);
