@@ -47,10 +47,19 @@ fn running(store: &Store) -> Option<(Process, Vec<Process>)> {
     Some((state.supervisor, state.children.into_iter().map(|(_, p)| p).collect()))
 }
 
+fn record_protected_pid(store: &Store) {
+    let system = serde_json::json!({"pid": 4, "created": 1});
+    let state = serde_json::json!({"supervisor": system, "children": [["run", system]]});
+    fs::write(store.root.join("stack.json"), state.to_string()).unwrap();
+}
+
 fn stale_and_failed_stops() {
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path().into()).unwrap();
     let path = store.root.join("stack.json");
+    record_protected_pid(&store);
+    assert!(stack::down(&store).unwrap());
+    assert!(!path.exists());
     let mut child = std::process::Command::new("cmd").args(["/C", "more"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
     let live = Process::child(&child).unwrap();
     let mut stale = serde_json::to_value(live).unwrap();
@@ -81,6 +90,7 @@ fn up_runs_from_a_copy_and_hands_over_to_each_new_build(orch_bin: &Path) {
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let opts = Options { port, slot: "c2".into() };
 
+    record_protected_pid(&store);
     stack::up(&store, &build, &opts).unwrap();
     wait("a supervisor and its board, runner and panel", || running(&store).is_some_and(|(_, c)| c.len() == 3));
     let (first, _) = running(&store).unwrap();

@@ -69,7 +69,13 @@ impl Process {
         let raw = unsafe { OpenProcess(QUERY_AND_WAIT | access, 0, self.pid) };
         if raw.is_null() {
             let e = io::Error::last_os_error();
-            return if e.raw_os_error() == Some(ERROR_INVALID_PARAMETER) { Ok(None) } else { Err(e) };
+            // Our children grant query and wait access. Protected processes can reuse their PIDs.
+            if e.raw_os_error() == Some(ERROR_INVALID_PARAMETER)
+                || (access == 0 && e.kind() == io::ErrorKind::PermissionDenied)
+            {
+                return Ok(None);
+            }
+            return Err(e);
         }
         let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
         Ok((Self::identify(self.pid, raw)? == self).then_some(handle))
@@ -84,13 +90,17 @@ impl Process {
 
     pub fn stop(self) -> io::Result<()> {
         const PROCESS_TERMINATE: u32 = 1;
-        if let Some(handle) = self.open(PROCESS_TERMINATE)? {
-            if self.pid == std::process::id() {
-                return Err(io::Error::other("refusing to terminate the calling process"));
-            }
-            terminate(&handle)?;
+        let handle = match self.open(PROCESS_TERMINATE) {
+            Ok(Some(handle)) => handle,
+            Ok(None) => return Ok(()),
+            // Denial of terminate alone never releases a verified live owner.
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied && !self.alive()? => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        if self.pid == std::process::id() {
+            return Err(io::Error::other("refusing to terminate the calling process"));
         }
-        Ok(())
+        terminate(&handle)
     }
 }
 

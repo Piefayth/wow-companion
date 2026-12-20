@@ -15,6 +15,7 @@ use std::{
     time::Duration,
 };
 
+#[derive(serde::Serialize)]
 pub struct Request<'a> {
     pub worker: &'a str,
     /// The chosen model and effort; the catalog's (`agent_catalog::Catalog::args`) default when unset.
@@ -46,7 +47,7 @@ pub struct Report {
 }
 
 /// One typed progress line parsed from an agent CLI's JSON stream.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Line {
     /// Words the agent said (full message; the UI decides display length).
     Said(String),
@@ -81,7 +82,7 @@ impl Line {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Progress {
     pub line: Option<Line>,
     pub turns: u32,

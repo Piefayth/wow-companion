@@ -11,9 +11,9 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::{
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::mpsc,
 };
 
@@ -94,7 +94,7 @@ impl JobSpec {
 /// Keep the submission with the process claim until the journals are settled.
 #[derive(Serialize, Deserialize)]
 struct Claim {
-    process: Option<Process>,
+    process: Process,
     result: Option<Submission>,
 }
 
@@ -116,23 +116,11 @@ impl Claim {
     fn save(&self, writer: &Writer, job: &str) -> Result<()> {
         crate::atomic_file::write_atomic(&writer.pid_path(job), &serde_json::to_vec(self)?)
     }
-
-    fn alive(&self) -> Result<bool> {
-        Ok(self.process.map(Process::alive).transpose()?.unwrap_or(false))
-    }
 }
 
 impl Writer<'_> {
     pub(crate) fn executor_alive(&self, job: &str) -> Result<bool> {
-        Claim::read(self, job)?.map_or(Ok(false), |c| c.alive())
-    }
-
-    pub(crate) fn claim(&self, job: &JobSpec, process: Option<Process>) -> Result<bool> {
-        if !owns(self, job)? || self.pid_path(&job.id).try_exists()? {
-            return Ok(false);
-        }
-        Claim { process, result: None }.save(self, &job.id)?;
-        Ok(true)
+        Claim::read(self, job)?.map_or(Ok(false), |c| Ok(c.process.alive()?))
     }
 
     /// The lock excludes both new claims and late submissions. A failed save or
@@ -144,12 +132,10 @@ impl Writer<'_> {
         let mut result = stop.cloned().map(Submission::Stop);
         if let Some(owner) = &mut claim {
             if result.is_some() {
-                if let Some(process) = owner.process {
-                    process.stop()?;
-                }
+                owner.process.stop()?;
                 owner.result = result;
                 owner.save(self, id)?;
-            } else if owner.alive()? {
+            } else if owner.process.alive()? {
                 return Ok(false);
             }
             result = owner.result.take();
@@ -201,24 +187,29 @@ impl JobSpec {
     }
 }
 
-/// Run synchronously for an in-process launcher. Returning from execute is its exit boundary.
-pub fn run(store: &Store, job: &JobSpec, agents: &dyn Agents) -> Result<()> {
-    if !store.locked(|w| w.claim(job, None))? {
-        return Ok(());
-    }
-    execute(store, job, agents, None)?;
-    if let Some(pending) = store.pending_landing()?.filter(|p| p.job == job.id) {
-        return pending.recover(store);
-    }
-    store.locked(|w| {
-        if let Some(r) = w.state(job.ids()[0])?.active_job().filter(|r| r.job == job.id) {
-            w.resolve(r, None)?;
+/// Publish the identity from the child handle before allowing any work.
+pub fn spawn(store: &Store, job: &JobSpec, mut cmd: Command) -> Result<Child> {
+    cmd.env(wc_tickets::PRIORITY_ENV, job.priority.to_string()).stdin(Stdio::piped());
+    detach(&mut cmd);
+    let mut child = cmd.spawn()?;
+    let process = Process::child(&child)?;
+    store.locked(|writer| {
+        if owns(writer, job)? && !writer.pid_path(&job.id).try_exists()? {
+            Claim { process, result: None }.save(writer, &job.id)?;
         }
         Ok(())
-    })
+    })?;
+    child.stdin.as_mut().unwrap().write_all(b"\n")?;
+    Ok(child)
 }
 
-fn execute(store: &Store, job: &JobSpec, agents: &dyn Agents, process: Option<Process>) -> Result<()> {
+/// The launcher signals on stdin after publishing the claim. An interrupted
+/// launch cannot touch a checkout without a matching identity.
+pub fn main(store: &Store, job_path: &Path, agents: &dyn Agents) -> Result<()> {
+    std::io::stdin().read_exact(&mut [0])?;
+    wc_tickets::Job::contain_current()?;
+    let job = &JobSpec::read(job_path)?;
+    let process = Process::current()?;
     let allowed = store.locked(|w| {
         let Some(claim) = Claim::read(w, &job.id)? else { return Ok(false) };
         Ok(claim.process == process && claim.result.is_none() && owns(w, job)?
@@ -660,13 +651,4 @@ impl JobSpec {
         }
         Ok(job)
     }
-}
-
-/// Entry for `wc-orch exec <job.json>`.
-pub fn main(store: &Store, job_path: &Path) -> Result<()> {
-    // The launcher closes this pipe after publishing the verified child identity.
-    // If it died earlier, the unclaimed executor cannot touch a checkout.
-    std::io::copy(&mut std::io::stdin(), &mut std::io::sink())?;
-    wc_tickets::Job::contain_current()?;
-    execute(store, &JobSpec::read(job_path)?, &agent::Cli, Some(Process::current()?))
 }

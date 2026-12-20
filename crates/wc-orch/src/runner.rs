@@ -38,16 +38,10 @@ impl Launcher for Processes {
     fn launch(&mut self, store: &Store, job: &JobSpec) -> Result<()> {
         let mut cmd = Command::new(&self.exe);
         cmd.args(["--dir"]).arg(&store.root).arg("exec").arg(store.job_path(&job.id));
-        // Every compile, test and check the job starts asks for CPU tickets at its card's priority.
-        cmd.env(wc_tickets::PRIORITY_ENV, job.priority.to_string());
-        cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
-        exec::detach(&mut cmd);
-        let mut child = cmd.spawn()?;
-        let gate = child.stdin.take();
-        let process = crate::os::Process::child(&child)?;
+        cmd.stdout(Stdio::null()).stderr(Stdio::null());
+        let mut child = exec::spawn(store, job, cmd)?;
+        drop(child.stdin.take());
         self.children.push(child);
-        store.locked(|writer| writer.claim(job, Some(process)))?;
-        drop(gate);
         Ok(())
     }
 
