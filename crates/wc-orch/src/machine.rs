@@ -734,10 +734,7 @@ impl TaskState {
         Ok(())
     }
 
-    pub fn apply(&mut self, rules: &Rules, event: &Event) {
-        if matches!(self.stage, Stage::Broken { .. }) {
-            return;
-        }
+    fn apply(&mut self, rules: &Rules, event: &Event) {
         match event {
             Event::Approved { revision } => {
                 if self.can_approve(revision).is_err() {
