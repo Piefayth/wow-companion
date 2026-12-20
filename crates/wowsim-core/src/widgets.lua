@@ -147,9 +147,9 @@ local point,all=take("PointRaw"),take("AllRaw")
 function M:SetPoint(p,f,r,x,y)
     if type(f)=="number" then f,r,x,y=nil,nil,f,r
     elseif type(r)=="number" then r,x,y=nil,r,x end
-    point(self,p,resolve(f) or self:GetParent(),r or p,x or 0,y or 0)
+    point(self,p,model.anchor(self,resolve(f) or self:GetParent()),r or p,x or 0,y or 0)
 end
-function M:SetAllPoints(f) all(self,resolve(f) or self:GetParent()) end
+function M:SetAllPoints(f) all(self,model.anchor(self,resolve(f) or self:GetParent())) end
 function M:GetChildren() return self:Children(false) end
 function M:GetRegions() return self:Children(true) end
 function M:GetNumChildren() return select("#",self:GetChildren()) end
@@ -275,7 +275,7 @@ function M:SetNumber(v) self:SetText(v) end
 function M:GetNumber() return tonumber(self:GetText()) or 0 end
 function M:IsObjectType(k)
     local kind=self:GetObjectType()
-    return kind==k or k=="Button" and (kind=="CheckButton" or kind=="ItemButton") or
+    return kind==k or k=="Region" or k=="Button" and (kind=="CheckButton" or kind=="ItemButton") or
         k=="Frame" and kind~="Texture" and kind~="Line" and kind~="FontString"
 end
 function M:GetDebugName() return self:GetName() or tostring(self) end

@@ -638,6 +638,7 @@ local methods = {
 			rel, relPoint, x, y = a2, a3 or point, a4 or 0, a5 or 0
 		end
 		if type(rel) == "string" then rel = _G[rel] end
+		SIM_SECURITY.anchor(s, rel)
 		s.allPoints = nil
 		for i = #s.points, 1, -1 do
 			if s.points[i][1] == point then table.remove(s.points, i) end
@@ -657,6 +658,7 @@ local methods = {
 	end,
 	SetAllPoints = function(s, to)
 		local target = (type(to) == "table" and to) or (type(to) == "string" and _G[to]) or s.parent
+		SIM_SECURITY.anchor(s, target)
 		s.allPoints = to or true
 		s.points = {
 			{ "TOPLEFT", target, "TOPLEFT", 0, 0 },
