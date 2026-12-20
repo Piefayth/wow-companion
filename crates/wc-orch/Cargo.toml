@@ -24,5 +24,6 @@ sha2 = "0.11"
 tempfile = "3"
 toml = "0.8"
 which = "8"
+wc-build-cache = { path = "../wc-dev/build-cache" }
 wc-tickets = { path = "../wc-tickets" }
 wow-companion-settings = { path = "../settings" }

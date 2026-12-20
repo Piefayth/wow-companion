@@ -14,6 +14,9 @@ macro_rules! re {
 mod addons;
 mod api;
 mod bindings;
+#[cfg(test)]
+#[path = "../build-cache/tests.rs"]
+mod build_cache;
 mod clock;
 mod contain;
 mod coverage;
@@ -348,9 +351,13 @@ fn check_lua(cmd: &Command, indexed: bool) -> Result<(bool, Option<CheckedAddons
 fn run() -> Result<bool> {
     use clap::Parser;
     let cmd = Command::parse();
-    // The hook runs on every agent tool call: no job, no freshness check, nothing to slow it.
+    // The hook runs on every agent tool call and never starts a build.
     if !matches!(cmd, Command::GuardHook) {
         job::join(Some(job::TOTAL))?;
+        wc_build_cache::pin(Path::new("."))?;
+        if let Some(dir) = std::env::var_os("CARGO_TARGET_DIR") {
+            wc_build_cache::pin(Path::new(&dir))?;
+        }
     }
     if !matches!(
         cmd,

@@ -506,7 +506,11 @@
   <section class="col you"><div class="col-head">You<span id="cnt-you" class="cnt"></span></div><div id="col-you" class="list"></div></section>
   <section class="col in_flight"><div class="col-head">In flight<span id="cnt-in_flight" class="cnt"></span></div><div id="col-in_flight" class="list"></div></section>
   <section class="col queued"><div class="col-head">Queued<span id="cnt-queued" class="cnt"></span></div><div id="col-queued" class="list"></div></section>
-  <section class="col done"><div class="col-head">Done<span id="cnt-done" class="cnt"></span></div><div id="col-done" class="list"></div></section>
+  <section class="col done">
+    <div class="col-head">Done<span id="cnt-done" class="cnt"></span></div>
+    <div id="col-done" class="list"></div>
+    <button id="moreDone" hidden aria-controls="col-done" onclick="showAllDone = !showAllDone; render(STATE)"></button>
+  </section>
 </main>
 
 <dialog id="sheet" onclick="if (event.target === this) this.close()">
@@ -532,6 +536,8 @@ document.querySelector('meta[name=theme-color]').content = getComputedStyle(docu
 // A card's `column`, `produced`, `gates`, `blocked_by`, `blocks`, current revision (`state.revisions`),
 // and `output_revisions` come straight from the server; the board never folds the journal to re-derive state.
 const COLUMNS = ['you', 'in_flight', 'queued', 'done'];
+const RECENT_DONE = 10;
+let showAllDone = false;
 const DOING = { work: 'Working', check: 'Checking', review: 'Reviewing', merge: 'Merging', after_merge: 'Finishing up after landing', apply: 'Running action' };
 const JOB_NAME = { work: 'Work', check: 'Checks', review: 'Review', merge: 'Merge', after_merge: 'Finish up', apply: 'Run action' };
 const WORK_DOING = {
@@ -1272,6 +1278,10 @@ function render(st) {
   cols.in_flight.sort((a, b) => stageSortKey(b.state) - stageSortKey(a.state));
   cols.queued.sort((a, b) => st.priorities.indexOf(a.task.priority) - st.priorities.indexOf(b.task.priority));
   cols.done.sort((a, b) => b.since - a.since);
+  const more = document.getElementById('moreDone');
+  more.hidden = cols.done.length <= RECENT_DONE;
+  more.textContent = showAllDone ? 'Show recent only' : `Show all ${cols.done.length} Done cards`;
+  more.setAttribute('aria-expanded', String(showAllDone));
 
   document.body.classList.toggle('paused', st.paused);
   document.body.classList.remove('offline');
@@ -1289,7 +1299,8 @@ function render(st) {
   for (const key of COLUMNS) {
     document.getElementById('cnt-' + key).textContent = cols[key].length;
     document.getElementById('tab-' + key).textContent = cols[key].length;
-    const items = cols[key].map(c => ({ id: c.task.id, html: renderCard(c, byId) }));
+    const visible = key === 'done' && !showAllDone ? cols.done.slice(0, RECENT_DONE) : cols[key];
+    const items = visible.map(c => ({ id: c.task.id, html: renderCard(c, byId) }));
     if (!items.length) items.push({ id: '', html: `<div class="empty">${key === 'you' ? 'Nothing needs you' : 'None'}</div>` });
     patchColumn(document.getElementById('col-' + key), items);
   }
