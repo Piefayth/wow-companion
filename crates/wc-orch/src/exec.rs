@@ -344,6 +344,7 @@ fn run_agent(
         effort: card.effort.as_deref(),
         dir,
         prompt: &card.prompt,
+        output_schema: (job.kind() == JobKind::Review).then_some(prompts::REVIEW_SCHEMA),
         resume,
         attachments: &card.attachments,
         outputs_dir,
