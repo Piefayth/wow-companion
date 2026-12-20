@@ -8,40 +8,12 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let out = Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .with_context(|| format!("running git {} in {}", args.join(" "), dir.display()))?;
-    if !out.status.success() {
-        bail!(
-            "git {} failed in {}:\n{}{}",
-            args.join(" "),
-            dir.display(),
-            String::from_utf8_lossy(&out.stdout).trim(),
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
-}
-
-pub fn git_ok(dir: &Path, args: &[&str]) -> bool {
-    Command::new("git").args(args).current_dir(dir).output().is_ok_and(|o| o.status.success())
-}
-
-pub fn rev(dir: &Path, what: &str) -> Result<String> {
-    git(dir, &["rev-parse", what])
-}
-
-/// Read-only git command that never touches `.git/index.lock`, safe while an agent runs in `dir`.
-fn git_ro(dir: &Path, args: &[&str]) -> Result<String> {
-    git_ro_with_index(dir, None, args)
-}
-
-fn git_ro_with_index(dir: &Path, index: Option<&Path>, args: &[&str]) -> Result<String> {
+fn run_git(dir: &Path, no_optional_locks: bool, index: Option<&Path>, args: &[&str]) -> Result<String> {
     let mut cmd = Command::new("git");
-    cmd.arg("--no-optional-locks").args(args).current_dir(dir);
+    if no_optional_locks {
+        cmd.arg("--no-optional-locks");
+    }
+    cmd.args(args).current_dir(dir);
     if let Some(idx) = index {
         cmd.env("GIT_INDEX_FILE", idx);
     }
@@ -56,6 +28,23 @@ fn git_ro_with_index(dir: &Path, index: Option<&Path>, args: &[&str]) -> Result<
         );
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
+    run_git(dir, false, None, args)
+}
+
+pub fn git_ok(dir: &Path, args: &[&str]) -> bool {
+    Command::new("git").args(args).current_dir(dir).output().is_ok_and(|o| o.status.success())
+}
+
+pub fn rev(dir: &Path, what: &str) -> Result<String> {
+    git(dir, &["rev-parse", what])
+}
+
+/// Read-only git command that never touches `.git/index.lock`, safe while an agent runs in `dir`.
+fn git_ro(dir: &Path, args: &[&str]) -> Result<String> {
+    run_git(dir, true, None, args)
 }
 
 struct TempIndex(PathBuf);
@@ -80,7 +69,7 @@ fn temp_index_with_untracked(dir: &Path) -> Result<TempIndex> {
     fs::copy(&real_index, &tmp)
         .with_context(|| format!("copying git index {} to {}", real_index.display(), tmp.display()))?;
     let guard = TempIndex(tmp);
-    git_ro_with_index(dir, Some(&guard.0), &["add", "-N", "-A"])?;
+    run_git(dir, true, Some(&guard.0), &["add", "-N", "-A"])?;
     Ok(guard)
 }
 
@@ -103,11 +92,11 @@ pub fn worktree_changes(dir: &Path, base: &str) -> Result<WorktreeChanges> {
             .with_context(|| format!("parsing commit count {raw:?} beyond {base}"))?
     };
     let index = temp_index_with_untracked(dir)?;
-    let total = parse_numstat(&git_ro_with_index(dir, Some(&index.0), &["diff", "--numstat", &merge_base])?)?;
+    let total = parse_numstat(&run_git(dir, true, Some(&index.0), &["diff", "--numstat", &merge_base])?)?;
     let uncommitted = if head == merge_base {
         total
     } else {
-        parse_numstat(&git_ro_with_index(dir, Some(&index.0), &["diff", "--numstat", "HEAD"])?)?
+        parse_numstat(&run_git(dir, true, Some(&index.0), &["diff", "--numstat", "HEAD"])?)?
     };
     Ok(WorktreeChanges { commits, total, uncommitted })
 }
