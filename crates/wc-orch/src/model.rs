@@ -47,7 +47,8 @@ pub struct Policy {
     pub tool_dir: String,
     /// Ordered gates on the synchronized tree, with resolved {base} and {head} commits.
     pub checks: Vec<Vec<String>>,
-    /// Ordered commands in the main checkout, before Apply.
+    /// Commands run in order in the main checkout before Apply.
+    #[serde(deserialize_with = "after_merge_commands")]
     pub after_merge: Vec<AfterMerge>,
     /// Who works and reviews a card the player adds (`enqueue`).
     pub new_cards: Roles,
@@ -76,12 +77,22 @@ impl Default for Policy {
     }
 }
 
-/// A command vector runs on every landing. A conditional command names Git pathspecs.
+/// A command array runs on every landing. A conditional command needs at least one Git pathspec.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum AfterMerge {
     Always(Vec<String>),
     WhenChanged { run: Vec<String>, when_changed: Vec<String> },
+}
+
+fn after_merge_commands<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec<AfterMerge>, D::Error> {
+    let commands = Vec::<AfterMerge>::deserialize(input)?;
+    for (index, command) in commands.iter().enumerate() {
+        if let AfterMerge::WhenChanged { when_changed, .. } = command && when_changed.is_empty() {
+            return Err(serde::de::Error::custom(format!("after_merge[{index}].when_changed needs at least one Git pathspec")));
+        }
+    }
+    Ok(commands)
 }
 
 /// Record the conditions satisfied by the landing so a retry can use repaired commands.
@@ -100,7 +111,7 @@ impl Setup {
             match entry {
                 AfterMerge::Always(_) => setup.always = true,
                 AfterMerge::WhenChanged { when_changed, .. } => {
-                    if !when_changed.is_empty() && changed(when_changed)? {
+                    if changed(when_changed)? {
                         setup.matched.insert(when_changed.clone());
                     }
                 }
@@ -260,6 +271,16 @@ pub fn agents() -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queue_rejects_empty_after_merge_filters() {
+        let parse = |paths: &str| toml::from_str::<QueueFile>(&format!(
+            r#"policy.after_merge = [["prepare"], {{ run = ["publish"], when_changed = {paths} }}]"#
+        ));
+        let error = parse("[]").unwrap_err();
+        assert!(error.message().contains("after_merge[1].when_changed"), "{error}");
+        assert_eq!(parse(r#"["assets/"]"#).unwrap().policy.after_merge.len(), 2);
+    }
 
     #[test]
     fn roles_keep_only_efforts_their_models_take_and_review_choices_need_a_reviewer() {
