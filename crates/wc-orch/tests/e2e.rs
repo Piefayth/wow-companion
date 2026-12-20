@@ -611,23 +611,29 @@ fn a_moved_base_that_conflicts_on_retry_sends_the_card_back_to_work() {
 }
 
 /// A player's answer binds the reviewer too, not only the worker it was given to; the review runs
-/// on the card's reviewer agent and model.
+/// on the card's reviewer agent, model and effort, the work on the worker's effort, as assigned.
 #[test]
 fn the_reviewer_hears_the_players_answers() {
-    let mut t = card("r", "P1");
-    t.roles.reviewer = Some("agy".into());
-    t.roles.review_model = Some("gemini-x".into());
-    let w = world("review-answer", vec![t], |_| {});
+    let w = world("review-answer", vec![card("r", "P1")], |_| {});
+    let s = |v: &str| Some(v.to_string());
+    let roles = wc_orch::model::Roles {
+        effort: s("high"),
+        reviewer: s("agy"),
+        review_model: s("gemini-4-neon"),
+        review_effort: s("low"),
+        ..Default::default()
+    };
+    commands::assign(&w.store, "r", &roles).unwrap();
     commands::stop(&w.store, "r").unwrap();
     commands::grant(&w.store, "r", Some("Keep the pack tests".into())).unwrap();
     let agents = Scripted {
         calls: Mutex::new(Vec::new()),
         act: |id: &str, req: &Request, _| {
             if req.prompt.starts_with("You review") {
-                assert_eq!((req.worker, req.model), ("agy", Some("gemini-x")));
+                assert_eq!((req.worker, req.model, req.effort), ("agy", Some("gemini-4-neon"), Some("low")));
                 return Report { last_message: r#"{"verdict":"approve"}"#.into(), ..Default::default() };
             }
-            assert_eq!((req.worker, req.model), ("codex", None));
+            assert_eq!((req.worker, req.model, req.effort), ("codex", None, Some("high")));
             write_commit(req.dir, "r.txt", "r\n");
             worked(id)
         },

@@ -132,7 +132,7 @@ fn build_command(req: &Request) -> Result<Command> {
             if let Some(m) = &model {
                 c.args(["-m", m]);
             }
-            if let Some(e) = effort {
+            if let Some(e) = &effort {
                 c.arg("-c").arg(format!("model_reasoning_effort={e}"));
             }
             if let Some(id) = req.resume {
@@ -154,7 +154,7 @@ fn build_command(req: &Request) -> Result<Command> {
                 "--strict-mcp-config",
                 "--dangerously-skip-permissions",
             ]);
-            if let Some(e) = effort {
+            if let Some(e) = &effort {
                 c.args(["--effort", e]);
             }
             if let Some(m) = &model {
@@ -961,6 +961,7 @@ mod tests {
         let agy = args("agy", Some("gemini-4-neon"), Some("low"));
         assert_eq!(after(&agy, "--model").as_deref(), Some("gemini-4-neon-low"));
         assert!(!agy.iter().any(|a| a == "--effort"));
+        assert_eq!(after(&args("agy", None, Some("low")), "--model").as_deref(), Some("gemini-4-neon-low"));
     }
 
     #[test]

@@ -14,7 +14,7 @@ const DEPTH: usize = panel::DEPTH + 1; // the envelope around a page
 const STRIP0: usize = cells::payload(cells::FACT_CELLS);
 const STRIP1: usize = cells::payload(cells::COLS * cells::FULL_HEIGHT / cells::CELL - cells::FACT_CELLS);
 // All carriers share the catalog's key dictionary.
-pub(crate) const VERSION: u8 = 9;
+pub(crate) const VERSION: u8 = 10;
 
 // The largest stream edit fits a u16 even as one literal (opcode and length).
 const USAGE: usize = COUNT - COUNTED;
@@ -234,10 +234,10 @@ macro_rules! record {
     };
 }
 
-record!(Model { short: Line, id: Line });
-record!(Engine { cli: Line, label: Line, models: List<Model>, preferred: Line, efforts: List<Line> });
+record!(Model { short: Line, id: Line, efforts: List<Line> });
+record!(Engine { cli: Line, label: Line, models: List<Model>, preferred: Line });
 record!(Agent { slot: Line, cli: Line, model: Line, full: Line, label: Option<Line>, icon: Option<Line>,
-    short: Option<Line>, rank: Option<Word>, effort: Option<Line>, name: Line, pin: Line, dev_load: Line });
+    short: Option<Line>, rank: Option<Word>, effort: Option<Line>, efforts: Option<List<Line>>, name: Line, pin: Line, dev_load: Line });
 record!(Archived { slot: Line, name: Line });
 record!(Settings { talk: Option<Line>, l1: Option<Line>, l2: Option<Line>, r1: Option<Line>,
     r2: Option<Line>, quick: Option<Line>, say: Option<Line>, feedback: Line, speech: Line,

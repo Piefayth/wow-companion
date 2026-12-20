@@ -32,7 +32,7 @@ local function models(slot, parent)
 		local function add(e, model)
 			local selected = e.cli == active.cli and model.id == active.model
 			local choices = {}
-			for _, effort in ipairs(e.efforts) do
+			for _, effort in ipairs(model.efforts) do
 				choices[#choices + 1] = {
 					label = WC.Conversations.Effort(effort), preferred = effort == e.preferred,
 					marked = selected and effort == (active.effort or ""),
@@ -41,13 +41,17 @@ local function models(slot, parent)
 			end
 			local idx = #list + 1
 			addRow(e.label .. " · " .. model.short:gsub("|", "||"), selected, function()
-				openEfforts(choices, function() draw(idx) end)
-			end, true)
+				if #choices > 0 then
+					openEfforts(choices, function() draw(idx) end)
+				elseif not selected then
+					WC.Conversations.SetAgent(slot, e.cli, model.id, "")
+				end
+			end, #choices > 0)
 		end
 		for _, e in ipairs(WC.Link.Settings().catalog) do
 			for _, model in ipairs(e.models) do add(e, model) end
 			if e.cli == active.cli and not chosen then
-				add(e, { id = active.model, short = active.short or active.model })
+				add(e, { id = active.model, short = active.short or active.model, efforts = active.efforts or {} })
 			end
 		end
 		WC.Drawer.Show(list, frame.chatWell, frame, parent, selected and list[selected] and selected or chosen, draw)

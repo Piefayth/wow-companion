@@ -118,10 +118,11 @@ assert(win:GetAttribute("convCount")==15)
 assert(WC.ConvMenu.Open() and WCConvMenu.list[2][1]:find("Model") and WCConvMenu.list[3][1]=="Rename")
 choose("Use Tab c9")
 settings.catalog = {
-    {cli="one",label="Example",preferred="high",efforts={"low","high"},models={
-        {id="",short="Default"}, {id="solo",short="Solo"}, {id="c9",short="Renamed"}
+    {cli="one",label="Example",preferred="high",models={
+        {id="",short="Default",efforts={"low","high"}}, {id="solo",short="Solo",efforts={"low","high"}},
+        {id="c9",short="Renamed",efforts={"low","high"}}, {id="plain",short="Plain",efforts={}}
     }},
-    {cli="two",label="Other",preferred="",efforts={"","strong"},models={{id="",short="Default"}}}
+    {cli="two",label="Other",preferred="",models={{id="",short="Default",efforts={"","strong"}}}}
 }
 command=nil
 WC.ConvMenu.Models("c9")
@@ -138,6 +139,9 @@ WC.ConvMenu.Models("c9")
 choose("Example · Solo")
 choose("Low")
 assert(command.field=="agent_cli_c9" and command.value=="one solo low")
+WC.ConvMenu.Models("c9")
+choose("Example · Plain")
+assert(command.field=="agent_cli_c9" and command.value=="one plain -")
 WC.ConvMenu.Models("c9")
 choose("Other · Default")
 choose("Auto")

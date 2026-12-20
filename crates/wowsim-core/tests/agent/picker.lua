@@ -2,14 +2,14 @@ local win = WC.Window.Get()
 local badge, meters = win.modelBadge, win.usageMeters
 local settings = {
 	catalog = {
-		{ cli="one", label="First", models={{id="",short="Default"}, {id="bright",short="Bright"}},
-		  efforts={"low","high"} },
-		{ cli="two", label="Second", models={{id="green",short="Green"}, {id="blue",short="Blue"}},
-		  efforts={"","low"}, preferred="" },
+		{ cli="one", label="First", models={{id="",short="Default",efforts={"low","high"}},
+		  {id="bright",short="Bright",efforts={"low","high"}}} },
+		{ cli="two", label="Second", models={{id="green",short="Green",efforts={"","low"}},
+		  {id="blue",short="Blue",efforts={"","low"}}}, preferred="" },
 	},
 	agents = {
 		{ slot="main", cli="one", label="First", model="bright", full="bright", short="Bright", effort="high", rank=2, icon="Sun" },
-		{ slot="l1", cli="two", label="Second", model="custom-id", full="custom-id", short="custom-id", effort="", rank=0, icon="Leaf" },
+		{ slot="l1", cli="two", label="Second", model="custom-id", full="custom-id", short="custom-id", effort="", efforts={"","low"}, rank=0, icon="Leaf" },
 	},
 }
 WC.Link.Settings = function() return settings end

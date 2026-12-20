@@ -478,20 +478,31 @@ pub struct Status {
     pub cards: Vec<CardStatus>,
 }
 
-/// An engine of `agent_catalog` as the board offers it: its models as `(id, label)` (`""` the CLI's
-/// own default), the efforts it takes low to high, and the effort it runs at when none is chosen.
+/// An engine of `agent_catalog` as the board offers it.
 #[derive(Serialize)]
 pub struct Agent {
     pub cli: &'static str,
     pub label: &'static str,
-    pub models: &'static [(&'static str, &'static str)],
-    pub efforts: &'static [&'static str],
+    /// Its models as `(id, label, the efforts it takes)`; `""` is the CLI's own default.
+    pub models: Vec<(&'static str, &'static str, &'static [&'static str])>,
+    /// The model an unset choice runs.
+    pub default_model: &'static str,
+    /// The efforts a model outside the catalog takes.
+    pub custom_efforts: &'static [&'static str],
+    /// The effort a model that takes efforts runs at when none is chosen.
     pub default_effort: Option<&'static str>,
 }
 
 pub fn agents() -> Vec<Agent> {
     agent_catalog::catalogs()
-        .map(|c| Agent { cli: c.cli, label: c.label, models: c.models, efforts: c.efforts, default_effort: c.default_effort })
+        .map(|c| Agent {
+            cli: c.cli,
+            label: c.label,
+            models: c.models.iter().map(|&(id, label)| (id, label, c.efforts(Some(id)))).collect(),
+            default_model: c.default_model,
+            custom_efforts: c.custom_efforts(),
+            default_effort: c.default_effort,
+        })
         .collect()
 }
 

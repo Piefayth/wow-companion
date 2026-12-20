@@ -129,8 +129,10 @@ pub struct Roles {
 }
 
 impl Roles {
-    /// Sets every field `change` names, an empty one to unset; a change naming an unknown agent,
-    /// or an effort its agent does not take, changes nothing.
+    /// Sets every field `change` names, an empty one to unset. A card without a reviewer has no
+    /// review model or effort (removing the reviewer clears them). A change naming an unknown
+    /// agent, an effort its model does not take, or a review model or effort without a reviewer
+    /// changes nothing.
     pub fn apply(&mut self, change: &Roles) -> Result<()> {
         let set = |s: &String| Some(s.trim()).filter(|s| !s.is_empty()).map(String::from);
         let mut next = self.clone();
@@ -146,15 +148,22 @@ impl Roles {
                 *field = set(v);
             }
         }
+        if next.reviewer.is_none() {
+            if [&change.review_model, &change.review_effort].into_iter().flatten().any(|v| set(v).is_some()) {
+                bail!("a review model or effort needs a reviewer");
+            }
+            (next.review_model, next.review_effort) = (None, None);
+        }
         let worker = next.worker.as_deref().unwrap_or(DEFAULT_WORKER);
-        for (agent, effort) in [(Some(worker), &next.effort), (next.reviewer.as_deref(), &next.review_effort)] {
+        for (agent, model, effort) in [
+            (Some(worker), &next.model, &next.effort),
+            (next.reviewer.as_deref(), &next.review_model, &next.review_effort),
+        ] {
             let Some(agent) = agent else { continue };
             let Some(catalog) = agent_catalog::find(agent) else {
                 bail!("{agent:?} is not an agent; agents are {:?}", agents());
             };
-            if let Some(e) = effort.as_deref().filter(|e| !catalog.efforts.contains(e)) {
-                bail!("{agent} takes no effort {e:?}; its efforts are {:?}", catalog.efforts);
-            }
+            catalog.check(model.as_deref(), effort.as_deref()).map_err(anyhow::Error::msg)?;
         }
         *self = next;
         Ok(())
@@ -196,6 +205,33 @@ pub fn agents() -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roles_keep_only_efforts_their_models_take_and_review_choices_need_a_reviewer() {
+        let change = |f: &dyn Fn(&mut Roles)| {
+            let mut r = Roles::default();
+            f(&mut r);
+            r
+        };
+        let s = |v: &str| Some(v.to_string());
+        let mut roles = Roles::default();
+        roles.apply(&change(&|r| (r.worker, r.effort, r.reviewer, r.review_effort) = (s("agy"), s("low"), s("claude"), s("high")))).unwrap();
+        assert_eq!((roles.effort.as_deref(), roles.review_effort.as_deref()), (Some("low"), Some("high")));
+        let before = roles.clone();
+        for bad in [
+            change(&|r| r.effort = s("medium")),
+            change(&|r| r.model = s("custom-think")),
+            change(&|r| r.review_effort = s("max")),
+            change(&|r| (r.reviewer, r.review_effort) = (s(""), s("high"))),
+        ] {
+            assert!(roles.apply(&bad).is_err(), "{bad:?}");
+            assert_eq!(roles, before);
+        }
+        roles.apply(&change(&|r| (r.model, r.effort) = (s("custom-think"), s("")))).unwrap();
+        roles.apply(&change(&|r| r.reviewer = s(""))).unwrap();
+        assert_eq!((roles.reviewer.as_deref(), roles.review_model.as_deref(), roles.review_effort.as_deref()), (None, None, None));
+        assert!(roles.apply(&change(&|r| r.review_effort = s("high"))).is_err());
+    }
 
     #[test]
     fn task_rank_follows_priorities_order_and_sorts_unknown_last() {

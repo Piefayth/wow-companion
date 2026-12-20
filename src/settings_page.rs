@@ -171,22 +171,31 @@ fn agent_status(file: &Settings, wire: &str, fallback: &str) -> Msg {
     let mut agent = Msg::table().text("slot", wire).text("cli", saved.cli)
         .text("model", model).text("full", saved.model_or(fallback).unwrap_or_default());
     if let Some(e) = conversation::catalogs().find(|e| e.cli == saved.cli) {
-        let effort = saved.effort.or(e.default_effort).unwrap_or_default();
-        agent = agent.text("label", e.label).text("icon", e.icon).text("short", e.model(model).unwrap_or(model))
-            .int("rank", agent_catalog::rank(effort)).text("effort", effort);
+        let runs = e.resolve(Some(model));
+        let effort = e.effort(Some(model), saved.effort).unwrap_or_default();
+        agent = agent.text("label", e.label).text("icon", e.icon).text("short", e.model(runs).unwrap_or(runs))
+            .int("rank", agent_catalog::rank(effort)).texts("efforts", offered(e, model));
+        if !e.efforts(Some(model)).is_empty() { agent = agent.text("effort", effort); }
     }
     agent
+}
+
+/// The efforts a model takes as the menus offer them (`Catalog::efforts`), the CLI's own (`""`)
+/// first when the engine has no default.
+fn offered(e: &conversation::Catalog, model: &str) -> Vec<String> {
+    let takes = e.efforts(Some(model));
+    let auto = (!takes.is_empty() && e.default_effort.is_none()).then(String::new);
+    auto.into_iter().chain(takes.iter().map(|s| s.to_string())).collect()
 }
 
 /// The catalog describes the choices once. Each slot also carries its raw model
 /// (including a custom ID) and the effective model when the default is known.
 fn conversations(settings: Msg, file: &Settings, roster: &Roster, fallback: &str) -> Msg {
     let catalog = conversation::catalogs().map(|e| {
-        let models = e.models.iter().map(|(id, short)| Msg::table().text("id", id).text("short", short)).collect();
-        let mut efforts: Vec<_> = e.efforts.iter().map(|s| s.to_string()).collect();
-        if e.default_effort.is_none() { efforts.insert(0, String::new()); }
+        let models = e.models.iter()
+            .map(|(id, short)| Msg::table().text("id", id).text("short", short).texts("efforts", offered(e, id))).collect();
         Msg::table().text("cli", e.cli).text("label", e.label).list("models", models)
-            .text("preferred", e.default_effort.unwrap_or_default()).texts("efforts", efforts)
+            .text("preferred", e.default_effort.unwrap_or_default())
     }).collect();
     let agents = roster.active.iter().map(|&slot| {
         let pin = roster.pins.iter().find(|p| p.1 == slot).map_or("", |p| p.0);
@@ -447,6 +456,14 @@ mod tests {
         let choice = conversation::selection(&saved, "main");
         assert_eq!((choice.cli, choice.model, choice.effort), (with_eff.cli, Some(non_empty_model), Some(eff)));
         assert_eq!(saved.get("agent_model_l1"), Some("my-custom-model"));
+        // A model whose launch takes no effort (`Catalog::efforts`) is offered none, refuses one and shows none.
+        let agy = conversation::catalogs().find(|e| e.effort_in_model).unwrap();
+        file.set("agent_cli_main", agy.cli);
+        file.set("agent_model_main", "custom-think");
+        assert!(set_conversation(&mut file, "agent_cli_main", &format!("{} custom-think low", agy.cli)).is_err());
+        set_conversation(&mut file, "agent_cli_main", &format!("{} custom-think -", agy.cli)).unwrap();
+        let active = agent_status(&file, "main", "").lua();
+        assert!(!active.contains("effort = ") && active.contains("rank = 0"), "{active}");
     }
 
     #[test]
@@ -569,7 +586,7 @@ fn set_agent(file: &mut Settings, key: &str, value: &str) -> Result<(), String> 
     let effort = if effort == "-" { "" } else { effort };
     let saved = conversation::selection(file, wire);
     if !(saved.cli == cli && saved.model == Some(model)) && e.model(model).is_none() { return Err(invalid()); }
-    if !effort.is_empty() && !e.efforts.contains(&effort) { return Err(invalid()); }
+    e.check(Some(model), Some(effort)).map_err(|_| invalid())?;
     let switching = saved.cli != cli;
     file.set(key, cli);
     file.set(&format!("agent_model_{wire}"), model);

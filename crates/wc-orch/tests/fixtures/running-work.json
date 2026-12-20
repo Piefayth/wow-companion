@@ -4,13 +4,13 @@
   "slots": 3,
   "archive_days": 14,
   "agents": [
-    { "cli": "codex", "label": "Codex", "models": [["", "Default"], ["gpt-6.3-astra", "Astra 6.3"]] },
-    { "cli": "claude", "label": "Claude", "models": [["", "Default"], ["opus", "Opus"]] },
-    { "cli": "agy", "label": "Gemini", "models": [["", "Default"], ["gemini-4-neon-high", "Neon High"]] }
+    { "cli": "claude", "label": "Claude", "models": [["", "Default", ["low", "medium", "high"]], ["sonnet", "Sonnet", ["low", "medium", "high"]], ["opus", "Opus", ["low", "medium", "high"]]], "default_model": "", "custom_efforts": ["low", "medium", "high"], "default_effort": "medium" },
+    { "cli": "agy", "label": "Gemini", "models": [["gemini-4-neon", "Neon", ["low", "high"]]], "default_model": "gemini-4-neon", "custom_efforts": [], "default_effort": "high" },
+    { "cli": "codex", "label": "Codex", "models": [["", "Default", ["low", "medium", "high"]], ["gpt-6.3-astra", "Astra 6.3", ["low", "medium", "high"]], ["gpt-6.2-astra", "Astra 6.2", ["low", "medium", "high"]]], "default_model": "", "custom_efforts": ["low", "medium", "high"], "default_effort": null }
   ],
   "default_worker": "codex",
   "priorities": ["P0-PRE", "P0", "P1", "P2", "P3", "P4"],
-  "new_cards": { "worker": null, "model": null, "reviewer": "claude", "review_model": "opus" },
+  "new_cards": { "worker": null, "model": null, "effort": "high", "reviewer": "claude", "review_model": "opus", "review_effort": "low" },
   "hold": null,
   "tickets": { "held": 4, "budget": 20, "waiting": 0, "admit": true },
   "valid_blockers": ["wowsim-rust-casc", "migrate-settings-v2"],
@@ -21,7 +21,8 @@
         "title": "Migrate local companion settings to v2 schema",
         "priority": "P0",
         "worker": "agy",
-        "model": "gemini-4-neon-high",
+        "model": "gemini-4-neon",
+        "effort": "low",
         "depends_on": []
       },
       "produced": { "change": false, "outputs": false, "action": true },
@@ -167,7 +168,8 @@
         "title": "Design concept for compact combat panel layout",
         "priority": "P2",
         "worker": "agy",
-        "model": "gemini-4-neon-high",
+        "model": "gemini-4-neon",
+        "effort": "low",
         "depends_on": []
       },
       "produced": { "change": false, "outputs": true, "action": false },
