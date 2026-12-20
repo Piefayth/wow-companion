@@ -311,8 +311,9 @@ pub fn can_edit_brief(state: &TaskState) -> Result<()> {
 }
 
 /// Edit an existing card's title and/or brief body (`specs/<id>.md` when the card has a written
-/// spec file, otherwise `task.notes`). Passing `None` leaves a field untouched; passing an empty
-/// string for `brief` clears it. Rolls back `specs/<id>.md` if persisting `queue.toml` fails.
+/// spec file — also clearing any shadowed `task.notes` in `queue.toml` — otherwise `task.notes`).
+/// Passing `None` leaves a field untouched; passing an empty string for `brief` clears it.
+/// Rolls back `specs/<id>.md` if persisting `queue.toml` fails.
 pub fn edit_brief(store: &Store, id: &str, title: Option<&str>, brief: Option<&str>) -> Result<()> {
     if title.is_none() && brief.is_none() {
         bail!("nothing to update");
@@ -342,9 +343,7 @@ pub fn edit_brief(store: &Store, id: &str, title: Option<&str>, brief: Option<&s
         if let Some(body) = new_brief {
             if store.written_spec(id).is_some() {
                 spec_rollback = Some(store.write_or_remove_spec_holding_lock(id, body)?);
-                if body.is_empty() {
-                    q.tasks[pos].notes = None;
-                }
+                q.tasks[pos].notes = None;
             } else {
                 q.tasks[pos].notes = (!body.is_empty()).then(|| body.to_string());
             }
@@ -1294,8 +1293,8 @@ mod tests {
         assert_eq!(det.task.notes, None);
         assert_eq!(det.brief, "");
 
-        // Card with a written specs/<id>.md: edits the file instead of task.notes, rolls back on queue failure,
-        // and clearing it removes the file and clears task.notes so stale notes never resurface.
+        // Card with a written specs/<id>.md: edits the file, clears any shadowed task.notes on
+        // every write, rolls back on queue failure, and removes the file when cleared.
         let spec_id = enqueue(&store, "Written spec card", "P1", Some("stale note".into()), &[], &[], false, false).unwrap();
         std::fs::write(store.spec_path(&spec_id), "# Written spec card\n\nOriginal markdown\n").unwrap();
         let det = card(&store, &spec_id).unwrap();
@@ -1304,6 +1303,7 @@ mod tests {
         edit_brief(&store, &spec_id, Some("Renamed spec card"), Some("# Renamed spec card\n\nUpdated markdown")).unwrap();
         let det = card(&store, &spec_id).unwrap();
         assert_eq!(det.task.title, "Renamed spec card");
+        assert_eq!(det.task.notes, None, "writing specs/<id>.md clears shadowed task.notes");
         assert_eq!(det.brief, "# Renamed spec card\n\nUpdated markdown");
         assert_eq!(std::fs::read_to_string(store.spec_path(&spec_id)).unwrap(), "# Renamed spec card\n\nUpdated markdown\n");
 
@@ -1322,7 +1322,7 @@ mod tests {
         edit_brief(&store, &spec_id, None, Some("")).unwrap();
         assert!(!store.spec_path(&spec_id).exists(), "clearing brief removes specs/<id>.md");
         let det = card(&store, &spec_id).unwrap();
-        assert_eq!(det.task.notes, None, "clearing written spec clears stale notes too");
+        assert_eq!(det.task.notes, None);
         assert_eq!(det.brief, "");
 
         // Stage rules match require_worker_editable.

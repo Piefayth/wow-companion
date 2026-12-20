@@ -1506,7 +1506,7 @@ function nowHtml(c, byId) {
 
 function briefHtml(t, s, data) {
   const canEdit = Boolean(data.can_edit_brief);
-  const briefText = data.brief ?? t.notes ?? '';
+  const briefText = data.brief;
   const hasBody = Boolean(briefText.trim());
   const right = canEdit
     ? `<button type="button" id="editBriefBtn" onclick="toggleBriefEdit(true)">Edit</button>`
