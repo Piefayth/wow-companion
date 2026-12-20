@@ -4,17 +4,17 @@ use super::*;
 use std::sync::LazyLock;
 
 pub(super) const PER_MS: i64 = 1 << 17;
-#[cfg(test)]
 const BUDGET: i64 = 1000 * PER_MS / 60;
 const REFERENCE: usize = 60;
 #[cfg(test)]
 const TAB: &str = "tab.r1.compendium-counter";
 #[cfg(test)]
 const MOUSE: &str = "mouse.row.counter-front";
-const METRICS: [&str; 16] = [
+const METRICS: [&str; 17] = [
     "press",
     "press_c",
     "api",
+    "widgets",
     "press_alloc",
     "settle",
     "after",
@@ -30,12 +30,71 @@ const METRICS: [&str; 16] = [
     "steady_alloc",
 ];
 
+#[derive(Clone, Copy, serde::Deserialize)]
+struct Limits {
+    press: i64,
+    api: i64,
+    widgets: i64,
+    peak: i64,
+    peak_api: i64,
+    settle: i64,
+}
+
+impl Limits {
+    fn metrics(self) -> [(&'static str, i64); 6] {
+        [
+            ("press", self.press),
+            ("api", self.api),
+            ("widgets", self.widgets),
+            ("peak", self.peak),
+            ("peak_api", self.peak_api),
+            ("settle", self.settle),
+        ]
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct Tab {
+    name: String,
+    screen: String,
+    first: Limits,
+    repeat: Limits,
+}
+
+#[derive(Debug, PartialEq, serde::Deserialize)]
+#[serde(untagged)]
+enum Action {
+    Steps(Vec<V>),
+    #[serde(skip)]
+    Shoulder {
+        button: String,
+        to: usize,
+    },
+}
+
+impl Action {
+    fn dispatch(&self, s: &mut Session) -> Result<()> {
+        match self {
+            Self::Shoulder { button, .. } => s.pad(button, "press", 0.),
+            Self::Steps(ops) => ops.iter().try_for_each(|op| input(s, op)),
+        }
+    }
+
+    fn limits(&self, visit: usize) -> Option<Limits> {
+        let Self::Shoulder { to, .. } = self else {
+            return None;
+        };
+        let tab = &SUITE.tabs[*to];
+        Some([tab.first, tab.repeat][visit])
+    }
+}
+
 #[derive(serde::Deserialize)]
 struct Case {
     mode: String,
     screen: String,
     setup: Vec<V>,
-    ops: Vec<V>,
+    action: Action,
     fixture: Vec<String>,
     observe: usize,
     check: String,
@@ -44,10 +103,50 @@ struct Case {
 struct Suite {
     helpers: String,
     fixtures: BTreeMap<String, String>,
+    tabs: Vec<Tab>,
     scenarios: BTreeMap<String, Case>,
 }
-static SUITE: LazyLock<Suite> =
-    LazyLock::new(|| serde_json::from_str(include_str!("../../latency.json")).unwrap());
+static SUITE: LazyLock<Suite> = LazyLock::new(|| {
+    let mut suite: Suite = serde_json::from_str(include_str!("../../latency.json")).unwrap();
+    let n = suite.tabs.len();
+    for (i, from) in suite.tabs.iter().enumerate() {
+        for (button, to) in [("R1", (i + 1) % n), ("L1", (i + n - 1) % n)] {
+            let id = format!("tab.{button}.{}-{}", from.name, suite.tabs[to].name).to_lowercase();
+            let case = Case {
+                mode: "controller".into(),
+                screen: from.screen.clone(),
+                setup: vec![],
+                action: Action::Shoulder {
+                    button: button.into(),
+                    to,
+                },
+                fixture: vec![],
+                observe: 120,
+                check: String::new(),
+            };
+            assert!(suite.scenarios.insert(id, case).is_none());
+        }
+    }
+    suite
+});
+
+fn history(sim: &mut Simulator) -> wowsim_core::lua_ffi::Result<()> {
+    sim.exec_host(include_str!("history.lua"), "@history.lua")?;
+    // Run the writer on a fork so login opens cold directories from its checkpoint.
+    let start = sim.snapshot();
+    sim.load_addon("Harvest_Checklist")?;
+    sim.exec_host(
+        r#"
+        local reader = HarvestChecklist.Read()
+        while not WC.Step(reader, math.huge) do end
+        assert(HarvestChecklistDB.checkpoint)
+        "#,
+        "@fold",
+    )?;
+    let saved = saved_variables(sim, &json!(["HarvestChecklistDB"]))?;
+    sim.restore(&start);
+    sim.exec_host(&saved, "@SavedVariables/Harvest_Checklist.lua")
+}
 
 fn login(
     s: &mut Session,
@@ -57,10 +156,16 @@ fn login(
     frames: Option<u32>,
 ) -> Result<()> {
     s.run(&json!({"op":"probe","per_ms":if count {json!(PER_MS)}else{json!(false)}}))?;
-    s.run(&json!({
-        "op":"boot", "frames":frames, "saves":saves, "build":build,
-        "fixtures":saves.is_empty().then(||s.pack.fixtures())
-    }))?;
+    let q = json!({"frames":frames, "saves":saves, "build":build});
+    if saves.is_empty() {
+        let seed = fixture(s.pack.fixtures())?;
+        s.boot(&q, Some(&|sim| {
+            seed(sim)?;
+            history(sim)
+        }))?;
+    } else {
+        s.boot(&q, None)?;
+    }
     Ok(())
 }
 
@@ -123,7 +228,7 @@ impl Case {
         if !self.setup.is_empty() {
             settle(s)?;
         }
-        script(s, "Diagnostics(true)")?;
+        check_diagnostics(s)?;
         Ok(waits)
     }
     fn measure(&self, s: &mut Session, profile: bool, alloc: bool) -> Result<V> {
@@ -132,15 +237,52 @@ impl Case {
             "@session",
             &json!({"observe":self.observe,"profile":profile,"alloc":alloc}),
         )?;
-        for op in &self.ops {
-            input(s, op)?
-        }
-        let n = script(s, "return _INPUT_LATENCY.Remaining()")?
-            .as_u64()
-            .unwrap();
-        s.tick(1. / 60., n + REFERENCE as u64)?;
-        let out = script(s, "return _INPUT_LATENCY.Disarm()")?;
+        let out = if let Action::Shoulder { to, .. } = self.action {
+            self.switch(s, &SUITE.tabs[to])?
+        } else {
+            self.action.dispatch(s)?;
+            let n = script(s, "return _INPUT_LATENCY.Remaining()")?
+                .as_u64()
+                .unwrap();
+            s.tick(1. / 60., n + REFERENCE as u64)?;
+            script(s, "return _INPUT_LATENCY.Disarm()")?
+        };
         check_diagnostics(s)?;
+        Ok(out)
+    }
+    fn switch(&self, s: &mut Session, to: &Tab) -> Result<V> {
+        let mut paint = inspect::PaintChanges::default();
+        paint.update(s.sim.tree_mut());
+        let timeline = |s: &mut Session, mut paint: inspect::PaintChanges| {
+            (0..self.observe + REFERENCE)
+                .map(|_| {
+                    s.sim.tick(1. / 60.)?;
+                    Ok(paint.update(s.sim.tree_mut()))
+                })
+                .collect::<Result<Vec<_>>>()
+        };
+        let start = s.sim.snapshot();
+        let idle = timeline(s, paint.clone())?;
+        check_diagnostics(s)?;
+        s.sim.restore(&start);
+
+        let before = s.sim.tree().widgets().count();
+        self.action.dispatch(s)?;
+        let changes = timeline(s, paint)?;
+        let widgets = s.sim.tree().widgets().count() - before;
+        let mut out = script(s, "return _INPUT_LATENCY.Disarm()")?;
+        let tab = script(s, "return Live().tab")?;
+        if tab != to.name {
+            return Err(format!("expected {}, landed on {tab}", to.name).into());
+        }
+        out["widgets"] = json!(widgets);
+        out["settle"] = json!(
+            changes
+                .iter()
+                .zip(idle)
+                .rposition(|(change, background)| change.is_some() && *change != background)
+                .map_or(0, |i| i + 1)
+        );
         Ok(out)
     }
     fn replay(
@@ -181,6 +323,9 @@ impl Summary {
     fn new(out: &V) -> Self {
         let observe = out["observe"].as_u64().unwrap() as usize;
         let mut values = BTreeMap::from([("settle", out["settle"].as_i64().unwrap())]);
+        if let Some(widgets) = out["widgets"].as_i64() {
+            values.insert("widgets", widgets);
+        }
         let mut frames = 0;
         for p in out["phases"].as_array().unwrap() {
             let frame = p["name"] == "frame";
@@ -212,8 +357,7 @@ impl Summary {
     fn unsettled(&self) -> bool {
         self.values["settle"] >= self.observe as i64
     }
-    #[cfg(test)]
-    fn physics(&self) -> Vec<String> {
+    fn physics(&self, limits: Option<Limits>) -> Vec<String> {
         let mut errors = vec![];
         if self.unsettled() {
             errors.push(format!(
@@ -221,11 +365,18 @@ impl Summary {
                 self.values["settle"], self.observe
             ));
         }
-        for i in ["press", "peak"] {
-            if self.values[i] > BUDGET {
+        let tab;
+        let caps: &[_] = if let Some(limits) = limits {
+            tab = limits.metrics();
+            &tab
+        } else {
+            &[("press", BUDGET), ("peak", BUDGET)]
+        };
+        for &(key, limit) in caps {
+            if self.values[key] > limit {
                 errors.push(format!(
-                    "frame budget exceeded: {} {} > {BUDGET}",
-                    i, self.values[i]
+                    "frame budget exceeded: {key} {} > {limit}",
+                    self.values[key]
                 ));
             }
         }
@@ -234,7 +385,9 @@ impl Summary {
     fn describe(&self) -> String {
         let mut text = format!("screen={}", self.screen);
         for m in METRICS {
-            text += &format!(" {m}={}", self.values[m]);
+            if let Some(value) = self.values.get(m) {
+                text += &format!(" {m}={value}");
+            }
         }
         text
     }
@@ -255,7 +408,10 @@ impl Summary {
             ));
         }
         for m in METRICS {
-            let (old, new) = (b.values[m], self.values[m]);
+            let Some(new) = self.values.get(m) else {
+                continue;
+            };
+            let old = &b.values[m];
             if new > old {
                 changes.push(format!("{m} {old} -> {new}"));
             }
@@ -321,9 +477,15 @@ fn profile(p: &V) {
     }
 }
 
+fn saved_variables(sim: &mut Simulator, names: &V) -> wowsim_core::lua_ffi::Result<String> {
+    match sim.eval_json(include_str!("save.lua"), "@save", names)? {
+        V::String(data) => Ok(data),
+        _ => Err(wowsim_core::lua_ffi::Error("invalid save".into())),
+    }
+}
+
 fn save(s: &mut Session, names: &V, path: &Path) -> Result<()> {
-    let data = s.sim.eval_json(include_str!("save.lua"), "@save", names)?;
-    fs::write(path, data.as_str().ok_or("invalid save")?)?;
+    fs::write(path, saved_variables(s.sim, names)?)?;
     Ok(())
 }
 
@@ -448,6 +610,7 @@ fn measure(
 ) -> Result<Results> {
     let pack = pack::Pack::load(root, extra)?;
     with_session(&pack, |s| {
+        wowsim_core::offline::public_player(s.sim)?;
         boot(s, !opt.time, saves, build)?;
         let mut rows = Results::new();
         if let Some(screen) = &opt.startup {
@@ -507,6 +670,9 @@ fn measure(
                         for change in totals[i].compare(&b[id][i]) {
                             println!("  {change}")
                         }
+                    }
+                    for violation in totals[i].physics(case.action.limits(i)) {
+                        println!("  {violation}");
                     }
                 }
                 if opt.profile {

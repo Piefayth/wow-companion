@@ -2,6 +2,7 @@
 use crate::tree::{Kind, LAYERS, NodeId, Rect, STRATA, Tree, Widget};
 use serde_json::{Value, json};
 use slotmap::Key;
+use std::collections::BTreeSet;
 
 fn bounds(r: Rect) -> [f32; 4] {
     [r.l, r.b, r.r, r.t]
@@ -132,9 +133,19 @@ pub fn fingerprint(t: &mut Tree) -> String {
 }
 
 fn paint_hash(t: &Tree) -> String {
-    let height = t[t.root()].solved().rect.t;
     let mut bytes = Vec::new();
+    paint_bytes(t, &mut bytes, |_, _, _| {});
+    blake3::hash(&bytes).to_hex().to_string()
+}
+
+fn paint_bytes(
+    t: &Tree,
+    bytes: &mut Vec<u8>,
+    mut draw: impl FnMut(NodeId, crate::render::Op, &[u8]),
+) {
+    let height = t[t.root()].solved().rect.t;
     for (strata, level, id, op) in crate::render::paint_order(t) {
+        let start = bytes.len();
         let w = &t[id];
         let masks = w.paint.masks.iter().map(|&id| {
             let m = &t[id];
@@ -151,10 +162,39 @@ fn paint_hash(t: &Tree) -> String {
             t.line_points(w, height),
             masks.len(),
         );
-        bincode::serialize_into(&mut bytes, &state).unwrap();
+        bincode::serialize_into(&mut *bytes, &state).unwrap();
         for mask in masks {
-            bincode::serialize_into(&mut bytes, &mask).unwrap();
+            bincode::serialize_into(&mut *bytes, &mask).unwrap();
         }
+        draw(id, op, &bytes[start..]);
     }
-    blake3::hash(&bytes).to_hex().to_string()
+}
+
+// IDs (including the parent that orders regions) are stable across a snapshot fork.
+type Draw = (NodeId, crate::render::Op, Option<NodeId>, [u8; 32]);
+
+/// Compare the draws removed and added on a tick, independent of the rest of the screen.
+#[derive(Clone, Default)]
+pub struct PaintChanges {
+    screen: String,
+    draws: BTreeSet<Draw>,
+}
+
+impl PaintChanges {
+    pub fn update(&mut self, t: &mut Tree) -> Option<impl PartialEq + use<>> {
+        let screen = fingerprint(t);
+        if self.screen == screen {
+            return None;
+        }
+        self.screen = screen;
+        let mut next = BTreeSet::new();
+        paint_bytes(t, &mut Vec::new(), |id, op, bytes| {
+            next.insert((id, op, t[id].parent(), *blake3::hash(bytes).as_bytes()));
+        });
+        let prior = std::mem::replace(&mut self.draws, next);
+        Some((
+            prior.difference(&self.draws).copied().collect::<Vec<_>>(),
+            self.draws.difference(&prior).copied().collect::<Vec<_>>(),
+        ))
+    }
 }

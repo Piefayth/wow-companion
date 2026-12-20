@@ -60,6 +60,13 @@ struct SessionSnapshot {
     height: u32,
 }
 
+fn fixture(
+    path: &Path,
+) -> Result<impl Fn(&mut Simulator) -> wowsim_core::lua_ffi::Result<()> + use<>> {
+    let code = wowsim_core::record::read_to_string(path)?;
+    Ok(move |sim: &mut Simulator| sim.exec_host(&code, "@fixtures.lua"))
+}
+
 struct Session<'a> {
     sim: &'a mut Simulator,
     pack: &'a pack::Pack,
@@ -192,6 +199,35 @@ impl Session<'_> {
 
         Ok((result, cropped))
     }
+    fn boot(&mut self, q: &V, fixture: Option<wowsim_core::boot::Fixture<'_>>) -> Result<V> {
+        if let Some(full) = q["build"].as_str() {
+            let (version, build) = full
+                .rsplit_once('.')
+                .filter(|(v, b)| !v.is_empty() && !b.is_empty())
+                .ok_or("missing client build")?;
+            self.sim.call_global_str2("SetBuildInfo", version, build)?;
+        }
+        if fixture.is_some() {
+            self.sim.call_global_noargs("Populate")?;
+        }
+        if let Some(files) = q["saves"].as_array().filter(|files| !files.is_empty()) {
+            for file in files {
+                let path = Path::new(file.as_str().ok_or("save path")?);
+                let name = path.file_name().ok_or("save filename")?.to_string_lossy();
+                self.sim
+                    .exec_file_named(path, &format!("@SavedVariables/{name}"))?;
+            }
+            self.sim.call_global_noargs("SavesLoaded")?;
+        }
+        let start = Instant::now();
+        let frames = q["frames"].as_u64().unwrap_or(3) as u32;
+        let names = self.pack.boot(self.sim, frames, fixture)?;
+        self.sim.call_global_noargs("VerifyArchive")?;
+        if fixture.is_some() {
+            self.sim.call_global_noargs("StartSession")?;
+        }
+        Ok(json!({"addons":names,"boot_ms":start.elapsed().as_secs_f64()*1000.}))
+    }
     fn run(&mut self, q: &V) -> Result<V> {
         let s = |k: &str| q[k].as_str().unwrap_or_default();
         let n = |k: &str| q[k].as_f64().unwrap_or_default();
@@ -200,39 +236,10 @@ impl Session<'_> {
         let op = s("op");
         match op {
             "boot" => {
-                if let Some(full) = q["build"].as_str() {
-                    let (version, build) = full
-                        .rsplit_once('.')
-                        .filter(|(v, b)| !v.is_empty() && !b.is_empty())
-                        .ok_or("missing client build")?;
-                    self.sim.call_global_str2("SetBuildInfo", version, build)?;
-                }
-                let fixtures = if let Some(path) = q["fixtures"].as_str() {
-                    self.sim.call_global_noargs("Populate")?;
-                    Some(wowsim_core::record::read_to_string(path)?)
-                } else {
-                    None
+                return match q["fixtures"].as_str() {
+                    Some(path) => self.boot(q, Some(&fixture(Path::new(path))?)),
+                    None => self.boot(q, None),
                 };
-                if let Some(files) = q["saves"].as_array() {
-                    for file in files {
-                        let path = Path::new(file.as_str().ok_or("save path")?);
-                        let name = path.file_name().ok_or("save filename")?.to_string_lossy();
-                        self.sim
-                            .exec_file_named(path, &format!("@SavedVariables/{name}"))?;
-                    }
-                    self.sim.call_global_noargs("SavesLoaded")?;
-                }
-                let start = Instant::now();
-                let names = self.pack.boot(
-                    self.sim,
-                    q["frames"].as_u64().unwrap_or(3) as u32,
-                    fixtures.as_deref(),
-                )?;
-                self.sim.call_global_noargs("VerifyArchive")?;
-                if fixtures.is_some() {
-                    self.sim.call_global_noargs("StartSession")?;
-                }
-                return Ok(json!({"addons":names,"boot_ms":start.elapsed().as_secs_f64()*1000.}));
             }
             "probe" => {
                 self.sim.call_host_chunk_json(

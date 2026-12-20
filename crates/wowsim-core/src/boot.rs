@@ -17,6 +17,9 @@ use std::{
 
 pub use crate::host::Toc;
 
+/// Seed the session after Harvest loads, before its journal readers load.
+pub type Fixture<'a> = &'a dyn Fn(&mut Simulator) -> Result<()>;
+
 /// Read the ordered files and dependencies from a WoW addon manifest.
 pub fn parse(src: &str) -> Toc {
     let mut t = Toc::default();
@@ -394,7 +397,7 @@ impl Simulator {
         root: &Path,
         extra: &[PathBuf],
         frames: u32,
-        fixture: Option<&str>,
+        fixture: Option<Fixture<'_>>,
     ) -> Result<Vec<String>> {
         self.boot_catalog(Rc::new(catalog(root, extra)?), frames, fixture)
     }
@@ -403,7 +406,7 @@ impl Simulator {
         &mut self,
         all: Rc<BTreeMap<String, Addon>>,
         frames: u32,
-        fixture: Option<&str>,
+        fixture: Option<Fixture<'_>>,
     ) -> Result<Vec<String>> {
         setup_coverage(self)?;
         let l = self.raw_state();
@@ -428,6 +431,10 @@ impl Simulator {
             }
 
             loop {
+                let l = self.raw_state();
+                if ffi::lua_gettop(l) != next_idx {
+                    return Err(Error("addon boot stack changed".into()));
+                }
                 ffi::lua_pushvalue(l, next_idx);
                 if let Err(e) = ffi::pcall(l, 0, 1) {
                     ffi::lua_settop(l, top);
@@ -440,17 +447,16 @@ impl Simulator {
                 let name = ffi::arg_string(l, -1).map_err(Error)?;
                 ffi::lua_pop(l, 1);
                 if name == "Harvest"
-                    && let Some(script) = fixture
+                    && let Some(seed) = fixture
+                    && let Err(e) = seed(self)
                 {
-                    ffi::load_host_chunk(l, script.as_bytes(), "@fixtures.lua")?;
-                    if let Err(e) = ffi::pcall(l, 0, 0) {
-                        ffi::lua_settop(l, top);
-                        return Err(e);
-                    }
+                    ffi::lua_settop(self.raw_state(), top);
+                    return Err(e);
                 }
                 names.push(name);
             }
 
+            let l = self.raw_state();
             ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"IsLoggedIn", is_logged_in_true);
             ffi::lua_settop(l, top);
         }

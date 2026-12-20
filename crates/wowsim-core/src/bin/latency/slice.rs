@@ -57,6 +57,7 @@ pub(super) fn run(
         .collect();
     let count = u16::try_from(slots.len())?;
     with_session(pack, |session| {
+        wowsim_core::offline::public_player(session.sim)?;
         // SAFETY: slots and strings outlive this VM, including its boot snapshot.
         // The single-threaded interpreter only writes the two Cell fields.
         unsafe { wowsim_slices(session.sim.raw_state(), slots.as_ptr(), count.into()) };
