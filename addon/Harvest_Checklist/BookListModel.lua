@@ -1390,7 +1390,6 @@ function List.prepare(ent,links,reader)
 				elseif side=="item" then Store.observations(tonumber(id)) end
 				local revision = reader.revision
 				local result = buildModel(input, input.links)
-				if place.set == "spells" and not result.waiting then revision = reader.revision end
 				result.input = input
 				C.Checkpoint.Slice(nil)
 				if reader.stage then reader.stage(result.items,Store.pace,reader) end

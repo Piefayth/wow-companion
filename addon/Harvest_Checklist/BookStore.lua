@@ -314,12 +314,16 @@ function Store.eachAsker(slot, fn)
 	if not j then return end
 	for who in pairs(j.askers) do fn(who) end
 end
-function Store.setSliceEnd(stop, pressing)
-	Store.sliceEnd = stop or 0
-	Store.pressing = pressing or nil
-end
-function Store.sliceLeft()
-	return Store.pressing == true and Store.sliceEnd > debugprofilestop()
+local inPress = false
+function Store.setSliceEnd(stop) Store.sliceEnd = stop end
+function Store.sliceLeft() return inPress and Store.sliceEnd > debugprofilestop() end
+function Store.press(fn, ...)
+	local prevEnd, prevPress = Store.sliceEnd, inPress
+	Store.sliceEnd, inPress = debugprofilestop() + WC.SLICE, true
+	local ok, result = pcall(fn, ...)
+	Store.sliceEnd, inPress = prevEnd, prevPress
+	if not ok then error(result, 0) end
+	return result
 end
 function Store.step(slot)
 	local j = jobs[slot]
@@ -377,7 +381,7 @@ T.Packed(function(npc,map,facts)
 end)
 local function spent() return debugprofilestop() >= Store.sliceEnd end
 local function pace(cold)
-	if cold and Store.pressing and Store.sliceEnd > debugprofilestop() then coroutine.yield() end
+	if cold and inPress then coroutine.yield() end
 	if spent() then coroutine.yield() end
 end
 function Store.placeRevision() return Store.solves end
@@ -1669,7 +1673,7 @@ C.LoadLog.waits = C.LoadLog.waits or {}
 function Store.mount(notify,stage,foreground)
 	local W = {stage=stage,foreground=foreground,awaited={},revision=0}
 	function W.notify(kind,...)
-		if kind=="list" then W.revision = W.revision + 1 end
+		if kind=="list" and W ~= current then W.revision = W.revision + 1 end
 		if notify then notify(kind,...) end
 	end
 	readers[W] = true
