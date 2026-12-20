@@ -25,5 +25,6 @@ tempfile = "3"
 toml = "0.8"
 which = "8"
 wc-build-cache = { path = "../wc-dev/build-cache" }
+wc-landing = { path = "../wc-dev/landing" }
 wc-tickets = { path = "../wc-tickets" }
 wow-companion-settings = { path = "../settings" }

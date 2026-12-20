@@ -1,6 +1,4 @@
 //! Git as the jobs use it: reusable worktree slots, syncing a branch with base, and landing.
-mod landing;
-
 use crate::machine::{DiffStat, WorktreeChanges};
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
@@ -276,7 +274,7 @@ pub fn land(repo: &Path, base: &str, from: &str, to: &str) -> Result<Land> {
         return Ok(Land::BaseMoved);
     }
     let checked_out = git(repo, &["symbolic-ref", "-q", "HEAD"]).is_ok_and(|b| b == base_ref);
-    match output(repo, &mut landing::command(&base_ref, from, to, checked_out)) {
+    match output(repo, &mut wc_landing::command(&base_ref, from, to, checked_out)) {
         Ok(_) => Ok(Land::Landed),
         Err(_) if rev(repo, &base_ref).is_ok_and(|now| now != from) => Ok(Land::BaseMoved),
         Err(e) => Err(e),

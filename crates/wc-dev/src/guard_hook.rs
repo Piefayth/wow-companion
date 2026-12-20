@@ -6,7 +6,7 @@
 //! - Git's shared reference-transaction hook protects base in every worktree,
 //!   including fast-forwards, which never invoke pre-commit.
 use crate::source;
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use std::{
     fs,
     io::{self, Read},
@@ -69,19 +69,7 @@ pub fn check_command(cmd: &str) -> Option<&'static str> {
 const HEADER: &str = "#!/bin/sh\n# Managed by wc-dev (`wc-dev install-hooks`).\n";
 
 pub fn install_git_hook(repo: &Path, base: &str) -> Result<PathBuf> {
-    ensure!(
-        !base.is_empty() && !base.contains(['\'', '\n', '\r']),
-        "invalid base branch name: {base:?}"
-    );
-    let script = format!(r#"{HEADER}[ "$1" = prepared ] || exit 0
-while read -r old new ref; do
-    [ "$ref" = 'refs/heads/{base}' ] || continue
-    [ "$old" = "$new" ] && continue
-    [ "$GIT_REFLOG_ACTION" = "wc-orch land $old $new $ref" ] && continue
-    echo "Refused: only wc-orch may update $ref. Use wc-orch enqueue." >&2
-    exit 1
-done
-"#);
+    let script = format!("{HEADER}{}", wc_landing::hook(base)?);
     let common = source::git_at(repo, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?
         .trim()
         .to_string();
@@ -113,10 +101,6 @@ done
     }
     Ok(hook)
 }
-
-#[cfg(test)]
-#[path = "../../wc-orch/src/git/landing.rs"]
-mod landing;
 
 #[cfg(test)]
 mod tests {
@@ -219,13 +203,17 @@ mod tests {
         let from = head(&main);
         let merged = head(&wt_merge);
         let reference = format!("refs/heads/{SHARED_BASE}");
-        let refused = git_out(&main, &["merge", "--ff-only", "-q", &merged]);
-        assert!(!refused.status.success());
-        assert!(String::from_utf8_lossy(&refused.stderr).contains("wc-orch enqueue"), "{refused:?}");
-        assert_eq!(head(&main), from);
-        git_ok(&main, &["reset", "--hard", "-q"]);
+        let refuse = |out: std::process::Output| {
+            assert!(!out.status.success());
+            assert!(String::from_utf8_lossy(&out.stderr).contains("wc-orch enqueue"), "{out:?}");
+            assert_eq!(head(&main), from);
+            git_ok(&main, &["reset", "--hard", "-q"]);
+        };
+        refuse(git_out(&main, &["merge", "--ff-only", "-q", &merged]));
+        // The same target authorized from a different base must also be refused.
+        refuse(wc_landing::command(&reference, &head(&wt_branch), &merged, true).current_dir(&main).output().unwrap());
         let land = |from, to, checked_out| {
-            let out = super::landing::command(&reference, from, to, checked_out).current_dir(&main).output().unwrap();
+            let out = wc_landing::command(&reference, from, to, checked_out).current_dir(&main).output().unwrap();
             assert!(out.status.success(), "{out:?}");
         };
         land(&from, &merged, true);
