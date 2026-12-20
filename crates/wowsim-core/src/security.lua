@@ -124,10 +124,10 @@ SecurePartyPetHeaderTemplate SecureRaidGroupHeaderTemplate SecureRaidPetHeaderTe
 SecureUnitButtonTemplate SpellButtonTemplate SpellFlyoutPopupButtonTemplate StanceButtonTemplate
 TargetFrameTemplate TargetofTargetFrameTemplate ToySpellButtonTemplate
 ]]):gmatch("%S+") do PROTECTED_TEMPLATES[name] = true end
--- the clients ask this as they make a frame from a template
+local protectedFrames
 function SIM_PROTECTED_TEMPLATE(template)
 	for name in template:gmatch("[^,%s]+") do
-		if PROTECTED_TEMPLATES[name] then return true end
+		if PROTECTED_TEMPLATES[name] then protectedFrames = nil return true end
 	end
 	return false
 end
@@ -135,10 +135,12 @@ end
 -- Protection spreads to a protected frame's parents and to the frames it anchors to (M
 -- 2026-11-28: the chat legend's anchor target turned protected), and on from a frame protected
 -- that way (M 2026-12-10, CombatProbe 1A: WCWindowState's parent FrameGlow turned protected, and so
--- did NineSlice, which FrameGlow anchors to, S: FocusEffects.lua FrameGlowMixin). Worked out when
--- asked, from the client's tree, so it cannot go stale.
+-- did NineSlice, which FrameGlow anchors to, S: FocusEffects.lua FrameGlowMixin).
+-- Only adding a protected root or changing an outgoing edge of a reachable frame
+-- can change this set. Ordinary layout must not walk the protected tree per anchor.
 local explicit = M.IsProtected
 local function protectedSet()
+	if protectedFrames then return protectedFrames end
 	local set, work = {}, explicitFrames()
 	for i = 1, #work do set[work[i]] = true end
 	local i = 1
@@ -153,6 +155,7 @@ local function protectedSet()
 			if to and not set[to] then set[to] = true work[#work + 1] = to end
 		end
 	end
+	protectedFrames = set
 	return set
 end
 local function protected(f)
@@ -171,13 +174,25 @@ M.CanChangeAttribute = M.CanChangeProtectedState
 
 -- M 2026-11-28 (FloatingChatFrame): invalid even for a secure caller, before layout changes.
 local function anchor(f, to)
+	if protectedFrames and not protectedFrames[f] then return to end
 	if to and not M.IsObjectType(to, "Frame") and M.IsObjectType(to, "Region")
 		and M.IsObjectType(f, "Frame") and protected(f) then
 		local reason = "Cannot anchor protected frames to regions"
 		SIM_REFUSED[#SIM_REFUSED + 1] = reason
 		error(reason, 3)
 	end
+	if protectedFrames and protectedFrames[f] then protectedFrames = nil end
 	return to
+end
+-- The argument whose parent or anchors the method changes.
+for name, moved in pairs({ SetParent=1, ClearAllPoints=1, ClearPoint=1, SetScrollChild=2, FillRaw=2 }) do
+	local fn = M[name]
+	if fn then
+		M[name] = function(...)
+			if protectedFrames and protectedFrames[select(moved, ...)] then protectedFrames = nil end
+			return fn(...)
+		end
+	end
 end
 
 -- SecureStateDriver.lua writes both driver and watch results through the secure manager.
@@ -293,6 +308,7 @@ end
 function RegisterStateDriver(f, state, expr)
 	if not f:CanChangeProtectedState() then return blocked("RegisterStateDriver()") end
 	protect(f)
+	protectedFrames = nil
 	drivers[f] = drivers[f] or {}
 	drivers[f][state] = expr
 	update(f, state, expr)

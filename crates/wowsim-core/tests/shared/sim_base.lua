@@ -789,10 +789,10 @@ do
 	}
 end
 
--- Tooltip & standard chat/unit/world stubs (enriched by WorldState in M2)
 GameTooltip.lines = {}
 function GameTooltip:SetOwner(owner, anchor, x, y)
-	self.owner, self.ownerAnchor, self.ownerX, self.ownerY, self.link, self.points = owner, anchor or "ANCHOR_RIGHT", x or 0, y or 0, nil, {}
+	self:ClearAllPoints()
+	self.owner, self.ownerAnchor, self.ownerX, self.ownerY, self.link = owner, anchor or "ANCHOR_RIGHT", x or 0, y or 0, nil
 	self.lines = {}
 	self:Show()
 end

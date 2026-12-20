@@ -1707,7 +1707,10 @@ UIParent = region(nil, "Frame", "UIParent")
 GameTooltip = region(UIParent, "GameTooltip", "GameTooltip")
 GameTooltip.shown = false
 function GameTooltip:SetItemByID(id) self.item = id end
-function GameTooltip:SetOwner(owner) self.owner, self.link, self.points = owner, nil, {} end
+function GameTooltip:SetOwner(owner)
+	self:ClearAllPoints()
+	self.owner, self.link = owner, nil
+end
 function GameTooltip:IsOwned(f) return self.owner == f end
 function GameTooltip:SetHyperlink(link) self.link, self.sets = link, (self.sets or 0) + 1 end
 
