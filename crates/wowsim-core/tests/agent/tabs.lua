@@ -37,43 +37,45 @@ status()
 do
     win.SelectTab("Settings")
     local page = WC.Kept("SettingsPage")
+    local section = "Live addon edits"
     local function check()
-        local i=0
-        local commands = WC.Pages.Resolve("settings:Models").items
+        local i, target = 0, nil
+        local lines = WC.Pages.Resolve("settings:"..section).lines
         for _,e in ipairs(page.rows) do
-            if e.row.section=="Models" then
+            assert(e.row.section~="Models")
+            if e.row.section==section then
                 i=i+1
-                local key="agent_model_"..settings.agents[i].slot
-                assert(e.row.key==key and commands[i].key=="settings:btn:Models:"..key)
+                local agent=settings.agents[i]
+                assert(e.row.key=="dev_load_"..agent.slot and lines[i+1].text==agent.name)
                 if i==2 then assert(e.y and e.frame:IsVisible()) end
+                if agent.slot=="l1" then target=e end
             end
         end
-        assert(i==#settings.agents and #commands==i)
-        return commands[2]
+        assert(i==#settings.agents and #lines==i+1)
+        return target
     end
     local original=check()
-    WC.SettingsPage.ScrollTo("Models")
+    local frame, set=original.frame, original.row.set
+    WC.SettingsPage.ScrollTo(section)
     WC.SettingsPage.PadMove(0,1)
     local selected=page.padIdent
-    assert(selected=="Models:agent_model_l1")
+    assert(selected==section..":dev_load_l1")
     settings.agents[2],settings.agents[3]=settings.agents[3],settings.agents[2]
     status()
-    assert(check().key~=original.key and selected==page.padIdent)
-    local function button()
-        for _,e in ipairs(page.rows) do if e.row.key=="agent_model_l1" then return e.frame end end
-    end
-    local frame=button()
+    assert(check()==original and selected==page.padIdent)
     for i=1,3 do
         local removed=table.remove(settings.agents,3)
         status()
-        check()
-        assert(not button() and not frame:IsShown() and page.padIdent~=selected)
+        assert(not check() and not frame:IsShown() and page.padIdent~=selected)
         table.insert(settings.agents,3,removed)
         status()
-        assert(button()==frame)
-        original.action.fn()
-        assert(not WC.ConvMenu.Open(), "a retired command reached a rebound control")
+        assert(check().frame==frame)
+        set("on")
+        assert(not command, "a retired edit reached a rebound control")
     end
+    check().row.set("on")
+    assert(command.field=="dev_load_l1" and command.value=="on")
+    command=nil
     settings.agents[2],settings.agents[3]=settings.agents[3],settings.agents[2]
     status()
     win.SelectTab("Chat")
