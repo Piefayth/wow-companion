@@ -6,7 +6,7 @@ for _, dead in ipairs({ "WCOverrideKeys", "WCWindowFightBinder", "WCWindowModeWa
 	"WCJobsCancelKey", "WCWindowCross", "WCWindowFightCross" }) do
 	assert(_G[dead] == nil, "legacy global must be deleted: " .. dead)
 end
-assert(#GamepadReticle.children == 0 and not GamepadReticle.isProtected, "zero Blizzard frame children")
+assert(#GamepadReticle.children == 0 and not GamepadReticle:IsProtected(), "zero Blizzard frame children")
 assert(win.windowStop and FOCUSABLE_FRAMES[win.windowStop], "WCWindowStop must be MarkFocusable")
 assert(win.cursorAnchor and not win.cursorAnchor:IsProtected(), "w.cursorAnchor must be unprotected")
 for i, tab in ipairs(win.Tabs) do

@@ -14,7 +14,7 @@
 --
 -- Install on a client's widget methods, guard its Blizzard APIs once they exist, and arm
 -- the snapshot before the first addon loads.
-local M, explicitFrames, protect, allFrames = ...
+local M, protect, allFrames = ...
 
 local secure = false
 local function insecure() return not secure end
@@ -124,47 +124,17 @@ SecurePartyPetHeaderTemplate SecureRaidGroupHeaderTemplate SecureRaidPetHeaderTe
 SecureUnitButtonTemplate SpellButtonTemplate SpellFlyoutPopupButtonTemplate StanceButtonTemplate
 TargetFrameTemplate TargetofTargetFrameTemplate ToySpellButtonTemplate
 ]]):gmatch("%S+") do PROTECTED_TEMPLATES[name] = true end
-local protectedFrames
+-- the clients ask this as they make a frame from a template
 function SIM_PROTECTED_TEMPLATE(template)
 	for name in template:gmatch("[^,%s]+") do
-		if PROTECTED_TEMPLATES[name] then protectedFrames = nil return true end
+		if PROTECTED_TEMPLATES[name] then return true end
 	end
 	return false
 end
 
--- Protection spreads to a protected frame's parents and to the frames it anchors to (M
--- 2026-11-28: the chat legend's anchor target turned protected), and on from a frame protected
--- that way (M 2026-12-10, CombatProbe 1A: WCWindowState's parent FrameGlow turned protected, and so
--- did NineSlice, which FrameGlow anchors to, S: FocusEffects.lua FrameGlowMixin).
--- Only adding a protected root or changing an outgoing edge of a reachable frame
--- can change this set. Ordinary layout must not walk the protected tree per anchor.
-local explicit = M.IsProtected
-local function protectedSet()
-	if protectedFrames then return protectedFrames end
-	local set, work = {}, explicitFrames()
-	for i = 1, #work do set[work[i]] = true end
-	local i = 1
-	while work[i] do
-		local f = work[i]
-		i = i + 1
-		local up = f:GetParent()
-		if up and not set[up] then set[up] = true work[#work + 1] = up end
-		for n = 1, f:GetNumPoints() do
-			local _, to = f:GetPoint(n)
-			if type(to) == "string" then to = _G[to] end
-			if to and not set[to] then set[to] = true work[#work + 1] = to end
-		end
-	end
-	protectedFrames = set
-	return set
-end
-local function protected(f)
-	return explicit(f) or protectedSet()[f] == true
-end
-function M:IsProtected()
-	if explicit(self) then return true, true end
-	return protectedSet()[self] == true, false
-end
+-- Protection spreads to parents and anchor targets, including their own
+-- (M: FloatingChatFrame, CombatProbe 1A). Follow live links on each query.
+local protected = M.IsProtected
 function M:CanChangeProtectedState()
 	return not (fighting() and protected(self))
 end
@@ -174,25 +144,13 @@ M.CanChangeAttribute = M.CanChangeProtectedState
 
 -- M 2026-11-28 (FloatingChatFrame): invalid even for a secure caller, before layout changes.
 local function anchor(f, to)
-	if protectedFrames and not protectedFrames[f] then return to end
 	if to and not M.IsObjectType(to, "Frame") and M.IsObjectType(to, "Region")
 		and M.IsObjectType(f, "Frame") and protected(f) then
 		local reason = "Cannot anchor protected frames to regions"
 		SIM_REFUSED[#SIM_REFUSED + 1] = reason
 		error(reason, 3)
 	end
-	if protectedFrames and protectedFrames[f] then protectedFrames = nil end
 	return to
-end
--- The argument whose parent or anchors the method changes.
-for name, moved in pairs({ SetParent=1, ClearAllPoints=1, ClearPoint=1, SetScrollChild=2, FillRaw=2 }) do
-	local fn = M[name]
-	if fn then
-		M[name] = function(...)
-			if protectedFrames and protectedFrames[select(moved, ...)] then protectedFrames = nil end
-			return fn(...)
-		end
-	end
 end
 
 -- SecureStateDriver.lua writes both driver and watch results through the secure manager.
@@ -263,11 +221,16 @@ end
 
 -- M 2026-11-14: a Lua Click runs PostClick without the protected action.
 function SIM_PRESS(button, action)
-	if not explicit(button) or not insecure() or IsHardwareEvent() then return true end
+	if not insecure() or IsHardwareEvent() then return true end
+	local _, explicit = protected(button)
+	if not explicit then return true end
 	SIM_REFUSED[#SIM_REFUSED + 1] = "press: " .. tostring(button:GetName() or button:GetObjectType()) .. " " .. action
 	return false
 end
 
+-- Only [combat], [group], [group:party], [group:raid] and their no- forms are
+-- modelled. Every other condition is false, including @unit, exists, mod:*,
+-- harm, help, vehicleui and target=unit.
 local function matches(k)
 	local negate = k:sub(1, 2) == "no"
 	if negate then k = k:sub(3) end
@@ -298,9 +261,12 @@ end
 local drivers = {}
 local function update(f, state, expr)
 	local value = SecureCmdOptionParse(expr)
+	-- S: SecureStateDriver.lua resolveDriver ignores a missing result. The
+	-- literal result "nil" clears a non-visibility attribute.
+	if not value then return end
 	if state == "visibility" then
 		if value == "show" or value == "hide" then visibility(f, value == "show") end
-	elseif value then
+	else
 		if value == "nil" then value = nil end
 		assign(f, "state-" .. state, tonumber(value) or value)
 	end
@@ -308,7 +274,6 @@ end
 function RegisterStateDriver(f, state, expr)
 	if not f:CanChangeProtectedState() then return blocked("RegisterStateDriver()") end
 	protect(f)
-	protectedFrames = nil
 	drivers[f] = drivers[f] or {}
 	drivers[f][state] = expr
 	update(f, state, expr)
@@ -318,13 +283,13 @@ function UnregisterStateDriver(f, state)
 	if not state then drivers[f] = nil elseif drivers[f] then drivers[f][state] = nil end
 end
 function RegisterUnitWatch(f, asState)
-	if fighting() then return blocked("RegisterUnitWatch()") end
+	if not f:CanChangeProtectedState() then return blocked("RegisterUnitWatch()") end
 	watches[f] = not not asState
 	updateWatch(f)
 end
 function UnitWatchRegistered(f) return watches[f] ~= nil end
 function UnregisterUnitWatch(f)
-	if fighting() then return blocked("UnregisterUnitWatch()") end
+	if not f:CanChangeProtectedState() then return blocked("UnregisterUnitWatch()") end
 	watches[f] = nil
 end
 local function refresh()

@@ -265,6 +265,10 @@ fn secure_group_boundaries() -> Result<()> {
         assert(state:GetAttribute("state-unitexists")==false and state:IsShown())
         RegisterStateDriver(state,"mode","[combat,group:party] party; [group:raid] raid; [nogroup] solo; other")
         assert(state:GetAttribute("state-mode")=="solo")
+        RegisterStateDriver(state,"last","[nocombat] free")
+        RegisterStateDriver(state,"current","[nocombat] free; nil")
+        assert(state:GetAttribute("state-last")=="free" and state:GetAttribute("state-current")=="free")
+        assert(SecureCmdOptionParse("[@player,exists][nohelp][vehicleui] yes; no")=="no")
         local macro=CreateFrame("Button","Relay",nil,"SecureActionButtonTemplate")
         macro:SetAttribute("type","macro")
         macro:SetAttribute("macrotext","/click Relay\n/click [group:party] Cell")
@@ -273,6 +277,17 @@ fn secure_group_boundaries() -> Result<()> {
     sim.combat(true)?;
     sim.exec(
         r#"
+        assert(State:GetAttribute("state-last")=="free" and State:GetAttribute("state-current")==nil)
+        local plain = CreateFrame("Frame")
+        plain:SetAttribute("unit","party1")
+        RegisterUnitWatch(plain)
+        assert(UnitWatchRegistered(plain) and not plain:IsShown())
+        UnregisterUnitWatch(plain)
+        assert(not UnitWatchRegistered(plain))
+        UnregisterUnitWatch(Cell)
+        assert(UnitWatchRegistered(Cell) and SIM_REFUSED[#SIM_REFUSED]=="ADDON_ACTION_BLOCKED: UnregisterUnitWatch()")
+        RegisterUnitWatch(Cell,true)
+        assert(SIM_REFUSED[#SIM_REFUSED]=="ADDON_ACTION_BLOCKED: RegisterUnitWatch()")
         SetRoster("party",{1,2})
         assert(Cell:IsShown() and State:GetAttribute("state-mode")=="party")
         Cell:Click()

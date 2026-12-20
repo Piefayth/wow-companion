@@ -380,6 +380,25 @@ impl Tree {
     pub fn widgets(&self) -> impl Iterator<Item = (NodeId, &Widget)> {
         self.nodes.iter()
     }
+    /// Follow live parent and anchor links (docs/taint-model.md, FloatingChatFrame and CombatProbe 1A).
+    pub fn is_protected(&self, id: NodeId) -> bool {
+        if self[id].protected {
+            return true;
+        }
+        let mut work: Vec<_> = self.widgets().filter_map(|(i, w)| w.protected.then_some(i)).collect();
+        let mut seen = std::collections::HashSet::new();
+        while let Some(i) = work.pop() {
+            if i == id {
+                return true;
+            }
+            if seen.insert(i) {
+                let w = &self[i];
+                work.extend(w.parent);
+                work.extend(w.spec.anchors.iter().filter_map(|a| a.target));
+            }
+        }
+        false
+    }
     pub(crate) fn line_points(&self, w: &Widget, height: f32) -> Option<[Pair; 2]> {
         let [Some(a), Some(b)] = w.paint.ends else {
             return None;

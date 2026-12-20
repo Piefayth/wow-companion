@@ -1,4 +1,4 @@
-local M, secureHandlers, explicitFrames, allWidgets, targetUnit = ...
+local M, secureHandlers, allWidgets, units = ...
 -- The engine's own state for a frame lives off the frame's Lua fields, as the game keeps it in C:
 -- a Lua field on a frame is an addon's write (or Blizzard's), never the engine's.
 local state=setmetatable({},{__mode="k"})
@@ -63,8 +63,6 @@ function M:UnregisterEvent(k) if events[self] then events[self][k]=nil end end
 function M:UnregisterAllEvents() events[self]=nil end
 function M:IsEventRegistered(k) return not not (events[self] and events[self][k]) end
 local function event(k,...)
-    if k=="GROUP_ROSTER_UPDATE" or k=="PLAYER_TARGET_CHANGED" or k=="UNIT_PET"
-        or k=="PLAYER_REGEN_ENABLED" or k=="PLAYER_REGEN_DISABLED" then model.refresh() end
     local list=listeners[k]
     if not list then return end
     for i=1,#list do
@@ -304,7 +302,6 @@ function M:Click(button,down)
     trigger(self,"OnClick",button,down)
     trigger(self,"PostClick",button,down)
 end
-attach,dispatch=secureHandlers(M,targetUnit)
 local function create(kind,name,parent,template)
     parent=resolve(parent)
     local f=new(kind,name,parent,template~=nil and SIM_PROTECTED_TEMPLATE(template))
@@ -632,6 +629,7 @@ local function keyboard(key,text)
     end
 end
 
-model=SIM_INSTALL_SECURITY(M,explicitFrames,take("Protect"),allWidgets)
+model=SIM_INSTALL_SECURITY(M,take("Protect"),allWidgets)
+attach,dispatch=secureHandlers(M,units(model.refresh))
 return {tick=tick,pendingTimer=pendingTimer,resetTime=resetTime,event=event,trigger=trigger,click=click,mouse=mouse,keyboard=keyboard,
-    guard=model.guard,secure=model.arm}
+    guard=model.guard,secure=model.arm,combat=model.refresh}

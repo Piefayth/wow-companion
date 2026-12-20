@@ -419,22 +419,11 @@ unsafe extern "C-unwind" fn protect(l: *mut lua_State) -> c_int {
     }
 }
 
-/// The frames made protected explicitly (a protected template, a state driver), for security.lua.
-pub(crate) unsafe extern "C-unwind" fn protected_frames(l: *mut lua_State) -> c_int {
-    unsafe { push_frames(l, |n| n.protected) }
-}
-
 /// Every frame, for security.lua's taint snapshot of their Lua fields.
 pub(crate) unsafe extern "C-unwind" fn all_frames(l: *mut lua_State) -> c_int {
-    unsafe { push_frames(l, |_| true) }
-}
-
-unsafe fn push_frames(l: *mut lua_State, keep: fn(&crate::tree::Widget) -> bool) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
-            let ids: Vec<NodeId> = with_tree(l, |t| {
-                t.nodes.iter().filter(|(_, n)| keep(n)).map(|(id, _)| id).collect()
-            });
+            let ids: Vec<NodeId> = with_tree(l, |t| t.nodes.keys().collect());
             ffi::lua_createtable(l, ids.len() as c_int, 0);
             for (i, id) in ids.into_iter().enumerate() {
                 push_node(l, id);
@@ -449,9 +438,10 @@ unsafe extern "C-unwind" fn is_protected(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            let v = with_tree(l, |t| t[i].protected as c_int);
-            ffi::lua_pushboolean(l, v);
-            Ok(1)
+            let (protected, explicit) = with_tree(l, |t| (t.is_protected(i), t[i].protected));
+            ffi::lua_pushboolean(l, protected as c_int);
+            ffi::lua_pushboolean(l, explicit as c_int);
+            Ok(2)
         })
     }
 }

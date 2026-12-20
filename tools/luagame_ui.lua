@@ -173,14 +173,16 @@ end
 function InCombatLockdown() return LOCKDOWN == true end
 function IsHardwareEvent() return SIM_IN_HARDWARE_EVENT == true end
 local Region = {}
+local explicit = {}
+local function protect(f) explicit[f] = true end
 local function region(parent, kind, name, template)
 	local r = setmetatable({
 		parent = parent, _parent = parent, kind = kind, name = name, template = template,
-		isProtected = template ~= nil and SIM_PROTECTED_TEMPLATE(template),
 		w = 400, h = 300, left = 0, top = 300, text = "", shown = true, alpha = 1,
 		enabled = true, strata = "MEDIUM",
 		scripts = {}, hooks = {}, events = {}, attrs = {}, points = {}, children = {},
 	}, Region)
+	if template and SIM_PROTECTED_TEMPLATE(template) then protect(r) end
 	if parent and parent.children then table.insert(parent.children, r) end
 	if name then _G[name] = r end
 	FRAMES[#FRAMES + 1] = r
@@ -308,7 +310,6 @@ local methods = {
 		end
 		return false
 	end,
-	IsProtected = function(s) return s.isProtected == true end,
 	IsForbidden = function(s) return s.forbidden == true end,
 	SetForbidden = function(s) s.forbidden = true end,
 	GetName = function(s) return s.name end,
@@ -1707,17 +1708,24 @@ UIParent = region(nil, "Frame", "UIParent")
 GameTooltip = region(UIParent, "GameTooltip", "GameTooltip")
 GameTooltip.shown = false
 function GameTooltip:SetItemByID(id) self.item = id end
-function GameTooltip:SetOwner(owner)
-	self:ClearAllPoints()
-	self.owner, self.link = owner, nil
-end
+function GameTooltip:SetOwner(owner) self.owner, self.link, self.points = owner, nil, {} end
 function GameTooltip:IsOwned(f) return self.owner == f end
 function GameTooltip:SetHyperlink(link) self.link, self.sets = link, (self.sets or 0) + 1 end
 
-SIM_SECURITY = SIM_INSTALL_SECURITY(methods, function()
-	local out = {}
-	for i = 1, #FRAMES do
-		if FRAMES[i].isProtected then out[#out + 1] = FRAMES[i] end
+-- Walk the table client's live links, as Tree::is_protected does for native frames.
+function methods:IsProtected()
+	if explicit[self] then return true, true end
+	local seen, work = {}, {}
+	for f in pairs(explicit) do work[#work + 1] = f end
+	while #work > 0 do
+		local f = table.remove(work)
+		if f == self then return true, false end
+		if not seen[f] then
+			seen[f] = true
+			work[#work + 1] = f:GetParent()
+			for _, point in ipairs(f.points) do work[#work + 1] = point[2] end
+		end
 	end
-	return out
-end, function(f) f.isProtected = true end)
+	return false, false
+end
+SIM_SECURITY = SIM_INSTALL_SECURITY(methods, protect)
