@@ -24,6 +24,14 @@ fn stability(test: impl FnOnce(&mut Session)) {
     });
 }
 #[test]
+fn settings_descriptions() {
+    session(&root(), &[], |s| {
+        s.do_op(json!({"op":"boot"}));
+        s.lua(include_str!("settings.lua"));
+        s.clean();
+    })
+}
+#[test]
 fn nearest_refresh() {
     stability(|s| {
         s.lua(include_str!("nearest.lua"));
