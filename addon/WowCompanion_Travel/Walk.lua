@@ -20,7 +20,7 @@
 --                          what the maps' addons fill
 --   T.Game                 the game as the reader asks it: CanLoad(name), LoadAddOn(name), Inflate(s)
 --                          (the bytes a string of zlib in base64 holds, nil when it does not);
---                          crates/wc-nav/tests/walkmaps.rs stands in for it
+--                          crates/wc-nav/tests/nav/walkmaps.rs stands in for it
 --   T.HasWalkMaps(inst)    whether the map is loaded or loadable on demand for this character, even if corrupt
 --   T.WalkMaps(inst)       the map's table, its map-wide part unpacked (fixed: a byte a component, 2 walked to
 --                          from a fixed place, 1 by a drop only, 0 not; dropBytes, dropCount; detailOf: each ADT's
@@ -108,7 +108,7 @@
 --                          corridor followed as Detour's dtPathCorridor is: its header, at the function
 --   T.Sight(c, at, x, y, tx, ty, res, to)  whether the straight line from x, y on place at to tx, ty lies on the mesh
 --                          at one speed (Detour's raycast): its header, at the function
---   T.Mesh                 the reader's own (an ADT read, a polygon's neighbours and drops), for crates/wc-nav/tests/walkmaps.rs
+--   T.Mesh                 the reader's own (an ADT read, a polygon's neighbours and drops), for crates/wc-nav/tests/nav/walkmaps.rs
 --   T.CELL, T.CELLS        the Compendium's cell (4.17 yd) and an ADT's cells a side (128)
 local T = WC.Travel
 local byte, char, concat = string.byte, string.char, table.concat
@@ -3307,7 +3307,7 @@ function T.Steer(walk, at, x, y)
 	return c and c[1] or fx, c and c[2] or fy, yards, swum, k, pk or (c and k - 1 or k), CORNERS
 end
 
--- the reader's own, for crates/wc-nav/tests/walkmaps.rs: an ADT read (adt(inst, d, key, hold)), a polygon's neighbours and
+-- the reader's own, for crates/wc-nav/tests/nav/walkmaps.rs: an ADT read (adt(inst, d, key, hold)), a polygon's neighbours and
 -- its drops worked out
 T.Mesh = { adt = adt, neighbours = neighbours, dropsOf = dropsOf, heightAt = heightAt, holds = holds }
 

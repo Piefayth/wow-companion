@@ -1,23 +1,11 @@
 //! Closest reachable approach (`T.Approach`, `Plan.lua`, `T.Locate`, `Arrow.lua`).
 
-#[macro_use]
-extern crate wc_tickets;
-
+use crate::checkout;
 use std::collections::HashSet;
-use std::path::PathBuf;
 
 use wc_nav::bake::CS;
 use wc_nav::geometry::TILE;
 use wc_nav::{harness, mesh};
-
-fn checkout() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf()
-}
 
 #[test]
 fn approach_visit_decks() {

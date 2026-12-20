@@ -8,6 +8,9 @@ edition = "2024"
 rust-version = "1.85"
 publish = false
 
+[lib]
+doctest = false
+
 [dependencies]
 anyhow = "1"
 base64 = "0.22"

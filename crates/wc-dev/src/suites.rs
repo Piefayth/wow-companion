@@ -43,30 +43,25 @@ macro_rules! suites {
 suites! {
     WORKSPACE = "cargo test --workspace --locked --quiet";
     WORKSPACE_LINK =
-        "cargo test --bin wow-companion --locked --quiet -- stream::channel:: wire:: strip:: settings_page::";
+        "cargo test --lib --locked --quiet -- stream::channel:: wire:: strip:: settings_page::";
     WORKSPACE_AGENT =
-        "cargo test --bin wow-companion --locked --quiet -- channel:: agent::";
+        "cargo test --lib --locked --quiet -- channel:: agent::";
     WORKSPACE_MARKET =
-        "cargo test --bin wow-companion --locked --quiet -- auctions:: market::";
+        "cargo test --lib --locked --quiet -- auctions:: market::";
     WORKSPACE_HARVEST =
-        "cargo test --bin wow-companion --locked --quiet -- harvest::";
-    WORKSPACE_ITEMS = "cargo test --bin wow-companion --locked --quiet -- items::";
+        "cargo test --lib --locked --quiet -- harvest::";
+    WORKSPACE_ITEMS = "cargo test --lib --locked --quiet -- items::";
     COMPENDIUM_INT =
         "cargo test --test compendium_characterization --test compendium_presence --locked --quiet";
     MCP_INT = "cargo test --test mcp --locked --quiet";
-    TESTS = release_test!("wc-dev", "--bin wc-dev");
+    DEV_UNIT = release_test!("wc-dev", "--lib");
     SHIPPING = release_test!("wc-dev", "--test shipping");
     CLI = release_test!("wc-dev", "--test cli");
     REPOSITORY = release_test!("wc-dev", "--test repository");
-    NAVIGATION = release_test!("wc-nav", "--test navigation");
-    NAV_WALK = release_test!("wc-nav", "--test walk");
-    NAV_WALKMAPS = release_test!("wc-nav", "--test walkmaps");
-    NAV_APPROACH = release_test!("wc-nav", "--test approach");
-    NAV_TRAVEL = release_test!("wc-nav", "--test travel");
-    NAV_REST = release_test!(
-        "wc-nav",
-        "--lib --test navigation --test itineraries --test service_approach --test passages --test terrain --test fieldlap"
-    );
+    // Only travel reads external flight data. Its pass cannot be reused.
+    NAV_CORE = release_test!("wc-nav", "--lib --test nav -- --skip travel::");
+    NAV_TRAVEL = release_test!("wc-nav", "--test nav -- travel::");
+    NAVIGATION = release_test!("wc-nav", "--test nav -- navigation::");
     SETUP = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet";
     TICKETS = release_test!("wc-tickets");
     ORCH = release_test!("wc-orch");
@@ -100,7 +95,7 @@ suites! {
     AGENT_PERM = release_test!("wowsim-core", "--test agent -- dev_permission");
 }
 
-pub const NAV_ALL: [&str; 5] = [NAV_WALK, NAV_WALKMAPS, NAV_APPROACH, NAV_REST, NAV_TRAVEL];
+pub const NAV_ALL: [&str; 2] = [NAV_CORE, NAV_TRAVEL];
 
 pub const WOWSIM_ADDON_SUITES: [&str; 8] = [
     ADDONS, AGENT, MARKET, CHECKLIST, WOWSIM_UI, THIRDPARTY, STREAM, LATENCY,
@@ -136,7 +131,7 @@ pub fn shipped_tools() -> impl Iterator<Item = &'static str> {
 
 pub fn by_area(areas: &Set) -> Vec<&'static str> {
     let mut cargo = Vec::new();
-    cargo.extend([WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY]);
+    cargo.extend([WORKSPACE, DEV_UNIT, SHIPPING, CLI, REPOSITORY]);
     let all = areas.contains("all");
     let nav = all || areas.contains("nav");
     let navigation = nav || areas.contains("compendium") || areas.contains("motion");
@@ -357,7 +352,7 @@ pub fn affected_cargo_suites(
     }
     let shipped_tool = shipped_tools().any(|path| changed.contains(path));
     if shipped_tool || within(&dev) || any(|p| p == "packaging/shipped.ps1") {
-        push_unique(&mut cargo, TESTS);
+        push_unique(&mut cargo, DEV_UNIT);
     }
     if within(&companion)
         || any(|p| {

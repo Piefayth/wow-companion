@@ -8,9 +8,9 @@ use crate::{
     rust, source,
     suites::{
         self, ADDONS, AGENT, AGENT_PERM, BINARY, CHECKLIST, CLI, CLIENT, COMPENDIUM_INT, DEV,
-        DEV_PREFIX, GUIDES, LATENCY, LINT, MARKET, MARKET_TOOLS, MCP_INT, NAV_PREFIX, NAV_REST,
-        NAV_TRAVEL, ORCH, ORCH_STACK, ORCH_STACK_BUILD, REPOSITORY, SHIPPING, SIM_UI, STREAM,
-        TESTS, THIRDPARTY, WORKBENCH, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_BUILD,
+        DEV_PREFIX, DEV_UNIT, GUIDES, LATENCY, LINT, MARKET, MARKET_TOOLS, MCP_INT, NAV_CORE,
+        NAV_PREFIX, NAV_TRAVEL, ORCH, ORCH_STACK, ORCH_STACK_BUILD, REPOSITORY, SHIPPING, SIM_UI,
+        STREAM, THIRDPARTY, WORKBENCH, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_BUILD,
         WORKSPACE_HARVEST, WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET, WOWSIM_ADDON_SUITES,
         WOWSIM_PREFIX, WOWSIM_UI, WOWSIM_UNIT, by_area,
     },
@@ -98,74 +98,39 @@ fn needs_binary(name: &str) -> bool {
     )
 }
 
-fn needs_dev(name: &str) -> bool {
-    matches!(name, LINT | TESTS | SHIPPING | CLI | REPOSITORY)
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum PrepKind {
     Dev,
-    DevTests,
     Companion,
     Wowsim,
     Nav,
     OrchStack,
 }
 
-fn scoped_no_run(prefix: &str, checks: &[&'static str], extra_bin: Option<&str>) -> String {
-    let mut lib = false;
-    let mut bins: Vec<&str> = Vec::new();
-    let mut tests: Vec<&str> = Vec::new();
-    if let Some(bin) = extra_bin {
-        bins.push(bin);
-    }
-    for &c in checks {
-        let before = c.split(" -- ").next().unwrap_or(c);
-        let tokens: Vec<&str> = before.split_whitespace().collect();
-        let mut i = 0;
-        while i < tokens.len() {
-            match tokens[i] {
-                "--lib" => lib = true,
-                "--bin" if i + 1 < tokens.len() => {
-                    if !bins.contains(&tokens[i + 1]) {
-                        bins.push(tokens[i + 1]);
-                    }
-                    i += 1;
-                }
-                "--test" if i + 1 < tokens.len() => {
-                    if !tests.contains(&tokens[i + 1]) {
-                        tests.push(tokens[i + 1]);
-                    }
-                    i += 1;
-                }
-                _ => {}
+fn scoped_no_run(prefix: &str, checks: &[&str]) -> String {
+    let mut targets = Vec::new();
+    for check in checks {
+        let mut args = check.split_whitespace();
+        while let Some(arg) = args.next() {
+            let target = match arg {
+                "--" => break,
+                "--lib" => arg.to_owned(),
+                "--bin" | "--test" => format!("{arg} {}", args.next().expect("target name")),
+                _ => continue,
+            };
+            if !targets.contains(&target) {
+                targets.push(target);
             }
-            i += 1;
         }
     }
-    let mut cmd = format!("{prefix} --no-run");
-    if lib {
-        cmd.push_str(" --lib");
-    }
-    for b in bins {
-        cmd.push_str(" --bin ");
-        cmd.push_str(b);
-    }
-    for t in tests {
-        cmd.push_str(" --test ");
-        cmd.push_str(t);
-    }
-    cmd
+    format!("{prefix} --no-run {}", targets.join(" "))
 }
 
 fn prerequisites(name: &str, prepare: &[(PrepKind, String)]) -> Vec<PrepKind> {
     let mut deps = Vec::new();
     let has = |k: PrepKind| prepare.iter().any(|(kind, _)| *kind == k);
-    if needs_dev(name) && has(PrepKind::Dev) {
+    if (name == LINT || is_dev_test(name)) && has(PrepKind::Dev) {
         deps.push(PrepKind::Dev);
-    }
-    if is_dev_test(name) && has(PrepKind::DevTests) {
-        deps.push(PrepKind::DevTests);
     }
     if (needs_binary(name) || is_workspace_check(name)) && has(PrepKind::Companion) {
         deps.push(PrepKind::Companion);
@@ -224,44 +189,39 @@ impl Plan {
     /// Build a plan with only the prepare steps required by `checks`.
     fn for_checks(checks: Vec<&'static str>) -> Self {
         let mut prepare = Vec::new();
-        if checks.iter().any(|s| needs_dev(s)) {
+        let dev_checks: Vec<_> = checks.iter().copied().filter(|s| is_dev_test(s)).collect();
+        // Cargo builds wc-dev.exe for integration tests. Lint can use that same build.
+        let lint = checks.contains(&LINT);
+        if dev_checks.len() >= 2 || (lint && dev_checks.iter().any(|&s| s != DEV_UNIT)) {
+            prepare.push((PrepKind::Dev, scoped_no_run(DEV_PREFIX, &dev_checks)));
+        } else if lint {
             prepare.push((PrepKind::Dev, DEV.to_owned()));
         }
-        let dev_checks: Vec<&'static str> =
-            checks.iter().copied().filter(|s| is_dev_test(s)).collect();
-        if dev_checks.len() >= 2 {
-            prepare.push((PrepKind::DevTests, scoped_no_run(DEV_PREFIX, &dev_checks, None)));
-        }
-        let ws_checks: Vec<&'static str> =
+        let ws_checks: Vec<_> =
             checks.iter().copied().filter(|s| is_workspace_check(s)).collect();
         let sim_needs_bin = checks.iter().any(|s| needs_binary(s));
-        let ws_builds_exe =
-            ws_checks.contains(&COMPENDIUM_INT) || ws_checks.contains(&MCP_INT);
-        if ws_checks.contains(&WORKSPACE) && (sim_needs_bin || ws_checks.len() >= 2) {
-            // Workspace feature unification changes the companion fingerprint. Prepare that
-            // build once so it cannot overwrite the exe while simulator tests run it.
-            prepare.push((PrepKind::Companion, WORKSPACE_BUILD.to_owned()));
-        } else if ws_builds_exe && (sim_needs_bin || ws_checks.len() >= 2) {
-            // Root integration tests (`tests/*.rs`) build `target/debug/wow-companion.exe` via
-            // `CARGO_BIN_EXE_wow-companion`. Pre-building them once avoids overwriting the exe
-            // while concurrent simulator tests run it.
-            let cmd = scoped_no_run("cargo test --locked --quiet", &ws_checks, None);
-            prepare.push((PrepKind::Companion, cmd));
-        } else if sim_needs_bin {
+        // Build the companion with the selected tests' features before simulators open the exe.
+        let workspace = ws_checks.contains(&WORKSPACE);
+        let builds_exe = workspace || ws_checks.contains(&COMPENDIUM_INT) || ws_checks.contains(&MCP_INT);
+        if sim_needs_bin && !builds_exe {
             prepare.push((PrepKind::Companion, BINARY.to_owned()));
-        } else if ws_checks.len() >= 2 {
-            let cmd = scoped_no_run("cargo test --locked --quiet", &ws_checks, None);
+        } else if sim_needs_bin || ws_checks.len() >= 2 {
+            let cmd = if workspace {
+                WORKSPACE_BUILD.to_owned()
+            } else {
+                scoped_no_run("cargo test --locked --quiet", &ws_checks)
+            };
             prepare.push((PrepKind::Companion, cmd));
         }
         let wowsim_checks: Vec<&'static str> =
             checks.iter().copied().filter(|s| is_wowsim(s)).collect();
         if wowsim_checks.len() >= 2 {
-            prepare.push((PrepKind::Wowsim, scoped_no_run(WOWSIM_PREFIX, &wowsim_checks, None)));
+            prepare.push((PrepKind::Wowsim, scoped_no_run(WOWSIM_PREFIX, &wowsim_checks)));
         }
         let nav_checks: Vec<&'static str> =
             checks.iter().copied().filter(|s| is_nav(s)).collect();
         if nav_checks.len() >= 2 {
-            prepare.push((PrepKind::Nav, scoped_no_run(NAV_PREFIX, &nav_checks, None)));
+            prepare.push((PrepKind::Nav, scoped_no_run(NAV_PREFIX, &nav_checks)));
         }
         if checks.contains(&ORCH_STACK) {
             prepare.push((PrepKind::OrchStack, ORCH_STACK_BUILD.to_owned()));
@@ -834,7 +794,7 @@ fn cargo_suite_digest(name: &str, env: Option<&Environment>, hasher: &FileHasher
     }
 
     match name {
-        TESTS => {
+        DEV_UNIT => {
             files.extend(suites::shipped_tools().map(PathBuf::from));
             files.push(PathBuf::from("packaging/shipped.ps1"));
         }
@@ -864,7 +824,7 @@ fn cargo_suite_digest(name: &str, env: Option<&Environment>, hasher: &FileHasher
         }
         n if is_nav(n) => {
             collect_dir_files(Path::new("addon"), &["lua", "toc"], hasher, &mut files)?;
-            if n == NAV_REST {
+            if n == NAV_CORE {
                 let fl = player_root()?.join("addons/WowCompanion_Preferences/FieldLap.lua");
                 hash_optional_file(&mut extra, "fieldlap", &fl, hasher)?;
             }

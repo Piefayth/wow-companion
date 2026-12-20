@@ -18,6 +18,13 @@ edition = "2024"
 rust-version = "1.85"
 publish = false
 
+[lib]
+doctest = false
+
+[[bin]]
+name = "wow-companion"
+test = false
+
 [dependencies]
 wc-casc = { path = "crates/wc-casc" }
 wc-tickets = { path = "crates/wc-tickets" }

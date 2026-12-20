@@ -1,20 +1,8 @@
 //! Input identity, measured places, closures, and gaps.
 
-#[macro_use]
-extern crate wc_tickets;
-
-use std::path::PathBuf;
+use crate::checkout;
 
 use wc_nav::{bake, harness};
-
-fn checkout() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf()
-}
 
 #[test]
 fn terrain_input_identity() {

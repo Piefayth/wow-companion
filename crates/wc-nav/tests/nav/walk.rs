@@ -1,13 +1,11 @@
 //! Walk correctness, Dijkstra search equivalence, slicing, work units, Arrow follow,
 //! Detour raycast sight, fixed contacts, and the 41 Kalimdor walks.
 
-#[macro_use]
-extern crate wc_tickets;
-
+use crate::checkout;
 use mlua::{Function, Lua, Table, Value};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use wc_nav::bake::{A_GROUND, A_WATER, CH, CS, MAX_ERR};
 use wc_nav::geometry::{TILE, WATER};
@@ -22,15 +20,6 @@ const WORK: i64 = 100_000;
 const WALKS: &str = include_str!("walks.json");
 const KNOWN: &[usize] = &[9, 18];
 const SLOWER: &[usize] = &[17];
-
-fn checkout() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf()
-}
 
 fn lua_for(root: &Path, m: &Mesh) -> Lua {
     let (tiles, head) = pack::pack(root, m, pack::MARKS, false, None).unwrap();

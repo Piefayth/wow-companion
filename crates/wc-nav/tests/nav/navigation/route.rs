@@ -1,7 +1,7 @@
 use super::*;
 
 fn pins() -> Result<(Lua, Function)> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = checkout();
     let lua = lua_runtime()?;
     lua.load(include_str!("map.lua")).set_name("@map.lua").exec()?;
     install_kept(&lua, &root)?;

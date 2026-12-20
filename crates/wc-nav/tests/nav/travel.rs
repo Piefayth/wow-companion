@@ -1,11 +1,8 @@
 //! Travel facts and flight rules against what players recorded.
 
-#[macro_use]
-extern crate wc_tickets;
-
+use crate::checkout;
 use mlua::{Function, Table};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::PathBuf;
 
 use wc_nav::{gamedata, places, travel};
 
@@ -13,15 +10,6 @@ const LATE: f64 = 5.0;
 const JUMP: f64 = 2000.0;
 const FASTER: &[(i32, i32)] = &[(10, 13), (13, 10), (11, 21), (53, 3242), (3242, 53)];
 const DETOUR: [i32; 3] = [22, 77, 25];
-
-fn checkout() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf()
-}
 
 fn dist3(a: [f64; 3], b: [f64; 3]) -> f64 {
     let dx = b[0] - a[0];
