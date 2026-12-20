@@ -412,20 +412,58 @@ fn queued_jobs_run_on_tickets_and_the_next_waits_for_one() {
     t.until("every ticket back", |s| s.held == 0 && s.waiting == 0);
 }
 
+/// Observe EOF before Child::wait closes stdin. A surviving worker would otherwise
+/// either exit normally on its own or leave the test blocked reading its output.
+fn worker_stdout(out: std::io::BufReader<std::process::ChildStdout>) -> impl Fn() -> Option<u8> {
+    use std::io::Read;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for byte in out.bytes() {
+            if tx.send(Some(byte.unwrap())).is_err() {
+                return;
+            }
+        }
+        let _ = tx.send(None);
+    });
+    move || rx.recv_timeout(PATIENCE).expect("waiting for worker stdout")
+}
+
 #[test]
 fn a_killed_queued_job_returns_its_ticket() {
     let t = tickets("killed", 1);
-    let (child, mut out) = holder(&t);
+    let (mut child, mut out) = holder(&t);
     assert_eq!(line(&mut out), "enter");
-    let killed = Command::new("taskkill").args(["/F", "/T", "/PID", &child.id().to_string()]).output().unwrap();
-    assert!(killed.status.success(), "{killed:?}");
+    t.until("the queue holds the ticket", |s| s.held == 1);
+    let stdout = worker_stdout(out);
+    child.kill().unwrap();
+    assert_eq!(stdout(), None);
+    assert!(!child.wait().unwrap().success());
+    t.until("the killed queue returns its ticket", |s| s.held == 0);
     let next = t.cmd().args(["queue", "--", "python", "-I", "-c", "print('next')"]).output().unwrap();
     assert!(next.status.success(), "{next:?}");
     assert_eq!(String::from_utf8(next.stdout).unwrap().trim(), "next");
 }
 
+/// The queue writes its overtime diagnostic before stopping the job. Fill the pipe so
+/// that write waits for the test to drain it, even if startup takes the entire second.
+fn full_pipe() -> (std::io::PipeReader, std::io::PipeWriter, Vec<u8>) {
+    use std::{io::Write, os::windows::io::{AsRawHandle, RawHandle}, ptr::null_mut};
+    unsafe extern "system" {
+        fn GetNamedPipeInfo(pipe: RawHandle, flags: *mut u32, out_size: *mut u32, in_size: *mut u32, instances: *mut u32) -> i32;
+    }
+    let (reader, mut writer) = std::io::pipe().unwrap();
+    let mut capacity = 0;
+    // SAFETY: the read end owns the inbound pipe and capacity is writable for the call.
+    let ok = unsafe { GetNamedPipeInfo(reader.as_raw_handle(), null_mut(), null_mut(), &mut capacity, null_mut()) };
+    assert_ne!(ok, 0, "{}", std::io::Error::last_os_error());
+    let padding = vec![0; capacity as usize];
+    writer.write_all(&padding).unwrap();
+    (reader, writer, padding)
+}
+
 #[test]
 fn queue_cwd_containment_and_timeout() {
+    use std::{io::Read, process::Stdio};
     let t = tickets("cwd", 2);
     let dir_a = t.dir.join("a");
     let dir_b = t.dir.join("b");
@@ -462,22 +500,24 @@ fn queue_cwd_containment_and_timeout() {
     assert!(!missing.status.success());
     assert!(String::from_utf8_lossy(&missing.stderr).contains("working directory does not exist"));
 
-    // Held past the hold limit: the job and everything it started are stopped, and it says so.
-    let overtime = t
+    // The outer cmd waits for the inner cmd, which prints its prompt and blocks on stdin.
+    let (mut diagnostic, writer, mut padding) = full_pipe();
+    let mut queue = t
         .cmd()
         .env(wc_tickets::HOLD_ENV, "1")
-        .args([
-            "queue",
-            "--",
-            "python",
-            "-I",
-            "-c",
-            "import subprocess,sys;subprocess.run([sys.executable,'-I','-c','import time;time.sleep(20)'])",
-        ])
-        .output()
+        .args(["queue", "--", "cmd", "/d", "/c", "cmd", "/d", "/c", "set", "/p", "wait=?"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(writer)
+        .spawn()
         .unwrap();
-    assert_eq!(overtime.status.code(), Some(wc_tickets::OVERTIME_EXIT), "{overtime:?}");
-    let stderr = String::from_utf8_lossy(&overtime.stderr);
+    let stdout = worker_stdout(std::io::BufReader::new(queue.stdout.take().unwrap()));
+    assert_eq!(stdout(), Some(b'?'));
+    diagnostic.read_exact(&mut padding).unwrap();
+    assert_eq!(stdout(), None);
+    let mut stderr = String::new();
+    diagnostic.read_to_string(&mut stderr).unwrap();
+    assert_eq!(queue.wait().unwrap().code(), Some(wc_tickets::OVERTIME_EXIT), "{stderr}");
     assert!(stderr.contains(wc_tickets::OVERTIME), "{stderr}");
     let stats: serde_json::Value = serde_json::from_str(stderr.lines().last().unwrap()).unwrap();
     assert!(stats["exit_code"].is_null());
