@@ -176,11 +176,18 @@ local function bind(name, fn, r)
     end
 end
 
-local function widgets()
+-- M 2026-12-04 (Sandbox.lua, Group/Auras.lua): even IsForbidden throws on a
+-- forbidden object. Check the receiver at call time, including saved methods.
+local forbidden = {}
+local function forbid(f) forbidden[f] = true end
+local function widgets(methods)
     local kindOf = M.GetObjectType
     local function method(name, fn, rules)
         return function(self, ...)
-            local r = rules[kindOf(self)]
+            if forbidden[self] and not secure() then
+                error("calling '"..name.."' on bad self (Attempt to access forbidden object from code tainted by an AddOn)", 2)
+            end
+            local r = rules and rules[kindOf(self)]
             if not r then return fn(self, ...) end
             if (r.args or r.public) and hasSecrets(...) then
                 check(r, name, ...)
@@ -194,10 +201,9 @@ local function widgets()
             return fn(self, ...)
         end
     end
-    for name, fn in pairs(M) do
+    for name, fn in pairs(methods) do
         local owners = declaration("methods", name)
-        local rules = owners and inherited(owners)
-        if rules and next(rules) then M[name] = method(name, fn, rules) end
+        methods[name] = method(name, fn, owners and inherited(owners))
     end
 end
 local function install()
@@ -215,11 +221,11 @@ local function install()
     for name,t in pairs(_G) do
         if type(name)=="string" and type(t)=="table" then api(name, t) end
     end
-    widgets()
+    widgets(M)
 end
 local function event(name, ...)
     local r = events[name]
     if r and r.results then return dispatch(name, returned(r, {n=select("#", ...), ...}, ...)) end
     return dispatch(name, ...)
 end
-return install, function(on) transition(kinds.Combat, on) end, event
+return install, function(on) transition(kinds.Combat, on) end, event, widgets, forbid

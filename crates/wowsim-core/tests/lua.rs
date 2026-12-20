@@ -6,6 +6,8 @@ extern crate wowsim_harness;
 use serde_json::Value as Json;
 #[path = "shared/taint.rs"]
 mod taint;
+#[path = "shared/temp.rs"]
+mod temp;
 use wowsim_core::{
     assets::Assets,
     lua_ffi::Result,
@@ -509,6 +511,44 @@ fn secure_group_boundaries() -> Result<()> {
 }
 
 #[test]
+fn secure_group_aura_slots() -> Result<()> {
+    simulator().exec(r#"
+        local a=CreateFrame("AuraContainer",nil,UIParent,"CustomAuraContainerTemplate")
+        local saved, size
+        local function denied(fn,...)
+            local ok,err=pcall(fn,...)
+            assert(not ok and err:find("Attempt to access forbidden object",1,true),err)
+        end
+        local function initialize(slot)
+            assert(not issecure() and slot:GetParent()==a and slot:IsObjectType("Button"))
+            if saved then denied(size,saved,8,8) end
+            saved,size=slot,slot.SetSize
+            slot:SetSize(12,12)
+            local texture=slot:CreateTexture()
+            slot:AddDispelTypeTexture(texture,{style=Enum.CustomAuraButtonDispelTypeTextureStyle.Border})
+            local t,opts=slot:GetDispelTypeTexture(1)
+            assert(t==texture and opts.style==0)
+        end
+        SIM_SECURE(a.AddAuraGroup,a,"test","HARMFUL",{maxFrameCount=1,initializeFrame=initialize})
+        assert(a:GetAuraGroupFrameCount("test")==10 and saved==a:GetAuraGroupFrame("test",10))
+        denied(saved.IsForbidden,saved)
+        denied(saved.GetDispelTypeTextureCount,saved)
+        denied(UIParent.GetName,saved)
+        denied(size,saved,8,8)
+        denied(saved.SetPoint,saved,"CENTER")
+        local ok,err=pcall(a.AddAuraGroup,a,"fail","HELPFUL",{initializeFrame=function(slot)
+            saved=slot
+            error("initializer failed")
+        end})
+        assert(not ok and err:find("initializer failed") and not a:HasAuraGroup("fail"))
+        denied(saved.Show,saved)
+        SIM_RESTRICT(Enum.AddOnRestrictionType.Combat,true)
+        a:SetUnit("pet")
+        assert(a:GetUnit()=="pet" and #SIM_REFUSED==0)
+    "#)
+}
+
+#[test]
 fn secure_group_cursor() -> Result<()> {
     use wowsim_core::{lua_ffi as ffi, record, vm::PushArgs};
 
@@ -523,7 +563,29 @@ fn secure_group_cursor() -> Result<()> {
         }
     }
 
+    fn press(sim: &mut Simulator, direction: &str, cell: &str) -> Result<()> {
+        let key = format!("PADD{direction}");
+        sim.pad(&key, true)?;
+        sim.exec(&format!("selected(SimpleControllerGroup{cell})"))?;
+        sim.pad(&key, false)
+    }
+
     let mut sim = simulator();
+    sim.exec(r#"
+        for _,name in ipairs({"CompactPartyFrame","CompactRaidFrameContainer","PartyFrame"}) do
+            local holder=CreateFrame("Frame",name,UIParent)
+            local cell=CreateFrame("Button",nil,holder,"CompactUnitFrameTemplate")
+            cell.selectionHighlight=cell:CreateTexture()
+            cell.readyCheckIcon=cell:CreateTexture()
+        end
+        for _,name in ipairs({"BuffFrame","CompactRaidFrameManager"}) do
+            local f=CreateFrame("Frame",name,UIParent)
+            f.footer=CreateFrame("Frame",nil,f)
+            f.footer.bindings={}
+        end
+    "#)?;
+    // Take the client's taint snapshot before loading the controller suite.
+    sim.boot_with(&temp::Temp::new("group").0, &[], 0, None)?;
     let root = wowsim_core::offline::addon();
     let toc = record::read_to_string(root.join("SimpleController_Group/SimpleController_Group.toc"))?;
     for (addon, files) in [
@@ -562,48 +624,11 @@ fn secure_group_cursor() -> Result<()> {
             b:SetFrameRef("keys",keys)
             SecureHandlerWrapScript(b,"OnClick",keys,bars.FireSnippet(i,1))
         end
-        -- Synthetic roster with public identities and comparisons, and secret bar values.
-        local function secretBars(context,unit)
-            SIM_MEASURE_SECRET(context,"SecretWhenUnitHealthMaxRestricted",true,unit)
-            SIM_MEASURE_SECRET(context,"SecretWhenUnitPowerRestricted",true,unit,0)
-            SIM_MEASURE_SECRET(context,"SecretWhenUnitPowerMaxRestricted",true,unit,0)
-        end
-        local function member(context,unit)
-            secretBars(context,unit)
-            SIM_MEASURE_SECRET(context,"SecretWhenUnitIdentityRestricted",false,unit)
-            SIM_MEASURE_SECRET(context,"SecretWhenUnitNameIdentityRestricted",false,unit)
-            SIM_MEASURE_SECRET(context,"SecretWhenUnitComparisonRestricted",false,unit,"target")
-            SIM_MEASURE_SECRET(context,"SecretWhenUnitComparisonRestricted",false,unit,"player")
-        end
-        local combat={"Combat"}
-        for _,unit in ipairs({"player","party1","party2"}) do member({},unit) end
-        for _,unit in ipairs(SimpleController_Group.PARTY) do member(combat,unit) end
-        for _,unit in ipairs(SimpleController_Group.RaidUnits()) do member(combat,unit) end
-        secretBars({},"pet")
-        for _,unit in ipairs({"pet","raidpet1","raidpet2"}) do secretBars(combat,unit) end
-        SIM_MEASURE_SECRET({},"SecretWhenUnitComparisonRestricted",false,"target","player")
-        for _,unit in ipairs({"player","party1","party2","raid1","raid2","raid5","raid6","pet"}) do
-            SIM_MEASURE_SECRET(combat,"SecretWhenUnitComparisonRestricted",false,"target",unit)
-        end
-        SIM_MEASURE_SECRET(combat,"SecretWhenUnitComparisonRestricted",false,"player","raid2")
-        FIRE("PLAYER_LOGIN")
-        party,raid,ring=SimpleControllerGroupParty,SimpleControllerGroupRaid,SimpleControllerGroupRing
-        function visible(p,r)
-            assert(party:IsShown()==(p>0) and raid:IsShown()==(r>0))
-            local cells=SimpleController_Group.Cells()
-            assert(#cells==45)
-            for i,c in ipairs(cells) do
-                assert(c:IsVisible()==(i<=p or i>5 and i<=5+r),c.unit)
-                assert(c:IsShown()==UnitExists(c.unit),c.unit)
-            end
-        end
-        function selected(c,n)
-            assert(used==n and UnitIsUnit("target",c.unit) and c.mark:GetAlpha()==1)
-            assert(issecretvalue(c.health:GetValue()) and issecretvalue(c.power:GetValue()))
-            assert(ring:IsVisible() and select(2,ring:GetPoint(1))==c and select(2,ring:GetPoint(2))==c)
-            assert(ring:GetNumPoints()==2 and ring:GetLeft()==c:GetLeft()-6 and ring:GetRight()==c:GetRight()+6)
-            assert(ring:GetTop()==c:GetTop()+6 and ring:GetBottom()==c:GetBottom()-6)
-        end
+        "#,
+    )?;
+    sim.exec_named(include_str!("group.lua"), "@group.lua")?;
+    sim.exec(
+        r#"
         visible(0,0)
         SetRoster("party",{1,2,3})
         visible(3,0)
@@ -613,16 +638,13 @@ fn secure_group_cursor() -> Result<()> {
         bar:Show()
         "#,
     )?;
-    sim.tick(1.1)?;
-    sim.exec("assert(SmartNavigation:GetAlpha()==0)")?;
-    sim.pad("PADDDOWN", true)?;
-    sim.pad("PADDDOWN", false)?;
-    sim.exec("selected(SimpleControllerGroupParty1,1)")?;
+    sim.tick(2.1)?;
+    sim.exec("faded() clean()")?;
+    press(&mut sim, "DOWN", "Party1")?;
     sim.combat(true)?;
-    sim.pad("PADDDOWN", true)?;
+    press(&mut sim, "DOWN", "Party2")?;
     sim.exec(
         r#"
-        selected(SimpleControllerGroupParty2,2)
         SetRoster("party",{1,3,2,4,5})
         visible(5,0)
         assert(UnitIsUnit("target","party2"))
@@ -633,44 +655,82 @@ fn secure_group_cursor() -> Result<()> {
         assert(UnitIsUnit("player","raid2") and GetNumGroupMembers()==6)
         "#,
     )?;
-    sim.pad("PADDRIGHT", true)?;
-    sim.exec("selected(SimpleControllerGroupRaid1,3)")?;
-    sim.pad("PADDDOWN", true)?;
-    sim.exec("selected(SimpleControllerGroupRaid6,4)")?;
-    sim.pad("PADDUP", true)?;
-    sim.exec("selected(SimpleControllerGroupRaid1,5)")?;
-    sim.pad("PADDLEFT", true)?;
+    press(&mut sim, "RIGHT", "Raid1")?;
+    press(&mut sim, "DOWN", "Raid6")?;
+    press(&mut sim, "UP", "Raid1")?;
+    press(&mut sim, "LEFT", "Raid5")?;
+    sim.exec("SetVehicleUI('player',true,true) vehicle(2,'raidpet2','raid2')")?;
+    press(&mut sim, "RIGHT", "Raid1")?;
+    press(&mut sim, "RIGHT", "Raid2")?;
     sim.exec(
         r#"
-        selected(SimpleControllerGroupRaid5,6)
-        SetVehicleUI("player",true,true)
-        assert(SimpleControllerGroupRaid2.shown=="raidpet2")
-        "#,
-    )?;
-    sim.pad("PADDRIGHT", true)?;
-    sim.pad("PADDRIGHT", true)?;
-    sim.exec(
-        r#"
-        selected(SimpleControllerGroupRaid2,8)
         SIM_SECURE(bar.Hide,bar)
-        assert(not ring:IsVisible() and UnitIsUnit("target","player") and SmartNavigation:GetAlpha()==1)
+        assert(not SimpleControllerGroupRing:IsVisible() and UnitIsUnit("target","player") and SmartNavigation:GetAlpha()==1)
         "#,
     )?;
     sim.pad("SimpleControllerGroupRaid2", false)?;
     sim.exec(
         r#"
         assert(UnitIsUnit("target","pet") and not UnitIsUnit("target","player"))
-        local groups = {}
-        for i=1,40,5 do groups[#groups+1]={i,i+1,i+2,i+3,i+4} end
-        SetRoster("raid",unpack(groups))
+        vehicle(2,"raidpet2","raid2")
+        roster(40)
         visible(0,40)
-        SetRoster()
-        visible(0,0)
-        assert(#SIM_REFUSED==0,SIM_REFUSED[1])
+        vehicle(1,"raidpet1","raid1")
         "#,
     )?;
     sim.combat(false)?;
-    sim.exec("SetRoster('party',{1,2}) visible(2,0)")
+    sim.exec(r#"
+        vehicle(1,"raidpet1","raidpet1")
+        SetVehicleUI("player",false)
+        vehicle(1,"raid1","raid1")
+        clean()
+        SetRoster()
+        visible(0,0)
+        SetRoster("party",{1,2})
+        visible(2,0)
+
+        SIM_RESTRICT(K.Map,true)
+        SetRoster("party",{1,2,3,4,5})
+        visible(5,0)
+        bar:Show()
+    "#)?;
+    press(&mut sim, "DOWN", "Party1")?;
+    sim.exec("SIM_RESTRICT(K.Encounter,true)")?;
+    sim.combat(true)?;
+    sim.exec("repaint(5,0)")?;
+    press(&mut sim, "DOWN", "Party2")?;
+    sim.exec("clean()")?;
+    sim.combat(false)?;
+    sim.exec(r#"
+        SIM_RESTRICT(K.Encounter,false)
+        SetRoster()
+        visible(0,0)
+        SIM_RESTRICT(K.Map,false)
+        SIM_RESTRICT(K.PvPMatch,true)
+        roster(40)
+        visible(0,40)
+    "#)?;
+    sim.combat(true)?;
+    sim.exec("repaint(0,40)")?;
+    press(&mut sim, "RIGHT", "Raid1")?;
+    press(&mut sim, "UP", "Raid36")?;
+    press(&mut sim, "LEFT", "Raid40")?;
+    sim.exec("roster(nil) visible(0,39)")?;
+    press(&mut sim, "RIGHT", "Raid1")?;
+    sim.exec("roster(41) visible(0,40)")?;
+    press(&mut sim, "LEFT", "Raid5")?;
+    press(&mut sim, "UP", "Raid40")?;
+    sim.tick(2.1)?;
+    sim.exec(
+        r#"
+        SIM_SECURE(function() assert(SimpleControllerGroupRaid40.name:GetText()=="Player41") end)
+        SetRoster()
+        visible(0,0)
+        clean()
+        "#,
+    )?;
+    sim.combat(false)?;
+    sim.exec("SIM_RESTRICT(K.PvPMatch,false) SetRoster('party',{1,2}) visible(2,0) clean()")
 }
 
 #[test]

@@ -1,9 +1,9 @@
-local M, widgets, secureHandlers, allWidgets, units, secrets, declaration = ...
+local M, widgets, secureHandlers, allWidgets, units, secrets, declaration, installAuras = ...
 -- The engine's own state for a frame lives off the frame's Lua fields, as the game keeps it in C:
 -- a Lua field on a frame is an addon's write (or Blizzard's), never the engine's.
 local state=setmetatable({},{__mode="k"})
 local function own(f) local s=state[f] if not s then s={} state[f]=s end return s end
-local attach,dispatch,model
+local attach,dispatch,model,auras
 local new = NewWidget
 NewWidget = nil
 local scripts, hooks, listeners, order, serial = {}, {}, {}, {[UIParent]=0}, 0
@@ -157,10 +157,11 @@ function M:SetAllPoints(f) all(self,relative(self,f)) end
 function M:GetChildren() return self:Children(false) end
 function M:GetRegions() return self:Children(true) end
 function M:GetNumChildren() return select("#",self:GetChildren()) end
-local show=take("ShowRaw")
+-- Engine visibility propagation also visits children forbidden to the caller.
+local show,children,shown=take("ShowRaw"),M.Children,M.IsShown
 local function visibility(f,on)
     trigger(f,on and "OnShow" or "OnHide")
-    for _,child in ipairs({f:GetChildren()}) do if child:IsShown() then visibility(child,on) end end
+    for _,child in ipairs({children(f,false)}) do if shown(child) then visibility(child,on) end end
 end
 function M:SetShown(on)
     local was=self:IsVisible()
@@ -453,7 +454,10 @@ function CreateFrame(kind,name,parent,template)
     allFrames[#allFrames+1]=f
     framePos[f]=#allFrames
     if template then attach(f,template) end
+    if kind=="AuraContainer" or kind=="AuraButton" then auras(f,kind,template) end
     if kind=="Cooldown" then
+        function f:SetReverse(on) own(self)._reverse=on end
+        function f:GetReverse() return own(self)._reverse end
         function f:Clear() self:Hide() end
         function f:SetSwipeColor(r,g,b,a) own(self)._swipeColor={r,g,b,a or 1} end
         function f:SetDrawEdge(on) own(self)._drawEdge=on end
@@ -669,10 +673,11 @@ local function keyboard(key,text)
 end
 
 model=SIM_INSTALL_SECURITY(M,take("Protect"),allWidgets)
-local install,combat
-install,combat,event=secrets(declaration,M,inherited,model.refresh,event)
+local install,combat,guardMethods,forbid
+install,combat,event,guardMethods,forbid=secrets(declaration,M,inherited,model.refresh,event)
 attach,dispatch=secureHandlers(M,units(model.refresh))
 local function guard()
+    auras=installAuras(guardMethods,forbid)
     model.guard()
     install()
 end
