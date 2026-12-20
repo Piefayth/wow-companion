@@ -135,16 +135,10 @@ end
 
 -- When Blizzard refuses an action (Sandbox.lua's hook on its "Interface action failed"
 -- message), the audit runs once the fight is over: taint lasts until a reload, so it is
--- still there to be found, and BUDGET_MS a frame stays out of the fight. What it finds
--- is kept in AgentStore ("blockedAudit") for Export's blocked section: the values each addon
--- holds in Blizzard's state, agent code's in full, and the last runs of agent code with their
--- times. Nothing audits while nothing has failed.
+-- still there to be found, and BUDGET_MS a frame stays out of the fight. Sandbox
+-- saves the report alongside the blocked notices for Export.
 local owed
-function WowCompanion_TaintAudit.BlockedAudit()
-	return WC.AgentStore.Get("blockedAudit")
-end
-
-function WowCompanion_TaintAudit.OnBlocked(getRuns)
+function WowCompanion_TaintAudit.OnBlocked(getRuns, report)
 	if owed then return end
 	owed = true
 	WC.AfterCombat(function()
@@ -165,7 +159,7 @@ function WowCompanion_TaintAudit.OnBlocked(getRuns)
 			for who, n in pairs(by) do counts[#counts + 1] = ("%s %d"):format(who, n) end
 			table.sort(counts)
 			local runs = {}
-			local kept = (getRuns and getRuns()) or {}
+			local kept = getRuns()
 			for i = #kept, math.max(1, #kept - 4), -1 do
 				local r = kept[i]
 				runs[#runs + 1] = ("%s %s: %s"):format(date("%H:%M:%S", r.at or 0), tostring(r.label), tostring(r.outcome))
@@ -174,7 +168,7 @@ function WowCompanion_TaintAudit.OnBlocked(getRuns)
 				date("%H:%M:%S"), #counts > 0 and table.concat(counts, ", ") or "none",
 				#agent > 0 and table.concat(agent, "; ") or "none",
 				#runs > 0 and table.concat(runs, "; ") or "none")
-			WC.AgentStore.Set("blockedAudit", text)
+			report(text)
 		end)
 	end)
 end

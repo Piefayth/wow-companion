@@ -21,8 +21,9 @@ end
 local function nowMs() return GetTime() * 1000 end
 WC.Jobs = WC.Jobs or {}
 
--- The model (JobsModel.lua) holds every job and every decision about them; it is tested on its own (tools/test_jobs.py). This file
--- draws it. It is made once the save file is loaded (its ledger is kept there).
+-- The model needs its saved ledger and line numbers before it can accept mail.
+local jobModel = WC.AgentStore.OwnTable("jobModel")
+local lines = WC.AgentStore.OwnTable("lines")
 local model
 local function getModel()
 	if model then return model end
@@ -33,8 +34,8 @@ local function getModel()
 		heard = function() return not WC.Link.Unheard() end,
 		command = command,
 		audit = audit,
-		store = WC.AgentStore.Table("jobModel"),
-		lines = WC.AgentStore.Table("lines"),
+		store = jobModel(),
+		lines = lines(),
 		changed = function(turn) WC.Send("JOBS_CHANGED", turn) end,
 	})
 	return model

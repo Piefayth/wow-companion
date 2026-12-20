@@ -584,17 +584,21 @@ mod tests {
             local function noop() end
             function CreateFrame() return {RegisterEvent=noop, SetScript=noop} end
             time, date = os.time, os.date
-            local events, db = {}, {runs={}}
+            local events = {}
+            WowCompanionAgentDB = {}
+            C_AddOns = {GetNumAddOns=function() return 0 end}
             handlers = {}
             WC = {Style={PANEL_PAD=0}, Chords={}, Row={}, Saved=noop, Kept=function() return {} end,
                 RowOwner=noop, RowCross=noop, ChildFrame=CreateFrame, Problem=error,
                 Link={Handle=function(k,f) handlers[k]=f end, Question=noop, Current=function() return "l1" end},
-                AgentStore={Get=function(k) return db[k] end, Table=function(k) return db[k] end},
                 Module=function() return {On=function(_,k,f) events[k]=f end} end,
                 Send=function(k,...) if events[k] then events[k](...) end end}
             WC.Chat = {Line=function(text) delivered=text end}
         "#).exec().unwrap();
-        for file in ["WowCompanion_Panels/Panel", "WowCompanion_Agent/Sandbox", "WowCompanion_Agent/Steps", "WowCompanion_Agent/Export"] {
+        for file in [
+            "WowCompanion_Panels/Panel", "WowCompanion_Agent/AgentStore", "WowCompanion_Agent/Sandbox",
+            "WowCompanion_Agent/Steps", "WowCompanion_Agent/Export",
+        ] {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("addon/{file}.lua"));
             lua.load(path.as_path()).exec().unwrap();
         }
