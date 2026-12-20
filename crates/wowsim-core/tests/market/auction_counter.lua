@@ -343,15 +343,24 @@ POSTING, THROTTLED = nil, true
 tool:Draw()
 out.busy_right, out.busy_button = rowOf("sell:4234").right, PRESS_KIND()
 THROTTLED = nil
--- a refusal is the panel's line, while it is news
-REFUSAL = { item = "L4234", text = "The deposit is more than you have", at = NOW }
-tool:Draw()
-local refused
-for _, r in ipairs(REGIONS) do
-	if r.kind == "FontString" and r.text == REFUSAL.text and r:IsVisible() then refused = true end
+-- Sell stops inspecting on hide. On return its panel must re-evaluate both
+-- deadlines even when no message arrived and the chosen stock stayed put.
+do
+	local function revisit()
+		for _, h in ipairs(PAGE.hooks.OnHide) do h(PAGE) end
+		NOW = NOW + 1
+		show()
+	end
+	REFUSAL = { item = "L4234", text = "The deposit is more than you have", at = NOW - 29 }
+	POSTED = { link = "L4234", how = "failed", said = "Post failed", ended = NOW - 58 }
+	tool:Draw()
+	out.refusal_shown = onScreen(REFUSAL.text) == REFUSAL.text
+	revisit()
+	assert(onScreen(REFUSAL.text, POSTED.said) == POSTED.said)
+	revisit()
+	assert(onScreen(POSTED.said) == "")
+	NOW, REFUSAL, POSTED = NOW - 2, nil, nil
 end
-out.refusal_shown = refused or false
-REFUSAL = nil
 -- triangle on a row: its Sell page, the post's own values each a row
 tool:Draw()
 out.more_words = pad.menu()[1][1]
@@ -1004,9 +1013,9 @@ do
 	local latest, fresh = WC.Market.Latest, WC.Trade.Fresh
 	WC.Market.Latest, WC.Trade.Fresh = function() end, function() end
 	local depth = WC.AuctionBuying.PostDepth
-	assert(depth(LISTINGS[1]) == "Unchecked")
+	assert(depth(LISTINGS[1], tool.Ago) == "Unchecked")
 	WC.Trade.Fresh = function() return { full=true, rows={ { each=120, units=7 }, { each=100, units=2, mine=true } } } end
-	assert(depth(LISTINGS[1]) == "7")
+	assert(depth(LISTINGS[1], tool.Ago) == "7")
 	WC.Market.Latest, WC.Trade.Fresh = latest, fresh
 	assert(table.concat(whole[#whole - 2].cols, ",") == "sold,each,gross,expected")
 	tool.TableFit = function() return 12, 0.36, 1.15 end
@@ -1914,6 +1923,23 @@ local words, press = scanSays()
 out.count_ready, out.count_press = words, press
 tool.Draw = cdraw
 WC.Market.ScanWait = function() return 0 end
+-- Scan and the header can share one read. Updating the row in place must
+-- not mark the older header current when the player returns.
+do
+	local was, now = OPEN, NOW
+	OPEN, NOW = nil, SCAN.taken + 89
+	tool:Draw()
+	local before = tool.header.age:GetText()
+	assert(before == WC.Style.Ago(SCAN.taken))
+	NOW = NOW + 1
+	local after = WC.Style.Ago(SCAN.taken)
+	assert(before ~= after and not tool:Top().stale(tool) and scanSays() == after)
+	for _, h in ipairs(PAGE.hooks.OnHide) do h(PAGE) end
+	show()
+	assert(tool.header.age:GetText() == after)
+	OPEN, NOW = was, now
+	tool:Draw()
+end
 -- a scan being read: the house's events and the bus fire hundreds of times a frame (6 to 8 s frames,
 -- every one a whole Draw, 2026-12-04); every one of them asks for one Draw on the next frame
 tool:Home()
@@ -2532,8 +2558,17 @@ do
 	out.bid_away = tool:Top().id
 	local real, said = tool.Lines, nil
 	tool.Lines = function(self, lines) said = lines return real(self, lines) end
+	local track, tracked = tool.Ago
+	tool.Ago = function(at) tracked = at return track(at) end
+	local _, age = X.front.head(tool)
+	assert(tracked == SCAN.taken and age == WC.Style.Ago(tracked))
+	tracked = nil
 	X.Preview(tool, 9996)
-	tool.Lines = real
+	assert(tracked == SCAN.taken and said[1].value == WC.Style.Ago(tracked))
+	tracked = nil
+	local _, note = X.PostDepth({ id = 9996, each = 1 }, tool.Ago)
+	assert(tracked == SCAN.taken and note:find(WC.Style.Ago(tracked), 1, true))
+	tool.Ago, tool.Lines = track, real
 	local t = {}
 	for _, l in ipairs(said or {}) do if l.text == "Bid only" then t[#t + 1] = l.value end end
 	out.bid_preview = table.concat(t, ",")

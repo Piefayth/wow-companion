@@ -645,6 +645,7 @@ RepairAllItems
 ReturnInboxItem
 ReturnedMail
 Round
+SIM_AURA_OWNER
 SIM_FRAME_WRITES
 SIM_HOOK
 SIM_INSECURE

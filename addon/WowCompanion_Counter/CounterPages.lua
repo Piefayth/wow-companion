@@ -26,7 +26,7 @@ end
 local function buildFront()
 	local ah = atHouse()
 	local mb = atMailbox()
-	local postsRight = B.PostSummary(house())
+	local postsRight = B.PostSummary(house(), S.Ago)
 	local bids = B.Bids(house())
 	local items = {
 		{ kind = "door", key = "c:sell", label = "AT THE HOUSE", name = "Sell",
@@ -36,7 +36,7 @@ local function buildFront()
 		{ kind = "door", key = "c:buy", name = "Buy",
 			detail = ah and "Browse and buy" or "At the auction house", dest = WC.Row.To("counter:buy") },
 		{ kind = "door", key = "c:inbox", label = "AT THE MAILBOX", name = "Inbox",
-			detail = WC.MailPlaces.inbox.summary(), dest = WC.Row.To("counter:inbox") },
+			detail = WC.MailPlaces.inbox.summary(S.Ago), dest = WC.Row.To("counter:inbox") },
 		{ kind = "door", key = "c:send", name = "Send",
 			detail = mb and "Outgoing mail" or "At a mailbox", dest = WC.Row.To("counter:send") },
 	}
@@ -64,7 +64,7 @@ local function buildPosts()
 				detail = S.Money(a.total) .. " gross"
 				if a.each then detail = detail .. " · " .. S.Money(a.each) .. " each" end
 			else
-				local depth, note = WC.AuctionBuying.PostDepth(a, true)
+				local depth, note = WC.AuctionBuying.PostDepth(a, S.Ago, true)
 				detail = S.Money(a.each) .. " each · Cheaper: " .. depth .. (note and (" · " .. note) or "")
 			end
 			items[#items + 1] = { kind = "door", key = a.status .. ":" .. a.auction .. ":" .. i,
@@ -195,7 +195,7 @@ end
 
 local function buildInbox()
 	local letters, _, at = WC.Mail.Letters()
-	local lines = { { kind = "lead", text = WC.MailPlaces.inbox.summary() } }
+	local lines = { { kind = "lead", text = WC.MailPlaces.inbox.summary(S.Ago) } }
 	local items = {}
 	for i, m in ipairs(letters or {}) do
 		local right = m.money and m.money > 0 and S.Money(m.money) or m.attached and (S.Count(m.attached) .. " attached") or ""

@@ -126,6 +126,14 @@ fn worked(id: &str) -> Report {
     Report { session: Some(format!("sess-{id}")), last_message: "done".into(), ..Default::default() }
 }
 
+fn approve(summary: &str) -> String {
+    serde_json::json!({"verdict":"approve","summary":summary,"must_fix":[],"backlog":[]}).to_string()
+}
+
+fn must_fix(summary: &str, fix: &str) -> String {
+    serde_json::json!({"verdict":"must_fix","summary":summary,"must_fix":[fix],"backlog":[]}).to_string()
+}
+
 fn write_commit(dir: &Path, file: &str, body: &str) {
     fs::write(dir.join(file), body).unwrap();
     git(dir, &["add", "-A"]).unwrap();
@@ -202,8 +210,8 @@ fn cards_land_through_failed_checks_reviews_dependencies_and_conflicts() {
             if req.prompt.starts_with("You review") {
                 // The first review demands a fix; the second approves.
                 let first = reviews.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
-                let v = if first { r#"{"verdict":"must_fix","must_fix":["say why"]}"# } else { r#"{"verdict":"approve"}"# };
-                return Report { last_message: v.into(), ..Default::default() };
+                let last_message = if first { must_fix("", "say why") } else { approve("") };
+                return Report { last_message, ..Default::default() };
             }
             resolve_or(id, req, n, || match (id, n) {
                 // a's first run leaves the bug, which the check reports back into its session.
@@ -1067,6 +1075,38 @@ mod recorded {
     }
 
     #[test]
+    fn preflight_rejects_no_verdict_without_reason_even_outside_the_queue() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        let store = Store { root: root.path().into() };
+        let queue = store.root.join("queue.toml");
+        let path = store.journal_path(&card_id("old"));
+        let check = || exec::preflight(Path::new(env!("CARGO_BIN_EXE_wc-orch")), &store);
+        check()?;
+        assert!(fs::read_dir(&store.root)?.next().is_none());
+
+        fs::create_dir(path.parent().unwrap())?;
+        fs::write(&queue, "[[tasks]]\nid = 'old'\ntitle = 'Old'\n")?;
+        let previous = serde_json::json!({
+            "ts": 1, "event": "finished", "job": "1", "outcome": {"outcome": "no_verdict", "text": "reply"}
+        });
+        let mut current = previous.clone();
+        current["outcome"]["reason"] = "missing verdict".into();
+        fs::write(&path, format!("{current}\n"))?;
+        check()?;
+        fs::write(&path, format!("{previous}\n"))?;
+        let reject = || {
+            let error = check().unwrap_err().to_string();
+            assert!(error.contains("journal of old, line 1") && error.contains("missing field `reason`"), "{error}");
+        };
+        reject();
+        fs::write(queue, "")?;
+        reject();
+        assert_eq!(fs::read_to_string(path)?, format!("{previous}\n"));
+        assert!(!root.path().join("tmp").exists());
+        Ok(())
+    }
+
+    #[test]
     fn enqueue_owns_the_first_grant() -> anyhow::Result<()> {
         use wc_orch::machine::Event;
         let w = world("first-grant", vec![], |p| p.tries = 3);
@@ -1097,7 +1137,7 @@ mod recorded {
             calls: Mutex::new(Vec::new()),
             act: |id, req, _| {
                 if req.worker == "claude" {
-                    return Report { last_message: r#"{"verdict":"must_fix","must_fix":["broken"]}"#.into(), ..Default::default() };
+                    return Report { last_message: must_fix("", "broken"), ..Default::default() };
                 }
                 write_commit(req.dir, "fix.txt", "first");
                 worked(id)
@@ -1199,7 +1239,7 @@ git -C "$common/.." reset --hard {b1}
                     if req.worker == "claude" {
                         assert!(req.dir.join("original.txt").exists());
                         assert!(git(req.dir, &["branch", "--show-current"]).unwrap().is_empty());
-                        return Report { last_message: r#"{"verdict":"approve"}"#.into(), ..Default::default() };
+                        return Report { last_message: approve(""), ..Default::default() };
                     }
                     if n == 0 {
                         write_commit(req.dir, "original.txt", "work");
@@ -1426,7 +1466,7 @@ fn the_reviewer_hears_the_players_answers() {
         act: |id: &str, req: &Request, _| {
             if req.prompt.starts_with("You review") {
                 assert_eq!((req.worker, req.model, req.effort), ("agy", Some("gemini-4-neon"), Some("low")));
-                return Report { last_message: r#"{"verdict":"approve"}"#.into(), ..Default::default() };
+                return Report { last_message: approve(""), ..Default::default() };
             }
             assert_eq!((req.worker, req.model, req.effort), ("codex", None, Some("high")));
             write_commit(req.dir, "r.txt", "r\n");
@@ -1454,7 +1494,7 @@ fn worker_and_reviewer_summaries_are_saved_in_the_journal() {
         act: |_, req: &Request, _| {
             if req.prompt.starts_with("You review") {
                 return Report {
-                    last_message: r#"{"verdict":"approve","summary":"Looks clean and matches the spec."}"#.into(),
+                    last_message: approve("Looks clean and matches the spec."),
                     tokens: 24_000,
                     ..Default::default()
                 };
@@ -1554,7 +1594,7 @@ fn attached_images_reach_worker_resumed_worker_and_reviewer() {
             log.push((is_review, req.resume.is_some(), names, req.prompt.to_string()));
             drop(log);
             if is_review {
-                return Ok(Report { last_message: r#"{"verdict":"approve"}"#.into(), ..Default::default() });
+                return Ok(Report { last_message: approve(""), ..Default::default() });
             }
             if call_idx == 0 {
                 // First work run leaves BUG so checks fail and force a resumed work run.
@@ -1601,8 +1641,9 @@ fn attached_images_reach_worker_resumed_worker_and_reviewer() {
     let _ = fs::remove_dir_all(&w.root);
 }
 
-/// Follow-up reviews resume the reviewer's own session in the same slot, inspect only the
-/// incremental diff since the last reviewed commit, and carry prior `must_fix` and `backlog` items.
+/// Only reviews receive the schema. The reviewer resumes with the incremental diff and prior
+/// `must_fix` and `backlog` items. A rejected reply resumes that session with the error alone,
+/// without another worker run or a new diff.
 #[test]
 fn follow_up_review_resumes_reviewer_session_with_prior_context() {
     let mut t = card("revpersist", "P1");
@@ -1615,17 +1656,19 @@ fn follow_up_review_resumes_reviewer_session_with_prior_context() {
     impl Agents for RevAgents<'_> {
         fn run(&self, req: &Request, _: &mut dyn FnMut(&Progress)) -> anyhow::Result<Report> {
             if req.prompt.starts_with("You review") {
+                assert_eq!(req.output_schema, Some(wc_orch::prompts::REVIEW_SCHEMA));
                 let mut log = self.reviews.lock().unwrap();
                 let round = log.len();
                 log.push((req.resume.map(String::from), req.prompt.to_string()));
                 drop(log);
-                let msg = if round == 0 {
-                    r#"{"verdict":"must_fix","summary":"needs fix","must_fix":["remove duplicate constant"],"backlog":["later cleanup"]}"#
-                } else {
-                    r#"{"verdict":"approve","summary":"clean now"}"#
+                let last_message = match round {
+                    0 => r#"{"verdict":"must_fix","summary":"needs fix","must_fix":["remove duplicate constant"],"backlog":["later cleanup"]}"#.into(),
+                    1 => must_fix("needs fix", " "),
+                    _ => approve("clean now"),
                 };
-                return Ok(Report { session: Some("sess-rev".into()), last_message: msg.into(), ..Default::default() });
+                return Ok(Report { session: Some("sess-rev".into()), last_message, ..Default::default() });
             }
+            assert_eq!(req.output_schema, None);
             let name = if req.resume.is_some() { "v2.txt" } else { "v1.txt" };
             write_commit(req.dir, name, "ok\n");
             Ok(worked("revpersist"))
@@ -1637,12 +1680,16 @@ fn follow_up_review_resumes_reviewer_session_with_prior_context() {
     assert!(matches!(stage(&v, "revpersist"), Stage::Done { landed: Some(_), .. }), "{:?}", stage(&v, "revpersist"));
 
     let calls = review_calls.lock().unwrap();
-    assert_eq!(calls.len(), 2, "expected 2 review rounds: {calls:?}");
+    assert_eq!(calls.len(), 3, "expected 2 review rounds and a retry: {calls:?}");
     assert_eq!(calls[0].0, None, "first review starts fresh");
     assert_eq!(calls[1].0.as_deref(), Some("sess-rev"), "second review resumes the same reviewer session");
     assert!(calls[1].1.contains("remove duplicate constant"), "carries prior must_fix");
     assert!(calls[1].1.contains("later cleanup"), "carries prior backlog");
     assert!(calls[1].1.contains("..HEAD") && !calls[1].1.contains("main...HEAD"), "uses incremental diff range: {}", calls[1].1);
+    assert_eq!(calls[2].0.as_deref(), Some("sess-rev"));
+    assert!(calls[2].1.contains("must_fix entries must be nonblank") && !calls[2].1.contains("git diff"), "{}", calls[2].1);
+    assert!(!calls[2].1.contains("remove duplicate constant") && !calls[2].1.contains("later cleanup"), "{}", calls[2].1);
+    assert_eq!(v.states[0].tally.work, 2);
     let _ = fs::remove_dir_all(&w.root);
 }
 
@@ -1786,7 +1833,7 @@ fn reopening_a_done_card_cuts_a_fresh_branch_from_base_and_lands_again() {
                 let summary = if req.resume.is_some() { "Follow-up fix approved." } else { "Initial landing approved." };
                 return Ok(Report {
                     session: Some("sess-rev".into()),
-                    last_message: format!(r#"{{"verdict":"approve","summary":"{summary}"}}"#),
+                    last_message: approve(summary),
                     ..Default::default()
                 });
             }
@@ -1862,7 +1909,7 @@ fn combined_change_outputs_and_action_runs_gates_merge_after_merge_and_apply_in_
     impl Agents for AllAgent {
         fn run(&self, req: &Request, _: &mut dyn FnMut(&Progress)) -> anyhow::Result<Report> {
             if req.prompt.starts_with("You review") {
-                return Ok(Report { last_message: r#"{"verdict":"approve","summary":"Migration looks safe."}"#.into(), ..Default::default() });
+                return Ok(Report { last_message: approve("Migration looks safe."), ..Default::default() });
             }
             write_commit(req.dir, "schema.txt", "v2\n");
             let out = req.outputs_dir.unwrap();
@@ -2238,12 +2285,8 @@ fn editing_brief_reaches_resumed_worker_and_reviewer() {
             log.push((req.worker.to_string(), req.resume.map(String::from), req.prompt.to_string()));
             drop(log);
             if req.worker == "claude" {
-                let verdict = if role_calls < 2 {
-                    r#"{"verdict":"must_fix","summary":"needs tweak","must_fix":["adjust detail"]}"#
-                } else {
-                    r#"{"verdict":"approve","summary":"looks good"}"#
-                };
-                Ok(Report { session: Some("rev-c1".into()), last_message: verdict.into(), ..Default::default() })
+                let last_message = if role_calls < 2 { must_fix("needs tweak", "adjust detail") } else { approve("looks good") };
+                Ok(Report { session: Some("rev-c1".into()), last_message, ..Default::default() })
             } else {
                 write_commit(req.dir, &format!("round-{role_calls}.txt"), "ok\n");
                 Ok(Report { session: Some("work-c1".into()), last_message: format!("round {role_calls}"), ..Default::default() })

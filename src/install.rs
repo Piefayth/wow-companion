@@ -96,7 +96,9 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
     ownership.retire(&written)?;
     receipts.save(&cache)?;
     stamp(addons, &build)?;
-    if agents { crate::stream::maintain(addons); }
+    if agents && let Err(err) = crate::stream::maintain(addons) {
+        eprintln!("stream maintenance: {err}");
+    }
     println!("installed the companion's addons and {SLOTS} slots into {}", addons.display());
     let game = wow_companion_settings::platform::Process::find("Wow.exe").map(|wow| wow.started_at());
     println!("{}", restart_or_reload(&unseen(&written, game)));

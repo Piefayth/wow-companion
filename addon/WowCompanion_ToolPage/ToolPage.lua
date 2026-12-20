@@ -3,10 +3,16 @@
 -- a command acts; a row without one is a fact. A thing stays readable while its action is unavailable.
 -- With the mouse only a thing is selected (a click, and it stays lit); a door or a command is lit
 -- while the pointer is on it, the pane showing what it holds, and one click goes in or acts.
--- WC.ToolPage(page, home, name, messages, events) builds the tab. Each place supplies items,
--- a panel and optional page verbs. Style.List paints the visible rows. ToolMouse lays the
--- mouse controls. Controller cross reads the selected row's press or destination. Protected
--- presses use a bound secure button, and a hold commits on release at the same terms.
+-- WC.ToolPage(page, home, name, messages, events) builds the tab. A place supplies items,
+-- a panel and optional verbs. Use t.Ago(timestamp) for every relative age it displays.
+-- OnShow reuses the drawing while the place, size, input mode, selection, hover and
+-- tracked ages are unchanged. Optional place.stale(t) can update rows in place or
+-- return true to redraw. A place.hidden(t) hook always forces a redraw on return.
+-- t:Later() invalidates even while hidden and coalesces visible draws until next frame.
+-- All pages handle INPUT_MODE automatically. Only list place-specific messages.
+-- Style.List paints visible rows and ToolMouse lays out mouse controls. Controller
+-- cross follows the selected row. Protected presses use a bound secure button.
+-- A hold commits on release at the same terms.
 -- Push and Pop save the selection and its position. A departing row gives its place to the
 -- next usable row. The trail and circle both follow that stack.
 local S = WC.Style
@@ -26,12 +32,26 @@ function WC.ToolPage(p, home, name, messages, events)
 	S.Well(p, "claude"):SetAllPoints()
 	local head = p.host.head
 	tool.head = head
+	local drawn, width, height, drawnMouse
+	-- An in-place update (Scan's countdown) can share a timestamp with
+	-- another label. Keep the first rendering until the whole page redraws.
+	local ages = {}
+	function tool.Ago(at)
+		local words = S.Ago(at)
+		ages[at] = ages[at] or words
+		return words
+	end
+	local function aged()
+		for at, words in pairs(ages) do
+			if S.Ago(at) ~= words then return true end
+		end
+	end
 
 	local headerBand = WC.PageHeader(head, {
 		owner = tool, inset = S.HEAD_PAD, edge = S.HEAD_END,
 		back = function() tool:Pop() end,
 		pick = function(c) if c.back then tool:BackToCaller() elseif c.at then tool:PopTo(c.at) end end,
-		indicators = function() if tool.drawn then tool:Later() end end,
+		indicators = function() tool:Later() end,
 	})
 	tool.header = headerBand
 	local progress = headerBand.progress
@@ -46,7 +66,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- One monotonic multi-stage progress bar (PageChrome.lua's WC.PageWait).
 	local header, scroll
 	local pageWait = WC.PageWait(progress, function()
-		if scroll:IsVisible() then header(tool:Top(), tool.wait ~= nil) end
+		if scroll:IsVisible() then header(tool:Top(), tool.wait ~= nil) else drawn = nil end
 	end)
 	local function showWait(place, drawn)
 		local done, total, words, stage, stages
@@ -685,8 +705,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		body:ClearAllPoints()
 		body:SetPoint("TOPLEFT", WELL_PAD, -(WELL_PAD + top))
 		body:SetPoint("BOTTOMRIGHT", -WELL_PAD, WELL_PAD)
-		-- widths from the page's own, never a frame's anchors resolved later
-		local w = p:GetWidth() - 2 * WELL_PAD
+		local w = width - 2 * WELL_PAD
 		local split = full and w or math.floor(w * S.SPLIT)
 		local vine = divider:GetWidth()
 		tool.detailWidth = full and 0 or (w - split - 2 * WELL_PAD - vine)
@@ -714,6 +733,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	end
 
 	function tool:Draw()
+		drawn = nil
 		if not scroll:IsVisible() then return end
 		-- a place that cannot be stood in now (place.closed(): the house or the mailbox left) is left, with
 		-- every place over it, as circle leaves them (Pop draws the place come back to)
@@ -721,15 +741,16 @@ function WC.ToolPage(p, home, name, messages, events)
 			local closed = self.nav:Entry(i).place.closed
 			if closed and closed() then return self:PopTo(i - 1) end
 		end
-		self.drawn = true
 		local place = self:Top()
+		local mouse = WC.Mouse()
+		drawn, width, height, drawnMouse = place, p:GetWidth(), p:GetHeight(), mouse
+		wipe(ages)
 		self.layout = place.layout or "split"
 		local full = self.layout == "full"
 		-- the header with the wait's bar in it, then the views at the well's top
 		local waiting = showWait(place, true)
 		-- the band keeps the bar's place while it shows its end
 		local barred = waiting or progress:IsShown()
-		local mouse = WC.Mouse()
 		if mouse then self.formFocus = nil end
 		local top = 0
 		local views = place.views and place.views(self)
@@ -808,7 +829,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		active = function() return tool:PadActive() end,
 		open = function(it) return it.dest and { words = it.dest.title or it.dest.place.title, fn = function() tool:Push(it.dest.place) end } or nil end,
 		draw = function() tool:Draw() end,
-		later = function() C_Timer.After(0.2, function() if scroll:IsVisible() then tool:Draw() end end) end,
+		later = function() C_Timer.After(0.2, function() tool:Draw() end) end,
 		rowOf = function(ident) return (tool.formFocus and formList or list):RowOf(ident) end,
 	})
 	function tool:ShowHold() self.cross.ShowHold() end
@@ -823,18 +844,30 @@ function WC.ToolPage(p, home, name, messages, events)
 		WC.HoldCursor(scroll)
 	end
 	WC.MarkIgnored(content)
+	local function resized() return width ~= p:GetWidth() or height ~= p:GetHeight() end
 	p:HookScript("OnShow", function()
 		if p.host and p.host.setAnchor then p.host.setAnchor(10, spot) end
-		tool:Draw()
+		local selected = tool.items[tool.chosenAt]
+		if drawn ~= tool:Top() or resized() or drawnMouse ~= WC.Mouse() or tool.chosen ~= (selected and selected.ident)
+			or tool:Pointed() ~= tool.hovered or aged() or drawn.stale and drawn.stale(tool) then
+			return tool:Draw()
+		end
+		viewed()
 	end)
-	p:HookScript("OnSizeChanged", function() if tool.drawn then tool:Draw() end end)
+	p:HookScript("OnSizeChanged", function()
+		if drawn and scroll:IsVisible() and resized() then tool:Draw() end
+	end)
 	p:HookScript("OnHide", function()
 		if not p:IsShown() and p.host and p.host.clearAnchor then p.host.clearAnchor() end
 		tool:LetGo(nil)
 		tool.armedTap = nil
+		tool.hover = nil
 		if tipRow() then GameTooltip:Hide() end
 		local place = tool:Top()
-		if place.hidden then place.hidden(tool) end
+		if place.hidden then
+			drawn = nil
+			place.hidden(tool)
+		end
 	end)
 	p.pad = {
 		move = function(dx, dy)
@@ -910,28 +943,25 @@ function WC.ToolPage(p, home, name, messages, events)
 		if clear then return clear.fn end
 		if tool.formFocus or tool.nav:ReturnTo() or tool.nav:Depth() > 1 then return function() tool:Pop() end end
 	end })
-	-- What changes outside a press (the page's messages and events, a look answered) asks
-	-- tool:Later(): one Draw at the start of the next frame however many asked (a scan's reading fired
-	-- the house's events hundreds of times a frame, each a whole Draw: 6 to 8 s frames until the game
-	-- stopped the script, 2026-12-04), in the frame's one budget (WC.First: the background's slice gets
-	-- what the draw left). While the place shown has a bar, the bar alone follows it each frame, the
-	-- rows untouched.
-	local ticker = CreateFrame("Frame")
-	local function drawLater() if scroll:IsVisible() then tool:Draw() end end
-	local bus = WC.Module("ToolPage" .. name)
-	local redrawMode
-	for _, msg in ipairs(messages or {}) do
-		if msg == "INPUT_MODE" then redrawMode = true else bus:On(msg, function() tool:Later() end) end
+	-- Invalidate at the request, even while hidden. A show or press that draws
+	-- before the next frame also satisfies the queued request.
+	local function drawLater() if not drawn then tool:Draw() end end
+	function tool:Later()
+		drawn = nil
+		if scroll:IsVisible() then WC.First(drawLater, name) end
 	end
+	local ticker = CreateFrame("Frame")
+	local bus = WC.Module("ToolPage" .. name)
+	for _, msg in ipairs(messages or {}) do bus:On(msg, tool.Later) end
 	-- an item the game had not sent when it was shown (its name WC.ITEM_WAIT, "Retrieving item
 	-- information" in its tooltip) shown again as it arrives (ItemNames' notice, once a frame): the
 	-- place drawn again, the tooltip set again
 	bus:On("ITEM_ARRIVED", function(ids)
-		if not scroll:IsVisible() then return end
 		local came
 		for _, ok in pairs(ids) do came = came or ok end
 		if not came then return end
 		tool:Later()
+		if not scroll:IsVisible() then return end
 		local row = tipRow()
 		if row and row.tipShown and ids[tonumber(row.tipShown:match("item:(%d+)"))] then
 			row.tipShown = nil
@@ -948,12 +978,11 @@ function WC.ToolPage(p, home, name, messages, events)
 	bus:On("INPUT_MODE", function()
 		tool:LetGo(nil)
 		tool.armedTap = nil
-		if not scroll:IsVisible() then return end
-		if redrawMode then tool:Later() end
-		list:Paint()
+		tool:Later()
+		if scroll:IsVisible() then list:Paint() end
 	end)
 	for _, ev in ipairs(events or {}) do ticker:RegisterEvent(ev) end
-	ticker:SetScript("OnEvent", function() tool:Later() end)
+	ticker:SetScript("OnEvent", tool.Later)
 	ticker:SetScript("OnUpdate", function()
 		if not scroll:IsVisible() then return end
 		if not tool.wait then return end
@@ -961,7 +990,6 @@ function WC.ToolPage(p, home, name, messages, events)
 		-- the bar standing until then
 		if not showWait(tool:Top()) then return tool:Later() end
 	end)
-	function tool:Later() WC.First(drawLater, name) end
 	return tool
 end
 

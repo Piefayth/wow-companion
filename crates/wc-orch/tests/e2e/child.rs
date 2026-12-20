@@ -57,6 +57,7 @@ fn respond(mut input: impl Read, mut out: impl Write, agents: &dyn Agents, line:
         effort: req["effort"].as_str(),
         dir: Path::new(req["dir"].as_str().context("dir")?),
         prompt: req["prompt"].as_str().context("prompt")?,
+        output_schema: req["output_schema"].as_str(),
         resume: req["resume"].as_str(),
         attachments: &attachments,
         outputs_dir: req["outputs_dir"].as_str().map(Path::new),

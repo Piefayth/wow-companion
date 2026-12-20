@@ -437,7 +437,7 @@ impl Root {
 pub fn maintain(addons: &Path) -> io::Result<()> {
     let closed = || {
         require(
-            game::identity(addons) == game::Identity::None,
+            game::client(addons)?.is_none(),
             "game started during stream maintenance",
         )
     };

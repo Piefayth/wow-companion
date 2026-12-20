@@ -31,9 +31,15 @@ The orchestrator: cards in `S:\wc-orch\queue.toml` produce any non-empty combina
 - Player commands: `wc-orch status | logs | approve <id> [--revision <rev>] | grant <id> [answer] | stop <id> | archive <id> | delete <id> | enqueue [--player] [--attach <file>...] [--depends-on <id>...] [--parked] | edit <id> [--title <t>] [--brief <b> | --brief-file <path>] | block <id> --on <blocker> | unblock <id> --on <blocker> | attach <id> <files...> | detach <id> <name> | priority | assign <id> | update-review <id> <revision> | defaults | slots <n> | pause | resume`. The board (`serve.rs`) calls the same `commands` functions.
 - The board page is `board.html` and its only colors are `palette.css` (hue × role ladders; the sign-in page links it too), both read from the checkout on every request. `wc-orch serve --fixture <status.json>` serves it read-only for UI work, and `wc-orch shot` screenshots it.
 
-## One-shot journal upgrade
+## Stored types
 
-The old supervisor preflights the new build with `status`. Until the journals are converted that probe fails, leaving the old executor in charge of the approved upgrade action.
+Every change to a stored type must convert existing records on disk in the same change. Use a one-shot converter like `0de367217` and account for records the running build can still write until handover. Keep only the new shape in the runtime.
+
+When the merged tree changes anything under `crates/wc-orch/`, Merge builds that tree's executable even when it reuses Checks. Under the landing lock, `exec::preflight` runs its read-only `status` against the live store, including journals outside the queue. The same probe guards stack handover. A conversion that the candidate needs to read the store must finish before landing.
+
+### One-shot journal upgrade in `0de367217`
+
+This upgrade predates the merge check. The old supervisor refused handover until conversion, leaving the old executor in charge of the approved action.
 
 The upgrade card's `$WC_ORCH_OUTPUTS\apply.ps1` builds `examples/migrate` with `wc-dev cargo build --release --locked --manifest-path crates/wc-orch/Cargo.toml --example migrate --target-dir <temporary-target>`, pauses scheduling and drains other jobs. The following steps run under the store lock.
 

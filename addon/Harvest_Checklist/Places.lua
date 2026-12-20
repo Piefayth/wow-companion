@@ -185,6 +185,14 @@ function T.EvidenceRev(f, npc, map)
 	local r = f and npc and map and f.rev[npc .. ":" .. map]
 	return r and r.n or 0
 end
+-- Keep the small revision record alive with the candidate. Checking a
+-- published list then needs no checkpoint decode, even after LRU eviction.
+function T.WatchEvidence(f, npc, map)
+	local key = npc .. ":" .. map
+	local r = f.rev[key]
+	local n = r and r.n
+	return function() return f.rev[key] == r and (not r or r.n == n) end
+end
 local function bumpRev(f, id, map)
 	if not (f and id and map) then return end
 	local key = id .. ":" .. map

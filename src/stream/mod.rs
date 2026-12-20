@@ -203,11 +203,7 @@ pub(crate) fn retire(slot: &str, lead: u64, attempt: u32) {
     }
 }
 
-pub(crate) fn maintain(addons: &Path) {
-    if let Err(err) = bank::maintain(addons) {
-        eprintln!("stream maintenance: {err}")
-    }
-}
+pub(crate) use bank::maintain;
 
 pub(crate) fn start(addons: &Path) -> io::Result<()> {
     let mut worker = WORKER.lock().unwrap_or_else(|p| p.into_inner());

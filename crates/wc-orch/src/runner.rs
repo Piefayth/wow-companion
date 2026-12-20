@@ -305,7 +305,7 @@ fn describe(store: &Store, policy: &Policy, launch: &schedule::Launch, cards: &[
             let resume = resume(state.review_resumable(&reviewer.agent));
             let resumed = resume.is_some();
             let attachments = paths(state.review_attachments_for(&names, resumed));
-            let prompt = prompts::review(task, &spec, state, &attachments, &judged.base, resumed, state.review_spec_changed(&spec_hash, resumed));
+            let prompt = prompts::review(task, &spec, state, &attachments, &judged.base, resumed, &spec_hash);
             Input::Review {
                 turn: Turn {
                     id, worker: reviewer.agent.clone(), model: reviewer.model.clone(), effort: reviewer.effort.clone(),

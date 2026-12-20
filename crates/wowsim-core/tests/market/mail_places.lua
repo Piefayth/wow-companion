@@ -72,7 +72,7 @@ do
 	local letters = WC.Mail.Letters
 	WC.Mail.Letters = function() return {}, 0, time()-3600 end
 	local inbox = WC.MailPlaces.inbox
-	assert(#inbox.items()==0 and inbox.empty:find("No mail"))
+	assert(#inbox.items(tool)==0 and inbox.empty:find("No mail"))
 	inbox.panel({Lines=function(_, lines) assert(#lines==0) end})
 	WC.Mail.Letters = letters
 end

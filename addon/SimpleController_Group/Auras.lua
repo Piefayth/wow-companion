@@ -89,13 +89,17 @@ function G.BuildAuras(c)
 				f:AddDispelTypeTexture(e, { style = STYLE.PreserveAsset })
 			end })
 	end
-	c.auraUnit = c.unit
 end
 
--- a vehicle changes the unit the containers watch: out of a fight only (the change waits)
-function G.AuraUnit(c)
-	local want = c.shown or c.unit
-	if c.auraUnit == want or InCombatLockdown() then return end
-	for _, a in ipairs(c.auras) do a:SetUnit(want) end
-	c.auraUnit = want
+-- A roster shuffle can replace the member without changing the token. SetUnit
+-- rebuilds only on a token change. Only the vehicle switch waits for combat to end.
+function G.RefreshAuras(c)
+	local fighting = InCombatLockdown()
+	for _, a in ipairs(c.auras) do
+		if fighting or a:GetUnit() == c.shown then
+			a:UpdateAllAuras()
+		else
+			a:SetUnit(c.shown)
+		end
+	end
 end
