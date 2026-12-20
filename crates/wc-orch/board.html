@@ -1700,7 +1700,7 @@ async function openCard(id) {
   }
 }
 // Re-renders the card shown in `view`, keeping drafts and scroll. Reloads asked for while one is fetching join it: it fetches again
-// and renders only the answer that started after the last ask, and every caller waits for that render. Resolves true once it showed.
+// and only the fetch that started after the last ask renders or toasts, and every caller waits for that outcome. Resolves true once it showed.
 let reload = null;
 function reloadCard(view) {
   const modal = document.getElementById('sheet');
@@ -1711,13 +1711,15 @@ function reloadCard(view) {
   }
   const r = reload = { view, again: true };
   const current = () => modal.open && view === sheetView;
+  // A fetch outranked by a later ask reports neither its answer nor its failure; the next pass owns the outcome.
+  const latest = () => current() && !r.again;
   r.done = (async () => {
     try {
       let shown = false;
       while (r.again && current()) {
         r.again = false;
-        const data = await fetchCard(openCardId, current, false);
-        shown = Boolean(data) && !r.again;
+        const data = await fetchCard(openCardId, latest, false);
+        shown = Boolean(data);
         if (shown) showCardSheet(data, true);
       }
       return shown;
