@@ -88,7 +88,7 @@ fn saved(max: usize) -> Result<Vec<(String, V)>> {
     let mut dirs = vec![installation::accounts()?];
     while let Some(dir) = dirs.pop() {
         for path in installation::files(&dir)? {
-            if path.symlink_metadata()?.is_dir() {
+            if wowsim_core::record::symlink_metadata(&path)?.is_dir() {
                 dirs.push(path);
                 continue;
             }

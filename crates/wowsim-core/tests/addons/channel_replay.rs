@@ -2,7 +2,7 @@ use super::fixtures::{addon, install, simulator, spec};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
-    env, fs,
+    env,
     path::PathBuf,
 };
 use wowsim_core::{
@@ -19,7 +19,7 @@ fn catalog() -> Result<Value> {
         files.retain(|f| !matches!(f.as_str().unwrap(), "Build.lua" | "Modules.lua"));
         for file in files {
             let source =
-                wowsim_core::record::read_addon_string(&addon().join(&name).join(file.as_str().unwrap()))?;
+                wowsim_core::record::read_to_string(&addon().join(&name).join(file.as_str().unwrap()))?;
             *file = json!({"name": file, "source": source.trim_start_matches('\u{feff}')});
         }
         specs[name] = entry;
@@ -302,7 +302,7 @@ fn channel_replay() -> Result<()> {
         .map(PathBuf::from)
         .unwrap_or_else(|| addon().with_file_name("tools/channel_traces"));
     let mut traces = Vec::new();
-    for path in fs::read_dir(root)? {
+    for path in wowsim_core::record::read_dir(root)? {
         let path = path?.path();
         if let Some(seed) = path
             .file_name()
@@ -324,7 +324,7 @@ fn channel_replay() -> Result<()> {
     let replayed = wc_tickets::par_map_init(&traces, usize::MAX, || booted(&specs), |booted, _, (seed, path)| -> Result<()> {
         let (sim, fresh) = booted.as_mut().map_err(|e| e.clone())?;
         eprintln!("seed-{seed}");
-        let trace: Vec<Value> = serde_json::from_slice(&fs::read(path)?).unwrap();
+        let trace: Vec<Value> = serde_json::from_slice(&wowsim_core::record::read(path)?).unwrap();
         replay(sim, fresh, &trace, false)?;
         if *seed == 204 {
             replay(sim, fresh, &trace, true)?

@@ -40,11 +40,11 @@ thread_local! {
 }
 
 thread_local! {
-    static DEFAULT_PACK: std::cell::OnceCell<pack::Pack> = const { std::cell::OnceCell::new() };
+    static DEFAULT_PACK: std::cell::OnceCell<wowsim_core::record::Cached<pack::Pack>> = const { std::cell::OnceCell::new() };
 }
 
 pub(crate) fn with_default_pack<T>(f: impl FnOnce(&pack::Pack) -> T) -> T {
-    DEFAULT_PACK.with(|cell| f(cell.get_or_init(|| pack::Pack::load(&root(), &[]).unwrap())))
+    DEFAULT_PACK.with(|cell| f(cell.get_or_init(|| wowsim_core::record::Cached::new(|| pack::Pack::load(&root(), &[]).unwrap())).get()))
 }
 
 /// Most heavy simulator VMs alive at once in one test process (~1.6 GiB peak, well under wc-dev's
@@ -123,10 +123,10 @@ impl Temp {
 
 pub(crate) fn mirror(from: &Path, to: &Path, file: fn(&Path, &Path)) {
     fs::create_dir(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
+    for entry in wowsim_core::record::read_dir(from).unwrap() {
         let e = entry.unwrap();
         let path = to.join(e.file_name());
-        if e.file_type().unwrap().is_dir() {
+        if std::fs::FileType::is_dir(&e.file_type().unwrap()) {
             mirror(&e.path(), &path, file);
         } else {
             file(&e.path(), &path);

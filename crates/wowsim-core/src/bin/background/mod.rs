@@ -15,7 +15,7 @@ fn background() -> Result<()> {
             ("Background", "WowCompanion/Background.lua"),
             ("WindowKeys", "WowCompanion_Window/WindowKeys.lua"),
         ] {
-            let source = record::read_addon_string(&root.join(rel))?;
+            let source = record::read_to_string(&root.join(rel))?;
             sim.exec_host(&format!("function {file}(...)\n{source}\nend"), &format!("@{file}.lua"))?;
         }
         sim.exec_host(test, name)?;
@@ -29,7 +29,7 @@ fn background_store() -> Result<()> {
     let root = offline::addon();
     sim.manage_addons(root, &[], Default::default())?;
     sim.load_addon("Harvest_Checklist")?;
-    let store = record::read_addon_string(&root.join("Harvest_Checklist/BookStore.lua"))?;
+    let store = record::read_to_string(&root.join("Harvest_Checklist/BookStore.lua"))?;
     sim.exec_host(&format!("function BookStore(...)\n{store}\nend"), "@BookStore.lua")?;
     sim.exec_host(include_str!("store.lua"), "@store.lua")?;
     Ok(())

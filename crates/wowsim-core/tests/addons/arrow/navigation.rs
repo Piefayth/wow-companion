@@ -1,6 +1,6 @@
 use super::{case, file, game, mesh};
 use serde_json::json;
-use std::{fs, time::Instant};
+use std::time::Instant;
 use wowsim_core::{lua_ffi::Result, vm::Simulator};
 
 fn hud() -> Result<Simulator> {
@@ -14,7 +14,7 @@ fn display() -> Result<()> {
     let mut sim = hud()?;
     case(&mut sim, "hud")?;
     if let Some(path) = std::env::var_os("WC_FIELDLAP_POSES") {
-        let mut csv = csv::Reader::from_path(path).unwrap();
+        let mut csv = csv::Reader::from_reader(std::io::Cursor::new(wowsim_core::record::read(path).unwrap()));
         let rows: Vec<Pose> = csv.deserialize().map(|r| r.unwrap()).collect();
         sim.call_chunk_json(include_str!("poses.lua"), "@poses", &json!(rows))?;
     }
@@ -40,7 +40,7 @@ fn incidents() -> Result<()> {
         return Ok(());
     };
     let path = player.join("addons/WowCompanion_Preferences/ArrowIncidents.lua");
-    if !path.try_exists()? {
+    if !wowsim_core::record::try_exists(&path)? {
         eprintln!("Private recorder absent, skipping {}", path.display());
         return Ok(());
     }
@@ -48,7 +48,7 @@ fn incidents() -> Result<()> {
     sim.call_chunk_json(
         include_str!("recorder.lua"),
         "@recorder",
-        &json!(fs::read_to_string(path)?),
+        &json!(wowsim_core::record::read_to_string(path)?),
     )?;
     let start = Instant::now();
     sim.exec("measure()")?;

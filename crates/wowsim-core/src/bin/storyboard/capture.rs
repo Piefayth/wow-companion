@@ -184,7 +184,7 @@ impl Options<'_> {
         // Each group boots its own Lua VM. Only finished captures leave the worker.
         let mut frames = std::thread::scope(|scope| -> Result<_> {
             let jobs = [Scene::Empty, Scene::Cold, Scene::Rich, Scene::Agent]
-                .map(|group| scope.spawn(move || self.group(root, out, group).map_err(|e| e.to_string())));
+                .map(|group| scope.spawn(wc_tickets::parallel::worker(move || self.group(root, out, group).map_err(|e| e.to_string()))));
             let mut frames = vec![];
             for job in jobs {
                 frames.extend(job.join().unwrap()?);

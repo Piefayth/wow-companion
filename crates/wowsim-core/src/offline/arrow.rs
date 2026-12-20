@@ -24,7 +24,7 @@ unsafe extern "C-unwind" fn load_map(l: *mut lua_State) -> c_int {
                 "Map.lua"
             };
             let rel = format!("{name}/{file}");
-            let bytes = crate::record::read_addon(&addon().join(&rel))
+            let bytes = crate::record::lua(&addon().join(&rel), &format!("@{rel}"))
                 .map_err(|e| format!("{rel}: {e}"))?;
             ffi::load_chunk(l, &bytes, &format!("@{rel}"))
                 .and_then(|()| ffi::pcall(l, 0, 0))
@@ -39,7 +39,7 @@ unsafe extern "C-unwind" fn has_map(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let name = ffi::arg_string(l, 1)?;
-            ffi::lua_pushboolean(l, addon().join(name).is_dir() as c_int);
+            ffi::lua_pushboolean(l, crate::record::is_dir(addon().join(name)) as c_int);
             Ok(1)
         })
     }

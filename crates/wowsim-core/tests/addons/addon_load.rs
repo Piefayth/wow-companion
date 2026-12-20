@@ -73,7 +73,7 @@ fn published_values_and_walk_reload() -> Result<()> {
         "@published",
     )?;
     sim.exec_host(include_str!("load_all/publication.lua"), "@publication")?;
-    let link = wowsim_core::record::read_addon_string(&addon().join("WowCompanion_Link/Link.lua"))?;
+    let link = wowsim_core::record::read_to_string(&addon().join("WowCompanion_Link/Link.lua"))?;
     let dev = link
         .split_once("-- dev_load >>>")
         .unwrap()
@@ -85,8 +85,8 @@ fn published_values_and_walk_reload() -> Result<()> {
         .unwrap()
         .0;
     let sources = json!({
-        "walk":wowsim_core::record::read_addon_string(&addon().join("WowCompanion_Travel/Walk.lua"))?,
-        "map":wowsim_core::record::read_addon_string(&addon().join("WowCompanion_Walk0/Map.lua"))?,
+        "walk":wowsim_core::record::read_to_string(&addon().join("WowCompanion_Travel/Walk.lua"))?,
+        "map":wowsim_core::record::read_to_string(&addon().join("WowCompanion_Walk0/Map.lua"))?,
         "dev":dev,"check":include_str!("load_all/devcheck.lua")
     });
     sim.call_host_chunk_json(include_str!("load_all/again.lua"), "@again", &sources)
@@ -237,7 +237,7 @@ fn load_all() -> Result<()> {
         return Ok(());
     }
     // Scan the client once while both processes read their own addon manifests.
-    let ui = std::thread::spawn(|| -> Result<_> { Ok((client_names()?, client_maps(None)?)) });
+    let ui = std::thread::spawn(wc_tickets::parallel::worker(|| -> Result<_> { Ok((client_names()?, client_maps(None)?)) }));
     let checkout = Checkout::new()?;
     let mut child = Command::new(env::current_exe()?)
         .env(OTHER, &checkout.0)
@@ -262,7 +262,7 @@ fn load_all() -> Result<()> {
     ] {
         assert!(here[key].as_u64().unwrap() > 0, "{key}");
     }
-    let other: Value = serde_json::from_slice(&fs::read(checkout.0.join("metrics.json"))?).unwrap();
+    let other: Value = serde_json::from_slice(&wowsim_core::record::read(checkout.0.join("metrics.json"))?).unwrap();
     let metrics = here.as_object().unwrap();
     assert_eq!(metrics.len(), other.as_object().unwrap().len());
     for (key, value) in metrics {

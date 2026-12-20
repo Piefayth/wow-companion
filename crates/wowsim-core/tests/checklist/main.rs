@@ -1,7 +1,7 @@
 #![cfg(feature = "lua")]
 
 #[macro_use]
-extern crate wc_tickets;
+extern crate wowsim_harness;
 
 use regex::Regex;
 use serde_json::{Value, json};
@@ -12,7 +12,7 @@ use std::{
     path::Path,
     sync::LazyLock,
 };
-use wowsim_core::vm::Snapshot;
+use wowsim_core::{record::{Cached, Fixture}, vm::Snapshot};
 mod support;
 #[path = "../shared/limits.rs"]
 mod limits;
@@ -25,6 +25,8 @@ mod compendium;
 mod coverage;
 mod window;
 mod motion;
+
+static ENGINE: Fixture<String> = Fixture::new(engine);
 
 fn engine() -> String {
     let src = addon("WowCompanion/Engine.lua");
@@ -97,7 +99,6 @@ impl Game {
     /// Base UI + WowCompanion + Harvest/Model + static Compendium_Professions table, ready to
     /// snapshot and restore across worlds without reparsing ~1 MB of Lua on every test.
     fn journal_world_base() -> Self {
-        static ENGINE: LazyLock<String> = LazyLock::new(engine);
         let mut g = Self::ui();
         g.exec("MAP,CHILD,PARENT,NEIGHBOUR,MW,MH=7,9,1,77,380,260
             local instructionClock = debugprofilestop
@@ -145,7 +146,6 @@ impl Game {
         self.fixture("book_loot");
     }
     fn journal_world(input: &Input, before_load: &str) -> Self {
-        static ENGINE: LazyLock<String> = LazyLock::new(engine);
         let mut g = if before_load.is_empty() {
             Self::journal_world_base()
         } else {
@@ -255,18 +255,19 @@ impl PooledGame {
                 .position(|(p, _, _)| *p == preset)
                 .map(|i| pool.swap_remove(i))
         });
-        let (mut game, snap) = match existing {
+        let (game, snap) = match existing {
             Some((_, mut game, snap)) => {
                 game.0.restore(&snap);
                 (game, snap)
             }
             None => {
-                let game = preset.build();
-                let snap = game.0.snapshot();
-                (game, snap)
+                Cached::new(|| {
+                    let game = preset.build();
+                    let snap = game.0.snapshot();
+                    (game, snap)
+                }).into_inner()
             }
         };
-        let _ = &mut game;
         Self {
             preset,
             inner: Some((game, snap)),

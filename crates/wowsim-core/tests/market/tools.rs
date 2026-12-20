@@ -105,13 +105,11 @@ fn source_ownership() {
     )
     .unwrap();
     let root = Path::new(ROOT);
-    let files = ownership::files(root).unwrap();
+    let files = ownership::files(root, wowsim_core::record::read_dir, wowsim_core::record::is_dir).unwrap();
     wc_tickets::par_for_each(&files, usize::MAX, |project| {
         let ext = project.extension().and_then(|s| s.to_str()).unwrap_or("");
         let path = root.join(project);
-        // Coverage observes the scan. Only simulator loads belong in the dynamic addon list.
-        wowsim_core::record::file(&path);
-        let bytes = fs::read(path).unwrap();
+        let bytes = wowsim_core::record::read(path).unwrap();
         if project.starts_with("addon") {
             if ext == "lua" {
                 assert!(

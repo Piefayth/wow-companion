@@ -14,12 +14,12 @@ fn sources() {
     g.files("Harvest_Checklist", "Game Sources");
     g.exec("local s=C.Sources assert(not s.HasGround(1) and s.Ground(1,0,0)==nil and s.Reach(1,{})==nil)");
     let comment = Regex::new(r"--(?:\[(=*)\[)?").unwrap();
-    for f in fs::read_dir(Path::new(ROOT).join("addon/Harvest_Checklist")).unwrap() {
+    for f in wowsim_core::record::read_dir(Path::new(ROOT).join("addon/Harvest_Checklist")).unwrap() {
         let path = f.unwrap().path();
         if path.extension().is_none_or(|x| x != "lua") || path.ends_with("Sources.lua") {
             continue;
         }
-        let source = wowsim_core::record::read_addon_string(&path).unwrap();
+        let source = wowsim_core::record::read_to_string(&path).unwrap();
         let mut code = String::new();
         let mut body = &source[..];
         while let Some(c) = comment.captures(body) {

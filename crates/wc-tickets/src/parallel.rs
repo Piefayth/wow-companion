@@ -12,6 +12,33 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
+// A caller can attach accounting to each extra worker, including nested parallel work.
+type Enter = Arc<dyn Fn() -> Box<dyn std::any::Any> + Send + Sync>;
+thread_local! {
+    static ENTER: std::cell::RefCell<Option<Enter>> = const { std::cell::RefCell::new(None) };
+}
+
+pub struct Scope(Option<Enter>);
+
+impl Drop for Scope {
+    fn drop(&mut self) {
+        ENTER.set(self.0.take());
+    }
+}
+
+pub fn on_worker(enter: impl Fn() -> Box<dyn std::any::Any> + Send + Sync + 'static) -> Scope {
+    Scope(ENTER.replace(Some(Arc::new(enter))))
+}
+
+pub fn worker<T>(f: impl FnOnce() -> T) -> impl FnOnce() -> T {
+    let enter = ENTER.with_borrow(Clone::clone);
+    move || {
+        let _scope = Scope(ENTER.replace(enter.clone()));
+        let _guard = enter.map(|start| start());
+        f()
+    }
+}
+
 enum Mode {
     Sequential,
     Gated { extra_max: usize },
@@ -142,7 +169,7 @@ fn dispatch<T, S>(
             let next = AtomicUsize::new(0);
             std::thread::scope(|scope| {
                 for _ in 0..extra_max {
-                    scope.spawn(|| run_loop(items, &next, stop, cancel, None, &init, &f));
+                    scope.spawn(worker(|| run_loop(items, &next, stop, cancel, None, &init, &f)));
                 }
                 run_loop(items, &next, stop, cancel, None, &init, &f);
             });
@@ -152,10 +179,12 @@ fn dispatch<T, S>(
             let tickets = ExtraTickets::new();
             let (next_ref, tickets_ref, init_ref, f_ref) = (&next, &tickets, &init, &f);
             let cancel_ref = cancel.as_ref();
+            let enter = ENTER.with_borrow(Clone::clone);
             std::thread::scope(|scope| {
                 // Takes optional extra tickets while work remains, stopping at once
                 // when the last item is claimed or any worker stops/panics.
                 scope.spawn(move || {
+                    let _scope = Scope(ENTER.replace(enter));
                     for _ in 0..extra_max {
                         if stop.load(Ordering::Acquire) || next_ref.load(Ordering::Acquire) >= items.len() {
                             break;
@@ -166,9 +195,9 @@ fn dispatch<T, S>(
                             break;
                         }
                         tickets_ref.add_worker(ticket);
-                        scope.spawn(move || {
+                        scope.spawn(worker(move || {
                             run_loop(items, next_ref, stop, cancel_ref, Some(tickets_ref), init_ref, f_ref);
-                        });
+                        }));
                     }
                 });
                 // Calling thread already holds one ticket and runs immediately, so this can never

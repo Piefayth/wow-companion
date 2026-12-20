@@ -181,11 +181,11 @@ fn real_packs() {
 
 fn newest(accounts: &Path, name: &str) -> Option<Vec<u8>> {
     let mut saves = vec![];
-    if accounts.is_dir() {
-        for dir in fs::read_dir(accounts).unwrap() {
+    if wowsim_core::record::is_dir(&accounts) {
+        for dir in wowsim_core::record::read_dir(accounts).unwrap() {
             let p = dir.unwrap().path().join("SavedVariables").join(name);
-            if p.try_exists().unwrap() {
-                saves.push((p.metadata().unwrap().modified().unwrap(), p))
+            if wowsim_core::record::try_exists(&p).unwrap() {
+                saves.push((wowsim_core::record::metadata(&p).unwrap().modified().unwrap(), p))
             }
         }
     }
@@ -195,7 +195,7 @@ fn newest(accounts: &Path, name: &str) -> Option<Vec<u8>> {
         saves.last().is_none_or(|(t, _)| t != &time),
         "ambiguous {name} saves"
     );
-    Some(fs::read(p).unwrap())
+    Some(wowsim_core::record::read(p).unwrap())
 }
 
 fn load_save(g: &mut Game, bytes: &[u8], name: &str) {
@@ -209,7 +209,7 @@ fn load_save(g: &mut Game, bytes: &[u8], name: &str) {
 fn publish(path: &Path, bytes: &[u8]) {
     let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
     fs::write(&tmp, bytes).unwrap();
-    let result = fs::hard_link(&tmp, path);
+    let result = wowsim_core::record::hard_link(&tmp, path);
     fs::remove_file(tmp).unwrap();
     if let Err(err) = result {
         assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists)
@@ -247,8 +247,8 @@ fn checkpoint(home: &Path, harvest: &[u8], dir: &Path) -> Vec<u8> {
         key.update(source.as_bytes());
     }
     let path = dir.join(format!("saves-cp-{}.lua", key.finalize().to_hex()));
-    if path.try_exists().unwrap() {
-        return fs::read(path).unwrap();
+    if wowsim_core::record::try_exists(&path).unwrap() {
+        return wowsim_core::record::read(path).unwrap();
     }
 
     let mut g = Game::setup(Input::Checkpoint, false);
@@ -258,8 +258,8 @@ fn checkpoint(home: &Path, harvest: &[u8], dir: &Path) -> Vec<u8> {
     assert!(Regex::new("^[a-zA-Z0-9_-]+$").unwrap().is_match(id));
     let dir = home.join("harvest").join(id);
     g.exec("copies={}");
-    if dir.is_dir() {
-        for file in fs::read_dir(dir).unwrap() {
+    if wowsim_core::record::is_dir(&dir) {
+        for file in wowsim_core::record::read_dir(dir).unwrap() {
             let p = file.unwrap().path();
             if p.extension().is_none_or(|x| x != "txt") {
                 continue;
@@ -272,7 +272,7 @@ fn checkpoint(home: &Path, harvest: &[u8], dir: &Path) -> Vec<u8> {
             assert_eq!(stem, n.to_string());
             g.set(
                 &format!("copies[{n}]"),
-                &json!(fs::read_to_string(p).unwrap()),
+                &json!(wowsim_core::record::read_to_string(p).unwrap()),
             );
         }
     }
@@ -304,10 +304,10 @@ fn personal() {
         return;
     };
     let settings = home.join("settings.toml");
-    if !settings.try_exists().unwrap() {
+    if !wowsim_core::record::try_exists(&settings).unwrap() {
         return;
     }
-    let text = fs::read_to_string(settings).unwrap();
+    let text = wowsim_core::record::read_to_string(settings).unwrap();
     let Some(m) = Regex::new(r#"(?m)^addons\s*=\s*"(.*)""#)
         .unwrap()
         .captures(&text)
@@ -388,9 +388,9 @@ fn personal() {
             .map_or_else(|| actual["search"].as_array().unwrap().len(), |v| v.len()),
         25
     );
-    if !path.try_exists().unwrap() {
+    if !wowsim_core::record::try_exists(&path).unwrap() {
         publish(&path, &serde_json::to_vec_pretty(&actual).unwrap());
     }
-    let expected = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let expected = serde_json::from_slice(&wowsim_core::record::read(path).unwrap()).unwrap();
     compare("personal", &expected, &actual);
 }

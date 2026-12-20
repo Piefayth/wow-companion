@@ -12,13 +12,13 @@ const SOURCE: &str = "ui-source.txt";
 const ADDONS: &str = "Interface/AddOns";
 
 pub fn source() -> Result<PathBuf> {
-    let root = fs::read_to_string(super::cache_dir()?.join(SOURCE))?;
+    let root = crate::record::read_to_string(super::cache_dir()?.join(SOURCE))?;
     Ok(Path::new(&root).join(ADDONS))
 }
 
 pub fn xml(path: &Path) -> Result<V> {
     let mut stack = vec![];
-    for event in EventReader::new(fs::File::open(path)?) {
+    for event in EventReader::new(crate::record::read(path)?.as_slice()) {
         match event? {
             XmlEvent::StartElement {
                 name, attributes, ..
@@ -86,25 +86,24 @@ pub(super) struct Sources {
 impl Sources {
     pub(super) fn load() -> Result<Self> {
         let local = super::worktree().join("docs/wow-ui-source");
-        let root = if local.join(ADDONS).is_dir() {
+        let root = if crate::record::is_dir(local.join(ADDONS)) {
             local
         } else {
             crate::installation::checkout()?.join("docs/wow-ui-source")
         };
         let root = std::path::absolute(root)?;
         let ui = root.join(ADDONS);
-        if !ui.is_dir() {
+        if !crate::record::is_dir(&ui) {
             return Err(format!("missing Blizzard UI source at {}", ui.display()).into());
         }
         let docs = ui.join("Blizzard_APIDocumentationGenerated");
-        crate::record::dir(&docs);
         let docs = crate::installation::files(&docs)?
             .into_iter()
             .filter(|p| p.extension().is_some_and(|ext| ext == "lua"))
             .collect();
         let folder = ui.join("Blizzard_Fonts_Shared");
         let toc = folder.join("Blizzard_Fonts_Shared.toc");
-        let fonts = crate::boot::parse(&fs::read_to_string(&toc)?)
+        let fonts = crate::boot::parse(&crate::record::read_to_string(&toc)?)
             .files
             .iter()
             .filter_map(|s| flavor(s))
@@ -127,11 +126,11 @@ const SECRETS: &str = "secrets.json";
 pub(super) const OUTPUTS: [&str; 5] = ["enums.json", "font_objects.json", "fonts.lua", SOURCE, SECRETS];
 
 fn secrets() -> crate::lua_ffi::Result<&'static V> {
-    use std::sync::LazyLock;
-    static RULES: LazyLock<std::result::Result<V, String>> = LazyLock::new(|| {
+    use crate::record::Fixture;
+    static RULES: Fixture<std::result::Result<V, String>> = Fixture::new(|| {
         let load = || -> Result<V> {
             let path = super::cache_dir()?.join(SECRETS);
-            Ok(serde_json::from_slice(&crate::record::read_addon(&path)?)?)
+            Ok(serde_json::from_slice(&crate::record::read(path)?)?)
         };
         load().map_err(|e| e.to_string())
     });
@@ -161,7 +160,7 @@ fn secret_annotations_follow_blizzard() -> Result<()> {
     let rules = secrets()?;
     let mut counts = BTreeMap::new();
     for path in Sources::load()?.docs {
-        let text = fs::read_to_string(path)?;
+        let text = crate::record::read_to_string(path)?;
         for line in text.lines().map(str::trim) {
             if let Some((name, value)) = line.split_once(" = ") {
                 if name.starts_with("SecretWhen") && value == "true," {
@@ -212,7 +211,7 @@ pub(super) fn extract(ui: &Sources, dir: &Path) -> Result<()> {
     let engine: V = serde_json::from_str(include_str!("forever_1601_engine_data.json"))?;
     sim.call_host_chunk_json(include_str!("documentation.lua"), "@documentation", &engine)?;
     for path in &ui.docs {
-        let text = fs::read_to_string(path)?;
+        let text = crate::record::read_to_string(path)?;
         sim.exec_host(
             text.trim_start_matches('\u{feff}'),
             &format!("@{}", path.display()),

@@ -37,7 +37,7 @@ impl Entry {
 }
 
 fn manifest(dir: &Path) -> Result<Vec<Entry>> {
-    let mut m: Manifest = serde_json::from_slice(&fs::read(dir.join("storyboard.json"))?)?;
+    let mut m: Manifest = serde_json::from_slice(&wowsim_core::record::read(dir.join("storyboard.json"))?)?;
     for e in &mut m.entries {
         e.png_path = dir.join(&e.png_path);
     }
@@ -62,11 +62,11 @@ pub(crate) fn compare(before: &Path, after: &Path, out: &Path, include_identical
         let e = next.or(prev).unwrap();
         let load = |e: &Entry| Image::read(&e.png_path);
         let left = prev
-            .filter(|e| next.is_some() || e.png_path.is_file())
+            .filter(|e| next.is_some() || wowsim_core::record::is_file(&e.png_path))
             .map(load)
             .transpose()?;
         let right = next
-            .filter(|e| prev.is_some() || e.png_path.is_file())
+            .filter(|e| prev.is_some() || wowsim_core::record::is_file(&e.png_path))
             .map(load)
             .transpose()?;
         let (mut data, heat, status) = match (&left, &right) {

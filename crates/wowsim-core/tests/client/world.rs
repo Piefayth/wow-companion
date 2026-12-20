@@ -99,7 +99,7 @@ impl Session<'_> {
         let mut loaded = BTreeSet::new();
         for name in &names {
             let toc = wowsim_core::boot::parse(
-                &wowsim_core::record::read_addon_string(&root().join(name).join(format!("{name}.toc")))
+                &wowsim_core::record::read_to_string(&root().join(name).join(format!("{name}.toc")))
                     .unwrap(),
             );
             for f in toc.files {
@@ -438,7 +438,7 @@ fn search_trial() {
             .call_chunk_json(
                 "TRIAL=...",
                 "@trial",
-                &json!(fs::read_to_string(docs.join("market-search-trial.lua")).unwrap()),
+                &json!(wowsim_core::record::read_to_string(docs.join("market-search-trial.lua")).unwrap()),
             )
             .unwrap();
         s.lua(r#"assert(WC.Link.Dispatch({kind="act", slot="", of=1, steps={{kind="module", name="market_search_trial", rev=1, code=TRIAL}}}, "Mail.write", "act"))
@@ -464,7 +464,7 @@ TRIGGER(state.btn,"OnClick")"#);
         s.wait_until(0.05, 120, "return WC.Trade.Ready()").unwrap();
         assert_eq!(s.lua("return Pending()"), "2589");
         s.lua("local a=table.concat(SAID,' ') assert(a:find('Answered') and a:find('7 listed') and not a:find('ready='))");
-        let src = fs::read_to_string(docs.join("market-search.md")).unwrap();
+        let src = wowsim_core::record::read_to_string(docs.join("market-search.md")).unwrap();
         let commands: Vec<_> = src
             .lines()
             .filter_map(|l| l.strip_prefix("/run "))
@@ -535,8 +535,8 @@ fn compendium_screenshot() {
         let tmp = Temp::new("screenshot");
         let file = tmp.0.join("compendium.png");
         s.render(1, Some(0.), Some(&file)).unwrap();
-        assert!(file.is_file());
-        let mut reader = png::Decoder::new(std::io::BufReader::new(fs::File::open(file).unwrap()))
+        assert!(wowsim_core::record::is_file(&file));
+        let mut reader = png::Decoder::new(std::io::Cursor::new(wowsim_core::record::read(file).unwrap()))
             .read_info()
             .unwrap();
         let mut bytes = vec![0; reader.output_buffer_size().unwrap()];
@@ -738,7 +738,7 @@ fn publish(s: &mut Session, msg: V) {
 #[test]
 fn dev_load_hot_reload() {
     let path = "WowCompanion_Market/Coins.lua";
-    let source = wowsim_core::record::read_addon_string(&root().join(path)).unwrap();
+    let source = wowsim_core::record::read_to_string(&root().join(path)).unwrap();
     storyboard::stream::linked(&root(),8,&json!({}), |_|Ok(()),|s|{
         let cycle=|s:&mut Session,version:u32|{
             for restore in [false,true]{

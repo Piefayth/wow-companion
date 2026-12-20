@@ -1,32 +1,7 @@
 -- Only wc-dev coverage run loads this observer. No normal test or addon installs it.
 -- Line hits are recorded directly inside wowsim-lua's interpreter loop (G(L)->cov_seen).
-local chunk, emit, nondet = ...
+local emit = ...
 assert(_VERSION == "Lua 5.1")
-if nondet and os and os.clock then
-    local clock = os.clock
-    function os.clock()
-        nondet("os.clock")
-        return clock()
-    end
-end
-if chunk then
-    local compile = loadstring
-    function loadstring(text, name)
-        if type(text) == "string" and text:byte() ~= 27 then
-            text = chunk(text, name) or text
-        end
-        return compile(text, name)
-    end
-    local file = loadfile
-    function loadfile(path)
-        if not path then return file() end
-        local input = io.open(path, "rb")
-        if not input then return file(path) end
-        local text = input:read("*a")
-        input:close()
-        return loadstring(text, "@" .. path)
-    end
-end
 if not emit then return end
 
 -- Snapshot before dispatch. A binding is a possible attempt, including while a

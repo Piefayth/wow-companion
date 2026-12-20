@@ -19,6 +19,7 @@ use std::{
 
 /// Complete, exact-by-construction snapshot of the Lua 5.1.5 VM arena and all Rust host state.
 pub struct Snapshot {
+    inputs: crate::record::evidence::Evidence,
     arena: ArenaSnapshot,
     tree: TreeSnapshot,
     addons: Rc<BTreeMap<String, Addon>>,
@@ -177,7 +178,6 @@ unsafe extern "C-unwind" fn player_position(l: *mut lua_State) -> c_int {
 unsafe extern "C-unwind" fn wowsim_wall_ms(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
-            crate::record::nondet("wowsim-core.wall_ms");
             let ms = (*(&raw const (*host_ptr(l)).start)).elapsed().as_secs_f64() * 1000.;
             ffi::lua_pushnumber(l, ms);
             Ok(1)
@@ -401,6 +401,9 @@ impl Simulator {
             return Err(Error("lua_newstate failed".into()));
         }
         let sim = Self { l, host };
+        if crate::record::active() {
+            unsafe { ffi::wowsim_record(l) };
+        }
         unsafe {
             ffi::protect(l, |l| {
                 open_lib(l, c"", ffi::luaopen_base)?;
@@ -614,6 +617,7 @@ impl Simulator {
         };
         unsafe {
             Snapshot {
+                inputs: crate::record::snapshot(),
                 arena: (*(&raw const (*self.host).arena)).snapshot(),
                 tree: (*(&raw const (*self.host).tree)).snapshot(),
                 addons: (*(&raw const (*self.host).addons)).clone(),
@@ -624,6 +628,7 @@ impl Simulator {
 
     /// Restore the Lua arena and all Rust host state byte-for-byte to `snap`.
     pub fn restore(&mut self, snap: &Snapshot) {
+        crate::record::inherit(&snap.inputs);
         unsafe {
             (*(&raw mut (*self.host).arena)).restore(&snap.arena);
             (*(&raw mut (*self.host).tree)).restore(&snap.tree);
@@ -664,12 +669,17 @@ impl Simulator {
     }
 
     pub fn exec_file_named(&mut self, path: &Path, name: &str) -> Result<()> {
-        let bytes = crate::record::read_addon(path)?;
+        self.call_file(path, name, ())
+    }
+
+    pub fn call_file(&mut self, path: &Path, name: &str, args: impl PushArgs) -> Result<()> {
+        let bytes = crate::record::lua(path, name)?;
         let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
         unsafe {
             ffi::protect(self.l, |l| {
                 ffi::load_chunk(l, bytes, name)?;
-                ffi::pcall(l, 0, 0)
+                let count = args.push(l);
+                ffi::pcall(l, count, 0)
             })
         }
     }
@@ -1220,7 +1230,7 @@ mod tests {
         fs::write(lazy_dir.join("LazyMod.lua"), "LAZY_FILE_RAN = true").unwrap();
 
         let make_sim = || {
-            let bytes = crate::record::read_addon(
+            let bytes = crate::record::read(
                 &crate::offline::addon().join("WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf"),
             )
             .unwrap();

@@ -36,12 +36,12 @@ fn character(who: Option<&str>) -> Result<(PathBuf, PathBuf)> {
     let mut newest = None;
     for account in files(&installation::accounts()?)?
         .into_iter()
-        .filter(|p| p.is_dir())
+        .filter(|p| wowsim_core::record::is_dir(&p))
     {
-        for realm in files(&account)?.into_iter().filter(|p| p.is_dir()) {
+        for realm in files(&account)?.into_iter().filter(|p| wowsim_core::record::is_dir(&p)) {
             for dir in files(&realm)? {
                 let saves = dir.join("SavedVariables");
-                if !saves.is_dir() {
+                if !wowsim_core::record::is_dir(&saves) {
                     continue;
                 }
                 if let Some(who) = who {
@@ -54,7 +54,7 @@ fn character(who: Option<&str>) -> Result<(PathBuf, PathBuf)> {
                     .into_iter()
                     .filter(|p| p.extension().is_some_and(|e| e == "lua"))
                 {
-                    let mtime = file.metadata()?.modified()?;
+                    let mtime = wowsim_core::record::metadata(&file)?.modified()?;
                     if newest.as_ref().is_none_or(|(time, _)| mtime > *time) {
                         newest = Some((mtime, (account.clone(), dir.clone())))
                     }
@@ -97,8 +97,8 @@ fn installed(opt: &Options, root: &Path, config: &mut V) -> Result<V> {
         }
     }
     let enabled = dir.join("AddOns.txt");
-    if enabled.is_file() {
-        for line in fs::read_to_string(enabled)?.lines() {
+    if wowsim_core::record::is_file(&enabled) {
+        for line in wowsim_core::record::read_to_string(enabled)?.lines() {
             if let Some((name, state)) = line.trim().split_once(':') {
                 if !specs[name].is_null() {
                     specs[name]["enabled"] = json!(state.trim() == "enabled")
@@ -117,12 +117,12 @@ fn installed(opt: &Options, root: &Path, config: &mut V) -> Result<V> {
                 continue;
             }
             let kept = Path::new(KEPT).join(&file);
-            let path = if opt.keep.contains(name) && kept.is_file() {
+            let path = if opt.keep.contains(name) && wowsim_core::record::is_file(&kept) {
                 kept
             } else {
                 base.join("SavedVariables").join(&file)
             };
-            if path.is_file() {
+            if wowsim_core::record::is_file(&path) {
                 saves.push(json!({"scope":scope,"path":path}))
             }
         }
@@ -133,7 +133,7 @@ fn installed(opt: &Options, root: &Path, config: &mut V) -> Result<V> {
 
 pub(super) fn run(args: impl Iterator<Item = String>) -> Result<()> {
     let opt = Options::parse_from(std::iter::once("load-all".to_string()).chain(args));
-    let root = Path::new("addon").canonicalize()?;
+    let root = wowsim_core::record::canonicalize("addon")?;
     let only = opt.again.as_ref().map(|names| {
         names
             .iter()
@@ -185,7 +185,7 @@ pub(super) fn run(args: impl Iterator<Item = String>) -> Result<()> {
     fs::write(report, serde_json::to_vec_pretty(&metrics)?)?;
     println!("{}", report.display());
     for name in opt.keep {
-        if !root.join(&name).join(format!("{name}.toc")).is_file()
+        if !wowsim_core::record::is_file(root.join(&name).join(format!("{name}.toc")))
             || Path::new(&name)
                 .file_name()
                 .is_none_or(|n| n != name.as_str())

@@ -36,10 +36,10 @@ fn export() {
         .unwrap();
     let named = regex::Regex::new(r#"WowCompanion_ExportText\("([^"<]+)"\)"#).unwrap();
     let mut any = false;
-    for file in std::fs::read_dir(std::path::Path::new(game::ROOT).join("agent")).unwrap() {
+    for file in wowsim_core::record::read_dir(std::path::Path::new(game::ROOT).join("agent")).unwrap() {
         let path = file.unwrap().path();
         if path.extension().is_some_and(|e| e == "md") {
-            for cap in named.captures_iter(&std::fs::read_to_string(path).unwrap()) {
+            for cap in named.captures_iter(&wowsim_core::record::read_to_string(path).unwrap()) {
                 any = true;
                 assert!(names.contains(&format!("{:?}", &cap[1])), "{}", &cap[1])
             }

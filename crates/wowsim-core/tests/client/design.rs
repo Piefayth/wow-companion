@@ -45,7 +45,7 @@ fn taste_and_style() {
     );
 
     let ledger_copy = dir.join("ui-taste.json");
-    fs::copy(root().join("../docs/ui-taste.json"), &ledger_copy).unwrap();
+    wowsim_core::record::copy(root().join("../docs/ui-taste.json"), &ledger_copy).unwrap();
     let mut ledger = TasteLedger::load(&ledger_copy).unwrap();
     let screens = vec!["compendium:home".into(), "counter:sell".into()];
     let designer = ledger.format_designer_brief(Some(&screens));
@@ -278,11 +278,11 @@ fn live_invariants_and_review() {
     )
     .unwrap();
     let before_dir = Path::new(pkt["before_dir"].as_str().unwrap());
-    assert!(before_dir.join("storyboard.json").is_file());
-    assert!(!before_dir.join("manifest.json").exists());
-    assert!(Path::new(pkt["brief_path"].as_str().unwrap()).is_file());
+    assert!(wowsim_core::record::is_file(before_dir.join("storyboard.json")));
+    assert!(!wowsim_core::record::exists(before_dir.join("manifest.json")));
+    assert!(wowsim_core::record::is_file(Path::new(pkt["brief_path"].as_str().unwrap())));
     assert!(
-        Path::new(pkt["before_manifest"]["sheet_path"].as_str().unwrap()).is_file()
+        wowsim_core::record::is_file(Path::new(pkt["before_manifest"]["sheet_path"].as_str().unwrap()))
     );
 
     let review = build_review_pack(
@@ -298,6 +298,6 @@ fn live_invariants_and_review() {
     )
     .unwrap();
     assert_eq!(review["mechanical_passed"], true, "{review}");
-    assert!(Path::new(review["diff_sheet_path"].as_str().unwrap()).is_file());
-    assert!(Path::new(review["review_md"].as_str().unwrap()).is_file());
+    assert!(wowsim_core::record::is_file(Path::new(review["diff_sheet_path"].as_str().unwrap())));
+    assert!(wowsim_core::record::is_file(Path::new(review["review_md"].as_str().unwrap())));
 }
