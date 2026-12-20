@@ -48,6 +48,33 @@ local function setScript(s, k, fn)
         UPDATERS[#UPDATERS + 1] = s
     end
 end
+local function setSize(s, w, h)
+	w, h = w or s.w, h or s.h
+	if s.w == w and s.h == h then return end
+	s.w, s.h = w, h
+	local fn = s.scripts.OnSizeChanged
+	if fn then fn(s, w, h) end
+	for _, c in ipairs(s.children) do
+		if c._fill and (c._fill == s or c._fill == true) then setSize(c, w, h) end
+	end
+end
+local function checkFill(s)
+	local tl, br, target
+	for _, p in ipairs(s.points) do
+		local pt = p[1]
+		if pt == "TOPLEFT" then
+			tl = true
+			target = type(p[2]) == "table" and p[2] or s.parent
+		elseif pt == "BOTTOMRIGHT" then
+			br = true
+			target = target or (type(p[2]) == "table" and p[2] or s.parent)
+		end
+	end
+	if tl and br and type(target) == "table" then
+		s._fill = target
+		if target.w and target.h and target.w > 0 and target.h > 0 then setSize(s, target.w, target.h) end
+	end
+end
 local M = {
 	GetName = function(s) return s.name end, GetObjectType = function(s) return s.kind end,
 	IsObjectType = function(s, t) return s.kind == t end,
@@ -62,15 +89,21 @@ local M = {
 		if type(p) == "table" and rawget(p, "children") then p.children[#p.children + 1] = s end
 	end,
 	GetWidth = function(s) return s.w end, GetHeight = function(s) return s.h end,
-	SetWidth = function(s, w) s.w = w end, SetHeight = function(s, h) s.h = h end,
-	SetSize = function(s, w, h) s.w, s.h = w, h end, GetSize = function(s) return s.w, s.h end,
+	SetWidth = function(s, w) setSize(s, w, s.h) end, SetHeight = function(s, h) setSize(s, s.w, h) end,
+	SetSize = setSize, GetSize = function(s) return s.w, s.h end,
 	GetRect = function(s) return 0, 0, s.w, s.h end, GetScale = function() return 1 end,
 	GetEffectiveScale = function() return 1 end, GetFrameLevel = function() return 1 end,
 	GetLeft = function() return 0 end, GetRight = function(s) return s.w end, GetTop = function(s) return s.h end,
 	GetBottom = function() return 0 end, GetCenter = function(s) return s.w / 2, s.h / 2 end,
 	GetNumPoints = function(s) return #s.points end, GetPoint = function(s, i) local p = s.points[i or 1] if p then return unpack(p) end end,
-	SetPoint = function(s, ...) s.points[#s.points + 1] = { ... } end, ClearAllPoints = function(s) s.points = {} end,
-	SetAllPoints = function(s) s.points = { { "TOPLEFT" } } end,
+	SetPoint = function(s, ...) s.points[#s.points + 1] = { ... } checkFill(s) end,
+	ClearAllPoints = function(s) s.points, s._fill = {}, nil end,
+	SetAllPoints = function(s, target)
+		target = target or s.parent
+		s.points = { { "TOPLEFT", target } }
+		s._fill = target
+		if type(target) == "table" and target.w > 0 and target.h > 0 then setSize(s, target.w, target.h) end
+	end,
 	Show = function(s) if not s.shown then s.shown = true local f = s.scripts.OnShow if f then f(s) end end end,
 	Hide = function(s) if s.shown then s.shown = false local f = s.scripts.OnHide if f then f(s) end end end,
 	SetShown = function(s, v) if v then s:Show() else s:Hide() end end,
@@ -180,9 +213,11 @@ for _, n in ipairs({ "UIParent", "WorldFrame", "GameTooltip", "ItemRefTooltip", 
 end
 WorldMapFrame.ScrollContainer = frame("Frame")
 SmartNavigation.Pointer = frame("Frame")
+UIParent:SetSize(1920, 1080)
 UIPanelWindows, UISpecialFrames, StaticPopupDialogs = {}, {}, {}
 -- The offline player has no active bindings, focused edit box or spells.
 function GetBindingAction() return "" end
+function GetBindingText(k) return tostring(k or "") end
 function GetCurrentKeyBoardFocus() return nil end
 function C_SpellBook.GetNumSpellBookSkillLines() return 0 end
 DropdownButtonMixin = { Event = { OnUpdate = "OnUpdate" } }
@@ -191,6 +226,7 @@ GamepadMode = { FrameControlsManager = setmetatable({}, { __index = function(_, 
 EventRegistry = setmetatable({}, { __index = function(_, k) return noop("er." .. k) end })
 Settings = setmetatable({}, { __index = function(_, k) return noop("settings." .. k) end })
 Enum = setmetatable({}, { __index = function(t, k) local v = setmetatable({}, { __index = function() return 0 end }) rawset(t, k, v) return v end })
+Constants = { CurrencyConsts = { HONOR_CURRENCY_ID = 1792 } }
 SlashCmdList, hash_SlashCmdList = {}, {}
 RAID_CLASS_COLORS = setmetatable({}, { __index = function() return { r = 1, g = 1, b = 1, colorStr = "ffffffff" } end })
 NORMAL_FONT_COLOR = { r = 1, g = 0.82, b = 0, GetRGB = function() return 1, 0.82, 0 end }
@@ -231,6 +267,7 @@ tContains = function(t, v) for _, x in pairs(t) do if x == v then return true en
 CopyTable = function(t) local o = {} for k, v in pairs(t) do o[k] = type(v) == "table" and CopyTable(v) or v end return o end
 tInvert = function(t) local o = {} for k, v in pairs(t) do o[v] = k end return o end
 GetLocale = function() return "enUS" end
+TOOLTIP_UPDATE_TIME = 0.2
 InCombatLockdown = function() return false end
 UnitName = function(u) if u == "player" then return PLAYER, REALM end end
 UnitFullName = function(u) if u == "player" then return PLAYER, REALM end end
@@ -254,9 +291,15 @@ GetCVar = function() return "0" end
 GetCVarBool = function() return false end
 local function over(ns, t) return setmetatable(t, getmetatable(NS(ns) or {})) end
 C_CVar = over("C_CVar", { GetCVar = function() return "0" end, GetCVarBool = function() return false end })
+C_TooltipInfo = over("C_TooltipInfo", {
+	GetHyperlink = function(link)
+		local id = tonumber(tostring(link):match("^unit:Creature%-0%-0%-0%-0%-(%d+)"))
+		if id then return { dataInstanceID = id, lines = {} } end
+	end,
+})
 C_Timer = {
-	After = function(s, fn) TIMERS[#TIMERS + 1] = { at = GAMETIME + (s or 0), fn = fn } end,
-	NewTimer = function(s, fn) local t = { at = GAMETIME + (s or 0), fn = fn, Cancel = function(self) self.cancelled = true end } TIMERS[#TIMERS + 1] = t return t end,
+	After = function(s, fn) TIMERS[#TIMERS + 1] = { at = GAMETIME + (s or 0), fn = fn, left = 1 } end,
+	NewTimer = function(s, fn) local t = { at = GAMETIME + (s or 0), fn = fn, left = 1, Cancel = function(self) self.cancelled = true end } TIMERS[#TIMERS + 1] = t return t end,
 	NewTicker = function(s, fn, n)
 		local t = { every = s, at = GAMETIME + s, fn = fn, left = n, Cancel = function(self) self.cancelled = true end }
 		TIMERS[#TIMERS + 1] = t

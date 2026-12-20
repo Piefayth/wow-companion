@@ -9,7 +9,7 @@ local function frames(n)
 		TICK(0.6)
 	end
 end
-frames(100)
+SETTLE(0.6, 300)
 local returns = 0
 WowCompanionCompendium.OpenPlace({key="panel", tab="Chat", trail={"Chat"}, back=function() returns=returns+1 end}, P.home())
 assert(nav:Top().place.kind == "home", "linked Compendium Home must be drawable")
@@ -19,7 +19,7 @@ local misses, opened = {}, nil
 local open = WC.Companion.Open
 WC.Companion.Open = function(...) opened = true if open then return open(...) end end
 u.push(P.thing("npc:4"))
-frames(20)
+SETTLE(0.6, 300)
 local secure = false
 for i = 1, #WowCompanionCompendium.BookList.stops() do
 	WowCompanionCompendium.BookList.choose(i)

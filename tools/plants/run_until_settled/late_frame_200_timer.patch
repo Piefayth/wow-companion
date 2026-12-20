@@ -1,0 +1,12 @@
+late_frame_200_timer: a one-shot C_Timer.After firing at frame 200 (200/60 s) and raising an error
+
+Expect: planted late timer failure at frame 200
+
+diff --git a/addon/WowCompanion_Errands/Errands.lua b/addon/WowCompanion_Errands/Errands.lua
+--- a/addon/WowCompanion_Errands/Errands.lua
++++ b/addon/WowCompanion_Errands/Errands.lua
+@@ -1266 +1266,4 @@
+ end
++C_Timer.After(200 / 60, function()
++	error("planted late timer failure at frame 200")
++end)

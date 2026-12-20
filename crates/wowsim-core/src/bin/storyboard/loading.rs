@@ -72,7 +72,7 @@ pub fn rules(frames: &[V], home: bool) -> Vec<&'static str> {
 fn capture(s: &mut Session, name: &str, out: &Path) -> Result<V> {
     let home = matches!(name, "01_cold_home" | "07_find_search");
     if matches!(name, "03_cold_item_cache" | "07_find_search") {
-        s.tick(1. / 60., 140)?;
+        s.run_until_settled(1. / 60., 600)?;
     }
     if name == "03_cold_item_cache" {
         s.sim.exec("EvictItem(13468)")?;
@@ -108,7 +108,8 @@ fn capture(s: &mut Session, name: &str, out: &Path) -> Result<V> {
         "01_cold_home" => {
             snap(s, 0.05, 2)?;
             snap(s, 0.05, 12)?;
-            snap(s, 1. / 60., 140)?;
+            s.run_until_settled(1. / 60., 600)?;
+            snap(s, 1. / 60., 0)?;
         }
         "03_cold_item_cache" => {
             snap(s, 0.1, 6)?;
@@ -120,14 +121,11 @@ fn capture(s: &mut Session, name: &str, out: &Path) -> Result<V> {
             for n in [2, 7, 30] {
                 snap(s, 0.05, n)?;
             }
-            while s.sim.eval_json(
-                "return HarvestChecklist.BookStore.finding()",
-                "@search",
-                &V::Null,
-            )? == true
-            {
-                s.tick(0.05, 1)?;
-            }
+            s.wait_until(
+                0.05,
+                600,
+                "return not HarvestChecklist.BookStore.finding()",
+            )?;
             snap(s, 0.05, 0)?;
         }
         _ => {
@@ -137,8 +135,8 @@ fn capture(s: &mut Session, name: &str, out: &Path) -> Result<V> {
             if npc {
                 snap(s, 0.05, 12)?;
             }
-            s.tick(1. / 60., 140)?;
-            snap(s, 0.05, if zone { 8 } else { 10 })?;
+            s.run_until_settled(1. / 60., 600)?;
+            snap(s, 0.05, 0)?;
         }
     }
     let path = out.join(format!("{name}.png"));

@@ -50,10 +50,8 @@ pub fn linked<T>(
         setup(s)?;
         s.tick(0.25, 6)?;
         s.sim.exec("Pulse='b'")?;
-        s.tick(0.25, 11)?;
-        s.sim.exec("assert(WC.Link.Unheard()==nil)")?;
-        s.tick(1. / 60., 30)?;
-        s.sim.exec("assert(WC.Link.Slots()==3)")?;
+        s.wait_until(0.25, 40, "return WC.Link.Unheard() == nil")?;
+        s.wait_until(1. / 60., 120, "return WC.Link.Slots() == 3")?;
         f(s)
     })
 }
@@ -75,18 +73,12 @@ pub fn connected<T>(
             Ok(())
         },
         |s| {
-            s.sim.exec("assert(Delivered())")?;
+            s.wait_until(1. / 60., 120, "return Delivered()")?;
             f(s)
         },
     )
 }
 pub fn deliver(s: &mut Session) -> Result<()> {
     s.sim.call_global_noargs("Stage")?;
-    for _ in 0..80 {
-        s.tick(0.05, 1)?;
-        if s.sim.eval_json("return Delivered()", "@link", &V::Null)? == true {
-            return Ok(());
-        }
-    }
-    Err("stream did not settle".into())
+    s.wait_until(0.05, 80, "return Delivered()")
 }

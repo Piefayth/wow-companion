@@ -3,9 +3,7 @@ local u,n,R,PV,M=WowCompanionCompendium.BookUI,WowCompanionCompendium.BookNav,Wo
 MOUSE=true
 p:Show()
 local function frames()
-    for i=1,120 do
-        TICK(0.6)
-    end
+    SETTLE(0.6, 300)
 end
 local function nofoot() assert(#p.pad.prompts()==0 and not p.pad.squareLabel(),"mouse pad action leaked") end
 local function fire(b,ev,...)

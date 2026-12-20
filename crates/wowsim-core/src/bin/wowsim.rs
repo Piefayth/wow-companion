@@ -75,6 +75,30 @@ impl Session<'_> {
         }
         Ok(())
     }
+    fn run_until_settled(&mut self, dt: f64, limit: u64) -> Result<()> {
+        self.sim.call_chunk_json(
+            "WaitSettled(unpack(...))",
+            "@settle",
+            &json!([dt, limit]),
+        )?;
+        self.sim.tree_mut().solve();
+        Ok(())
+    }
+    // Auction fixtures keep server deadlines armed while the player can use the screen.
+    fn settle_ui(&mut self) -> Result<()> {
+        self.sim.exec("WaitForScreen()")?;
+        self.sim.tree_mut().solve();
+        Ok(())
+    }
+    fn wait_until(&mut self, dt: f64, limit: u64, cond: &str) -> Result<()> {
+        for _ in 0..limit {
+            self.sim.tick(dt)?;
+            if self.sim.eval_json(cond, "@wait_until", &V::Null)? == true {
+                return Ok(());
+            }
+        }
+        Err(format!("condition did not settle within {limit} frames: {cond}").into())
+    }
     fn advance(&mut self, seconds: f64) -> Result<()> {
         if seconds > 0. {
             let n = (seconds * 60.).ceil() as u64;

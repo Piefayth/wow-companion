@@ -45,21 +45,37 @@ local function tick()
     end
     RunJobs()
 end
+local function settle()
+    SettleArrow(tick, function()
+        local r = ROUTES[#ROUTES]
+        return table.concat({
+            tostring(a.way and a.way.hx), tostring(a.way and a.way.walks),
+            tostring(a.none), tostring(words:GetText()), tostring(r and r.lines ~= false), tostring(FOOT),
+        }, ":")
+    end, function() return a.search or a.continue or a.pending or a.footing end)
+end
+local function retry()
+    for _ = 1, 60 do
+        tick()
+        if reads >= 2 then return end
+    end
+    error("unread footing was never retried")
+end
 PROVIDED.aim(3000, 0, 0, "Foot")
 for i = 1, 60 do local k, v = debug.getupvalue(WC.Arrow.Display, i); if k == "aim" then a = v; break end end
-for i = 1, 4 do tick() end
+settle()
 assert(a.way and a.way.hx == 50 and ROUTES[#ROUTES].lines, "no way drawn")
 -- the ground let go under a way shown: loaded, and a load that ended with it still unread asked again
 FOOT, p.north = "unread", 10
-for i = 1, 4 do tick() end
+retry()
 assert(words:GetText() == "Finding direction..." and reads >= 2, words:GetText())
 READS = true
-for i = 1, 4 do tick() end
+settle()
 assert(FOOT == nil and words:GetText():match("^40 yd"), "a read footing did not steer: " .. tostring(words:GetText()))
 -- no load changes it: the words say why, and nothing is asked again
 FOOT, p.north = "unreadable", 25
 local before = loads
-for i = 1, 6 do tick() end
+settle()
 assert(loads == before and words:GetText() == "walking map unreadable here", words:GetText())
 FOOT = "no map"
 tick()
@@ -70,18 +86,18 @@ PROVIDED.release()
 outcome = "none"
 PROVIDED.aim(3000, 0, 0, "Foot")
 for i = 1, 60 do local k, v = debug.getupvalue(WC.Arrow.Display, i); if k == "aim" then a = v; break end end
-for i = 1, 4 do tick() end
+settle()
 assert(a.none == "no mapped footing here" and not a.way, tostring(a.none))
 FOOT, reads = "unread", 0
-for i = 1, 4 do tick() end
+retry()
 assert(reads >= 2, "an unread footing with no way was not asked again: " .. reads)
 outcome, READS = "walk", true
-for i = 1, 4 do tick() end
+settle()
 assert(FOOT == nil and a.way and ROUTES[#ROUTES].lines, "the footing read planned no way")
 -- a replan answering with the hearth: the walk it replaces is no longer drawn
 outcome = "hearth"
 p.west = 5 -- off the corridor: planned again
-for i = 1, 4 do tick() end
+settle()
 assert(a.way and a.way.walks == 0 and words:GetText() == "Cast Hearthstone", tostring(words:GetText()))
 assert(ROUTES[#ROUTES].lines == false, "the hearth left the replaced walk drawn")
 PROVIDED.release()
