@@ -1,6 +1,5 @@
 //! A receipt binds the digest we verified to the installed file's identity and OS change record.
 //! Written under the install lock. Neither source timestamps nor the build stamp authorize a hit.
-use super::fingerprint;
 use ring::digest;
 use std::{collections::HashSet, fs, io::{self, Read}, path::Path};
 
@@ -35,9 +34,15 @@ impl Receipts {
         };
         let receipt = receipt(&file, expected);
         if !receipt.is_some_and(|key| self.previous.contains(&key)) {
-            let mut bytes = Vec::new();
-            file.read_to_end(&mut bytes)?;
-            if fingerprint(&bytes).as_ref() != expected.as_ref() { return Ok(false) }
+            // An existing file can be arbitrarily larger than the one being installed.
+            let mut buffer = [0; 64 * 1024];
+            let mut hash = digest::Context::new(&digest::SHA256);
+            loop {
+                let len = file.read(&mut buffer)?;
+                if len == 0 { break }
+                hash.update(&buffer[..len]);
+            }
+            if hash.finish().as_ref() != expected.as_ref() { return Ok(false) }
         }
         if let Some(key) = receipt { self.current.extend(key); }
         Ok(true)

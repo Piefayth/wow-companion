@@ -6,7 +6,7 @@ mod receipts;
 
 use receipts::Receipts;
 use ring::digest;
-use std::{collections::BTreeMap, fs, io, path::{Path, PathBuf}};
+use std::{collections::{BTreeMap, BTreeSet}, fs, io, path::{Path, PathBuf}};
 use crate::{bells::{self, bell_name, SETS, SLOTS}, channel::{slot_name, slot_toc, SLOT_XML}, context::{ADDON, AGENT, LINK, BUILD_FILE, installed_build}, inbox, modules};
 
 fn rebuild_modules_from(modules_dir: &Path, addons: Option<&Path>) -> io::Result<()> {
@@ -42,11 +42,12 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
     let suite = wow_companion_settings::home().join("addon");
     let settings = wow_companion_settings::Settings::read()?;
     let agents = settings.get("agent") != Some(wow_companion_settings::AGENT_OFF);
-    let all = companion_addons(&suite, true)?;
-    let names = if agents { all.clone() } else { companion_addons(&suite, false)? };
-    let mut plan = names.clone();
-    plan.extend((1..=SLOTS).map(slot_name));
+    let Addons { all, dictation } = companion_addons(&suite)?;
     let mut files = snapshot(&suite, &all)?;
+    let mut plan = if agents { all } else { dictation };
+    let addons_count = plan.len();
+    plan.extend((1..=SLOTS).map(slot_name));
+    let (names, slots) = plan.split_at(addons_count);
     let migrated = ensure_player_data(Some(addons))?;
     let ownership = wow_companion_settings::changes::Install::open(addons, &plan)?;
     if agents {
@@ -55,14 +56,14 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
         }
         files.get_mut(AGENT).unwrap().insert("Modules.lua".into(), fingerprint(&fs::read(suite.join(AGENT).join("Modules.lua"))?));
     }
-    let build = build_id(&suite, &files, &names);
+    let build = build_id(&suite, &files, names);
     let cache = wow_companion_settings::made_dir()?.join("install.receipts");
     let mut receipts = Receipts::load(&cache);
     let mut written = Vec::with_capacity(plan.len());
     // Only the last successful operation may publish a completion stamp.
     let stamp_path = addons.join(LINK).join(BUILD_FILE);
     if stamp_path.try_exists()? { fs::remove_file(stamp_path)?; }
-    for name in &names {
+    for name in names {
         let installed = ownership.claim(name)?;
         copy_dir(&suite, &files, name, &installed, &mut receipts)?;
         remove_stale(&files, name, &installed)?;
@@ -71,30 +72,25 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
     crate::auctions::install(addons)?;
     let signals = addons.join(LINK).join("Signals");
     fs::create_dir_all(&signals)?;
-    // Install runs while the game plays (the agent installs its own changes), so it
-    // only creates what is missing: emptying a bell or rewriting the inbox here
-    // would wipe a message the addon has not read yet. They belong to the sender
-    // alone.
-    // every bell exists before the game can ask for it: one it asked for while
-    // missing is never heard (bells.rs, rule 3)
+    // Seed every bell before the game asks for it, preserving unread messages.
     for bell in (0..SETS).flat_map(|set| (1..=SLOTS).map(move |n| bell_name(set, n))) {
         let path = signals.join(bell);
         if !path.try_exists()? { bells::empty(&path)?; }
         if !path.is_file() { return Err(io::Error::other(format!("invalid signal {}", path.display()))) }
     }
-    // a slot is its .toc and its Slot.xml, which loads the inbox; nothing else
-    let slot_files = |slot: u32| [format!("{}.toc", slot_name(slot)), "Slot.xml".to_string()];
-    for slot in 1..=SLOTS {
-        let dir = ownership.claim(&slot_name(slot))?;
-        written.push(dir.clone());
+    for (slot, name) in (1..=SLOTS).zip(slots) {
+        let dir = ownership.claim(name)?;
+        let manifest = format!("{name}.toc");
         write_changed(&dir.join("Slot.xml"), SLOT_XML.as_bytes())?;
-        write_changed(&dir.join(format!("{}.toc", slot_name(slot))), slot_toc(slot).as_bytes())?;
+        write_changed(&dir.join(&manifest), slot_toc(slot).as_bytes())?;
         for entry in fs::read_dir(&dir)? {
             let entry = entry?;
-            if entry.file_name() != wow_companion_settings::changes::OWNER && !slot_files(slot).iter().any(|kept| entry.file_name() == kept.as_str()) {
+            let file = entry.file_name();
+            if file != wow_companion_settings::changes::OWNER && file != "Slot.xml" && file != manifest.as_str() {
                 fs::remove_file(entry.path())?;
             }
         }
+        written.push(dir);
     }
     seed(&inbox::path(addons), inbox::EMPTY)?;
     ownership.retire(&written)?;
@@ -140,10 +136,14 @@ fn restart_or_reload(unseen: &Option<Vec<String>>) -> String {
     }
 }
 
-/// Group roots and their full required dependency closure. With the agents off
-/// (a dictation install) the Agent and every root requiring it are left out.
-pub(crate) fn companion_addons(suite: &Path, agents: bool) -> io::Result<Vec<String>> {
-    let mut requires = std::collections::BTreeMap::new();
+struct Addons {
+    all: Vec<String>,
+    dictation: Vec<String>,
+}
+
+/// One dependency graph determines both the release inventory and the installed subset.
+fn companion_addons(suite: &Path) -> io::Result<Addons> {
+    let mut requires = BTreeMap::new();
     let mut roots = Vec::new();
     for entry in fs::read_dir(suite)? {
         let entry = entry?;
@@ -159,25 +159,28 @@ pub(crate) fn companion_addons(suite: &Path, agents: bool) -> io::Result<Vec<Str
         deps.extend(toc_values(&toc, "RequiredDeps"));
         requires.insert(name, deps);
     }
-    let mut wanted = Vec::new();
-    for root in roots {
-        let mut closure = vec![root];
+    let mut all = BTreeSet::new();
+    let mut dictation = BTreeSet::new();
+    for root in &roots {
+        let mut closure = vec![root.as_str()];
         let mut at = 0;
         while at < closure.len() {
-            for dep in &requires[&closure[at]] {
+            for dep in &requires[closure[at]] {
                 if !requires.contains_key(dep) { return Err(io::Error::other(format!("{} requires missing {dep}", closure[at]))) }
-                if !closure.contains(dep) { closure.push(dep.clone()); }
+                if !closure.contains(&dep.as_str()) { closure.push(dep); }
             }
             at += 1;
         }
-        if agents || !closure.iter().any(|name| name == AGENT) { wanted.extend(closure); }
+        if !closure.contains(&AGENT) {
+            dictation.extend(closure.iter().copied());
+        }
+        all.extend(closure);
     }
-    wanted.sort();
-    wanted.dedup();
-    for required in [ADDON, LINK, inbox::MAILBOX, "Harvest_Checklist", "WowCompanion_Market"].into_iter().chain(agents.then_some(AGENT)) {
-        if !wanted.iter().any(|name| name == required) { return Err(io::Error::other(format!("missing {required}"))) }
+    for required in [ADDON, LINK, inbox::MAILBOX, "Harvest_Checklist", "WowCompanion_Market"] {
+        if !dictation.contains(required) { return Err(io::Error::other(format!("missing {required}"))) }
     }
-    Ok(wanted)
+    if !all.contains(AGENT) { return Err(io::Error::other(format!("missing {AGENT}"))) }
+    Ok(Addons { all: all.into_iter().map(str::to_owned).collect(), dictation: dictation.into_iter().map(str::to_owned).collect() })
 }
 
 pub(crate) fn toc_values(toc: &str, field: &str) -> Vec<String> {
@@ -631,7 +634,7 @@ mod tests {
     #[test]
     fn install_lays_down_the_companion_and_what_it_requires() {
         let suite = Path::new(env!("CARGO_MANIFEST_DIR")).join("addon");
-        let all = companion_addons(&suite, true).unwrap();
+        let Addons { all, dictation } = companion_addons(&suite).unwrap();
         for name in ["WowCompanion", "WowCompanion_Link", "WowCompanion_Agent", "WowCompanion_Mailbox", "WowCompanion_Loot"] {
             assert!(all.iter().any(|addon| addon == name), "{name} is the companion's");
         }
@@ -645,7 +648,6 @@ mod tests {
         for name in ["WowCompanion_Buffs", "WowCompanion_Fonts"] {
             assert!(!all.iter().any(|addon| addon == name), "{name} is not the companion's");
         }
-        let dictation = companion_addons(&suite, false).unwrap();
         let left_out: Vec<&String> = all.iter().filter(|name| !dictation.contains(name)).collect();
         // the walking maps need Travel alone, so dictation keeps them with the arrow
         assert!(dictation.iter().any(|name| name == "WowCompanion_Walk1"), "the walking maps are the companion's");
@@ -673,7 +675,7 @@ mod tests {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let mut shipped: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_string).collect();
         shipped.sort();
-        assert_eq!(shipped, companion_addons(&root.join("addon"), true).unwrap());
+        assert_eq!(shipped, companion_addons(&root.join("addon")).unwrap().all);
     }
 
     /// The release credits the native runtimes it bundles.

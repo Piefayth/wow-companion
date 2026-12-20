@@ -376,7 +376,7 @@ pub enum Outcome {
     },
     /// The merge of a batch of `size` cards failed to merge, check or land.
     MergeFailed { size: usize, report: String, log: String },
-    /// The policy's after-merge commands ran in the main checkout.
+    /// The landing's setup commands ran in the main checkout.
     AfterMerged {
         ok: bool,
         #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -1316,10 +1316,12 @@ mod tests {
                 Outcome::AgentFailed { session: None, reason: "crash".into() },
             ],
             JobKind::Merge => {
-                let mut v = vec![
-                    Outcome::Merged { commit: "c".into(), contribution: "c".into(), after_merge: false, install_addons: false },
-                    Outcome::Merged { commit: "c".into(), contribution: "c".into(), after_merge: true, install_addons: false },
-                ];
+                let mut v = Vec::new();
+                for after_merge in [false, true] {
+                    for install_addons in [false, true] {
+                        v.push(Outcome::Merged { commit: "c".into(), contribution: "c".into(), after_merge, install_addons });
+                    }
+                }
                 for size in 1..=4 {
                     v.push(Outcome::MergeFailed { size, report: "x".into(), log: "l".into() });
                 }
@@ -1741,19 +1743,18 @@ mod tests {
         s.apply(&Event::Approved { revision: "rev1".into() });
         assert_eq!(s.stage, Stage::Effect { effect: EffectKind::Merge });
 
-        // Merging with `after_merge: false` skips AfterMerge regardless of current policy.
-        let mut no_am = s.clone();
-        no_am.apply(&Event::Launched { job: "m1".into(), kind: JobKind::Merge, slot: "merge".into() });
-        no_am.apply(&Event::Finished { job: "m1".into(), outcome: Outcome::Merged { commit: "m1".into(), contribution: "m1".into(), after_merge: false, install_addons: false }, tokens: 0 });
-        assert_eq!(no_am.stage, Stage::Effect { effect: EffectKind::Apply });
+        let merged = |after_merge, install_addons| {
+            let mut state = s.clone();
+            state.apply(&Event::Launched { job: "m1".into(), kind: JobKind::Merge, slot: "merge".into() });
+            let outcome = Outcome::Merged { commit: "m1".into(), contribution: "m1".into(), after_merge, install_addons };
+            state.apply(&Event::Finished { job: "m1".into(), outcome, tokens: 0 });
+            state
+        };
+        assert_eq!(merged(false, false).stage, Stage::Effect { effect: EffectKind::Apply });
+        assert_eq!(merged(true, false).stage, Stage::Effect { effect: EffectKind::AfterMerge });
+        assert_eq!(merged(false, true).stage, Stage::Effect { effect: EffectKind::AfterMerge });
 
-        // Merging with `after_merge: true` records the owed effect on the journal event.
-        s.apply(&Event::Launched { job: "m1".into(), kind: JobKind::Merge, slot: "merge".into() });
-        s.apply(&Event::Finished { job: "m1".into(), outcome: Outcome::Merged { commit: "m1".into(), contribution: "m1".into(), after_merge: true, install_addons: false }, tokens: 0 });
-        assert_eq!(s.stage, Stage::Effect { effect: EffectKind::AfterMerge });
-
-        // Failed after-merge goes to Decide, never running Apply or retrying unseen.
-        let mut failed = s.clone();
+        let mut failed = merged(true, true);
         failed.apply(&Event::Launched { job: "am1".into(), kind: JobKind::AfterMerge, slot: "after-merge".into() });
         failed.apply(&Event::Finished { job: "am1".into(), outcome: Outcome::AfterMerged { ok: false, output: "bootstrap failed".into(), log: "am1.log".into() }, tokens: 0 });
         assert!(matches!(&failed.stage, Stage::Decide { reason } if reason.contains("bootstrap failed")));
@@ -1762,6 +1763,7 @@ mod tests {
         // Grant without answer retries AfterMerge; succeeding advances to Apply.
         failed.apply(&Event::Granted { tries: 3, answer: None });
         assert_eq!(failed.stage, Stage::Effect { effect: EffectKind::AfterMerge });
+        assert!(failed.current_revision().unwrap().effects.install_addons);
         failed.apply(&Event::Launched { job: "am2".into(), kind: JobKind::AfterMerge, slot: "after-merge".into() });
         failed.apply(&Event::Finished { job: "am2".into(), outcome: Outcome::AfterMerged { ok: true, output: "ok".into(), log: "am2.log".into() }, tokens: 0 });
         assert_eq!(failed.stage, Stage::Effect { effect: EffectKind::Apply });
