@@ -28,17 +28,19 @@ struct Look {
     reply: u64,
 }
 
-/// Send now relaunches the same leader with a new attempt.
+/// Each receipt covers the queued prefix through its ticket, even if the ticket is later cancelled.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Launch {
     lead: u64,
     attempt: u32,
     interrupted: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pickups: BTreeMap<u64, u64>,
 }
 
 impl Launch {
     fn first(lead: u64) -> Self {
-        Self { lead, attempt: 1, interrupted: false }
+        Self { lead, attempt: 1, interrupted: false, pickups: BTreeMap::new() }
     }
 }
 
@@ -68,8 +70,8 @@ pub(crate) struct Book {
     claims: BTreeMap<String, u64>,
     /// A claim retains its exact input until confirmation so a reused nonce cannot accept different words.
     words: BTreeMap<u64, (jobs::Sender, String)>,
-    /// Queued inputs retain their line number across save confirmation. A leader
-    /// advances to the launch boundary and then only to an acknowledged pickup.
+    /// Queued inputs retain their line number across saves. A reply follows the
+    /// last delivery, even if its receipt never comes back and the inputs stay queued.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     through: BTreeMap<u64, u64>,
     leaders: BTreeMap<String, Launch>,
@@ -229,6 +231,7 @@ impl Book {
         let lead = if let Some(launch) = self.leaders.get_mut(slot) {
             launch.attempt = launch.attempt.checked_add(1).ok_or_else(|| io::Error::other("launch attempts exhausted"))?;
             launch.interrupted = false;
+            launch.pickups.clear();
             launch.lead
         } else {
             let Some(&(id, ..)) = self.jobs.iter().find(|(_, key, s)| key == slot && *s == State::Queued) else { return Ok(None) };
@@ -277,31 +280,53 @@ impl Book {
 
     /// Offer only the uninterrupted prefix of player speech. Automatic work,
     /// developer messages and compaction retain their position in the queue.
-    pub(crate) fn followups(&self, slot: &str, lead: u64, attempt: u32) -> Vec<(u64, String)> {
-        if self.leader(slot) != Some((lead, attempt)) || self.words[&lead].1 == jobs::COMPACT {
-            return vec![];
-        }
-        self.jobs.iter().filter(|(_, key, state)| key == slot && *state == State::Queued)
+    fn followups(&self, slot: &str, lead: u64, attempt: u32) -> impl Iterator<Item = u64> {
+        let eligible = self.leader(slot) == Some((lead, attempt)) && self.words[&lead].1 != jobs::COMPACT;
+        self.jobs.iter().filter(move |(_, key, state)| eligible && key == slot && *state == State::Queued)
             .map_while(|(id, ..)| {
                 let (from, text) = self.words.get(id)?;
-                (*from == jobs::Sender::Player && text != jobs::COMPACT).then(|| (*id, from.said(text)))
-            }).collect()
+                (*from == jobs::Sender::Player && text != jobs::COMPACT).then_some(*id)
+            })
     }
 
-    fn join(&mut self, slot: &str, lead: u64, attempt: u32, ids: &[u64]) -> bool {
-        // Only cancellation can remove an offered job during this attempt.
-        // A save may already have retired the cancellation.
-        let ids: Vec<_> = ids.iter().copied().filter(|id| {
-            self.jobs.iter().any(|(job, _, state)| job == id && *state != State::Cancelled)
-        }).collect();
-        let Some(&through) = ids.last().and_then(|id| self.through.get(id)) else { return false };
-        let offered = self.followups(slot, lead, attempt);
-        if !offered.iter().take(ids.len()).map(|(id, _)| id).eq(&ids) { return false }
+    fn undelivered(&self, lead: u64, ticket: u64) -> Option<u64> {
+        let n = *self.through.get(&ticket)?;
+        (n > *self.through.get(&lead)?).then_some(n)
+    }
+
+    pub(crate) fn ticket(&self, slot: &str, lead: u64, attempt: u32) -> Option<u64> {
+        let id = self.followups(slot, lead, attempt).last()?;
+        self.undelivered(lead, id).map(|_| id)
+    }
+
+    fn pickup(&mut self, slot: &str, lead: u64, attempt: u32, ticket: u64) -> io::Result<String> {
+        let unavailable = || io::Error::other("That ticket is no longer available.");
+        let through = self.undelivered(lead, ticket).ok_or_else(unavailable)?;
+        let mut text = String::new();
+        let found = self.followups(slot, lead, attempt).any(|id| {
+            let (from, words) = &self.words[&id];
+            text.push_str(&from.said(words));
+            text.push('\n');
+            id == ticket
+        });
+        if !found { return Err(unavailable()) }
+        self.leaders.get_mut(slot).unwrap().pickups.insert(ticket, through);
         self.through.insert(lead, through);
+        Ok(text)
+    }
+
+    fn join(&mut self, slot: &str, receipt: &str) -> Option<()> {
+        let (lead, attempt) = self.leader(slot)?;
+        let ticket = receipt.strip_prefix(&format!("{lead}:{attempt}:"))?.parse::<u64>().ok()?;
+        let through = self.leaders.get_mut(slot)?.pickups.remove(&ticket)?;
+        // Only cancellations can remove delivered inputs. A later pickup can
+        // advance the reply further than the receipt the agent returns.
         for (id, key, state) in &mut self.jobs {
-            if key == slot && ids.contains(id) { *state = State::Running; }
+            if key == slot && *state == State::Queued && self.through.get(id).is_some_and(|n| *n <= through) {
+                *state = State::Running;
+            }
         }
-        true
+        Some(())
     }
 
     fn interrupt(&mut self, slot: &str, req: u64) -> bool {
@@ -743,11 +768,11 @@ impl Store {
     }
 
     fn accept(&mut self, line: Line, (lead, attempt): (u64, u32), steps: Steps,
-        look: Option<Option<u128>>, reset: Option<&str>, ids: &[u64], cursor: Option<(&str, crate::conversation::Conversation)>,
+        look: Option<Option<u128>>, reset: Option<&str>, receipt: Option<&str>, cursor: Option<(&str, crate::conversation::Conversation)>,
     ) -> io::Result<Option<Reply>> {
         if self.book.leader(&line.slot) != Some((lead, attempt)) { return Ok(None) }
         let mut next = self.book.clone();
-        if !ids.is_empty() { next.join(&line.slot, lead, attempt, ids); }
+        if let Some(receipt) = receipt { next.join(&line.slot, receipt); }
         if let Some((engine, state)) = cursor {
             next.cursors.insert(line.slot.clone(), (engine.to_owned(), state));
         }
@@ -843,6 +868,17 @@ pub(crate) fn with_owner<T>(slot: &str, id: u64, f: impl FnOnce(RunOwner) -> io:
     }
 }
 
+pub(crate) fn pickup(slot: &str, lead: u64, attempt: u32, ticket: u64) -> io::Result<String> {
+    with_store(|store| store.change(|book| book.pickup(slot, lead, attempt, ticket))?)
+}
+
+pub(crate) fn position(slot: &str, lead: u64, attempt: u32) -> Option<u64> {
+    let ledger = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
+    let book = &ledger.as_ref()?.book;
+    if book.leader(slot) != Some((lead, attempt)) { return None }
+    book.through.get(&lead).copied()
+}
+
 pub(crate) fn leader(slot: &str) -> Option<(u64, u32)> {
     LEDGER.lock().unwrap_or_else(|p| p.into_inner()).as_ref()?.book.leader(slot)
 }
@@ -905,7 +941,7 @@ pub(crate) struct Completion<'a> {
     pub steps: Steps,
     pub look: bool,
     pub fresh: bool,
-    pub ids: &'a [u64],
+    pub receipt: Option<&'a str>,
     pub cursor: crate::conversation::Conversation,
 }
 
@@ -915,7 +951,7 @@ pub(crate) fn accept(c: Completion<'_>, can_commit: impl FnOnce() -> io::Result<
         if !can_commit()? {
             return Ok(None);
         }
-        store.accept(c.line, (c.job, c.attempt), c.steps, look, c.fresh.then_some(c.engine), c.ids, (!c.fresh).then_some((c.engine, c.cursor)))
+        store.accept(c.line, (c.job, c.attempt), c.steps, look, c.fresh.then_some(c.engine), c.receipt, (!c.fresh).then_some((c.engine, c.cursor)))
     })?;
     if accepted.is_some() && let Err(err) = apply_cursor(c.slot) {
         eprintln!("accepted conversation cursor still pending: {err}");
@@ -924,8 +960,8 @@ pub(crate) fn accept(c: Completion<'_>, can_commit: impl FnOnce() -> io::Result<
 }
 
 #[cfg(test)]
-pub(crate) fn accept_fixture(line: Line, lead: u64, ids: &[u64]) -> io::Result<Option<Reply>> {
-    with_store(|store| store.accept(line, (lead, 1), Steps::default(), None, None, ids, None))
+pub(crate) fn accept_fixture(line: Line, lead: u64, receipt: Option<&str>) -> io::Result<Option<Reply>> {
+    with_store(|store| store.accept(line, (lead, 1), Steps::default(), None, None, receipt, None))
 }
 
 pub(crate) fn reset(slot: &str, engine: &str) -> io::Result<()> {
@@ -1236,7 +1272,7 @@ mod tests {
         store.change(|b| b.cancel("l2", job)).unwrap();
         assert_eq!(RETIRED.load(SeqCst), job);
         store.book = load(store.ledger.as_ref().unwrap()).unwrap().unwrap();
-        assert!(store.accept(Line::new("l2", "claude", "late"), (job, 1), Steps::default(), None, None, &[], None).unwrap().is_none());
+        assert!(store.accept(Line::new("l2", "claude", "late"), (job, 1), Steps::default(), None, None, None, None).unwrap().is_none());
         assert_eq!(store.book.state(job, "l2"), Some(State::Cancelled));
         assert_eq!(store.book.lines.len(), 1);
         fs::remove_dir_all(root).unwrap();
@@ -1282,7 +1318,7 @@ mod tests {
     }
 
     #[test]
-    fn reply_position_survives_saves_and_only_advances_with_accepted_input() {
+    fn reply_position_survives_saves_and_advances_at_pickup() {
         let mut book = Book::default();
         let player = jobs::Sender::Player;
         book.queue(9, "", player, "same", None);
@@ -1301,9 +1337,23 @@ mod tests {
         assert!(now.interrupt("", 5));
         now.begin("").unwrap();
         assert_eq!(position(&now), Some(4));
-        assert!(!book.join("", 9, 1, &[5]));
+        assert!(book.join("", "9:1:5").is_none());
         assert_eq!(position(&book), Some(2));
-        assert!(book.join("", 9, 1, &[4]));
+        assert!(book.pickup("", 9, 1, 4).unwrap().contains("next"));
+        assert_eq!(position(&book), Some(3));
+        assert_eq!(book.ticket("", 9, 1), Some(5));
+        assert!(book.pickup("", 9, 1, 4).is_err());
+        let mut missing = book.clone();
+        let line = missing.finish(Line::new("", "claude", "alone"), 9, State::Answered).unwrap();
+        assert_eq!(line.through, Some(3));
+        assert_eq!(missing.state(4, ""), Some(State::Queued));
+        assert!(matches!(missing.begin("").unwrap(), Some(Work::Launch { lead: 4, .. })));
+        let mut later = book.clone();
+        assert!(later.pickup("", 9, 1, 5).unwrap().contains("next"));
+        assert!(later.join("", "9:1:4").is_some());
+        assert_eq!(later.state(5, ""), Some(State::Queued));
+        assert_eq!(answer(later).int_of("through"), Some(4));
+        assert!(book.join("", "9:1:4").is_some());
         let reply = answer(book);
         assert_eq!(reply.int_of("through"), Some(3));
         assert_eq!(reply.int_of("job"), Some(9));
@@ -1321,22 +1371,27 @@ mod tests {
         book.queue(4, "", player, "two", None);
         book.queue(5, "", jobs::Sender::Think, "think", None);
         book.queue(6, "", player, "later", None);
-        let ids = |b: &Book| b.followups("", 1, 1).into_iter().map(|x| x.0).collect::<Vec<_>>();
+        let ids = |b: &Book| b.followups("", 1, 1).collect::<Vec<_>>();
         assert_eq!(ids(&book), [3,4]);
         let mut unacknowledged = book.clone();
         unacknowledged.finish(Line::new("", "claude", "alone"), 1, State::Answered).unwrap();
         for id in [3, 4] { assert_eq!(unacknowledged.state(id, ""), Some(State::Queued)); }
-        for (slot, lead, attempt, offered) in [
-            ("l1",1,1,vec![2]), ("",1,2,vec![3]), ("",2,1,vec![3]), ("",1,1,vec![4]),
-            ("",1,1,vec![3,4,5]), ("",1,1,vec![]),
-        ] { assert!(!book.join(slot, lead, attempt, &offered)); }
+        assert_eq!(book.ticket("", 1, 1), Some(4));
+        for (slot, lead, attempt, ticket) in [
+            ("l1",1,1,2), ("",1,2,3), ("",2,1,3), ("",1,1,5), ("",1,1,6),
+        ] { assert!(book.pickup(slot, lead, attempt, ticket).is_err()); }
+        book.pickup("", 1, 1, 3).unwrap();
+        for receipt in ["1:2:3", "2:1:3", "1:1:4", "1:1:3,4,5", ""] {
+            assert!(book.join("", receipt).is_none());
+        }
+        assert!(book.join("l1", "1:1:3").is_none());
         let mut interrupted = book.clone();
         assert!(interrupted.interrupt("", 3));
-        assert!(!interrupted.join("", 1, 1, &[3]));
-        assert!(book.join("", 1, 1, &[3]));
-        assert!(!book.join("", 1, 1, &[3]));
+        assert!(interrupted.join("", "1:1:3").is_none());
+        assert!(book.join("", "1:1:3").is_some());
+        assert!(book.join("", "1:1:3").is_none());
         book.cancel("", 4);
-        assert!(!book.join("", 1, 1, &[4]));
+        assert!(book.join("", "1:1:4").is_none());
         assert!(ids(&book).is_empty());
         let mut book: Book = serde_json::from_slice(&serde_json::to_vec(&book).unwrap()).unwrap();
         assert!(book.recover(&[(1, "".into(), 1)]).is_empty());
@@ -1357,11 +1412,13 @@ mod tests {
         for (id, words) in [(2, "saved cancellation"), (3, "keep"), (4, "cancelled ticket"), (5, "later")] {
             book.queue(id, "", player, words, None);
         }
+        book.pickup("", 1, 1, 4).unwrap();
         book.cancel("", 2);
         book.cancel("", 4);
         book.confirm(&held(&[], &[2]));
-        assert!(!book.join("", 1, 1, &[2, 5, 3, 4]));
-        assert!(book.join("", 1, 1, &[2, 3, 4]));
+        assert!(book.join("", "1:1:2,5,3,4").is_none());
+        assert!(book.join("", "1:1:5").is_none());
+        assert!(book.join("", "1:1:4").is_some());
         let reply = book.finish(Line::new("", "claude", "combined"), 1, State::Answered).unwrap();
         assert_eq!(reply.job, Some(1));
         for id in [1, 3] { assert_eq!(book.state(id, ""), Some(State::Answered)); }
@@ -1529,14 +1586,14 @@ mod tests {
         };
         let state = |s| vec![(42, "l2".into(), s)];
         store.book.jobs = state(State::Cancelled);
-        assert!(store.accept(answer(), (42, 1), edit(), None, Some("claude"), &[], None).unwrap().is_none());
+        assert!(store.accept(answer(), (42, 1), edit(), None, Some("claude"), None, None).unwrap().is_none());
         store.book.jobs = state(State::Running);
         store.book.leaders.insert("l2".into(), Launch::first(42));
         let before = store.book.clone();
-        assert!(store.accept(answer(), (42, 1), edit(), None, Some("claude"), &[], None).is_err());
+        assert!(store.accept(answer(), (42, 1), edit(), None, Some("claude"), None, None).is_err());
         assert_eq!(store.book, before);
         fs::create_dir(&root).unwrap();
-        let reply = store.accept(answer(), (42, 1), edit(), None, Some("claude"), &[], None).unwrap().unwrap();
+        let reply = store.accept(answer(), (42, 1), edit(), None, Some("claude"), None, None).unwrap().unwrap();
         let book = load(store.ledger.as_ref().unwrap()).unwrap().unwrap();
         assert_eq!(book.jobs, state(State::Answered));
         assert_eq!(book.lines, vec![reply.line]);
@@ -1564,11 +1621,11 @@ mod tests {
         let state = |state| vec![(1, String::new(), state)];
         let wait = Some(Look { since: Some(10), reply: 1 });
         store.book.jobs = state(State::Cancelled);
-        assert!(store.accept(answer(), (1, 1), reload(), Some(Some(10)), None, &[], None).unwrap().is_none());
+        assert!(store.accept(answer(), (1, 1), reload(), Some(Some(10)), None, None, None).unwrap().is_none());
         assert!(store.book.look.is_none());
         store.book.jobs = state(State::Running);
         store.book.leaders.insert(String::new(), Launch::first(1));
-        store.accept(answer(), (1, 1), reload(), Some(Some(10)), None, &[], None).unwrap().unwrap();
+        store.accept(answer(), (1, 1), reload(), Some(Some(10)), None, None, None).unwrap().unwrap();
         let reopen = |path: &Path| load(path).unwrap().unwrap();
         let waiting = reopen(store.ledger.as_ref().unwrap());
         assert_eq!(waiting.look, wait);

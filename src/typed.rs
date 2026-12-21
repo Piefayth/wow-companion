@@ -2,7 +2,7 @@
 //! companion's own tools) leaves for the running companion. A typed request's
 //! directory name is its submission key. Strip commands use their nonce.
 
-use std::{fs, io::{self, Write}, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
+use std::{fs, io::{self, Write}, path::{Path, PathBuf}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 
 use wow_companion_voice as voice;
 
@@ -54,7 +54,7 @@ mod typed_tests {
     }
 }
 
-pub(crate) fn submit(root: &Path, text: &str) -> io::Result<PathBuf> {
+fn submit(root: &Path, text: &str) -> io::Result<PathBuf> {
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(io::Error::other)?.as_nanos();
     reserve(root, text, stamp)
 }
@@ -84,7 +84,7 @@ fn reserve(root: &Path, text: &str, stamp: u128) -> io::Result<PathBuf> {
 /// A recovered transport claim can resume a durable submission. Running
 /// an arbitrary live action again would repeat any effects before the crash.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Claim {
+enum Claim {
     Recovered,
     New,
 }
@@ -95,7 +95,7 @@ pub(crate) fn outstanding(local: &Path, id: &str) -> io::Result<bool> {
 
 /// A single consumer finishes any previous claim before taking another.
 /// Failed acknowledgement leaves that same claim first on the next pass.
-pub(crate) fn drain(root: &Path, mut serve: impl FnMut(&Path, Claim) -> io::Result<()>) -> io::Result<()> {
+fn drain(root: &Path, mut serve: impl FnMut(&Path, Claim) -> io::Result<()>) -> io::Result<()> {
     fs::create_dir_all(root)?;
     let mut pending = Vec::new();
     for entry in fs::read_dir(root)? {
@@ -119,6 +119,103 @@ pub(crate) fn drain(root: &Path, mut serve: impl FnMut(&Path, Claim) -> io::Resu
         serve(&taken, claim)?;
     }
     Ok(())
+}
+
+pub(crate) const QUEUE_WAIT: Duration = Duration::from_secs(60);
+
+/// Each serial service owns its request directory. A pickup never waits
+/// behind a game read, even while the game is reloading.
+pub(crate) struct Service<T> {
+    pub name: &'static str,
+    pub run: fn(T) -> Result<String, String>,
+}
+
+impl<T: serde::Serialize + serde::de::DeserializeOwned + 'static> Service<T> {
+    pub(crate) fn serve(self) -> io::Result<()> {
+        let root = wow_companion_settings::made_dir()?.join(self.name);
+        thread::Builder::new().name(self.name.into()).spawn(move || loop {
+            if let Err(err) = drain(&root, |taken, claim| {
+                answer(taken, claim, |text| (self.run)(serde_json::from_str(text).map_err(|e| e.to_string())?))
+            }) {
+                eprintln!("{}: {err}", self.name);
+            }
+            thread::sleep(Duration::from_millis(200));
+        })?;
+        Ok(())
+    }
+
+    pub(crate) fn ask(&self, request: &T, deadline: Instant) -> io::Result<String> {
+        let dir = submit(&wow_companion_settings::made_dir()?.join(self.name), &serde_json::to_string(request)?)?;
+        wait(dir, deadline)
+    }
+}
+
+fn wait(dir: PathBuf, deadline: Instant) -> io::Result<String> {
+    loop {
+        let expired = Instant::now() >= deadline;
+        // Cancellation and completion compete for the same file. If neither
+        // ask nor taken remains, the worker has already published the result.
+        if expired {
+            for state in ["ask", "taken"] {
+                match fs::remove_file(dir.join(state)) {
+                    Ok(()) => {
+                        fs::remove_dir(&dir)?;
+                        return Err(io::Error::new(io::ErrorKind::TimedOut, "Timed out waiting for the companion"));
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                    Err(err) => return Err(err),
+                }
+            }
+        }
+        for state in ["out", "err"] {
+            let path = dir.join(state);
+            if path.try_exists()? {
+                let text = fs::read_to_string(&path)?;
+                fs::remove_file(path)?;
+                fs::remove_dir(dir)?;
+                return if state == "out" { Ok(text) } else { Err(io::Error::other(text)) };
+            }
+        }
+        if expired { return Err(io::Error::other("request missing at deadline")); }
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Never repeat a claimed request. Its predecessor may already have sent it.
+fn answer(taken: &Path, claim: Claim, run: impl FnOnce(&str) -> Result<String, String>) -> io::Result<()> {
+    let result = if claim == Claim::New {
+        fs::read_to_string(taken).map_err(|err| err.to_string()).and_then(|text| run(&text))
+    } else {
+        Err("companion stopped during this request, outcome unknown".into())
+    };
+    let (state, text) = match result {
+        Ok(text) => ("out", text),
+        Err(why) => ("err", why),
+    };
+    // Never create a new file here. A timeout may have withdrawn this one.
+    let publish = || {
+        fs::OpenOptions::new().write(true).truncate(true).open(taken)?.write_all(text.as_bytes())?;
+        fs::rename(taken, taken.with_file_name(state))
+    };
+    match publish() {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn takeover_never_replays_claimed_strip_actions_or_recreates_cancelled_answers() {
+    let root = std::env::temp_dir().join(format!("wc-ask-{}", std::process::id()));
+    let dir = submit(&root, "action").unwrap();
+    let taken = dir.join("taken");
+    fs::rename(dir.join("ask"), &taken).unwrap();
+    drain(&root, |path, claim| answer(path, claim, |_| unreachable!())).unwrap();
+    assert!(fs::read_to_string(dir.join("err")).unwrap().contains("outcome unknown"));
+    fs::write(&taken, "action").unwrap();
+    answer(&taken, Claim::New, |_| { fs::remove_file(&taken).unwrap(); Ok("done".into()) }).unwrap();
+    assert!(!dir.join("out").exists());
+    fs::remove_dir_all(root).unwrap();
 }
 
 pub(crate) fn receive(root: &Path, mut dispatch: impl FnMut(&str, &str, Sender, String) -> io::Result<()>) -> io::Result<()> {

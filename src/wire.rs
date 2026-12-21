@@ -408,11 +408,11 @@ catalog! {
         Panel panel (PANEL, "turn/draft", "Held Ride", "Mail.state", "Stream") {
             slot: Slot, rev: Id, page: Id, job: UInt, writer: UInt, body: Option<Page>; panel_revision(page <= rev) }
         Activity activity ("agent/progress", "Preview", "Stream") {
-            slot: Slot, lead: Id, attempt: Serial, round: Word, revision: Serial, phase: UInt<8>, tool: UInt<7>,
+            slot: Slot, lead: Id, attempt: Serial, through: Option<Id>, round: Word, revision: Serial, phase: UInt<8>, tool: UInt<7>,
             event: UInt<3>, active: UInt<{ACTIVE as u64}>, helpers: UInt<{ACTIVE as u64}>, total: UInt<{u16::MAX as u64}>,
             detail: Line<DETAIL>, caption: Line<CAPTION>, thought: Line<THOUGHT>, steps: List<Step, STEPS> }
         Draft draft ("agent/progress", "Preview", "Stream") {
-            slot: Slot, lead: Id, attempt: Serial, round: Word, revision: Serial, text: Text<PREVIEW>, omitted: bool }
+            slot: Slot, lead: Id, attempt: Serial, through: Option<Id>, round: Word, revision: Serial, text: Text<PREVIEW>, omitted: bool }
         Dictation dictation ("voice_events", "Event", "Mail.write") { text: Text, job: Id }
         Notice notice ("caller", "Event", "Mail.write") { text: Text }
         Receipt receipt ("strip", "Event", "Mail.write") {

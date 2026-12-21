@@ -79,6 +79,14 @@ local function drop(self, job)
 	if view and view.lead == job.lead and view.attempt == job.attempt then self.views[slot] = nil end
 end
 
+-- The same ledger position travels on Mail and Stream. Either can arrive first.
+local function advance(self, job, through)
+	if (through or 0) <= (job.through or 0) then return false end
+	job.through = through
+	self:save(job)
+	return true
+end
+
 function M:Preview(view)
 	if not view then
 		self.pending = {}
@@ -109,21 +117,21 @@ function M:Preview(view)
 		if not newer(view, reply) then return false end
 		if activity and view.round > activity.round then self.views[slot] = nil end
 		job.reply = view
-		return true
+	else
+		if not newer(view, activity)
+			or job.details and view.round == job.details.round and view.revision < job.details.revision then return false end
+		if reply and view.round > reply.round then job.reply = nil end
+		view.received = self.deps.now()
+		self.views[slot] = view
+		-- Keep steps readable when the live headline expires.
+		if (view.total or 0) > 0 or (not job.details and (view.thought or "") ~= "") then
+			job.details = view
+		end
 	end
-	if not newer(view, activity)
-		or job.details and view.round == job.details.round and view.revision < job.details.revision then return false end
-	if reply and view.round > reply.round then job.reply = nil end
-	view.received = self.deps.now()
-	self.views[slot] = view
-	-- Keep steps readable when the live headline expires.
-	if (view.total or 0) > 0 or (not job.details and (view.thought or "") ~= "") then
-		job.details = view
-	end
-	return true
+	return true, advance(self, job, view.through)
 end
 
--- A new attempt advances a running job without changing its rank.
+-- A pickup moves the existing draft. Only a relaunch or terminal state retires it.
 function M:merge(entry)
 	local id, slot, state = entry.job, entry.slot, entry.state
 	local job = self.jobs[id]
@@ -132,7 +140,8 @@ function M:merge(entry)
 		if job.slot ~= slot or RANK[job.state] > RANK[state] then return false end
 		if RANK[job.state] == RANK[state] then
 			if state ~= "running" or not entry.attempt or job.lead and job.lead ~= entry.lead
-				or job.attempt and job.attempt >= entry.attempt then return false end
+				or job.attempt and job.attempt > entry.attempt then return false end
+			if job.attempt == entry.attempt then return advance(self, job, entry.through) end
 		end
 		if job.state == "running" then drop(self, job) end
 	else

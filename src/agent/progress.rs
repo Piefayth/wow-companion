@@ -91,6 +91,7 @@ impl Round {
 
     fn snapshot(&self, now: Instant) -> View {
         let mut v = self.view.clone();
+        v.through = crate::ledger::position(&self.slot, v.lead_job, v.attempt);
         // Keep helpers in the visible window even during a burst of parent tools.
         let active = |helper| self.active.iter().rev().filter(move |c| c.step.helper.is_some() == helper);
         v.steps = active(true).chain(active(false)).map(|c| Step { secs: c.elapsed(now), ..c.step.clone() })

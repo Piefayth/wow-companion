@@ -187,8 +187,10 @@ function WC.Jobs.PaintPreview(slot)
 end
 
 function WC.Jobs.Preview(view)
-	if not getModel() or not model:Preview(view) then return end
-	WC.Jobs.PaintPreview(view and view.slot or WowCompanion_ViewSlot())
+	if not getModel() then return end
+	local updated, moved = model:Preview(view)
+	if moved then model:changed()
+	elseif updated then WC.Jobs.PaintPreview(view and view.slot or WowCompanion_ViewSlot()) end
 end
 
 local hearXs = {}
@@ -198,11 +200,13 @@ local function refresh(transcript, view)
 	transcript.clock = math.floor(GetTime() * 2)
 	local _, entry = model:Work(view)
 	local through = model:Through(view)
-	-- A snapshot may precede any of its input lines. The model keeps
-	-- streaming while the transcript waits for the complete prefix.
-	if entry and (not entry.lead and not entry.away or (entry.through or 0) > through) then entry = nil end
 	local live = transcript.live
-	if live and (live.slot ~= view or not entry or live.lead ~= entry.lead or live.through ~= entry.through) then
+	-- Keep the old draft intact while waiting for a pickup's missing lines.
+	if entry and not entry.lead and not entry.away then entry = nil end
+	local same = live and live.slot == view and entry and live.lead == entry.lead
+	local ready = entry and (entry.through or 0) <= through
+	if not ready and not same then entry = nil end
+	if live and not same then
 		local word = live.slot == view and model:EndOf(live.lead and { live.lead } or live.ids)
 		-- The terminal snapshot retires controls. The matching line replaces
 		-- the draft in one layout, even if it arrives in a later publication.
@@ -255,6 +259,8 @@ local function refresh(transcript, view)
 		if not live then
 			live = transcript:AddLive("", "", entry.through)
 			live.slot, live.stamp = view, stamp
+		elseif ready and live.through ~= entry.through then
+			transcript:AdvanceLive(live, entry.through)
 		end
 		local label = WC.AgentStore.EngineLabel(view)
 		local header = "|cffffd100" .. label .. "|r" .. live.stamp

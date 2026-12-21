@@ -37,6 +37,7 @@ pub struct View {
     pub thought: String,
     pub lead_job: u64,
     pub attempt: u32,
+    pub through: Option<u64>,
     pub round: u32,
     pub revision: u32,
     pub detail: String,
@@ -84,7 +85,7 @@ impl View {
         }).collect();
         Message::Activity(Activity {
             slot: self.slot(), lead: UInt(self.lead_job), attempt: UInt(self.attempt.into()),
-            round: UInt(self.round.into()), revision: UInt(self.revision.into()),
+            through: self.through.map(UInt), round: UInt(self.round.into()), revision: UInt(self.revision.into()),
             phase: UInt(self.phase.into()), tool: UInt(self.tool.into()), event: UInt(self.tool_event.into()),
             active: UInt(self.active_tools.into()), helpers: UInt(self.active_helpers.into()), total: UInt(self.total_steps.into()),
             detail: Chars(self.detail.clone()), caption: Chars(self.caption.clone()), thought: Chars(self.thought.clone()),
@@ -95,7 +96,7 @@ impl View {
     pub(crate) fn draft_bytes(&self) -> Vec<u8> {
         Message::Draft(Draft {
             slot: self.slot(), lead: UInt(self.lead_job), attempt: UInt(self.attempt.into()),
-            round: UInt(self.round.into()), revision: UInt(self.revision.into()),
+            through: self.through.map(UInt), round: UInt(self.round.into()), revision: UInt(self.revision.into()),
             text: Chars(self.preview.clone()), omitted: self.omitted,
         }).encode().expect("validated draft").1
     }

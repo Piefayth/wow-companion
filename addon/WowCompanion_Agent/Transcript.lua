@@ -785,7 +785,8 @@ local function commitLayout(t, at, goal, instant, first, tail, top, priorEdge)
 	local now = instant and not active or not t.scroll:IsVisible()
 	local same = active and active.row == last
 	local old = at.outgoing or t.outgoing
-	local shift = same and (live or old) and top - active.top or 0
+	-- Moving the live rows past existing inputs changes the pivot, not the document height.
+	local shift = same and active.tail == tail and (live or old) and top - active.top or 0
 	local progress = t.progress
 	if same and active.top == top and active.goal == goal and active.edge == edge
 		and active.targetDepth == depth and active.pending == pending then
@@ -898,8 +899,7 @@ function Transcript:Layout(at)
 	placeFrom(self, 1, width, at, true)
 end
 
--- The ledger numbers the final line at commit, but reserves its place
--- after the inputs at launch. Later queued turns keep their rows.
+-- Launch, pickup and finalization all place the reply after the delivered inputs.
 local function beginTurn(t, through)
 	if not through then return end
 	for i, row in ipairs(t.rows) do
@@ -1161,6 +1161,23 @@ function Transcript:AddLive(header, text, through)
 	self.live, line.live, line.bounds = live, live, activityBounds
 	if edit then self:Batch(false) end
 	return live
+end
+
+-- Move the three live rows together, keeping the drawer, text and scroll anchor.
+function Transcript:AdvanceLive(live, through)
+	live.through = through
+	local rows = self.rows
+	for i, row in ipairs(rows) do
+		if row == live.head then
+			if self.batching then self.first = math.min(self.first, i) end
+			for _ = 1, 3 do table.remove(rows, i) end
+			local at = beginTurn(self, through) or #rows + 1
+			table.insert(rows, at, live.head)
+			table.insert(rows, at + 1, live.body)
+			table.insert(rows, at + 2, live.line)
+			return
+		end
+	end
 end
 
 function Transcript:SetCancel(head, job, heard, make)

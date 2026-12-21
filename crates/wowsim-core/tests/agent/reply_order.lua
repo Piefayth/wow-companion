@@ -14,9 +14,9 @@ end
 local function line(slot,id,n,text,through)
     LOG({kind="line",slot=slot,n=n,job=id,text=text,through=through,who=through and "claude" or "you"})
 end
-local function chunk(slot,id,revision,text,attempt)
+local function chunk(slot,id,revision,text,attempt,through)
     STREAM({kind="draft",slot=slot,lead=id,attempt=attempt or 1,round=0,
-        revision=revision,text=text,omitted=false})
+        revision=revision,text=text,omitted=false,through=through})
 end
 local function order(expected)
     local parts, last = {}, nil
@@ -109,16 +109,38 @@ job("",31,"running",5,2,30)
 chunk("",30,2,"stale",1)
 local group = answer.." Q31 again"
 settled(group.." L30 new")
+job("",32,"queued")
+job("",33,"queued")
 line("",33,7,"waiting")
 line("",32,6,"picked")
 settled(group.." L30 new Q32 picked Q33 waiting")
+local current, waiting = t.live, t.rows[#t.rows-1]
+local prior = waiting.y
+job("",30,"running",6,2)
+local picked = group.." Q32 picked L30 "
+order(picked.."new Q33 waiting")
+assert(t.live==current and waiting.y==prior)
+chunk("",30,2,"com",2,6)
+order(picked.."com Q33 waiting")
+stepMotion(.05)
+job("",30,"running",5,2)
+chunk("",30,3,"combined",2,6)
+order(picked.."combined Q33 waiting")
+settled(picked.."combined Q33 waiting")
+assert(t.live==current and t.rows[#t.rows-1]==waiting)
 job("",30,"answered")
 job("",31,"answered")
 job("",32,"answered")
-settled(group.." L30 new Q32 picked Q33 waiting")
+settled(picked.."combined Q33 waiting")
+assert(t.live==current)
 assert(not t.live.head.cancel, "terminal snapshot left a cancel on the draft")
+prior=waiting.y
 line("",30,8,"combined",6)
+assert(t.rows[#t.rows-1]==waiting and waiting.y==prior, "final moved the queued turn")
 local final = group.." Q32 picked A30 combined Q33 waiting"
+order(final)
+stepMotion(.06)
+order(final)
 settled(final)
 WowCompanion_SetConversation("l1")
 order("Q70 other A70 done")
@@ -140,6 +162,17 @@ line("r1",56,3,"another")
 visible=true
 TRIGGER(s,"OnShow")
 order("Q55 trigger A55 early Q56 another L56 hidden")
+
+-- Stream carries the same pickup position if it outruns both Mail and the input.
+local held = t.live
+chunk("r1",56,2,"together",1,4)
+job("r1",56,"running",3)
+order("Q55 trigger A55 early Q56 another L56 hidden")
+line("r1",57,4,"more")
+order("Q55 trigger A55 early Q56 another Q57 more L56 together")
+job("r1",56,"running",4)
+assert(t.live==held)
+settled("Q55 trigger A55 early Q56 another Q57 more L56 together")
 
 -- Both messages can already be painted when the launch arrives.
 WowCompanion_SetConversation("r2")

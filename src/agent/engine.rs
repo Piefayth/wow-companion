@@ -817,7 +817,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
     #[ignore = "private companion and ledger only"]
     fn pickup_owner() {
         if std::env::var_os(OWN).is_none() { return }
-        use crate::{jobs::Sender, ledger, message::{Line, State}, turn::{ROUND_ENV, draft, followups}};
+        use crate::{jobs::Sender, ledger, message::{Line, State}, turn::{ROUND_ENV, draft}};
         open_pickups();
         let submit = |words| ledger::submit(ledger::Submission::Automatic, "r1", Sender::Player, words).unwrap();
         let lead = submit("start");
@@ -832,8 +832,6 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         }
         let first = submit("change one");
         let ticket = submit("change two");
-        let dir = crate::runs::folder(lead).unwrap();
-        std::fs::create_dir_all(&dir).unwrap();
         let tool = || std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "agent::engine::tests::pickup_tool", "--ignored", "--nocapture"])
             .env(wow_companion_settings::AGENT_SLOT, "r1").env(draft::LAUNCH, draft::launch("r1", lead, 1))
@@ -848,17 +846,16 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         assert_eq!(outputs.iter().filter(|text| text.lines().any(|line| line == "RECEIVED")).count(), 1, "{outputs:?}");
         assert_eq!(outputs.iter().filter(|text| text.contains("change one") && text.contains("change two")).count(), 1);
         assert!(!String::from_utf8(tool().wait_with_output().unwrap().stdout).unwrap().contains("RECEIVED"));
+        assert_eq!(ledger::running_mail().1[0].int_of("through"), Some(3));
+        assert_eq!(ledger::position("r1", lead, 1), Some(3));
+        assert_eq!(ledger::position("r1", lead, 2), None);
+        assert_eq!(ledger::position("r2", lead, 1), None);
         let late = submit("too late");
         for id in [first, ticket] { assert_eq!(ledger::state("r1", id).unwrap(), State::Queued); }
         let receipt = outputs.iter().find_map(|text| text.split_once("set \"followups\" to \""))
             .and_then(|(_, rest)| rest.split('"').next()).unwrap();
         assert_eq!(receipt, format!("{lead}:1:{ticket}"));
-        assert!(followups::acknowledged(lead, 1, None).is_none());
-        assert!(followups::acknowledged(lead, 2, Some(receipt)).is_none());
-        assert!(followups::acknowledged(ticket, 1, Some(receipt)).is_none());
-        let ids = followups::acknowledged(lead, 1, Some(receipt)).unwrap();
-        assert_eq!(ids, [first, ticket]);
-        ledger::accept_fixture(Line::new("r1", "claude", "combined"), lead, &ids).unwrap().unwrap();
+        ledger::accept_fixture(Line::new("r1", "claude", "combined"), lead, Some(receipt)).unwrap().unwrap();
         for id in [lead, first, ticket] { assert_eq!(ledger::state("r1", id).unwrap(), State::Answered); }
         assert_eq!(ledger::state("r1", late).unwrap(), State::Queued);
         assert!(!crate::strip::authorized(&renew));
@@ -908,6 +905,7 @@ if (resume < 0) {
         let left: Vec<_> = runs::left().iter().filter_map(runs::Run::request).collect();
         let (errors, _) = ledger::open(&ui, true, &left, &Default::default(), outlet).unwrap();
         assert!(errors.is_empty());
+        crate::turn::followups::serve().unwrap();
     }
 
     fn start_pickup(slot: &str, session: &mut Session) -> crate::runs::Run {
@@ -949,6 +947,7 @@ if (resume < 0) {
             execution::begin(&wow_companion_settings::made_dir().unwrap(), &mut session, |reply| {
                 assert_eq!(reply.line.text, "combined");
                 assert_eq!(reply.line.job, Some(lead));
+                assert_eq!(reply.line.through, Some(2));
                 for id in [lead, ticket] { assert_eq!(ledger::state(slot, id), Some(State::Answered)); }
                 delivered.set(delivered.get() + 1);
             }).unwrap();
