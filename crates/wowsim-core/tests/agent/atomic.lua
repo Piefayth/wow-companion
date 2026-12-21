@@ -15,8 +15,8 @@ local function deliver(e)
     e.kind,e.slot="log",""
     return LOG(e)
 end
-local function start(id,lead)
-    WC.Send("JOBS",{{kind="job",state="running",job=id,lead=lead or id,attempt=1,slot=""}})
+local function start(id,lead,through)
+    WC.Send("JOBS",{{kind="job",state="running",job=id,lead=lead or id,attempt=1,slot="",through=through}})
 end
 local function draft(id,n,text)
     STREAM({kind="activity",slot="",lead=id,attempt=1,round=0,revision=n,
@@ -35,7 +35,7 @@ local function queued(id,n,text)
     deliver({who="you",text=text,job=id,n=n})
 end
 queued(10,1,"first")
-start(10)
+start(10,nil,1)
 local live=t.live
 local height = t.height
 local refresh,place,markdown=WC.Jobs.Refresh,t.Place,t.Markdown
@@ -151,10 +151,13 @@ end
 local picked
 for _,row in ipairs(t.rows) do if row.job==15 then picked=row end end
 assert(picked.status:find("queued") and queueIcons(15)==2)
-start(15,10)
+start(15,10,1)
 assert(not picked.status and picked.fs:GetText()==picked.base and queueIcons(15)==0)
 assert(stable.status:find("queued") and queueIcons(11)==2 and t.live==live)
+local beforeEnd=stable.y
 local answer=final(10,7,15)
+assert(stable.y==beforeEnd, "the queue jumped before Mail delivered the final")
+answer.through=6
 deliver(answer)
 assert(not t.live and live.head.released and live.body.released and not t.batching and not CAPTION)
 assert(not toggle:IsVisible() and not inset:IsVisible())

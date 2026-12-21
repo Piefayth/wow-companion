@@ -1,6 +1,5 @@
--- WowCompanion_Agent: the transcript, the player's conversation. Its lines only append; agent
--- code's output goes to the run record, never here (Steps.lua). Its frames, made in fights too,
--- are WC.ChildFrame's (checked by the wowsim-core client scenarios).
+-- WowCompanion_Agent: the transcript. Live and committed replies share a
+-- ledger position. Frames made during combat use WC.ChildFrame.
 
 local K = WC.Kept("Agent/Transcript")
 
@@ -723,14 +722,18 @@ function Transcript:Paint()
 	self.height = p:Blend(edit.start, edit.goal)
 	self.extra = p:Blend(edit.extra, edit.pending)
 	local boundary = p:Blend(edit.fromEdge, edit.edge)
-	edit.boundary = boundary
-	local shift = boundary - edit.edge
 	local line = edit.row
 	if line and line.bounds then
 		local depth = p:Blend(edit.depth, edit.targetDepth)
+		local y = line.targetY + boundary - edit.edge + edit.targetDepth - depth
+		line.bounds(self, line, y, depth, done)
+		-- Even with no draft visible, the header and status need their
+		-- full height before the next player turn begins.
+		boundary = boundary + (line.y - y)
 		line.bottom = boundary
-		line.bounds(self, line, line.targetY + shift + edit.targetDepth - depth, depth, done)
 	end
+	edit.boundary = boundary
+	local shift = boundary - edit.edge
 	for i = edit.tail + 1, #self.rows do
 		local row = self.rows[i]
 		row.y, row.bottom = row.targetY + shift, row.targetBottom + shift
@@ -827,18 +830,25 @@ end
 local function placeFrom(t, first, width, at, instant)
 	local tail = #t.rows
 	local active = t.edit
-	-- Only live rows displace queued turns. Outgoing ink overlays the new history.
+	-- Keep the queued suffix on the same moving edge when a live turn
+	-- gives way to its committed rows.
 	local pivot = t.live and t.live.line
-	if pivot then
+	local suffix = at.suffix or active and active.suffix
+	if pivot or suffix then
 		for i = tail, 1, -1 do
-			if t.rows[i] == pivot then
-				tail, first = i, math.min(first, i)
+			if t.rows[i] == (pivot or suffix) then
+				tail = pivot and i or math.max(1, i - 1)
+				first = math.min(first, tail)
 				break
 			end
 		end
 	end
+	-- A new pivot must measure from the start of the still-moving suffix.
+	if active and active.suffix and tail > active.tail then first = math.min(first, active.tail + 1) end
 	local last = t.rows[tail]
-	local priorEdge = active and active.row == last and active.boundary or last and last.bottom
+	local nextTurn = t.rows[tail + 1]
+	local priorEdge = nextTurn and nextTurn.turnTop and nextTurn.turnTop - HALF_GAP
+		or active and active.row == last and active.boundary or last and last.bottom
 	local prior = t.rows[first - 1]
 	local y = prior and prior.targetBottom or PAD_TOP
 	t.turnBand = nil
@@ -856,7 +866,9 @@ local function placeFrom(t, first, width, at, instant)
 		if i == tail then top = t.turnTop end
 	end
 	if t.outgoing and instant then fitText(t.outgoing.line, width) end
+	if nextTurn and not pivot then priorEdge = math.max(priorEdge or 0, last.targetBottom) end
 	commitLayout(t, at, y, instant, start, tail, top, priorEdge)
+	if t.edit then t.edit.suffix = nextTurn end
 end
 
 -- Hearing a clip edits the same document as typing. It must not settle
@@ -886,7 +898,22 @@ function Transcript:Layout(at)
 	placeFrom(self, 1, width, at, true)
 end
 
--- Rows describe content. The batch measures and moves the whole edit once.
+-- The ledger numbers the final line at commit, but reserves its place
+-- after the inputs at launch. Later queued turns keep their rows.
+local function beginTurn(t, through)
+	if not through then return end
+	for i, row in ipairs(t.rows) do
+		local e = row.entry
+		if e and e.n and e.n > through then
+			if t.batching then
+				t.first = math.min(t.first, i)
+				t.batching.suffix = row
+			end
+			return i
+		end
+	end
+end
+
 function Transcript:Row(font, text, indent, gap, r, g, b, owner, flow, part)
 	local oneLine = part == "head" or part == "line"
 	local ink = part == "body" and self.ink.draft or part == "line" and self.ink
@@ -915,7 +942,12 @@ function Transcript:Row(font, text, indent, gap, r, g, b, owner, flow, part)
 		self.nextPic = nil
 	end
 	self.gap = nil
-	self.rows[#self.rows + 1] = row
+	if self.insert then
+		table.insert(self.rows, self.insert, row)
+		self.insert = self.insert + 1
+	else
+		self.rows[#self.rows + 1] = row
+	end
 	return row
 end
 
@@ -1023,13 +1055,14 @@ local WHO = {
 	claude = { "Claude", "|cffffd100", 0.86, 0.83, 0.76 },
 }
 
-function Transcript:Add(entry)
-	local first = #self.rows + 1
+function Transcript:Add(entry, insert)
 	local who, text = entry.who or "claude", entry.text or ""
 	local continued, at, job = entry.continued, entry.at, entry.job
 	local voice = WHO[who]
 	local edit = not self.batching and not self.holding
 	if edit then self:Batch(true) end
+	self.insert = insert
+	local first = insert or #self.rows + 1
 	-- Sending starts a fresh follow. Replaying the same entry during
 	-- a conversation switch must leave the saved reading anchor alone.
 	if who == "you" and not continued and self.batching then
@@ -1057,7 +1090,9 @@ function Transcript:Add(entry)
 		row.marker:SetText(who == "error" and "|cffff7777!|r" or "|cff5c6370›|r")
 	end
 	-- A saved entry survives a conversation switch. Its frames are pooled.
-	for i = first, #self.rows do
+	local nextRow = self.insert
+	self.insert = nil
+	for i = first, (nextRow or #self.rows + 1) - 1 do
 		local row = self.rows[i]
 		row.entry, row.part = entry, i - first
 		if not self.holding and who ~= "you" and not self.batching.unchanged then
@@ -1065,15 +1100,25 @@ function Transcript:Add(entry)
 		end
 	end
 	if edit then self:Batch(false) end
+	return nextRow
 end
 
-function Transcript:AppendHistory(slot)
+function Transcript:AppendHistory(slot, through)
 	local entries = WC.AgentStore.Log()
+	local insert
 	for i = (self.last or 0) + 1, #entries do
 		local entry = entries[i]
-		if (entry.slot or "") == slot then self:Add(entry) end
+		if (entry.slot or "") == slot then
+			if entry.n and entry.n > through then break end
+			local live = self.live
+			if live and entry.job and entry.job == live.lead and entry.who == "claude" then
+				self:EndLive(live, nil, true)
+			end
+			if not entry.continued then insert = beginTurn(self, entry.through) end
+			insert = self:Add(entry, insert)
+		end
+		self.last, self.entry = i, entry
 	end
-	self.last, self.entry = #entries, entries[#entries]
 end
 
 -- The headline divides two regions within the displayed row. Clip the
@@ -1098,18 +1143,21 @@ local function activityBounds(t, line, y, depth, settled)
 	end
 end
 
-function Transcript:AddLive(header, text)
-	if self.outgoing and self.outgoing.line.ink == self.ink then
+function Transcript:AddLive(header, text, through)
+	local outgoing = self.batching and self.batching.outgoing or self.outgoing
+	if outgoing and outgoing.line.ink == self.ink then
 		self.ink, self.spareInk = self.spareInk or newInk(self.content), nil
 	end
 	local edit = not self.batching and not self.holding
 	if edit then self:Batch(true) end
+	self.insert = beginTurn(self, through)
 	local head = self:Row(HEAD_FONT, header, 0, TURN_GAP, nil, nil, nil, "claude", nil, "head")
 	-- Keep activity below the answer. Expanding it cannot displace the
 	-- paragraphs already being read. An empty draft takes no space.
 	local body = self:Row(BODY_FONT, "", 0, 0, 0.86, 0.83, 0.76, nil, nil, "body")
 	local line = self:Row(NOTE_FONT, text, 0, STATUS_GAP, 0.66, 0.70, 0.76, nil, nil, "line")
-	local live = { head = head, line = line, body = body }
+	self.insert = nil
+	local live = { head = head, line = line, body = body, through = through }
 	self.live, line.live, line.bounds = live, live, activityBounds
 	if edit then self:Batch(false) end
 	return live
@@ -1459,9 +1507,9 @@ function Transcript:EndLive(live, text, answered)
 				local line = table.remove(self.rows, i + 1)
 				if not outgoing then release(self, line) end
 				release(self, table.remove(self.rows, i))
-				-- Mail appends the answer after intervening queued turns.
+				at.suffix = self.rows[i]
 				if at.row == live.head or at.row == live.line then at.index = i end
-				if at.row == live.body then at.index = #self.rows + 2 end
+				if at.row == live.body then at.index = i + 1 end
 			else
 				-- Only the header and outcome remain on a cancelled or failed turn.
 				releaseCancel(self, row)
@@ -1486,8 +1534,8 @@ end
 function Transcript:Batch(on, turn)
 	if on then
 		self.batching, self.first = anchor(self), #self.rows + 1
-		local old = self.outgoing
-		if old and turn and turn.job == old.lead then
+		local old = self.live
+		if old and turn and turn.who == "claude" and turn.slot == old.slot and turn.job == old.lead then
 			self.batching.unchanged = turn.text == old.text
 		end
 	elseif self.batching then
@@ -1541,7 +1589,7 @@ end
 function Transcript:Clear()
 	self.motion:Reset()
 	if self.batching and self.batching.outgoing then retire(self, self.batching.outgoing) end
-	self.last, self.entry, self.batching, self.first = nil, nil, nil, nil
+	self.last, self.entry, self.batching, self.first, self.insert = nil, nil, nil, nil, nil
 	for _, row in ipairs(self.rows) do release(self, row) end
 	self.turnBand, self.turnTop = nil, nil
 	self.rows, self.height, self.code, self.gap = {}, PAD_TOP, false, nil

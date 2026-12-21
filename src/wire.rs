@@ -14,7 +14,7 @@ const DEPTH: usize = panel::DEPTH + 1; // the envelope around a page
 const STRIP0: usize = cells::payload(cells::FACT_CELLS);
 const STRIP1: usize = cells::payload(cells::COLS * cells::FULL_HEIGHT / cells::CELL - cells::FACT_CELLS);
 // All carriers share the catalog's key dictionary.
-pub(crate) const VERSION: u8 = 11;
+pub(crate) const VERSION: u8 = 12;
 
 // The largest stream edit fits a u16 even as one literal (opcode and length).
 const USAGE: usize = COUNT - COUNTED;
@@ -397,10 +397,10 @@ macro_rules! catalog {
 catalog! {
     messages {
         Transcript line ("ledger", "Once", "Mail.lines", "Mail.write") {
-            slot: Line, n: Id, who: Line, text: Option<Text>, job: Option<Id> }
+            slot: Line, n: Id, who: Line, text: Option<Text>, job: Option<Id>, through: Option<Id> }
         Act act ("agent/spoken", "AtMostOnce", "Mail.write") { slot: Line, of: Id, steps: List<Action> }
         Job job ("ledger (jobs while hearing)", "Held per job", "Mail.jobs", "Mail.write") {
-            job: Id, slot: Line, state: Line, lead: Option<Id>, attempt: Option<Serial>, claim: Option<Line> }
+            job: Id, slot: Line, state: Line, lead: Option<Id>, attempt: Option<Serial>, through: Option<Id>, claim: Option<Line> }
         Status status ("settings_page", "Held Wake", "Mail.state") {
             mic: bool, config: Config }
         Harvest harvest ("harvest", "Held Wake", "Mail.state") { install: Line, generation: Line, through: UInt, root: UInt }
@@ -649,12 +649,16 @@ pub(crate) fn usage(at: u64, rows: &[Reading]) -> io::Result<(Msg, Vec<u8>)> {
 
 impl message::Line {
     pub(crate) fn try_msg(&self) -> io::Result<Msg> {
+        if self.through.is_some_and(|n| n >= self.n || self.job.is_none() || self.who == "you") {
+            return Err(invalid("invalid reply position"));
+        }
         if self.who == "reset" && (!self.text.is_empty() || self.job.is_some()) {
             return Err(invalid("a reset line has neither text nor job"));
         }
         Message::Transcript(Transcript {
             slot: Chars(self.slot.clone()), n: UInt(self.n), who: Chars(self.who.clone()),
             text: (self.who != "reset").then(|| Chars(self.text.clone())), job: self.job.map(UInt),
+            through: self.through.map(UInt),
         }).mail()
     }
 
@@ -772,10 +776,11 @@ pub(crate) fn harvest(install: String, generation: String, through: u64, root: u
     }).mail()
 }
 
-pub(crate) fn job(id: u64, slot: &str, state: message::State, launch: Option<(u64, u32)>, claim: Option<&str>) -> Msg {
+pub(crate) fn job(id: u64, slot: &str, state: message::State, launch: Option<(u64, u32, Option<u64>)>, claim: Option<&str>) -> Msg {
     Message::Job(Job {
         job: UInt(id), slot: Chars(slot.into()), state: Chars(state.name().into()),
-        lead: launch.map(|(lead, _)| UInt(lead)), attempt: launch.map(|(_, attempt)| UInt(attempt.into())),
+        lead: launch.map(|l| UInt(l.0)), attempt: launch.map(|l| UInt(l.1.into())),
+        through: launch.and_then(|l| l.2).map(UInt),
         claim: claim.map(|key| Chars(key.into())),
     }).mail().expect("validated job")
 }

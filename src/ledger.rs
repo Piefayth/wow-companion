@@ -68,6 +68,10 @@ pub(crate) struct Book {
     claims: BTreeMap<String, u64>,
     /// A claim retains its exact input until confirmation so a reused nonce cannot accept different words.
     words: BTreeMap<u64, (jobs::Sender, String)>,
+    /// Queued inputs retain their line number across save confirmation. A leader
+    /// advances to the launch boundary and then only to an acknowledged pickup.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    through: BTreeMap<u64, u64>,
     leaders: BTreeMap<String, Launch>,
     withdrawn: BTreeMap<String, Vec<String>>,
     #[serde(default)]
@@ -172,6 +176,7 @@ impl Book {
         self.jobs.retain(|(id, _, _)| !ended.contains(id));
         self.claims.retain(|_, id| !ended.contains(id));
         self.words.retain(|id, _| !ended.contains(id));
+        self.through.retain(|id, _| !ended.contains(id));
         ended
     }
 
@@ -197,7 +202,9 @@ impl Book {
         self.jobs.push((id, slot.into(), State::Queued));
         self.words.insert(id, (from, words.into()));
         if let Some(key) = claim { self.claims.insert(key.to_owned(), id); }
-        self.number(Line::new(slot, "you", &from.shown(words)).job(id))
+        let line = self.number(Line::new(slot, "you", &from.shown(words)).job(id));
+        self.through.insert(id, line.n);
+        line
     }
 
     pub(crate) fn reset(&mut self, slot: &str, engine: &str) {
@@ -228,6 +235,7 @@ impl Book {
             self.leaders.insert(slot.into(), Launch::first(id));
             id
         };
+        self.through.insert(lead, self.next[slot] - 1);
         let compact = self.words[&lead].1 == jobs::COMPACT;
         let mut messages = Vec::new();
         let mut think = None;
@@ -286,8 +294,10 @@ impl Book {
         let ids: Vec<_> = ids.iter().copied().filter(|id| {
             self.jobs.iter().any(|(job, _, state)| job == id && *state != State::Cancelled)
         }).collect();
+        let Some(&through) = ids.last().and_then(|id| self.through.get(id)) else { return false };
         let offered = self.followups(slot, lead, attempt);
-        if ids.is_empty() || !offered.iter().take(ids.len()).map(|(id, _)| id).eq(&ids) { return false }
+        if !offered.iter().take(ids.len()).map(|(id, _)| id).eq(&ids) { return false }
+        self.through.insert(lead, through);
         for (id, key, state) in &mut self.jobs {
             if key == slot && ids.contains(id) { *state = State::Running; }
         }
@@ -324,8 +334,9 @@ impl Book {
         }
     }
 
-    pub(crate) fn finish(&mut self, line: Line, lead: u64, to: State) -> Option<Line> {
+    pub(crate) fn finish(&mut self, mut line: Line, lead: u64, to: State) -> Option<Line> {
         if !self.active(lead, &line.slot) { return None }
+        line.through = self.through.get(&lead).copied();
         self.end_run(&line.slot, to);
         Some(self.number(line.job(lead)))
     }
@@ -371,7 +382,8 @@ impl Book {
         (
             self.lines.iter().map(Line::msg).collect(),
             self.jobs.iter().map(|(id, slot, state)| {
-                let launch = self.leaders.get(slot).filter(|_| *state == State::Running).map(|l| (l.lead, l.attempt));
+                let launch = self.leaders.get(slot).filter(|_| *state == State::Running)
+                    .map(|l| (l.lead, l.attempt, self.through.get(&l.lead).copied()));
                 crate::wire::job(*id, slot, *state, launch, claims.get(id).copied())
             }).collect(),
         )
@@ -612,6 +624,8 @@ fn validate(path: &Path, book: &Book) -> io::Result<()> {
         || book.jobs.iter().any(|(id, slot, state)| *id == 0 || *id > crate::wire::UINT
             || !(Slot::conversation(slot).map(Slot::key) == Some(slot) || (slot == Slot::DICTATION.key() && state.ended())))
         || book.words.keys().any(|id| !jobs.contains(id))
+        || book.through.keys().any(|id| !book.words.contains_key(id))
+        || book.jobs.iter().any(|(id, slot, _)| book.through.get(id).is_some_and(|n| !numbered(slot, *n)))
         || book.claims.iter().any(|(key, id)| !valid_claim(key) || !book.words.contains_key(id))
         || book.leaders.iter().any(|(slot, l)| l.attempt == 0 || book.state(l.lead, slot) != Some(State::Running))
         || book.jobs.iter().any(|(id, slot, state)| *state == State::Running && (!book.words.contains_key(id) || !book.leaders.contains_key(slot)))
@@ -1265,6 +1279,35 @@ mod tests {
         let reset = b.reset_done("", "second").unwrap();
         assert_eq!((reset.n, reset.who.as_str()), (4, "reset"));
         assert!(matches!(b.begin("").unwrap(), Some(Work::Launch { lead: 2, .. })));
+    }
+
+    #[test]
+    fn reply_position_survives_saves_and_only_advances_with_accepted_input() {
+        let mut book = Book::default();
+        let player = jobs::Sender::Player;
+        book.queue(9, "", player, "same", None);
+        book.queue(3, "", player, "same", None);
+        book.begin("").unwrap();
+        book.queue(4, "", player, "next", None);
+        book.queue(5, "", player, "later", None);
+        book.confirm(&held(&[("", 4)], &[]));
+        let mut book: Book = serde_json::from_slice(&serde_json::to_vec(&book).unwrap()).unwrap();
+        assert!(book.lines.is_empty());
+        let position = |b: &Book| b.mail().1[0].int_of("through");
+        assert_eq!(position(&book), Some(2));
+        let answer = |mut b: Book| b.finish(Line::new("", "claude", "done"), 9, State::Answered).unwrap().msg();
+        assert_eq!(answer(book.clone()).int_of("through"), Some(2));
+        let mut now = book.clone();
+        assert!(now.interrupt("", 5));
+        now.begin("").unwrap();
+        assert_eq!(position(&now), Some(4));
+        assert!(!book.join("", 9, 1, &[5]));
+        assert_eq!(position(&book), Some(2));
+        assert!(book.join("", 9, 1, &[4]));
+        let reply = answer(book);
+        assert_eq!(reply.int_of("through"), Some(3));
+        assert_eq!(reply.int_of("job"), Some(9));
+        assert_eq!(reply.int_of("n"), Some(5));
     }
 
     #[test]

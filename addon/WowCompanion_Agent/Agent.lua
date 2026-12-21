@@ -154,8 +154,8 @@ end
 
 paintHook = WC.Perf.Wrap("Agent paint tabs", paintConversations)
 
--- Saved entries stay flat for export. Retention always cuts before a turn,
--- both for this conversation and at the hard ceiling shared by all slots.
+-- Keep each slot in ledger order, including lines received above a gap.
+-- Retention cuts only between turns.
 local function history(message, through)
 	local slot, who, at = message.slot, message.who, time()
 	local key = slot ~= "" and slot or nil
@@ -174,14 +174,18 @@ local function history(message, through)
 		end
 		turn[#turn + 1] = { slot = key, n = message.n, who = who, at = at, text = line, continued = #turn > 0 or nil }
 	end
-	turn[1].job = message.job
+	turn[1].job, turn[1].through = message.job, message.through
 	if who == "claude" then turn[1].engine = engineLabel(slot) end
 
 	local count = #turn
 	for _, e in ipairs(old) do if e.slot == key then count = count + 1 end end
 	local fold = count > LOG_KEEP and math.max(math.floor(LOG_KEEP / 3), count - LOG_KEEP + 1) or 0
 	local asked, first, last, index = {}
-	local compact
+	local compact, inserted
+	local function appendTurn()
+		for _, e in ipairs(turn) do entries[#entries + 1] = e end
+		inserted = true
+	end
 	for _, e in ipairs(old) do
 		-- Never fold across a gap that could contain a reset.
 		if not e.continued then compact = e.slot == key and fold > 0 and (not e.n or e.n <= through) end
@@ -195,9 +199,11 @@ local function history(message, through)
 				asked[#asked + 1] = e.text
 			end
 		else
+			if not inserted and e.slot == key and e.n and message.n and e.n > message.n then appendTurn() end
 			entries[#entries + 1] = e
 		end
 	end
+	if not inserted then appendTurn() end
 	if first and #turn < LOG_KEEP then
 		local body = table.concat(asked, "\n")
 		if #body > 3000 then body = "...\n" .. body:sub(-3000):gsub("^[^\n]*\n", "") end
@@ -205,7 +211,6 @@ local function history(message, through)
 			date("%b %d %H:%M", first.at), date("%H:%M", last.at))
 		table.insert(entries, index, { at = first.at, who = "summary", slot = key, text = head .. "\n" .. body })
 	end
-	for _, e in ipairs(turn) do entries[#entries + 1] = e end
 	local start = #entries - LOG_KEEP * 8 + 1
 	if start > 1 then
 		while entries[start].continued do start = start + 1 end

@@ -33,6 +33,13 @@ fn drawer() {
     g.case("details")
 }
 #[test]
+fn reply_order() {
+    let mut g = jobs();
+    g.case("agent");
+    g.files("_Agent", "Agent");
+    g.case("reply_order")
+}
+#[test]
 fn switching() {
     for mouse in [true, false] {
         for case in ["switch", "atomic"] {
