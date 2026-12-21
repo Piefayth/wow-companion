@@ -287,13 +287,6 @@ function Style.Heading(parent)
 	return h
 end
 
--- The window's four sizes of words on the game's face: TITLE (20) where you are, in gold (a page's
--- title, a slab's or stop's name, a panel's heading, a lead metric); ROW (16) headings, names,
--- values, facts and legends, in parchment; BODY (14) multi-line prose paragraphs with 5-unit line
--- spacing, in softer parchment; CAPTION (13) short metadata (a second line, an age, a crumb, a
--- chip, a tab's name), parchment at 80%; CAPS (13) gold capitals for a run's label. Words of two
--- sizes on one line share a baseline: the smaller stands Style.Baseline(larger, smaller) under the
--- larger's middle.
 Style.PARCHMENT = { 0.96, 0.92, 0.82 }
 Style.CAPTION = { 0.96, 0.92, 0.82, 0.8 }
 Style.SAGE = { 0.46, 0.72, 0.50 }
@@ -308,6 +301,9 @@ Style.GOLD = { 1, 0.82, 0 }
 -- a value's tone as a colour where a change is drawn: better green, worse red (WC.Lines' facts and table
 -- cells; Style.GOOD and BAD are text escapes for words)
 Style.TONE = { good = { 0.55, 0.92, 0.55 }, bad = { 1, 0.5, 0.42 } }
+-- Titles show where you are. Rows carry names, values and legends, body text carries
+-- paragraphs, and captions carry short details. Run labels use capitals at caption size.
+Style.SIZE = { title = 20, row = 16, body = 14, caption = 13 }
 Style.FONT = { title = "WowCompanionFontTitle", row = "WowCompanionFontRow", body = "WowCompanionFontBody",
 	caption = "WowCompanionFontCaption", caps = "WowCompanionFontCaps" }
 do
@@ -318,13 +314,12 @@ do
 		if f.SetTextColor then f:SetTextColor(colour[1], colour[2], colour[3], colour[4] or 1) end
 		if f.SetShadowOffset then f:SetShadowOffset(1, -1) end
 		if f.SetShadowColor then f:SetShadowColor(0, 0, 0, 0.9) end
-		return name
 	end
-	font(Style.FONT.title, 20, Style.GOLD)
-	font(Style.FONT.row, 16, Style.PARCHMENT)
-	font(Style.FONT.body, 14, { 0.92, 0.90, 0.85, 0.86 })
-	font(Style.FONT.caption, 13, Style.CAPTION)
-	font(Style.FONT.caps, 13, Style.GOLD)
+	font(Style.FONT.title, Style.SIZE.title, Style.GOLD)
+	font(Style.FONT.row, Style.SIZE.row, Style.PARCHMENT)
+	font(Style.FONT.body, Style.SIZE.body, { 0.92, 0.90, 0.85, 0.86 })
+	font(Style.FONT.caption, Style.SIZE.caption, Style.CAPTION)
+	font(Style.FONT.caps, Style.SIZE.caption, Style.GOLD)
 end
 -- Inline reading emphasis: **bold** -> warm illuminated parchment, `code` -> Chat ice-blue.
 function Style.Rich(text)
@@ -333,7 +328,6 @@ function Style.Rich(text)
 	text = text:gsub("`([^`\n]+)`", "|cff9ad5ff%1|r")
 	return text
 end
-Style.SIZE = { title = 20, row = 16, caption = 13 }
 -- how far under a larger word's middle a smaller one's middle stands on the same baseline: the
 -- game's face sets its baseline about 0.29 of its size over its box's foot, its box 1.0 of its size
 function Style.Baseline(larger, smaller) return (larger - smaller) * 0.21 end
