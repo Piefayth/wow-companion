@@ -1022,19 +1022,17 @@ fn drafts_share_claims_and_recheck_the_leader_on_every_call() {
 }
 
 #[test]
-fn live_calls_recheck_ownership_and_pick_up_only_the_ticketed_prefix() {
+fn live_calls_recheck_ownership_on_every_request() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/mcp-live-{}",std::process::id()));
     let local = root.join("wow-companion");
-    let run = local.join("runs/42");
-    fs::create_dir_all(&run).unwrap();
-    let ledger = local.join("ledger.json");
-    let save = |attempt, state| fs::write(&ledger,json!({ "v": 1,
-        "claims":{}, "words":{"42":["player","start"],"43":["player","add \"this\"\nline"],"44":["player","later"]},
-        "withdrawn":{}, "modules":{}, "resets":{}, "actions":[], "next":{}, "lines":[],
-        "jobs":[[42,"","running"],[43,"",state],[44,"","queued"]],
-        "leaders":{"":{"lead":42,"attempt":attempt,"interrupted":false,"sent":0,"last":[0,0]}}
+    fs::create_dir_all(&local).unwrap();
+    let save = |attempt| fs::write(local.join("ledger.json"),json!({ "v": 1,
+        "claims":{}, "words":{"42":["player","start"],"43":["player","later"]},
+        "withdrawn":{}, "modules":{}, "resets":{}, "actions":[], "next":{"":3}, "lines":[],
+        "jobs":[[42,"","running"],[43,"","queued"]], "through":{"42":1,"43":2},
+        "leaders":{"":{"lead":42,"attempt":attempt,"interrupted":false}}
     }).to_string()).unwrap();
-    save(1,"queued");
+    save(1);
     let command = || {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
         cmd.env("LOCALAPPDATA",&root).env_remove("WOW_COMPANION_DATA").env("WOW_COMPANION_SLOT","").env("WOW_COMPANION_ROUND","turn test")
@@ -1070,7 +1068,7 @@ fn live_calls_recheck_ownership_and_pick_up_only_the_ticketed_prefix() {
         if let Some(value) = value { cmd.env(env,value); } else { cmd.env_remove(env); }
         let (mut child,mut call) = start(cmd);
         for (tool,args) in &writes { denied(call(tool,args.clone())) }
-        assert_eq!(call("pickup_followups",pickup.clone())["isError"],true);
+        denied(call("pickup_followups",pickup.clone()));
         if env == "WOW_COMPANION_SLOT" && value.is_none() {
             for (tool,args) in [
                 ("take_screenshot",json!({"crop":"window"})),
@@ -1086,18 +1084,9 @@ fn live_calls_recheck_ownership_and_pick_up_only_the_ticketed_prefix() {
     }
     let (mut child,mut call) = start(command());
     for (tool,args) in &writes { offline(&call(tool,args.clone())) }
-    assert_eq!(call("pickup_followups",json!({"ticket":"999"}))["isError"],true);
-    let result = call("pickup_followups",pickup.clone());
-    assert_eq!(result["isError"],false,"{result}");
-    let text = result["content"][0]["text"].as_str().unwrap();
-    assert!(text.contains("add \"this\"\nline") && !text.contains("later") && text.ends_with("RECEIVED\n"));
-    assert!(text.contains("\"42:1:43\""));
-    assert_eq!(fs::read_to_string(run.join("offer-1-43")).unwrap(),"[43]");
-    assert_eq!(serde_json::from_slice::<Value>(&fs::read(&ledger).unwrap()).unwrap()["jobs"][1][2], "queued");
-    assert_eq!(call("pickup_followups",pickup)["isError"],true);
-    save(2,"running");
+    save(2);
     for (tool,args) in writes { denied(call(tool,args)) }
-    assert_eq!(call("pickup_followups",json!({"ticket":"44"}))["isError"],true);
+    denied(call("pickup_followups",pickup));
     drop(call);
     assert!(child.wait().unwrap().success());
     fs::remove_dir_all(root).unwrap();
