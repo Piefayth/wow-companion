@@ -82,7 +82,7 @@ pub fn land(landed: &Path, player: &Path) -> Result<()> {
         return Ok(());
     }
 
-    // Borrow the landed objects for both checks. Even a local fetch writes to the player's repo.
+    // Borrow the landed objects until the fast-forward checks pass.
     let objects = source::git_at(landed, &["rev-parse", "--path-format=absolute", "--git-path", "objects"])?;
     let check = |args: &[&str]| Command::new("git").current_dir(player)
         .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", objects.trim()).args(args).output();
@@ -92,6 +92,9 @@ pub fn land(landed: &Path, player: &Path) -> Result<()> {
         Some(1) => bail!("{SHARED_BASE} has commits of its own and cannot fast-forward to {to}"),
         _ => bail!("cannot check ancestry: {}", String::from_utf8_lossy(&ancestry.stderr)),
     }
+    // Refresh stale timestamps. Exit 1 means local changes, which read-tree checks for conflicts.
+    let refresh = check(&["update-index", "--refresh"])?;
+    ensure!(matches!(refresh.status.code(), Some(0 | 1)), "cannot refresh index: {}", String::from_utf8_lossy(&refresh.stderr));
     let tree = check(&["read-tree", "--dry-run", "-m", "-u", from, to])?;
     ensure!(tree.status.success(), "fast-forward would overwrite uncommitted edits: {}", String::from_utf8_lossy(&tree.stderr));
 

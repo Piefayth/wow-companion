@@ -66,6 +66,11 @@ fn landed_checkout_fast_forwards_and_rebuilds_only_when_safe() -> anyhow::Result
     }
 
     git(&player, &["restore", "file"]);
+    // Change only the timestamp, leaving Git's cached stat data stale.
+    {
+        let file = fs::File::options().write(true).open(player.join("file"))?;
+        file.set_modified(file.metadata()?.modified()? - std::time::Duration::from_secs(1))?;
+    }
     let target = head(&landed);
     for count in 1..=2 {
         assert!(steps::checkout(&landed, &player));
