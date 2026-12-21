@@ -49,8 +49,8 @@ Loaded automatically when working on `addon/`. See root `CLAUDE.md` for global r
   runs (never a stop); a part of one thing is a section of its page. A tree only where the
   game's own screen for that data is one, built as Blizzard's is. **One cursor**: the lit row
   is the only cursor and cross only ever presses it. A new shape is a new part in Style.lua
-  first, agreed, never an improvisation inside a tab. Words on a tool page come in three sizes
-  (`Style.FONT`: title, row, caption), nothing smaller. **How a page of ours is built** (the
+  first, agreed, never an improvisation inside a tab. Words on a tool page come in four sizes
+  (`Style.SIZE`: title, row, body, caption), nothing smaller. **How a page of ours is built** (the
   window, every Style part and when, the keys, the mouse, words, colour, presses, what outside
   builders got wrong) is `docs/ui-style.md`, for anyone building UI; `python -I tools/guard.py tools/preview.py
   <tab>` shows a worktree's work in the running game and puts it back.

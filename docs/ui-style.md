@@ -219,10 +219,12 @@ hold or stepper. The rule is the same on every tab (`ToolMouse.lua`; the Compend
 
 ## 7. Words
 
-- **There are three sizes, nothing smaller** (`Style.FONT`, `Style.SIZE`):
+- **There are four sizes, nothing smaller** (`Style.FONT`, `Style.SIZE`):
   - title (20, gold): where you are, meaning a page's title, a slab's or a stop's name, a panel's
     heading;
-  - row (16, parchment): everything read as content, the legend's words included;
+  - row (16, parchment): names, values and the legend's words, and a panel's `lead`;
+  - body (14, soft parchment): prose that wraps over several lines, such as a panel's paragraphs
+    or the text under a state row's name, its lines `Style.LINE_SPACING` apart;
   - caption (13, parchment at 80%): everything that supports, such as a second line, an age, a
     crumb, a chip or a tab's name;
   - caps (13, gold capitals): a run's label.
