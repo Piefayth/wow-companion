@@ -56,6 +56,7 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
         })?;
     }
     if agents {
+        crate::turn::followups::serve()?;
         runs::reconcile(left)?;
         for slot in queued { companion.begin(&slot)?; }
     }

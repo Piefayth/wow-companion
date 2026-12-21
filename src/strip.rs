@@ -264,92 +264,17 @@ pub(crate) fn ask(what: Ask, seconds: f64, owner: Option<(u64, u32)>) -> io::Res
         }
         _ => owner,
     };
-    let timeout = Duration::try_from_secs_f64(seconds + 60.0).map_err(io::Error::other)?;
+    let timeout = Duration::try_from_secs_f64(seconds + crate::typed::QUEUE_WAIT.as_secs_f64()).map_err(io::Error::other)?;
     let deadline = Instant::now().checked_add(timeout).ok_or_else(|| io::Error::other("invalid strip deadline"))?;
     let expires = SystemTime::now().checked_add(timeout).ok_or_else(|| io::Error::other("invalid strip deadline"))?;
     let request = Request { slot: slot.unwrap_or_default(), launch, expires, seconds, what };
-    let dir = crate::typed::submit(&wow_companion_settings::made_dir()?.join("strip-asks"), &serde_json::to_string(&request)?)?;
-    loop {
-        let expired = Instant::now() >= deadline;
-        // Cancellation and completion compete for the same file. If neither
-        // ask nor taken remains, the worker has already published the result.
-        if expired {
-            for state in ["ask", "taken"] {
-                match fs::remove_file(dir.join(state)) {
-                    Ok(()) => {
-                        fs::remove_dir(&dir)?;
-                        return Err(io::Error::new(io::ErrorKind::TimedOut, "Timed out waiting for game"));
-                    }
-                    Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-                    Err(err) => return Err(err),
-                }
-            }
-        }
-        for state in ["out", "err"] {
-            let path = dir.join(state);
-            if path.try_exists()? {
-                let text = fs::read_to_string(&path)?;
-                fs::remove_file(path)?;
-                fs::remove_dir(dir)?;
-                return if state == "out" { Ok(text) } else { Err(io::Error::other(text)) };
-            }
-        }
-        if expired { return Err(io::Error::other("strip request missing at deadline")); }
-        thread::sleep(Duration::from_millis(100));
-    }
+    REQUESTS.ask(&request, deadline)
 }
 
-/// Never reissue a claimed Lua action. Its predecessor may already have sent it.
-fn answer(taken: &Path, claim: crate::typed::Claim, run: impl FnOnce(&str) -> Result<String, String>) -> io::Result<()> {
-    use std::io::Write;
-    let result = if claim == crate::typed::Claim::New {
-        fs::read_to_string(taken).map_err(|err| err.to_string()).and_then(|text| run(&text))
-    } else {
-        Err("companion stopped during this strip request, outcome unknown".into())
-    };
-    let (state, text) = match result {
-        Ok(text) => ("out", text),
-        Err(why) => ("err", why),
-    };
-    // Never create a new file here. A timeout may have withdrawn this one.
-    let publish = || {
-        fs::OpenOptions::new().write(true).truncate(true).open(taken)?.write_all(text.as_bytes())?;
-        fs::rename(taken, taken.with_file_name(state))
-    };
-    match publish() {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-        result => result,
-    }
-}
+const REQUESTS: crate::typed::Service<Request> = crate::typed::Service { name: "strip-asks", run: serve_one };
 
 pub(crate) fn serve_asks() -> io::Result<()> {
-    let root = wow_companion_settings::made_dir()?.join("strip-asks");
-    thread::Builder::new().name("strip asks".into()).spawn(move || loop {
-        if let Err(err) = crate::typed::drain(&root, |taken, claim| {
-            answer(taken, claim, |text| {
-                serve_one(serde_json::from_str(text).map_err(|e| format!("invalid strip request: {e}"))?)
-            })
-        }) {
-            eprintln!("strip ask: {err}");
-        }
-        thread::sleep(Duration::from_millis(200));
-    })?;
-    Ok(())
-}
-
-#[cfg(test)]
-#[test]
-fn takeover_never_replays_claimed_strip_actions_or_recreates_cancelled_answers() {
-    let root = std::env::temp_dir().join(format!("wc-ask-{}", std::process::id()));
-    let dir = crate::typed::submit(&root, "action").unwrap();
-    let taken = dir.join("taken");
-    fs::rename(dir.join("ask"), &taken).unwrap();
-    crate::typed::drain(&root, |path, claim| answer(path, claim, |_| unreachable!())).unwrap();
-    assert!(fs::read_to_string(dir.join("err")).unwrap().contains("outcome unknown"));
-    fs::write(&taken, "action").unwrap();
-    answer(&taken, crate::typed::Claim::New, |_| { fs::remove_file(&taken).unwrap(); Ok("done".into()) }).unwrap();
-    assert!(!dir.join("out").exists());
-    fs::remove_dir_all(root).unwrap();
+    REQUESTS.serve()
 }
 
 fn serve_one(Request { slot, launch, expires, seconds, what }: Request) -> Result<String, String> {

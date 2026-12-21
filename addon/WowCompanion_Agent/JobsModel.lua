@@ -1,9 +1,7 @@
--- The window's model of your messages, pure: no frames, no timers, no game
--- calls. Everything it needs comes in as `deps`, so tools/test_jobs.py runs it
--- under Lua 5.1 against thousands of random schedules (delivery reordered,
--- repeated, dropped) and checks its invariants (needs lupa). Jobs.lua draws from it.
+-- The window's model of your messages. Jobs.lua draws from it.
 --
--- Only Mail advances jobs. Stream previews belong to a known running leader.
+-- Only Mail advances jobs. A preview becomes visible when Mail confirms
+-- its conversation, leader and attempt.
 -- The design (docs/proposals/ledger.md, conversation-sync.md):
 -- * Job states are a join-semilattice: hearing < queued < running < an end,
 --   the first end wins. A message's state is taken only when it ranks higher.
@@ -34,11 +32,11 @@ local RETRY_MS, TRIES = 4000, 3
 -- Persist only Mail state, elapsed time and the player's cancel intent.
 local function saved(job)
 	return { slot = job.slot or "", state = job.state, asked = job.asked,
-		since = job.since, lead = job.lead, attempt = job.attempt }
+		since = job.since, lead = job.lead, attempt = job.attempt, through = job.through }
 end
 
 function M.new(deps)
-	local m = setmetatable({ deps = deps, jobs = {}, views = {} }, M)
+	local m = setmetatable({ deps = deps, jobs = {}, views = {}, pending = {} }, M)
 	-- both are saved tables the caller owns: a table made here would be lost at
 	-- the next reload, and every line in the mailbox applied again
 	local store = assert(deps.store, "JobsModel: no store")
@@ -81,17 +79,37 @@ local function drop(self, job)
 	if view and view.lead == job.lead and view.attempt == job.attempt then self.views[slot] = nil end
 end
 
+-- The same ledger position travels on Mail and Stream. Either can arrive first.
+local function advance(self, job, through)
+	if (through or 0) <= (job.through or 0) then return false end
+	job.through = through
+	self:save(job)
+	return true
+end
+
 function M:Preview(view)
 	if not view then
+		self.pending = {}
 		if not next(self.views) then return false end
 		self.views = {}
 		return true
 	end
 	local slot = view.slot
 	local job = self.jobs[view.lead]
-	-- a cancelled job shows nothing more from the press on (the player's rule, 2026-12-16)
-	if not job or job.state ~= "running" or job.cancel or job.slot ~= slot
-		or job.lead ~= job.id or job.attempt ~= view.attempt or not self:Heard() then return false end
+	if not self:Heard() or job and (job.slot ~= slot or job.cancel or RANK[job.state] == 3) then return false end
+	if not job or not job.attempt or view.attempt > job.attempt then
+		-- Stream can overtake the snapshot, including a Send now relaunch.
+		local pending = self.pending[view.lead]
+		if not pending or view.attempt > pending.attempt then
+			pending = { attempt = view.attempt }
+			self.pending[view.lead] = pending
+		end
+		if view.attempt == pending.attempt and newer(view, pending[view.kind]) then
+			pending[view.kind] = view
+		end
+		return false
+	end
+	if job.lead ~= job.id or job.attempt ~= view.attempt then return false end
 	local reply, activity = job.reply, self.views[slot]
 	if view.round < math.max(activity and activity.round or 0,
 		reply and reply.round or 0, job.details and job.details.round or 0) then return false end
@@ -99,21 +117,21 @@ function M:Preview(view)
 		if not newer(view, reply) then return false end
 		if activity and view.round > activity.round then self.views[slot] = nil end
 		job.reply = view
-		return true
+	else
+		if not newer(view, activity)
+			or job.details and view.round == job.details.round and view.revision < job.details.revision then return false end
+		if reply and view.round > reply.round then job.reply = nil end
+		view.received = self.deps.now()
+		self.views[slot] = view
+		-- Keep steps readable when the live headline expires.
+		if (view.total or 0) > 0 or (not job.details and (view.thought or "") ~= "") then
+			job.details = view
+		end
 	end
-	if not newer(view, activity)
-		or job.details and view.round == job.details.round and view.revision < job.details.revision then return false end
-	if reply and view.round > reply.round then job.reply = nil end
-	view.received = self.deps.now()
-	self.views[slot] = view
-	-- Keep steps readable when the live headline expires.
-	if (view.total or 0) > 0 or (not job.details and (view.thought or "") ~= "") then
-		job.details = view
-	end
-	return true
+	return true, advance(self, job, view.through)
 end
 
--- A new attempt advances a running job without changing its rank.
+-- A pickup moves the existing draft. Only a relaunch or terminal state retires it.
 function M:merge(entry)
 	local id, slot, state = entry.job, entry.slot, entry.state
 	local job = self.jobs[id]
@@ -122,7 +140,8 @@ function M:merge(entry)
 		if job.slot ~= slot or RANK[job.state] > RANK[state] then return false end
 		if RANK[job.state] == RANK[state] then
 			if state ~= "running" or not entry.attempt or job.lead and job.lead ~= entry.lead
-				or job.attempt and job.attempt >= entry.attempt then return false end
+				or job.attempt and job.attempt > entry.attempt then return false end
+			if job.attempt == entry.attempt then return advance(self, job, entry.through) end
 		end
 		if job.state == "running" then drop(self, job) end
 	else
@@ -132,8 +151,15 @@ function M:merge(entry)
 	if state ~= job.state and (state == "hearing" or state == "running") then job.since = self.deps.wall() end
 	job.state = state
 	if state == "running" then
-		job.lead, job.attempt = entry.lead, entry.attempt
+		job.lead, job.attempt, job.through = entry.lead, entry.attempt, entry.through
+		local pending = self.pending[id]
+		if pending and pending.attempt <= job.attempt then
+			self.pending[id] = nil
+			if pending.activity then self:Preview(pending.activity) end
+			if pending.draft then self:Preview(pending.draft) end
+		end
 	elseif RANK[state] == 3 then
+		self.pending[id] = nil
 		job.cancel, job.endedAt = nil, self.deps.now()
 	end
 	if state ~= "queued" then job.sending = nil end
@@ -183,6 +209,10 @@ function M:Prepare(inbox)
 		if n then
 			lines.above = lines.above or {}
 			lines[slot], lines.above[slot] = top, next(above) and above or nil
+			-- A committed answer can beat its terminal snapshot.
+			if inbox.job and inbox.who == "claude" then
+				self:merge({ slot = slot, job = inbox.job, state = "answered" })
+			end
 		end
 		self:changed(turn)
 	end
@@ -308,7 +338,7 @@ function M:Work(slot)
 			if job.slot == slot and (job.state == "hearing" or job.state == "running") then
 				away = away or { ids = {}, away = true }
 				away.ids[#away.ids + 1] = job.id
-				if job.id == job.lead then away.lead = job.id end
+				if job.id == job.lead then away.lead, away.through = job.id, job.through end
 			end
 		end
 		if away then table.sort(away.ids) end
@@ -321,7 +351,7 @@ function M:Work(slot)
 			work = work or { ids = {} }
 			work.ids[#work.ids + 1] = job.id
 			if not work.since or (job.since or 0) < work.since then work.since = job.since end
-			if job.lead == job.id then work.lead = job.id end
+			if job.lead == job.id then work.lead, work.through = job.id, job.through end
 		end
 	end
 	if work then

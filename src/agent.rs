@@ -456,7 +456,6 @@ pub(crate) mod execution {
         let line = crate::message::Line::new(slot, "claude", &answer.say);
         let look = answer.look && !answer.fresh && slot.is_empty();
         let attempt = run.attempt().ok_or_else(|| io::Error::other("no request for this turn"))?;
-        let ids = crate::turn::followups::acknowledged(run.job, attempt, answer.followups.as_deref());
         let cursor = agent::Conversation { thread: Some(completion.thread.clone()), ..state.clone() };
         let accepted = ledger::accept(
             ledger::Completion {
@@ -468,7 +467,7 @@ pub(crate) mod execution {
                 steps: answer.steps,
                 look,
                 fresh: answer.fresh,
-                ids: ids.as_deref().unwrap_or_default(),
+                receipt: answer.followups.as_deref(),
                 cursor,
             },
             || Ok(run.published()? && !leaving()),

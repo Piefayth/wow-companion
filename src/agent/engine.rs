@@ -804,20 +804,24 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         reflect.try_lock().unwrap();
     }
 
+    fn check_pickup(test: &str, marker: &str) {
+        let (out, own) = in_own_companion(test, &[]);
+        std::fs::remove_dir_all(own.root).unwrap();
+        assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains(marker),
+            "{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    }
+
     #[cfg(windows)]
     #[test]
     fn simultaneous_pickups_join_the_live_leader_once() {
-        let (out, own) = in_own_companion("agent::engine::tests::pickup_owner", &[]);
-        std::fs::remove_dir_all(own.root).unwrap();
-        assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("joined once"),
-            "{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        check_pickup("agent::engine::tests::pickup_owner", "joined once");
     }
 
     #[test]
     #[ignore = "private companion and ledger only"]
     fn pickup_owner() {
         if std::env::var_os(OWN).is_none() { return }
-        use crate::{jobs::Sender, ledger, message::{Line, State}, turn::{ROUND_ENV, draft, followups}};
+        use crate::{jobs::Sender, ledger, message::{Line, State}, turn::{ROUND_ENV, draft}};
         open_pickups();
         let submit = |words| ledger::submit(ledger::Submission::Automatic, "r1", Sender::Player, words).unwrap();
         let lead = submit("start");
@@ -832,8 +836,6 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         }
         let first = submit("change one");
         let ticket = submit("change two");
-        let dir = crate::runs::folder(lead).unwrap();
-        std::fs::create_dir_all(&dir).unwrap();
         let tool = || std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "agent::engine::tests::pickup_tool", "--ignored", "--nocapture"])
             .env(wow_companion_settings::AGENT_SLOT, "r1").env(draft::LAUNCH, draft::launch("r1", lead, 1))
@@ -848,17 +850,16 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         assert_eq!(outputs.iter().filter(|text| text.lines().any(|line| line == "RECEIVED")).count(), 1, "{outputs:?}");
         assert_eq!(outputs.iter().filter(|text| text.contains("change one") && text.contains("change two")).count(), 1);
         assert!(!String::from_utf8(tool().wait_with_output().unwrap().stdout).unwrap().contains("RECEIVED"));
+        assert_eq!(ledger::running_mail().1[0].int_of("through"), Some(3));
+        assert_eq!(ledger::position("r1", lead, 1), Some(3));
+        assert_eq!(ledger::position("r1", lead, 2), None);
+        assert_eq!(ledger::position("r2", lead, 1), None);
         let late = submit("too late");
         for id in [first, ticket] { assert_eq!(ledger::state("r1", id).unwrap(), State::Queued); }
         let receipt = outputs.iter().find_map(|text| text.split_once("set \"followups\" to \""))
             .and_then(|(_, rest)| rest.split('"').next()).unwrap();
         assert_eq!(receipt, format!("{lead}:1:{ticket}"));
-        assert!(followups::acknowledged(lead, 1, None).is_none());
-        assert!(followups::acknowledged(lead, 2, Some(receipt)).is_none());
-        assert!(followups::acknowledged(ticket, 1, Some(receipt)).is_none());
-        let ids = followups::acknowledged(lead, 1, Some(receipt)).unwrap();
-        assert_eq!(ids, [first, ticket]);
-        ledger::accept_fixture(Line::new("r1", "claude", "combined"), lead, &ids).unwrap().unwrap();
+        ledger::accept_fixture(Line::new("r1", "claude", "combined"), lead, Some(receipt)).unwrap().unwrap();
         for id in [lead, first, ticket] { assert_eq!(ledger::state("r1", id).unwrap(), State::Answered); }
         assert_eq!(ledger::state("r1", late).unwrap(), State::Queued);
         assert!(!crate::strip::authorized(&renew));
@@ -874,6 +875,66 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         if let Some((ticket, _)) = crate::turn::followups::notice() {
             let _ = crate::turn::followups::command(&ticket.to_string());
         }
+    }
+
+    #[test]
+    fn mcp_picks_up_only_the_ticketed_prefix() {
+        check_pickup("agent::engine::tests::mcp_pickup_owner", "prefix delivered");
+    }
+
+    #[test]
+    #[ignore = "ledger owner for the stdio pickup client"]
+    fn mcp_pickup_owner() {
+        if std::env::var_os(OWN).is_none() { return }
+        use crate::{jobs::Sender, ledger, message::{Line, State}, turn::{ROUND_ENV, draft}};
+        use std::{io::Write, process::{Command, Stdio}};
+        use serde_json::{Value, json};
+
+        open_pickups();
+        let submit = |words| ledger::submit(ledger::Submission::Automatic, "", Sender::Player, words).unwrap();
+        let lead = submit("start");
+        ledger::begin("").unwrap().unwrap();
+        let ticket = submit("add \"this\"\nline");
+        let later = submit("later");
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "agent::engine::tests::pickup_stdio", "--ignored", "--quiet", "--nocapture"])
+            .env(wow_companion_settings::AGENT_SLOT, "").env(draft::LAUNCH, draft::launch("", lead, 1))
+            .env(ROUND_ENV, "turn test")
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        for (id, key) in [999, ticket, ticket].into_iter().enumerate() {
+            let request = json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
+                "params":{"name":"pickup_followups","arguments":{"ticket":key.to_string()}}});
+            writeln!(child.stdin.as_mut().unwrap(), "{request}").unwrap();
+        }
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success());
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let replies: Vec<Value> = stdout.lines().filter(|line| line.starts_with('{'))
+            .map(|line| serde_json::from_str(line).unwrap()).collect();
+        assert_eq!(replies.len(), 3, "{stdout}");
+        for (id, reply) in replies.iter().enumerate() {
+            assert_eq!(reply["jsonrpc"], "2.0");
+            assert_eq!(reply["id"], id);
+            assert_eq!(reply["result"]["isError"], id != 1, "{reply}");
+        }
+        let text = replies[1]["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("add \"this\"\nline") && !text.contains("later") && text.ends_with("RECEIVED\n"));
+        let receipt = format!("{lead}:1:{ticket}");
+        assert!(text.contains(&format!("\"{receipt}\"")));
+        let saved = ledger::on_disk().unwrap();
+        assert_eq!(saved.mail().1[0].int_of("through"), Some(2));
+        for id in [ticket, later] { assert!(saved.jobs().contains(&(id, String::new(), State::Queued))); }
+        let answer = ledger::accept_fixture(Line::new("", "claude", "combined"), lead, Some(&receipt)).unwrap().unwrap();
+        assert_eq!(answer.line.through, Some(2));
+        assert_eq!(ledger::state("", ticket), Some(State::Answered));
+        assert_eq!(ledger::state("", later), Some(State::Queued));
+        println!("prefix delivered");
+    }
+
+    #[test]
+    #[ignore = "stdio client of the isolated ledger owner"]
+    fn pickup_stdio() {
+        if std::env::var_os(OWN).is_some() { crate::mcp::serve().unwrap(); }
     }
 
     #[cfg(windows)]
@@ -908,6 +969,7 @@ if (resume < 0) {
         let left: Vec<_> = runs::left().iter().filter_map(runs::Run::request).collect();
         let (errors, _) = ledger::open(&ui, true, &left, &Default::default(), outlet).unwrap();
         assert!(errors.is_empty());
+        crate::turn::followups::serve().unwrap();
     }
 
     fn start_pickup(slot: &str, session: &mut Session) -> crate::runs::Run {
@@ -949,6 +1011,7 @@ if (resume < 0) {
             execution::begin(&wow_companion_settings::made_dir().unwrap(), &mut session, |reply| {
                 assert_eq!(reply.line.text, "combined");
                 assert_eq!(reply.line.job, Some(lead));
+                assert_eq!(reply.line.through, Some(2));
                 for id in [lead, ticket] { assert_eq!(ledger::state(slot, id), Some(State::Answered)); }
                 delivered.set(delivered.get() + 1);
             }).unwrap();

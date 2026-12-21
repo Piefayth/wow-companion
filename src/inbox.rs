@@ -991,10 +991,10 @@ mod tests {
     #[test]
     fn the_inbox_carries_the_ledgers_lines_and_jobs_and_is_never_empty() {
         let line = ledger::Book::default().number(crate::message::Line::new("l1", "you", "hi")).msg();
-        let job = crate::wire::job(5, "l1", crate::message::State::Running, Some((5, 1)), Some("42"));
+        let job = crate::wire::job(5, "l1", crate::message::State::Running, Some((5, 1, Some(1))), Some("42"));
         assert_eq!(
             Writes::default().lua(&[line], &[job], None),
-            mail_fixture(0, 0, "{ },\nstate = { },\nlines = { { kind = \"line\", slot = \"l1\", n = 1, who = \"you\", text = \"hi\" } }, jobs = { { kind = \"job\", job = 5, slot = \"l1\", state = \"running\", lead = 5, attempt = 1, claim = \"42\" } }")
+            mail_fixture(0, 0, "{ },\nstate = { },\nlines = { { kind = \"line\", slot = \"l1\", n = 1, who = \"you\", text = \"hi\" } }, jobs = { { kind = \"job\", job = 5, slot = \"l1\", state = \"running\", lead = 5, attempt = 1, through = 1, claim = \"42\" } }")
         );
         let mut w = sent_in(&session(7, Some(1)), 3);
         for set in 0..bells::SETS {

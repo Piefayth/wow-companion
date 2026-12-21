@@ -664,6 +664,7 @@ mod tests {
     fn concurrent_drafts(dir: &std::path::Path) {
         let mut q = Queue::default();
         let mut v = wire::example(0);
+        v.through = Some(6);
         v.preview = "Growing 🚀\n".repeat(180);
         let panel = encoded(1, serde_json::json!({"title":"Live","sections":[
             {"kind":"facts","rows":[{"kind":"count","label":"Found","n":42}]},

@@ -15,8 +15,8 @@ local function deliver(e)
     e.kind,e.slot="log",""
     return LOG(e)
 end
-local function start(id,lead)
-    WC.Send("JOBS",{{kind="job",state="running",job=id,lead=lead or id,attempt=1,slot=""}})
+local function start(id,lead,through)
+    WC.Send("JOBS",{{kind="job",state="running",job=id,lead=lead or id,attempt=1,slot="",through=through}})
 end
 local function draft(id,n,text)
     STREAM({kind="activity",slot="",lead=id,attempt=1,round=0,revision=n,
@@ -35,7 +35,7 @@ local function queued(id,n,text)
     deliver({who="you",text=text,job=id,n=n})
 end
 queued(10,1,"first")
-start(10)
+start(10,nil,1)
 local live=t.live
 local height = t.height
 local refresh,place,markdown=WC.Jobs.Refresh,t.Place,t.Markdown
@@ -119,7 +119,8 @@ assert(not fs.edge and fs:GetAlpha()<1, "replacement inherited the append mask")
 live.toggle:Click("LeftButton")
 local inset, toggle = live.drawer, live.toggle
 assert(inset:IsVisible())
-for id=11,15 do queued(id,id-9,"later") end
+queued(15,2,"picked")
+for id=11,14 do queued(id,id-8,"later") end
 local stable
 for _,row in ipairs(t.rows) do if row.job==11 then stable=row end end
 frame(0.2)
@@ -140,7 +141,14 @@ draft(10,102,("More text "):rep(200))
 assert(offset==stable.y+3)
 STREAM({kind="panel",slot="",job=0,writer=0,rev=2,page=2,body={title="Second",to="item:1"}})
 assert(t.live==live)
--- Pickup leaves the player header plain without disturbing the next queued message.
+-- Pickup keeps the open drawer and the reader's place during an active edit.
+local details=assert(WC.Jobs.Model():Job(10).details)
+local queueY, heightAtPickup=stable.y, t.height
+start(10,nil,2)
+assert(stable.y==queueY and t.height==heightAtPickup, "pickup snapped the active edit")
+assert(t.live==live and live.drawer==inset and live.toggle==toggle and inset:IsVisible())
+assert(WC.Jobs.Model():Job(10).details==details and live.body.fs==fs and offset==stable.y+3)
+-- Joining the run clears only the picked message's queue controls.
 local function queueIcons(id)
     local count=0
     for _,b in ipairs(BUTTONS) do
@@ -151,10 +159,14 @@ end
 local picked
 for _,row in ipairs(t.rows) do if row.job==15 then picked=row end end
 assert(picked.status:find("queued") and queueIcons(15)==2)
-start(15,10)
+assert(picked.bottom<=live.head.y and live.line.bottom<=stable.y)
+start(15,10,2)
 assert(not picked.status and picked.fs:GetText()==picked.base and queueIcons(15)==0)
 assert(stable.status:find("queued") and queueIcons(11)==2 and t.live==live)
+local beforeEnd=stable.y
 local answer=final(10,7,15)
+assert(stable.y==beforeEnd, "the queue jumped before Mail delivered the final")
+answer.through=2
 deliver(answer)
 assert(not t.live and live.head.released and live.body.released and not t.batching and not CAPTION)
 assert(not toggle:IsVisible() and not inset:IsVisible())

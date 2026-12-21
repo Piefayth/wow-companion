@@ -26,6 +26,7 @@ fn record(fields: Fields, tag: Option<&str>, order: Option<(&str, &str, &str)>) 
     }
     if tag == Some("line") {
         out.push_str(r#",nil,function(t)
+        if t.through and (not t.job or t.through >= t.n or t.who == "you") then return false end
         if t.who == "reset" then return t.text == nil and t.job == nil end
         return t.text ~= nil
     end"#)
@@ -213,9 +214,14 @@ fn every_kind_round_trips_in_lua51() {
     let mut rng = Fuzz(1);
     for _ in 0..256 {
         for mut msg in samples(&mut rng) {
-            if let Message::Transcript(line) = &mut msg && line.text.is_none() {
-                line.who.0 = "reset".into();
-                line.job = None;
+            if let Message::Transcript(line) = &mut msg {
+                if line.text.is_none() {
+                    line.who.0 = "reset".into();
+                    line.job = None;
+                }
+                if line.job.is_none() || line.through.as_ref().is_some_and(|n| n.0 >= line.n.0) {
+                    line.through = None;
+                }
             }
             if let Message::Activity(a) = &mut msg {
                 a.total.0 = a.steps.0.len() as u64;

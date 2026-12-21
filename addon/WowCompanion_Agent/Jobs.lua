@@ -156,6 +156,8 @@ function WC.Jobs.PaintPreview(slot)
 	if not live or live.slot ~= slot then return end
 	local v = getModel() and model.views[slot]
 	local leader = model:Job(live.lead)
+	if leader and (leader.state ~= "running" or leader.through ~= live.through) then return end
+	if v and (not leader or v.lead ~= live.lead or v.attempt ~= leader.attempt) then return end
 	local details = leader and not leader.cancel and leader.details
 	local reply = leader and leader.reply
 	local body = reply and reply.text or ""
@@ -185,8 +187,10 @@ function WC.Jobs.PaintPreview(slot)
 end
 
 function WC.Jobs.Preview(view)
-	if not getModel() or not model:Preview(view) then return end
-	WC.Jobs.PaintPreview(view and view.slot or WowCompanion_ViewSlot())
+	if not getModel() then return end
+	local updated, moved = model:Preview(view)
+	if moved then model:changed()
+	elseif updated then WC.Jobs.PaintPreview(view and view.slot or WowCompanion_ViewSlot()) end
 end
 
 local hearXs = {}
@@ -195,13 +199,24 @@ local pairsPool = {}
 local function refresh(transcript, view)
 	transcript.clock = math.floor(GetTime() * 2)
 	local _, entry = model:Work(view)
+	local through = model:Through(view)
 	local live = transcript.live
-	if live and (live.slot ~= view or not entry or live.lead and entry.lead and live.lead ~= entry.lead) then
-		local word = live.slot == view and model:EndOf(live.ids)
-		transcript:EndLive(live, WORDS[word], not word or word == "answered" or word == "too late")
-		live = nil
+	-- Keep the old draft intact while waiting for a pickup's missing lines.
+	if entry and not entry.lead and not entry.away then entry = nil end
+	local same = live and live.slot == view and entry and live.lead == entry.lead
+	local ready = entry and (entry.through or 0) <= through
+	if not ready and not same then entry = nil end
+	if live and not same then
+		local word = live.slot == view and model:EndOf(live.lead and { live.lead } or live.ids)
+		-- The terminal snapshot retires controls. The matching line replaces
+		-- the draft in one layout, even if it arrives in a later publication.
+		local answered = word == "answered" or word == "too late"
+		if entry or not answered then
+			transcript:EndLive(live, WORDS[word], not word or answered)
+		end
 	end
-	transcript:AppendHistory(view)
+	transcript:AppendHistory(view, through)
+	live = transcript.live
 	local rows = {}
 	for _, row in ipairs(transcript.rows) do
 		local job = row.job and model:Job(row.job)
@@ -210,16 +225,8 @@ local function refresh(transcript, view)
 			paint(transcript, row, job)
 		end
 	end
-	-- the waiting line: hearing first (the newest thing), else the running request
-	-- only a clip still being heard has no line of its own yet: its X sits
-	-- on the waiting line; a request being worked on has it on its own line
-	-- the clips being heard in view, oldest first; drop ones whose words never
-	-- came (the PC drops a clip that held nothing, without a word)
+	-- Only clips still being heard have no transcript line of their own.
 	local heard = model:Hearing(view)
-	-- In the chat itself: the states are lines at the end of the conversation,
-	-- where the reply will appear: the agent working, then your next clip
-	-- being heard.
-	-- each state laid out as a message: the name and time as a header, what is happening under it
 	local ghosts = transcript.jobsGhosts
 	if not ghosts then
 		-- All pending turns are the player's. Their shared stone fills
@@ -250,8 +257,10 @@ local function refresh(transcript, view)
 	local stamp = "  |cff5c6370" .. date("%H:%M") .. "|r"
 	if entry then
 		if not live then
-			live = transcript:AddLive("", "")
+			live = transcript:AddLive("", "", entry.through)
 			live.slot, live.stamp = view, stamp
+		elseif ready and live.through ~= entry.through then
+			transcript:AdvanceLive(live, entry.through)
 		end
 		local label = WC.AgentStore.EngineLabel(view)
 		local header = "|cffffd100" .. label .. "|r" .. live.stamp
@@ -343,13 +352,9 @@ local function refresh(transcript, view)
 			pair.go:SetShown(runningThere and not job.sending)
 		end
 	end
-	-- The live header owns its X, even if the original request has scrolled out of history.
-	local running
-	for _, job in ipairs(list) do
-		if job.slot == view and job.state == "running" and not job.cancel then running = job end
-	end
 	if live then
-		transcript:SetCancel(live.head, running, heard, function()
+		local leader = entry and model:Job(live.lead)
+		transcript:SetCancel(live.head, leader and not leader.cancel and leader, heard, function()
 			return icon(transcript.content, "cancel", CANCEL or "Cancel", cancel)
 		end)
 	end

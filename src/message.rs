@@ -209,6 +209,9 @@ pub(crate) struct Line {
     pub(crate) who: String,
     pub(crate) text: String,
     pub(crate) job: Option<u64>,
+    /// A reply occupies the gap after this ledger line, even if more requests arrived.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) through: Option<u64>,
 }
 
 impl Line {
@@ -219,6 +222,7 @@ impl Line {
             who: who.to_string(),
             text: text.to_string(),
             job: None,
+            through: None,
         }
     }
 

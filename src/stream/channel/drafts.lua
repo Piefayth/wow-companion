@@ -1,14 +1,16 @@
 assert(start(1,1)) calibrated() play(true) play(true) drain(1)
 local panel
 local model = WC.JobsModel.new({store={},lines={},now=GetTime,wall=time,heard=function() return true end,command=function() end})
-model:Mail({{kind="job",job=42,state="running",slot="",lead=42,attempt=1}})
+model:Mail({{kind="job",job=42,state="running",slot="",lead=42,attempt=1,through=5}})
 for _,v in ipairs(views) do
     if v.kind == "panel" then
         panel = v.body
     else
+        assert(v.through==6)
         assert(model:Preview(v))
     end
 end
+assert(model:Job(42).through==6 and model.store.jobs[42].through==6)
 assert(model.views[""].caption=="Hi" and model:Job(42).reply.text==expected)
 assert(panel.title=="Live" and panel.sections[1].rows[1].n==42 and #panel.sections[2].entries[1].label==1500)
 assert(not model.store.jobs[42].reply and not model.store.jobs[42].details)
