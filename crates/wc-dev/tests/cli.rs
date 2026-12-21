@@ -2,7 +2,80 @@
 extern crate wc_tickets;
 
 mod common;
+#[path = "../../../.orch/src/steps.rs"]
+mod steps;
 use std::{fs, path::Path, process::Command};
+
+#[test]
+fn landed_steps_follow_all_changed_paths() {
+    use serde_json::json;
+    let plan = |changed: &[&str]| steps::plan(&json!({"request": "landed", "changed": changed}));
+    let checkout = json!({"name": "checkout", "needs": ["windows"]});
+    let addons = json!({"name": "addons", "needs": ["windows"]});
+    assert_eq!(plan(&[]), json!({"steps": [checkout]}));
+    assert_eq!(plan(&["addons/a", "docs/addon/b"]), json!({"steps": [checkout]}));
+    assert_eq!(plan(&["src/main.rs", "addon/A/file.lua", "addon/B/b"]), json!({"steps": [checkout, addons]}));
+}
+
+#[test]
+fn landed_checkout_fast_forwards_and_rebuilds_only_when_safe() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let landed = temp.path().join("landed");
+    let player = temp.path().join("player checkout");
+    let git = |dir: &Path, args: &[&str]| {
+        let out = Command::new("git").current_dir(dir)
+            .args(["-c", "user.email=test@example.org", "-c", "user.name=test", "-c", "core.autocrlf=false"])
+            .args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
+    };
+    let head = |dir: &Path| git(dir, &["rev-parse", "HEAD"]);
+    fs::create_dir_all(landed.join("crates/wc-dev"))?;
+    git(&landed, &["init", "-q", "-b", wc_landing::SHARED_BASE]);
+    // The scratch project's bootstrap records which tree it built. Run the actual landed wc-dev.
+    fs::write(landed.join("crates/wc-dev/bootstrap.ps1"), "git rev-parse HEAD | Add-Content -Encoding ascii builds\n")?;
+    fs::write(landed.join("file"), "before")?;
+    git(&landed, &["add", "."]);
+    git(&landed, &["commit", "-qm", "base"]);
+    git(temp.path(), &["clone", "-q", "landed", "player checkout"]);
+    git(temp.path(), &["clone", "-q", "landed", "diverged"]);
+    let diverged = temp.path().join("diverged");
+    git(&diverged, &["commit", "--allow-empty", "-qm", "own commit"]);
+    fs::write(landed.join("file"), "after")?;
+    git(&landed, &["commit", "-qam", "landed"]);
+    let bin = landed.join("crates/wc-dev/target/bin");
+    fs::create_dir_all(&bin)?;
+    fs::copy(env!("CARGO_BIN_EXE_wc-dev"), bin.join("wc-dev.exe"))?;
+
+    let hook = ".git/hooks/reference-transaction";
+    let old = "#!/bin/sh\nexit 1\n";
+    fs::write(player.join("file"), "my edit")?;
+    for dir in [&player, &diverged] {
+        fs::write(dir.join(hook), old)?;
+        let before = head(dir);
+        let index = git(dir, &["write-tree"]);
+        let objects = git(dir, &["count-objects", "-v"]);
+        let file = fs::read(dir.join("file"))?;
+        assert!(!steps::checkout(&landed, dir));
+        assert_eq!(head(dir), before);
+        assert_eq!(git(dir, &["write-tree"]), index);
+        assert_eq!(git(dir, &["count-objects", "-v"]), objects);
+        assert_eq!(fs::read(dir.join("file"))?, file);
+        assert_eq!(fs::read_to_string(dir.join(hook))?, old);
+        assert!(!dir.join("builds").exists());
+    }
+
+    git(&player, &["restore", "file"]);
+    let target = head(&landed);
+    for count in 1..=2 {
+        assert!(steps::checkout(&landed, &player));
+        assert_eq!(head(&player), target);
+        assert_eq!(fs::read_to_string(player.join("file"))?, "after");
+        assert!(fs::read_to_string(player.join(hook))?.ends_with(&wc_landing::hook()));
+        assert_eq!(fs::read_to_string(player.join("builds"))?.lines().collect::<Vec<_>>(), vec![&target; count]);
+    }
+    Ok(())
+}
 
 #[test]
 fn refuses_to_run_under_a_companion_tool() {

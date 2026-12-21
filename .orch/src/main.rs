@@ -1,7 +1,7 @@
-//! WoW Companion's driver for orch: what agents are told and how their changes are checked.
-//! With no argument it answers a worker's question on standard input. As `check <step>` it
-//! runs that step in a checkout of the change, whose parent is the base. As `prepare` it
-//! readies a checkout for its own tools.
+//! WoW Companion's driver for orch. Answer questions on stdin, prepare a worker's
+//! checkout or run one check or post-landing step from the supplied commit.
+
+mod steps;
 
 use std::collections::BTreeSet;
 use std::env;
@@ -9,6 +9,7 @@ use std::path::Path;
 use std::process::{Command, ExitCode};
 
 use serde_json::{Value, json};
+use steps::run;
 
 /// What a worker checks its change for, and a reviewer rejects it for.
 const BAR: &str = "bugs, out-of-scope additions (features, refactors, or test suites outside the \
@@ -42,13 +43,38 @@ fn main() -> ExitCode {
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["check", "lint"] => lint(),
         ["check", "tests"] => tests(),
-        ["prepare"] => if prepare() { ExitCode::SUCCESS } else { ExitCode::FAILURE },
+        ["prepare"] => status(prepare()),
+        ["check", "checkout"] => player(steps::checkout),
+        ["check", "addons"] => player(install),
         ref other if !other.is_empty() => panic!("no such command: {other:?}"),
         _ => {
             println!("{}", answer(&serde_json::from_reader(std::io::stdin()).expect("a question")));
             ExitCode::SUCCESS
         }
     }
+}
+
+fn status(ok: bool) -> ExitCode {
+    if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+fn player(step: fn(&Path, &Path) -> bool) -> ExitCode {
+    let checkout = env::var_os("WOW_COMPANION_CHECKOUT").map(std::path::PathBuf::from);
+    let Some(root) = checkout.filter(|dir| dir.is_absolute() && dir.join(".git").exists()) else {
+        eprintln!("Set WOW_COMPANION_CHECKOUT to the absolute path of the player's Git checkout");
+        return ExitCode::FAILURE;
+    };
+    status(step(&env::current_dir().expect("the landed checkout"), &root))
+}
+
+fn install(landed: &Path, root: &Path) -> bool {
+    let target = commit(landed, "HEAD");
+    if target.is_empty() || commit(root, "HEAD") != target
+        || !run(Command::new("git").current_dir(root).args(["diff", "--quiet", "HEAD", "--"])) {
+        eprintln!("The player's checkout must be clean at {target} before installing addons");
+        return false;
+    }
+    run(steps::wc_dev(root).arg("install"))
 }
 
 fn own() -> std::path::PathBuf {
@@ -65,11 +91,7 @@ fn answer(question: &Value) -> Value {
             json!({"prompt": format!("{}{BAR}.\n{asked}{failed}", WORK.replace("PREPARE", &format!("\"{}\" prepare", own().display())))})
         }
         Some("review") => json!({"prompt": format!("{REVIEW}{BAR}.\n{asked}")}),
-        // `wc-dev verify` picks the suites a change needs itself.
-        Some("plan") => {
-            let steps = ["lint", "tests"].map(|name| json!({"name": name, "needs": ["windows"]}));
-            json!({"steps": steps})
-        }
+        Some("plan" | "landed") => steps::plan(question),
         Some("check") => json!({"command": [own(), "check", question["step"]], "base_broken": BASE_BROKEN}),
         other => panic!("no such request: {other:?}"),
     }
@@ -89,7 +111,7 @@ fn tests() -> ExitCode {
     if !prepare() {
         return ExitCode::FAILURE;
     }
-    let (base, head) = (commit("HEAD^"), commit("HEAD"));
+    let (base, head) = (commit(Path::new("."), "HEAD^"), commit(Path::new("."), "HEAD"));
     if wc_dev(&["verify", "--changed", "--base", &base, "--head", &head], Some(&receipt)) {
         return ExitCode::SUCCESS;
     }
@@ -152,15 +174,12 @@ fn tools() -> bool {
             && git(&["init", "--quiet"])
             && git(&["fetch", "--quiet", "--depth", "1", "https://github.com/Gethe/wow-ui-source", UI_SOURCE])
     };
-    (have() || fetch()) && git(&["checkout", "--quiet", "--detach", UI_SOURCE]) && run(Command::new("powershell").args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "crates/wc-dev/bootstrap.ps1"]))
+    (have() || fetch()) && git(&["checkout", "--quiet", "--detach", UI_SOURCE]) && steps::bootstrap(Path::new("."))
 }
 
-/// Runs the checkout's wc-dev, which its own tools find first too.
 fn wc_dev(args: &[&str], receipt: Option<&Path>) -> bool {
-    let tools = env::current_dir().expect("a checkout").join("crates/wc-dev/target/bin");
-    let path = env::join_paths([tools.clone()].into_iter().chain(env::split_paths(&env::var_os("PATH").unwrap_or_default()))).expect("a path");
-    let mut command = Command::new(tools.join("wc-dev.exe"));
-    command.args(args).env("PATH", path);
+    let mut command = steps::wc_dev(&env::current_dir().expect("a checkout"));
+    command.args(args);
     if let Some(receipt) = receipt {
         // An earlier one must not speak for this run.
         let _ = std::fs::remove_file(receipt);
@@ -170,12 +189,8 @@ fn wc_dev(args: &[&str], receipt: Option<&Path>) -> bool {
     run(&mut command)
 }
 
-fn run(command: &mut Command) -> bool {
-    command.status().is_ok_and(|status| status.success())
-}
-
-fn commit(name: &str) -> String {
-    let out = Command::new("git").args(["rev-parse", name]).output().expect("git runs");
+fn commit(dir: &Path, name: &str) -> String {
+    let out = Command::new("git").current_dir(dir).args(["rev-parse", "--verify", name]).output().expect("git runs");
     String::from_utf8(out.stdout).expect("a commit id").trim().to_owned()
 }
 

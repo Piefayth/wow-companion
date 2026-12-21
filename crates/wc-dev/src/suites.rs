@@ -2,6 +2,7 @@
 use crate::{graph::Set, source};
 use anyhow::Result;
 use std::path::Path;
+use wc_landing::SHARED_BASE;
 
 pub const BINARY: &str = "cargo build --locked --bin wow-companion";
 pub const LINT: &str = "wc-dev lint";
@@ -228,8 +229,6 @@ pub const PREBUILT: [(&str, &str); 2] = [
     ("WC_WOWSIM_EXE", WOWSIM_EXE),
     (COMPANION_EXE, COMPANION_PATH),
 ];
-
-pub const SHARED_BASE: &str = "probe-windows-findings";
 
 /// Resolve the comparison base commit for `--changed` / `--git` / `--base`.
 /// Explicit `--base <rev>` uses `merge-base(HEAD, <rev>)` (failing if invalid).

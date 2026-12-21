@@ -210,8 +210,10 @@ enum Command {
     ApiSurface { #[arg(long)] refresh: bool },
     /// Claude Code PreToolUse guardrail on stdin (blocks sleep/poll loops, bare cargo, destructive player/ deletes).
     GuardHook,
-    /// Install the shared Git reference-transaction hook reserving base updates for wc-orch.
+    /// Install the shared Git hook reserving base updates for orch and wc-orch.
     InstallHooks,
+    /// Fast-forward the player's checkout to this landed commit for orch.
+    Land { checkout: std::path::PathBuf },
     /// Install the player's bundle: `wc-dev companion`, then `wow-companion install`.
     Install,
 }
@@ -396,7 +398,11 @@ fn run() -> Result<bool> {
         Command::Coverage { action } => return coverage::execute(action),
         Command::GuardHook => std::process::exit(guard_hook::run()?),
         Command::InstallHooks => {
-            guard_hook::install_git_hook(&std::env::current_dir()?, suites::SHARED_BASE)?;
+            guard_hook::install_git_hook(&std::env::current_dir()?)?;
+            return Ok(true);
+        }
+        Command::Land { checkout } => {
+            guard_hook::land(&std::env::current_dir()?, &checkout)?;
             return Ok(true);
         }
         Command::Install => {

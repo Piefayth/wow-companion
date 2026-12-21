@@ -22,7 +22,9 @@ to resume or revise a card and `wc-orch stop <id>` to park it. If the stack is
 stopped, tell Sean so he can start it from a normal shell or sign in again.
 
 Build only in a developer checkout. Install only authorized, committed changes
-from the main checkout with `wc-dev install`. Reload the UI or restart the game
+from the main checkout. After landing, orch fast-forwards the player's
+checkout and rebuilds its tools. If anything under `addon/` changed, orch runs
+`wc-dev install` there, even with the game open. Reload the UI or restart the game
 for new folders. Run `target/companion/wow-companion.exe restart` to switch the
 running companion while keeping the conversation.
 
