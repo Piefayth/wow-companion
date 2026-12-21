@@ -1,35 +1,48 @@
-//! The Git reference transaction that wc-dev guards and wc-orch prepares.
-use anyhow::{Result, ensure};
+//! Each orchestrator authorizes one exact Git reference transaction.
 use std::process::Command;
 
-const ACTION: &str = "GIT_REFLOG_ACTION";
+pub const SHARED_BASE: &str = "probe-windows-findings";
 
-fn action(reference: &str, from: &str, to: &str) -> String {
-    format!("wc-orch land {from} {to} {reference}")
+const ACTION: &str = "GIT_REFLOG_ACTION";
+const WC_ORCH: &str = "wc-orch";
+const ORCH: &str = "orch";
+
+fn action(who: &str, reference: &str, from: &str, to: &str) -> String {
+    format!("{who} land {from} {to} {reference}")
 }
 
 /// Shell body for Git's reference-transaction hook.
-pub fn hook(base: &str) -> Result<String> {
-    ensure!(
-        !base.is_empty() && !base.contains(['\'', '\n', '\r']),
-        "invalid base branch name: {base:?}"
-    );
-    let expected = action("$ref", "$old", "$new");
-    Ok(format!(r#"[ "$1" = prepared ] || exit 0
+pub fn hook() -> String {
+    let [wc_orch, orch] = [WC_ORCH, ORCH].map(|who| action(who, "$ref", "$old", "$new"));
+    format!(r#"[ "$1" = prepared ] || exit 0
 while read -r old new ref; do
-    [ "$ref" = 'refs/heads/{base}' ] || continue
+    [ "$ref" = 'refs/heads/{SHARED_BASE}' ] || continue
     [ "$old" = "$new" ] && continue
-    [ "${ACTION}" = "{expected}" ] && continue
-    echo "Refused: only wc-orch may update $ref. Use wc-orch enqueue." >&2
+    case "${ACTION}" in
+        "{wc_orch}"|"{orch}") continue ;;
+    esac
+    echo "Refused: only {ORCH} and {WC_ORCH} may update $ref. Use {WC_ORCH} enqueue." >&2
     exit 1
 done
-"#))
+"#)
 }
 
-/// Authorize exactly this ref update in the landing child.
-pub fn command(reference: &str, from: &str, to: &str, checked_out: bool) -> Command {
+fn authorized(who: &str, reference: &str, from: &str, to: &str) -> Command {
     let mut git = Command::new("git");
-    git.env(ACTION, action(reference, from, to));
+    git.env(ACTION, action(who, reference, from, to));
+    git
+}
+
+/// orch advances the player's checked-out branch without stashing or overwriting ignored files.
+pub fn orch(reference: &str, from: &str, to: &str) -> Command {
+    let mut git = authorized(ORCH, reference, from, to);
+    git.args(["merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "-q", to]);
+    git
+}
+
+/// wc-orch also lands on a base that isn't checked out.
+pub fn command(reference: &str, from: &str, to: &str, checked_out: bool) -> Command {
+    let mut git = authorized(WC_ORCH, reference, from, to);
     if checked_out {
         git.args(["merge", "--ff-only", "-q", to]);
     } else {

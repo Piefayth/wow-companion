@@ -371,8 +371,7 @@ fn changed_paths_defaults_to_shared_merge_base_and_plans_from_impact() -> Result
         "-qm",
         "base",
     ])?;
-    // Create the shared base branch and commit a feature change on top.
-    git(&["branch", suites::SHARED_BASE])?;
+    git(&["branch", wc_landing::SHARED_BASE])?;
     git(&["checkout", "-qb", "feature"])?;
     fs::write(tmp.0.join("CLAUDE.md"), "# docs\n")?;
     git(&["add", "CLAUDE.md"])?;
@@ -385,7 +384,7 @@ fn changed_paths_defaults_to_shared_merge_base_and_plans_from_impact() -> Result
         "-qm",
         "feature commit",
     ])?;
-    // Even with a clean working tree, default base is merge-base with probe-windows-findings.
+    // The default comparison includes committed changes since the shared base.
     let (_base, committed_paths) = suites::changed_paths(&tmp.0, None, None)?;
     assert_eq!(committed_paths, set("CLAUDE.md"));
 
