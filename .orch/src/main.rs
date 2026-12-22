@@ -1,6 +1,6 @@
-//! WoW Companion's driver for orch. Answer questions on stdin, prepare a worker's
-//! checkout or run one check or post-landing step from the supplied commit.
+//! Answer orch on stdin and run its checks, deployments and status queries.
 
+mod addon;
 mod steps;
 
 use std::env;
@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::{Command, ExitCode};
 
 use serde_json::{Value, json};
-use steps::{commit, run};
+use steps::{commit, own, run};
 
 /// What a worker checks its change for, and a reviewer rejects it for.
 const BAR: &str = "bugs, out-of-scope additions (features, refactors, or test suites outside the \
@@ -44,6 +44,17 @@ fn main() -> ExitCode {
         ["prepare"] => status(tools() && build()),
         ["check", "checkout"] => player(steps::checkout),
         ["check", "addons"] => player(install),
+        ["deploy"] => player(|landed, root| steps::checkout(landed, root) && install(landed, root)),
+        ["status"] => match addon::status() {
+            Ok(report) => {
+                println!("{report}");
+                ExitCode::SUCCESS
+            }
+            Err(err) => {
+                eprintln!("Cannot read addon status: {err}");
+                ExitCode::FAILURE
+            }
+        },
         ref other if !other.is_empty() => panic!("no such command: {other:?}"),
         _ => {
             println!("{}", answer(&serde_json::from_reader(std::io::stdin()).expect("a question")));
@@ -75,10 +86,6 @@ fn install(landed: &Path, root: &Path) -> bool {
     run(steps::wc_dev(root).arg("install"))
 }
 
-fn own() -> std::path::PathBuf {
-    env::current_exe().expect("its own path")
-}
-
 fn answer(question: &Value) -> Value {
     let section = |title: &str, text: &Value| text.as_str().map_or(String::new(), |text| format!("\n## {title}\n\n{text}\n"));
     let asked = section("The task", &question["task"]) + &section("What the player added since, which outranks the task", &question["feedback"]);
@@ -89,9 +96,8 @@ fn answer(question: &Value) -> Value {
             json!({"prompt": format!("{}{BAR}.\n{asked}{failed}", WORK.replace("PREPARE", &format!("\"{}\" prepare", own().display())))})
         }
         Some("review") => json!({"prompt": format!("{REVIEW}{BAR}.\n{asked}")}),
-        Some("plan" | "landed") => steps::plan(question),
         Some("check") => json!({"command": [own(), "check", question["step"]], "base_broken": BASE_BROKEN}),
-        other => panic!("no such request: {other:?}"),
+        _ => steps::plan(question),
     }
 }
 

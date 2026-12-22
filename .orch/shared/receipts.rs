@@ -1,32 +1,49 @@
 //! A receipt binds the digest we verified to the installed file's identity and OS change record.
-//! Written under the install lock. Neither source timestamps nor the build stamp authorize a hit.
+//! Only the installer saves receipts. On a miss both readers check the bytes.
 use ring::digest;
 use std::{collections::HashSet, fs, io::{self, Read}, path::Path};
 
+pub(super) const CACHE: &str = "install.receipts";
+pub(super) type Hash = [u8; 32];
+
+/// The initial Modules.lua contributes to the build, but can change during play.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) enum Content {
+    Fixed(Hash),
+    Live(Option<Hash>),
+}
+
+pub(super) type Entry = (std::path::PathBuf, Content);
+
 #[derive(Default)]
 pub(super) struct Receipts {
-    previous: HashSet<[u8; 32]>,
+    previous: HashSet<Hash>,
     current: Vec<u8>,
+}
+
+impl AsRef<[u8]> for Receipts {
+    fn as_ref(&self) -> &[u8] { &self.current }
 }
 
 impl Receipts {
     pub(super) fn load(path: &Path) -> Self {
         let bytes = fs::read(path).unwrap_or_default();
         Self {
-            previous: bytes.chunks_exact(32).map(|chunk| chunk.try_into().unwrap()).collect(),
+            previous: bytes.chunks_exact(size_of::<Hash>()).map(|chunk| chunk.try_into().unwrap()).collect(),
             current: Vec::new(),
         }
     }
 
-    pub(super) fn save(self, path: &Path) -> io::Result<()> {
-        super::write_changed(path, &self.current)
-    }
-
-    pub(super) fn matches(&mut self, path: &Path, expected: digest::Digest) -> io::Result<bool> {
+    pub(super) fn matches(&mut self, path: &Path, expected: Hash) -> io::Result<bool> {
         let mut options = fs::File::options();
         options.read(true);
         #[cfg(windows)]
-        std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, windows::Win32::Storage::FileSystem::FILE_SHARE_READ.0);
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ};
+            // Keep these bytes stable while allowing an install to replace the path.
+            options.share_mode((FILE_SHARE_READ | FILE_SHARE_DELETE).0);
+        }
         let mut file = match options.open(path) {
             Ok(file) => file,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -50,7 +67,7 @@ impl Receipts {
 }
 
 #[cfg(windows)]
-fn receipt(file: &fs::File, expected: digest::Digest) -> Option<[u8; 32]> {
+fn receipt(file: &fs::File, expected: Hash) -> Option<Hash> {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::{Foundation::HANDLE, Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
@@ -76,6 +93,6 @@ fn receipt(file: &fs::File, expected: digest::Digest) -> Option<[u8; 32]> {
 }
 
 #[cfg(not(windows))]
-fn receipt(_: &fs::File, _: digest::Digest) -> Option<[u8; 32]> {
+fn receipt(_: &fs::File, _: Hash) -> Option<Hash> {
     None
 }

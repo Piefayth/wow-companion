@@ -80,6 +80,20 @@ fn landed_steps_follow_all_changed_paths() {
 }
 
 #[test]
+fn addon_deployment_always_updates_the_checkout_and_selects_installs() {
+    use serde_json::json;
+    let driver = std::env::current_exe().unwrap();
+    assert_eq!(steps::plan(&json!({"request":"deployments"})),
+        json!({"deployments":[{"name":"addon","needs":["windows"],"deployable":true}]}));
+    assert_eq!(steps::plan(&json!({"request":"status","name":"addon"})),
+        json!({"command":[driver, "status"]}));
+    let deploy = |changed: &[&str]| steps::plan(&json!({"request":"deploy","name":"addon","changed":changed}));
+    assert_eq!(deploy(&[]), json!({"command":[driver, "deploy"]}));
+    assert_eq!(deploy(&["addons/a", "docs/addon/b"]), json!({"command":[driver, "check", "checkout"]}));
+    assert_eq!(deploy(&["src/main.rs", "addon/A/file.lua"]), json!({"command":[driver, "deploy"]}));
+}
+
+#[test]
 fn landed_checkout_fast_forwards_and_rebuilds_only_when_safe() -> anyhow::Result<()> {
     let temp = tempfile::tempdir()?;
     let landed = temp.path().join("landed");

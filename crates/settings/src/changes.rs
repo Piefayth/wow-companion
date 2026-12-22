@@ -122,15 +122,15 @@ impl Install {
     }
 
     fn clear_stage(&self) -> io::Result<()> {
-        if plain(&self.stage)? && marked(&self.stage)? {
+        if !plain(&self.stage)? { return Ok(()) }
+        if marked(&self.stage)? {
             let tree = self.stage.join("tree");
             if plain(&tree)? { check_tree(&tree)?; fs::remove_dir_all(tree)?; }
             fs::remove_file(self.stage.join(OWNER))?;
-            fs::remove_dir(&self.stage)?;
-        } else if self.stage.try_exists()? {
-            return Err(io::Error::other(format!("Unowned staging folder {}", self.stage.display())));
         }
-        Ok(())
+        // A stop on either side of the marker can leave an empty directory.
+        // remove_dir refuses any unmarked contents.
+        fs::remove_dir(&self.stage)
     }
 
     fn stage(&self) -> io::Result<PathBuf> {
@@ -399,9 +399,15 @@ mod tests {
     fn install_removes_the_ledger_folders_it_no_longer_writes() {
         let root = std::env::temp_dir().join(format!("wc-retire-{}", std::process::id()));
         let addons = root.join("Interface").join("AddOns");
-        for folder in ["Polestar"] {
-            fs::create_dir_all(addons.join(folder)).unwrap();
-        }
+        let stage = addons.join(OWNER);
+        fs::create_dir_all(addons.join("Polestar")).unwrap();
+        fs::create_dir(&stage).unwrap();
+        let foreign = stage.join("other");
+        fs::write(&foreign, "untouched").unwrap();
+        assert!(Install::open_in(&addons, &root, &[]).is_err());
+        assert_eq!(fs::read_to_string(&foreign).unwrap(), "untouched");
+        fs::remove_file(foreign).unwrap();
+        // Stopped between making the staging directory and marking it.
         let install = Install::open_in(&addons, &root, &[]).unwrap();
         let kept = install.claim("WowCompanion").unwrap();
         let retired = install.claim("WowCompanion_Wheel").unwrap();

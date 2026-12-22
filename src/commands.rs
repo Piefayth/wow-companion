@@ -53,7 +53,8 @@ const COMMANDS: &[Command] = &[
             if settings.get("agent") != Some(wow_companion_settings::AGENT_OFF)
                 && let Some(path) = settings.get("addons")
             {
-                crate::stream::maintain(Path::new(path))?;
+                let addons = Path::new(path);
+                crate::stream::maintain(addons, || context::stream_build(addons))?;
             }
             Ok(())
         })

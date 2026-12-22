@@ -270,7 +270,7 @@ struct Root {
 }
 
 impl Root {
-    fn open(addons: &Path, data: &Path) -> io::Result<Self> {
+    fn open(addons: &Path, data: &Path, build: impl FnOnce() -> io::Result<String>) -> io::Result<Self> {
         let link = addons.join(LINK);
         let signals = link.join("Signals");
         for p in link.ancestors().chain([signals.as_path(), data]) {
@@ -278,7 +278,7 @@ impl Root {
                 ntfs::plain(p)?
             }
         }
-        context::stream_build(addons)?;
+        build()?;
         let locks = [
             ntfs::lock(&signals.join("stream.lock"))?,
             ntfs::lock(&data.join("stream.lock"))?,
@@ -311,8 +311,9 @@ impl Root {
         self.signals.join(bells::stream_name(j))
     }
 
-    fn provision(&self, closed: impl Fn() -> io::Result<()>) -> io::Result<()> {
+    fn provision(&self, build: impl Fn() -> io::Result<String>, closed: impl Fn() -> io::Result<()>) -> io::Result<()> {
         closed()?;
+        let current = build()?;
         if !self.stream.try_exists()? {
             fs::create_dir(&self.stream)?;
         }
@@ -342,7 +343,7 @@ impl Root {
         let mut state = State {
             v: crate::wire::VERSION,
             install,
-            build: context::stream_build(&self.addons)?,
+            build: current,
             generation,
             capacity: CAPACITY,
             owner: None,
@@ -358,7 +359,6 @@ impl Root {
         state.save(&self.journal)?;
         if stage.try_exists()? {
             ntfs::plain(&stage)?;
-            require(stage.join(OWNER).is_file(), "foreign stream staging path")?;
             retry_closed(&stage, "clear stage", &closed, || remove_tree(&stage))?;
         }
         fs::create_dir(&stage)?;
@@ -425,7 +425,7 @@ impl Root {
             retry_closed(&stage, "remove retired bank", &closed, || remove_tree(&stage))?;
         }
         require(
-            context::stream_build(&self.addons)? == state.build && self.install()? == state.install,
+            build()? == state.build && self.install()? == state.install,
             "install changed while provisioning",
         )?;
         closed()?;
@@ -434,7 +434,7 @@ impl Root {
     }
 }
 
-pub fn maintain(addons: &Path) -> io::Result<()> {
+pub fn maintain(addons: &Path, build: impl Fn() -> io::Result<String>) -> io::Result<()> {
     let closed = || {
         require(
             game::client(addons)?.is_none(),
@@ -444,7 +444,7 @@ pub fn maintain(addons: &Path) -> io::Result<()> {
     if closed().is_err() {
         return Ok(());
     }
-    Root::open(addons, &wow_companion_settings::made_dir()?)?.provision(closed)
+    Root::open(addons, &wow_companion_settings::made_dir()?, &build)?.provision(build, closed)
 }
 
 fn retry_closed(
@@ -479,6 +479,10 @@ fn retry_closed(
 }
 
 fn remove_tree(dir: &Path) -> io::Result<()> {
+    // A stop before marking or after unmarking leaves only an empty folder.
+    let marker = dir.join(OWNER);
+    if !marker.try_exists()? { return fs::remove_dir(dir); }
+    require(marker.is_file(), "foreign stream staging path")?;
     let bank = dir.join("Bank");
     if bank.is_dir() {
         let files: Vec<PathBuf> = fs::read_dir(&bank)?
@@ -508,8 +512,14 @@ fn remove_tree(dir: &Path) -> io::Result<()> {
                 Ok(())
             })?;
         }
+        fs::remove_dir(bank)?;
     }
-    fs::remove_dir_all(dir)
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_name() != OWNER { fs::remove_file(entry.path())?; }
+    }
+    fs::remove_file(marker)?;
+    fs::remove_dir(dir)
 }
 
 fn slot(bank: &Path, n: u16) -> PathBuf {
@@ -541,7 +551,7 @@ impl Bank {
         ] {
             ntfs::plain(&p)?;
         }
-        let root = Root::open(addons, &data)?;
+        let root = Root::open(addons, &data, || context::stream_build(addons))?;
         let (account, pid, created) = Session::now(addons)?.owner(addons)?;
         require(game::supported(addons)?, "unsupported client build")?;
         Self::bind(root, account, pid, created)
@@ -701,16 +711,25 @@ mod tests {
         fs::create_dir(addons.join(context::AGENT))?;
         File::create_new(addons.join(context::AGENT).join(OWNER))?;
         File::create_new(link.join(OWNER))?;
-        fs::write(link.join("Build.lua"), "WowCompanion_Build = \"test\"")?;
-        let open = || Root::open(&addons, &base);
+        let stamp = |build| crate::install::stamp(&addons, build);
+        let build = || context::stream_build(&addons);
+        stamp("test")?;
+        let open = || Root::open(&addons, &base, build);
         let root = open()?;
         assert!(open().is_err());
         assert!(
-            root.provision(|| Err(io::Error::other("live install")))
+            root.provision(build, || Err(io::Error::other("live install")))
                 .is_err()
         );
         assert!(!root.journal.exists());
-        root.provision(|| {
+        let stage = base.join("Interface").join(STREAM_STAGE);
+        fs::create_dir(&stage)?;
+        let foreign = stage.join("other");
+        fs::write(&foreign, b"untouched")?;
+        assert!(remove_tree(&stage).is_err());
+        assert_eq!(fs::read(&foreign)?, b"untouched");
+        fs::remove_file(foreign)?;
+        root.provision(build, || {
             if root.stream.try_exists()? {
                 assert!(fs::remove_dir(&root.stream).is_err());
             }
@@ -807,7 +826,7 @@ mod tests {
         let k = bank.state.next_slot;
         let q = bank.state.next_seq;
         let before = fs::read(&journal)?;
-        crate::install::stamp(&addons, "ui-update")?;
+        stamp("ui-update")?;
         bank.root.verify(&bank.state)?;
         assert_eq!(context::stream_build(&addons)?, "ui-update");
         assert_eq!(fs::read(&journal)?, before);
@@ -819,7 +838,7 @@ mod tests {
         fs::remove_file(link.join(context::BUILD_FILE))?;
         assert!(bind(held).is_err());
         assert!(open().is_err());
-        crate::install::stamp(&addons, "another-update")?;
+        stamp("another-update")?;
         assert!(Bank::bind(open()?, account.clone(), 77, created + 1).is_err());
         assert!(Bank::bind(open()?, Account(base.clone()), 77, created).is_err());
         let mut bank = bind(open()?)?;
@@ -866,12 +885,12 @@ mod tests {
         assert!(bind(open()?).is_err());
         let root = open()?;
         assert!(
-            root.provision(|| require(!root.stream.join("00000002").exists(), "racing launch"))
+            root.provision(build, || require(!root.stream.join("00000002").exists(), "racing launch"))
                 .is_err()
         );
         assert_eq!(State::read(&journal)?.mode, Mode::Building);
         assert!(dir.exists());
-        root.provision(|| Ok(()))?;
+        root.provision(build, || Ok(()))?;
         assert!(!dir.exists());
         assert_eq!(State::read(&journal)?.generation, 3);
         drop(root);

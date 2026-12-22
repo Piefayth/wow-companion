@@ -1243,14 +1243,20 @@ fn build_catalogue_lua(
 
 pub(crate) const SALES: &str = "Sales.lua";
 
-// The TOC needs a file even before the first fetch. Never replace a concurrent publication.
-pub(crate) fn install(addons: &Path) -> io::Result<()> {
-    let path = addons.join("WowCompanion_Market").join(SALES);
+fn sales_path() -> PathBuf {
+    Path::new("WowCompanion_Market").join(SALES)
+}
+
+/// Seed the TOC's file without replacing a concurrent publication.
+pub(crate) fn install(addons: &Path) -> io::Result<PathBuf> {
+    let relative = sales_path();
+    let path = addons.join(&relative);
     match fs::File::create_new(&path) {
-        Ok(_) => Ok(()),
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists && path.is_file() => Ok(()),
-        Err(e) => Err(e),
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists && path.is_file() => {}
+        Err(e) => return Err(e),
     }
+    Ok(relative)
 }
 
 fn publish_sales(
@@ -1260,7 +1266,7 @@ fn publish_sales(
     now: i64,
     saved_history: &HashMap<String, SavedHouseHistory>,
 ) -> io::Result<(PathBuf, usize)> {
-    let path = addons.join("WowCompanion_Market").join(SALES);
+    let path = addons.join(sales_path());
     let (summary, count) = demand_lua(base, cfg, now)?;
     let (api, payloads) = api_lua_with_payload(base, cfg, now, saved_history)?;
     let cat = build_catalogue_lua(&payloads, saved_history, addons)?;

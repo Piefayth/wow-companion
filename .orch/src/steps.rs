@@ -1,4 +1,4 @@
-//! Windows steps run from an isolated checkout of the commit orch supplies.
+//! Plan Windows checks and deployments, and update the player's checkout.
 use serde_json::{Value, json};
 use std::{env, path::Path, process::Command};
 
@@ -51,19 +51,36 @@ pub fn compare(report: &Value, mut retry: impl FnMut(&[&str]) -> Option<Value>) 
     broken
 }
 
+pub fn own() -> std::path::PathBuf {
+    env::current_exe().expect("its own path")
+}
+
 pub fn plan(question: &Value) -> Value {
-    let step = |name: &str| json!({"name": name, "needs": ["windows"]});
-    let steps = if question["request"] == "landed" {
-        let mut steps = vec![step("checkout")];
-        let changed = question["changed"].as_array().expect("changed paths");
-        if changed.iter().any(|p| p.as_str().is_some_and(|p| p.starts_with("addon/"))) {
-            steps.push(step("addons"));
+    const NEEDS: [&str; 1] = ["windows"];
+    const ADDON: &str = "addon";
+    let step = |name: &str| json!({"name": name, "needs": NEEDS});
+    let changed = || question["changed"].as_array().expect("changed paths");
+    let addons = || changed().iter().any(|p| p.as_str().is_some_and(|p| p.starts_with("addon/")));
+    match question["request"].as_str() {
+        Some("plan") => json!({"steps": [step("lint"), step("tests")]}),
+        Some("landed") => {
+            let mut steps = vec![step("checkout")];
+            if addons() {
+                steps.push(step("addons"));
+            }
+            json!({"steps": steps})
         }
-        steps
-    } else {
-        vec![step("lint"), step("tests")]
-    };
-    json!({"steps": steps})
+        Some("deployments") => json!({"deployments": [{"name": ADDON, "needs": NEEDS, "deployable": true}]}),
+        Some("deploy") if question["name"] == ADDON => {
+            if changed().is_empty() || addons() {
+                json!({"command": [own(), "deploy"]})
+            } else {
+                json!({"command": [own(), "check", "checkout"]})
+            }
+        }
+        Some("status") if question["name"] == ADDON => json!({"command": [own(), "status"]}),
+        other => panic!("unknown plan: {other:?}"),
+    }
 }
 
 pub fn run(command: &mut Command) -> bool {

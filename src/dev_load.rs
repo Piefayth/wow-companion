@@ -21,7 +21,7 @@
 
 use std::{collections::{BTreeMap, HashMap}, fs, io, path::Path, process::Command};
 
-use crate::{conversation::Mode as ConversationMode, strip, wire::{Ask, Edit, EDIT_BYTES}};
+use crate::{context::installed_build, conversation::Mode as ConversationMode, strip, wire::{Ask, Edit, EDIT_BYTES}};
 use wow_companion_settings::Settings;
 
 /// How long the game has to answer, from the send: it runs none of it after.
@@ -68,10 +68,6 @@ pub(crate) fn command(worktree: &Path, mode: Mode<'_>) -> io::Result<()> {
     let reply = strip::ask(Ask::Edit { previous, build, action, files }, SECONDS, None)?;
     println!("{reply}");
     Ok(())
-}
-
-fn installed_build(installed: &Path) -> io::Result<String> {
-    crate::context::installed_build(installed).ok_or_else(|| io::Error::other("no installed build stamp"))
 }
 
 /// Load-ordered (path, source, installed rollback source) and each refusal.
@@ -198,9 +194,7 @@ fn git(worktree: &Path, args: &[&str]) -> io::Result<Vec<u8>> {
 /// The raw diff covers committed, staged, unstaged and deleted files. Untracked
 /// files follow the same ignore rules as git add.
 fn sources(worktree: &Path, build: &str) -> io::Result<BTreeMap<String, Option<String>>> {
-    let commit = build.split_once('-').filter(|(id, hash)| !id.is_empty() && hash.len() == 16
-        && id.bytes().chain(hash.bytes()).all(|c| c.is_ascii_hexdigit()))
-        .ok_or_else(|| io::Error::other(format!("installed build {build} has no Git commit")))?.0;
+    let commit = crate::context::stamp::commit(build)?;
     let base = git(worktree, &["merge-base", "--all", "HEAD", commit])?;
     let base = std::str::from_utf8(&base).map_err(io::Error::other)?.trim();
     if base.lines().count() != 1 {
@@ -314,7 +308,7 @@ mod tests {
     fn commit(tree: &Path) -> String {
         git(tree, &["add", "-A"]).unwrap();
         git(tree, &["-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "fixture"]).unwrap();
-        String::from_utf8(git(tree, &["rev-parse", "--short=10", "HEAD"]).unwrap()).unwrap().trim().to_owned()
+        String::from_utf8(git(tree, &["rev-parse", "HEAD"]).unwrap()).unwrap().trim().to_owned()
     }
 
     fn stamp(game: &Path, id: &str) {
