@@ -661,7 +661,7 @@ fn judge(store: &Store, job: &JobSpec, dir: &Path, base: &str, head: &str, live:
 
 fn compare(result: &Receipt, base: &Receipt, report: &mut String,
     mut missing: impl FnMut(&str, &str) -> Result<Option<bool>>) -> Result<bool> {
-    let mut broken = !result.other_failure && !result.failed.is_empty();
+    let mut broken = result.checks.is_empty() && !result.failed.is_empty();
     for (suite, names) in &result.failed {
         let prior = base.suites.get(suite);
         for test in names {

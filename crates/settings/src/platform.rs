@@ -915,7 +915,7 @@ mod contain {
     const STARTF_USESHOWWINDOW: u32 = 0x0000_0001;
     const STARTF_USESTDHANDLES: u32 = 0x0000_0100;
     const SW_HIDE: u16 = 0;
-    const DESKTOP_ALL_ACCESS: u32 = 0x000F_01FF;
+    const DESKTOP_CREATEWINDOW: u32 = 0x0002;
     const PROCESS_MEMORY: u32 = 0x100;
     const JOB_MEMORY: u32 = 0x200;
     const PRIORITY_CLASS: u32 = 0x20;
@@ -940,12 +940,21 @@ mod contain {
         static DESKTOP: std::sync::OnceLock<Result<Vec<u16>, i32>> = std::sync::OnceLock::new();
         let desktop = DESKTOP.get_or_init(|| {
             let name: Vec<u16> = "WowCompanionHidden".encode_utf16().chain([0]).collect();
-            // Keep the desktop open for every descendant for this process's lifetime.
-            let handle = unsafe { CreateDesktopW(name.as_ptr(), std::ptr::null(), std::ptr::null(), 0, DESKTOP_ALL_ACCESS, std::ptr::null()) };
+            // CreateDesktopW creates a window internally. We only keep the handle open until exit.
+            let handle = unsafe { CreateDesktopW(name.as_ptr(), std::ptr::null(), std::ptr::null(), 0, DESKTOP_CREATEWINDOW, std::ptr::null()) };
             if handle == 0 { return Err(io::Error::last_os_error().raw_os_error().unwrap()) }
             Ok(name)
         });
         desktop.as_deref().map_err(|code| io::Error::other(format!("hidden desktop: {}", io::Error::from_raw_os_error(*code))))
+    }
+
+    #[test]
+    fn another_process_can_use_the_open_desktop() {
+        hidden_desktop().unwrap();
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "platform::live::spawn_hidden_runs_on_hidden_desktop_with_stdio"])
+            .output().unwrap();
+        assert!(child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"), "{child:?}");
     }
 
     /// Quote one argument per Windows `CommandLineToArgvW` rules.

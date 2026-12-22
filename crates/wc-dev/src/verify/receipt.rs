@@ -14,8 +14,9 @@ pub struct Suite {
 #[derive(Default, Serialize, Deserialize)]
 pub struct Receipt {
     pub suites: BTreeMap<String, Suite>,
-    pub other_failure: bool,
     pub failed: BTreeMap<String, BTreeSet<String>>,
+    /// Checks without a failing test name and the suites that selected them. Lint runs alone.
+    pub checks: BTreeMap<String, Vec<String>>,
 }
 
 pub fn directory(repo: &Path) -> PathBuf {

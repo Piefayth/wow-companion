@@ -2,6 +2,55 @@
 use serde_json::{Value, json};
 use std::{env, path::Path, process::Command};
 
+pub fn commit(dir: &Path, name: &str) -> String {
+    let out = Command::new("git").current_dir(dir).args(["rev-parse", "--verify", name]).output().expect("git runs");
+    String::from_utf8(out.stdout).expect("a commit id").trim().to_owned()
+}
+
+/// Run a comparison in orch's disposable checkout, even if a check dirtied tracked files.
+pub fn on_base(dir: &Path, head: &str, base: &str, check: impl FnOnce() -> bool + std::panic::UnwindSafe) -> bool {
+    let switch = |rev: &str| run(Command::new("git").current_dir(dir)
+        .args(["checkout", "--quiet", "--force", "--detach", rev]));
+    if head.is_empty() || base.is_empty() { return false }
+    println!("\nChecking failures on base {base}");
+    let result = std::panic::catch_unwind(|| switch(base) && check());
+    let restored = switch(head);
+    result.unwrap_or_else(|panic| std::panic::resume_unwind(panic)) && restored
+}
+
+/// A failed probe must identify the same check or test. Run every probe for the report.
+pub fn compare(report: &Value, mut retry: impl FnMut(&[&str]) -> Option<Value>) -> bool {
+    let (Some(named), Some(checks)) = (report["failed"].as_object(), report["checks"].as_object()) else { return false };
+    let mut broken = !named.is_empty() || !checks.is_empty();
+    let mut record = |name: &str, also: bool| {
+        println!("{name}: {}", if also { "also fails on base" } else { "does not fail on base" });
+        broken &= also;
+    };
+    for (suite, tests) in named {
+        let Some(tests) = tests.as_array().filter(|tests| !tests.is_empty()) else { return false };
+        for test in tests {
+            let Some(name) = test.as_str() else { return false };
+            let base = retry(&["verify", "--suite", suite, "--", name, "--exact"]);
+            record(&format!("{suite} / {name}"), base.is_some_and(|r| r["failed"][suite].as_array().is_some_and(|t| t.contains(test))));
+        }
+    }
+    for (name, suites) in checks {
+        let Some(suites) = suites.as_array() else { return false };
+        let also = if suites.is_empty() {
+            retry(&["lint"]).is_some()
+        } else {
+            let mut args = vec!["verify", "--strict"];
+            for suite in suites {
+                let Some(label) = suite.as_str() else { return false };
+                args.extend(["--suite", label]);
+            }
+            retry(&args).is_some_and(|r| r["checks"].get(name).is_some())
+        };
+        record(name, also);
+    }
+    broken
+}
+
 pub fn plan(question: &Value) -> Value {
     let step = |name: &str| json!({"name": name, "needs": ["windows"]});
     let steps = if question["request"] == "landed" {

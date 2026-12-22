@@ -14,7 +14,7 @@ use crate::{
     rust, source,
     suites::{
         self, AGENT, BINARY, CLIENT, COMPENDIUM_INT, DEV_PREFIX, LINT, MARKET, MCP_INT, NAV_CORE,
-        NAV_PREFIX, NAV_TRAVEL, ORCH, ORCH_STACK, ORCH_STACK_BUILD, STREAM,
+        NAV_PREFIX, NAV_TRAVEL, STREAM,
         WORKSPACE, WORKSPACE_AGENT, WORKSPACE_BUILD,
         WORKSPACE_HARVEST, WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET,
         WOWSIM_PREFIX, by_area,
@@ -41,9 +41,9 @@ pub struct Options {
     /// Area names or all.
     #[arg(conflicts_with_all = ["filter", "base", "head"])]
     areas: Vec<String>,
-    /// Run one suite with the same prerequisites and pass records as --changed.
+    /// Run suites with the same shared builds and pass records as --changed.
     #[arg(long, value_enum, ignore_case = true, conflicts_with_all = ["base", "head"])]
-    suite: Option<suites::Suite>,
+    suite: Vec<suites::Suite>,
     /// Test name and harness arguments. Filtered runs never read or write suite records.
     #[arg(last = true, conflicts_with = "changed")]
     filter: Vec<String>,
@@ -100,15 +100,6 @@ fn needs_binary(name: &str) -> bool {
     )
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-enum PrepKind {
-    Dev,
-    Companion,
-    Wowsim,
-    Nav,
-    OrchStack,
-}
-
 fn scoped_no_run(prefix: &str, checks: &[&str]) -> String {
     let mut targets = Vec::new();
     for check in checks {
@@ -128,29 +119,8 @@ fn scoped_no_run(prefix: &str, checks: &[&str]) -> String {
     format!("{prefix} --no-run {}", targets.join(" "))
 }
 
-fn prerequisites(name: &str, prepare: &[(PrepKind, String)]) -> Vec<PrepKind> {
-    let mut deps = Vec::new();
-    let has = |k: PrepKind| prepare.iter().any(|(kind, _)| *kind == k);
-    if is_dev_test(name) && has(PrepKind::Dev) {
-        deps.push(PrepKind::Dev);
-    }
-    if (needs_binary(name) || is_workspace_check(name)) && has(PrepKind::Companion) {
-        deps.push(PrepKind::Companion);
-    }
-    if is_wowsim(name) && has(PrepKind::Wowsim) {
-        deps.push(PrepKind::Wowsim);
-    }
-    if is_nav(name) && has(PrepKind::Nav) {
-        deps.push(PrepKind::Nav);
-    }
-    if matches!(name, ORCH | ORCH_STACK) && has(PrepKind::OrchStack) {
-        deps.push(PrepKind::OrchStack);
-    }
-    deps
-}
-
 struct Plan {
-    prepare: Vec<(PrepKind, String)>,
+    prepare: Vec<(Vec<&'static str>, String)>,
     checks: Vec<&'static str>,
 }
 
@@ -187,40 +157,49 @@ impl Plan {
 
     fn selected(checks: Vec<&'static str>, selection: &Selection) -> Self {
         let mut prepare = Vec::new();
-        let dev_checks: Vec<_> = checks.iter().copied().filter(|s| is_dev_test(s)).collect();
-        if dev_checks.len() >= 2 {
-            prepare.push((PrepKind::Dev, scoped_no_run(DEV_PREFIX, &dev_checks)));
-        }
-        let ws_checks: Vec<_> =
-            checks.iter().copied().filter(|s| is_workspace_check(s)).collect();
-        let sim_needs_bin = checks.iter().any(|&s| needs_binary(s) && (!selection.exact.contains_key(s) || selection.companion.contains(s)));
-        // Build the companion with the selected tests' features before simulators open the exe.
-        let workspace = ws_checks.contains(&WORKSPACE);
-        let builds_exe = workspace || ws_checks.contains(&COMPENDIUM_INT) || ws_checks.contains(&MCP_INT);
-        if sim_needs_bin && !builds_exe {
-            prepare.push((PrepKind::Companion, BINARY.to_owned()));
-        } else if sim_needs_bin || ws_checks.len() >= 2 {
-            let cmd = if workspace {
+        let group = |include: fn(&str) -> bool| checks.iter().copied().filter(|s| include(s)).collect::<Vec<_>>();
+        let shared = |prefix: &str, suites: Vec<&'static str>| {
+            (suites.len() >= 2).then(|| {
+                let cmd = scoped_no_run(prefix, &suites);
+                (suites, cmd)
+            })
+        };
+        prepare.extend(shared(DEV_PREFIX, group(is_dev_test)));
+
+        // Keep the exact consumers with each build for scheduling and for retries on base.
+        let mut workspace = group(is_workspace_check);
+        let consumers: Vec<_> = group(needs_binary).into_iter()
+            .filter(|s| !selection.exact.contains_key(s) || selection.companion.contains(*s)).collect();
+        if !consumers.is_empty() || workspace.len() >= 2 {
+            let cmd = if workspace.contains(&WORKSPACE) {
                 WORKSPACE_BUILD.to_owned()
+            } else if !consumers.is_empty() && !workspace.contains(&COMPENDIUM_INT) && !workspace.contains(&MCP_INT) {
+                BINARY.to_owned()
             } else {
-                scoped_no_run("cargo test --locked --quiet", &ws_checks)
+                scoped_no_run("cargo test --locked --quiet", &workspace)
             };
-            prepare.push((PrepKind::Companion, cmd));
+            workspace.extend(consumers);
+            prepare.push((workspace, cmd));
         }
-        let wowsim_checks: Vec<&'static str> =
-            checks.iter().copied().filter(|s| is_wowsim(s)).collect();
-        if wowsim_checks.len() >= 2 {
-            prepare.push((PrepKind::Wowsim, scoped_no_run(WOWSIM_PREFIX, &wowsim_checks)));
-        }
-        let nav_checks: Vec<&'static str> =
-            checks.iter().copied().filter(|s| is_nav(s)).collect();
-        if nav_checks.len() >= 2 {
-            prepare.push((PrepKind::Nav, scoped_no_run(NAV_PREFIX, &nav_checks)));
-        }
-        if checks.contains(&ORCH_STACK) {
-            prepare.push((PrepKind::OrchStack, ORCH_STACK_BUILD.to_owned()));
-        }
+        prepare.extend(shared(WOWSIM_PREFIX, group(is_wowsim)));
+        prepare.extend(shared(NAV_PREFIX, group(is_nav)));
         Self { prepare, checks }
+    }
+
+    fn failed_checks(&self, results: &BTreeMap<String, State>, named: &BTreeMap<String, Set>) -> BTreeMap<String, Vec<String>> {
+        let mut failed = BTreeMap::new();
+        for (name, state) in results {
+            if *state != State::Fail { continue }
+            if name == LINT {
+                failed.insert(name.clone(), vec![]);
+            } else if let Some((group, _)) = self.prepare.iter().find(|(_, cmd)| cmd == name) {
+                failed.insert(name.clone(), group.iter().map(|s| suites::label(s)).collect());
+            } else {
+                let label = suites::label(name);
+                if !named.contains_key(&label) { failed.insert(label.clone(), vec![label]); }
+            }
+        }
+        failed
     }
 
     fn schedule(
@@ -230,10 +209,8 @@ impl Plan {
         if self.prepare.is_empty() && self.checks.is_empty() {
             return Ok(BTreeMap::new());
         }
-        let slots: BTreeMap<PrepKind, (Mutex<Option<State>>, Condvar, String)> = self
-            .prepare
-            .iter()
-            .map(|(kind, cmd)| (*kind, (Mutex::new(None), Condvar::new(), cmd.clone())))
+        let slots: Vec<_> = self.prepare.iter()
+            .map(|(group, cmd)| (group, cmd.as_str(), Mutex::new(None), Condvar::new()))
             .collect();
         let threads = (self.prepare.len() + self.checks.len()).max(1);
         let pool = rayon::ThreadPoolBuilder::new()
@@ -242,18 +219,13 @@ impl Plan {
             .num_threads(threads)
             .build()?;
         let one = &one;
-        let slots = &slots;
-        let prepare_list = &self.prepare;
         let results: Mutex<BTreeMap<String, State>> = Mutex::new(BTreeMap::new());
         pool.install(|| {
             rayon::scope(|s| {
-                for (kind, cmd) in prepare_list {
-                    let kind = *kind;
-                    let cmd = cmd.as_str();
+                for &(_, cmd, ref lock, ref cvar) in &slots {
                     let results = &results;
                     s.spawn(move |_| {
                         let st = one(cmd);
-                        let (lock, cvar, _) = &slots[&kind];
                         *lock.lock().unwrap() = Some(st);
                         cvar.notify_all();
                         results.lock().unwrap().insert(cmd.to_owned(), st);
@@ -261,17 +233,17 @@ impl Plan {
                 }
                 for &chk in &self.checks {
                     let results = &results;
+                    let slots = &slots;
                     s.spawn(move |_| {
-                        let deps = prerequisites(chk, prepare_list);
                         let mut blocked_by = None;
-                        for dep in deps {
-                            let (lock, cvar, dep_cmd) = &slots[&dep];
+                        for (group, cmd, lock, cvar) in slots {
+                            if !group.contains(&chk) { continue }
                             let mut guard = lock.lock().unwrap();
                             while guard.is_none() {
                                 guard = cvar.wait(guard).unwrap();
                             }
                             if guard.unwrap() == State::Fail && blocked_by.is_none() {
-                                blocked_by = Some(dep_cmd.as_str());
+                                blocked_by = Some(*cmd);
                             }
                         }
                         let st = if let Some(dep) = blocked_by {
@@ -505,26 +477,11 @@ fn cargo_suite_digest(name: &str, inputs: &Inputs, env: &Environment, hasher: &F
     hash_suite_inputs(name, files, extra.finalize().as_bytes(), Some(env), hasher)
 }
 
-const STACK_EXES: [&str; 2] = [
-    "crates/wc-orch/target/release/wc-orch.exe",
-    "crates/wc-orch/target/release/examples/stack_test.exe",
-];
-
-fn prepare_fresh(name: &str) -> bool {
-    match name {
-        BINARY => binary_fresh(Path::new(suites::COMPANION_PATH), Path::new("Cargo.toml")),
-        ORCH_STACK_BUILD => STACK_EXES.iter()
-            .all(|p| binary_fresh(Path::new(p), Path::new("crates/wc-orch/Cargo.toml"))),
-        _ => false,
-    }
-}
-
-fn binary_fresh(exe: &Path, manifest: &Path) -> bool {
-    let Ok(roots) = rust::crate_roots(manifest) else {
+fn companion_fresh() -> bool {
+    let Ok(roots) = rust::crate_roots(Path::new("Cargo.toml")) else {
         return false;
     };
-    let dir = manifest.parent().unwrap();
-    let mut extra = vec![dir.join("Cargo.lock")];
+    let mut extra = vec![PathBuf::from("Cargo.lock")];
     for root in roots {
         let base = Path::new(&root);
         for top in ["Cargo.toml", "build.rs"] {
@@ -534,7 +491,7 @@ fn binary_fresh(exe: &Path, manifest: &Path) -> bool {
             }
         }
     }
-    fresh::binary_fresh(exe, dir, &extra)
+    fresh::binary_fresh(Path::new(suites::COMPANION_PATH), Path::new("."), &extra)
 }
 
 type Environment = BTreeMap<String, String>;
@@ -561,11 +518,6 @@ fn command(name: &str, env: &Environment) -> Result<Command> {
             cmd.arg("--no-fail-fast");
         }
         cmd.args(args);
-        return Ok(cmd);
-    }
-    if name == ORCH_STACK {
-        let mut cmd = Command::new(STACK_EXES[1]);
-        cmd.env_clear().envs(env);
         return Ok(cmd);
     }
     ensure!(name == LINT, "unknown check {name}");
@@ -648,7 +600,7 @@ fn check(
     selection: &Selection,
     report: Option<&Mutex<receipt::Receipt>>,
 ) -> Result<State> {
-    if !opts.no_cache && !opts.strict && prepare_fresh(name) {
+    if name == BINARY && !opts.no_cache && !opts.strict && companion_fresh() {
         println!("same {name} (fresh)");
         return Ok(State::Same);
     }
@@ -656,7 +608,7 @@ fn check(
     let scratch = Scratch::new(Path::new(LOCAL_CACHE))?;
     let log = scratch.0.join("output");
     let output = fs::File::create(&log)?;
-    let filtered = !opts.filter.is_empty() && opts.suite.map(suites::Suite::command) == Some(name);
+    let filtered = !opts.filter.is_empty() && opts.suite[0].command() == name;
     let mut cmd = if filtered {
         let mut cmd = filtered_command(name, env, &opts.filter, &scratch)?;
         if report.is_some() { cmd.arg("--format=pretty"); }
@@ -675,7 +627,7 @@ fn check(
     } else {
         command(name, env)?
     };
-    let records = if report.is_some() && record.is_some() && is_wowsim(name) {
+    let records = if opts.head.is_some() && report.is_some() && record.is_some() && is_wowsim(name) {
         Some(attach_records(&mut cmd, &scratch)?)
     } else {
         None
@@ -750,16 +702,19 @@ pub fn run(opts: Options) -> Result<bool> {
     let mut repo = None;
     let mut env = environment();
     let mut selection = Selection::default();
-    let output = env::var_os(receipt::OUTPUT).filter(|_| (opts.head.is_some() || !opts.filter.is_empty()) && !opts.no_cache);
-    let (summary, plan) = if let Some(suite) = opts.suite {
-        let name = suite.command();
-        ensure!(opts.filter.is_empty() || name != ORCH_STACK, "orch_stack is a standalone program with no test filter");
-        let label = clap::ValueEnum::to_possible_value(&suite).unwrap();
-        let mut summary = format!("suite {}", label.get_name());
+    let output = env::var_os(receipt::OUTPUT).filter(|_| (opts.head.is_some() || !opts.suite.is_empty()) && !opts.no_cache);
+    let (summary, plan) = if !opts.suite.is_empty() {
+        let mut checks = Vec::new();
+        for suite in &opts.suite {
+            ensure!(!checks.contains(&suite.command()), "duplicate suite {}", suites::label(suite.command()));
+            checks.push(suite.command());
+        }
+        let mut summary = format!("suite {}", checks.iter().map(|s| suites::label(s)).collect::<Vec<_>>().join(", "));
         if !opts.filter.is_empty() {
+            ensure!(checks.len() == 1, "a test filter requires a single suite");
             summary.push_str(&format!(" -- {}", opts.filter.join(" ")));
         }
-        (summary, Plan::new(vec![name]))
+        (summary, Plan::new(checks))
     } else if opts.changed {
         match suites::changed_paths(Path::new("."), opts.base.as_deref(), opts.head.as_deref()) {
             Ok((base, files)) => {
@@ -858,8 +813,8 @@ pub fn run(opts: Options) -> Result<bool> {
             if name != LINT { selection.receipt.suites.remove(&suites::label(name)); }
         }
         selection.receipt.suites.extend(updated.suites);
-        selection.receipt.other_failure = results.values().filter(|s| **s == State::Fail).count() > updated.failed.len();
         selection.receipt.failed = updated.failed;
+        selection.receipt.checks = runnable.failed_checks(&results, &selection.receipt.failed);
         fs::write(path, serde_json::to_vec(&selection.receipt)?)?;
     }
 

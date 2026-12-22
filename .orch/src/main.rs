@@ -3,13 +3,12 @@
 
 mod steps;
 
-use std::collections::BTreeSet;
 use std::env;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
 use serde_json::{Value, json};
-use steps::run;
+use steps::{commit, run};
 
 /// What a worker checks its change for, and a reviewer rejects it for.
 const BAR: &str = "bugs, out-of-scope additions (features, refactors, or test suites outside the \
@@ -41,9 +40,8 @@ const RECEIPT: &str = "WC_ORCH_VERIFY";
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["check", "lint"] => lint(),
-        ["check", "tests"] => tests(),
-        ["prepare"] => status(prepare()),
+        ["check", step @ ("lint" | "tests")] => check(step),
+        ["prepare"] => status(tools() && build()),
         ["check", "checkout"] => player(steps::checkout),
         ["check", "addons"] => player(install),
         ref other if !other.is_empty() => panic!("no such command: {other:?}"),
@@ -97,58 +95,43 @@ fn answer(question: &Value) -> Value {
     }
 }
 
-fn lint() -> ExitCode {
-    if tools() && wc_dev(&["lint"], None) {
-        return ExitCode::SUCCESS;
-    }
-    println!("\nThe same on base:");
-    to_base();
-    if tools() && wc_dev(&["lint"], None) { ExitCode::FAILURE } else { ExitCode::from(BASE_BROKEN) }
-}
-
-fn tests() -> ExitCode {
-    let receipt = env::temp_dir().join("verify.json");
-    if !prepare() {
-        return ExitCode::FAILURE;
-    }
-    let (base, head) = (commit(Path::new("."), "HEAD^"), commit(Path::new("."), "HEAD"));
-    if wc_dev(&["verify", "--changed", "--base", &base, "--head", &head], Some(&receipt)) {
-        return ExitCode::SUCCESS;
-    }
-    let Some((failed, only_tests)) = failures(&receipt) else { return ExitCode::FAILURE };
-    println!("\nThe tests that failed, on base:");
-    to_base();
-    if !prepare() {
-        println!("wc-dev does not build on base");
-        return ExitCode::FAILURE;
-    }
-    // One test that passes there is enough to say the change is at fault.
-    let broken = only_tests && !failed.is_empty() && failed.iter().all(|(suite, test)| {
-        let passed = wc_dev(&["verify", "--suite", suite, "--", test, "--exact"], Some(&receipt));
-        let also = !passed && failures(&receipt).is_some_and(|(failed, _)| failed.contains(&(suite.clone(), test.clone())));
-        println!("{suite} / {test}: {}", if also { "also fails on base" } else { "does not fail on base" });
-        also
-    });
+fn check(step: &str) -> ExitCode {
+    let dir = Path::new(".");
+    let head = commit(dir, "HEAD");
+    let base = commit(dir, "HEAD^");
+    let receipt = env::temp_dir().join(format!("verify-{}.json", std::process::id()));
+    let read = || std::fs::read(&receipt).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or(Value::Null);
+    let lint = || wc_dev(&["lint"], None);
+    let broken = if !tools() {
+        steps::on_base(dir, &head, &base, || !tools())
+    } else if step == "lint" {
+        if lint() { return ExitCode::SUCCESS }
+        steps::on_base(dir, &head, &base, || tools() && !lint())
+    } else if !build() {
+        steps::on_base(dir, &head, &base, || tools() && !build())
+    } else {
+        if wc_dev(&["verify", "--changed", "--base", &base, "--head", &head], Some(&receipt)) {
+            let _ = std::fs::remove_file(&receipt);
+            return ExitCode::SUCCESS;
+        }
+        let report = read();
+        let broken = report.is_object() && steps::on_base(dir, &head, &base, || {
+            tools() && build() && steps::compare(&report, |args| {
+                if wc_dev(args, Some(&receipt)) { None } else { Some(read()) }
+            })
+        });
+        let _ = std::fs::remove_file(&receipt);
+        broken
+    };
     if broken { ExitCode::from(BASE_BROKEN) } else { ExitCode::FAILURE }
-}
-
-/// The tests a receipt says failed, each with its suite, and whether they are all that did.
-/// None if there is no receipt: verification did not get that far.
-fn failures(receipt: &Path) -> Option<(BTreeSet<(String, String)>, bool)> {
-    let receipt: Value = serde_json::from_slice(&std::fs::read(receipt).ok()?).expect("wc-dev's receipt");
-    let failed = receipt["failed"].as_object()?.iter().flat_map(|(suite, tests)| {
-        tests.as_array().into_iter().flatten().filter_map(move |test| Some((suite.clone(), test.as_str()?.to_owned())))
-    });
-    Some((failed.collect(), receipt["other_failure"] == false))
 }
 
 /// The commit `wc-dev` checks against; .github/workflows/ci.yml has the same.
 const UI_SOURCE: &str = "733304ddcbc8d5253be566457fd2e95f59985d76";
 
-/// Everything the checkout's tests need: its tools, and the companion where they look for one.
-/// The player's own is built for the PC's graphics card; the tests only have it read the game.
-fn prepare() -> bool {
-    tools() && wc_dev(&["cargo", "build", "--quiet", "--bin", "wow-companion"], None) && companion().inspect_err(|e| println!("target/companion: {e}")).is_ok()
+/// Build the companion and put it where the checkout's tests look for it.
+fn build() -> bool {
+    wc_dev(&["cargo", "build", "--quiet", "--bin", "wow-companion"], None) && companion().inspect_err(|e| println!("target/companion: {e}")).is_ok()
 }
 
 /// Puts the companion just built, and the libraries it loads, in target/companion.
@@ -187,15 +170,4 @@ fn wc_dev(args: &[&str], receipt: Option<&Path>) -> bool {
     }
     println!("$ wc-dev {}", args.join(" "));
     run(&mut command)
-}
-
-fn commit(dir: &Path, name: &str) -> String {
-    let out = Command::new("git").current_dir(dir).args(["rev-parse", "--verify", name]).output().expect("git runs");
-    String::from_utf8(out.stdout).expect("a commit id").trim().to_owned()
-}
-
-fn to_base() {
-    let git = |args: &[&str]| assert!(run(Command::new("git").args(args)), "git {args:?}");
-    git(&["reset", "--quiet", "--hard"]);
-    git(&["checkout", "--quiet", "--detach", "HEAD^"]);
 }

@@ -1,4 +1,4 @@
-//! Cargo dep-info paths are relative to the producing workspace, including examples.
+//! Cargo dep-info paths are relative to the producing workspace.
 //! A stale wc-dev must never select checks or issue verdicts.
 use anyhow::{Context, Result, bail};
 use std::{fs, path::{Path, PathBuf}, time::SystemTime};
@@ -71,10 +71,10 @@ mod tests {
     fn binary_fresh_tracks_dep_info_and_extra_manifests() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let dir = tmp.path();
-        let src = dir.join("examples/stack_test.rs");
+        let src = dir.join("src/main.rs");
         let absolute = dir.join("with space.rs");
         let manifest = dir.join("Cargo.toml");
-        let exe = dir.join("target/release/examples/stack_test.exe");
+        let exe = dir.join(crate::suites::COMPANION_PATH);
         fs::create_dir_all(src.parent().unwrap())?;
         fs::create_dir_all(exe.parent().unwrap())?;
         for p in [&src, &absolute, &manifest, &exe] {
@@ -85,7 +85,7 @@ mod tests {
         assert!(!fresh());
         fs::write(&dep, "malformed")?;
         assert!(!fresh());
-        fs::write(&dep, format!(r"{}: examples\stack_test.rs {}", dep.display(),
+        fs::write(&dep, format!(r"{}: src\main.rs {}", dep.display(),
             absolute.display().to_string().replace(' ', "\\ ")))?;
         assert!(fresh());
         let built = fs::metadata(&exe)?.modified()?;

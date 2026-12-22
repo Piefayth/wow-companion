@@ -1,8 +1,8 @@
 use super::{
-    evidence, Environment, FileHasher, Plan, PrepKind,
+    evidence, Environment, FileHasher, Plan,
     Scratch, State, Repo, Inputs, attach_records,
     cargo_suite_digest, command, hash_suite_inputs, plan,
-    prerequisites, test_records,
+    test_records,
 };
 use crate::{
     contain,
@@ -11,7 +11,7 @@ use crate::{
     suites::{
         self, ADDONS, AGENT, CHECKLIST, CLI, CLIENT, COMPENDIUM_INT,
         DEV_UNIT, GUIDES, LATENCY, LINT, MARKET, MCP_INT, NAV_ALL, NAV_CORE,
-        NAV_TRAVEL, NAVIGATION, ORCH, ORCH_STACK, SETUP, SHIPPING, STREAM, THIRDPARTY,
+        NAV_TRAVEL, NAVIGATION, ORCH, SETUP, SHIPPING, STREAM, THIRDPARTY,
         TICKETS, WORKBENCH, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_BUILD, WORKSPACE_HARVEST,
         WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET, WOWSIM_ALL,
         WOWSIM_UI, WOWSIM_UNIT,
@@ -30,17 +30,11 @@ fn set(s: &str) -> Set {
 #[test]
 fn native_plans() -> Result<()> {
     let full = plan(&ids("all"))?;
-    let prep_kinds: Vec<PrepKind> = full.prepare.iter().map(|(k, _)| *k).collect();
-    assert_eq!(
-        prep_kinds,
-        [
-            PrepKind::Dev,
-            PrepKind::Companion,
-            PrepKind::Wowsim,
-            PrepKind::Nav,
-            PrepKind::OrchStack
-        ]
-    );
+    assert_eq!(full.prepare.len(), 4);
+    assert_eq!(full.prepare[0].0, [DEV_UNIT, SHIPPING, CLI]);
+    assert_eq!(full.prepare[1].0, [WORKSPACE, AGENT, MARKET, STREAM]);
+    assert_eq!(full.prepare[2].0, WOWSIM_ALL);
+    assert_eq!(full.prepare[3].0, NAV_ALL);
     assert_eq!(full.prepare[1].1, WORKSPACE_BUILD);
     assert_eq!(
         full.prepare[0].1,
@@ -56,7 +50,7 @@ fn native_plans() -> Result<()> {
     expected.extend(NAV_ALL);
     expected.push(SETUP);
     expected.extend(WOWSIM_ALL);
-    expected.extend([TICKETS, ORCH, ORCH_STACK, LINT]);
+    expected.extend([TICKETS, ORCH, LINT]);
     assert!(full.checks.contains(&WORKSPACE));
     for check in expected {
         assert!(full.checks.contains(&check), "missing {check}");
@@ -116,11 +110,17 @@ fn commands_and_shared_preparation() -> Result<()> {
     assert_eq!(lint.get_args().collect::<Vec<_>>(), ["lint"]);
     assert!(command("unknown", &empty).is_err());
     let plan = plan(&ids("all"))?;
-    for (fail_kind, fail_cmd) in &plan.prepare {
+    for (members, fail_cmd) in &plan.prepare {
         let done = plan.schedule(|s| if s == fail_cmd { State::Fail } else { State::Ok })?;
         assert_eq!(done[fail_cmd], State::Fail);
+        let failed = plan.failed_checks(&done, &Default::default());
+        assert_eq!(failed.len(), 1);
+        let group = &failed[fail_cmd];
+        let retry = Plan::new(group.iter().map(|s| <suites::Suite as clap::ValueEnum>::from_str(s, false).unwrap().command()).collect());
+        assert!(retry.prepare.contains(&(members.clone(), fail_cmd.clone())));
         for &check in &plan.checks {
-            let blocked = prerequisites(check, &plan.prepare).contains(fail_kind);
+            let blocked = members.contains(&check);
+            assert_eq!(check != LINT && group.contains(&suites::label(check)), blocked);
             assert_eq!(
                 done[check],
                 if blocked { State::Blocked } else { State::Ok },
@@ -128,6 +128,12 @@ fn commands_and_shared_preparation() -> Result<()> {
             );
         }
     }
+    let failures = Plan::new(vec![LINT, WORKSPACE, CLI]);
+    let results = failures.schedule(|_| State::Fail)?;
+    let named = [("workspace".into(), set("a"))].into();
+    assert_eq!(failures.failed_checks(&results, &named), [
+        (LINT.to_owned(), vec![]), ("cli".into(), ids("cli")),
+    ].into());
     Ok(())
 }
 
@@ -138,7 +144,7 @@ fn workspace_build_prevents_exe_conflict_and_wowsim_no_run_is_target_scoped() ->
     assert_eq!(
         p.prepare,
         [
-            (PrepKind::Companion, WORKSPACE_BUILD.to_owned())
+            (vec![WORKSPACE, STREAM], WORKSPACE_BUILD.to_owned())
         ]
     );
     let order = Mutex::new(Vec::<String>::new());
@@ -157,16 +163,23 @@ fn workspace_build_prevents_exe_conflict_and_wowsim_no_run_is_target_scoped() ->
     // targets (never unselected ones like market or lua).
     let pure_sim = Plan::new(vec![LINT, ADDONS, CHECKLIST, WOWSIM_UI, THIRDPARTY, LATENCY]);
     assert_eq!(pure_sim.prepare.len(), 1);
-    assert_eq!(pure_sim.prepare[0].0, PrepKind::Wowsim);
+    assert_eq!(pure_sim.prepare[0].0, [ADDONS, CHECKLIST, WOWSIM_UI, THIRDPARTY, LATENCY]);
     let ws_prep = &pure_sim.prepare[0].1;
     assert!(ws_prep.contains("--no-run") && ws_prep.contains("--test addons") && ws_prep.contains("--test checklist"));
     assert!(!ws_prep.contains("--test market") && !ws_prep.contains("--lib"));
 
     // Root integration test + simulator binary consumer builds root integration tests once.
     let int_sim = Plan::new(vec![LINT, COMPENDIUM_INT, STREAM]);
-    assert_eq!(int_sim.prepare[0].0, PrepKind::Companion);
+    assert_eq!(int_sim.prepare[0].0, [COMPENDIUM_INT, STREAM]);
     assert!(int_sim.prepare[0].1.contains("--no-run"));
     assert!(int_sim.prepare[0].1.contains("--test compendium_characterization"));
+
+    // An exact simulator selection with no companion reads must not alter the build on retry.
+    let mut selection = super::Selection::default();
+    selection.exact.insert(STREAM, set("stream::one"));
+    let selected = Plan::selected(vec![WORKSPACE_AGENT, WORKSPACE_LINK, STREAM], &selection);
+    assert_eq!(selected.prepare[0].0, [WORKSPACE_AGENT, WORKSPACE_LINK]);
+    assert_eq!(Plan::new(selected.prepare[0].0.clone()).prepare, selected.prepare);
     Ok(())
 }
 
@@ -192,7 +205,7 @@ fn non_rust_edits_plan_only_readers() -> Result<()> {
         let plan = Plan::new(repo.affected(&set(path))?);
         assert!(plan.prepare.is_empty(), "{path}");
         assert_eq!(plan.checks, readers, "{path}");
-        for suite in [SHIPPING, ORCH, ORCH_STACK, DEV_UNIT, CLI, WORKSPACE] {
+        for suite in [SHIPPING, ORCH, DEV_UNIT, CLI, WORKSPACE] {
             assert_eq!(repo.inputs(suite)?.files().contains(path), readers.contains(&suite), "{path} in {suite}");
         }
     }
@@ -215,8 +228,8 @@ fn compiler_and_non_simulator_inputs() -> Result<()> {
         ("tools/channel_traces/seed-204.json", vec![LINT, WORKSPACE_AGENT]),
         ("tools/data_coverage_allow.txt", vec![LINT]),
         ("src/mcp/live/place.lua", vec![LINT, WORKSPACE, SHIPPING]),
-        ("crates/wc-orch/src/machine.rs", vec![LINT, SHIPPING, CLI, ORCH, ORCH_STACK]),
-        ("crates/agent-catalog/src/lib.rs", vec![LINT, WORKSPACE, SHIPPING, CLI, ORCH, ORCH_STACK]),
+        ("crates/wc-orch/src/machine.rs", vec![LINT, SHIPPING, CLI, ORCH]),
+        ("crates/agent-catalog/src/lib.rs", vec![LINT, WORKSPACE, SHIPPING, CLI, ORCH]),
         ("crates/wowsim-core/tests/addons/arrow/bounds.lua", vec![LINT, SHIPPING, ADDONS]),
         ("crates/wowsim-core/tests/agent/main.rs", vec![LINT, SHIPPING, AGENT]),
         ("crates/wowsim-core/tests/market/schedules.rs", vec![LINT, SHIPPING, MARKET]),
@@ -250,7 +263,7 @@ fn compiler_and_non_simulator_inputs() -> Result<()> {
         if !input.contains("wc-casc") { expected.push(DEV_UNIT); }
         expected.extend([SHIPPING, CLI]);
         if input.contains("wc-tickets") { expected.push(TICKETS); }
-        if !input.contains("wc-casc") { expected.extend([ORCH, ORCH_STACK]); }
+        if !input.contains("wc-casc") { expected.push(ORCH); }
         expected.extend(NAV_ALL);
         expected.push(SETUP);
         expected.extend(WOWSIM_ALL);

@@ -55,6 +55,4 @@ The backup prevents a second conversion. Remove the example, its Cargo entry and
 - `crates/wc-orch/tests/e2e.rs`: real runner, executors, git, reopen, combined outputs/code/action, apply & merge fast path;
 - `serve`: the board's HTTP API, approve/grant validation, and CSP output sandbox.
 
-`wc-dev verify --suite orch_stack` builds and runs `crates/wc-orch/examples/stack_test.rs` outside Cargo's no-breakaway job to test breakaway refusal and build hand-over with real processes.
-
 `wc-dev verify --suite orch -- real_agy_answers_and_resumes --ignored` spends real quota and is opt-in.

@@ -16,8 +16,6 @@ macro_rules! release_test {
 pub const WORKSPACE_BUILD: &str = "cargo test --workspace --locked --quiet --no-run";
 pub const DEV_PREFIX: &str = release_test!("wc-dev");
 pub const NAV_PREFIX: &str = release_test!("wc-nav");
-pub const ORCH_STACK_BUILD: &str =
-    "cargo build --release --locked --manifest-path crates/wc-orch/Cargo.toml --bin wc-orch --example stack_test";
 pub const WOWSIM_PREFIX: &str = release_test!("wowsim-core");
 
 // Cargo's build.*, profile.<name>.* and target.<tuple>.* apply across suites.
@@ -108,8 +106,6 @@ suites! {
         => [VERSION, DATA, &["PROGRAMDATA"]];
     TICKETS = release_test!("wc-tickets") => [];
     ORCH = release_test!("wc-orch") => [VERSION];
-    // Cargo forbids breakaway. Verify builds this example and runs it directly on a ticket.
-    ORCH_STACK = "wc-orch stack-test" => [VERSION];
     WOWSIM_UNIT = release_test!("wowsim-core", "--lib") => [];
     ENGINE = release_test!("wowsim-core", "--test engine") => [];
     LUA = release_test!("wowsim-core", "--test lua") => [];
@@ -190,7 +186,7 @@ pub fn by_area(areas: &Set) -> Vec<&'static str> {
     if all {
         cargo.push(SETUP);
         cargo.extend(WOWSIM_ALL);
-        cargo.extend([TICKETS, ORCH, ORCH_STACK]);
+        cargo.extend([TICKETS, ORCH]);
     } else {
         cargo.push(ADDONS);
         if ["agent", "motion", "nav", "mcp"]

@@ -2,8 +2,8 @@
 //! Only a successful build can supply compiler dependencies for a reusable pass.
 use super::{FileHasher, Scratch, hash_suite_inputs};
 use crate::{fresh, graph::Set, rust, source, suites::{
-    self, CLI, COMPENDIUM_INT, DEV_UNIT, LINT, NAV_CORE, NAV_TRAVEL, NAVIGATION, ORCH, ORCH_STACK,
-    ORCH_STACK_BUILD, SHIPPING, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_HARVEST,
+    self, CLI, COMPENDIUM_INT, DEV_UNIT, LINT, NAV_CORE, NAV_TRAVEL, NAVIGATION, ORCH,
+    SHIPPING, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_HARVEST,
     WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET,
 }};
 use anyhow::{Context, Result, ensure};
@@ -69,7 +69,7 @@ pub(super) struct Repo {
 }
 
 fn build(name: &str) -> &str {
-    if name == ORCH_STACK { ORCH_STACK_BUILD } else { name.split_once(" -- ").map_or(name, |(cmd, _)| cmd) }
+    name.split_once(" -- ").map_or(name, |(cmd, _)| cmd)
 }
 
 fn workspace(cmd: &str) -> &Path {
@@ -109,7 +109,7 @@ impl Repo {
     fn roots(&self, cmd: &str, dirs: &Set) -> Result<Vec<(String, bool)>> {
         let base = workspace(cmd);
         let args: Vec<_> = cmd.split_whitespace().collect();
-        let all = !args.iter().any(|a| matches!(*a, "--bin" | "--lib" | "--test" | "--example"));
+        let all = !args.iter().any(|a| matches!(*a, "--bin" | "--lib" | "--test"));
         let selected = |kind, name: &str| all || args.windows(2).any(|w| w == [kind, name]);
         let mut roots = Vec::new();
         let tests = args.contains(&"test");
@@ -147,7 +147,7 @@ impl Repo {
                         if selected("--bin", name) || args.contains(&"--test") {
                             roots.push((source::slash(file), tests && selected("--bin", name)));
                         }
-                    } else if selected("--example", name) {
+                    } else if all {
                         roots.push((source::slash(file), false));
                     }
                 }
@@ -336,7 +336,7 @@ impl Repo {
             }
             if remaining.is_empty() { checks.extend(parts); } else { checks.push(WORKSPACE); }
         }
-        for name in [DEV_UNIT, SHIPPING, CLI, suites::TICKETS, ORCH, ORCH_STACK, NAV_CORE, NAV_TRAVEL, suites::SETUP]
+        for name in [DEV_UNIT, SHIPPING, CLI, suites::TICKETS, ORCH, NAV_CORE, NAV_TRAVEL, suites::SETUP]
         {
             let inputs = self.inputs(name)?;
             if inputs.target.files().any(|p| changed.contains(p)) || !inputs.runtime.is_disjoint(changed) {
@@ -372,27 +372,21 @@ impl Inputs {
         if self.target.record.is_none() { return Ok(()) }
         let base = workspace(build(name));
         let mut files = Set::new();
-        if name == ORCH_STACK {
-            for exe in super::STACK_EXES {
-                dep_info(base, &Path::new(exe).with_extension("d"), &mut files)?;
-            }
-        } else {
-            for msg in artifacts(&fs::read(log)?) {
-                if !msg["package_id"].as_str().context("missing package ID")?.starts_with("path+") { continue; }
-                let kind = msg["target"]["kind"][0].as_str().context("missing target kind")?;
-                if kind == "custom-build" { continue; }
-                let artifact = Path::new(msg["filenames"][0].as_str().context("missing artifact")?);
-                let info = if kind == "bin" && msg["profile"]["test"] == false {
-                    let name = msg["target"]["name"].as_str().context("missing target name")?.replace('-', "_");
-                    artifact.parent().unwrap().join("deps").join(name).with_extension("d")
-                } else if kind == "lib" && msg["profile"]["test"] == false {
-                    let stem = artifact.file_stem().and_then(|s| s.to_str()).context("missing library name")?;
-                    artifact.with_file_name(stem.strip_prefix("lib").unwrap_or(stem)).with_extension("d")
-                } else {
-                    artifact.with_extension("d")
-                };
-                dep_info(base, &info, &mut files)?;
-            }
+        for msg in artifacts(&fs::read(log)?) {
+            if !msg["package_id"].as_str().context("missing package ID")?.starts_with("path+") { continue; }
+            let kind = msg["target"]["kind"][0].as_str().context("missing target kind")?;
+            if kind == "custom-build" { continue; }
+            let artifact = Path::new(msg["filenames"][0].as_str().context("missing artifact")?);
+            let info = if kind == "bin" && msg["profile"]["test"] == false {
+                let name = msg["target"]["name"].as_str().context("missing target name")?.replace('-', "_");
+                artifact.parent().unwrap().join("deps").join(name).with_extension("d")
+            } else if kind == "lib" && msg["profile"]["test"] == false {
+                let stem = artifact.file_stem().and_then(|s| s.to_str()).context("missing library name")?;
+                artifact.with_file_name(stem.strip_prefix("lib").unwrap_or(stem)).with_extension("d")
+            } else {
+                artifact.with_extension("d")
+            };
+            dep_info(base, &info, &mut files)?;
         }
         ensure!(!files.is_empty(), "no local Cargo dep-info for {name}");
         self.target.save(files)

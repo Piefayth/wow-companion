@@ -7,6 +7,68 @@ mod steps;
 use std::{fs, path::Path, process::Command};
 
 #[test]
+fn base_must_repeat_every_named_and_unnamed_failure() {
+    use serde_json::json;
+    let report = json!({"failed":{"workspace":["a", "b"]}, "checks":{
+        "cli":["cli"], "build":["dev_unit","shipping"], "wc-dev lint":[]
+    }});
+    for missing in [None, Some("a"), Some("b"), Some("cli"), Some("build"), Some("lint")] {
+        let mut tried = Vec::new();
+        let broken = steps::compare(&report, |args| {
+            let (name, result) = match args {
+                ["verify", "--suite", "workspace", "--", test, "--exact"] =>
+                    (*test, json!({"failed":{"workspace":[test]}})),
+                ["verify", "--strict", "--suite", "cli"] => ("cli", json!({"checks":{"cli":["cli"]}})),
+                ["verify", "--strict", "--suite", "dev_unit", "--suite", "shipping"] =>
+                    ("build", json!({"checks":{"build":["dev_unit","shipping"]}})),
+                ["lint"] => ("lint", json!(null)),
+                _ => panic!("{args:?}"),
+            };
+            tried.push(name.to_owned());
+            (Some(name) != missing).then_some(result)
+        });
+        assert_eq!(broken, missing.is_none());
+        tried.sort();
+        assert_eq!(tried, ["a", "b", "build", "cli", "lint"]);
+    }
+    let other = json!({"failed":{"workspace":["different"]}, "checks":{"other":["other"]}});
+    assert!(!steps::compare(&report, |_| Some(other.clone())));
+    assert!(!steps::compare(&json!({"failed":{}, "checks":{}}), |_| unreachable!()));
+}
+
+#[test]
+fn base_probe_restores_the_supplied_commit_even_on_failure() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path();
+    let git = |args: &[&str]| assert!(steps::run(Command::new("git").current_dir(dir)
+        .args(["-c", "user.email=test@example.org", "-c", "user.name=test"]).args(args)));
+    git(&["init", "-q"]);
+    let file = dir.join("file");
+    fs::write(&file, "base")?;
+    git(&["add", "file"]);
+    git(&["commit", "-qm", "base"]);
+    fs::write(&file, "head")?;
+    git(&["commit", "-qam", "head"]);
+    let head = steps::commit(dir, "HEAD");
+    let base = steps::commit(dir, "HEAD^");
+    for broken in [true, false] {
+        fs::write(&file, "head check")?;
+        assert_eq!(steps::on_base(dir, &head, &base, || {
+            assert_eq!(steps::commit(dir, "HEAD"), base);
+            assert_eq!(fs::read_to_string(&file).unwrap(), "base");
+            fs::write(&file, "base check").unwrap();
+            broken
+        }), broken);
+        assert_eq!(steps::commit(dir, "HEAD"), head);
+        assert_eq!(fs::read_to_string(&file)?, "head");
+    }
+    let failed = std::panic::catch_unwind(|| steps::on_base(dir, &head, &base, || panic!("probe failed")));
+    assert!(failed.is_err());
+    assert_eq!(steps::commit(dir, "HEAD"), head);
+    Ok(())
+}
+
+#[test]
 fn landed_steps_follow_all_changed_paths() {
     use serde_json::json;
     let plan = |changed: &[&str]| steps::plan(&json!({"request": "landed", "changed": changed}));
@@ -723,7 +785,7 @@ fn tests_have_one_entry_point() {
         &["verify", "--plan", "--changed", "--", "test"],
         &["verify", "--plan", "common", "--", "test"],
         &["verify", "--plan", "--suite", "agent", "--base", "HEAD"],
-        &["verify", "--plan", "--suite", "orch_stack", "--", "test"],
+        &["verify", "--plan", "--suite", "cli", "--suite", "shipping", "--", "test"],
     ] {
         assert!(!run(args).status.success(), "{args:?}");
     }
@@ -732,6 +794,10 @@ fn tests_have_one_entry_point() {
     let plan = String::from_utf8(out.stdout).unwrap();
     assert!(plan.contains("2 eligible") && plan.contains("build --locked --bin wow-companion")
         && plan.contains("--test agent") && !plan.contains("lint"), "{plan}");
+    let out = run(&["verify", "--plan", "--suite", "cli", "--suite", "shipping"]);
+    assert!(out.status.success(), "{out:?}");
+    let plan = String::from_utf8(out.stdout).unwrap();
+    assert!(plan.contains("3 eligible") && plan.contains("--no-run --test cli --test shipping"), "{plan}");
 }
 
 /// Each running test holds one ticket and gives it back as it ends. The doctest runs under
