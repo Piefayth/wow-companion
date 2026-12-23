@@ -522,9 +522,7 @@ fn programs_without_tests_capped_and_inherited_suites_respect_bounds() {
     b.until("all returned", |s| s.held == 0 && s.waiting == 0);
 }
 
-/// Two suites, each in a job that lets nothing out and ends with everything in it, as orch runs
-/// its attempts: whichever job ends first, the other suite, waiting for a ticket, runs all its
-/// tests.
+/// Ending either isolated job must leave the other suite able to finish.
 #[test]
 fn a_suite_goes_on_whichever_job_beside_it_ends() {
     for ends in [0, 1] {

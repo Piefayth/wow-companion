@@ -1216,7 +1216,7 @@ if (resume < 0) {
     }
 
     #[test]
-    fn conversation_mode_gates_orchestration_and_live_edits() {
+    fn conversation_mode_gates_developer_guidance_and_live_edits() {
         let (out, own) = in_own_companion("agent::engine::tests::assemble_gated_requests", &[]);
         std::fs::remove_dir_all(own.root).unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -1224,7 +1224,7 @@ if (resume < 0) {
 
     #[cfg(windows)]
     #[test]
-    #[ignore = "run by conversation_mode_gates_orchestration_and_live_edits with isolated settings"]
+    #[ignore = "run by conversation_mode_gates_developer_guidance_and_live_edits with isolated settings"]
     fn assemble_gated_requests() {
         use super::super::{DEV_LOAD_TOPIC, appended_prompt};
         use std::fs;
@@ -1272,7 +1272,7 @@ if (resume < 0) {
             for file in ["rules.md", "think.md"] {
                 let prompt = format!("{}\n{appended}", fs::read_to_string(topics.join(file)).unwrap());
                 for term in ["code.md", "docs/game-code-rules.md", "CONTRIBUTING.md", "this project:", "dev-profile.md", "UI preferences",
-                             "wc-orch enqueue", "Never commit to or fast-forward base", "Never run `wc-orch up` or host the stack",
+                             "Never commit to or fast-forward base",
                              "# The player's standing rules for work", "Standing instructions"] {
                     assert_eq!(prompt.contains(term), dev, "{value}: {term}");
                 }

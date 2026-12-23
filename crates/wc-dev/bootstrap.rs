@@ -6,8 +6,6 @@
 //! untouched.
 #[path = "src/job.rs"]
 mod job;
-#[path = "build-cache/src/lease.rs"]
-mod lease;
 
 use std::{fs, io, path::Path};
 
@@ -16,7 +14,6 @@ const LIVE: &str = "crates/wc-dev/target/bin";
 
 fn main() -> io::Result<()> {
     job::join(Some(job::TOTAL))?;
-    lease::pin(Path::new("."))?;
     let live = Path::new(LIVE);
     let installed_dev = live.join("wc-dev.exe");
     let installed_tickets = live.join("wc-tickets.exe");

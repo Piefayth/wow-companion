@@ -105,7 +105,6 @@ suites! {
     SETUP = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet"
         => [VERSION, DATA, &["PROGRAMDATA"]];
     TICKETS = release_test!("wc-tickets") => [];
-    ORCH = release_test!("wc-orch") => [VERSION];
     WOWSIM_UNIT = release_test!("wowsim-core", "--lib") => [];
     ENGINE = release_test!("wowsim-core", "--test engine") => [];
     LUA = release_test!("wowsim-core", "--test lua") => [];
@@ -186,7 +185,7 @@ pub fn by_area(areas: &Set) -> Vec<&'static str> {
     if all {
         cargo.push(SETUP);
         cargo.extend(WOWSIM_ALL);
-        cargo.extend([TICKETS, ORCH]);
+        cargo.push(TICKETS);
     } else {
         cargo.push(ADDONS);
         if ["agent", "motion", "nav", "mcp"]

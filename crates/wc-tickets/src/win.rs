@@ -377,16 +377,6 @@ struct ProcessInformation {
 
 #[repr(C)]
 #[derive(Default)]
-struct BasicAccountingInformation {
-    times: [i64; 4],
-    page_faults: u32,
-    total_processes: u32,
-    active_processes: u32,
-    terminated_processes: u32,
-}
-
-#[repr(C)]
-#[derive(Default)]
 struct BasicLimitInformation {
     per_process_user_time_limit: i64,
     per_job_user_time_limit: i64,
@@ -419,7 +409,6 @@ const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
 // opening a visible window of its own (a console-less parent gives every console child a new one).
 const DETACHED_BASE: u32 = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT;
 const ERROR_ACCESS_DENIED: i32 = 5;
-const JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION: u32 = 1;
 const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: u32 = 9;
 const JOB_OBJECT_LIMIT_BREAKAWAY_OK: u32 = 0x0800;
 const JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK: u32 = 0x1000;
@@ -541,8 +530,7 @@ fn create_process(cmd: &[u16], block: &[u16], flags: u32) -> io::Result<(Owned, 
 }
 
 fn abort_suspended(process: &Owned) {
-    // SAFETY: process is live and still suspended; wait until its image is unmapped so callers
-    // (e.g. `wc-orch up`) can immediately delete a staged executable.
+    // SAFETY: process is live and still suspended. Wait for its image to be unmapped.
     unsafe { TerminateProcess(process.0, 1) };
     let _ = wait(process.0, 5_000);
 }
@@ -659,18 +647,6 @@ pub fn terminate(job: &Owned, code: u32) {
 pub struct Job(Owned);
 
 impl Job {
-    /// The OS closes the job with this process, even on abrupt termination. A supervisor
-    /// can go away without taking this process or its children with it.
-    pub fn contain_current() -> io::Result<()> {
-        let job = job_kill_on_close()?;
-        // SAFETY: both the fresh job and the current process pseudo-handle are live.
-        if unsafe { AssignProcessToJobObject(job.0, GetCurrentProcess()) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        std::mem::forget(job);
-        Ok(())
-    }
-
     pub fn new(breakaway_ok: bool, kill_on_close: bool) -> io::Result<Self> {
         let owned = job()?;
         let mut limits = ExtendedLimitInformation::default();
@@ -690,21 +666,6 @@ impl Job {
             )
         };
         if ok == 0 { Err(io::Error::last_os_error()) } else { Ok(Self(owned)) }
-    }
-
-    pub fn active_processes(&self) -> io::Result<u32> {
-        let mut acc = BasicAccountingInformation::default();
-        // SAFETY: `self.0` is a live job handle; `acc` matches class 1.
-        let ok = unsafe {
-            QueryInformationJobObject(
-                self.0.0,
-                JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION,
-                (&raw mut acc).cast(),
-                size_of::<BasicAccountingInformation>() as u32,
-                null_mut(),
-            )
-        };
-        if ok == 0 { Err(io::Error::last_os_error()) } else { Ok(acc.active_processes) }
     }
 
     /// Run `cmd` assigned to every job in `jobs` (outermost first) before its first instruction.

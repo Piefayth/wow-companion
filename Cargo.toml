@@ -1,7 +1,5 @@
 [workspace]
 members = ["crates/wc-casc", "crates/pad", "crates/voice", "crates/settings", "crates/agent-catalog"]
-# wc-tickets is its own workspace (wc-orch and wc-dev use it from outside too); the daemon
-# uses it to start the watcher detached.
 exclude = ["crates/wc-tickets"]
 # crates/setup, crates/wc-dev and crates/wowsim-core are workspaces of their own (each
 # manifest's `[workspace]`), so GUI, developer tooling and simulator dependencies stay

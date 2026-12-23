@@ -1,7 +1,7 @@
 # WoW Companion
 
 Voice and agent control for World of Warcraft: Forever, played on a controller.
-Before changing the repo, read [Development and Changing the companion](agent/code.md) for the shared card workflow. In-game developer agents receive that file's opening directly.
+Before changing the repo, read [Development](agent/code.md). In-game developer agents receive that file's opening directly.
 Detailed subsystem rules live in directory-scoped `CLAUDE.md` files and each part's entry-file header. The ownership map and hard boundaries are in `docs/architecture.md`.
 
 ## Global non-negotiables
@@ -16,7 +16,7 @@ Detailed subsystem rules live in directory-scoped `CLAUDE.md` files and each par
 
 - **Zero-cost nested black boxes (`wc-dev seams`, `tools/seams_known.txt`):** Strict bottom-up `.toc`/module DAG; never share mutable state bags across files or add cycles (`wc-dev lint` fails on `NEW`/`GONE`). Keep Lua 5.1 hot paths zero-cost (direct local upvalues, plain parameters).
 - **Standalone tab boundaries:** `Compendium` and `Counter` must never hard-depend on `WowCompanion_Agent` or `WowCompanion_Link`. Personal automations live in `player/tools/`, never hardcoded into shipped Rust.
-- **One-way Rust / Python boundary (no new Python scripts):** Rust owns runtime engines, linters/harnesses/hooks (`crates/wc-dev`), orchestration (`crates/wc-orch`), CPU tickets (`crates/wc-tickets`), nav pipeline (`crates/wc-nav`), and simulator (`crates/wowsim-core`). Never add new throwaway `.py` scripts; continue porting remaining Python tools into Rust crates and deleting the Python originals.
+- **One-way Rust / Python boundary (no new Python scripts):** Rust owns runtime engines, linters/harnesses/hooks (`crates/wc-dev`), CPU tickets (`crates/wc-tickets`), nav pipeline (`crates/wc-nav`), and simulator (`crates/wowsim-core`). Never add new throwaway `.py` scripts; continue porting remaining Python tools into Rust crates and deleting the Python originals.
 - **Strict Lua 5.1 coroutine discipline:** Never `coroutine.yield()` across C-call/metamethod boundaries (`pcall`, `xpcall`, `WC.Perf.Wrap`, `table.sort`, `string.gsub`, `__index`/`__newindex`); failed background jobs must settle into error state.
 - **Defend timeliness while WoW is open:** Always build and test through `wc-dev` (`wc-dev cargo`, `wc-dev queue`, `wc-dev verify`, `wc-dev coverage`) — never invoke bare build commands or sleep/poll loops inside an agent turn.
 
@@ -26,7 +26,7 @@ Detailed subsystem rules live in directory-scoped `CLAUDE.md` files and each par
 - **Lint & seams:** `wc-dev lint`
 - **Focused checks:** `wc-dev verify --changed` or `wc-dev verify <area>`
 - **Full check:** `wc-dev verify all --strict`
-- **Tests:** `wc-dev verify --suite <name> [-- <test filter>]` (`wc-dev verify --help` lists names). WoWSim selects individual tests from orch’s base records. Filtered runs are uncached.
+- **Tests:** `wc-dev verify --suite <name> [-- <test filter>]` (`wc-dev verify --help` lists names). Filtered runs are uncached.
 - **Builds:** `wc-dev cargo build` · Player companion build: `wc-dev companion` (`target/companion/wow-companion.exe`)
 - **Fault planting:** `wc-dev plant <patch>... -- wc-dev verify --suite <name> -- <test filter>`
 - **CPU tickets:** `wc-tickets status` · Bundle install: `wc-dev install`

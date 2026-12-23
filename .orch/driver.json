@@ -1,1 +1,1 @@
-{"protocol": 2, "run": ["cargo", "run", "--quiet", "--release"], "keep": ["target", "crates/wc-dev/target", "crates/wc-orch/target", "docs/wow-ui-source"]}
+{"protocol": 2, "run": ["cargo", "run", "--quiet", "--release"], "keep": ["target", "crates/wc-dev/target", "docs/wow-ui-source"]}

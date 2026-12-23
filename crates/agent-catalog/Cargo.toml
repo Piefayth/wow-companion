@@ -1,5 +1,3 @@
-# The agent CLIs and the models each offers: one list for the companion's conversations and the
-# orchestrator's cards. No dependencies, so neither build pays for the other's.
 [package]
 name = "agent-catalog"
 version = "0.1.0"

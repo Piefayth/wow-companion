@@ -1,25 +1,10 @@
 # Development
 
-Repo changes use `wc-orch enqueue` with a self-contained brief.
-Never commit to or fast-forward base. Never run `wc-orch up` or host the stack.
+Never commit to or fast-forward base.
 Read agent/code.md and docs/game-code-rules.md before Lua or edits.
 Save dev rules in player/dev-profile.md. See CONTRIBUTING.md.
 
 ## Changing the companion
-
-For a new repo change, run `wc-orch enqueue "Title" --notes "Brief"`. The worker
-gets its own checkout and no conversation history. Give it the goal, evidence,
-constraints and how to verify the result. Add `--depends-on <id>` for a prerequisite
-or use `wc-orch block <id> --on <prerequisite>` for an existing card.
-
-If you're the assigned worker, make the change on your card's branch. Keep
-`player/` read-only there. Use `wc-dev cargo` for builds, `wc-dev lint` and
-`wc-dev verify --suite <name> -- <test> --exact` for tests you change.
-The orchestrator handles full checks, review and landing.
-
-Track cards with `wc-orch status` and `wc-orch logs <id>`. Use `wc-orch grant <id> "Feedback"`
-to resume or revise a card and `wc-orch stop <id>` to park it. If the stack is
-stopped, tell Sean so he can start it from a normal shell or sign in again.
 
 Build only in a developer checkout. Install only authorized, committed changes
 from the main checkout. After landing, orch fast-forwards the player's

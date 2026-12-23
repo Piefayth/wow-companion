@@ -397,16 +397,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
-name = "junction"
-version = "1.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8cfc352a66ba903c23239ef51e809508b6fc2b0f90e3476ac7a9ff47e863ae95"
-dependencies = [
- "scopeguard",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "lalrpop-util"
 version = "0.20.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1098,10 +1088,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
-name = "wc-build-cache"
-version = "0.1.0"
-
-[[package]]
 name = "wc-dev"
 version = "0.1.0"
 dependencies = [
@@ -1112,7 +1098,6 @@ dependencies = [
  "clap",
  "flate2",
  "glob",
- "junction",
  "memchr",
  "mlua",
  "rayon",
@@ -1123,7 +1108,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml",
- "wc-build-cache",
  "wc-landing",
  "wc-tickets",
  "which",

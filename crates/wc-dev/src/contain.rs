@@ -126,9 +126,6 @@ impl Run {
     /// `wc-dev queue`: on one ticket, stopped past the hold limit.
     pub fn execute(self) -> Result<Stats> {
         self.validate()?;
-        if let Some(dir) = &self.cwd {
-            wc_build_cache::pin(dir)?;
-        }
         let mut command = self.build_command();
         let _run = UiRun::attach(&mut command)?;
         let held = on_ticket(&mut command)?;
@@ -232,16 +229,6 @@ fn engine() -> Result<Engine> {
 /// `wc-dev cargo`.
 pub fn cargo(args: &[String]) -> Result<Command> {
     validate_cargo(args)?;
-    let mut options = args.iter().map(String::as_str).take_while(|a| *a != "--");
-    while let Some(arg) = options.next() {
-        let path = match arg {
-            "--manifest-path" | "--target-dir" | "-C" => options.next(),
-            _ => arg.strip_prefix("--manifest-path=").or_else(|| arg.strip_prefix("--target-dir=")),
-        };
-        if let Some(path) = path {
-            wc_build_cache::pin(Path::new(path))?;
-        }
-    }
     let mut cmd = Command::new("cargo");
     cmd.args(args);
     with_build_env(&mut cmd, |k| std::env::var_os(k))?;
@@ -537,8 +524,7 @@ fn daemon_temp_dir(candidates: &[PathBuf]) -> Option<PathBuf> {
 }
 
 /// Choose a non-system root for a job's `TEMP`/`TMP` when the current `TEMP` is unset or on the
-/// system drive. If `TEMP` is already off the system drive (for example inherited from an outer
-/// `wc-dev` or `wc-orch` job), keep it.
+/// system drive.
 fn off_system_temp_root(current_temp: Option<&Path>, candidates: &[PathBuf], system_drive: &str) -> Option<PathBuf> {
     if let Some(cur) = current_temp
         && let Some(drive) = drive_prefix(cur)

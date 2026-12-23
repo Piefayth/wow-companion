@@ -2,7 +2,7 @@
 //! Only a successful build can supply compiler dependencies for a reusable pass.
 use super::{FileHasher, Scratch, hash_suite_inputs};
 use crate::{fresh, graph::Set, rust, source, suites::{
-    self, CLI, COMPENDIUM_INT, DEV_UNIT, LINT, NAV_CORE, NAV_TRAVEL, NAVIGATION, ORCH,
+    self, CLI, COMPENDIUM_INT, DEV_UNIT, LINT, NAV_CORE, NAV_TRAVEL, NAVIGATION,
     SHIPPING, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_HARVEST,
     WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET,
 }};
@@ -224,7 +224,6 @@ impl Repo {
                 files.extend(suites::shipped_tools().filter(|p| p.ends_with(".py") || p.ends_with("requirements.txt")).map(String::from));
             }
             CLI => add(&["addon/*.lua", "addon/*.toc", "src/*.rs", "crates/*/src/*.rs", "tools/*.py"]),
-            ORCH => add(&["crates/wc-orch/tests/fixtures/running-work.json"]),
             SHIPPING => {
                 add(&["packaging/shipped.ps1", "packaging/addons.ps1", "addon/*.toc"]);
                 let mut hash = blake3::Hasher::new();
@@ -336,8 +335,7 @@ impl Repo {
             }
             if remaining.is_empty() { checks.extend(parts); } else { checks.push(WORKSPACE); }
         }
-        for name in [DEV_UNIT, SHIPPING, CLI, suites::TICKETS, ORCH, NAV_CORE, NAV_TRAVEL, suites::SETUP]
-        {
+        for name in [DEV_UNIT, SHIPPING, CLI, suites::TICKETS, NAV_CORE, NAV_TRAVEL, suites::SETUP] {
             let inputs = self.inputs(name)?;
             if inputs.target.files().any(|p| changed.contains(p)) || !inputs.runtime.is_disjoint(changed) {
                 checks.push(name);

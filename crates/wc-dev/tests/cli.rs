@@ -898,7 +898,6 @@ pub fn two() -> u32 { 2 }
     };
     filtered();
     let child = verify()
-        .env("WC_ORCH_OUTPUTS", tmp.path())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -921,7 +920,7 @@ pub fn two() -> u32 { 2 }
     assert!(out.status.success(), "{out:?}");
     assert_eq!(fs::read_to_string(signals.join("doctest")).unwrap(), "ran");
     t.until("all tickets back", |s| s.held == 0 && s.waiting == 0);
-    let out = verify().env_remove("WC_ORCH_OUTPUTS").output().unwrap();
+    let out = verify().output().unwrap();
     assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 same"), "{out:?}");
     filtered();
 }

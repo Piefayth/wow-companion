@@ -39,7 +39,7 @@ use std::{
 
 /// The folder with the budget and the pool of tickets, if not the default one; tests set their own.
 pub const DIR_ENV: &str = "WC_TICKETS_DIR";
-/// The priority a process's leases ask with (0 first; the orchestrator sets it from the card).
+/// The priority a process's leases ask with (0 first).
 pub const PRIORITY_ENV: &str = "WC_TICKETS_PRIORITY";
 /// Most tickets one test binary holds at once, its tests and parallel threads together (default: all
 /// free).
@@ -100,7 +100,7 @@ pub struct Budgets {
 
 /// Measured with the game open (the old queue's 5 slots, 2026-12-15): what leaves WoW smooth.
 pub const PLAYING_DEFAULT: u32 = 5;
-/// Below this much free memory no new ticket is granted (the orchestrator's old floor).
+/// Below this much free memory no new ticket is granted.
 pub const MIN_FREE_RAM_GB: f64 = 4.0;
 
 pub fn parse_budgets(text: &str, cores: u32) -> Budgets {

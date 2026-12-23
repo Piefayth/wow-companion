@@ -1,4 +1,4 @@
-//! The checks executor supplies a private destination and publishes only verified trees.
+//! Verification results for the orch driver and per-tree simulator test selection.
 use serde::{Deserialize, Serialize};
 use std::{collections::{BTreeMap, BTreeSet}, path::{Path, PathBuf}};
 

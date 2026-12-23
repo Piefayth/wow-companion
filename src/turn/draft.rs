@@ -22,7 +22,6 @@ pub(crate) fn launch(slot: &str, job: u64, attempt: u32) -> String {
 struct Edit<'a> {
     file: Option<&'a str>,
     append: bool,
-    update: bool,
     clear: bool,
     headers: Map<String, Value>,
 }
@@ -39,14 +38,12 @@ impl<'a> Edit<'a> {
             match (kind, arg.as_str()) {
                 (_, "--file") if edit.file.is_none() => edit.file = Some(args.next()?),
                 (Chat, "--append") | (Panel, "--add") if !edit.append => edit.append = true,
-                (Panel, "--update") if !edit.update => edit.update = true,
                 (Panel, "--title" | "--lead" | "--to" | "--part") => {
                     if edit.headers.insert(arg[2..].into(), Value::String(args.next()?.clone())).is_some() { return None }
                 }
                 _ => return None,
             }
         }
-        if edit.update && (edit.append || !edit.headers.is_empty()) { return None }
         if !edit.headers.is_empty() && !edit.append && edit.file.is_some() { return None }
         Some(edit)
     }
@@ -63,10 +60,6 @@ impl<'a> Edit<'a> {
         let from = store.explicit();
         if self.clear {
             store.replace(from, None)?;
-            return Ok(());
-        }
-        if self.update {
-            store.update_in_place(from, read_json(input)?)?;
             return Ok(());
         }
         if !self.append && self.headers.is_empty() {
@@ -299,22 +292,28 @@ impl PanelStore {
         }
     }
 
-    fn apply_locked(&self, prev: Snapshot, source: Source, replace: bool, merge: impl FnOnce(Value) -> io::Result<Value>) -> io::Result<Option<u64>> {
-        let mut next = prev.clone();
+    /// The write, numbered under the file's lock; `None` when `source` names a
+    /// write already taken. `replace` starts an idle source's new page.
+    fn update(&self, source: Source, replace: bool, merge: impl FnOnce(Value) -> io::Result<Value>) -> io::Result<Option<u64>> {
+        let _lock = self.lock()?;
+        let mut next = match self.latest() {
+            Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::InvalidData) => Snapshot::default(),
+            other => other?,
+        };
         let (writer, fresh) = match source {
             Source::Idle => (None, replace),
             Source::Turn { job, attempt, at } => {
                 if let Some((round, n)) = at {
-                    if prev.last.is_some_and(|last| (job, attempt, round, n) <= last) { return Ok(None) }
+                    if next.last.is_some_and(|last| (job, attempt, round, n) <= last) { return Ok(None) }
                     next.last = Some((job, attempt, round, n));
                 }
-                (Some((job, attempt)), prev.owner != Some((job, attempt)))
+                (Some((job, attempt)), next.owner != Some((job, attempt)))
             }
         };
         // a closed panel's next write is a page of its own, a new file's first too
-        let closed = prev.body.is_null();
-        next.body = merge(prev.body)?;
-        next.rev = if prev.rev == 0 { 0 } else { prev.rev + 1 };
+        let closed = next.body.is_null();
+        next.body = merge(next.body)?;
+        if next.rev != 0 { next.rev += 1; }
         next.writer = writer;
         if fresh || closed {
             next.page = next.rev;
@@ -322,36 +321,6 @@ impl PanelStore {
         }
         self.write(&next)?;
         Ok(Some(next.rev))
-    }
-
-    /// The write, numbered under the file's lock; `None` when `source` names a
-    /// write already taken. `replace` starts an idle source's new page.
-    fn update(&self, source: Source, replace: bool, merge: impl FnOnce(Value) -> io::Result<Value>) -> io::Result<Option<u64>> {
-        let _lock = self.lock()?;
-        let prev = match self.latest() {
-            Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::InvalidData) => Snapshot::default(),
-            other => other?,
-        };
-        self.apply_locked(prev, source, replace, merge)
-    }
-
-    /// Replace an idle panel's body in place on its existing page (skipping
-    /// identical writes). Starts a new page only when the panel is closed,
-    /// empty, or owned by a turn.
-    pub(crate) fn update_in_place(&self, source: Source, page: Value) -> io::Result<Option<u64>> {
-        if !page.is_object() {
-            return Err(io::Error::other("expected a panel object"));
-        }
-        let _lock = self.lock()?;
-        let prev = match self.latest() {
-            Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::InvalidData) => Snapshot::default(),
-            other => other?,
-        };
-        let replace = matches!(source, Source::Idle) && prev.owner.is_some();
-        if !replace && !prev.body.is_null() && prev.body == page {
-            return Ok(None);
-        }
-        self.apply_locked(prev, source, replace, |_| Ok(page))
     }
 
     pub(crate) fn add(&self, source: Source, fields: Map<String, Value>) -> io::Result<Option<u64>> {
@@ -1366,56 +1335,4 @@ fn panel_store_patch_preserves_and_updates_section_weights_and_rejects_text_styl
         assert!(store.patch(Source::Idle, Map::new(), bad).is_err());
     }
     assert_eq!(store.latest().unwrap().rev, rev);
-}
-
-#[test]
-fn panel_draft_update_keeps_idle_page_and_skips_identical_writes() {
-    let dir = &crate::stream::fixtures().0;
-    let store = PanelStore::in_dir(dir, "c2").unwrap();
-    let put = |args: &[&str], input: &str| {
-        let args: Vec<_> = args.iter().map(|s| s.to_string()).collect();
-        Edit::parse(Panel, &args).unwrap().submit_panel(&store, &mut input.as_bytes())
-    };
-    assert!(Edit::parse(Panel, &["--update".into(), "--add".into()]).is_none());
-    assert!(Edit::parse(Panel, &["--update".into(), "--title".into(), "X".into()]).is_none());
-
-    let mut seen = Seen::default();
-    let mut pass = || {
-        let mut carried = Vec::new();
-        carry_new(dir, &mut seen, &mut |_, _, rev, _| carried.push(rev));
-        carried
-    };
-
-    put(&["--update"], r#"{"title":"WC Orch","sections":[{"id":"s","kind":"text","body":"v1"}]}"#).unwrap();
-    assert_eq!(pass(), [1]);
-    let first = store.latest().unwrap();
-    assert_eq!((first.rev, first.page), (1, 1));
-
-    // Identical body is a no-op: no rev bump, nothing new to carry.
-    put(&["--update"], r#"{"title":"WC Orch","sections":[{"id":"s","kind":"text","body":"v1"}]}"#).unwrap();
-    assert_eq!(store.latest().unwrap().rev, 1);
-    assert_eq!(pass(), Vec::<u64>::new());
-
-    // Changed body updates the same idle page in place.
-    put(&["--update"], r#"{"title":"WC Orch","sections":[{"id":"s","kind":"text","body":"v2"}]}"#).unwrap();
-    assert_eq!(pass(), [2]);
-    let second = store.latest().unwrap();
-    assert_eq!((second.rev, second.page), (2, 1), "--update keeps the existing idle page");
-    assert_eq!(pass(), Vec::<u64>::new(), "unchanged fingerprint skips carrying");
-
-    // After a clear, --update starts a fresh page.
-    put(&["--clear"], "").unwrap();
-    assert_eq!(pass(), [3]);
-    put(&["--update"], r#"{"title":"WC Orch","sections":[{"id":"s","kind":"text","body":"v3"}]}"#).unwrap();
-    assert_eq!(pass(), [4]);
-    let reopened = store.latest().unwrap();
-    assert_eq!((reopened.rev, reopened.page), (4, 4));
-
-    // Over a turn-owned panel, an idle --update starts its own idle page rather than mutating the turn's.
-    store.replace(Source::Turn { job: 9, attempt: 1, at: None }, Some(json!({"to":"item:9"}))).unwrap();
-    assert_eq!(pass(), [5]);
-    put(&["--update"], r#"{"title":"WC Orch","sections":[{"id":"s","kind":"text","body":"v4"}]}"#).unwrap();
-    assert_eq!(pass(), [6]);
-    let after_turn = store.latest().unwrap();
-    assert_eq!((after_turn.rev, after_turn.page, after_turn.job()), (6, 6, 0));
 }

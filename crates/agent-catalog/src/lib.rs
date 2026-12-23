@@ -1,5 +1,4 @@
-//! The agent CLIs (engines) and the models each offers, for the companion's conversations and the
-//! orchestrator's cards alike. Every engine is configured the same way: a model and an effort.
+//! Agent CLIs, models and effort levels for the companion's conversations.
 
 #[cfg(test)]
 #[macro_use]

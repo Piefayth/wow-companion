@@ -44,7 +44,7 @@ pub fn run() -> Result<i32> {
 pub fn check_command(cmd: &str) -> Option<&'static str> {
     if re!(r"(?i)\b(?:Start-Sleep|sleep\s+\d+|timeout\s+/t\s+\d+)\b").is_match(cmd) {
         return Some(
-            "Blocked by PreToolUse hook: do not sleep/poll inside an agent turn. Run checks synchronously, or let wc-orch manage execution.",
+            "Blocked by PreToolUse hook: do not sleep/poll inside an agent turn. Run checks synchronously.",
         );
     }
     if re!(r"(?i)(?:^|[;&|(\s])cargo(?:\.exe)?\s+(?:test|t)(?:\s|$|[;&|])").is_match(cmd) {
@@ -213,7 +213,7 @@ mod tests {
         let refused_main = git_out(&main, &["commit", "-m", "direct on base"]);
         assert!(!refused_main.status.success(), "commit on base in main checkout must be refused");
         let message = String::from_utf8_lossy(&refused_main.stderr);
-        assert!(message.contains(SHARED_BASE) && message.contains("orch and wc-orch"), "{message}");
+        assert!(message.contains(SHARED_BASE) && message.contains("only orch may update"), "{message}");
         let refused_via_c = git_out(&wt_branch, &["-C", main.to_str().unwrap(), "commit", "-m", "via -C"]);
         assert!(!refused_via_c.status.success(), "git -C <main> commit on base must be refused");
         git_ok(&main, &["reset", "--hard", "-q"]);
@@ -239,24 +239,19 @@ mod tests {
         let reference = format!("refs/heads/{SHARED_BASE}");
         let refuse = |out: std::process::Output| {
             assert!(!out.status.success());
-            assert!(String::from_utf8_lossy(&out.stderr).contains("wc-orch enqueue"), "{out:?}");
+            assert!(String::from_utf8_lossy(&out.stderr).contains("only orch may update"), "{out:?}");
             assert_eq!(head(&main), from);
             git_ok(&main, &["reset", "--hard", "-q"]);
         };
         refuse(git_out(&main, &["merge", "--ff-only", "-q", &merged]));
-        // Neither orchestrator can use an authorization from a different base.
-        refuse(wc_landing::command(&reference, &head(&wt_branch), &merged, true).current_dir(&main).output().unwrap());
-        refuse(wc_landing::orch(&reference, &head(&wt_branch), &merged).current_dir(&main).output().unwrap());
-        let land = |from, to, checked_out| {
-            let out = wc_landing::command(&reference, from, to, checked_out).current_dir(&main).output().unwrap();
-            assert!(out.status.success(), "{out:?}");
-        };
+        let land = |from: &str, to: &str| wc_landing::orch(&reference, from, to).current_dir(&main).output().unwrap();
         let card = head(&wt_branch);
-        let out = wc_landing::orch(&reference, &from, &card).current_dir(&main).output().unwrap();
-        assert!(out.status.success(), "{out:?}");
-        assert_eq!(head(&main), card);
-        land(&card, &merged, true);
-        assert_eq!(head(&main), merged);
+        refuse(land(&card, &merged));
+        for (old, new) in [(&from, &card), (&card, &merged)] {
+            let out = land(old, new);
+            assert!(out.status.success(), "{out:?}");
+            assert_eq!(&head(&main), new);
+        }
 
         // Detached HEAD stays writable. The base ref remains protected.
         git_ok(&main, &["checkout", "-q", "--detach"]);
@@ -267,10 +262,9 @@ mod tests {
         let detached = head(&main);
         let refused = git_out(&main, &["update-ref", &reference, &detached, &merged]);
         assert!(!refused.status.success());
-        land(&merged, &detached, false);
 
         git_ok(&main, &["worktree", "add", "-q", wt_base.to_str().unwrap(), SHARED_BASE]);
-        assert_eq!(head(&wt_base), detached);
+        assert_eq!(head(&wt_base), merged);
         fs::write(wt_base.join("bad2.txt"), "bad2\n").unwrap();
         git_ok(&wt_base, &["add", "bad2.txt"]);
         let refused_wt = git_out(&wt_base, &["commit", "-m", "direct on base in worktree"]);

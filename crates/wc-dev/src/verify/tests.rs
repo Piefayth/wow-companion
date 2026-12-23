@@ -11,7 +11,7 @@ use crate::{
     suites::{
         self, ADDONS, AGENT, CHECKLIST, CLI, CLIENT, COMPENDIUM_INT,
         DEV_UNIT, GUIDES, LATENCY, LINT, MARKET, MCP_INT, NAV_ALL, NAV_CORE,
-        NAV_TRAVEL, NAVIGATION, ORCH, SETUP, SHIPPING, STREAM, THIRDPARTY,
+        NAV_TRAVEL, NAVIGATION, SETUP, SHIPPING, STREAM, THIRDPARTY,
         TICKETS, WORKBENCH, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_BUILD, WORKSPACE_HARVEST,
         WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET, WOWSIM_ALL,
         WOWSIM_UI, WOWSIM_UNIT,
@@ -50,7 +50,7 @@ fn native_plans() -> Result<()> {
     expected.extend(NAV_ALL);
     expected.push(SETUP);
     expected.extend(WOWSIM_ALL);
-    expected.extend([TICKETS, ORCH, LINT]);
+    expected.extend([TICKETS, LINT]);
     assert!(full.checks.contains(&WORKSPACE));
     for check in expected {
         assert!(full.checks.contains(&check), "missing {check}");
@@ -196,18 +196,12 @@ fn non_rust_edits_plan_only_readers() -> Result<()> {
         assert_eq!(plan.checks, [LINT], "{doc}");
         assert!(plan.prepare.is_empty(), "{doc}");
     }
-    for (path, readers) in [
-        ("crates/wc-orch/board.html", vec![LINT, SHIPPING]),
-        ("crates/wc-orch/palette.css", vec![LINT, SHIPPING]),
-        ("crates/wc-orch/tests/fixtures/running-work.json", vec![LINT, SHIPPING, ORCH]),
-        ("crates/wc-dev/bootstrap.ps1", vec![LINT, SHIPPING]),
-    ] {
-        let plan = Plan::new(repo.affected(&set(path))?);
-        assert!(plan.prepare.is_empty(), "{path}");
-        assert_eq!(plan.checks, readers, "{path}");
-        for suite in [SHIPPING, ORCH, DEV_UNIT, CLI, WORKSPACE] {
-            assert_eq!(repo.inputs(suite)?.files().contains(path), readers.contains(&suite), "{path} in {suite}");
-        }
+    let path = "crates/wc-dev/bootstrap.ps1";
+    let plan = Plan::new(repo.affected(&set(path))?);
+    assert!(plan.prepare.is_empty());
+    assert_eq!(plan.checks, [LINT, SHIPPING]);
+    for suite in [SHIPPING, DEV_UNIT, CLI, WORKSPACE] {
+        assert_eq!(repo.inputs(suite)?.files().contains(path), suite == SHIPPING, "{path} in {suite}");
     }
     Ok(())
 }
@@ -228,8 +222,7 @@ fn compiler_and_non_simulator_inputs() -> Result<()> {
         ("tools/channel_traces/seed-204.json", vec![LINT, WORKSPACE_AGENT]),
         ("tools/data_coverage_allow.txt", vec![LINT]),
         ("src/mcp/live/place.lua", vec![LINT, WORKSPACE, SHIPPING]),
-        ("crates/wc-orch/src/machine.rs", vec![LINT, SHIPPING, CLI, ORCH]),
-        ("crates/agent-catalog/src/lib.rs", vec![LINT, WORKSPACE, SHIPPING, CLI, ORCH]),
+        ("crates/agent-catalog/src/lib.rs", vec![LINT, WORKSPACE, SHIPPING, CLI]),
         ("crates/wowsim-core/tests/addons/arrow/bounds.lua", vec![LINT, SHIPPING, ADDONS]),
         ("crates/wowsim-core/tests/agent/main.rs", vec![LINT, SHIPPING, AGENT]),
         ("crates/wowsim-core/tests/market/schedules.rs", vec![LINT, SHIPPING, MARKET]),
@@ -263,7 +256,6 @@ fn compiler_and_non_simulator_inputs() -> Result<()> {
         if !input.contains("wc-casc") { expected.push(DEV_UNIT); }
         expected.extend([SHIPPING, CLI]);
         if input.contains("wc-tickets") { expected.push(TICKETS); }
-        if !input.contains("wc-casc") { expected.push(ORCH); }
         expected.extend(NAV_ALL);
         expected.push(SETUP);
         expected.extend(WOWSIM_ALL);
@@ -560,7 +552,6 @@ fn pass_keys_include_native_build_and_runtime_inputs() -> Result<()> {
     let mut repo = checkout()?;
     let tmp = tempfile::tempdir()?;
     for (suite, path) in [
-        (ORCH, "crates/wc-orch/tests/fixtures/running-work.json"),
         (WOWSIM_UNIT, "crates/wowsim-core/lua/src/blocks.h"),
         (WOWSIM_UNIT, "crates/wowsim-core/lua/src/count.h"),
         (NAV_CORE, "crates/wc-nav/cpp/rcbake_lib.cpp"),
