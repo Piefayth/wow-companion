@@ -279,14 +279,12 @@ fn game_tools_read_offline_fixtures_and_share_one_stdio_stream() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/mcp-data-{}", std::process::id()));
     let local = root.join("wow-companion");
     let tables = local.join("gamedata/1.2.3.456");
-    let revision = include_str!("../src/items/dbd.rs").split("DBD_COMMIT: &str = \"").nth(1).unwrap().split('"').next().unwrap();
-    let dbd = local.join("gamedata/dbd").join(revision);
-    for folder in [&tables, &dbd, &local.join("combatlog"), &local.join("market")] {
+    for folder in [&tables, &local.join("combatlog"), &local.join("market")] {
         fs::create_dir_all(folder).unwrap();
     }
     fs::write(local.join("character.txt"),
         "client 1.2.3 build 456\n== character ==\nname: Fixture\nlevel: 60\nclass: Druid (11)\nfaction: Horde\n").unwrap();
-    for name in ["Item", "ItemSparse"] { fs::write(dbd.join(format!("{name}.dbd")), "").unwrap(); }
+    for name in ["Item", "ItemSparse"] { fs::write(tables.join(format!("{name}.dbd")), "").unwrap(); }
     fs::write(tables.join("ItemXItemEffect.csv"), "ItemID,ItemEffectID\n6948,1\n").unwrap();
     fs::write(tables.join("ItemEffect.csv"), "ID,TriggerType,SpellID,Charges,CoolDownMSec,CategoryCoolDownMSec,SpellCategoryID\n1,0,124,-1,0,255600000,7\n").unwrap();
     fs::write(tables.join("SpellCategory.csv"), "ID,Name_lang\n7,Test group\n").unwrap();
@@ -436,14 +434,12 @@ fn named_journal_predictions_item_only_recipes_snapshot_refusal_and_locale_guard
     let _ = fs::remove_dir_all(&root);
     let local = root.join("wow-companion");
     let tables = local.join("gamedata/1.2.3.456");
-    let revision = include_str!("../src/items/dbd.rs").split("DBD_COMMIT: &str = \"").nth(1).unwrap().split('"').next().unwrap();
-    let dbd = local.join("gamedata/dbd").join(revision);
-    for folder in [&tables, &dbd, &local.join("market"), &local.join("player"), &root.join("agent"), &root.join("addon/WowCompanion"), &root.join("tools")] {
+    for folder in [&tables, &local.join("market"), &local.join("player"), &root.join("agent"), &root.join("addon/WowCompanion"), &root.join("tools")] {
         fs::create_dir_all(folder).unwrap();
     }
     fs::write(root.join("agent/rules.md"), "").unwrap();
     fs::write(local.join("character.txt"), "client 1.2.3 build 456\nfaction: Horde\n").unwrap();
-    for name in ["Item", "ItemSparse"] { fs::write(dbd.join(format!("{name}.dbd")), "").unwrap(); }
+    for name in ["Item", "ItemSparse"] { fs::write(tables.join(format!("{name}.dbd")), "").unwrap(); }
     // Deliberately OMIT SpellReagents.csv, SpellEffect.csv, SkillLineAbility.csv to prove
     // `recipe_lookup` mode="item" does not depend on craft-only CSVs!
     for name in ["Item", "ItemXItemEffect", "ItemEffect"] {
@@ -577,12 +573,10 @@ fn corrupt_hotfix_and_malformed_casc_reject_cli_and_mcp() {
     let _ = fs::remove_dir_all(&root);
     let local = root.join("wow-companion");
     let tables = local.join("gamedata/1.2.3.456");
-    let revision = include_str!("../src/items/dbd.rs").split("DBD_COMMIT: &str = \"").nth(1).unwrap().split('"').next().unwrap();
-    let dbd = local.join("gamedata/dbd").join(revision);
     let client = root.join("client/_forever_");
     let addons = client.join("Interface/AddOns");
     let adb = client.join("Cache/ADB/enUS");
-    for d in [&tables, &dbd, &addons, &adb] {
+    for d in [&tables, &addons, &adb] {
         fs::create_dir_all(d).unwrap();
     }
     fs::write(
@@ -591,7 +585,7 @@ fn corrupt_hotfix_and_malformed_casc_reject_cli_and_mcp() {
     ).unwrap();
     fs::write(local.join("character.txt"), "client 1.2.3 build 456\nfaction: Horde\n").unwrap();
     for name in ["Item", "ItemSparse"] {
-        fs::write(dbd.join(format!("{name}.dbd")), "").unwrap();
+        fs::write(tables.join(format!("{name}.dbd")), "").unwrap();
     }
     for name in ["Item", "ItemXItemEffect", "ItemEffect"] {
         fs::write(tables.join(format!("{name}.csv")), "ID\n").unwrap();

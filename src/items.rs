@@ -1292,8 +1292,7 @@ fn prepare_inputs(build: &str) -> io::Result<()> {
         gamedata::table_path(table, None, build)?;
     }
     if dbd::cache_path().is_some() {
-        dbd::dbd_path("ItemSparse")?;
-        dbd::dbd_path("Item")?;
+        dbd::definitions(build)?;
     }
     Ok(())
 }
@@ -1306,7 +1305,6 @@ fn stamped_build(path: Option<&Path>) -> io::Result<(FileStamp, Option<wc_casc::
 }
 
 fn compute_base_cache_key_in(home: &Path, client_dir: Option<&Path>, build: &str) -> io::Result<CacheKey> {
-    let dbd_dir = home.join("gamedata").join("dbd").join(dbd::DBD_COMMIT);
     let gdir = home.join("gamedata").join(build);
     let cache = client_dir.and_then(dbd::cache_path_in);
     let probes = client_dir.map_or_else(Vec::new, probe::probe_files_in);
@@ -1319,8 +1317,8 @@ fn compute_base_cache_key_in(home: &Path, client_dir: Option<&Path>, build: &str
         build: build.to_owned(),
         cache: file_stamp_hashed(cache.as_deref()),
         probes: probes.iter().map(|p| file_stamp_hashed(Some(p.as_path()))).collect(),
-        dbd_item_sparse: file_stamp_hashed(Some(&dbd_dir.join("ItemSparse.dbd"))),
-        dbd_item: file_stamp_hashed(Some(&dbd_dir.join("Item.dbd"))),
+        dbd_item_sparse: file_stamp_hashed(Some(&gdir.join("ItemSparse.dbd"))),
+        dbd_item: file_stamp_hashed(Some(&gdir.join("Item.dbd"))),
         build_info: build_info_stamp,
         casc_config: file_stamp_hashed(casc_cfg.as_deref()),
         casc_indices: casc_idxs.iter().map(|p| file_stamp_hashed(Some(p.as_path()))).collect(),
@@ -1371,7 +1369,6 @@ fn make_persisted_in(
     mut on_stage: impl FnMut(ReadStage),
 ) -> io::Result<(PersistedCensus, GenerationState)> {
     let client = build.to_owned();
-    let dbd_dir = home.join("gamedata").join("dbd").join(dbd::DBD_COMMIT);
     let gdir = home.join("gamedata").join(&client);
 
     let probe_paths = client_dir.map_or_else(Vec::new, probe::probe_files_in);
@@ -1387,7 +1384,7 @@ fn make_persisted_in(
         None => (None, file_stamp_meta(None)),
     };
     let read_opt_dbd = |name: &str| -> io::Result<(Option<String>, FileStamp)> {
-        let p = dbd_dir.join(format!("{name}.dbd"));
+        let p = gdir.join(format!("{name}.dbd"));
         if dbcache_bytes.is_some() {
             let (b, st) = read_and_stamp(&p)?;
             let text = String::from_utf8(b)

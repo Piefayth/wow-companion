@@ -1,4 +1,4 @@
-//! WoWDBDefs `.dbd` layout parser and `DBCache.bin` (`XFTH`) binary hotfix reader.
+//! WoWDBDefs `.dbd` lookup by game build and layout parser, and `DBCache.bin` (`XFTH`) binary hotfix reader.
 
 use std::{
     collections::HashMap,
@@ -8,8 +8,8 @@ use std::{
 
 use super::gamedata;
 
-/// Pinned wowdev/WoWDBDefs commit (includes 1.60.1.71619).
-pub(crate) const DBD_COMMIT: &str = "78ba4d304d45e555a93bee96ec752ebd5c3a26c9";
+/// Tables whose hotfix records are decoded by WoWDBDefs layouts.
+const TABLES: [&str; 2] = ["Item", "ItemSparse"];
 
 pub(crate) const SERVED: u8 = 1;
 pub(crate) const REMOVED: u8 = 2;
@@ -256,29 +256,61 @@ pub(crate) fn parse_layout(text: &str, build: &str) -> Option<Vec<LayoutField>> 
     None
 }
 
-/// Ensure a table's `.dbd` file is cached (fetching from GitHub WoWDBDefs at `DBD_COMMIT` if absent)
-/// and return its path.
-pub(crate) fn dbd_path(name: &str) -> io::Result<PathBuf> {
-    let path = wow_companion_settings::resolve_dir()?
-        .join("gamedata")
-        .join("dbd")
-        .join(DBD_COMMIT)
-        .join(format!("{name}.dbd"));
-    gamedata::produce_file(&path, || {
-        let url = format!("https://raw.githubusercontent.com/wowdev/WoWDBDefs/{DBD_COMMIT}/definitions/{name}.dbd");
-        gamedata::fetch_url(&url)
-    })?;
-    Ok(path)
+/// Commit id at the head of WoWDBDefs, from git's reference advertisement, whose first entry is `HEAD`.
+fn head_commit(advertised: &[u8]) -> io::Result<&str> {
+    advertised
+        .split(|&b| b == 0)
+        .next()
+        .and_then(|first| first.strip_suffix(b" HEAD"))
+        .and_then(|first| first.last_chunk::<40>())
+        .filter(|id| id.iter().all(u8::is_ascii_hexdigit))
+        .and_then(|id| std::str::from_utf8(id).ok())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "WoWDBDefs advertises no HEAD commit"))
+}
+
+/// Definitions of `TABLES` from one WoWDBDefs commit where every file names `build`.
+/// The newest commit answers for all of them: neither file has ever dropped a build it named (whole history, 2026-12-23).
+fn published(build: &str, fetch: impl Fn(&str) -> io::Result<Vec<u8>>) -> io::Result<[Vec<u8>; 2]> {
+    let refs = fetch("https://github.com/wowdev/WoWDBDefs/info/refs?service=git-upload-pack")?;
+    let commit = head_commit(&refs)?;
+    let get = |name| fetch(&format!("https://raw.githubusercontent.com/wowdev/WoWDBDefs/{commit}/definitions/{name}.dbd"));
+    let files = [get(TABLES[0])?, get(TABLES[1])?];
+    let missing: Vec<&str> = TABLES
+        .into_iter()
+        .zip(&files)
+        .filter(|(_, file)| parse_layout(&String::from_utf8_lossy(file), build).is_none())
+        .map(|(name, _)| name)
+        .collect();
+    if missing.is_empty() {
+        return Ok(files);
+    }
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        format!(
+            "the definitions project (WoWDBDefs) has not published game build {build}: no {} layout at its newest commit {commit}",
+            missing.join(" or ")
+        ),
+    ))
+}
+
+fn store(folder: &Path, build: &str, fetch: impl Fn(&str) -> io::Result<Vec<u8>>) -> io::Result<()> {
+    let [a, b] = TABLES.map(|name| folder.join(format!("{name}.dbd")));
+    gamedata::produce_files([&a, &b], || published(build, fetch))
+}
+
+/// Ensure `<data_home>\gamedata\<build>` holds the `.dbd` definitions of `TABLES` and return that folder.
+pub(crate) fn definitions(build: &str) -> io::Result<PathBuf> {
+    gamedata::validate_build(build)?;
+    let folder = wow_companion_settings::resolve_dir()?.join("gamedata").join(build);
+    store(&folder, build, gamedata::fetch_url)?;
+    Ok(folder)
 }
 
 fn layout_from_text(text: &str, name: &str, build: &str) -> io::Result<Vec<LayoutField>> {
     parse_layout(text, build).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidData,
-            format!(
-                "WoWDBDefs at {} has no {name} layout for {build}: move DBD_COMMIT (src/items/dbd.rs) to a commit that has",
-                &DBD_COMMIT[..10]
-            ),
+            format!("the {name}.dbd stored for game build {build} has no layout for it"),
         )
     })
 }
@@ -471,7 +503,7 @@ pub(crate) fn served_from_file(
         let text = match dbd_text {
             Some(t) => t,
             None => {
-                owned = fs::read_to_string(dbd_path(name)?)?;
+                owned = fs::read_to_string(definitions(client)?.join(format!("{name}.dbd")))?;
                 &owned
             }
         };
@@ -512,4 +544,67 @@ pub(crate) fn served(
         None => None,
     };
     served_from_bytes(bytes.as_deref(), table_hash, name, client)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    /// WoWDBDefs whose newest commit names `item` in `Item.dbd` and `sparse` in `ItemSparse.dbd`.
+    fn project(item: &str, sparse: &str) -> impl Fn(&str) -> io::Result<Vec<u8>> {
+        let file = |builds: &str| format!("COLUMNS\nint ID\n\nLAYOUT 1\nBUILD {builds}\nID<32>\n").into_bytes();
+        let replies = HashMap::from([
+            (
+                "https://github.com/wowdev/WoWDBDefs/info/refs?service=git-upload-pack".to_owned(),
+                format!("001e# service=git-upload-pack\n0000015b{COMMIT} HEAD\0multi_ack\n003f{} refs/heads/a\n", "f".repeat(40))
+                    .into_bytes(),
+            ),
+            (format!("https://raw.githubusercontent.com/wowdev/WoWDBDefs/{COMMIT}/definitions/Item.dbd"), file(item)),
+            (format!("https://raw.githubusercontent.com/wowdev/WoWDBDefs/{COMMIT}/definitions/ItemSparse.dbd"), file(sparse)),
+        ]);
+        move |url| Ok(replies.get(url).unwrap_or_else(|| panic!("unexpected request {url}")).clone())
+    }
+
+    fn folder(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("wc-dbd-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        folder
+    }
+
+    #[test]
+    fn covered_build_is_stored_once_and_read_without_a_request() {
+        let folder = folder("covered");
+        let build = "1.60.1.71619";
+        store(&folder, build, project("1.60.1.71542, 1.60.1.71619", "1.60.1.71600-1.60.1.71620")).unwrap();
+        for name in TABLES {
+            let text = fs::read_to_string(folder.join(format!("{name}.dbd"))).unwrap();
+            assert_eq!(layout_from_text(&text, name, build).unwrap().len(), 1);
+        }
+        let offline = |url: &str| -> io::Result<Vec<u8>> { panic!("requested {url}") };
+        store(&folder, build, offline).unwrap();
+
+        // A pair cut short is fetched again whole, so both files come from one commit.
+        fs::remove_file(folder.join("ItemSparse.dbd")).unwrap();
+        store(&folder, build, project("1.60.1.71619", "1.60.1.71619")).unwrap();
+        assert!(!fs::read_to_string(folder.join("Item.dbd")).unwrap().contains("71542"));
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn build_missing_from_either_file_is_unpublished_and_stores_nothing() {
+        let (old, new) = ("1.60.1.71542", "1.60.1.71619");
+        for (name, item, sparse, missing) in [
+            ("item-only", new, old, "no ItemSparse layout"),
+            ("sparse-only", old, new, "no Item layout"),
+            ("neither", old, "1.60.1.71620", "no Item or ItemSparse layout"),
+        ] {
+            let folder = folder(name);
+            let err = store(&folder, new, project(item, sparse)).unwrap_err().to_string();
+            assert!(err.contains(&format!("(WoWDBDefs) has not published game build {new}: {missing}")), "{err}");
+            assert!(TABLES.iter().all(|table| !folder.join(format!("{table}.dbd")).exists()));
+            fs::remove_dir_all(folder).unwrap();
+        }
+    }
 }

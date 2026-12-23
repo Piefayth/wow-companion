@@ -194,20 +194,31 @@ pub(crate) fn fetch_url(url: &str) -> io::Result<Vec<u8>> {
 /// Serialize first-time creation of an immutable cached file across processes (`guard.produce` equivalent),
 /// honoring any active thread deadline while waiting for the lock.
 pub(crate) fn produce_file(path: &Path, make: impl FnOnce() -> io::Result<Vec<u8>>) -> io::Result<()> {
-    if path.exists() {
+    produce_files([path], || Ok([make()?]))
+}
+
+/// `produce_file` for files made together: unless all exist, all are written, under the first one's lock.
+pub(crate) fn produce_files<const N: usize>(
+    paths: [&Path; N],
+    make: impl FnOnce() -> io::Result<[Vec<u8>; N]>,
+) -> io::Result<()> {
+    let ready = || paths.iter().all(|path| path.exists());
+    if ready() {
         return Ok(());
     }
-    if let Some(parent) = path.parent() {
+    if let Some(parent) = paths[0].parent() {
         fs::create_dir_all(parent)?;
     }
-    let mut lock_os = path.as_os_str().to_owned();
+    let mut lock_os = paths[0].as_os_str().to_owned();
     lock_os.push(".lock");
     let _lock = settings::lock_file_until(&PathBuf::from(lock_os), FETCH_DEADLINE.with(Cell::get))?;
-    if path.exists() {
+    if ready() {
         return Ok(());
     }
-    let data = make()?;
-    settings::replace_file(path, &data)
+    for (path, data) in paths.iter().zip(make()?) {
+        settings::replace_file(path, &data)?;
+    }
+    Ok(())
 }
 
 /// Ensure `<data_home>\gamedata\<build>\<name>[.<locale>].csv` exists and return its path.
