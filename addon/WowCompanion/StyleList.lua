@@ -567,7 +567,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			local text = src and src.body
 			local hasBody = text ~= nil and text ~= ""
 			if hasBody and not self.body then
-				self.body = Style.Font(self.face, Style.FONT.caption)
+				self.body = Style.Font(self.face, Style.FONT.body)
 				if self.body.SetSpacing then self.body:SetSpacing(Style.LINE_SPACING) end
 				self.body:SetWordWrap(true)
 				self.body:SetMaxLines(0)
@@ -1281,8 +1281,6 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			if row.body and row.body:IsShown() then
 				local nameH = math.ceil(row.text:GetStringHeight())
 				local bodyTop = 8 + nameH + 8
-				row.body:SetFontObject(Style.FONT.body)
-				if row.body.SetSpacing then row.body:SetSpacing(Style.LINE_SPACING) end
 				row.body:ClearAllPoints()
 				row.body:SetPoint("TOPLEFT", row.face, "TOPLEFT", leftX, -bodyTop)
 				row.body:SetWidth(math.max(1, w - leftX - rightPad))
@@ -1382,8 +1380,6 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				row.text:SetMaxLines(2)
 				row.text:SetWidth(math.max(1, w - lead - tail - sw))
 				row.text:SetPoint("TOPLEFT", lead, -topPad + Style.Line(nameSize))
-				row.body:SetFontObject(Style.FONT.body)
-				if row.body.SetSpacing then row.body:SetSpacing(Style.LINE_SPACING) end
 				row.body:ClearAllPoints()
 				row.body:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -7)
 				row.body:SetWidth(math.max(1, w - lead - tail))
