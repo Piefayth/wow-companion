@@ -914,16 +914,12 @@ pub(crate) fn run_text(base: &Path, opts: &Options) -> io::Result<String> {
         .find(|s| s.house == house && s.taken >= since && s.taken <= as_of)
         .ok_or_else(|| io::Error::other(format!("{house}: no scan in the last 3 days")))?;
 
-    let newest_data = newest.data()?;
     let mut book: HashMap<u32, Vec<(i64, u64)>> = HashMap::new();
-    for (&item, rows) in &newest_data.items {
-        book.insert(item, market_report::levels(rows));
+    for entry in newest.whole()?.iter() {
+        let (item, listed) = entry?;
+        book.insert(item, market_report::levels(&listed.rows));
     }
-    let hid = market::house_id(base, &house)?;
-    let (dem, covered) = match hid {
-        Some(h) => auctions::demand(base, h, HOURS, Some(as_of)),
-        None => (BTreeMap::new(), 0.0),
-    };
+    let (dem, covered) = auctions::house_demand(base, &house, HOURS, as_of, None)?;
     let lists = harvest::vendors_and_trainers()?;
     let shops = vendor_shops(&lists);
     let cut = market::house_cut(&house);

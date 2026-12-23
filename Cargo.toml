@@ -68,6 +68,8 @@ vulkan = ["wow-companion-voice/vulkan"]
 
 # The player's companion (`wc-dev companion` alone builds it, for settings' `engine`): its own
 # folder, target/companion, which every consumer of the player's companion reads and nothing else
-# writes. target/debug is a development and test folder.
+# writes. target/debug is a development and test folder. Optimised as a release is, with the line
+# numbers crash.log's backtraces need.
 [profile.companion]
-inherits = "dev"
+inherits = "release"
+debug = "line-tables-only"

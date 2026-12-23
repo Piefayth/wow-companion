@@ -1,5 +1,7 @@
-//! Validate mode-specific fields before running a contained companion command.
+//! Validate mode-specific fields before answering from the market's index or running a contained
+//! companion command.
 use super::{Call, LIMIT, SCRIPT_TIMEOUT, Tool, result, run_tool};
+use crate::{auctions, market_report};
 use serde_json::{Map, Value, json};
 use std::io;
 use wow_companion_settings::{self as settings, platform};
@@ -20,7 +22,7 @@ struct Field {
 }
 
 #[derive(Clone, Copy)]
-enum Position { Positional, Option, Filter }
+enum Position { Positional, Option }
 
 fn arg(key: &'static str, kind: Kind) -> Field {
     Field { key, kind, required: true, position: Position::Positional }
@@ -87,10 +89,8 @@ fn spec(tool: Tool) -> Spec {
             "Recorded health and spells for a creature ID or name."
         }
         Tool::Market => {
-            modes.push(mode("board", "market", vec!["board","--stdout"], vec![
-                opt("house", House),
-                Field { position: Position::Filter, ..opt("top", Positive) },
-                Field { position: Position::Filter, ..opt("items", Ids) },
+            modes.push(mode("board", "market", vec!["board"], vec![
+                opt("house", House), flag("top", Positive), flag("items", Ids),
             ]));
             modes.push(mode("dips", "market", vec!["dips"], vec![opt("house", House)]));
             modes.push(mode("gaps", "market", vec!["gaps"], vec![opt("limit", Positive)]));
@@ -212,7 +212,6 @@ const BOARD_ROWS: u64 = 50;
 struct Invocation {
     target: &'static str,
     args: Vec<String>,
-    filters: Map<String, Value>,
 }
 
 fn argv(tool: Tool, mut args: Map<String, Value>) -> io::Result<Invocation> {
@@ -233,12 +232,14 @@ fn argv(tool: Tool, mut args: Map<String, Value>) -> io::Result<Invocation> {
     if mode.name == "farm" && args.get("sort").is_some_and(|v| v != "per_kill" && v != "corpses") {
         return Err(io::Error::other("Farm sort must be per_kill or corpses"))
     }
+    if mode.name == "board" {
+        args.entry("top").or_insert(BOARD_ROWS.into());
+    }
     if matches!(tool, Tool::Journal) && !args.contains_key("of") {
         let slot = std::env::var(settings::AGENT_SLOT).map_err(|_| io::Error::other("Specify of outside a conversation"))?;
         args.insert("of".into(), wow_companion_voice::Slot::named(&slot).into());
     }
     let mut out: Vec<_> = mode.prefix.iter().map(|s| s.to_string()).collect();
-    let mut filters = Map::new();
     let mut options = Vec::new();
     for field in &mode.fields {
         let key = field.key;
@@ -253,10 +254,6 @@ fn argv(tool: Tool, mut args: Map<String, Value>) -> io::Result<Invocation> {
             _ => std::slice::from_ref(&value),
         };
         if !values.iter().all(|v| field.kind.accepts(v)) { return Err(invalid()) }
-        if matches!(field.position, Position::Filter) {
-            filters.insert(key.into(), value);
-            continue
-        }
         for v in values {
             if v.as_bool() == Some(false) { continue }
             let mut text = match (field.kind, v.as_str()) {
@@ -288,7 +285,7 @@ fn argv(tool: Tool, mut args: Map<String, Value>) -> io::Result<Invocation> {
         options.extend(out);
         out = options;
     }
-    Ok(Invocation {target:mode.target, args:out, filters})
+    Ok(Invocation {target:mode.target, args:out})
 }
 
 pub(super) fn prepare(tool: Tool, args: Map<String, Value>) -> io::Result<Call> {
@@ -296,48 +293,19 @@ pub(super) fn prepare(tool: Tool, args: Map<String, Value>) -> io::Result<Call> 
     Ok(Box::new(move || call(invocation)))
 }
 
-fn call(Invocation {target, args, filters}: Invocation) -> io::Result<String> {
+fn call(Invocation {target, args}: Invocation) -> io::Result<String> {
+    // The market's index answers here in less than a process takes to start.
+    if target == "market" || target == "auctions" {
+        let base = settings::resolve_dir()?;
+        let text = if target == "market" { market_report::run_cli_text(&base, &args) } else { auctions::run_gone_args(&base, &args) }?;
+        if text.len() > LIMIT && args[0] == "board" {
+            return Err(io::Error::other("Board result exceeds 64 KiB. Reduce top or filter by items."));
+        }
+        return result(0, text.as_bytes());
+    }
     let mut child = std::process::Command::new(std::env::current_exe()?);
     platform::hide_window(child.arg(target).args(&args));
-    if target == "market" && args.first().map(String::as_str) == Some("board") {
-        const MAX_BOARD: u64 = 16 * 1024 * 1024;
-        let (code, bytes) = platform::capture(&child, SCRIPT_TIMEOUT, MAX_BOARD + 1,
-            crate::runs::EACH_GB << 30, crate::runs::TOTAL_GB << 30)?;
-        if code != 0 { return result(code, &bytes) }
-        if bytes.len() as u64 > MAX_BOARD { return Err(io::Error::other("Market board exceeds 16 MiB")) }
-        return board(std::str::from_utf8(&bytes).map_err(io::Error::other)?, &filters);
-    }
     run_tool(&child, SCRIPT_TIMEOUT)
-}
-
-fn board(text: &str, filters: &Map<String, Value>) -> io::Result<String> {
-    let top = filters.get("top").and_then(Value::as_u64).unwrap_or(BOARD_ROWS);
-    let items: std::collections::HashSet<_> = filters.get("items").and_then(Value::as_array)
-        .into_iter().flatten().filter_map(|v| v.as_u64().or_else(|| v.as_str()?.trim().parse().ok())).collect();
-    let mut out = String::new();
-    let mut rows = false;
-    let (mut shown, mut matched) = (0, 0);
-    for line in text.lines() {
-        if rows {
-            let id = line.split_once('\t').and_then(|(id, _)| id.parse::<u64>().ok())
-                .ok_or_else(|| io::Error::other("Invalid market board row"))?;
-            if !items.is_empty() && !items.contains(&id) { continue }
-            matched += 1;
-            if shown == top { continue }
-            shown += 1;
-        } else {
-            rows = line.starts_with("item\tversion\t");
-        }
-        out.push_str(line);
-        out.push('\n');
-    }
-    if rows && shown < matched {
-        out.insert_str(0, &format!("Showing {shown} of {matched} matching rows\n"));
-    }
-    if out.len() > LIMIT {
-        return Err(io::Error::other("Board result exceeds 64 KiB. Reduce top or filter by items."));
-    }
-    Ok(out.trim_end_matches('\n').into())
 }
 
 #[cfg(test)]
@@ -362,6 +330,8 @@ mod tests {
             "auctions",&["gone","123","--house","Neutral","--hours","2.5"]);
         check(Tool::Market,json!({"mode":"history","item":[123,"Test Item"],"house":"Alliance"}),
             "market",&["history","123","Test Item","--house","Alliance"]);
+        check(Tool::Market,json!({"mode":"board","house":"Horde","items":[1999,"2000"]}),
+            "market",&["board","Horde","--top","50","--items","1999","--items","2000"]);
         check(Tool::Economy,json!({"mode":"crafts","min_demand":3,"sort":"margin_copper"}),
             "crafts",&["--stdout","--min-demand","3","--sort","margin_copper"]);
         check(Tool::Economy,json!({"mode":"farm","level":50,"band":0,"sort":"per_kill"}),
@@ -371,16 +341,4 @@ mod tests {
         check(Tool::Economy,json!({"mode":"farm_sources","item":"Test Item","days":3}),
             "farm",&["sources","Test Item","--days","3"]);
     }
-
-    #[test]
-    fn filters_the_entire_board_before_limiting_rows() {
-        let rows = (1..=2000).map(|i| format!("{i}\t\t{}\n", "a".repeat(48))).collect::<String>();
-        let text = format!("scan\nitem\tversion\tname\n{rows}");
-        let page = super::board(&text, &Default::default()).unwrap();
-        assert!(page.starts_with("Showing 50 of 2000 matching rows\nscan\nitem"));
-        assert_eq!(page.lines().count(), 53);
-        let page = super::board(&text, json!({"top":1,"items":[1999,"2000"]}).as_object().unwrap()).unwrap();
-        assert!(page.contains("Showing 1 of 2") && page.contains("\n1999\t") && !page.contains("\n2000\t"));
-    }
-
 }

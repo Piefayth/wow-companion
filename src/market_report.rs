@@ -2,140 +2,192 @@
 //!   wow-companion market sales [house] [n]
 //!   wow-companion market gaps [n]
 //!   wow-companion market dips [house]
-//!   wow-companion market board [house] [--stdout]
+//!   wow-companion market board [house] [--top N] [--items ID]...
 //!   wow-companion market history <id|name>... [--house H]
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
-    fs,
-    io::{self, Write},
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    io,
     path::Path,
 };
 
 use crate::auctions::{self, DEMAND_COLUMNS};
 use crate::market::{
-    self, DIP, Good, MED_H, MIN_SEEN, PAIR_MAX, RATE, RawRow, ScanView, as_of_env, capitalize, default_house,
+    DIP, Listed, MED_H, MIN_SEEN, PAIR_MAX, RATE, Row, ScanView, as_of_env, capitalize, default_house,
     house_cut, money, now_as_of, py_float_str, py_round, research_scans,
 };
 
 // --- Scan math ----------------------------------------------------------------------------------
 
+fn each(r: &Row) -> i64 {
+    py_round(r.buyout as f64 / r.units as f64)
+}
+
 /// `[(each_copper, units)]` cheapest first.
-pub(crate) fn levels(rows: &[RawRow]) -> Vec<(i64, u64)> {
+pub(crate) fn levels(rows: &[Row]) -> Vec<(i64, u64)> {
     let mut d: BTreeMap<i64, u64> = BTreeMap::new();
-    for &(n, buyout, _) in rows {
-        if n > 0 && buyout > 0 {
-            let each = py_round(buyout as f64 / n as f64);
-            *d.entry(each).or_insert(0) += n;
-        }
+    for r in rows.iter().filter(|r| r.priced()) {
+        *d.entry(each(r)).or_insert(0) += r.units * r.count;
     }
     d.into_iter().collect()
 }
 
+fn floor(rows: &[Row]) -> Option<i64> {
+    rows.iter().filter(|r| r.priced()).map(each).min()
+}
+
+enum Seen<'a> {
+    /// Listings of the first scan with an equal in the second.
+    Stayed(&'a Row),
+    /// Listings of the first without one, `count` of the row's.
+    Left(&'a Row, u64),
+    /// Listings of the second alone, `count` of `units` each.
+    New(u64, u64),
+}
+
+/// Match an item's priced listings of two scans by units and buyout. The first scan's stay in its order.
+fn matched<'a>(a: &'a [Row], b: &[Row], mut tell: impl FnMut(Seen<'a>)) {
+    let lot = |r: &Row| (r.units, r.buyout);
+    let mut now = b.iter().filter(|r| r.priced()).peekable();
+    for group in a.chunk_by(|x, y| lot(x) == lot(y)).filter(|g| g[0].priced()) {
+        while let Some(r) = now.next_if(|r| lot(r) < lot(&group[0])) {
+            tell(Seen::New(r.units, r.count));
+        }
+        let mut still = 0;
+        while let Some(r) = now.next_if(|r| lot(r) == lot(&group[0])) {
+            still += r.count;
+        }
+        for r in group {
+            let stayed = r.count.min(still);
+            still -= stayed;
+            if stayed > 0 {
+                tell(Seen::Stayed(r));
+            }
+            if stayed < r.count {
+                tell(Seen::Left(r, r.count - stayed));
+            }
+        }
+        if still > 0 {
+            tell(Seen::New(group[0].units, still));
+        }
+    }
+    for r in now {
+        tell(Seen::New(r.units, r.count));
+    }
+}
+
+/// Whether a listing of `a` still had longer than the time to `b` when seen.
+fn outlasts(a: &ScanView, b: &ScanView, r: &Row) -> bool {
+    a.bands.get(&(i64::from(r.band) - 1)).copied().unwrap_or(0) > b.taken - a.taken
+}
+
 pub(crate) fn gone_between(a: &ScanView, b: &ScanView) -> io::Result<HashMap<u32, (u64, f64)>> {
-    let gap = b.taken - a.taken;
-    let ad = a.data()?;
-    let bd = b.data()?;
+    b.whole()?;
     let mut out = HashMap::new();
-    for (&item, rows) in &ad.items {
-        let mut still: HashMap<(u64, u64), usize> = HashMap::new();
-        if let Some(b_rows) = bd.items.get(&item) {
-            for &(n, bo, _) in b_rows {
-                *still.entry((n, bo)).or_insert(0) += 1;
-            }
-        }
-        let mut units = 0u64;
-        let mut copper = 0.0f64;
-        for &(n, buyout, band) in rows {
-            if n == 0 || buyout == 0 {
-                continue;
-            }
-            if let Some(c) = still.get_mut(&(n, buyout))
-                && *c > 0
+    for entry in a.whole()?.iter() {
+        let (item, was) = entry?;
+        let (mut units, mut copper) = (0u64, 0u64);
+        matched(&was.rows, &b.item(item)?.rows, |seen| {
+            if let Seen::Left(r, count) = seen
+                && outlasts(a, b, r)
             {
-                *c -= 1;
-            } else if a.bands.get(&((band as i64) - 1)).copied().unwrap_or(0) > gap {
-                units += n;
-                copper += buyout as f64;
+                units += r.units * count;
+                copper += r.buyout * count;
             }
-        }
+        });
         if units > 0 {
-            out.insert(item, (units, copper));
+            out.insert(item, (units, copper as f64));
         }
     }
     Ok(out)
 }
 
-pub(crate) fn buyers(a: &ScanView, b: &ScanView, good: &Good) -> io::Result<Option<u64>> {
-    let gap = b.taken - a.taken;
-    let ad = a.data()?;
-    let bd = b.data()?;
-    let mut still: HashMap<(u64, u64), usize> = HashMap::new();
-    for &(n, bo, _) in bd.rows_of(good) {
-        if n > 0 && bo > 0 {
-            *still.entry((n, bo)).or_insert(0) += 1;
+/// An item's listings in each scan.
+pub(crate) fn listed_in(scans: &[&ScanView], item: u32) -> io::Result<Vec<Listed>> {
+    scans.iter().map(|s| s.item(item)).collect()
+}
+
+/// An item's listings in each scan (`listed_in`), its versions told apart.
+pub(crate) struct Track<'a> {
+    listed: &'a [Listed],
+    versions: Vec<HashMap<&'a str, Cow<'a, [Row]>>>,
+}
+
+impl<'a> Track<'a> {
+    pub(crate) fn new(listed: &'a [Listed]) -> Self {
+        let apart = |l: &'a Listed| l.by_version().into_iter().filter_map(|(_, bonus, rows)| Some((bonus?, rows))).collect();
+        Track { listed, versions: listed.iter().map(apart).collect() }
+    }
+
+    /// One version's listings in each scan, or the whole item's.
+    pub(crate) fn of(&self, version: Option<&str>) -> Vec<&[Row]> {
+        match version {
+            None => self.listed.iter().map(|l| &l.rows[..]).collect(),
+            Some(bonus) => self.versions.iter().map(|v| v.get(bonus).map_or(&[][..], |rows| &rows[..])).collect(),
         }
     }
+}
+
+/// Of one good's listings in each scan of a window: per pair of neighbouring scans, the time between
+/// and the units bought; none where no listing stayed to tell a sale from a cancellation.
+fn bought(window: &[&ScanView], good: &[&[Row]]) -> Vec<(i64, Option<u64>)> {
+    buyer_pairs(window).map(|i| {
+        let (a, b) = (window[i], window[i + 1]);
+        (b.taken - a.taken, buyers(a, b, good[i], good[i + 1]))
+    }).collect()
+}
+
+/// Units of it bought a day.
+pub(crate) fn rate(window: &[&ScanView], good: &[&[Row]]) -> Option<f64> {
+    let (mut seconds, mut units) = (0i64, 0u64);
+    for (between, bought) in bought(window, good) {
+        if let Some(n) = bought {
+            units += n;
+            seconds += between;
+        }
+    }
+    (seconds > 0).then(|| (units as f64) * 86400.0 / (seconds as f64))
+}
+
+fn buyers(a: &ScanView, b: &ScanView, was: &[Row], is: &[Row]) -> Option<u64> {
     let mut stayed_min: Option<f64> = None;
-    let mut left: Vec<(f64, u64)> = Vec::new();
-    for &(n, bo, band) in ad.rows_of(good) {
-        if n == 0 || bo == 0 {
-            continue;
-        }
-        if let Some(c) = still.get_mut(&(n, bo))
-            && *c > 0
-        {
-            *c -= 1;
-            let each = bo as f64 / n as f64;
+    let mut left: Vec<(f64, u64, u64)> = Vec::new();
+    let mut new_stacks: HashMap<u64, u64> = HashMap::new();
+    matched(was, is, |seen| match seen {
+        Seen::Stayed(r) => {
+            let each = r.buyout as f64 / r.units as f64;
             stayed_min = Some(stayed_min.map_or(each, |m| m.min(each)));
-        } else if a.bands.get(&((band as i64) - 1)).copied().unwrap_or(0) > gap {
-            left.push((bo as f64 / n as f64, n));
         }
-    }
-    let Some(s) = stayed_min else {
-        return Ok(None);
-    };
-    let mut new_stacks: HashMap<u64, usize> = HashMap::new();
-    for ((n, _), c) in still {
-        if c > 0 {
-            *new_stacks.entry(n).or_insert(0) += c;
-        }
-    }
+        Seen::Left(r, count) if outlasts(a, b, r) => left.push((r.buyout as f64 / r.units as f64, r.units, count)),
+        Seen::Left(..) => {}
+        Seen::New(units, count) => *new_stacks.entry(units).or_insert(0) += count,
+    });
+    let s = stayed_min?;
     left.sort_by(|x, y| x.0.total_cmp(&y.0).then_with(|| x.1.cmp(&y.1)));
     let mut sold = 0u64;
-    for (each, n) in left {
-        if let Some(c) = new_stacks.get_mut(&n)
-            && *c > 0
-        {
-            *c -= 1;
-        } else if each <= s + 0.5 {
-            sold += n;
+    for (each, units, count) in left {
+        let relisted = new_stacks.get_mut(&units).map_or(0, |n| {
+            let same = count.min(*n);
+            *n -= same;
+            same
+        });
+        if each <= s + 0.5 {
+            sold += units * (count - relisted);
         }
     }
-    Ok(Some(sold))
+    Some(sold)
 }
 
-pub(crate) fn buyer_pairs<'a>(window: &[&'a ScanView]) -> Vec<(&'a ScanView, &'a ScanView)> {
-    window
-        .windows(2)
-        .filter(|w| {
-            let dt = w[1].taken - w[0].taken;
-            dt > 600 && dt <= PAIR_MAX
-        })
-        .map(|w| (w[0], w[1]))
-        .collect()
+/// Where in a window two neighbouring scans are close enough to compare.
+fn buyer_pairs(window: &[&ScanView]) -> impl Iterator<Item = usize> {
+    (1..window.len()).filter(|&i| (601..=PAIR_MAX).contains(&(window[i].taken - window[i - 1].taken))).map(|i| i - 1)
 }
 
-pub(crate) fn buyer_rate(pairs: &[(&ScanView, &ScanView)], good: &Good) -> io::Result<Option<f64>> {
-    let mut seconds = 0i64;
-    let mut units = 0u64;
-    for &(a, b) in pairs {
-        if let Some(left) = buyers(a, b, good)? {
-            units += left;
-            seconds += b.taken - a.taken;
-        }
-    }
-    Ok((seconds > 0).then(|| (units as f64) * 86400.0 / (seconds as f64)))
+/// How many pairs a window has, and the hours they cover.
+fn covered(window: &[&ScanView]) -> (usize, f64) {
+    let seconds: Vec<i64> = buyer_pairs(window).map(|i| window[i + 1].taken - window[i].taken).collect();
+    (seconds.len(), seconds.iter().sum::<i64>() as f64 / 3600.0)
 }
 
 // --- Reports: sales, gaps, dips, board, history -------------------------------------------------
@@ -158,7 +210,7 @@ fn last_two<'a>(all: &'a [ScanView]) -> BTreeMap<String, (&'a ScanView, &'a Scan
 pub(crate) fn sales_text(base: &Path, house: Option<&str>, n: usize) -> io::Result<String> {
     let all = research_scans(base, 0, as_of_env())?;
     let pairs = last_two(&all);
-    let census = crate::items::load()?;
+    let names = crate::items::names()?;
     let mut out = String::new();
     use std::fmt::Write as _;
     for (h, (a, b)) in pairs {
@@ -178,9 +230,9 @@ pub(crate) fn sales_text(base: &Path, house: Option<&str>, n: usize) -> io::Resu
             money(total_copper)
         );
         let mut sorted: Vec<(u32, u64, f64)> = left.into_iter().map(|(id, (u, c))| (id, u, c)).collect();
-        sorted.sort_by(|x, y| y.2.total_cmp(&x.2));
+        sorted.sort_by(|x, y| y.2.total_cmp(&x.2).then_with(|| x.0.cmp(&y.0)));
         for (item, units, copper) in sorted.into_iter().take(n) {
-            let name = census.name(item).map(str::to_owned).unwrap_or_else(|| item.to_string());
+            let name = names.name(item).map(str::to_owned).unwrap_or_else(|| item.to_string());
             let _ = writeln!(
                 out,
                 "   {name}: {units} gone, {} ({} each)",
@@ -200,11 +252,7 @@ pub(crate) fn gaps_text(base: &Path, n: usize) -> io::Result<String> {
     };
     let mut stacks: HashSet<u32> = HashSet::new();
     for s in &all {
-        for (&item, rows) in &s.data()?.items {
-            if rows.iter().any(|&(cnt, _, _)| cnt > 1) {
-                stacks.insert(item);
-            }
-        }
+        stacks.extend(s.stacked()?);
     }
     let h = gone_between(ha, hb)?;
     let a = gone_between(aa, ab)?;
@@ -231,7 +279,7 @@ pub(crate) fn gaps_text(base: &Path, n: usize) -> io::Result<String> {
         .iter()
         .filter(|r| (r.2.max(r.4) - r.2.min(r.4)) / r.2.min(r.4) <= 0.15)
         .count();
-    let census = crate::items::load()?;
+    let names = crate::items::names()?;
     let mut out = String::new();
     use std::fmt::Write as _;
     let _ = writeln!(
@@ -245,7 +293,7 @@ pub(crate) fn gaps_text(base: &Path, n: usize) -> io::Result<String> {
         } else {
             "Horde -> Alliance"
         };
-        let name = census.name(item).map(str::to_owned).unwrap_or_else(|| item.to_string());
+        let name = names.name(item).map(str::to_owned).unwrap_or_else(|| item.to_string());
         let _ = writeln!(
             out,
             "   {name}: Horde {} each x{hu}, Alliance {} each x{au} ({way})",
@@ -275,26 +323,16 @@ pub(crate) fn dips_text(base: &Path, house: Option<&str>) -> io::Result<String> 
         .copied()
         .filter(|s| latest.taken - s.taken <= MED_H * 3600)
         .collect();
-    let mut floors: HashMap<u32, Vec<i64>> = HashMap::new();
-    for s in &back {
-        for (&item, rows) in &s.data()?.items {
-            let lv = levels(rows);
-            if !lv.is_empty() {
-                floors.entry(item).or_default().push(lv[0].0);
-            }
-        }
-    }
     let mut window = back.clone();
     window.push(latest);
-    let pairs = buyer_pairs(&window);
-    let hours: f64 = pairs.iter().map(|&(a, b)| (b.taken - a.taken) as f64).sum::<f64>() / 3600.0;
+    let (pairs, hours) = covered(&window);
     let mut out = String::new();
     use std::fmt::Write as _;
     let _ = writeln!(
         out,
         "{house}: newest scan {age:.1} h old; {} scans in the {MED_H} h before it, {} pairs covering {hours:.1} h",
         back.len(),
-        pairs.len()
+        pairs
     );
     if hours < 12.0 {
         let _ = writeln!(out, "   under 12 h of scan pairs: no rate to trust; scan again under 2 h apart");
@@ -302,11 +340,10 @@ pub(crate) fn dips_text(base: &Path, house: Option<&str>) -> io::Result<String> 
     }
     let mut stack: HashSet<u32> = HashSet::new();
     for s in &lst {
-        for (&item, rows) in &s.data()?.items {
-            if rows.iter().any(|&(cnt, _, _)| cnt > 1) {
-                stack.insert(item);
-            }
-        }
+        stack.extend(s.stacked()?);
+    }
+    for s in &window {
+        s.whole()?;
     }
     let cut = house_cut(&house);
     struct DipRow {
@@ -323,21 +360,26 @@ pub(crate) fn dips_text(base: &Path, house: Option<&str>) -> io::Result<String> 
         ahead: u64,
     }
     let mut found = Vec::new();
-    for (&item, rows) in &latest.data()?.items {
+    for entry in latest.whole()?.iter() {
+        let (item, now) = entry?;
         if !stack.contains(&item) {
             continue;
         }
-        let Some(fl) = floors.get_mut(&item) else { continue };
+        let lv = levels(&now.rows);
+        if lv.is_empty() {
+            continue;
+        }
+        let listed = listed_in(&window, item)?;
+        let mut fl: Vec<i64> = listed[..back.len()].iter().filter_map(|l| floor(&l.rows)).collect();
         if fl.len() < MIN_SEEN {
             continue;
         }
         fl.sort_unstable();
         let med = fl[fl.len() / 2];
-        let lv = levels(rows);
-        if lv.is_empty() || (lv[0].0 as f64) > (1.0 - DIP) * (med as f64) {
+        if (lv[0].0 as f64) > (1.0 - DIP) * (med as f64) {
             continue;
         }
-        let Some(rate) = buyer_rate(&pairs, &Good::Item(item))? else { continue };
+        let Some(rate) = rate(&window, &Track::new(&listed).of(None)) else { continue };
         if rate < RATE {
             continue;
         }
@@ -369,7 +411,7 @@ pub(crate) fn dips_text(base: &Path, house: Option<&str>) -> io::Result<String> 
         });
     }
     found.sort_by(|a, b| b.edge.total_cmp(&a.edge).then_with(|| b.item.cmp(&a.item)));
-    let census = crate::items::load()?;
+    let names = crate::items::names()?;
     let _ = writeln!(
         out,
         "   {} dips (floor {:.0}%+ under its median, {}+ a day buying); prices each:",
@@ -378,7 +420,7 @@ pub(crate) fn dips_text(base: &Path, house: Option<&str>) -> io::Result<String> 
         RATE as i64
     );
     for d in found {
-        let name = census.name(d.item).map(str::to_owned).unwrap_or_else(|| d.item.to_string());
+        let name = names.name(d.item).map(str::to_owned).unwrap_or_else(|| d.item.to_string());
         let pct_under = (1.0 - (d.low as f64) / (d.med as f64)) * 100.0;
         let sign = if d.gain >= 0.0 { "+" } else { "" };
         let _ = writeln!(
@@ -410,7 +452,9 @@ pub(crate) const BOARD_COLUMNS: [&str; 21] = [
     "filled_day", "cheap_day", "dear_day", "alone_day", "bc_mean_copper", "bc_median_copper",
 ];
 
-pub(crate) fn board_text(base: &Path, house: Option<&str>, stdout_mode: bool) -> io::Result<String> {
+/// The newest scan's goods in its order, an item's versions apart: `items` alone when given, the first `top`.
+pub(crate) fn board_text(base: &Path, house: Option<&str>, top: Option<usize>, items: &BTreeSet<u32>) -> io::Result<String> {
+    use std::fmt::Write as _;
     let house = capitalize(&match house {
         Some(h) => h.to_owned(),
         None => default_house(base)?,
@@ -422,133 +466,125 @@ pub(crate) fn board_text(base: &Path, house: Option<&str>, stdout_mode: bool) ->
         return Ok(format!("{house}: fewer than two scans archived\n"));
     }
     let last = lst[lst.len() - 1];
-    let week: Vec<&ScanView> = lst
-        .iter()
-        .copied()
-        .filter(|s| last.taken - s.taken <= 7 * 86400)
-        .collect();
-    let back: Vec<&ScanView> = week
-        .iter()
-        .copied()
-        .filter(|s| last.taken - s.taken <= MED_H * 3600)
-        .collect();
-    let pairs = buyer_pairs(&back);
-    let hours: f64 = pairs.iter().map(|&(a, b)| (b.taken - a.taken) as f64).sum::<f64>() / 3600.0;
+    let since = |hours: i64| &lst[lst.partition_point(|s| last.taken - s.taken > hours * 3600)..];
+    let (week, back) = (since(7 * 24), since(MED_H));
+    let (pairs, hours) = covered(back);
+    let now = now_as_of();
+    let wanted = (!items.is_empty()).then_some(items);
+    let (api, api_hours) = auctions::house_demand(base, &house, 24.0, now, wanted)?;
+    let names = crate::items::names()?;
 
-    let mut floors7: HashMap<Good, Vec<i64>> = HashMap::new();
-    let mut floors48: HashMap<Good, Vec<i64>> = HashMap::new();
-    let mut stack: HashSet<Good> = HashSet::new();
-    for &s in &week {
-        let recent = last.taken - s.taken <= MED_H * 3600;
-        let d = s.data()?;
-        for good in d.goods_order() {
-            let rows = d.rows_of(&good);
-            if rows.iter().any(|&(cnt, _, _)| cnt > 1) {
-                stack.insert(good.clone());
+    let on_sale: BTreeMap<u32, Listed> = match wanted {
+        Some(items) => items.iter().map(|&id| Ok((id, last.item(id)?))).collect::<io::Result<_>>()?,
+        None => {
+            for s in week {
+                s.whole()?;
             }
-            let lv = levels(rows);
-            if !lv.is_empty() {
-                floors7.entry(good.clone()).or_default().push(lv[0].0);
-                if recent {
-                    floors48.entry(good).or_default().push(lv[0].0);
+            last.whole()?.iter().collect::<io::Result<_>>()?
+        }
+    };
+    let mut goods: Vec<(bool, u32, u32, Option<&str>)> = Vec::new();
+    for (&item, listed) in &on_sale {
+        let priced = listed.by_version().into_iter().filter(|(_, _, rows)| rows.iter().any(Row::priced));
+        goods.extend(priced.map(|(rank, version, _)| (version.is_some(), rank, item, version)));
+    }
+    goods.sort_unstable();
+    let found = goods.len();
+    goods.truncate(top.unwrap_or(found));
+
+    let mut places: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+    for (i, &(_, _, item, _)) in goods.iter().enumerate() {
+        places.entry(item).or_default().push(i);
+    }
+    let places: Vec<(u32, Vec<usize>)> = places.into_iter().collect();
+    let opt = |v: Option<String>| v.unwrap_or_default();
+    let rows_of = |&(item, ref places): &(u32, Vec<usize>)| -> io::Result<Vec<(usize, String)>> {
+        let listed = listed_in(week, item)?;
+        let track = Track::new(&listed);
+        let dr = auctions::demand_row(api.get(&item), api_hours);
+        let mut rows = Vec::with_capacity(places.len());
+        for &i in places {
+            let version = goods[i].3;
+            let good = track.of(version);
+            let lv = levels(good[week.len() - 1]);
+            let mut floors = Vec::with_capacity(week.len());
+            let mut recent = Vec::with_capacity(back.len());
+            let mut stacks = false;
+            for (n, (l, listings)) in listed.iter().zip(&good).enumerate() {
+                // A scan that tells this item's versions apart has no good that is all of them.
+                if version.is_none() && !l.versions.is_empty() {
+                    continue;
+                }
+                stacks |= listings.iter().any(|r| r.units > 1);
+                if let Some(low) = floor(listings) {
+                    floors.push(low);
+                    if n >= week.len() - back.len() {
+                        recent.push(low);
+                    }
                 }
             }
+            recent.sort_unstable();
+            let med = recent[recent.len() / 2];
+            let rate = rate(back, &good[week.len() - back.len()..]);
+            let total: u64 = lv.iter().map(|&(_, n)| n).sum();
+            let under: u64 = lv.iter().filter(|&&(e, _)| e < med).map(|&(_, n)| n).sum();
+            let mut row = String::new();
+            let _ = writeln!(
+                row,
+                "{item}\t{}\t{}\t{}\t{}\t{med}\t{}\t{}\t{total}\t{under}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                version.unwrap_or_default(),
+                names.name(item).unwrap_or_default(),
+                u8::from(stacks),
+                lv[0].0,
+                floors.iter().min().unwrap(),
+                floors.iter().max().unwrap(),
+                opt(rate.map(|r| format!("{r:.1}"))),
+                opt(rate.map(|r| py_round(r * lv[0].0 as f64).to_string())),
+                opt(rate.filter(|&r| r != 0.0).map(|r| format!("{:.1}", total as f64 / r))),
+                opt(lv.get(1).map(|next| format!("{:.2}", next.0 as f64 / lv[0].0 as f64))),
+                floors.len(),
+                opt(dr.filled_day.map(py_float_str)),
+                opt(dr.cheap_day.map(py_float_str)),
+                opt(dr.dear_day.map(py_float_str)),
+                opt(dr.alone_day.map(py_float_str)),
+                opt(dr.bc_mean_copper.map(|x| x.to_string())),
+                opt(dr.bc_median_copper.map(|x| x.to_string())),
+            );
+            rows.push((i, row));
         }
-    }
-    let now = now_as_of();
-    let (api, api_hours) = match market::house_id(base, &house)? {
-        Some(hid) => auctions::demand(base, hid, 24.0, Some(now)),
-        None => (BTreeMap::new(), 0.0),
+        Ok(rows)
     };
-    let census = crate::items::load()?;
-    let mut header = String::new();
-    use std::fmt::Write as _;
+    // Each item is read alone, so a quarter of the processor's threads share them.
+    let share = places.len().div_ceil(std::thread::available_parallelism()?.get().div_ceil(4)).max(1);
+    let mut rows = std::thread::scope(|scope| {
+        let rows_of = &rows_of;
+        let shares: Vec<_> = places
+            .chunks(share)
+            .map(|items| scope.spawn(move || items.iter().map(rows_of).collect::<io::Result<Vec<_>>>()))
+            .collect();
+        shares.into_iter().map(|share| Ok(share.join().unwrap()?.concat())).collect::<io::Result<Vec<_>>>()
+    })?
+    .concat();
+    rows.sort_unstable();
+
+    let mut out = String::new();
+    if goods.len() < found {
+        let _ = writeln!(out, "Showing {} of {found} matching rows", goods.len());
+    }
     let _ = writeln!(
-        header,
-        "{house}: newest scan {:.1} h old; {} scans in 7 days, {} pairs covering {hours:.1} h of the last 48 h (the buyers come from those)",
+        out,
+        "{house}: newest scan {:.1} h old; {} scans in 7 days, {pairs} pairs covering {hours:.1} h of the last 48 h (the buyers come from those)",
         (now - last.taken) as f64 / 3600.0,
         week.len(),
-        pairs.len()
     );
     let _ = writeln!(
-        header,
+        out,
         "   {}: Blizzard's data, {api_hours:.1} h of the last 24 in pairs under 2 h",
         DEMAND_COLUMNS.join(", ")
     );
-
-    let last_data = last.data()?;
-    let last_goods = last_data.goods_order();
-    let mut tsv = String::new();
-    tsv.push_str(&BOARD_COLUMNS.join("\t"));
-    tsv.push('\n');
-    for good in &last_goods {
-        let rows = last_data.rows_of(good);
-        let lv = levels(rows);
-        if lv.is_empty() {
-            continue;
-        }
-        let med = floors48.get_mut(good).and_then(|v| {
-            if v.is_empty() {
-                None
-            } else {
-                v.sort_unstable();
-                Some(v[v.len() / 2])
-            }
-        });
-        let rate = buyer_rate(&pairs, good)?;
-        let listed: u64 = lv.iter().map(|&(_, n)| n).sum();
-        let (item_id, version) = match good {
-            Good::Item(id) => (*id, ""),
-            Good::Version(id, v) => (*id, v.as_str()),
-        };
-        let name = census.name(item_id).unwrap_or("");
-        let is_stack = if stack.contains(good) { 1 } else { 0 };
-        let f7 = &floors7[good];
-        let min7 = f7.iter().copied().min().unwrap_or(0);
-        let max7 = f7.iter().copied().max().unwrap_or(0);
-        let med_s = med.map(|m| m.to_string()).unwrap_or_default();
-        let under48_s = med
-            .map(|m| lv.iter().filter(|&&(e, _)| e < m).map(|&(_, n)| n).sum::<u64>().to_string())
-            .unwrap_or_default();
-        let rate_s = rate.map(|r| format!("{r:.1}")).unwrap_or_default();
-        let copper_day_s = rate.map(|r| py_round(r * lv[0].0 as f64).to_string()).unwrap_or_default();
-        let days_listed_s = rate
-            .filter(|&r| r != 0.0)
-            .map(|r| format!("{:.1}", listed as f64 / r))
-            .unwrap_or_default();
-        let next_level_s = if lv.len() > 1 {
-            format!("{:.2}", lv[1].0 as f64 / lv[0].0 as f64)
-        } else {
-            String::new()
-        };
-        let dr = auctions::demand_row(api.get(&item_id), api_hours);
-        let opt_f = |v: Option<f64>| v.map(py_float_str).unwrap_or_default();
-        let opt_i = |v: Option<i64>| v.map(|x| x.to_string()).unwrap_or_default();
-        let opt_u = |v: Option<u64>| v.map(|x| x.to_string()).unwrap_or_default();
-        let _ = writeln!(
-            tsv,
-            "{item_id}\t{version}\t{name}\t{is_stack}\t{}\t{med_s}\t{min7}\t{max7}\t{listed}\t{under48_s}\t{rate_s}\t{copper_day_s}\t{days_listed_s}\t{next_level_s}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-            lv[0].0,
-            f7.len(),
-            opt_f(dr.filled_day),
-            opt_f(dr.cheap_day),
-            opt_f(dr.dear_day),
-            opt_f(dr.alone_day),
-            opt_i(dr.bc_mean_copper),
-            opt_u(dr.bc_median_copper),
-        );
-    }
-
-    if stdout_mode {
-        Ok(header + &tsv)
-    } else {
-        let path = base.join(format!("board-{}-{}.tsv", house.to_lowercase(), last.taken));
-        let mut f = fs::File::create(&path)?;
-        f.write_all(tsv.as_bytes())?;
-        let _ = writeln!(header, "   {} goods, one row each: {}", last_goods.len(), path.display());
-        let _ = writeln!(header, "   columns: {}", BOARD_COLUMNS.join(", "));
-        Ok(header)
-    }
+    let _ = writeln!(out, "{}", BOARD_COLUMNS.join("\t"));
+    out.extend(rows.into_iter().map(|(_, row)| row));
+    Ok(out)
 }
 
 pub(crate) fn history_text(base: &Path, wanted: &[String], house: Option<&str>, last_n: usize) -> io::Result<String> {
@@ -564,11 +600,7 @@ pub(crate) fn history_text(base: &Path, wanted: &[String], house: Option<&str>, 
     }
     let newest = lst[lst.len() - 1];
     let now = now_as_of();
-    let (api, api_hours) = match market::house_id(base, &house)? {
-        Some(hid) => auctions::demand(base, hid, 24.0, Some(now)),
-        None => (BTreeMap::new(), 0.0),
-    };
-    let census = crate::items::load()?;
+    let names = crate::items::names()?;
     let mut out = String::new();
     use std::fmt::Write as _;
     let _ = writeln!(
@@ -578,79 +610,57 @@ pub(crate) fn history_text(base: &Path, wanted: &[String], house: Option<&str>, 
         auctions::local_d_hm(lst[0].taken),
         auctions::local_d_hm(newest.taken)
     );
-    let newest_data = newest.data()?;
-    let newest_goods = newest_data.goods_order();
     let window = &lst[lst.len().saturating_sub(last_n)..];
-    let pairs = buyer_pairs(window);
-
-    for w in wanted {
-        let item = if !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit()) {
-            w.parse::<u32>().ok()
-        } else {
-            census.named(w).into_iter().next()
-        };
+    let items: Vec<Option<u32>> = wanted.iter().map(|w| names.id_or_named(w)).collect();
+    let known: BTreeSet<u32> = items.iter().copied().flatten().collect();
+    let (api, api_hours) = auctions::house_demand(base, &house, 24.0, now, Some(&known))?;
+    for (w, item) in wanted.iter().zip(items) {
         let Some(item) = item else {
             let _ = writeln!(out, "== {w}: no item by that name");
             continue;
         };
-        let mut versions: Vec<Good> = newest_goods
-            .iter()
-            .filter(|g| matches!(g, Good::Version(id, _) if *id == item))
-            .cloned()
-            .collect();
-        versions.sort();
-        let mut goods_list = vec![Good::Item(item)];
-        goods_list.extend(versions.iter().cloned());
-        let name = census.name(item).map(str::to_owned).unwrap_or_else(|| item.to_string());
-        for good in goods_list {
-            let suffix = match &good {
-                Good::Version(_, b) => {
-                    if b.is_empty() {
-                        " version without bonuses".to_owned()
-                    } else {
-                        format!(" version {b}")
-                    }
-                }
-                Good::Item(_) => {
-                    if !versions.is_empty() {
-                        ", every version".to_owned()
-                    } else {
-                        String::new()
-                    }
-                }
+        let listed = listed_in(window, item)?;
+        let track = Track::new(&listed);
+        let mut versions: Vec<&str> = listed[listed.len() - 1].versions.iter().map(|(b, _)| b.as_str()).collect();
+        versions.sort_unstable();
+        let goods = [None].into_iter().chain(versions.iter().copied().map(Some));
+        let name = names.name(item).map(str::to_owned).unwrap_or_else(|| item.to_string());
+        for version in goods {
+            let good = track.of(version);
+            let suffix = match version {
+                Some("") => " version without bonuses".to_owned(),
+                Some(b) => format!(" version {b}"),
+                None if !versions.is_empty() => ", every version".to_owned(),
+                None => String::new(),
             };
             let _ = writeln!(out, "== {name} ({item}){suffix}");
             let mut row_parts = Vec::new();
-            for &s in window {
-                let sd = s.data()?;
-                if matches!(good, Good::Version(_, _)) && !sd.has_versions {
+            for (s, rows) in window.iter().zip(&good) {
+                if version.is_some() && !s.versions {
                     row_parts.push(format!("{} versions not read", auctions::local_d_hm(s.taken)));
                     continue;
                 }
-                let lv = levels(sd.rows_of(&good));
+                let lv = levels(rows);
                 let floor_s = lv.first().map(|&(e, _)| money(e as f64)).unwrap_or_else(|| "-".into());
                 let total_n: u64 = lv.iter().map(|&(_, n)| n).sum();
                 row_parts.push(format!("{} floor {floor_s} n{total_n}", auctions::local_d_hm(s.taken)));
             }
             let _ = writeln!(out, "   {}", row_parts.join(" | "));
-            let book_parts: Vec<String> = levels(newest_data.rows_of(&good))
+            let book_parts: Vec<String> = levels(good[good.len() - 1])
                 .into_iter()
                 .take(14)
                 .map(|(e, n)| format!("{} x{n}", money(e as f64)))
                 .collect();
             let _ = writeln!(out, "   book now, each x units: {}", book_parts.join(", "));
-            let mut pair_parts = Vec::new();
-            for &(a, b) in &pairs {
-                let dt = (b.taken - a.taken) as f64 / 3600.0;
-                let bv = match buyers(a, b, &good)? {
-                    Some(v) => v.to_string(),
-                    None => "None".into(),
-                };
-                pair_parts.push(format!("{dt:.1}h:{bv}"));
-            }
+            let pair_parts: Vec<String> = bought(window, &good)
+                .into_iter()
+                .map(|(between, n)| {
+                    format!("{:.1}h:{}", between as f64 / 3600.0, n.map_or_else(|| "None".into(), |n| n.to_string()))
+                })
+                .collect();
             let _ = writeln!(out, "   buyers per pair: {}", pair_parts.join(" "));
         }
-        if !api.is_empty() || api_hours != 0.0 {
+        if api_hours != 0.0 || !api.is_empty() {
             let got = auctions::demand_row(api.get(&item), api_hours);
             let opt_f = |v: Option<f64>| v.map(py_float_str).unwrap_or_else(|| "None".into());
             let bc_mean = got
@@ -699,9 +709,19 @@ pub(crate) fn run_cli_text(base: &Path, args: &[String]) -> io::Result<String> {
             dips_text(base, house)
         }
         Some("board") => {
-            let stdout_mode = args[1..].iter().any(|a| a == "--stdout");
-            let house = args[1..].iter().find(|a| a.as_str() != "--stdout").map(String::as_str);
-            board_text(base, house, stdout_mode)
+            let (mut house, mut top, mut items) = (None, None, BTreeSet::new());
+            let mut rest = args[1..].iter();
+            while let Some(a) = rest.next() {
+                let mut number = || rest.next().and_then(|n| n.parse::<u32>().ok()).ok_or_else(|| io::Error::other(format!("{a} expects a number")));
+                match a.as_str() {
+                    "--top" => top = Some(number()? as usize),
+                    "--items" => {
+                        items.insert(number()?);
+                    }
+                    _ => house = Some(a.as_str()),
+                }
+            }
+            board_text(base, house, top, &items)
         }
         Some("history") if args.len() > 1 => {
             let mut wanted = Vec::new();
@@ -719,7 +739,7 @@ pub(crate) fn run_cli_text(base: &Path, args: &[String]) -> io::Result<String> {
             history_text(base, &wanted, house.as_deref(), 30)
         }
         _ => Err(io::Error::other(
-            "usage: wow-companion market <sales [house] [n] | gaps [n] | dips [house] | board [house] [--stdout] | history <id|name>... [--house H]>",
+            "usage: wow-companion market <sales [house] [n] | gaps [n] | dips [house] | board [house] [--top N] [--items ID]... | history <id|name>... [--house H]>",
         )),
     }
 }
@@ -733,6 +753,12 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::market::{self, RawRow};
+
+    /// A house with one item's listings, and those of others.
+    fn scan(taken: i64, listings: &[(u32, RawRow)]) -> ScanView {
+        ScanView::made("Horde", taken, BTreeMap::from([(2, 7200)]), listings)
+    }
 
     #[test]
     fn money_and_levels_and_buyers_match_rules() {
@@ -743,23 +769,51 @@ mod tests {
         assert_eq!(money(-310.0), "-3s10c");
         assert_eq!(money(13759.5), "1g37s60c");
 
-        let lv = levels(&[(2, 200, 3), (3, 300, 3), (1, 150, 3), (5, 0, 3)]);
-        assert_eq!(lv, vec![(100, 5), (150, 1)]);
+        let some = scan(0, &[(1, (2, 200, 3)), (1, (3, 300, 3)), (1, (1, 150, 3)), (1, (5, 0, 3))]);
+        assert_eq!(levels(&some.item(1).unwrap().rows), vec![(100, 5), (150, 1)]);
 
-        // buyer_rate distinguishes measured zero from no evidence (None)
-        let make = |taken: i64, prices: &[u64]| -> ScanView {
-            let mut data = crate::market::ScanData::default();
-            data.items.insert(7u32, prices.iter().map(|&p| (1u64, p, 3u8)).collect::<Vec<_>>());
-            data.item_order = vec![7];
-            ScanView::decoded(format!("Horde@{taken}"), "Horde", taken, HashMap::from([(2, 7200)]), data)
-        };
+        // a rate distinguishes measured zero from no evidence (None)
+        let make = |taken: i64, prices: &[u64]| scan(taken, &prices.iter().map(|&p| (7, (1, p, 3))).collect::<Vec<_>>());
         let t0 = 1_796_000_000i64;
         let s0 = make(t0, &[50, 100]);
         let s1 = make(t0 + 3600, &[100]);
         let s2 = make(t0 + 7200, &[]);
-        let full = vec![&s0, &s1, &s2];
-        assert_eq!(buyer_rate(&buyer_pairs(&full), &Good::Item(7)).unwrap(), Some(24.0));
-        let tail = vec![&s1, &s2];
-        assert_eq!(buyer_rate(&buyer_pairs(&tail), &Good::Item(7)).unwrap(), None);
+        let rate = |window: &[&ScanView]| rate(window, &Track::new(&listed_in(window, 7).unwrap()).of(None));
+        assert_eq!(rate(&[&s0, &s1, &s2]), Some(24.0));
+        assert_eq!(rate(&[&s1, &s2]), None);
+    }
+
+    #[test]
+    fn a_relisted_stack_is_not_bought_and_the_first_listed_stay() {
+        // Of three alike the first seen stays; the last, sure not to have expired, left.
+        let a = scan(0, &[(7, (5, 100, 1)), (7, (5, 100, 3)), (7, (5, 100, 3)), (7, (2, 40, 3)), (7, (1, 90, 3))]);
+        let b = scan(3600, &[(7, (5, 100, 3)), (7, (2, 44, 3))]);
+        assert_eq!(gone_between(&a, &b).unwrap()[&7], (13, 330.0));
+        let window = [&a, &b];
+        let listed = listed_in(&window, 7).unwrap();
+        // Ten in fives at the floor were bought, the two came back dearer, the one was above it.
+        assert_eq!(bought(&window, &Track::new(&listed).of(None)), [(3600, Some(10))]);
+    }
+
+    #[test]
+    fn the_board_counts_every_match_before_it_shows_the_top() {
+        let tmp = std::env::temp_dir().join(format!("wc-board-{}", std::process::id()));
+        std::fs::create_dir_all(tmp.join("api")).unwrap();
+        std::fs::write(tmp.join("api/houses.json"), r#"{"Horde":114}"#).unwrap();
+        let row = |id: u64| market::SnapRow { id, item: 2001 - id as u32, bonuses: String::new(), units: 1, each: id, band: "LONG".into() };
+        for first in [1000, 4600] {
+            market::keep_snap(&tmp, 114, first, first - 60, &Default::default(), &(1..=2000).map(row).collect::<Vec<_>>()).unwrap();
+        }
+        let ids = |text: &str| -> Vec<String> { text.lines().skip_while(|l| !l.starts_with("item\t")).skip(1).map(|l| l.split('\t').next().unwrap().into()).collect() };
+        let page = board_text(&tmp, Some("Horde"), Some(3), &BTreeSet::new()).unwrap();
+        assert!(page.starts_with("Showing 3 of 2000 matching rows\nHorde: newest scan"), "{page}");
+        // in the scan's order, not the IDs'
+        assert_eq!(ids(&page), ["2000", "1999", "1998"]);
+        let all = board_text(&tmp, Some("Horde"), None, &BTreeSet::new()).unwrap();
+        assert!(all.starts_with("Horde: newest scan") && ids(&all).len() == 2000);
+        let page = board_text(&tmp, Some("Horde"), Some(1), &BTreeSet::from([1999, 2000, 5000])).unwrap();
+        assert!(page.starts_with("Showing 1 of 2") && ids(&page) == ["2000"]);
+        assert_eq!(page.lines().last(), all.lines().find(|l| l.starts_with("2000\t")));
+        std::fs::remove_dir_all(tmp).unwrap();
     }
 }

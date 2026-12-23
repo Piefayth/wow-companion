@@ -4,7 +4,7 @@ use crate::{
     eglink::Generation,
     harvest,
     items::{self, Census, gamedata},
-    market::{self, Good, RawRow, money},
+    market::{self, Listed, Row, money},
     market_report,
     savedvars::{self, Lua},
 };
@@ -389,15 +389,15 @@ fn label(method: &str) -> &'static str {
     }
 }
 
-fn price(rows: &[RawRow], stack: i64, vendor: i64, filled: Option<f64>, cut: f64) -> Option<(f64, &'static str)> {
+fn price(rows: &[Row], stack: i64, vendor: i64, filled: Option<f64>, cut: f64) -> Option<(f64, &'static str)> {
     let gross = filled.filter(|&p| p > 0.).map(|p| (p, "filled")).or_else(|| {
         if stack <= 0 {
             return None;
         }
         let mut listings: Vec<_> = rows
             .iter()
-            .filter(|&&(n, b, _)| n > 0 && b > 0)
-            .map(|&(n, b, _)| (b as f64 / n as f64, n))
+            .filter(|r| r.priced())
+            .map(|r| (r.buyout as f64 / r.units as f64, r.units * r.count))
             .collect();
         listings.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut need = stack as u64;
@@ -661,11 +661,11 @@ fn sources(opts: &Options, c: &Census, pack: &Pack, scans: &[market::ScanView]) 
     for id in chosen {
         let (units, copper, pairs) = left.get(&id).copied().unwrap_or_default();
         let low = last
-            .data()?
-            .rows_of(&Good::Item(id))
+            .item(id)?
+            .rows
             .iter()
-            .filter(|&&(n, b, _)| n > 0 && b > 0)
-            .map(|&(n, b, _)| b as f64 / n as f64)
+            .filter(|r| r.priced())
+            .map(|r| r.buyout as f64 / r.units as f64)
             .min_by(f64::total_cmp);
         if scans.len() < 2 {
             println!("{} ({id}): departures unknown, no scan pairs", name(c, id))
@@ -783,17 +783,15 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
         s.add_solo(&mut others);
     }
     coins(&base, &generation, &c.spell_names, &mut others)?;
-    let demand = market::house_id(&base, &house)?
-        .map(|h| auctions::demand(&base, h, 24., Some(now)).0)
-        .unwrap_or_default();
-    let data = last.data()?;
+    let (demand, _) = auctions::house_demand(&base, &house, 24., now, None)?;
+    let book: Map<u32, Listed> = last.whole()?.iter().collect::<io::Result<_>>()?;
     let quote = |id| {
         let it = c.get(id);
         if it.is_some_and(|it| it.cls == Some(12)) {
             return Some((0., "quest"));
         }
         price(
-            data.rows_of(&Good::Item(id)),
+            book.get(&id).map_or(&[], |l| &l.rows),
             it.and_then(|it| it.stack).unwrap_or(0),
             it.and_then(|it| it.sell).unwrap_or(0),
             demand.get(&id).and_then(|d| d.clearing_copper),
@@ -966,11 +964,15 @@ mod tests {
 
     #[test]
     fn depth_fills_cut_and_open_world() {
-        let book = [(1, 713, 2), (111, 111 * 1406, 2), (1, 713, 2), (7, 7 * 1405, 2)];
-        assert_eq!(price(&book, 20, 0, None, 0.05), Some((1406. * 0.95, "stack")));
-        assert_eq!(price(&book, 20, 0, Some(1450.), 0.05), Some((1450. * 0.95, "filled")));
+        let book = |listings: &[market::RawRow]| {
+            let listings: Vec<_> = listings.iter().map(|&row| (1, row)).collect();
+            market::ScanView::made("Horde", 0, Default::default(), &listings).item(1).unwrap().rows
+        };
+        let deep = book(&[(1, 713, 2), (111, 111 * 1406, 2), (1, 713, 2), (7, 7 * 1405, 2)]);
+        assert_eq!(price(&deep, 20, 0, None, 0.05), Some((1406. * 0.95, "stack")));
+        assert_eq!(price(&deep, 20, 0, Some(1450.), 0.05), Some((1450. * 0.95, "filled")));
         assert_eq!(price(&[], 1, 5, Some(5.), 0.05), Some((5., "vendor")));
-        assert_eq!(price(&book[..1], 20, 0, None, 0.05), None);
+        assert_eq!(price(&book(&[(1, 713, 2)]), 20, 0, None, 0.05), None);
         let maps = Map::from([(1411, ("Durotar".into(), true)), (2437, ("Ragefire Chasm".into(), false))]);
         assert_eq!(
             location("1411,500,500;1411,510,505;2437,1,1", &maps),

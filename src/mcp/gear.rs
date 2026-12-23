@@ -928,7 +928,7 @@ fn format_page_summary(offset: usize, shown: usize, total: usize, label: &str) -
 /// `scan` is the house's newest scan, or why there is none.
 fn render_report(
     character: &CharacterExport,
-    scan: &Result<std::sync::Arc<MarketScan>, String>,
+    scan: &Result<MarketScan, String>,
     catalog: &ItemCatalog,
     availability: &items::Availability,
     sources: &dyn Fn(u32) -> io::Result<Value>,
@@ -1478,7 +1478,7 @@ Mining (186) nil/75
         l2b.record(430_000, 1, "104");
         l2b.record(440_000, 1, "105");
         scan_items.insert(91012, l2b);
-        let scan = Ok(std::sync::Arc::new(MarketScan { id: "api:114@1700000000".into(), house: "Alliance".into(), taken: 1_700_000_000, items: scan_items }));
+        let scan = Ok(MarketScan { id: "api:114@1700000000".into(), house: "Alliance".into(), taken: 1_700_000_000, items: scan_items });
 
         let mut items = BTreeMap::new();
         let mut cur_sh = sample_item(90003, "Synthetic Leather Pauldrons", 3, 46, 41, 3, 4, 2);
@@ -1615,7 +1615,7 @@ Leatherworking (165) 255/300
 
         let mut listing = ListingSummary::default();
         listing.record(1_250_000, 1, "");
-        let scan = Ok(std::sync::Arc::new(MarketScan { id: "api:114@1700000000".into(), house: "Horde".into(), taken: 1_700_000_000, items: BTreeMap::from([(17780, listing)]) }));
+        let scan = Ok(MarketScan { id: "api:114@1700000000".into(), house: "Horde".into(), taken: 1_700_000_000, items: BTreeMap::from([(17780, listing)]) });
         let sources = |id: u32| -> io::Result<Value> {
             Ok(if id == 2816 {
                 json!({"forever_crowd":{"npcDrops":[{"kind":"npc","id":4428,"name":"Death Speaker Jargba",

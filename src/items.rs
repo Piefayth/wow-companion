@@ -7,6 +7,7 @@ mod cache;
 mod casc;
 mod dbd;
 pub(crate) mod gamedata;
+mod names;
 mod probe;
 #[cfg(test)]
 mod profession_spells;
@@ -24,6 +25,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use wow_companion_settings as settings;
 
+pub(crate) use names::{Names, names};
 use casc::{CascRangeStamp, CascTables, ITEMSET_HASH, ITEMSETSPELL_HASH};
 use dbd::{FieldValue, REFUSED, REMOVED, SERVED};
 
@@ -545,7 +547,7 @@ pub(crate) struct Census {
     pub(crate) raw_effects: Vec<RawItemEffect>,
     pub(crate) effects_by_item: HashMap<u32, Vec<ItemEffectInfo>>,
     pub(crate) spell_names: HashMap<u32, String>,
-    by_name: HashMap<String, Vec<u32>>,
+    names: Names,
     /// Derived from the census's build's spell tables at first use.
     spells: std::sync::OnceLock<Result<spells::SpellFacts, String>>,
     /// Derived from this census at first use.
@@ -592,26 +594,17 @@ impl Census {
                 });
             }
         }
-        let mut by_name: HashMap<String, Vec<u32>> = HashMap::new();
-        for (&id, it) in &p.rows {
-            if let Some(name) = &it.name {
-                by_name.entry(name.to_lowercase()).or_default().push(id);
-            }
-        }
-        for ids in by_name.values_mut() {
-            ids.sort_by_key(|&id| (p.rows[&id].state != "live", id));
-        }
         Self {
             key: p.key,
             #[cfg(test)]
             serializations: Default::default(),
+            names: Names::of(&p.rows),
             rows: p.rows,
             tables: p.tables,
             source: p.source,
             raw_effects: p.raw_effects,
             effects_by_item,
             spell_names: p.spell_names,
-            by_name,
             spells: Default::default(),
             gear: Default::default(),
         }
@@ -633,8 +626,7 @@ impl Census {
     }
 
     pub(crate) fn named(&self, text: &str) -> Vec<u32> {
-        let key = text.trim().to_lowercase();
-        self.by_name.get(&key).cloned().unwrap_or_default()
+        self.names.named(text)
     }
 
     /// Authoritative item query resolver: numeric ID, else exact case-insensitive name match
@@ -1305,6 +1297,11 @@ fn stamped_build(path: Option<&Path>) -> io::Result<(FileStamp, Option<wc_casc::
 }
 
 fn compute_base_cache_key_in(home: &Path, client_dir: Option<&Path>, build: &str) -> io::Result<CacheKey> {
+    base_cache_key(home, client_dir, build, file_stamp_hashed)
+}
+
+/// The census's inputs, each stamped by `stamp`.
+fn base_cache_key(home: &Path, client_dir: Option<&Path>, build: &str, stamp: fn(Option<&Path>) -> FileStamp) -> io::Result<CacheKey> {
     let gdir = home.join("gamedata").join(build);
     let cache = client_dir.and_then(dbd::cache_path_in);
     let probes = client_dir.map_or_else(Vec::new, probe::probe_files_in);
@@ -1315,19 +1312,19 @@ fn compute_base_cache_key_in(home: &Path, client_dir: Option<&Path>, build: &str
     Ok(CacheKey {
         schema: SCHEMA,
         build: build.to_owned(),
-        cache: file_stamp_hashed(cache.as_deref()),
-        probes: probes.iter().map(|p| file_stamp_hashed(Some(p.as_path()))).collect(),
-        dbd_item_sparse: file_stamp_hashed(Some(&gdir.join("ItemSparse.dbd"))),
-        dbd_item: file_stamp_hashed(Some(&gdir.join("Item.dbd"))),
+        cache: stamp(cache.as_deref()),
+        probes: probes.iter().map(|p| stamp(Some(p.as_path()))).collect(),
+        dbd_item_sparse: stamp(Some(&gdir.join("ItemSparse.dbd"))),
+        dbd_item: stamp(Some(&gdir.join("Item.dbd"))),
         build_info: build_info_stamp,
-        casc_config: file_stamp_hashed(casc_cfg.as_deref()),
-        casc_indices: casc_idxs.iter().map(|p| file_stamp_hashed(Some(p.as_path()))).collect(),
+        casc_config: stamp(casc_cfg.as_deref()),
+        casc_indices: casc_idxs.iter().map(|p| stamp(Some(p.as_path()))).collect(),
         casc_ranges: Vec::new(),
-        sparse_csv: file_stamp_hashed(Some(&gdir.join("ItemSparse.csv"))),
-        item_csv: file_stamp_hashed(Some(&gdir.join("Item.csv"))),
-        effect_csv: file_stamp_hashed(Some(&gdir.join("ItemEffect.csv"))),
-        x_effect_csv: file_stamp_hashed(Some(&gdir.join("ItemXItemEffect.csv"))),
-        spell_name_csv: file_stamp_hashed(Some(&gdir.join("SpellName.csv"))),
+        sparse_csv: stamp(Some(&gdir.join("ItemSparse.csv"))),
+        item_csv: stamp(Some(&gdir.join("Item.csv"))),
+        effect_csv: stamp(Some(&gdir.join("ItemEffect.csv"))),
+        x_effect_csv: stamp(Some(&gdir.join("ItemXItemEffect.csv"))),
+        spell_name_csv: stamp(Some(&gdir.join("SpellName.csv"))),
     })
 }
 
@@ -1709,7 +1706,7 @@ fn serialize_snapshot_json(census: &Census) -> io::Result<Vec<u8>> {
         "key": census.key,
         "build": census.source.client,
         "items": items,
-        "by_name": census.by_name,
+        "by_name": census.names.by_name(),
         "effects": effects,
     });
     serde_json::to_vec(&payload).map_err(io::Error::other)

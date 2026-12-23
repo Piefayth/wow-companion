@@ -116,7 +116,7 @@ the window the tools read scan by scan (the 48 h medians and buyers, dips; histo
 30 scans fit in it). Board's 7-day floor columns read what the scans give there. Cost,
 measured 2026-12-01: 5.8 MB of snapshots an hour for the three Normal houses (Horde 2.8,
 Alliance 2.5, Neutral 0.45), so 280 MB for 48 h; 7 days would be 970 MB, 30 days 4.1 GB.
-The Rust reader decodes a scan's listings on demand (`market::ScanView::data`).
+Each snapshot is read once, into `api/market.db` (`src/market/index.rs`), which answers by item.
 
 **The setup window** writes `blizzard.toml` (its Auction data card: the client's ID and
 secret, the region from the game's `WTF\Config.wtf` `portal`, the realm type chosen;
@@ -143,12 +143,11 @@ commodities' `unit_price` is the price our scans' buyouts show.
 **In the game too (2026-12-02).** The Prices tab read only the game's scans, so its
 Neutral side was days old while the snapshots were minutes old (the player: "last
 scanned four days ago"). Now each tick that fetches writes, after the tooltip's table in
-`Sales.lua`, `WowCompanionMarketAPI` (`auctions::api_lua_with_payload`): per house played (Neutral,
-the faction played last, any the game scanned within a week; about 6 MB for Horde and
-Neutral), the newest snapshot as a scan of Market's shape and the history records
-(`api/hist/<house>/<first>.tsv`, one per snapshot pair, the departures ID-proven; kept
-30 days) after the game's own newest history time in its saved variables, within
-HIST_DAYS (2). Market.lua reads them with its own (`historyOf`, `Latest`, `Scans`,
-`History`), never saving them: Blizzard's data stays out of WowCompanionMarketDB. A scan
-errand still asks for a scan taken in the game (`Latest(house, true)`). The game reads
-the file at a reload.
+`Sales.lua`, `WowCompanionMarketAPI`: per house played (Neutral, the faction played
+last, any the game scanned within a week; about 6 MB for Horde and Neutral), the newest
+snapshot as a scan of Market's shape and the history records (one per snapshot pair, the
+departures ID-proven, from `api/market.db`) after the game's own newest history time in
+its saved variables, within HIST_DAYS (2). Market.lua reads them with its own
+(`historyOf`, `Latest`, `Scans`, `History`), never saving them: Blizzard's data stays
+out of WowCompanionMarketDB. A scan errand still asks for a scan taken in the game
+(`Latest(house, true)`). The game reads the file at a reload.

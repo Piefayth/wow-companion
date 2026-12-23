@@ -122,7 +122,7 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
 /// addon's data looks reset), and new Harvest chunks and auction scans are kept.
 /// On its own thread, after the take-over: the ledger is this copy's then.
 fn keep_saves(addons: &Path) {
-    let mut market = market::Index::new();
+    let mut market = market::Batches::new();
     let mut began = None;
     for session in session::subscribe() {
         let Some(owner) = &session.account else { continue };

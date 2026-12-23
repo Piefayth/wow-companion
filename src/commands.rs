@@ -111,7 +111,7 @@ const COMMANDS: &[Command] = &[
     command("feedback", "bug|suggestion|other TITLE [--body TEXT | --file PATH]", "submit a report to the developer", |a| Some(crate::harvest::feedback(a))),
     command("combatlog", "read | status | creature NAME_OR_ID", "index logs or read creature health and spells", |a| Some(crate::combatlog::command(a))),
     command("availability", "", "publish item availability from EG Link and client recipes", |args| args.is_empty().then(crate::availability::bake)),
-    command("market", "sales [house] [n] | gaps [n] | dips [house] | board [house] [--stdout] | history <id|name>... [--house H]", "offline auction house scans, board, dips, gaps and item history", |a| {
+    command("market", "sales [house] [n] | gaps [n] | dips [house] | board [house] [--top N] [--items ID]... | history <id|name>... [--house H]", "offline auction house scans, board, dips, gaps and item history", |a| {
         Some(crate::market_report::command(a))
     }),
     command("plan", "PROFESSION TARGET [CRAFT ...] [--errands FILE] [--plan NAME] [--after PLAN]", "live profession plan and errands", |a| Some(crate::plan::command(a))),

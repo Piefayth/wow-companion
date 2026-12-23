@@ -4,17 +4,16 @@
 //! and the MCP server (`src/mcp/`). The client is `%LOCALAPPDATA%\wow-companion\blizzard.toml`
 //! shared with `quest-requirements`. The ruleset selects houses from `blizzard::RULESETS`.
 //!
-//! Kept under `%LOCALAPPDATA%\wow-companion\api\`, nothing past 30 days (Blizzard's terms §2.18):
+//! Kept under `%LOCALAPPDATA%\wow-companion\api\`, nothing past 30 days (Blizzard's terms §2.18, `prune`):
 //!   houses.json             the ruleset's houses by faction, written at each fetch (`market::houses`)
 //!   fetches-<house>.log     every fetch: time asked, content hash, auction count
-//!   snap/<house>/<t>.tsv.gz snapshot (t: first fetch returning it), previous fetch on line 1
-//!   left/<house>/<day>.tsv  per pair of snapshots, each auction that left or partially filled
-//!   hist/<house>/<t>.tsv    Market.lua history records derived from each snapshot pair
+//!   snap/<house>/<t>.tsv.gz snapshot (t: first fetch returning it), previous fetch and commodities on line 1
+//!   market.db               what lookups need of every scan and snapshot, derived (src/market/index.rs)
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
-    io::{self, BufRead, Read, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
@@ -25,11 +24,11 @@ use base64::prelude::*;
 use sha2::{Digest, Sha256};
 use flate2::read::GzDecoder;
 use serde_json::Value;
-use wow_companion_settings::{Settings, replace_file, blizzard::{self, FACTIONS}};
+use wow_companion_settings::{Settings, replace_file, blizzard};
 
 use crate::market::{
-    self, MED_H, SnapRow, api_dir, band_num, encode_market_page, encode_pages, keep_snap, least_band,
-    load_snap, py_float_str, py_round, py_round_1, snaps,
+    self, Change, Index, MED_H, Outcome, SnapRow, api_dir, encode_market_page, encode_pages, keep_snap,
+    least_band, py_float_str, py_round, py_round_1, snaps,
 };
 use crate::savedvars::Lua;
 
@@ -37,7 +36,6 @@ const TICK: Duration = Duration::from_secs(300);
 const KEEP_DAYS: i64 = 30;
 const FETCH_EVERY: i64 = 900;
 const HIST_DAYS: i64 = 2;
-const SIDES: [&str; 4] = ["filled", "cheap", "dear", "alone"];
 pub(crate) const DEMAND_COLUMNS: [&str; 6] = [
     "filled_day",
     "cheap_day",
@@ -293,15 +291,7 @@ pub(crate) fn quest_requirements(args: &[String]) -> io::Result<()> {
     Ok(())
 }
 
-// --- Departures ---------------------------------------------------------------------------------
-
-struct Departure<'a> {
-    kind: &'static str,
-    relisted: bool,
-    cheapest: Option<u64>,
-    row: &'a SnapRow,
-    units: u64,
-}
+// --- Snapshots ----------------------------------------------------------------------------------
 
 fn rows_of_json(data: &Value) -> Vec<SnapRow> {
     let mut out = Vec::new();
@@ -364,94 +354,6 @@ fn digest(rows: &[SnapRow], commodities: &BTreeSet<u32>) -> String {
     format!("{:x}", hash.finalize())
 }
 
-fn derive<'a>(a_rows: &'a [SnapRow], b_rows: &[SnapRow], span: Option<i64>) -> Vec<Departure<'a>> {
-    let b_units: HashMap<u64, u64> = b_rows.iter().map(|r| (r.id, r.units)).collect();
-    let a_ids: HashSet<u64> = a_rows.iter().map(|r| r.id).collect();
-    let mut fresh: HashMap<(u32, &str, u64, u64), usize> = HashMap::new();
-    for r in b_rows {
-        if !a_ids.contains(&r.id) {
-            *fresh.entry((r.item, r.bonuses.as_str(), r.units, r.each)).or_insert(0) += 1;
-        }
-    }
-    let mut cheapest: HashMap<u32, u64> = HashMap::new();
-    for r in a_rows {
-        if b_units.contains_key(&r.id) && r.each > 0 {
-            let entry = cheapest.entry(r.item).or_insert(r.each);
-            if r.each < *entry {
-                *entry = r.each;
-            }
-        }
-    }
-    let mut out = Vec::new();
-    for r in a_rows {
-        let low = cheapest.get(&r.item).copied();
-        if let Some(&remaining) = b_units.get(&r.id) {
-            if remaining < r.units {
-                out.push(Departure {
-                    kind: "filled",
-                    relisted: false,
-                    cheapest: low,
-                    row: r,
-                    units: r.units - remaining,
-                });
-            }
-            continue;
-        }
-        let kind = if span.is_some_and(|sp| least_band(&r.band) > sp) {
-            "early"
-        } else {
-            "late"
-        };
-        let key = (r.item, r.bonuses.as_str(), r.units, r.each);
-        let relisted = if let Some(cnt) = fresh.get_mut(&key)
-            && *cnt > 0
-        {
-            *cnt -= 1;
-            true
-        } else {
-            false
-        };
-        out.push(Departure { kind, relisted, cheapest: low, row: r, units: r.units });
-    }
-    out
-}
-
-#[cfg(test)]
-fn side(dep: &Departure) -> Option<&'static str> {
-    side_raw(dep.kind, dep.row.each, dep.cheapest, true)
-}
-
-fn record_left(
-    base: &Path, house: u32, a_first: i64, b_first: i64, span: Option<i64>,
-    left: &[Departure], commodities: &BTreeSet<u32>,
-) -> io::Result<()> {
-    let day = local_ymd(b_first);
-    let dir = api_dir(base).join("left").join(house.to_string());
-    fs::create_dir_all(&dir)?;
-    let mut f = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join(format!("{day}.tsv")))?;
-    let span_s = span.map(|s| s.to_string()).unwrap_or_else(|| "None".into());
-    for d in left {
-        let low_s = d.cheapest.map(|c| c.to_string()).unwrap_or_default();
-        let comm = u8::from(commodities.contains(&d.row.item));
-        writeln!(
-            f,
-            "{a_first}\t{b_first}\t{span_s}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{low_s}\t{comm}",
-            d.kind,
-            if d.relisted { 1 } else { 0 },
-            d.row.id,
-            d.row.item,
-            d.row.bonuses,
-            d.units,
-            d.row.each,
-            d.row.band,
-        )?;
-    }
-    Ok(())
-}
-
 fn fetched(base: &Path, house: u32) -> Vec<(i64, String, usize)> {
     let path = api_dir(base).join(format!("fetches-{house}.log"));
     let Ok(text) = fs::read_to_string(path) else {
@@ -472,91 +374,7 @@ fn fetched(base: &Path, house: u32) -> Vec<(i64, String, usize)> {
     out
 }
 
-fn side_raw(kind: &str, each: u64, cheapest: Option<u64>, cheapest_known: bool) -> Option<&'static str> {
-    if kind == "filled" {
-        return Some("filled");
-    }
-    if kind != "early" || each == 0 || !cheapest_known {
-        return None;
-    }
-    match cheapest {
-        None => Some("alone"),
-        Some(low) => Some(if each <= low { "cheap" } else { "dear" }),
-    }
-}
-
-struct RawDeparture<'a> {
-    a: i64,
-    b: i64,
-    span: Option<i64>,
-    kind: &'a str,
-    item: u32,
-    units: u64,
-    each: u64,
-    cheapest: Option<u64>,
-    cheapest_known: bool,
-    commodity: Option<bool>,
-}
-
-fn for_each_departure(
-    base: &Path,
-    house: u32,
-    since: i64,
-    until: Option<i64>,
-    mut f_cb: impl FnMut(&RawDeparture<'_>),
-) {
-    let dir = api_dir(base).join("left").join(house.to_string());
-    let Ok(entries) = fs::read_dir(&dir) else {
-        return;
-    };
-    let first = format!("{}.tsv", local_ymd(since));
-    let last = until.map(|u| format!("{}.tsv", local_ymd(u)));
-    let mut names: Vec<String> = entries
-        .flatten()
-        .filter_map(|e| e.file_name().into_string().ok())
-        .collect();
-    names.sort();
-    let mut line = String::new();
-    for name in names {
-        if name < first || last.as_ref().is_some_and(|l| &name > l) {
-            continue;
-        }
-        let Ok(file) = fs::File::open(dir.join(&name)) else { continue };
-        let mut reader = io::BufReader::with_capacity(64 * 1024, file);
-        loop {
-            line.clear();
-            let Ok(n) = reader.read_line(&mut line) else { break };
-            if n == 0 {
-                break;
-            }
-            let s = line.trim_end_matches(['\r', '\n']);
-            let mut cols = s.split('\t');
-            let (Some(c0), Some(c1), Some(c2), Some(c3), Some(_c4), Some(_c5), Some(c6), Some(_c7), Some(c8), Some(c9), Some(_c10)) = (
-                cols.next(), cols.next(), cols.next(), cols.next(), cols.next(), cols.next(),
-                cols.next(), cols.next(), cols.next(), cols.next(), cols.next(),
-            ) else {
-                continue;
-            };
-            let Ok(b) = c1.parse::<i64>() else { continue };
-            if b < since || until.is_some_and(|u| b > u) {
-                continue;
-            }
-            let Ok(a) = c0.parse::<i64>() else { continue };
-            let (Ok(item), Ok(units), Ok(each)) = (c6.parse::<u32>(), c8.parse::<u64>(), c9.parse::<u64>()) else {
-                continue;
-            };
-            let span = if c2 == "None" { None } else { c2.parse::<i64>().ok() };
-            let (cheapest, cheapest_known, commodity) = match cols.next() {
-                Some(c11) => {
-                    let low = if c11.is_empty() { None } else { c11.parse::<u64>().ok() };
-                    (low, true, cols.next().map(|c| c == "1"))
-                }
-                None => (None, false, None),
-            };
-            f_cb(&RawDeparture { a, b, span, kind: c3, item, units, each, cheapest, cheapest_known, commodity });
-        }
-    }
-}
+// --- Demand -------------------------------------------------------------------------------------
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct DemandCell {
@@ -569,18 +387,6 @@ pub(crate) struct DemandCell {
     pub(crate) bc_median_copper: Option<u64>,
 }
 
-impl DemandCell {
-    fn side_units(&self, side: &str) -> u64 {
-        match side {
-            "filled" => self.filled,
-            "cheap" => self.cheap,
-            "dear" => self.dear,
-            "alone" => self.alone,
-            _ => 0,
-        }
-    }
-}
-
 #[derive(Clone, Debug, Default)]
 pub(crate) struct DemandRow {
     pub(crate) filled_day: Option<f64>,
@@ -591,40 +397,47 @@ pub(crate) struct DemandRow {
     pub(crate) bc_median_copper: Option<u64>,
 }
 
-pub(crate) fn demand(base: &Path, house: u32, hours: f64, now: Option<i64>) -> (BTreeMap<u32, DemandCell>, f64) {
-    let now = now.unwrap_or_else(now_secs);
+/// What left a house in the last `hours` before `now`, of `items` or of every item, and the hours of
+/// snapshot pairs its rates are over: those too close together for a LONG auction to expire.
+pub(crate) fn demand(
+    base: &Path, house: u32, hours: f64, now: i64, items: Option<&BTreeSet<u32>>,
+) -> io::Result<(BTreeMap<u32, DemandCell>, f64)> {
     let since = (now as f64 - hours * 3600.0).floor() as i64;
-    let mut pairs: HashSet<(i64, i64)> = HashSet::new();
+    let mut covered_secs = 0i64;
     let mut bought: HashMap<u32, u64> = HashMap::new();
     let mut copper: HashMap<u32, u128> = HashMap::new();
     let mut prices: HashMap<u32, BTreeMap<u64, u64>> = HashMap::new();
     let mut units: HashMap<u32, [u64; 4]> = HashMap::new();
-    let long_least = least_band("LONG");
-
-    for_each_departure(base, house, since, Some(now), |rec| {
-        if rec.kind == "filled" && rec.units > 0 && rec.each > 0 {
-            *bought.entry(rec.item).or_insert(0) += rec.units;
-            *copper.entry(rec.item).or_insert(0) += (rec.units as u128) * (rec.each as u128);
+    let index = Index::open(base)?;
+    for pair in index.pairs(house, since, now)? {
+        let short = pair.span.is_some_and(|sp| sp < least_band("LONG"));
+        if short && pair.departed > 0 {
+            covered_secs += pair.taken - pair.previous.max(since);
         }
-        if rec.span.is_none_or(|sp| sp >= long_least) {
-            return;
-        }
-        pairs.insert((rec.a, rec.b));
-        if let Some(s) = side_raw(rec.kind, rec.each, rec.cheapest, rec.cheapest_known) {
-            let arr = units.entry(rec.item).or_insert([0; 4]);
-            let idx = match s {
-                "filled" => 0,
-                "cheap" => 1,
-                "dear" => 2,
-                _ => 3,
-            };
-            arr[idx] += rec.units;
-            if (s == "filled" || s == "cheap") && rec.units > 0 {
-                *prices.entry(rec.item).or_default().entry(rec.each).or_insert(0) += rec.units;
+        index.changes(&pair, items, |item, change| {
+            for l in &change.left {
+                if l.outcome == Outcome::Filled && l.units > 0 && l.each > 0 {
+                    *bought.entry(item).or_insert(0) += l.units;
+                    *copper.entry(item).or_insert(0) += (l.units as u128) * (l.each as u128);
+                }
+                let side = match l.outcome {
+                    Outcome::Filled => 0,
+                    Outcome::Cheap => 1,
+                    Outcome::Dear => 2,
+                    Outcome::Alone => 3,
+                    Outcome::Unpriced | Outcome::Late => continue,
+                };
+                if !short {
+                    continue;
+                }
+                units.entry(item).or_insert([0; 4])[side] += l.units;
+                if side < 2 && l.units > 0 {
+                    *prices.entry(item).or_default().entry(l.each).or_insert(0) += l.units;
+                }
             }
-        }
-    });
-    let covered_secs: i64 = pairs.iter().map(|&(a, b)| b - a.max(since)).sum();
+            Ok(())
+        })?;
+    }
     let covered = covered_secs as f64 / 3600.0;
     let all_items: BTreeSet<u32> = units.keys().chain(bought.keys()).copied().collect();
     let mut out = BTreeMap::new();
@@ -672,7 +485,17 @@ pub(crate) fn demand(base: &Path, house: u32, hours: f64, now: Option<i64>) -> (
             },
         );
     }
-    (out, covered)
+    Ok((out, covered))
+}
+
+/// `demand` of a faction's house, none before its first fetch.
+pub(crate) fn house_demand(
+    base: &Path, faction: &str, hours: f64, now: i64, items: Option<&BTreeSet<u32>>,
+) -> io::Result<(BTreeMap<u32, DemandCell>, f64)> {
+    match market::house_id(base, faction)? {
+        Some(house) => demand(base, house, hours, now, items),
+        None => Ok((BTreeMap::new(), 0.0)),
+    }
 }
 
 pub(crate) fn demand_row(cell: Option<&DemandCell>, covered: f64) -> DemandRow {
@@ -702,7 +525,7 @@ fn demand_lua(base: &Path, cfg: &BlizzardConfig, now: i64) -> io::Result<(String
     ];
     let mut items = HashSet::new();
     for (house, faction) in cfg.houses()? {
-        let (got, _) = demand(base, house, 24.0, Some(now));
+        let (got, _) = demand(base, house, 24.0, now, None)?;
         out.push(format!("{faction} = {{"));
         for (item, cell) in got {
             let n = cell.filled + cell.cheap;
@@ -729,165 +552,29 @@ fn demand_lua(base: &Path, cfg: &BlizzardConfig, now: i64) -> io::Result<(String
 
 // --- History records & Market.lua Sales.lua catalogue -------------------------------------------
 
-fn hist_path(base: &Path, house: u32, first: i64) -> PathBuf {
-    api_dir(base).join("hist").join(house.to_string()).join(format!("{first}.tsv"))
-}
-
-fn history_files(base: &Path, house: u32) -> io::Result<Vec<(i64, PathBuf)>> {
-    let dir = api_dir(base).join("hist").join(house.to_string());
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e),
-    };
-    let mut out = Vec::new();
-    for entry in entries {
-        let path = entry?.path();
-        if path.extension().is_some_and(|ext| ext == "tsv")
-            && let Some(ts) = path.file_stem().and_then(|s| s.to_str()?.parse::<i64>().ok())
-        {
-            out.push((ts, path));
+/// Market.lua's history record of a change: low, `each:units` of those gone for good before they
+/// could expire, the units that could not, stock, and the seconds between.
+fn history_record(change: &Change, span: Option<i64>) -> String {
+    let mut gone: BTreeMap<u64, u64> = BTreeMap::new();
+    for l in &change.left {
+        if matches!(l.outcome, Outcome::Cheap | Outcome::Dear | Outcome::Alone) && !l.relisted {
+            *gone.entry(l.each).or_insert(0) += l.units;
         }
     }
-    out.sort_by_key(|(ts, _)| *ts);
-    Ok(out)
+    let gone: Vec<String> = gone.iter().map(|(each, units)| format!("{each}:{units}")).collect();
+    let gap = if change.eligible > 0 { span.unwrap_or(0) } else { 0 };
+    format!("{},{},{},{},{gap}", change.low, gone.join(" "), change.eligible, change.stock)
 }
 
-fn hist_record(
-    base: &Path,
-    house: u32,
-    first: i64,
-    a_rows: &[SnapRow],
-    b_rows: &[SnapRow],
-    span: Option<i64>,
-    left: &[Departure],
-) -> io::Result<()> {
-    let mut low: HashMap<u32, u64> = HashMap::new();
-    let mut stock: HashMap<u32, u64> = HashMap::new();
-    let mut eligible: HashMap<u32, u64> = HashMap::new();
-    let mut gone: HashMap<u32, BTreeMap<u64, u64>> = HashMap::new();
-    for r in b_rows {
-        if r.each > 0 {
-            let e = low.entry(r.item).or_insert(r.each);
-            if r.each < *e {
-                *e = r.each;
-            }
-        }
-    }
-    for r in a_rows {
-        *stock.entry(r.item).or_insert(0) += r.units;
-        if span.is_some_and(|sp| least_band(&r.band) > sp) {
-            *eligible.entry(r.item).or_insert(0) += r.units;
-        }
-    }
-    for d in left {
-        if d.kind == "early" && !d.relisted && d.row.each > 0 {
-            *gone.entry(d.row.item).or_default().entry(d.row.each).or_insert(0) += d.units;
-        }
-    }
-    let all_items: BTreeSet<u32> = low.keys().chain(eligible.keys()).copied().collect();
-    let mut text = String::new();
-    for item in all_items {
-        let el = eligible.get(&item).copied().unwrap_or(0);
-        let st = stock.get(&item).copied().unwrap_or(0);
-        let l = low.get(&item).copied().unwrap_or(0);
-        let pairs = gone
-            .get(&item)
-            .map(|m| m.iter().map(|(e, n)| format!("{e}:{n}")).collect::<Vec<_>>().join(" "))
-            .unwrap_or_default();
-        let gap = if el > 0 { span.unwrap_or(0) } else { 0 };
-        use std::fmt::Write as _;
-        let _ = writeln!(text, "{item}\t{l}\t{pairs}\t{el}\t{st}\t{gap}");
-    }
-    let path = hist_path(base, house, first);
-    fs::create_dir_all(path.parent().unwrap())?;
-    replace_file(path, text)
-}
-
-/// A missing history row must use the same auction IDs and relisting rules as a live fetch.
-fn hist_backfill(base: &Path, house: u32, kept: &[(i64, PathBuf)]) -> io::Result<()> {
-    for pair in kept.windows(2) {
-        let (first, path) = &pair[1];
-        if hist_path(base, house, *first).try_exists()? {
-            continue;
-        }
-        let (before, a) = load_snap(&pair[0].1)?;
-        let (_, b) = load_snap(path)?;
-        let span = (before > 0).then(|| first - before);
-        hist_record(base, house, *first, &a, &b, span, &derive(&a, &b, span))?;
-    }
-    Ok(())
-}
-
-/// Each snapshot pair has one row per item, in increasing ID order.
-/// A low witnesses the current snapshot. Stock belongs to its predecessor.
-fn read_history(
-    path: &Path,
-    first: i64,
-    previous: Option<i64>,
-    mut visit: impl FnMut(u32, Option<i64>, &str),
-) -> io::Result<usize> {
-    let mut total = 0;
-    let mut last = 0;
-    for (i, line) in fs::read_to_string(path)?.lines().enumerate() {
-        let bad = || io::Error::new(io::ErrorKind::InvalidData, format!("invalid auction history in {}:{}", path.display(), i + 1));
-        let (id, fields) = line.split_once('\t').ok_or_else(bad)?;
-        let item = id.parse::<u32>().ok().filter(|&id| id > last).ok_or_else(bad)?;
-        last = item;
-        let row = HistRec::parse(fields.split('\t')).ok_or_else(bad)?;
-        let at = if row.low > 0 {
-            total += 1;
-            Some(first)
-        } else {
-            previous.filter(|_| row.stock > 0)
-        };
-        visit(item, at, fields);
-    }
-    Ok(total)
-}
-
-fn predecessors(kept: &[(i64, PathBuf)]) -> HashMap<i64, i64> {
-    kept.windows(2).map(|w| (w[1].0, w[0].0)).collect()
-}
-
-#[derive(Default, serde::Deserialize, serde::Serialize)]
-struct MarketReads {
-    batches: BTreeSet<String>,
-    seen: BTreeMap<String, BTreeMap<u32, i64>>,
-    counts: BTreeMap<String, BTreeMap<i64, usize>>,
-}
-
-impl MarketReads {
-    fn load(base: &Path, cache: &Path) -> io::Result<Self> {
-        let mut reads: Self = match fs::read(cache) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Self::default(),
-            Err(e) => return Err(e),
-        };
-        let seen = &mut reads.seen;
-        market::game_listings(base, &mut reads.batches, |house, id, at| {
-            if FACTIONS.contains(&house) {
-                Self::record(seen.entry(house.into()).or_default(), id, at);
-            }
-        })?;
-        Ok(reads)
-    }
-
-    fn record(items: &mut BTreeMap<u32, i64>, item: u32, at: i64) {
-        let last = items.entry(item).or_default();
-        *last = (*last).max(at);
-    }
-
-    fn sighting_lua(&self) -> String {
-        let mut parts = Vec::new();
-        for house in FACTIONS {
-            if let Some(items) = self.seen.get(house) {
-                let inner: Vec<_> = items.iter().map(|(id, at)| format!("[{id}]={at}")).collect();
-                parts.push(format!("{house} = {{{}}}", inner.join(", ")));
-            }
-        }
-        format!("{{ {} }}", parts.join(", "))
-    }
+fn sighting_lua(seen: &[(&str, BTreeMap<u32, i64>)]) -> String {
+    let houses: Vec<String> = seen
+        .iter()
+        .map(|(house, items)| {
+            let inner: Vec<_> = items.iter().map(|(id, at)| format!("[{id}]={at}")).collect();
+            format!("{house} = {{{}}}", inner.join(", "))
+        })
+        .collect();
+    format!("{{ {} }}", houses.join(", "))
 }
 
 /// The game's own history in `WowCompanionMarketDB.history`.
@@ -940,23 +627,32 @@ struct ScanItem {
     low: Option<u64>,
 }
 
-fn scan_items(rows: &[SnapRow]) -> BTreeMap<u32, ScanItem> {
+fn scan_items(scan: &market::ScanData) -> io::Result<BTreeMap<u32, ScanItem>> {
     use std::fmt::Write as _;
-    let mut items = BTreeMap::<u32, ScanItem>::new();
-    for r in rows {
-        let item = items.entry(r.item).or_default();
-        item.up += r.units;
-        if r.units > 0 && r.each > 0 {
-            item.low = Some(item.low.map_or(r.each, |low| low.min(r.each)));
+    let mut items = BTreeMap::new();
+    for entry in scan.iter() {
+        let (id, listed) = entry?;
+        let mut item = ScanItem::default();
+        for (_, bonus, rows) in listed.by_version() {
+            for r in rows.iter() {
+                item.up += r.units * r.count;
+                if r.priced() {
+                    let each = r.buyout / r.units;
+                    item.low = Some(item.low.map_or(each, |low| low.min(each)));
+                }
+                for _ in 0..r.count {
+                    if !item.listings.is_empty() { item.listings.push(';') }
+                    write!(item.listings, "{},{},{}", r.units, r.buyout, r.band).unwrap();
+                    if let Some(bonus) = bonus.filter(|b| !b.is_empty()) {
+                        item.listings.push(',');
+                        item.listings.push_str(bonus);
+                    }
+                }
+            }
         }
-        if !item.listings.is_empty() { item.listings.push(';') }
-        write!(item.listings, "{},{},{}", r.units, r.units * r.each, band_num(&r.band)).unwrap();
-        if !r.bonuses.is_empty() {
-            item.listings.push(',');
-            item.listings.push_str(&r.bonuses);
-        }
+        items.insert(id, item);
     }
-    items
+    Ok(items)
 }
 
 struct ApiHousePayload {
@@ -972,55 +668,44 @@ fn api_lua_with_payload(
     now: i64,
     saved_history: &HashMap<String, SavedHouseHistory>,
 ) -> io::Result<(String, Vec<ApiHousePayload>)> {
-    let cache = api_dir(base).join(format!("reads-{}.json", cfg.ruleset));
-    let mut reads = MarketReads::load(base, &cache)?;
+    let index = Index::open(base)?;
+    let scans = index.scans()?;
     let faction_played = market::faction(base);
     let mut out = Vec::new();
+    let mut seen = Vec::new();
     let mut payloads = Vec::new();
     for (house, faction) in cfg.houses()? {
-        let kept = snaps(base, house);
-        hist_backfill(base, house, &kept)?;
-        let previous = predecessors(&kept);
+        let kept = scans.iter().filter(|s| s.snapshot() && s.house == house.to_string()).max_by_key(|s| s.taken);
+        seen.push((faction, index.sightings(faction, house)?));
         let newest = saved_history.get(faction).and_then(|h| h.times.last()).copied().unwrap_or(0);
-        let publish = !kept.is_empty()
-            && (faction == "Neutral" || faction_played.as_deref() == Some(faction) || now - newest < 7 * 86400);
-        let known = reads.counts.remove(faction).unwrap_or_default();
-        let counts = reads.counts.entry(faction.into()).or_default();
-        let seen = reads.seen.entry(faction.into()).or_default();
+        let publish = faction == "Neutral" || faction_played.as_deref() == Some(faction) || now - newest < 7 * 86400;
+        let Some(kept) = kept.filter(|_| publish) else { continue };
+        let pairs = index.pairs(house, now - KEEP_DAYS * 86400, now)?;
         let mut hist_times = Vec::new();
         let mut hist_items = BTreeMap::<u32, String>::new();
-        for (taken, path) in history_files(base, house)? {
-            let include = publish && taken > newest && taken >= now - HIST_DAYS * 86400;
-            if !include && let Some(&n) = known.get(&taken) {
-                counts.insert(taken, n);
-                continue;
-            }
-            let total = read_history(&path, taken, previous.get(&taken).copied(), |item, at, fields| {
-                if let Some(at) = at { MarketReads::record(seen, item, at) }
-                if include {
+        for pair in pairs.iter().filter(|p| p.taken > newest && p.taken >= now - HIST_DAYS * 86400) {
+            index.changes(pair, None, |item, change| {
+                if change.low > 0 || change.eligible > 0 {
                     use std::fmt::Write as _;
                     let history = hist_items.entry(item).or_default();
                     if !history.is_empty() { history.push(';') }
-                    write!(history, "{taken},{}", fields.replace('\t', ",")).unwrap();
+                    write!(history, "{},{}", pair.taken, history_record(&change, pair.span)).unwrap();
                 }
+                Ok(())
             })?;
-            counts.insert(taken, total);
-            if include { hist_times.push(taken) }
+            hist_times.push(pair.taken);
         }
-        if !publish { continue }
-        let (first, ref path) = kept[kept.len() - 1];
-        let (before, rows) = load_snap(path)?;
-        let bands = market::snapshot_bands(first, before)
-            .map(|(n, least)| format!("[{n}] = {least}"))
-            .join(", ");
-        let scan_items = scan_items(&rows);
+        let bands = kept.bands.iter().map(|(n, least)| format!("[{n}] = {least}")).collect::<Vec<_>>().join(", ");
+        let whole = kept.whole()?;
+        let scan_items = scan_items(whole)?;
+        let listings: usize = scan_items.values().map(|i| i.listings.split(';').count()).sum();
         out.push(format!(
-            "{faction} = {{ scan = {{ id = \"api:{house}@{first}\", house = \"{faction}\", taken = {first}, n = {}, versions = 1, api = true, bands = {{ {bands} }}, items = {{",
-            rows.len()
+            "{faction} = {{ scan = {{ id = \"{}\", house = \"{faction}\", taken = {}, n = {listings}, versions = 1, api = true, bands = {{ {bands} }}, items = {{",
+            kept.id, kept.taken,
         ));
         out.push(encode_pages(scan_items.iter().map(|(id, item)| (id, &item.listings)))?);
         out.push("} },".into());
-        let reads_str = counts.iter().map(|(t, n)| format!("[{t}] = {n}")).collect::<Vec<_>>().join(", ");
+        let reads_str = pairs.iter().map(|p| format!("[{}] = {}", p.taken, p.priced)).collect::<Vec<_>>().join(", ");
         out.push(format!("reads = {{ {reads_str} }},"));
         let times_str: Vec<String> = hist_times.iter().map(ToString::to_string).collect();
         out.push(format!("history = {{ times = {{ {} }}, items = {{", times_str.join(", ")));
@@ -1033,8 +718,7 @@ fn api_lua_with_payload(
             hist_items,
         });
     }
-    replace_file(cache, serde_json::to_vec(&reads)?)?;
-    let seen = reads.sighting_lua();
+    let seen = sighting_lua(&seen);
     Ok((format!("WowCompanionMarketAPI = {{ at = {now}, seen = {seen}, houses = {{\n{}\n}} }}\n", out.join("\n")), payloads))
 }
 
@@ -1281,7 +965,7 @@ fn fetch_house(base: &Path, cfg: &BlizzardConfig, house: u32) -> Result<String, 
     let (rows, commodities) = fetch_snapshot(base, cfg, house).map_err(|e| e.to_string())?;
     let h = digest(&rows, &commodities);
     let history = fetched(base, house);
-    let kept = snaps(base, house);
+    let kept = snaps(base, house).map_err(|e| e.to_string())?;
     let before = history.last().map(|x| x.0).unwrap_or(0);
     let log_path = api_dir(base).join(format!("fetches-{house}.log"));
     let log = || -> io::Result<()> {
@@ -1296,37 +980,35 @@ fn fetch_house(base: &Path, cfg: &BlizzardConfig, house: u32) -> Result<String, 
         log().map_err(|e| e.to_string())?;
         return Ok(format!("{house}: unchanged since {}", local_hm(before)));
     }
-    if kept.is_empty() {
-        keep_snap(base, house, asked, before, &rows).map_err(|e| e.to_string())?;
-        log().map_err(|e| e.to_string())?;
-        return Ok(format!("{house}: first snapshot, {} auctions", rows.len()));
-    }
-    let (a_first, ref a_path) = kept[kept.len() - 1];
-    let (a_before, a_rows) = load_snap(a_path).map_err(|e| e.to_string())?;
-    let span = if a_before > 0 { Some(asked - a_before) } else { None };
-    let left = derive(&a_rows, &rows, span);
-    hist_record(base, house, asked, &a_rows, &rows, span, &left).map_err(|e| e.to_string())?;
-    record_left(base, house, a_first, asked, span, &left, &commodities).map_err(|e| e.to_string())?;
-    keep_snap(base, house, asked, before, &rows).map_err(|e| e.to_string())?;
+    keep_snap(base, house, asked, before, &commodities, &rows).map_err(|e| e.to_string())?;
     log().map_err(|e| e.to_string())?;
-    let early = left.iter().filter(|d| d.kind == "early").count();
-    let late = left.iter().filter(|d| d.kind == "late").count();
-    let filled = left.iter().filter(|d| d.kind == "filled").count();
-    if let Some(sp) = span {
-        Ok(format!(
-            "{house}: {} auctions; since {} (at most {:.1} h): {} left, {early} early, {filled} filled",
-            rows.len(),
-            local_hm(a_first),
-            sp as f64 / 3600.0,
-            early + late
-        ))
-    } else {
-        Ok(format!(
-            "{house}: {} auctions; {} left since the last, the span unknown",
-            rows.len(),
-            early + late
-        ))
-    }
+    let left = left_before(base, house, asked).map_err(|e| e.to_string())?;
+    Ok(format!("{house}: {} auctions; {left}", rows.len()))
+}
+
+/// What left a house before the snapshot just kept.
+fn left_before(base: &Path, house: u32, taken: i64) -> io::Result<String> {
+    let index = Index::open(base)?;
+    let pairs = index.pairs(house, taken, taken)?;
+    let Some(pair) = pairs.first() else { return Ok("the first snapshot".into()) };
+    let (mut early, mut late, mut filled) = (0, 0, 0);
+    index.changes(pair, None, |_, change| {
+        for l in &change.left {
+            *match l.outcome {
+                Outcome::Filled => &mut filled,
+                Outcome::Late => &mut late,
+                _ => &mut early,
+            } += l.auctions;
+        }
+        Ok(())
+    })?;
+    Ok(match pair.span {
+        Some(span) => format!(
+            "since {} (at most {:.1} h): {} left, {early} early, {filled} filled",
+            local_hm(pair.previous), span as f64 / 3600.0, early + late
+        ),
+        None => format!("{} left since the last, the span unknown", early + late),
+    })
 }
 
 fn discard(path: &Path) -> bool {
@@ -1337,53 +1019,50 @@ fn discard(path: &Path) -> bool {
     }
 }
 
+/// Every file under a folder but the index, which `market::expire` prunes, and the locks.
+fn files_under(dir: &Path) -> io::Result<Vec<(PathBuf, SystemTime)>> {
+    let (mut files, mut folders) = (Vec::new(), vec![dir.to_owned()]);
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder)? {
+            let entry = entry?;
+            let (path, meta) = (entry.path(), entry.metadata()?);
+            if meta.is_dir() {
+                folders.push(path);
+            } else if !entry.file_name().to_string_lossy().starts_with("market.db") && path.extension().is_none_or(|e| e != "lock") {
+                files.push((path, meta.modified()?));
+            }
+        }
+    }
+    Ok(files)
+}
+
+/// Drop snapshots past MED_H, and past KEEP_DAYS everything of Blizzard's, whatever wrote it.
 fn prune(base: &Path, now: Option<f64>) -> io::Result<usize> {
     let now = now.unwrap_or_else(now_secs_f64);
     let mut held = 0usize;
     let dir = api_dir(base);
+    let oldest = now - (KEEP_DAYS * 86400) as f64;
     if let Ok(entries) = fs::read_dir(dir.join("snap")) {
         for entry in entries.flatten() {
             if let Ok(house) = entry.file_name().to_string_lossy().parse::<u32>() {
-                let kept = snaps(base, house);
+                let kept = snaps(base, house)?;
                 if let Some(&(newest, _)) = kept.last() {
                     for (first, path) in kept {
-                        if newest - first > MED_H * 3600 || now - first as f64 > (KEEP_DAYS * 86400) as f64 {
-                            if !discard(&path) {
-                                held += 1;
-                            }
+                        if (newest - first > MED_H * 3600 || (first as f64) < oldest) && !discard(&path) {
+                            held += 1;
                         }
                     }
                 }
             }
         }
     }
-    if let Ok(entries) = fs::read_dir(dir.join("hist")) {
-        for entry in entries.flatten() {
-            if let Ok(house) = entry.file_name().to_string_lossy().parse::<u32>() {
-                for (first, path) in history_files(base, house)? {
-                    if now - first as f64 > (KEEP_DAYS * 86400) as f64 && !discard(&path) {
-                        held += 1;
-                    }
-                }
-            }
+    for (path, written) in files_under(&dir)? {
+        let written = written.duration_since(UNIX_EPOCH).map_err(io::Error::other)?.as_secs_f64();
+        if written < oldest && !discard(&path) {
+            held += 1;
         }
     }
-    if let Ok(entries) = fs::read_dir(dir.join("left")) {
-        for entry in entries.flatten() {
-            let hdir = entry.path();
-            if let Ok(files) = fs::read_dir(&hdir) {
-                for file in files.flatten() {
-                    let name = file.file_name().to_string_lossy().into_owned();
-                    if let Some(day) = name.strip_suffix(".tsv").and_then(local_timestamp)
-                        && now - day as f64 > ((KEEP_DAYS - 1) * 86400) as f64
-                        && !discard(&file.path())
-                    {
-                        held += 1;
-                    }
-                }
-            }
-        }
-    }
+    market::expire(base, oldest as i64)?;
     if let Ok(entries) = fs::read_dir(&dir) {
         for entry in entries.flatten() {
             let path = entry.path();
@@ -1461,12 +1140,12 @@ fn refresh(base: &Path, cfg: &BlizzardConfig, selected: impl Fn(u32) -> bool) ->
 
 // --- Read-only reports: gone, status, last, test ------------------------------------------------
 
-const LABELS: &[(Option<&str>, &str)] = &[
-    (Some("filled"), "filled: bought out of an auction that stayed"),
-    (Some("cheap"), "cheap: gone early at or under the cheapest that stayed (buy-consistent; a cancel at the floor looks the same)"),
-    (Some("dear"), "dear: gone early above a cheaper one that stayed (a commodity's: cancelled)"),
-    (Some("alone"), "alone: gone early with none of it staying to compare"),
-    (None, "late, no buyout, or recorded before the split"),
+const LABELS: [(&[Outcome], &str); 5] = [
+    (&[Outcome::Filled], "filled: bought out of an auction that stayed"),
+    (&[Outcome::Cheap], "cheap: gone early at or under the cheapest that stayed (buy-consistent; a cancel at the floor looks the same)"),
+    (&[Outcome::Dear], "dear: gone early above a cheaper one that stayed (a commodity's: cancelled)"),
+    (&[Outcome::Alone], "alone: gone early with none of it staying to compare"),
+    (&[Outcome::Unpriced, Outcome::Late], "late or no buyout"),
 ];
 
 fn gone_text(
@@ -1485,37 +1164,20 @@ fn gone_text(
     };
     let now = now_override.unwrap_or_else(now_secs);
     let since = (now as f64 - hours * 3600.0).floor() as i64;
-    let census = crate::items::load()?;
-    let resolved: Vec<(&String, Option<u32>)> = wanted
-        .iter()
-        .map(|w| {
-            let item = if !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit()) {
-                w.parse::<u32>().ok()
-            } else {
-                census.named(w).into_iter().next()
-            };
-            (w, item)
-        })
-        .collect();
-    let want_ids: HashSet<u32> = resolved.iter().filter_map(|&(_, id)| id).collect();
-    struct GoneHit {
-        side: Option<&'static str>,
-        units: u64,
-        each: u64,
-        commodity: Option<bool>,
+    let names = crate::items::names()?;
+    let resolved: Vec<(&String, Option<u32>)> = wanted.iter().map(|w| (w, names.id_or_named(w))).collect();
+    let want_ids: BTreeSet<u32> = resolved.iter().filter_map(|&(_, id)| id).collect();
+    let mut by_item: HashMap<u32, Vec<Change>> = HashMap::new();
+    let index = Index::open(base)?;
+    for pair in index.pairs(hid, since, now)? {
+        index.changes(&pair, Some(&want_ids), |item, change| {
+            if !change.left.is_empty() {
+                by_item.entry(item).or_default().push(change);
+            }
+            Ok(())
+        })?;
     }
-    let mut by_item: HashMap<u32, Vec<GoneHit>> = HashMap::new();
-    for_each_departure(base, hid, since, now_override, |rec| {
-        if want_ids.contains(&rec.item) {
-            by_item.entry(rec.item).or_default().push(GoneHit {
-                side: side_raw(rec.kind, rec.each, rec.cheapest, rec.cheapest_known),
-                units: rec.units,
-                each: rec.each,
-                commodity: rec.commodity,
-            });
-        }
-    });
-    let (rates, covered) = demand(base, hid, hours, Some(now));
+    let (rates, covered) = demand(base, hid, hours, now, Some(&want_ids))?;
     let mut out = String::new();
     use std::fmt::Write as _;
     let _ = writeln!(
@@ -1535,7 +1197,7 @@ fn gone_text(
             Some(false) => ", not a commodity (bought by pick)",
             None => "",
         };
-        let name = census
+        let name = names
             .name(item)
             .map(str::to_owned)
             .unwrap_or_else(|| item.to_string());
@@ -1547,9 +1209,9 @@ fn gone_text(
         if let Some(r) = rates.get(&item)
             && covered > 0.0
         {
-            let side_parts: Vec<String> = SIDES
+            let side_parts: Vec<String> = [("filled", r.filled), ("cheap", r.cheap), ("dear", r.dear), ("alone", r.alone)]
                 .iter()
-                .map(|&s| format!("{s} {:.0}", r.side_units(s) as f64 / covered * 24.0))
+                .map(|(side, units)| format!("{side} {:.0}", *units as f64 / covered * 24.0))
                 .collect();
             let mean_s = r
                 .bc_mean_copper
@@ -1565,13 +1227,13 @@ fn gone_text(
                 side_parts.join(", ")
             );
         }
-        for &(key, label) in LABELS {
+        for (outcomes, label) in LABELS {
             let mut by_price: BTreeMap<u64, u64> = BTreeMap::new();
             let mut total_units = 0u64;
-            let mut count_aucs = 0usize;
-            for x in mine {
-                if x.side == key {
-                    count_aucs += 1;
+            let mut count_aucs = 0u64;
+            for x in mine.iter().flat_map(|c| &c.left) {
+                if outcomes.contains(&x.outcome) {
+                    count_aucs += x.auctions;
                     total_units += x.units;
                     *by_price.entry(x.each).or_insert(0) += x.units;
                 }
@@ -1607,7 +1269,7 @@ fn status_text(base: &Path) -> io::Result<String> {
                 changes.push(*t);
             }
         }
-        let kept = snaps(base, house);
+        let kept = snaps(base, house)?;
         let last_s = f.last().map(|(t, _, _)| local_md_hm(*t)).unwrap_or_else(|| "never".into());
         use std::fmt::Write as _;
         let _ = writeln!(
@@ -1747,7 +1409,8 @@ pub fn last() -> String {
 
 // --- CLI dispatch (`wow-companion auctions ...`) ------------------------------------------------
 
-fn run_gone_args(base: &Path, args: &[String]) -> io::Result<String> {
+/// `auctions gone ...`.
+pub(crate) fn run_gone_args(base: &Path, args: &[String]) -> io::Result<String> {
     let mut wanted = Vec::new();
     let mut house: Option<String> = None;
     let mut hours: f64 = 24.0;
@@ -1820,49 +1483,38 @@ mod tests {
     }
 
     #[test]
-    fn derive_splits_early_late_relisted_and_filled() {
-        let a = vec![
-            row(1, 100, "", 10, 500, "LONG"),      // partially filled -> 4 lost
-            row(2, 100, "", 5, 500, "LONG"),       // gone early, cheap (<= 500)
-            row(3, 100, "", 5, 700, "LONG"),       // gone early, dear (> 500)
-            row(4, 100, "", 5, 600, "MEDIUM"),     // gone late (1800 <= 3600)
-            row(5, 100, "", 2, 550, "LONG"),       // relisted (new id 9 has same item/bonuses/units/each)
-            row(6, 200, "", 1, 900, "VERY_LONG"),  // gone early, alone (no 200 stayed)
+    fn a_pair_keeps_what_left_and_the_games_history() {
+        let a = [
+            row(1, 100, "", 10, 500, "LONG"),
+            row(2, 100, "", 5, 500, "LONG"),
+            row(3, 100, "", 5, 700, "LONG"),
+            row(4, 100, "", 5, 600, "MEDIUM"),
+            row(5, 100, "", 2, 550, "LONG"),
+            row(6, 200, "", 1, 900, "VERY_LONG"),
         ];
-        let b = vec![
-            row(1, 100, "", 6, 500, "LONG"),
-            row(9, 100, "", 2, 550, "LONG"),
-        ];
-        let comm = BTreeSet::from([100u32]);
-        let deps = derive(&a, &b, Some(3600));
-        assert_eq!(deps.len(), 6);
-        assert_eq!(deps[0].kind, "filled");
-        assert_eq!(deps[0].units, 4);
-        assert_eq!(side(&deps[0]), Some("filled"));
-        assert_eq!(deps[1].kind, "early");
-        assert_eq!(side(&deps[1]), Some("cheap"));
-        assert_eq!(side(&deps[2]), Some("dear"));
-        assert_eq!(deps[3].kind, "late");
-        assert_eq!(side(&deps[3]), None);
-        assert!(deps[4].relisted);
-        assert_eq!(side(&deps[5]), Some("alone"));
+        let b = [row(1, 100, "", 6, 500, "LONG"), row(9, 100, "", 2, 550, "LONG")];
         let tmp = std::env::temp_dir().join(format!("wc-relisted-{}", std::process::id()));
         let now = 1_800_000_000;
-        keep_snap(&tmp, 114, now - 3000, now - 3600, &a).unwrap();
-        keep_snap(&tmp, 114, now, now - 300, &b).unwrap();
-        record_left(&tmp, 114, now - 3000, now, Some(3600), &deps, &comm).unwrap();
-        let mut by_item = BTreeMap::new();
-        for_each_departure(&tmp, 114, now - 3000, None, |d| {
-            by_item.insert(d.item, d.commodity);
-        });
-        assert_eq!(by_item, BTreeMap::from([(100, Some(true)), (200, Some(false))]));
-        hist_record(&tmp, 114, now, &a, &b, Some(3600), &deps).unwrap();
-        let path = hist_path(&tmp, 114, now);
-        let live = fs::read_to_string(&path).unwrap();
-        assert_eq!(live.lines().next().unwrap().split('\t').nth(2), Some("500:5 700:5"));
-        fs::remove_file(&path).unwrap();
-        hist_backfill(&tmp, 114, &snaps(&tmp, 114)).unwrap();
-        assert_eq!(fs::read_to_string(path).unwrap(), live);
+        let commodities = BTreeSet::from([100u32]);
+        keep_snap(&tmp, 114, now - 3000, now - 3600, &commodities, &a).unwrap();
+        keep_snap(&tmp, 114, now, now - 300, &commodities, &b).unwrap();
+        let read = || {
+            let index = Index::open(&tmp).unwrap();
+            let pairs = index.pairs(114, now - 3000, now).unwrap();
+            assert_eq!(pairs.len(), 1);
+            assert_eq!((pairs[0].previous, pairs[0].span, pairs[0].departed), (now - 3000, Some(3600), 6));
+            let mut items = BTreeMap::new();
+            index.changes(&pairs[0], None, |item, change| {
+                items.insert(item, (change.commodity, history_record(&change, pairs[0].span)));
+                Ok(())
+            }).unwrap();
+            items
+        };
+        let live = read();
+        assert_eq!(live[&100], (Some(true), "500,500:5 700:5,22,27,3600".to_owned()));
+        assert_eq!(live[&200], (Some(false), "0,900:1,1,1,3600".to_owned()));
+        fs::remove_file(api_dir(&tmp).join("market.db")).unwrap();
+        assert_eq!(read(), live);
         fs::remove_dir_all(tmp).unwrap();
     }
 
@@ -1892,16 +1544,17 @@ mod tests {
         ];
         let b = vec![row(1, 7, "", 3, 100, "VERY_LONG"), row(5, 8, "", 1, 400, "VERY_LONG")];
         let now = 1_800_000_000i64;
-        let comm = BTreeSet::from([7u32, 9u32]);
-        record_left(&tmp, 114, now - 3600, now - 60, Some(3600), &derive(&a, &b, Some(3600)), &comm).unwrap();
+        let snap = |at: i64, before: i64, rows: &[SnapRow]| keep_snap(&tmp, 114, now - at, before, &BTreeSet::new(), rows).unwrap();
         // Long span (>= 7200s): excluded from demand pair coverage, fills still count for clearing.
-        record_left(&tmp, 114, now - 20000, now - 10000, Some(9000), &derive(&a, &b, Some(9000)), &comm).unwrap();
-        // Pre-split 11-column line (no cheapest column): ignored by side()
-        let day_path = api_dir(&tmp).join("left").join("114").join(format!("{}.tsv", local_ymd(now - 60)));
-        let mut f = fs::OpenOptions::new().append(true).open(&day_path).unwrap();
-        writeln!(f, "{}\t{}\t3600\tearly\t0\t11\t7\t\t3\t80\tVERY_LONG", now - 3600, now - 60).unwrap();
+        snap(18500, now - 19000, &a);
+        // Nobody asked before this one: the time to the next is unknown.
+        snap(10000, 0, &b);
+        snap(3600, now - 3660, &a);
+        snap(60, now - 900, &b);
 
-        let (got, covered) = demand(&tmp, 114, 24.0, Some(now));
+        let (got, covered) = demand(&tmp, 114, 24.0, now, None).unwrap();
+        let (one, same) = demand(&tmp, 114, 24.0, now, Some(&BTreeSet::from([7]))).unwrap();
+        assert_eq!((one.len(), one[&7].filled, same), (1, got[&7].filled, covered));
         let c7 = &got[&7];
         assert_eq!((c7.filled, c7.cheap, c7.dear, c7.alone), (2, 4, 6, 0));
         assert_eq!(c7.clearing_copper, Some(100.0));
@@ -1928,26 +1581,6 @@ mod tests {
     }
 
     #[test]
-    fn shifted_bands_rule_matches_derive_across_lags_and_gaps() {
-        let bands = ["SHORT", "MEDIUM", "LONG", "VERY_LONG"];
-        let lags = [None, Some(0), Some(60), Some(900), Some(1800), Some(7000), Some(50000)];
-        let gaps = [60, 1799, 1800, 3600, 6300, 7200, 9000, 42300, 43200, 90000];
-        for &lag in &lags {
-            for &gap in &gaps {
-                for &band in &bands {
-                    let first = 100_000;
-                    let before = lag.map_or(0, |l| first - l);
-                    let shifted = market::snapshot_bands(first, before)[usize::from(band_num(band) - 1)].1;
-                    let scans_rule = shifted > gap;
-                    let span = lag.map(|l| gap + l);
-                    let derive_rule = derive(&[row(1, 1, "", 1, 1, band)], &[], span)[0].kind == "early";
-                    assert_eq!(scans_rule, derive_rule, "lag={lag:?} gap={gap} band={band}");
-                }
-            }
-        }
-    }
-
-    #[test]
     fn prune_keeps_med_h_and_drops_expired_snapshots() {
         let tmp = std::env::temp_dir().join(format!("wc-auctions-prune-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
@@ -1959,13 +1592,28 @@ mod tests {
         let keep_b = newest - med_h * 3600;
         let drop_c = newest - med_h * 3600 - 1;
         for t in [keep_a, keep_b, drop_c] {
-            keep_snap(&tmp, 117, t, t - 900, &[row(1, 100, "", 1, 1, "LONG")]).unwrap();
+            keep_snap(&tmp, 117, t, t - 900, &BTreeSet::new(), &[row(1, 100, "", 1, 1, "LONG")]).unwrap();
         }
-        keep_snap(&tmp, 111, now - 31 * 86400, 0, &[row(1, 100, "", 1, 1, "LONG")]).unwrap();
+        keep_snap(&tmp, 111, now - 31 * 86400, 0, &BTreeSet::new(), &[row(1, 100, "", 1, 1, "LONG")]).unwrap();
+        // What left before keep_b was derived while drop_c was kept, and stays its 30 days.
+        let pairs = || Index::open(&tmp).unwrap().pairs(117, 0, now).unwrap().iter().map(|p| (p.previous, p.taken)).collect::<Vec<_>>();
+        assert_eq!(pairs(), [(drop_c, keep_b), (keep_b, keep_a)]);
+        let stray = |name: &str, age: u64| {
+            let path = api_dir(&tmp).join("old/117").join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, "Blizzard's").unwrap();
+            fs::File::options().write(true).open(&path).unwrap().set_modified(SystemTime::now() - Duration::from_secs(age * 86400)).unwrap();
+            path
+        };
+        let (expired, fresh) = (stray("expired.tsv", 31), stray("fresh.tsv", 29));
         assert_eq!(prune(&tmp, Some(now as f64)).unwrap(), 0);
-        let kept_117: Vec<i64> = snaps(&tmp, 117).into_iter().map(|(t, _)| t).collect();
+        let kept_117: Vec<i64> = snaps(&tmp, 117).unwrap().into_iter().map(|(t, _)| t).collect();
         assert_eq!(kept_117, vec![keep_b, keep_a]);
-        assert!(snaps(&tmp, 111).is_empty());
+        assert!(snaps(&tmp, 111).unwrap().is_empty());
+        assert!(!expired.exists() && fresh.exists());
+        assert_eq!(pairs(), [(drop_c, keep_b), (keep_b, keep_a)]);
+        prune(&tmp, Some((keep_b + 30 * 86400 + 1) as f64)).unwrap();
+        assert_eq!(pairs(), [(keep_b, keep_a)]);
         let _ = fs::remove_dir_all(&tmp);
     }
 
@@ -2042,9 +1690,10 @@ mod tests {
             fs::create_dir_all(addon.join(file).parent().unwrap()).unwrap();
             fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("addon").join(file), addon.join(file)).unwrap();
         }
+        let on_sale = |listings: &[(u32, market::RawRow)]| scan_items(market::ScanView::made("Horde", 300, BTreeMap::new(), listings).whole().unwrap()).unwrap();
         let mut payload = ApiHousePayload {
             faction: "Horde".into(),
-            scan_items: scan_items(&[row(1, 2318, "", 5, 120, "LONG"), row(2, 4234, "", 12, 350, "LONG")]),
+            scan_items: on_sale(&[(2318, (5, 600, 3)), (4234, (12, 4200, 3))]),
             hist_times: vec![],
             hist_items: BTreeMap::new(),
         };
@@ -2078,7 +1727,7 @@ mod tests {
             seed.format="stale"
             assert(not M.CatalogueSeed("Horde",a.scan))
         "#).exec()?;
-        payload.scan_items = scan_items(&(10000..14500).map(|i| row(i, i as u32, "", 1, i, "LONG")).collect::<Vec<_>>());
+        payload.scan_items = on_sale(&(10000..14500).map(|i| (i, (1, u64::from(i), 3))).collect::<Vec<_>>());
         lua.load(build(&payload, &addon)).exec()?;
         lua.load(r#"
             local n=0
@@ -2167,7 +1816,7 @@ mod tests {
                 row(1000 + k as u64, 100, "", 3 + k as u64, 100, "LONG"),
                 row(5000, 200, "1:2", 1, 900, "VERY_LONG"),
             ];
-            keep_snap(&tmp, 114, first, before, &rows).unwrap();
+            keep_snap(&tmp, 114, first, before, &BTreeSet::new(), &rows).unwrap();
         }
         let now = t0 + 4 * 3600 + 600;
         let addons = tmp.join("AddOns");
@@ -2191,17 +1840,7 @@ mod tests {
             assert(WowCompanionMarketAPI.seen.Horde[100] == h.scan.taken)
             for _,t in ipairs(h.history.times) do assert(h.reads[t] == 2) end
         "#).exec().unwrap();
-        // Cached counts cannot vouch for the rows going into a new publication.
-        let history = hist_path(&tmp, 114, now - 600);
-        let original = fs::read_to_string(&history).unwrap();
-        for bad in ["truncated", "300\t5\tbroken\t2\t3\t60", "300\t5\t\t2\t3\t?", original.trim_end()] {
-            fs::write(&history, format!("{original}{bad}\n")).unwrap();
-            let err = publish_sales(&tmp, &cfg, &addons, now + 1, &HashMap::new()).unwrap_err();
-            assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-            assert_eq!(fs::read_to_string(&path).unwrap(), published);
-        }
-        fs::write(history, original).unwrap();
-        fs::write(&snaps(&tmp, 114).last().unwrap().1, b"invalid").unwrap();
+        fs::write(&snaps(&tmp, 114).unwrap().last().unwrap().1, b"invalid").unwrap();
         assert!(publish_sales(&tmp, &cfg, &addons, now + 1, &HashMap::new()).is_err());
         assert_eq!(fs::read_to_string(path).unwrap(), published);
         let _ = fs::remove_dir_all(&tmp);

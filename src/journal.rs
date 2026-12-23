@@ -2,8 +2,8 @@
 //! Only resolve persists scores. A replay never reads live trades.
 use crate::{
     auctions::local_md_hm as when,
-    market::{self, Good, ScanView},
-    market_report::{buyer_pairs, buyer_rate, levels},
+    market::{self, ScanView},
+    market_report::{Track, levels, listed_in, rate},
     savedvars::{self, Lua},
 };
 use regex::Regex;
@@ -56,7 +56,7 @@ impl<'a> Claim<'a> {
         if let Ok(id) = self.item.parse() {
             return Ok(id);
         }
-        crate::items::load()?
+        crate::items::names()?
             .named(self.item)
             .into_iter()
             .next()
@@ -83,10 +83,9 @@ impl<'a> Claim<'a> {
     }
 
     fn measure(&self, item: u32, window: &[&ScanView], last: &ScanView) -> io::Result<Option<f64>> {
-        let good = Good::Item(item);
-        let prices = |scan: &ScanView| -> io::Result<_> { Ok(levels(scan.data()?.rows_of(&good))) };
+        let prices = |scan: &ScanView| -> io::Result<_> { Ok(levels(&scan.item(item)?.rows)) };
         match self.kind {
-            "buyers" => buyer_rate(&buyer_pairs(window), &good),
+            "buyers" => Ok(rate(window, &Track::new(&listed_in(window, item)?).of(None))),
             "listed" => Ok(Some(prices(last)?.iter().map(|r| r.1).sum::<u64>() as f64)),
             "floor" => Ok(prices(last)?.first().map(|r| r.0 as f64)),
             "minfloor" | "maxfloor" => {

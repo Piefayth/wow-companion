@@ -1,9 +1,18 @@
 //! The auction house scans the Market addon saves (addon/WowCompanion_Market),
 //! kept for good. The game keeps only the last two scans per house, enough for
 //! one comparison. The archive holds numeric batch filenames alongside Blizzard's snapshots
-//! (src/auctions.rs fetches, `keep_snap` writes, `load_snap` reads). `research_scans` is the one reader of
-//! both, `newest` a house's last; below src/auctions.rs, src/market_report.rs and
-//! src/crafts.rs, with the money and house words they share.
+//! (src/auctions.rs fetches, `keep_snap` writes). Both files are read once, into the index
+//! (src/market/index.rs), and `research_scans` gives every reader its scans, `newest` a house's
+//! last; below src/auctions.rs, src/market_report.rs and src/crafts.rs, with the money and house
+//! words they share.
+
+mod departures;
+mod index;
+mod pack;
+
+pub(crate) use departures::{Change, Outcome};
+pub(crate) use index::{Index, Listed, Row, ScanData, ScanView, expire};
+use index::{Kept, Scanned};
 
 use crate::savedvars::{self, Lua};
 use base64::prelude::*;
@@ -13,7 +22,6 @@ use std::{
     fs,
     io::{self, BufRead},
     path::{Path, PathBuf},
-    sync::OnceLock,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -132,67 +140,6 @@ pub(crate) fn default_house(base: &Path) -> io::Result<String> {
 /// `(units, total_buyout_copper, band_1_to_4)`
 pub(crate) type RawRow = (u64, u64, u8);
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) enum Good {
-    Item(u32),
-    Version(u32, String),
-}
-
-/// One scan's listings: each item's rows, and each version's (an item listed under bonus
-/// lists) when the scan tells versions apart.
-#[derive(Default)]
-pub(crate) struct ScanData {
-    pub(crate) items: HashMap<u32, Vec<RawRow>>,
-    pub(crate) item_order: Vec<u32>,
-    pub(crate) versions: HashMap<(u32, String), Vec<RawRow>>,
-    pub(crate) version_order: Vec<(u32, String)>,
-    pub(crate) has_versions: bool,
-}
-
-impl ScanData {
-    pub(crate) fn rows_of(&self, good: &Good) -> &[RawRow] {
-        match good {
-            Good::Item(id) => self.items.get(id).map(Vec::as_slice).unwrap_or(&[]),
-            Good::Version(id, b) => self.versions.get(&(*id, b.clone())).map(Vec::as_slice).unwrap_or(&[]),
-        }
-    }
-
-    pub(crate) fn goods_order(&self) -> Vec<Good> {
-        let versioned: std::collections::HashSet<u32> = self.version_order.iter().map(|(id, _)| *id).collect();
-        let mut out = Vec::with_capacity(self.item_order.len() + self.version_order.len());
-        for &id in &self.item_order {
-            if !versioned.contains(&id) {
-                out.push(Good::Item(id));
-            }
-        }
-        for (id, b) in &self.version_order {
-            out.push(Good::Version(*id, b.clone()));
-        }
-        out
-    }
-
-    /// An item's rows, each with its bonus lists ("" for none); versions kept when `versioned`.
-    fn add(&mut self, id: u32, rows: Vec<(RawRow, String)>, versioned: bool) {
-        if versioned && rows.iter().any(|(_, bonus)| !bonus.is_empty()) {
-            for (row, bonus) in &rows {
-                let key = (id, bonus.clone());
-                if !self.versions.contains_key(&key) {
-                    self.version_order.push(key.clone());
-                }
-                self.versions.entry(key).or_default().push(*row);
-            }
-            self.has_versions = true;
-        }
-        self.item_order.push(id);
-        self.items.entry(id).or_default().extend(rows.into_iter().map(|(row, _)| row));
-    }
-
-    /// The same listings, in whatever order they were written.
-    fn same(&self, other: &ScanData) -> bool {
-        self.items == other.items && self.versions == other.versions
-    }
-}
-
 fn invalid(message: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
@@ -294,11 +241,11 @@ pub(crate) fn read_items(store: &Lua, mut ingest: impl FnMut(u32, &str) -> io::R
 }
 
 /// Check the scan's listing count against its header, including unlinked listings.
-fn decode_lua_scan(scan: &Lua, target_id: &str) -> io::Result<ScanData> {
+fn decode_lua_scan(scan: &Lua, target_id: &str) -> io::Result<Scanned> {
     let items_tbl = scan.get("items").ok_or_else(|| invalid(format!("market scan {target_id}: missing items table")))?;
     let has_unlinked = scan.get("unlinked").is_some();
     let versioned = scan.get("versions").is_some_and(|v| !matches!(v, Lua::Nil | Lua::Bool(false)));
-    let mut data = ScanData::default();
+    let mut data = Scanned::default();
     let mut total_listings = 0usize;
     let mut unlinked = 0usize;
 
@@ -311,12 +258,15 @@ fn decode_lua_scan(scan: &Lua, target_id: &str) -> io::Result<ScanData> {
         if id == 0 {
             return Err(invalid("invalid market item ID 0".into()));
         }
-        if data.items.contains_key(&id) {
+        if data.holds(id) {
             return Err(invalid(format!("duplicate market item ID {id}")));
         }
         let rows = parse_lua_item_rows(id, raw)?;
         total_listings += rows.len();
-        data.add(id, rows, versioned);
+        let told_apart = versioned && rows.iter().any(|(_, bonus)| !bonus.is_empty());
+        for (row, bonus) in &rows {
+            data.add(id, *row, told_apart.then_some(bonus));
+        }
         Ok(())
     })?;
     if items_tbl.get("pages").is_some() || scan.get("n").is_some() {
@@ -333,29 +283,8 @@ fn decode_lua_scan(scan: &Lua, target_id: &str) -> io::Result<ScanData> {
     Ok(data)
 }
 
-/// A Blizzard snapshot's rows as a scan; an item listed under bonus lists anywhere is read by version.
-fn snap_data(rows: Vec<SnapRow>) -> ScanData {
-    let gear: std::collections::HashSet<u32> = rows.iter().filter(|r| !r.bonuses.is_empty()).map(|r| r.item).collect();
-    let mut data = ScanData { has_versions: !gear.is_empty(), ..Default::default() };
-    for r in rows {
-        let row: RawRow = (r.units, r.units * r.each, band_num(&r.band));
-        if !data.items.contains_key(&r.item) {
-            data.item_order.push(r.item);
-        }
-        data.items.entry(r.item).or_default().push(row);
-        if gear.contains(&r.item) {
-            let key = (r.item, r.bonuses);
-            if !data.versions.contains_key(&key) {
-                data.version_order.push(key.clone());
-            }
-            data.versions.entry(key).or_default().push(row);
-        }
-    }
-    data
-}
-
-fn parse_bands_table(val: &Lua) -> HashMap<i64, i64> {
-    let mut out = HashMap::new();
+fn parse_bands_table(val: &Lua) -> BTreeMap<i64, i64> {
+    let mut out = BTreeMap::new();
     let mut bare = 0i64;
     for (k, v) in val.entries() {
         let key = match k {
@@ -373,9 +302,8 @@ fn parse_bands_table(val: &Lua) -> HashMap<i64, i64> {
     out
 }
 
-/// Every scan of one archived batch (`market/<n>.lua`), read by its header; its listings are
-/// decoded when first asked (`ScanView::data`).
-fn archived(path: &Path) -> io::Result<Vec<ScanView>> {
+/// Every scan of one archived batch (`market/<n>.lua`).
+fn read_batch(path: &Path) -> io::Result<Vec<Kept>> {
     let text = savedvars::read(path)?;
     let mut out = Vec::new();
     savedvars::assignments(&text, |name, db| {
@@ -390,7 +318,7 @@ fn archived(path: &Path) -> io::Result<Vec<ScanView>> {
                 let mut id = String::new();
                 let mut house = String::new();
                 let mut taken = 0i64;
-                let mut bands = HashMap::new();
+                let mut bands = BTreeMap::new();
                 let after = savedvars::table(scan_src, &mut |k, v| match k {
                     Some(Lua::Text(ref f)) if f == "id" => {
                         let (val, rest) = Lua::parse(v)?;
@@ -418,14 +346,10 @@ fn archived(path: &Path) -> io::Result<Vec<ScanView>> {
                     // older copies wrote no house: the id's last word before the @
                     house = id.split('@').next().unwrap_or("").split_whitespace().last().unwrap_or("").to_owned();
                 }
-                out.push(ScanView {
-                    id,
-                    house,
-                    taken,
-                    bands,
-                    source: Source::Lua(scan_src[..scan_src.len() - after.len()].to_owned()),
-                    decoded: OnceLock::new(),
-                });
+                let scanned = Lua::parse(scan_src)
+                    .map_err(|e| format!("invalid market scan {id}: {e}"))
+                    .and_then(|(scan, _)| decode_lua_scan(&scan, &id).map_err(|e| e.to_string()));
+                out.push(Kept { id, house, taken, bands, scanned, change: None });
                 Ok(after)
             })
         })
@@ -434,36 +358,42 @@ fn archived(path: &Path) -> io::Result<Vec<ScanView>> {
     Ok(out)
 }
 
-/// The archived batches, `market/<n>.lua`, in order.
-fn batch_files(base: &Path) -> io::Result<Vec<PathBuf>> {
-    let entries = match fs::read_dir(base.join("market")) {
+/// A folder's files named `<number><suffix>`, by number.
+fn numbered(dir: &Path, suffix: &str) -> io::Result<Vec<(i64, fs::DirEntry)>> {
+    let entries = match fs::read_dir(dir) {
         Ok(e) => e,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e),
     };
     let mut files = Vec::new();
     for entry in entries {
-        let path = entry?.path();
-        if path.extension().is_some_and(|e| e == "lua") && path.file_stem().and_then(|s| s.to_str()?.parse::<u64>().ok()).is_some() {
-            files.push(path);
-        }
+        let entry = entry?;
+        let n = entry.file_name().to_str().and_then(|name| name.strip_suffix(suffix)?.parse::<u64>().ok());
+        files.extend(n.and_then(|n| i64::try_from(n).ok()).map(|n| (n, entry)));
     }
-    files.sort_by_key(|p| p.file_stem().and_then(|s| s.to_str()?.parse::<u64>().ok()));
+    files.sort_by_key(|(n, _)| *n);
     Ok(files)
 }
 
+/// The archived batches, `market/<n>.lua`.
+fn batches(base: &Path) -> io::Result<Vec<(i64, fs::DirEntry)>> {
+    numbered(&base.join("market"), ".lua")
+}
 
 /// Batches are immutable. Cache only their IDs and derive membership from
 /// the committed files on each save, so a partial publish cannot hide a scan.
-pub(crate) type Index = BTreeMap<u64, Vec<String>>;
+pub(crate) type Batches = BTreeMap<u64, Vec<String>>;
 
-pub(crate) fn keep(account: &crate::context::Account, index: &mut Index) -> io::Result<Vec<String>> {
+pub(crate) fn keep(account: &crate::context::Account, batches: &mut Batches) -> io::Result<Vec<String>> {
     let Some(save) = account.save("WowCompanion_Market")? else { return Ok(vec![]) };
     let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(io::Error::other)?.as_secs();
-    archive(index, &wow_companion_settings::made_dir()?.join("market"), &savedvars::read(&save)?, seconds)
+    let base = wow_companion_settings::made_dir()?;
+    let ids = archive(batches, &base.join("market"), &savedvars::read(&save)?, seconds)?;
+    Index::open(&base)?;
+    Ok(ids)
 }
 
-fn archive(index: &mut Index, dir: &Path, text: &str, mut generation: u64) -> io::Result<Vec<String>> {
+fn archive(batches: &mut Batches, dir: &Path, text: &str, mut generation: u64) -> io::Result<Vec<String>> {
     fs::create_dir_all(dir)?;
     let lock = fs::File::options().read(true).write(true).create(true).truncate(false).open(dir.join("write.lock"))?;
     lock.lock()?;
@@ -474,7 +404,7 @@ fn archive(index: &mut Index, dir: &Path, text: &str, mut generation: u64) -> io
         if !path.extension().is_some_and(|ext| ext == "lua") { continue }
         let n = path.file_stem().and_then(|s| s.to_str()?.parse::<u64>().ok()).ok_or_else(invalid)?;
         generation = generation.max(n.checked_add(1).ok_or_else(invalid)?);
-        let batch = match index.entry(n) {
+        let batch = match batches.entry(n) {
             std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::btree_map::Entry::Vacant(e) => {
                 let text = savedvars::read(&path)?;
@@ -496,7 +426,7 @@ fn archive(index: &mut Index, dir: &Path, text: &str, mut generation: u64) -> io
     if !ids.is_empty() {
         out.push_str("},\n}\n");
         wow_companion_settings::replace_file(dir.join(format!("{generation}.lua")), out)?;
-        index.insert(generation, ids.clone());
+        batches.insert(generation, ids.clone());
     }
     Ok(ids)
 }
@@ -570,48 +500,46 @@ pub(crate) struct SnapRow {
     pub(crate) band: String,
 }
 
+/// A house's kept snapshots, by the first fetch returning each.
+fn snapshots(base: &Path, house: u32) -> io::Result<Vec<(i64, fs::DirEntry)>> {
+    numbered(&api_dir(base).join("snap").join(house.to_string()), ".tsv.gz")
+}
+
 /// A house's kept snapshots, `(first fetch returning it, path)`, oldest first.
-pub(crate) fn snaps(base: &Path, house: u32) -> Vec<(i64, PathBuf)> {
-    let dir = api_dir(base).join("snap").join(house.to_string());
-    let Ok(entries) = fs::read_dir(&dir) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
-        let Some(stem) = name.strip_suffix(".tsv.gz") else { continue };
-        if !stem.is_empty()
-            && stem.bytes().all(|b| b.is_ascii_digit())
-            && let Ok(ts) = stem.parse::<i64>()
-        {
-            out.push((ts, path));
-        }
-    }
-    out.sort_by_key(|(ts, _)| *ts);
-    out
+pub(crate) fn snaps(base: &Path, house: u32) -> io::Result<Vec<(i64, PathBuf)>> {
+    Ok(snapshots(base, house)?.into_iter().map(|(first, entry)| (first, entry.path())).collect())
 }
 
-/// The fetch before a snapshot's first (line 1, `before\t<t>`; 0 for none).
-pub(crate) fn load_snap_before(path: &Path) -> io::Result<i64> {
+fn snap_id(house: u32, first: i64) -> String {
+    format!("api:{house}@{first}")
+}
+
+/// A snapshot: the fetch before it (0 for none), its commodities, and its rows, each auction once
+/// (a row repeated the same is one auction), or why they cannot be read.
+struct Snapshot {
+    before: i64,
+    /// None in a snapshot kept before they were written.
+    commodities: Option<BTreeSet<u32>>,
+    rows: Result<Vec<SnapRow>, String>,
+}
+
+/// Line 1 is `before\t<t>\t<commodity IDs, comma between>`, then a line per auction.
+fn load_snap(path: &Path) -> io::Result<Snapshot> {
     let mut reader = io::BufReader::new(GzDecoder::new(fs::File::open(path)?));
-    snap_header(&mut reader, path)
-}
-
-fn snap_header(reader: &mut impl BufRead, path: &Path) -> io::Result<i64> {
     let mut line = String::new();
     reader.read_line(&mut line)?;
-    line.trim_end_matches(['\r', '\n'])
-        .strip_prefix("before\t")
-        .and_then(|t| t.parse().ok())
-        .ok_or_else(|| invalid(format!("invalid snapshot header in {}", path.display())))
+    let header = || invalid(format!("invalid snapshot header in {}", path.display()));
+    let mut cols = line.trim_end_matches(['\r', '\n']).strip_prefix("before\t").ok_or_else(header)?.split('\t');
+    let before = cols.next().and_then(|t| t.parse().ok()).ok_or_else(header)?;
+    let commodities = cols
+        .next()
+        .map(|ids| ids.split(',').filter(|id| !id.is_empty()).map(|id| id.parse().map_err(|_| header())).collect())
+        .transpose()?;
+    Ok(Snapshot { before, commodities, rows: snap_rows(reader, path).map_err(|e| e.to_string()) })
 }
 
-/// A snapshot whole: the fetch before it and its rows, each auction once (a row repeated the same is one auction).
-pub(crate) fn load_snap(path: &Path) -> io::Result<(i64, Vec<SnapRow>)> {
-    let mut reader = io::BufReader::new(GzDecoder::new(fs::File::open(path)?));
-    let before = snap_header(&mut reader, path)?;
-    let mut rows = Vec::new();
+fn snap_rows(mut reader: impl BufRead, path: &Path) -> io::Result<Vec<SnapRow>> {
+    let mut rows: Vec<SnapRow> = Vec::new();
     let mut ids: HashMap<u64, usize> = HashMap::new();
     let mut line = String::new();
     let mut line_no = 1usize;
@@ -646,11 +574,13 @@ pub(crate) fn load_snap(path: &Path) -> io::Result<(i64, Vec<SnapRow>)> {
             }
         }
     }
-    Ok((before, rows))
+    Ok(rows)
 }
 
 /// Keep a snapshot, written beside and renamed over so no reader sees half.
-pub(crate) fn keep_snap(base: &Path, house: u32, first: i64, before: i64, rows: &[SnapRow]) -> io::Result<()> {
+pub(crate) fn keep_snap(
+    base: &Path, house: u32, first: i64, before: i64, commodities: &BTreeSet<u32>, rows: &[SnapRow],
+) -> io::Result<()> {
     use std::io::Write as _;
     let dir = api_dir(base).join("snap").join(house.to_string());
     fs::create_dir_all(&dir)?;
@@ -659,7 +589,7 @@ pub(crate) fn keep_snap(base: &Path, house: u32, first: i64, before: i64, rows: 
     {
         let file = fs::File::create(&part)?;
         let mut gz = flate2::write::GzEncoder::new(io::BufWriter::new(file), flate2::Compression::default());
-        writeln!(gz, "before\t{before}")?;
+        writeln!(gz, "before\t{before}\t{}", commodities.iter().map(u32::to_string).collect::<Vec<_>>().join(","))?;
         for r in rows {
             writeln!(gz, "{}\t{}\t{}\t{}\t{}\t{}", r.id, r.item, r.bonuses, r.units, r.each, r.band)?;
         }
@@ -670,127 +600,27 @@ pub(crate) fn keep_snap(base: &Path, house: u32, first: i64, before: i64, rows: 
 
 // --- Every scan: Market's and Blizzard's, read through one reader -----------------------------
 
-enum Source {
-    Lua(String),
-    Snap(PathBuf),
-}
-
-/// One observation of a house: a Market scan or a Blizzard snapshot. `bands` maps a band
-/// (number - 1) to the least time its auctions still had when seen.
-pub(crate) struct ScanView {
-    pub(crate) id: String,
-    pub(crate) house: String,
-    pub(crate) taken: i64,
-    pub(crate) bands: HashMap<i64, i64>,
-    source: Source,
-    decoded: OnceLock<Result<ScanData, String>>,
-}
-
-impl ScanView {
-    /// The listings, decoded once, when first asked.
-    pub(crate) fn data(&self) -> io::Result<&ScanData> {
-        self.decoded
-            .get_or_init(|| {
-                match &self.source {
-                    Source::Lua(raw) => Lua::parse(raw)
-                        .map_err(|e| invalid(format!("invalid market scan {}: {e}", self.id)))
-                        .and_then(|(scan, _)| decode_lua_scan(&scan, &self.id)),
-                    Source::Snap(path) => load_snap(path).map(|(_, rows)| snap_data(rows)),
-                }
-                .map_err(|e| e.to_string())
-            })
-            .as_ref()
-            .map_err(|msg| invalid(msg.clone()))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn decoded(id: String, house: &str, taken: i64, bands: HashMap<i64, i64>, data: ScanData) -> ScanView {
-        let decoded = OnceLock::new();
-        let _ = decoded.set(Ok(data));
-        ScanView { id, house: house.into(), taken, bands, source: Source::Snap(PathBuf::new()), decoded }
-    }
-
-    /// Two copies of one scan, which agree unless their headers or listings differ.
-    fn agrees(&self, other: &ScanView) -> io::Result<bool> {
-        if self.taken != other.taken || !self.house.eq_ignore_ascii_case(&other.house) {
-            return Ok(false);
-        }
-        match (&self.source, &other.source) {
-            (Source::Lua(a), Source::Lua(b)) if a == b => Ok(true),
-            _ => Ok(self.bands == other.bands && self.data()?.same(other.data()?)),
-        }
-    }
-}
-
-fn game_scans(
-    base: &Path,
-    since: i64,
-    until: Option<i64>,
-    batches: &mut BTreeSet<String>,
-) -> io::Result<HashMap<String, ScanView>> {
-    let mut found: HashMap<String, ScanView> = HashMap::new();
-    for path in batch_files(base)? {
-        if path
-            .file_stem()
-            .and_then(|s| s.to_str()?.parse::<i64>().ok())
-            .is_some_and(|n| n < since)
-        {
-            continue;
-        }
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        if !batches.insert(name.to_owned()) {
-            continue;
-        }
-        for view in archived(&path)? {
-            if until.is_some_and(|u| view.taken > u) {
-                continue;
-            }
-            match found.get(&view.id) {
-                Some(prev) if !prev.agrees(&view)? => return Err(invalid(format!("conflicting market scan {}", view.id))),
-                Some(_) => {}
-                None => {
-                    found.insert(view.id.clone(), view);
-                }
-            }
-        }
-    }
-    Ok(found)
-}
-
-/// Record every listing for Sales.lua, including bid-only items and closely spaced scans.
-pub(crate) fn game_listings(
-    base: &Path,
-    batches: &mut BTreeSet<String>,
-    mut record: impl FnMut(&str, u32, i64),
-) -> io::Result<()> {
-    for view in game_scans(base, 0, None, batches)?.into_values() {
-        for (&item, rows) in &view.data()?.items {
-            if rows.iter().any(|&(n, _, _)| n > 0) {
-                record(&view.house, item, view.taken);
-            }
-        }
-    }
-    Ok(())
-}
-
 /// Game batches saved since 'since' and snapshots first fetched since then, taken by 'until'.
 /// Research keeps the later of any two observations of the same house within 60 seconds.
 pub(crate) fn research_scans(base: &Path, since: i64, until: Option<i64>) -> io::Result<Vec<ScanView>> {
-    let mut found = game_scans(base, since, until, &mut BTreeSet::new())?;
-    for (faction, house) in houses(base)? {
-        for (first, path) in snaps(base, house) {
-            if first < since || until.is_some_and(|u| first > u) {
-                continue;
+    let houses: HashMap<String, String> = houses(base)?.into_iter().map(|(faction, id)| (id.to_string(), faction)).collect();
+    let mut found: HashMap<String, ScanView> = HashMap::new();
+    for mut view in Index::open(base)?.scans()? {
+        if until.is_some_and(|u| view.taken > u) {
+            continue;
+        }
+        if view.snapshot() {
+            let Some(faction) = houses.get(&view.house).filter(|_| view.taken >= since) else { continue };
+            view.house = faction.clone();
+        } else if view.source.file_stem().and_then(|s| s.to_str()?.parse::<i64>().ok()).is_some_and(|n| n < since) {
+            continue;
+        }
+        match found.get(&view.id) {
+            Some(prev) if !prev.agrees(&view)? => return Err(invalid(format!("conflicting market scan {}", view.id))),
+            Some(_) => {}
+            None => {
+                found.insert(view.id.clone(), view);
             }
-            let before = load_snap_before(&path)?;
-            let bands = snapshot_bands(first, before).into();
-            let id = format!("api:{house}@{first}");
-            found.insert(
-                id.clone(),
-                ScanView { id, house: faction.clone(), taken: first, bands, source: Source::Snap(path), decoded: OnceLock::new() },
-            );
         }
     }
     let mut all: Vec<ScanView> = found.into_values().collect();
@@ -851,17 +681,15 @@ pub(crate) struct MarketScan {
 
 impl MarketScan {
     fn of(view: &ScanView) -> io::Result<MarketScan> {
-        let data = view.data()?;
         let mut items: BTreeMap<u32, ListingSummary> = BTreeMap::new();
-        for good in data.goods_order() {
-            let (item, bonus) = match &good {
-                Good::Item(id) => (*id, ""),
-                Good::Version(id, bonus) => (*id, bonus.as_str()),
-            };
-            for &(units, buyout, _) in data.rows_of(&good) {
+        for entry in view.whole()?.iter() {
+            let (item, listed) = entry?;
+            for (_, bonus, rows) in listed.by_version() {
                 // a row's buyout is the whole listing's (`agent/money.md`)
-                if units > 0 && buyout / units > 0 {
-                    items.entry(item).or_default().record(buyout / units, units, bonus);
+                for r in rows.iter().filter(|r| r.units > 0 && r.buyout / r.units > 0) {
+                    for _ in 0..r.count {
+                        items.entry(item).or_default().record(r.buyout / r.units, r.units, bonus.unwrap_or_default());
+                    }
                 }
             }
         }
@@ -870,38 +698,7 @@ impl MarketScan {
 }
 
 /// The newest scan of a faction's house taken by `as_of` (`research_scans`' last of it).
-/// Read again whenever a file it could come from changed (its name, size or write time).
-pub(crate) fn newest(base: &Path, house: &str, as_of: Option<u64>) -> io::Result<std::sync::Arc<MarketScan>> {
-    type Kept = Vec<((String, Option<u64>), Vec<(PathBuf, u64, std::time::SystemTime)>, std::sync::Arc<MarketScan>)>;
-    static KEPT: std::sync::Mutex<Kept> = std::sync::Mutex::new(Vec::new());
-    let mut stamp = Vec::new();
-    if let Ok(meta) = fs::metadata(api_dir(base).join("houses.json")) {
-        stamp.push((api_dir(base).join("houses.json"), meta.len(), meta.modified()?));
-    }
-    for dir in [base.join("market"), api_dir(base).join("snap")] {
-        let mut dirs = vec![dir];
-        while let Some(dir) = dirs.pop() {
-            let entries = match fs::read_dir(&dir) {
-                Ok(e) => e,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(e),
-            };
-            for entry in entries {
-                let entry = entry?;
-                let meta = entry.metadata()?;
-                if meta.is_dir() {
-                    dirs.push(entry.path());
-                } else {
-                    stamp.push((entry.path(), meta.len(), meta.modified()?));
-                }
-            }
-        }
-    }
-    stamp.sort();
-    let key = (house.to_owned(), as_of);
-    if let Some((_, _, scan)) = KEPT.lock().unwrap().iter().find(|(k, s, _)| *k == key && *s == stamp) {
-        return Ok(scan.clone());
-    }
+pub(crate) fn newest(base: &Path, house: &str, as_of: Option<u64>) -> io::Result<MarketScan> {
     let until = as_of.map(|t| i64::try_from(t).unwrap_or(i64::MAX));
     let all = research_scans(base, 0, until)?;
     let view = all.iter().rev().find(|s| s.taken > 0 && s.house.eq_ignore_ascii_case(house)).ok_or_else(|| {
@@ -910,11 +707,7 @@ pub(crate) fn newest(base: &Path, house: &str, as_of: Option<u64>) -> io::Result
             format!("no Market scans or Blizzard API snapshots found for {house} in {}", base.display()),
         )
     })?;
-    let scan = std::sync::Arc::new(MarketScan::of(view)?);
-    let mut kept = KEPT.lock().unwrap();
-    kept.retain(|(k, _, _)| *k != key);
-    kept.push((key, stamp, scan.clone()));
-    Ok(scan)
+    MarketScan::of(view)
 }
 
 pub(crate) fn encode_market_page(raw: &str) -> io::Result<String> {
@@ -993,7 +786,7 @@ mod tests {
     #[test]
     fn two_batches_in_one_second_survive_and_replay_is_idempotent() {
         let dir = std::env::temp_dir().join(format!("wc-market-{}", std::process::id()));
-        let keep = |id| super::archive(&mut super::Index::new(), &dir, &format!(r#"WowCompanionMarketDB = {{["scans"]={{{{["id"]="{id}"}}}}}}"#), 42).unwrap();
+        let keep = |id| super::archive(&mut super::Batches::new(), &dir, &format!(r#"WowCompanionMarketDB = {{["scans"]={{{{["id"]="{id}"}}}}}}"#), 42).unwrap();
         assert_eq!(keep("first"), ["first"]);
         assert_eq!(keep("second"), ["second"]);
         assert!(keep("first").is_empty());
@@ -1183,7 +976,7 @@ mod tests {
     }
 
     #[test]
-    fn dedup_within_60s_keeps_later_and_packed_pages_decode_lazily() {
+    fn dedup_within_60s_keeps_later_and_packed_pages_read_by_item() {
         let tmp = std::env::temp_dir().join(format!("wc-market-dedup-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(tmp.join("market")).unwrap();
@@ -1198,22 +991,25 @@ mod tests {
         fs::write(tmp.join("market").join(format!("{t0}.lua")), lua).unwrap();
         let scans = super::research_scans(&tmp, 0, None).unwrap();
         assert_eq!(scans.len(), 1);
-        assert!(scans[0].decoded.get().is_none());
-        let d = scans[0].data().unwrap();
-        assert_eq!(d.items[&100], vec![(10, 1000, 4), (13, 1300, 3)]);
-        assert_eq!(d.versions[&(200, "".into())], vec![(1, 800, 3)]);
-        assert_eq!(d.versions[&(200, "1:2".into())], vec![(1, 900, 4)]);
+        let raw = |rows: &[super::Row]| -> Vec<super::RawRow> { rows.iter().map(|r| (r.units, r.buyout, r.band)).collect() };
+        let listed = |scan: &super::ScanView, item| raw(&scan.item(item).unwrap().rows);
+        assert_eq!(listed(&scans[0], 100), [(10, 1000, 4), (13, 1300, 3)]);
+        assert_eq!(listed(&scans[0], 200), [(1, 800, 3), (1, 900, 4)]);
+        let gear = scans[0].item(200).unwrap();
+        let versions: Vec<_> = gear.by_version().into_iter().map(|(_, bonus, rows)| (bonus, raw(&rows))).collect();
+        assert_eq!(versions, [(Some(""), vec![(1, 800, 3)]), (Some("1:2"), vec![(1, 900, 4)])]);
+        assert!(listed(&scans[0], 300).is_empty() && scans[0].versions);
 
         fs::create_dir_all(tmp.join("api")).unwrap();
         fs::write(tmp.join("api/houses.json"), r#"{"Horde":114}"#).unwrap();
         let rows = [super::SnapRow { id: 1, item: 100, bonuses: String::new(), units: 5, each: 200, band: "LONG".into() }];
         for first in [t0 - 30, t0 + 3600] {
-            super::keep_snap(&tmp, 114, first, first - 900, &rows).unwrap();
+            super::keep_snap(&tmp, 114, first, first - 900, &Default::default(), &rows).unwrap();
         }
         let mixed = super::research_scans(&tmp, 0, None).unwrap();
         assert_eq!(mixed.iter().map(|s| s.taken).collect::<Vec<_>>(), [t0, t0 + 3600]);
         assert_eq!(mixed[1].bands[&2], 6300);
-        assert_eq!(mixed[1].data().unwrap().items[&100], [(5, 1000, 3)]);
+        assert_eq!(listed(&mixed[1], 100), [(5, 1000, 3)]);
         let replay = super::research_scans(&tmp, 0, Some(t0 - 1)).unwrap();
         assert_eq!(replay.len(), 1);
         assert_eq!(replay[0].taken, t0 - 30);

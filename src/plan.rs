@@ -171,13 +171,14 @@ struct Book {
     favor: Map<String, Vec<(i64, VendorShopOffer)>>,
 }
 impl Book {
-    fn load(house: String, data: &ScanData, shops: &HarvestLists, who: &str) -> Self {
+    fn load(house: String, data: &ScanData, shops: &HarvestLists, who: &str) -> io::Result<Self> {
         let mut book = Self {
             house,
             ..Self::default()
         };
-        for (&i, rows) in &data.items {
-            book.levels.insert(i.to_string(), levels(rows));
+        for entry in data.iter() {
+            let (i, listed) = entry?;
+            book.levels.insert(i.to_string(), levels(&listed.rows));
         }
         for (npc, rows) in &shops.vendors {
             for (i, v) in rows {
@@ -203,7 +204,7 @@ impl Book {
         for offers in book.vendors.values_mut() {
             offers.sort_by(|a, b| (a.price, a.stack, &a.seller, a.limit).cmp(&(b.price, b.stack, &b.seller, b.limit)))
         }
-        book
+        Ok(book)
     }
     fn buy(&self, p: &Player, item: &str, n: i64) -> io::Result<(i64, Vec<(String, usize, i64)>, usize)> {
         let owned = p.held(item) + p.alts.get(item).into_iter().flatten().map(|a| a.1).sum::<i64>();
@@ -792,7 +793,7 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
     let read = |code| crate::strip::ask(crate::wire::Ask::Lua(code), 30.0, None);
     read(lua.clone())?; // Prime crate tooltips before reading their contents.
     let p = Player::parse(&read(lua)?)?;
-    let book = Book::load(house, scan.data()?, &shops, &p.who);
+    let book = Book::load(house, scan.whole()?, &shops, &p.who)?;
     let mut goals = goals
         .into_iter()
         .filter_map(|r| goal(r, &p, &book, &c).transpose())
@@ -930,7 +931,7 @@ mod tests {
             "0 session character=c1 schema=33\n1 vendor 31 1 2 3 0 10/50/1/-1/1/./3402*5 6 0\n2 handin 1 n31 248765:2 3402:40\n3 session character=c2 schema=33\n4 vendor 31 1 2 3 0 10/60/1/-1/1/./3402*5 4 0",
         ]);
         assert_eq!(shops.reward(248765, FAVOR), Some(20));
-        let b = Book::load("Horde".into(), &ScanData::default(), &shops, "c1");
+        let b = Book::load("Horde".into(), &ScanData::default(), &shops, "c1").unwrap();
         assert_eq!(b.favor["10"][0].0, 5);
         assert_eq!(b.favor["10"][0].1.price, 50);
         assert!(b.vendors.is_empty());
