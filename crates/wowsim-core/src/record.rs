@@ -3,7 +3,8 @@ pub mod evidence;
 use evidence::{Binary, DIRECTORY, Digest, Evidence, Input, REFUSALS, Refusal, Test};
 use std::{
     cell::RefCell,
-    env, fs, io,
+    env, fs,
+    io::{self, Write},
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex},
 };
@@ -132,14 +133,16 @@ impl Drop for Recording {
             cpu_ns: work.cpu_ns,
             evidence: work.inputs,
         };
-        leave(&self.dir, &test.name, &test);
+        leave(&self.dir, &test);
     }
 }
 
-fn leave(dir: &Path, name: &str, row: &impl serde::Serialize) {
+/// Write `row` to a file of its own. Readers take every file in `dir`, whatever its name.
+fn leave(dir: &Path, row: &impl serde::Serialize) {
     fs::create_dir_all(dir).unwrap();
-    let file = format!("{}-{}.bin", std::process::id(), blake3::hash(name.as_bytes()));
-    fs::write(dir.join(file), bincode::serialize(row).unwrap()).unwrap();
+    let mut file = tempfile::NamedTempFile::new_in(dir).unwrap();
+    file.write_all(&bincode::serialize(row).unwrap()).unwrap();
+    file.keep().unwrap();
 }
 
 /// Tell the verifier that the running test fails for want of the run's pack.
@@ -147,7 +150,7 @@ pub(crate) fn refuse(reason: &str) {
     REFUSED.set(Some(reason.into()));
     let test = NAME.with_borrow(Clone::clone);
     if let Some(dir) = env::var_os(REFUSALS).filter(|_| !test.is_empty()) {
-        leave(Path::new(&dir), &test, &Refusal { test: test.clone(), reason: reason.into() });
+        leave(Path::new(&dir), &Refusal { test, reason: reason.into() });
     }
 }
 
@@ -389,6 +392,21 @@ pub fn read_dir(path: impl AsRef<Path>) -> io::Result<impl Iterator<Item = io::R
 #[cfg(all(test, feature = "lua"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn records_of_one_test_from_one_process_all_survive() {
+        let dir = tempfile::tempdir().unwrap();
+        for cpu_ns in [1, 2] {
+            let binary = Binary::Simulator([0; 32]);
+            leave(dir.path(), &Test { name: "agent::load".into(), binary, cpu_ns, evidence: Evidence::default() });
+        }
+        let mut left: Vec<_> = read_dir(dir.path()).unwrap().map(|file| {
+            let test: Test = bincode::deserialize(&read(file.unwrap().path()).unwrap()).unwrap();
+            (test.name, test.cpu_ns)
+        }).collect();
+        left.sort();
+        assert_eq!(left, [("agent::load".into(), 1), ("agent::load".into(), 2)]);
+    }
 
     #[test]
     fn a_value_built_without_the_pack_refuses_each_consumer() {

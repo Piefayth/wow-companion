@@ -28,6 +28,7 @@ wc-tickets = { path = "../wc-tickets" }
 bincode = "1"
 blake3 = "1"
 serde = { version = "1", features = ["derive"] }
+tempfile = "3"
 base64 = { version = "0.22", optional = true }
 flate2 = { version = "1", optional = true }
 serde_json = { version = "1", optional = true }
