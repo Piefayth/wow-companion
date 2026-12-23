@@ -8,8 +8,8 @@ use std::{
 
 use super::gamedata;
 
-/// Pinned wowdev/WoWDBDefs commit (includes 1.60.1.71542).
-pub(crate) const DBD_COMMIT: &str = "353aa96a50992a077ad027dca9bdb74fc17a9c94";
+/// Pinned wowdev/WoWDBDefs commit (includes 1.60.1.71619).
+pub(crate) const DBD_COMMIT: &str = "78ba4d304d45e555a93bee96ec752ebd5c3a26c9";
 
 pub(crate) const SERVED: u8 = 1;
 pub(crate) const REMOVED: u8 = 2;
