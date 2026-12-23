@@ -1,6 +1,6 @@
 -- Detail lines and tables (WC.Lines): shared renderer for ToolPage's details pane
--- and the Agent side panel. Strictly uses WC.Style's three TV font sizes (title 20,
--- row 16, caption/caps 13) and native Companion parts (Style.VineLine, Style.Container,
+-- and the Agent side panel. Uses only Style.FONT's faces and native
+-- Companion parts (Style.VineLine, Style.Container,
 -- Style.Band, Style.Progress, Style.Icon, Errands check/ring marks).
 -- Every lazily created frame uses WC.ChildFrame so drawing mid-fight never triggers
 -- SmartNavigation's parented-frame hook (docs/game-code-rules.md).

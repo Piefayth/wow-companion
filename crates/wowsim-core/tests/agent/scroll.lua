@@ -78,7 +78,7 @@ local swTexts = {}
 sw:EachText(function(fs) swTexts[#swTexts + 1] = fs:GetText() end)
 assert(#swTexts == 2 and swTexts[1] == "Overview" and swTexts[2] == "Spine Route", "EachText visits view word labels")
 
--- Verify Lead uses Style.FONT.row (16pt FRIZQT__) + Style.Rich (strictly 20/16/13 scale)
+-- Verify Lead uses Style.FONT.row and Style.Rich
 local leadTexts = {}
 K.ui.lineBlocks["_lead"]:EachText(function(fs)
     if fs:IsShown() then leadTexts[#leadTexts + 1] = fs end

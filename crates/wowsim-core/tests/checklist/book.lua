@@ -406,7 +406,7 @@ if nav:Depth() ~= 1 then problem("home: depth %d", nav:Depth()) end
 local tiles = 0
 for _, b in ipairs(shown()) do if b.entry.tile then tiles = tiles + 1 end end
 if tiles < 7 then problem("home: %d tiles", tiles) end
--- Home's words in the tool pages' three sizes (and the headings' capitals), none smaller
+-- Home's words all in Style.FONT's faces
 local faces = {}
 local function visible(f)
 	while f do
@@ -418,7 +418,7 @@ end
 for _, name in pairs(WC.Style.FONT) do faces[name] = true end
 for _, f in ipairs(FRAMES) do
 	if rawget(f, "fontString") and f.shown and f.text ~= "" and inBook(f) and visible(f) and not faces[f.font] then
-		problem("home: %q in %s, not one of the three sizes", tostring(f.text), tostring(f.font))
+		problem("home: %q in %s, not one of Style.FONT's faces", tostring(f.text), tostring(f.font))
 	end
 end
 -- a need with no answer here but things of its kind here unchecked: the tile names the nearest
