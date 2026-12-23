@@ -201,7 +201,7 @@ fn dispatch<T, S>(
                     }
                 });
                 // Calling thread already holds one ticket and runs immediately, so this can never
-                // deadlock even when the broker has zero free tickets.
+                // deadlock even when no ticket is free.
                 run_loop(items, next_ref, stop, cancel_ref, Some(tickets_ref), init_ref, f_ref);
             });
         }

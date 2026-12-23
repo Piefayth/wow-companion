@@ -36,6 +36,41 @@ fn base_must_repeat_every_named_and_unnamed_failure() {
     assert!(!steps::compare(&json!({"failed":{}, "checks":{}}), |_| unreachable!()));
 }
 
+/// One test that base refuses the simulator pack too, or passes, speaks for all that were refused it.
+#[test]
+fn tests_refused_for_one_reason_ask_base_once() {
+    use serde_json::json;
+    enum Base { Passes, Refuses, Fails, Lacks }
+    use Base::*;
+    let refused = json!({"agent": ["new", "old", "other"], "lua": ["more"]});
+    let compare = |failed: &serde_json::Value, base: fn(&str) -> Base| {
+        let mut tried = Vec::new();
+        let report = json!({"failed": failed, "refused": {"old game data": refused}, "checks": {}});
+        let broken = steps::compare(&report, |args| {
+            let ["verify", "--suite", suite, "--", test, "--exact"] = args else { panic!("{args:?}") };
+            tried.push(test.to_string());
+            let tests = json!({*suite: [test]});
+            match base(test) {
+                Passes => None,
+                Refuses => Some(json!({"failed": tests, "refused": {"older game data": tests}})),
+                Fails => Some(json!({"failed": tests, "refused": {}})),
+                Lacks => Some(json!({"failed": {}, "refused": {}})),
+            }
+        });
+        (broken, tried.join(" "))
+    };
+    assert_eq!(compare(&refused, |test| if test == "new" { Lacks } else { Refuses }), (true, "new old".into()));
+    assert_eq!(compare(&refused, |_| Passes), (false, "new".into()));
+    assert_eq!(compare(&refused, |_| Lacks), (false, "new old other more".into()));
+    // Failing on base for another reason hides no pack that the change broke.
+    assert_eq!(compare(&refused, |test| if test == "new" { Fails } else { Passes }), (false, "new old".into()));
+    assert_eq!(compare(&refused, |_| Fails), (true, "new old other more".into()));
+    // A failure with a cause of its own is still compared by itself.
+    let failed = json!({"agent": ["new", "old", "other"], "lua": ["more", "own"]});
+    assert_eq!(compare(&failed, |test| if test == "own" { Passes } else { Refuses }), (false, "new own".into()));
+    assert_eq!(compare(&failed, |test| if test == "own" { Fails } else { Refuses }), (true, "new own".into()));
+}
+
 #[test]
 fn base_probe_restores_the_supplied_commit_even_on_failure() -> anyhow::Result<()> {
     let tmp = tempfile::tempdir()?;
@@ -441,37 +476,19 @@ fn repository_impact() {
     assert_eq!(claude_doc["linters"], json!(["wc-dev lint"]));
 }
 
-/// wc-dev on a ticket broker of its own: a private pipe and budget, the broker this test's
-/// child (as a long-lived broker is nobody's build's), ended with the test.
+/// wc-dev on tickets of its own, in a folder of this test's.
 struct Tickets {
-    pipe: String,
     dir: std::path::PathBuf,
-    broker: std::process::Child,
-}
-
-impl Drop for Tickets {
-    fn drop(&mut self) {
-        let _ = self.broker.kill();
-    }
 }
 
 const PATIENCE: std::time::Duration = std::time::Duration::from_secs(60);
 
 fn tickets(test: &str, budget: u32) -> Tickets {
-    let pipe = format!("wc-dev-test-{test}-{}", std::process::id());
-    let dir = std::env::temp_dir().join(&pipe);
+    let dir = std::env::temp_dir().join(format!("wc-dev-test-{test}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    // Both budgets, so the test is the same whether or not WoW happens to be running.
-    fs::write(dir.join("budget"), format!("idle {budget}\nplaying {budget}\n")).unwrap();
-    let broker = Command::new(env!("CARGO_BIN_EXE_wc-tickets"))
-        .arg("serve")
-        .env(wc_tickets::PIPE_ENV, &pipe)
-        .env(wc_tickets::BUDGET_ENV, dir.join("budget"))
-        .spawn()
-        .unwrap();
-    let t = Tickets { pipe, dir, broker };
-    t.until("the broker listens", |_| true);
+    let t = Tickets { dir };
+    t.set_budget(budget);
     t
 }
 
@@ -482,19 +499,20 @@ impl Tickets {
         for key in wc_tickets::ENV_VARS.iter().chain(&["RUSTC_WRAPPER"]) {
             cmd.env_remove(key);
         }
-        cmd.env(wc_tickets::PIPE_ENV, &self.pipe).env(wc_tickets::BUDGET_ENV, self.dir.join("budget"));
+        cmd.env(wc_tickets::DIR_ENV, &self.dir);
         cmd
     }
 
+    /// Both budgets, so the test is the same whether or not WoW happens to be running.
     fn set_budget(&self, n: u32) {
         fs::write(self.dir.join("budget"), format!("idle {n}\nplaying {n}\n")).unwrap();
     }
 
-    /// Wait until the broker's status satisfies `ok`.
+    /// Wait until the pool's status satisfies `ok`.
     fn until(&self, what: &str, ok: impl Fn(&wc_tickets::Status) -> bool) {
         let deadline = std::time::Instant::now() + PATIENCE;
         loop {
-            let now = wc_tickets::status(&self.pipe);
+            let now = wc_tickets::Pool::new(&self.dir).status();
             if now.as_ref().is_ok_and(&ok) {
                 return;
             }
@@ -680,7 +698,8 @@ fn queue_cwd_containment_and_timeout() {
 }
 
 /// A crate of `leaves` independent library crates under one top crate, compiled through
-/// `logger.cmd`, which records when each compiler starts and ends.
+/// `logger.cmd`, which records when each compiler starts and ends, each in a new file: Windows
+/// soon gives a process id out again.
 fn workspace(root: &Path, leaves: usize) {
     let names: Vec<String> = (0..leaves).map(|i| format!("leaf{i}")).collect();
     fs::create_dir_all(root.join("top/src")).unwrap();
@@ -701,10 +720,10 @@ fn workspace(root: &Path, leaves: usize) {
     let log = root.join("log.py");
     fs::write(
         &log,
-        "import os, subprocess, sys, time\n\
+        "import os, subprocess, sys, tempfile, time\n\
          start = time.time_ns()\n\
          code = subprocess.call(sys.argv[2:])\n\
-         open(os.path.join(sys.argv[1], f'{os.getpid()}.log'), 'w').write(f'{start} {time.time_ns()}')\n\
+         os.write(tempfile.mkstemp(dir=sys.argv[1])[0], f'{start} {time.time_ns()}'.encode())\n\
          sys.exit(code)\n",
     )
     .unwrap();

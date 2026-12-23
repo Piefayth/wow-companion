@@ -443,7 +443,7 @@ pub struct Status {
     /// Who works and reviews the cards the player adds.
     pub new_cards: Roles,
     pub hold: Option<String>,
-    /// The machine's CPU tickets now; none while no broker runs (nothing is computing).
+    /// The machine's CPU tickets now; none if they cannot be read.
     pub tickets: Option<Tickets>,
     /// Card IDs valid as `depends_on` blockers when adding a new card.
     pub valid_blockers: Vec<CardId>,
@@ -712,7 +712,8 @@ pub fn status(store: &Store, hold: Option<crate::os::Hold>) -> Result<Status> {
             }
         })
         .collect();
-    let tickets = wc_tickets::status(&wc_tickets::pipe_name())
+    let tickets = wc_tickets::pool()
+        .status()
         .ok()
         .map(|t| Tickets { held: t.held, budget: t.budget, waiting: t.waiting, admit: t.admit });
     Ok(Status {

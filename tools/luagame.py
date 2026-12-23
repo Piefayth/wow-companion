@@ -19,6 +19,7 @@ frame mixins defined by the Blizzard UI source recorded in the WoWSim pack.
 import base64
 import codecs
 import glob
+import json
 import os
 import re
 import subprocess
@@ -354,7 +355,10 @@ def executable():
 def client_data():
     run = os.environ.get("WC_WOWSIM_RUN")
     if run and (pack := Path(run) / "pack").is_file():
-        return Path(pack.read_text(encoding="utf-8"))
+        settled = json.loads(pack.read_text(encoding="utf-8"))
+        if "Err" in settled:
+            raise SystemExit("No simulator pack: " + settled["Err"])
+        return Path(settled["Ok"])
     return Path(subprocess.check_output([executable(), "extract"], encoding="utf-8").strip())
 
 

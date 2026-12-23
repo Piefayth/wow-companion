@@ -36,8 +36,8 @@ const PRIORITY_CLASS: u32 = 0x20;
 const PROCESS_MEMORY: u32 = 0x100;
 const JOB_MEMORY: u32 = 0x200;
 const KILL_ON_CLOSE: u32 = 0x2000;
-/// Lets a child started with CREATE_BREAKAWAY_FROM_JOB leave: only the shared services (the
-/// ticket broker, the compiler cache server) do, so they outlive the build that started them.
+/// Lets a child started with CREATE_BREAKAWAY_FROM_JOB leave: only the shared
+/// compiler cache server does, so it outlives the build that started it.
 const BREAKAWAY_OK: u32 = 0x0800;
 pub const EXTENDED_LIMITS: u32 = 9;
 

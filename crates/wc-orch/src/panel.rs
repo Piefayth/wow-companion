@@ -128,7 +128,7 @@ pub fn payload(st: &Status) -> Value {
     } else {
         "RUNNING"
     };
-    let tickets = st.tickets.as_ref().map_or_else(|| "idle".to_string(), |t| format!("{} of {}", t.held, t.budget));
+    let tickets = st.tickets.as_ref().map_or_else(|| "unknown".to_string(), |t| format!("{} of {}", t.held, t.budget));
     let mut sections = vec![json!({
         "kind": "summary",
         "id": "orch-summary",

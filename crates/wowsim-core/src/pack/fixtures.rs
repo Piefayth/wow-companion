@@ -68,7 +68,7 @@ fn items_path(args: &[&str]) -> Result<PathBuf> {
         .args(args)
         .output()?;
     if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).into_owned().into());
+        return Err(String::from_utf8_lossy(&output.stderr).trim_end().into());
     }
     Ok(String::from_utf8(output.stdout)?.trim().into())
 }

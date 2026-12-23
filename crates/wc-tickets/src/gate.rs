@@ -7,7 +7,7 @@
 //! The runner holds one ticket for the program it starts until the process takes its first ticket
 //! here and says so (`GATE_ENV`); then the runner returns its own, and each ticket here is stopped
 //! past its own hold limit. Outside the runner (a bare `cargo test`) nothing is taken.
-use crate::{INHERITED_ENV, Lease, OVERTIME_EXIT, TESTS_MAX_ENV, Want, acquire_cancelable, hold_limit, overtime, pipe_name, priority, win};
+use crate::{INHERITED_ENV, Lease, OVERTIME_EXIT, TESTS_MAX_ENV, Pool, Want, hold_limit, overtime, pool, priority, win};
 use std::{
     sync::{Condvar, Mutex, OnceLock},
     time::Instant,
@@ -15,11 +15,11 @@ use std::{
 
 /// The named event a test process sets once it takes its own tickets: the runner then returns its own.
 pub const GATE_ENV: &str = "WC_TICKETS_GATE";
-/// The ancestor's allotment (a jobserver semaphore) tickets come from, when not the broker.
+/// The ancestor's allotment (a jobserver semaphore) tickets come from, when not the pool.
 pub const GATE_FROM_ENV: &str = "WC_TICKETS_GATE_FROM";
 
 enum Source {
-    Broker(String),
+    Pool(Pool),
     Allotment(win::Owned),
 }
 
@@ -56,7 +56,7 @@ fn open() -> Option<Gate> {
     win::take(&export, true);
     let source = match std::env::var(GATE_FROM_ENV).ok().filter(|n| !n.is_empty()) {
         Some(parent) => Source::Allotment(win::open_semaphore(&parent).unwrap_or_else(|e| fail("the ancestor's allotment", e))),
-        None => Source::Broker(pipe_name()),
+        None => Source::Pool(pool()),
     };
     let cap = std::env::var(TESTS_MAX_ENV).ok().and_then(|n| n.parse::<u32>().ok()).map(|n| {
         win::semaphore(None, n.max(1), n.max(1)).unwrap_or_else(|e| fail("the ticket cap", e))
@@ -97,7 +97,15 @@ fn watch() {
 /// One ticket held by this process, returned when dropped.
 pub struct Ticket {
     id: u64,
-    lease: Option<Lease>,
+    _held: Held,
+    /// Given back last, once the ticket itself is.
+    _cap: Option<win::Token<'static>>,
+}
+
+/// What a ticket is, by its source.
+enum Held {
+    Lease(#[allow(dead_code)] Lease),
+    Token(#[allow(dead_code)] win::Token<'static>),
 }
 
 /// The ticket a test holds while it runs (`wc_tickets::test`); `None` outside the runner.
@@ -110,38 +118,27 @@ pub fn test() -> Option<Ticket> {
 /// Wait for one ticket; `None` outside the runner or once `cancel` is set.
 pub(crate) fn take(cancel: &win::Owned) -> Option<Ticket> {
     let g = gate()?;
-    if let Some(cap) = &g.cap
-        && win::wait_any(&[cap.0, cancel.0]) == 1
-    {
-        return None;
-    }
-    let lease = if win::wait_any(&[g.asking.0, cancel.0]) == 1 {
-        None
-    } else {
-        let got = match &g.source {
-            Source::Broker(pipe) => {
-                let want = Want { min: 1, max: 1, priority: priority() };
-                acquire_cancelable(pipe, want, cancel)
-                    .unwrap_or_else(|e| panic!("wc-tickets: asking the broker for a ticket: {e}"))
-                    .map(Some)
-            }
-            Source::Allotment(sem) => win::take_or_cancel(sem, cancel).then_some(None),
-        };
-        win::give(&g.asking, 1);
-        got
+    let cap = match &g.cap {
+        Some(cap) => Some(win::Token::take(cap, cancel)?),
+        None => None,
     };
-    let Some(lease) = lease else {
-        if let Some(cap) = &g.cap {
-            win::give(cap, 1);
+    let held = {
+        let _asking = win::Token::take(&g.asking, cancel)?;
+        match &g.source {
+            Source::Pool(pool) => {
+                let want = Want { min: 1, max: 1, priority: priority() };
+                let lease = pool.acquire_or_cancel(want, cancel).unwrap_or_else(|e| panic!("wc-tickets: taking a ticket: {e}"));
+                Held::Lease(lease?)
+            }
+            Source::Allotment(sem) => Held::Token(win::Token::take(sem, cancel)?),
         }
-        return None;
     };
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     g.held.lock().unwrap().push((id, Instant::now()));
     g.changed.notify_all();
     win::give(&g.export, 1);
-    Some(Ticket { id, lease })
+    Some(Ticket { id, _held: held, _cap: cap })
 }
 
 impl Drop for Ticket {
@@ -149,15 +146,7 @@ impl Drop for Ticket {
         let g = gate().expect("a ticket comes from an open gate");
         // Its token back from the children's jobserver (a child still holding one finishes first).
         win::take(&g.export, true);
-        match (self.lease.take(), &g.source) {
-            (Some(lease), _) => drop(lease),
-            (None, Source::Allotment(sem)) => win::give(sem, 1),
-            (None, Source::Broker(_)) => unreachable!("a broker ticket is a lease"),
-        }
         g.held.lock().unwrap().retain(|&(id, _)| id != self.id);
         g.changed.notify_all();
-        if let Some(cap) = &g.cap {
-            win::give(cap, 1);
-        }
     }
 }

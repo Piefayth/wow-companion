@@ -1,4 +1,4 @@
-//! A test stand-in, run as real processes by tests/broker.rs. Each writes its own log file.
+//! A test stand-in, run as real processes by tests/pool.rs. Each writes its own log file.
 //! - `WC_PROBE_SUITE_DIR` set: runs the tests `WC_PROBE_TESTS` names as `libtest` does, each on its own
 //!   thread (at most `RUST_TEST_THREADS` at once) that first takes its ticket as `#[test]` does
 //!   (`wc_tickets::gate::test`), each waiting for `<dir>/gate-<name>`, or with `WC_PROBE_PAR=<count>:<cap>`
@@ -94,7 +94,7 @@ fn main() {
     match a[0].as_str() {
         "hold" => {
             let want = wc_tickets::Want { min: a[1].parse().unwrap(), max: a[2].parse().unwrap(), priority: a[3].parse().unwrap() };
-            let lease = wc_tickets::acquire(&wc_tickets::pipe_name(), want).unwrap();
+            let lease = wc_tickets::pool().acquire(want).unwrap();
             let mut log = fs::File::create(&a[5]).unwrap();
             writeln!(log, "{} {}", now_ms(), lease.tickets).unwrap();
             log.flush().unwrap();

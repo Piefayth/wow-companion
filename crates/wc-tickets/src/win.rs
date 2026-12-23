@@ -1,6 +1,6 @@
-//! The Win32 calls the broker needs: overlapped named pipes (so one thread can wait for a
-//! grant and for its client to vanish at once), events, and the private semaphores Cargo-era
-//! tools read as their jobserver.
+//! The Win32 calls tickets need: byte-range file locks (which Windows takes back from a process
+//! however it ends), events, the private semaphores Cargo-era tools read as their jobserver, and
+//! jobs.
 #![allow(non_snake_case)]
 use std::{
     ffi::c_void,
@@ -12,15 +12,15 @@ use std::{
 pub type Handle = *mut c_void;
 const INVALID: Handle = -1isize as Handle;
 
-const PIPE_ACCESS_DUPLEX: u32 = 0x3;
 const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
-const FILE_FLAG_FIRST_PIPE_INSTANCE: u32 = 0x0008_0000;
-const PIPE_UNLIMITED_INSTANCES: u32 = 255;
+const LOCKFILE_FAIL_IMMEDIATELY: u32 = 1;
+const LOCKFILE_EXCLUSIVE_LOCK: u32 = 2;
+const ERROR_HANDLE_EOF: i32 = 38;
+const ERROR_LOCK_VIOLATION: i32 = 33;
 const ERROR_IO_PENDING: i32 = 997;
-const ERROR_PIPE_CONNECTED: i32 = 535;
-pub const ERROR_PIPE_BUSY: i32 = 231;
+const STATUS_PENDING: usize = 0x103;
 const WAIT_OBJECT_0: u32 = 0;
-const INFINITE: u32 = u32::MAX;
+pub const INFINITE: u32 = u32::MAX;
 
 #[repr(C)]
 struct Overlapped {
@@ -33,15 +33,15 @@ struct Overlapped {
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
-    fn CreateNamedPipeW(name: *const u16, open: u32, mode: u32, max: u32, out: u32, inb: u32, timeout: u32, sa: *const c_void) -> Handle;
-    fn ConnectNamedPipe(pipe: Handle, ov: *mut Overlapped) -> i32;
-    fn WaitNamedPipeW(name: *const u16, timeout: u32) -> i32;
     fn ReadFile(h: Handle, buf: *mut u8, len: u32, read: *mut u32, ov: *mut Overlapped) -> i32;
     fn WriteFile(h: Handle, buf: *const u8, len: u32, written: *mut u32, ov: *mut Overlapped) -> i32;
     fn GetOverlappedResult(h: Handle, ov: *mut Overlapped, n: *mut u32, wait: i32) -> i32;
-    fn CancelIoEx(h: Handle, ov: *mut Overlapped) -> i32;
+    fn CancelIoEx(h: Handle, ov: *const Overlapped) -> i32;
     fn CreateEventW(sa: *const c_void, manual: i32, initial: i32, name: *const u16) -> Handle;
     fn SetEvent(h: Handle) -> i32;
+    fn ResetEvent(h: Handle) -> i32;
+    fn LockFileEx(h: Handle, flags: u32, reserved: u32, len: u32, len_high: u32, ov: *mut Overlapped) -> i32;
+    fn UnlockFileEx(h: Handle, reserved: u32, len: u32, len_high: u32, ov: *mut Overlapped) -> i32;
     fn WaitForMultipleObjects(n: u32, handles: *const Handle, all: i32, ms: u32) -> u32;
     fn CreateSemaphoreW(sa: *const c_void, initial: i32, max: i32, name: *const u16) -> Handle;
     fn OpenSemaphoreW(access: u32, inherit: i32, name: *const u16) -> Handle;
@@ -56,7 +56,6 @@ unsafe extern "system" {
     fn SetInformationJobObject(job: Handle, class: u32, info: *const ExtendedLimitInformation, size: u32) -> i32;
     fn ResumeThread(thread: Handle) -> u32;
     fn TerminateProcess(process: Handle, code: u32) -> i32;
-    fn GetNamedPipeClientProcessId(pipe: Handle, pid: *mut u32) -> i32;
 }
 
 #[link(name = "ntdll")]
@@ -92,6 +91,11 @@ pub fn named_event(name: &str) -> io::Result<Owned> {
     if h.is_null() { Err(io::Error::last_os_error()) } else { Ok(Owned(h)) }
 }
 
+pub fn reset(ev: &Owned) {
+    // SAFETY: a live event handle.
+    unsafe { ResetEvent(ev.0) };
+}
+
 pub fn set(ev: &Owned) {
     // SAFETY: a live event handle.
     unsafe { SetEvent(ev.0) };
@@ -109,109 +113,140 @@ pub fn wait_any_for(handles: &[Handle], ms: u32) -> Option<usize> {
     (r < WAIT_OBJECT_0 + handles.len() as u32).then(|| (r - WAIT_OBJECT_0) as usize)
 }
 
-/// The process at the other end of a connected pipe (0 if Windows cannot say).
-pub fn client_pid(pipe: &Owned) -> u32 {
-    let mut pid = 0;
-    // SAFETY: `pipe` is a live server end; `pid` is a valid out pointer.
-    unsafe { GetNamedPipeClientProcessId(pipe.0, &mut pid) };
-    pid
+/// An open file whose byte ranges are locked and waited on. Its locks are its own, even against
+/// another opening in this process, and go with it: closing it, or the process ending in any way,
+/// gives them all back. The ranges may lie past the file's end.
+pub struct LockFile(Owned);
+
+/// A range of bytes: its first, and how many.
+pub type Range = (u64, u64);
+
+fn overlapped(at: u64, event: Handle) -> Overlapped {
+    Overlapped { internal: 0, internal_high: 0, offset: at as u32, offset_high: (at >> 32) as u32, event }
 }
 
-pub fn pipe_path(name: &str) -> String {
-    format!(r"\\.\pipe\{name}")
-}
-
-/// A new server end of the pipe. The first one fails if another broker already owns the name.
-pub fn listen(name: &str, first: bool) -> io::Result<Owned> {
-    let flags = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | if first { FILE_FLAG_FIRST_PIPE_INSTANCE } else { 0 };
-    // SAFETY: byte-mode pipe with default security (the same user's processes).
-    let h = unsafe { CreateNamedPipeW(wide(&pipe_path(name)).as_ptr(), flags, 0, PIPE_UNLIMITED_INSTANCES, 512, 512, 0, null()) };
-    if h == INVALID { Err(io::Error::last_os_error()) } else { Ok(Owned(h)) }
-}
-
-/// One overlapped operation on a pipe, with its own event.
-pub struct Op {
-    ov: Box<Overlapped>,
-    pub done: Owned,
-}
-
-impl Op {
-    pub fn new() -> io::Result<Self> {
-        let done = event()?;
-        let ov = Box::new(Overlapped { internal: 0, internal_high: 0, offset: 0, offset_high: 0, event: done.0 });
-        Ok(Self { ov, done })
-    }
-
-    fn started(&mut self, ok: i32) -> io::Result<()> {
-        if ok != 0 {
-            return Ok(());
-        }
-        let e = io::Error::last_os_error();
-        match e.raw_os_error() {
-            Some(ERROR_IO_PENDING) => Ok(()),
-            Some(ERROR_PIPE_CONNECTED) => {
-                set(&self.done);
-                Ok(())
-            }
-            _ => Err(e),
-        }
-    }
-
-    pub fn connect(&mut self, pipe: &Owned) -> io::Result<()> {
-        // SAFETY: `ov` lives in a Box owned by self until the operation completes.
-        let ok = unsafe { ConnectNamedPipe(pipe.0, &mut *self.ov) };
-        self.started(ok)
-    }
-
-    pub fn read(&mut self, pipe: &Owned, buf: &mut [u8]) -> io::Result<()> {
-        // SAFETY: as above; the caller keeps `buf` alive until `finish`.
-        let ok = unsafe { ReadFile(pipe.0, buf.as_mut_ptr(), buf.len() as u32, null_mut(), &mut *self.ov) };
-        self.started(ok)
-    }
-
-    pub fn write(&mut self, pipe: &Owned, buf: &[u8]) -> io::Result<()> {
-        // SAFETY: as above.
-        let ok = unsafe { WriteFile(pipe.0, buf.as_ptr(), buf.len() as u32, null_mut(), &mut *self.ov) };
-        self.started(ok)
-    }
-
-    /// Wait for the operation; the bytes it moved.
-    pub fn finish(&mut self, pipe: &Owned) -> io::Result<u32> {
-        let mut n = 0;
-        // SAFETY: the operation was started on this pipe with this OVERLAPPED.
-        let ok = unsafe { GetOverlappedResult(pipe.0, &mut *self.ov, &mut n, 1) };
-        if ok == 0 { Err(io::Error::last_os_error()) } else { Ok(n) }
-    }
-
-    pub fn cancel(&mut self, pipe: &Owned) {
-        // SAFETY: cancels only this operation, then waits it out so the buffer may be freed.
-        unsafe { CancelIoEx(pipe.0, &mut *self.ov) };
-        let _ = self.finish(pipe);
-    }
-}
-
-/// Wait up to `ms` for a busy pipe to have a free instance.
-pub fn wait_pipe(name: &str, ms: u32) -> bool {
-    // SAFETY: a NUL-terminated name.
-    unsafe { WaitNamedPipeW(wide(&pipe_path(name)).as_ptr(), ms) != 0 }
-}
-
-/// Open the client end of a named pipe in overlapped mode so reads can be cancelled.
-pub fn open_pipe_overlapped(name: &str) -> io::Result<Owned> {
-    use std::os::windows::{fs::OpenOptionsExt, io::IntoRawHandle};
-    let path = pipe_path(name);
-    loop {
-        match std::fs::OpenOptions::new()
+impl LockFile {
+    pub fn open(path: &std::path::Path) -> io::Result<Self> {
+        use std::os::windows::{fs::OpenOptionsExt, io::IntoRawHandle};
+        let file = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
+            .create(true)
+            .truncate(false)
             .custom_flags(FILE_FLAG_OVERLAPPED)
-            .open(&path)
-        {
-            Ok(f) => return Ok(Owned(f.into_raw_handle())),
-            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
-                wait_pipe(name, 5000);
+            .open(path)?;
+        Ok(Self(Owned(file.into_raw_handle())))
+    }
+
+    /// Wait out an operation started with `ov`; the bytes it moved.
+    fn finish(&self, started: i32, ov: &mut Overlapped) -> io::Result<u32> {
+        if started == 0 {
+            let e = io::Error::last_os_error();
+            if e.raw_os_error() != Some(ERROR_IO_PENDING) {
+                return Err(e);
             }
-            Err(e) => return Err(e),
+        }
+        let mut n = 0;
+        // SAFETY: the operation was started on this file with this OVERLAPPED and its own event.
+        if unsafe { GetOverlappedResult(self.0.0, ov, &mut n, 1) } == 0 { Err(io::Error::last_os_error()) } else { Ok(n) }
+    }
+
+    fn start(&self, flags: u32, len: u64, ov: &mut Overlapped) -> i32 {
+        // SAFETY: a live file; every caller keeps `ov` in place until the operation has ended.
+        unsafe { LockFileEx(self.0.0, flags, 0, len as u32, (len >> 32) as u32, ov) }
+    }
+
+    /// Hold the byte at `at` alone, waiting until nobody else has it.
+    pub fn lock(&self, at: u64) -> io::Result<()> {
+        let done = event()?;
+        let mut ov = overlapped(at, done.0);
+        let started = self.start(LOCKFILE_EXCLUSIVE_LOCK, 1, &mut ov);
+        self.finish(started, &mut ov).map(drop)
+    }
+
+    pub fn unlock(&self, (at, len): Range) {
+        let mut ov = overlapped(at, null_mut());
+        // SAFETY: a live file; unlocking completes before it returns.
+        unsafe { UnlockFileEx(self.0.0, 0, len as u32, (len >> 32) as u32, &mut ov) };
+    }
+
+    /// Whether anyone holds a byte of `range` now.
+    pub fn held(&self, range: Range) -> io::Result<bool> {
+        let done = event()?;
+        let mut ov = overlapped(range.0, done.0);
+        let started = self.start(LOCKFILE_FAIL_IMMEDIATELY, range.1, &mut ov);
+        match self.finish(started, &mut ov) {
+            Ok(_) => {
+                self.unlock(range);
+                Ok(false)
+            }
+            Err(e) if e.raw_os_error() == Some(ERROR_LOCK_VIOLATION) => Ok(true),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Watch `range` if anyone holds a byte of it now; `None` if nobody does. `cleared` is set
+    /// once the whole range is free.
+    pub fn watch(&self, range: Range, cleared: &Owned) -> io::Result<Option<Watch<'_>>> {
+        let mut ov = Box::new(overlapped(range.0, cleared.0));
+        let waits = self.start(0, range.1, &mut ov) == 0;
+        if waits {
+            let e = io::Error::last_os_error();
+            if e.raw_os_error() != Some(ERROR_IO_PENDING) {
+                return Err(e);
+            }
+        }
+        // A lock granted at once goes back as `watch` is dropped here.
+        let watch = Watch { file: self, range, ov };
+        Ok(waits.then_some(watch))
+    }
+
+    /// The bytes at `at`; those past the file's end stay as they are in `buf`.
+    pub fn read(&self, at: u64, buf: &mut [u8]) -> io::Result<()> {
+        let done = event()?;
+        let mut ov = overlapped(at, done.0);
+        // SAFETY: `buf` and `ov` outlive the read, which `finish` waits out.
+        let started = unsafe { ReadFile(self.0.0, buf.as_mut_ptr(), buf.len() as u32, null_mut(), &mut ov) };
+        match self.finish(started, &mut ov) {
+            Err(e) if e.raw_os_error() != Some(ERROR_HANDLE_EOF) => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn write(&self, at: u64, buf: &[u8]) -> io::Result<()> {
+        let done = event()?;
+        let mut ov = overlapped(at, done.0);
+        // SAFETY: `buf` and `ov` outlive the write, which `finish` waits out.
+        let started = unsafe { WriteFile(self.0.0, buf.as_ptr(), buf.len() as u32, null_mut(), &mut ov) };
+        self.finish(started, &mut ov).map(drop)
+    }
+}
+
+/// A shared lock asked for on a range somebody holds, granted once it is free. Dropping it takes
+/// the request, or the lock it became, back.
+pub struct Watch<'a> {
+    file: &'a LockFile,
+    range: Range,
+    ov: Box<Overlapped>,
+}
+
+impl Watch<'_> {
+    pub fn cleared(&self) -> bool {
+        // SAFETY: Windows writes the status when the request ends, so it is read as volatile.
+        unsafe { (&raw const self.ov.internal).read_volatile() != STATUS_PENDING }
+    }
+}
+
+impl Drop for Watch<'_> {
+    fn drop(&mut self) {
+        // SAFETY: cancels only this request, on the file it was made on.
+        unsafe { CancelIoEx(self.file.0.0, &*self.ov) };
+        // Watches share an event, so only this request's own status says that it has ended.
+        while !self.cleared() {
+            std::thread::yield_now();
+        }
+        if self.ov.internal == 0 {
+            self.file.unlock(self.range);
         }
     }
 }
@@ -239,9 +274,20 @@ pub fn take(sem: &Owned, wait: bool) -> bool {
     unsafe { WaitForMultipleObjects(1, &sem.0, 0, if wait { INFINITE } else { 0 }) == WAIT_OBJECT_0 }
 }
 
-/// Wait for one semaphore token or `cancel`; returns true if a token was taken.
-pub fn take_or_cancel(sem: &Owned, cancel: &Owned) -> bool {
-    wait_any(&[sem.0, cancel.0]) == 0
+/// One token of a semaphore, given back when dropped, also by a thread that panics.
+pub struct Token<'a>(&'a Owned);
+
+impl<'a> Token<'a> {
+    /// Wait for a token; `None` once `cancel` is set.
+    pub fn take(sem: &'a Owned, cancel: &Owned) -> Option<Self> {
+        (wait_any(&[sem.0, cancel.0]) == 0).then_some(Self(sem))
+    }
+}
+
+impl Drop for Token<'_> {
+    fn drop(&mut self) {
+        give(self.0, 1);
+    }
 }
 
 pub fn give(sem: &Owned, n: u32) {

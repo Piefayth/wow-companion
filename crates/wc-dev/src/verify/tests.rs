@@ -586,6 +586,28 @@ fn pass_keys_include_native_build_and_runtime_inputs() -> Result<()> {
 }
 
 #[test]
+fn tests_refused_the_pack_are_named_with_the_reason_and_not_quoted() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("refusals");
+    assert!(super::refusals(&dir)?.is_empty(), "no test asked for the pack");
+    fs::create_dir(&dir)?;
+    for (file, test) in ["agent::loot::opens", "agent::loot::closes"].into_iter().enumerate() {
+        let row = evidence::Refusal { test: test.into(), reason: "old game data".into() };
+        fs::write(dir.join(file.to_string()), bincode::serialize(&row)?)?;
+    }
+    let refused = super::refusals(&dir)?;
+    assert_eq!(refused, ["loot::closes", "loot::opens"].map(|t| (t.to_owned(), "old game data".to_owned())).into());
+
+    let log = "test loot::opens ... FAILED\ntest sums ... FAILED\n\nfailures:\n\n---- loot::opens stdout ----\nold game data\n\n\
+        ---- sums stdout ----\n1 is not 2\n\n---- loot::closes stdout ----\nold game data\n\nfailures:\n    loot::opens\n    sums\n";
+    let refused = refused.into_keys().collect();
+    let told: Vec<_> = super::told(log, &refused).filter(|l| !l.is_empty()).collect();
+    assert_eq!(told, ["test loot::opens ... FAILED", "test sums ... FAILED", "failures:", "---- sums stdout ----", "1 is not 2",
+        "failures:", "    loot::opens", "    sums"]);
+    Ok(())
+}
+
+#[test]
 fn records_require_an_absolute_output_and_complete_rows() -> Result<()> {
     let scratch = Scratch::new(std::path::Path::new("target/verify-test-rel"))?;
     let mut cmd = std::process::Command::new("cargo");

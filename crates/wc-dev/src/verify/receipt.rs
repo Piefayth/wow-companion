@@ -15,6 +15,8 @@ pub struct Suite {
 pub struct Receipt {
     pub suites: BTreeMap<String, Suite>,
     pub failed: BTreeMap<String, BTreeSet<String>>,
+    /// Those of `failed` that had no simulator pack, under why none could be built.
+    pub refused: BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
     /// Checks without a failing test name and the suites that selected them. Lint runs alone.
     pub checks: BTreeMap<String, Vec<String>>,
 }

@@ -255,7 +255,7 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&s.with_worktree_changes(&store))?);
                 return Ok(());
             }
-            let cpu = s.tickets.as_ref().map_or_else(|| "CPU idle".into(), |t| format!("CPU {} of {} tickets", t.held, t.budget));
+            let cpu = s.tickets.as_ref().map_or_else(|| "CPU unknown".into(), |t| format!("CPU {} of {} tickets", t.held, t.budget));
             println!("base {} | slots {} | paused {} | {cpu} | {}", s.base_branch, s.slots, s.paused, s.hold.as_deref().unwrap_or("resources ok"));
             let mut remaining = store.journal_ids()?;
             let mut broken = None;

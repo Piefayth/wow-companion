@@ -18,7 +18,9 @@ pub fn on_base(dir: &Path, head: &str, base: &str, check: impl FnOnce() -> bool 
     result.unwrap_or_else(|panic| std::panic::resume_unwind(panic)) && restored
 }
 
-/// A failed probe must identify the same check or test. Run every probe for the report.
+/// A failed probe must identify the same check or test. Run every probe for the report, but tests
+/// refused the simulator pack fail or pass together: the first that base passes or refuses it too
+/// speaks for all.
 pub fn compare(report: &Value, mut retry: impl FnMut(&[&str]) -> Option<Value>) -> bool {
     let (Some(named), Some(checks)) = (report["failed"].as_object(), report["checks"].as_object()) else { return false };
     let mut broken = !named.is_empty() || !checks.is_empty();
@@ -26,12 +28,34 @@ pub fn compare(report: &Value, mut retry: impl FnMut(&[&str]) -> Option<Value>) 
         println!("{name}: {}", if also { "also fails on base" } else { "does not fail on base" });
         broken &= also;
     };
+    let has = |suites: &Value, suite: &str, test: &Value| suites[suite].as_array().is_some_and(|tests| tests.contains(test));
+    let refused_in = |report: &Value, suite: &str, test: &Value| {
+        report["refused"].as_object().is_some_and(|reasons| reasons.values().any(|suites| has(suites, suite, test)))
+    };
+    let mut probe = |suite: &str, test: &Value| {
+        let name = test.as_str().expect("a test's name");
+        retry(&["verify", "--suite", suite, "--", name, "--exact"])
+    };
+    for (reason, suites) in report["refused"].as_object().into_iter().flatten() {
+        let mut tests = suites.as_object().into_iter().flatten()
+            .flat_map(|(suite, tests)| tests.as_array().into_iter().flatten().map(move |test| (suite, test)));
+        let count = tests.clone().count();
+        // One that base lacks, or that fails there for a reason of its own, says nothing of the others.
+        let mut each = true;
+        let all = tests.find_map(|(suite, test)| {
+            let Some(base) = probe(suite, test) else { return Some(false) };
+            each &= has(&base["failed"], suite, test);
+            refused_in(&base, suite, test).then_some(true)
+        });
+        record(&format!("{count} tests without the simulator pack ({reason})"), all.unwrap_or(each));
+    }
     for (suite, tests) in named {
         let Some(tests) = tests.as_array().filter(|tests| !tests.is_empty()) else { return false };
         for test in tests {
+            if refused_in(report, suite, test) { continue }
             let Some(name) = test.as_str() else { return false };
-            let base = retry(&["verify", "--suite", suite, "--", name, "--exact"]);
-            record(&format!("{suite} / {name}"), base.is_some_and(|r| r["failed"][suite].as_array().is_some_and(|t| t.contains(test))));
+            let also = probe(suite, test).is_some_and(|base| has(&base["failed"], suite, test));
+            record(&format!("{suite} / {name}"), also);
         }
     }
     for (name, suites) in checks {

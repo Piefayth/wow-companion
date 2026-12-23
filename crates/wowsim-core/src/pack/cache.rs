@@ -1,6 +1,6 @@
 //! A run shares one immutable pack. Simulator-derived files and CASC assets have independent keys.
 use super::{Result, extract, fixtures, ui};
-use crate::installation;
+use crate::{installation, record::evidence::RUN};
 use anyhow::Context;
 use std::{
     fs::{self, File},
@@ -168,13 +168,9 @@ fn retire(root: &Path, old: &[PathBuf], current: &Path, run: Option<&Path>) -> R
         if !crate::record::try_exists(path.with_file_name("live"))? {
             continue;
         }
-        match crate::record::read_to_string(&path) {
-            Ok(pack) => {
-                live.push(PathBuf::from(pack));
-                runs.push(path);
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-            Err(e) => return Err(e.into()),
+        if let Some(Ok(pack)) = settled(&path)? {
+            live.push(pack);
+            runs.push(path);
         }
     }
     if let Some(path) = run {
@@ -208,6 +204,32 @@ fn publish(root: &Path, run: Option<&Path>) -> Result<(PathBuf, File)> {
     if let Some(selected) = selected(run)? {
         return Ok(selected);
     }
+    let made = make(root, run);
+    if let (Err(error), Some(path)) = (&made, run) {
+        settle(path, &Err(error.to_string()))?;
+    }
+    made
+}
+
+/// A run's pack, or why it has none. Settled once: when there is none, the run's other processes
+/// neither try again nor wait for each other to.
+type Settled = std::result::Result<PathBuf, String>;
+
+fn settle(run: &Path, pack: &Settled) -> Result<()> {
+    let tmp = run.with_extension("part");
+    fs::write(&tmp, serde_json::to_vec(pack)?)?;
+    Ok(fs::rename(tmp, run)?)
+}
+
+fn settled(run: &Path) -> Result<Option<Settled>> {
+    match crate::record::read(run) {
+        Ok(pack) => Ok(Some(serde_json::from_slice(&pack)?)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn make(root: &Path, run: Option<&Path>) -> Result<(PathBuf, File)> {
     let inputs = Inputs::load()?;
     let assets = inputs.assets_key()?;
     let docs = inputs.docs_key()?;
@@ -230,9 +252,7 @@ fn publish(root: &Path, run: Option<&Path>) -> Result<(PathBuf, File)> {
     let active = open(dir)?;
     retire(root, &old, &active.0, run)?;
     if let Some(path) = run {
-        let tmp = path.with_extension("part");
-        fs::write(&tmp, active.0.to_str().context("non-UTF8 pack path")?)?;
-        fs::rename(tmp, path)?;
+        settle(path, &Ok(active.0.clone()))?;
     }
     Ok(active)
 }
@@ -248,15 +268,14 @@ fn open(dir: PathBuf) -> Result<(PathBuf, File)> {
 
 fn selected(run: Option<&Path>) -> Result<Option<(PathBuf, File)>> {
     let Some(path) = run else { return Ok(None) };
-    match crate::record::read_to_string(path) {
-        Ok(dir) => Ok(Some(open(dir.into())?)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e.into()),
+    match settled(path)? {
+        Some(pack) => Ok(Some(open(pack?)?)),
+        None => Ok(None),
     }
 }
 
 fn resolve() -> Result<(PathBuf, File)> {
-    let run = std::env::var_os("WC_WOWSIM_RUN").map(|dir| PathBuf::from(dir).join("pack"));
+    let run = std::env::var_os(RUN).map(|dir| PathBuf::from(dir).join("pack"));
     if let Some(active) = selected(run.as_deref())? {
         return Ok(active);
     }
@@ -266,7 +285,13 @@ fn resolve() -> Result<(PathBuf, File)> {
 
 pub fn cache_dir() -> Result<&'static Path> {
     static ACTIVE: crate::record::Fixture<std::result::Result<(PathBuf, File), String>> =
-        crate::record::Fixture::new(|| resolve().map_err(|e| e.to_string()));
+        crate::record::Fixture::new(|| {
+            resolve().map_err(|e| {
+                let reason = e.to_string();
+                crate::record::refuse(&reason);
+                reason
+            })
+        });
     ACTIVE
         .as_ref()
         .map(|(dir, _)| dir.as_path())
@@ -293,7 +318,7 @@ fn a_run_keeps_its_pack_across_processes_and_releases_it_for_cleanup() -> Result
     assert!(!crate::record::exists(next.join("enums.json")));
     drop(open(old.clone())?);
     retire(&root, &[], &old, Some(&run))?;
-    fs::write(&run, old.to_str().unwrap())?;
+    settle(&run, &Ok(old.clone()))?;
     let packs = generations(&root)?;
     assert_eq!(packs, [old.clone()]);
     retire(&root, &packs, &next, None)?;
@@ -306,6 +331,8 @@ fn a_run_keeps_its_pack_across_processes_and_releases_it_for_cleanup() -> Result
     retire(&root, &packs, &next, None)?;
     assert!(!crate::record::exists(&old) && !crate::record::exists(old.with_extension("lock")));
     assert_eq!(crate::record::read(next.join("fonts/test.ttf"))?, b"font");
+    settle(&run, &Err("old game data".into()))?;
+    assert_eq!(publish(&root, Some(&run)).unwrap_err().to_string(), "old game data");
     fs::remove_dir_all(root)?;
     Ok(())
 }

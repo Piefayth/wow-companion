@@ -1,4 +1,4 @@
-# The machine's CPU tickets: a broker every heavy process on this PC asks before it computes.
+# The machine's CPU tickets: every heavy process on this PC takes one before it computes.
 # Its own workspace so it builds in seconds and anything (wc-dev, wc-orch) can depend on it.
 [workspace]
 

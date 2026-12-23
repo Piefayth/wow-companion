@@ -4,7 +4,7 @@
 //! instead, one per running thread (`gate`): once it says so, the runner returns its ticket and
 //! the process stops itself past any one ticket's limit.
 use crate::{
-    INHERITED_ENV, Lease, OVERTIME_EXIT, Want, acquire_or_start, hold_limit, overtime, priority, unique_name, win,
+    INHERITED_ENV, Lease, OVERTIME_EXIT, Want, hold_limit, overtime, pool, priority, unique_name, win,
     gate::{GATE_ENV, GATE_FROM_ENV},
 };
 use std::{
@@ -17,7 +17,7 @@ use std::{
 
 const CREATE_SUSPENDED: u32 = 4;
 
-/// The runner's one ticket: a lease from the broker, or a token of an ancestor's allotment.
+/// The runner's one ticket: a lease from the pool, or a token of an ancestor's allotment.
 enum Ticket {
     Lease(#[allow(dead_code)] Lease),
     Allotment(win::Owned),
@@ -31,7 +31,7 @@ impl Drop for Ticket {
     }
 }
 
-pub fn run_tests(name: &str, program: OsString, args: &[OsString], start: impl Fn() -> io::Result<()>) -> io::Result<i32> {
+pub fn run_tests(program: OsString, args: &[OsString]) -> io::Result<i32> {
     let parent = std::env::var(INHERITED_ENV).ok().filter(|n| !n.is_empty());
     let ticket = match &parent {
         Some(parent) => {
@@ -39,7 +39,7 @@ pub fn run_tests(name: &str, program: OsString, args: &[OsString], start: impl F
             win::take(&sem, true);
             Ticket::Allotment(sem)
         }
-        None => Ticket::Lease(acquire_or_start(name, Want { min: 1, max: 1, priority: priority() }, start)?),
+        None => Ticket::Lease(pool().acquire(Want { min: 1, max: 1, priority: priority() })?),
     };
     let granted = Instant::now();
     // The program's children draw from its tickets: this one now, each one it takes later (`gate`).

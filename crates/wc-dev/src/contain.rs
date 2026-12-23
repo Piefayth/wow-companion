@@ -1,6 +1,6 @@
 //! Start suspended, assign the whole tree before user code runs, then measure that job alone.
 //! Compiles and test binaries run on the machine's CPU tickets (`wc-tickets`), with sccache behind them.
-use crate::job::{self, check};
+use crate::{evidence, job::{self, check}};
 use anyhow::{Context, Result, ensure};
 use wow_companion_settings::{Engine, Settings};
 use std::{
@@ -71,9 +71,6 @@ fn gib(value: &str) -> Result<usize, String> {
     Ok(bytes as usize)
 }
 
-// The first WoWSim consumer publishes the pack path for the whole process tree.
-pub const UI_RUN: &str = "WC_WOWSIM_RUN";
-
 pub struct UiRun {
     _lease: std::fs::File,
     dir: tempfile::TempDir,
@@ -96,11 +93,11 @@ impl UiRun {
     }
 
     pub fn attach(cmd: &mut Command) -> Result<Option<Self>> {
-        if std::env::var_os(UI_RUN).is_some() {
+        if std::env::var_os(evidence::RUN).is_some() {
             return Ok(None);
         }
         let run = Self::new()?;
-        cmd.env(UI_RUN, run.path());
+        cmd.env(evidence::RUN, run.path());
         Ok(Some(run))
     }
 }
@@ -309,7 +306,7 @@ fn apply_build_env(
         cmd.env_remove(key);
     }
     // Scheduling only: taken from this process, never from a recorded environment.
-    for key in [wc_tickets::PRIORITY_ENV, wc_tickets::PIPE_ENV, wc_tickets::INHERITED_ENV] {
+    for key in [wc_tickets::PRIORITY_ENV, wc_tickets::DIR_ENV, wc_tickets::INHERITED_ENV] {
         if let Some(v) = std::env::var_os(key) {
             cmd.env(key, v);
         }
@@ -491,19 +488,7 @@ fn on_ticket(cmd: &mut Command) -> Result<Option<(wc_tickets::Lease, wc_tickets:
     if std::env::var_os(wc_tickets::INHERITED_ENV).is_some_and(|v| !v.is_empty()) {
         return Ok(None);
     }
-    let tickets = tickets_exe()?;
-    let want = wc_tickets::Want { min: 1, max: 1, priority: wc_tickets::priority() };
-    let lease = wc_tickets::acquire_or_start(&wc_tickets::pipe_name(), want, || {
-        let mut envs = Vec::new();
-        if let Some(tmp) = daemon_temp_dir(&default_cache_candidates()) {
-            let _ = std::fs::create_dir_all(&tmp);
-            envs.push(("TEMP", tmp.clone()));
-            envs.push(("TMP", tmp));
-        }
-        let refs: Vec<(&str, &std::ffi::OsStr)> = envs.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
-        // The ticket broker is restarted on demand by the next build, so staying in a non-breakaway caller job is fine.
-        wc_tickets::start_detached_or_in_job(&tickets, &["serve"], &refs)
-    })?;
+    let lease = wc_tickets::pool().acquire(wc_tickets::Want { min: 1, max: 1, priority: wc_tickets::priority() })?;
     let exported = lease.export()?;
     cmd.env(wc_tickets::INHERITED_ENV, &exported.name).env_remove("CARGO_MAKEFLAGS");
     Ok(Some((lease, exported)))
@@ -544,8 +529,8 @@ pub fn shared_cache_dir(folder: &str) -> Option<PathBuf> {
     non_system_dir(&default_cache_candidates(), &system_drive, folder)
 }
 
-/// Permanent, never-deleted temp root for shared daemons (`sccache`, `wc-tickets`) that outlive
-/// the job that spawned them.
+/// Permanent, never-deleted temp root for the shared `sccache` server, which outlives the job
+/// that spawned it.
 fn daemon_temp_dir(candidates: &[PathBuf]) -> Option<PathBuf> {
     let system_drive = std::env::var("SYSTEMDRIVE").unwrap_or_else(|_| "C:".into());
     non_system_dir(candidates, &system_drive, "wc-tmp")
@@ -565,8 +550,8 @@ fn off_system_temp_root(current_temp: Option<&Path>, candidates: &[PathBuf], sys
 }
 
 /// Point `cmd`'s `TEMP`/`TMP` at the permanent off-system temp root (`S:\wc-tmp`) when `TEMP` is
-/// unset or on the system drive. Never uses an ephemeral deleted-on-drop directory: any detached
-/// daemon (`sccache`, `wc-tickets`) spawned inside the build inherits `TEMP` and outlives the job.
+/// unset or on the system drive. Never uses an ephemeral deleted-on-drop directory: a detached
+/// `sccache` server spawned inside the build inherits `TEMP` and outlives the job.
 fn assign_job_temp(cmd: &mut Command) {
     if cmd.get_envs().any(|(k, v)| k.eq_ignore_ascii_case("TEMP") && v.is_some()) {
         return;

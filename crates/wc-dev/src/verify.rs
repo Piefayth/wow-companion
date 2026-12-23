@@ -335,6 +335,33 @@ fn test_records(dir: &Path) -> Result<Vec<evidence::Test>> {
     Ok(tests)
 }
 
+/// The tests of one check that asked for the simulator pack in vain, each with the reason.
+fn refusals(dir: &Path) -> Result<BTreeMap<String, String>> {
+    let rows = match fs::read_dir(dir) {
+        Ok(rows) => rows,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(e) => return Err(e.into()),
+    };
+    rows.map(|row| {
+        let row: evidence::Refusal = bincode::deserialize(&fs::read(row?.path())?)?;
+        let (_, test) = row.test.split_once("::").context("missing target")?;
+        Ok((test.to_owned(), row.reason))
+    }).collect()
+}
+
+/// A check's output without what the tests in `refused` printed: they all say the same.
+fn told<'a>(log: &'a str, refused: &'a Set) -> impl Iterator<Item = &'a str> {
+    let mut skip = false;
+    log.lines().filter(move |line| {
+        if let Some(test) = line.strip_prefix("---- ").and_then(|l| l.strip_suffix(" stdout ----")) {
+            skip = refused.contains(test);
+        } else if *line == "failures:" {
+            skip = false;
+        }
+        !skip
+    })
+}
+
 fn attach_records(cmd: &mut Command, scratch: &Scratch) -> Result<PathBuf> {
     let path = std::path::absolute(scratch.0.join("records"))?;
     cmd.env(evidence::DIRECTORY, &path);
@@ -504,6 +531,7 @@ fn environment() -> Environment {
     env.remove("WOW_COMPANION_SOURCE_EXE");
     env.remove("WOW_COMPANION_WATCH_SOURCE");
     env.remove(evidence::DIRECTORY);
+    env.remove(evidence::REFUSALS);
     env.remove(receipt::OUTPUT);
     env
 }
@@ -599,6 +627,7 @@ fn check(
     record: Option<(&Repo, Inputs)>,
     selection: &Selection,
     report: Option<&Mutex<receipt::Receipt>>,
+    without_pack: &Mutex<BTreeMap<String, BTreeMap<String, Set>>>,
 ) -> Result<State> {
     if name == BINARY && !opts.no_cache && !opts.strict && companion_fresh() {
         println!("same {name} (fresh)");
@@ -632,6 +661,8 @@ fn check(
     } else {
         None
     };
+    let asked = std::path::absolute(scratch.0.join("refusals"))?;
+    cmd.env(evidence::REFUSALS, &asked);
     cmd.stdout(output.try_clone()?).stderr(output);
     // Lint computes on one ticket, stopped past the hold limit. A Cargo suite holds none: its
     // compiles and test binaries take their own (each stopped past the limit), so they are not
@@ -653,9 +684,21 @@ fn check(
     if stats.exit_code.is_none() {
         println!("{}", wc_tickets::overtime(std::ffi::OsStr::new(name)));
     }
+    let said = fs::read(&log)?;
+    let said = String::from_utf8_lossy(&said);
+    let (ran, failed) = outcomes(&said);
+    let mut refused = Set::new();
+    if !ok {
+        let mut all = without_pack.lock().unwrap();
+        for (test, reason) in refusals(&asked)? {
+            if failed.contains(&test) {
+                refused.insert(test.clone());
+                all.entry(reason).or_default().entry(suites::label(name)).or_default().insert(test);
+            }
+        }
+    }
     if !ok || filtered {
-        let bytes = fs::read(&log)?;
-        for line in String::from_utf8_lossy(&bytes).lines() {
+        for line in told(&said, &refused) {
             if filtered || !line.starts_with(r#"{"reason":"#) {
                 println!("{line}");
             }
@@ -663,7 +706,6 @@ fn check(
     }
     let mut passed = Set::new();
     if (report.is_some() && (record.is_some() || filtered) && name.starts_with("cargo test ")) || selection.exact.contains_key(name) {
-        let (ran, failed) = outcomes(&String::from_utf8_lossy(&fs::read(&log)?));
         if !failed.is_empty() && let Some(report) = report {
             report.lock().unwrap().failed.insert(suites::label(name), failed);
         }
@@ -759,7 +801,7 @@ pub fn run(opts: Options) -> Result<bool> {
         return Ok(true);
     }
     let run = contain::UiRun::new()?;
-    env.insert(contain::UI_RUN.into(), run.path().to_str().context("non-UTF8 run directory")?.into());
+    env.insert(evidence::RUN.into(), run.path().to_str().context("non-UTF8 run directory")?.into());
     if plan.checks.iter().any(|s| *s != LINT) { which::which("cargo").context("Cargo is required")?; }
     ensure!(
         source::git_at(&ui::interface()?, &["rev-parse", "HEAD"])?.trim()
@@ -797,16 +839,21 @@ pub fn run(opts: Options) -> Result<bool> {
     }
 
     let report = Mutex::new(receipt::Receipt::default());
+    let without_pack = Mutex::new(BTreeMap::new());
     let runnable = Plan::selected(remaining, &selection);
     let ran = runnable.schedule(|id| {
         let digest = digests.get(id).copied();
         let record = repo.as_ref().zip(records.get(id).cloned());
-        check(id, &opts, &env, &cache_dir, digest, record, &selection, output.as_ref().map(|_| &report)).unwrap_or_else(|e| {
+        check(id, &opts, &env, &cache_dir, digest, record, &selection, output.as_ref().map(|_| &report), &without_pack).unwrap_or_else(|e| {
             eprintln!("FAIL {id}: {e:#}");
             State::Fail
         })
     })?;
     results.extend(ran);
+    let refused = without_pack.into_inner().unwrap();
+    for (reason, suites) in &refused {
+        println!("{} failed tests need the simulator pack, which cannot be built: {reason}", suites.values().map(Set::len).sum::<usize>());
+    }
     if let Some(path) = output {
         let updated = report.into_inner().unwrap();
         for &name in &plan.checks {
@@ -814,6 +861,7 @@ pub fn run(opts: Options) -> Result<bool> {
         }
         selection.receipt.suites.extend(updated.suites);
         selection.receipt.failed = updated.failed;
+        selection.receipt.refused = refused;
         selection.receipt.checks = runnable.failed_checks(&results, &selection.receipt.failed);
         fs::write(path, serde_json::to_vec(&selection.receipt)?)?;
     }

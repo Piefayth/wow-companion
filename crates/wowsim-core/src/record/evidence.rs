@@ -3,6 +3,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 pub const DIRECTORY: &str = "WC_TEST_RECORDS";
+/// Where a test that asks for the pack in vain leaves its `Refusal`.
+pub const REFUSALS: &str = "WC_TEST_REFUSALS";
+/// The folder the processes of one run share. The first WoWSim consumer settles the pack there.
+pub const RUN: &str = "WC_WOWSIM_RUN";
 pub const COMPANION: &str = "target/debug/wow-companion.exe";
 pub type Digest = [u8; 32];
 
@@ -36,6 +40,13 @@ pub struct Test {
     pub binary: Binary,
     pub cpu_ns: u64,
     pub evidence: Evidence,
+}
+
+/// A test that needed the pack of a run that could not build one.
+#[derive(Serialize, Deserialize)]
+pub struct Refusal {
+    pub test: String,
+    pub reason: String,
 }
 
 pub fn listing(mut names: Vec<std::ffi::OsString>) -> Digest {

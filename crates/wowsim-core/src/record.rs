@@ -1,6 +1,6 @@
 //! Each worker accumulates evidence locally. Only completed work crosses a thread boundary.
 pub mod evidence;
-use evidence::{Binary, DIRECTORY, Digest, Evidence, Input, Test};
+use evidence::{Binary, DIRECTORY, Digest, Evidence, Input, REFUSALS, Refusal, Test};
 use std::{
     cell::RefCell,
     env, fs, io,
@@ -28,6 +28,8 @@ impl Local {
 thread_local! {
     static CURRENT: RefCell<Option<Local>> = const { RefCell::new(None) };
     static NAME: RefCell<String> = const { RefCell::new(String::new()) };
+    /// Why there is no pack, once something here has asked for it in vain.
+    static REFUSED: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 pub(crate) fn active() -> bool {
@@ -104,6 +106,11 @@ struct Recording {
     binary: Binary,
     worker: Option<Worker>,
     work: Arc<Mutex<Work>>,
+}
+
+/// A test under its name, on this thread and its parallel workers, recorded if asked for.
+struct Named {
+    _recording: Option<Recording>,
     _scope: parallel::Scope,
 }
 
@@ -114,7 +121,7 @@ fn digest(bytes: &[u8]) -> Digest {
 impl Drop for Recording {
     fn drop(&mut self) {
         self.worker.take();
-        let name = NAME.take();
+        let name = NAME.with_borrow(Clone::clone);
         if std::thread::panicking() {
             return;
         }
@@ -125,32 +132,42 @@ impl Drop for Recording {
             cpu_ns: work.cpu_ns,
             evidence: work.inputs,
         };
-        fs::create_dir_all(&self.dir).unwrap();
-        let file = format!("{}-{}.bin", std::process::id(), blake3::hash(test.name.as_bytes()));
-        fs::write(self.dir.join(file), bincode::serialize(&test).unwrap()).unwrap();
+        leave(&self.dir, &test.name, &test);
     }
 }
 
-fn start(name: &str, binary: fn(Digest) -> Binary) -> Option<Recording> {
-    let dir = env::var_os(DIRECTORY)?.into();
-    static HASH: LazyLock<Digest> = LazyLock::new(|| digest(&fs::read(env::current_exe().unwrap()).unwrap()));
-    let work = Arc::new(Mutex::new(Work::default()));
-    let workers = work.clone();
-    NAME.set(name.into());
-    let parent = name.to_owned();
-    Some(Recording {
-        dir,
-        binary: binary(*HASH),
-        worker: Some(Worker::start(work.clone())),
-        work,
-        _scope: parallel::on_worker(move || {
-            NAME.set(parent.clone());
-            Box::new(Worker::start(workers.clone()))
-        }),
-    })
+fn leave(dir: &Path, name: &str, row: &impl serde::Serialize) {
+    fs::create_dir_all(dir).unwrap();
+    let file = format!("{}-{}.bin", std::process::id(), blake3::hash(name.as_bytes()));
+    fs::write(dir.join(file), bincode::serialize(row).unwrap()).unwrap();
 }
 
-pub fn test(name: &str) -> Option<impl Drop + use<>> {
+/// Tell the verifier that the running test fails for want of the run's pack.
+pub(crate) fn refuse(reason: &str) {
+    REFUSED.set(Some(reason.into()));
+    let test = NAME.with_borrow(Clone::clone);
+    if let Some(dir) = env::var_os(REFUSALS).filter(|_| !test.is_empty()) {
+        leave(Path::new(&dir), &test, &Refusal { test: test.clone(), reason: reason.into() });
+    }
+}
+
+fn start(name: &str, binary: fn(Digest) -> Binary) -> Named {
+    static HASH: LazyLock<Digest> = LazyLock::new(|| digest(&fs::read(env::current_exe().unwrap()).unwrap()));
+    NAME.set(name.into());
+    let recording = env::var_os(DIRECTORY).map(|dir| {
+        let work = Arc::new(Mutex::new(Work::default()));
+        Recording { dir: dir.into(), binary: binary(*HASH), worker: Some(Worker::start(work.clone())), work }
+    });
+    let workers = recording.as_ref().map(|r| r.work.clone());
+    let parent = name.to_owned();
+    let scope = parallel::on_worker(move || {
+        NAME.set(parent.clone());
+        Box::new(workers.clone().map(Worker::start))
+    });
+    Named { _recording: recording, _scope: scope }
+}
+
+pub fn test(name: &str) -> impl Sized + use<> {
     start(name, Binary::Harness)
 }
 
@@ -164,14 +181,16 @@ pub fn companion() -> PathBuf {
 
 pub fn simulator(exe: &str) -> std::process::Command {
     let mut cmd = std::process::Command::new(exe);
-    if active() {
-        NAME.with_borrow(|name| { cmd.env(PARENT, name); });
-    }
+    NAME.with_borrow(|name| {
+        if !name.is_empty() {
+            cmd.env(PARENT, name);
+        }
+    });
     cmd
 }
 
-pub fn child() -> Option<impl Drop> {
-    start(&env::var(PARENT).ok()?, Binary::Simulator)
+pub fn child() -> Option<impl Sized> {
+    Some(start(&env::var(PARENT).ok()?, Binary::Simulator))
 }
 
 /// Include the work of a test executable run with its own output directory.
@@ -190,14 +209,19 @@ fn capture<T>(build: impl FnOnce() -> T) -> (T, Evidence) {
     (value, CURRENT.replace(outer).unwrap().collect())
 }
 
-/// Retain the dependencies of a lazily built fixture for every consumer.
-pub struct Cached<T>(T, Option<Arc<Evidence>>);
+/// Retain the dependencies of a lazily built fixture for every consumer, and why it had no pack.
+pub struct Cached<T>(T, Option<Arc<Evidence>>, Option<String>);
 
 impl<T> Cached<T> {
     pub fn new(build: impl FnOnce() -> T) -> Self {
-        if !active() { return Self(build(), None) }
-        let (value, inputs) = capture(build);
-        Self(value, Some(Arc::new(inputs)))
+        let outer = REFUSED.take();
+        let (value, inputs) = if active() {
+            let (value, inputs) = capture(build);
+            (value, Some(Arc::new(inputs)))
+        } else {
+            (build(), None)
+        };
+        Self(value, inputs, REFUSED.replace(outer))
     }
 
     pub fn into_inner(self) -> T {
@@ -211,6 +235,9 @@ impl<T> Cached<T> {
                 local.fixtures.entry(Arc::as_ptr(inputs)).or_insert_with(|| inputs.clone());
             }
         });
+        if let Some(reason) = &self.2 {
+            refuse(reason);
+        }
         &self.0
     }
 }
@@ -362,6 +389,18 @@ pub fn read_dir(path: impl AsRef<Path>) -> io::Result<impl Iterator<Item = io::R
 #[cfg(all(test, feature = "lua"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_value_built_without_the_pack_refuses_each_consumer() {
+        let built = Cached::new(|| Cached::new(|| refuse("old game data")).get().to_owned());
+        assert_eq!(REFUSED.take(), None, "building asks for nobody");
+        for _ in 0..2 {
+            built.get();
+            assert_eq!(REFUSED.take().as_deref(), Some("old game data"));
+        }
+        Cached::new(|| ()).get();
+        assert_eq!(REFUSED.take(), None);
+    }
 
     #[test]
     fn restored_workers_inherit_boot_without_sibling_calls() {
