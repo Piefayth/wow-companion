@@ -104,6 +104,52 @@ fn base_probe_restores_the_supplied_commit_even_on_failure() -> anyhow::Result<(
 }
 
 #[test]
+fn a_passing_check_publishes_its_inventory_where_verify_reads_it() -> anyhow::Result<()> {
+    const NAME: &str = "a_passing_check_publishes_its_inventory_where_verify_reads_it";
+    const CHECKOUT: &str = "WC_TEST_DISPOSABLE_CHECKOUT";
+    let Some(dir) = std::env::var_os(CHECKOUT).map(std::path::PathBuf::from) else {
+        let tmp = tempfile::tempdir()?;
+        let (checkout, player) = (tmp.path().join("checkout"), tmp.path().join("player"));
+        for dir in [&checkout, &player] {
+            assert!(steps::run(Command::new("git").args(["init", "-q"]).arg(dir)));
+        }
+        fs::write(checkout.join("file"), "head")?;
+        for args in [&["add", "file"][..], &["commit", "-qm", "head"]] {
+            assert!(steps::run(Command::new("git").current_dir(&checkout)
+                .args(["-c", "user.email=test@example.org", "-c", "user.name=test"]).args(args)));
+        }
+        let tree = steps::commit(&checkout, "HEAD^{tree}");
+        // The player's checkout holds the inventories; without a valid one they stay in the checkout.
+        for (named, holder) in [(&player, &player), (&tmp.path().join("missing"), &checkout)] {
+            fs::write(checkout.join("file"), "head")?;
+            let out = Command::new(std::env::current_exe()?).args(["--exact", NAME, "--nocapture"])
+                .env(CHECKOUT, &checkout).env(steps::inventories::PLAYER, named).output()?;
+            assert!(out.status.success(), "{out:?}");
+            let trees = holder.join("target/verify/trees");
+            assert_eq!(fs::read_to_string(trees.join(&tree))?, "passed");
+            assert_eq!(fs::read_dir(trees)?.count(), 1);
+        }
+        return Ok(());
+    };
+    let trees = steps::inventories::directory(&dir);
+    fs::create_dir_all(&trees)?;
+    let receipt = trees.join("receipt");
+    let head = steps::commit(&dir, "HEAD");
+    let publish = |head: &str| steps::publish(&dir, head, &receipt, &trees);
+    publish(&head);
+    assert_eq!(fs::read_dir(&trees)?.count(), 0);
+    fs::write(&receipt, "another commit")?;
+    publish("another commit");
+    assert_eq!(fs::read_dir(&trees)?.count(), 0);
+    fs::write(&receipt, "passed")?;
+    publish(&head);
+    fs::write(dir.join("file"), "edited by a check")?;
+    fs::write(&receipt, "dirty")?;
+    publish(&head);
+    Ok(())
+}
+
+#[test]
 fn landed_steps_follow_all_changed_paths() {
     use serde_json::json;
     let plan = |changed: &[&str]| steps::plan(&json!({"request": "landed", "changed": changed}));
@@ -367,6 +413,7 @@ fn repository_impact() {
         let output = Command::new(env!("CARGO_BIN_EXE_wc-dev"))
             .current_dir(root)
             .env_remove("GITHUB_BASE_REF")
+            .env_remove(steps::inventories::PLAYER)
             .args(["impact", "--json"])
             .args(paths)
             .output()
@@ -457,7 +504,7 @@ fn repository_impact() {
     assert!(has(&catalog["tests"], "cargo test --workspace --locked --quiet"));
     assert!(has(&catalog["tests"], "cargo test --manifest-path crates/wc-dev/Cargo.toml --release --locked --quiet --test shipping"));
 
-    // A fresh clone has no orch inventory, even when the source checkout has one.
+    // A fresh clone has no orch inventory unless the player's checkout is named.
     let cold = tempfile::tempdir().unwrap();
     assert!(Command::new("git").args(["clone", "--quiet", "--shared", "--no-checkout"])
         .arg(&repo).arg(cold.path()).status().unwrap().success());

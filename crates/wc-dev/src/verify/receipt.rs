@@ -1,6 +1,10 @@
 //! Verification results for the orch driver and per-tree simulator test selection.
 use serde::{Deserialize, Serialize};
-use std::{collections::{BTreeMap, BTreeSet}, path::{Path, PathBuf}};
+use std::{collections::{BTreeMap, BTreeSet}, path::Path};
+
+#[path = "../../../../.orch/shared/inventories.rs"]
+mod inventories;
+pub use inventories::directory;
 
 pub const OUTPUT: &str = "WC_ORCH_VERIFY";
 pub type Digest = [u8; 32];
@@ -19,10 +23,6 @@ pub struct Receipt {
     pub refused: BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
     /// Checks without a failing test name and the suites that selected them. Lint runs alone.
     pub checks: BTreeMap<String, Vec<String>>,
-}
-
-pub fn directory(repo: &Path) -> PathBuf {
-    repo.join("target/verify/trees")
 }
 
 impl Receipt {

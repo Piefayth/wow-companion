@@ -1,10 +1,33 @@
-//! Plan Windows checks and deployments, and update the player's checkout.
+//! Plan Windows checks and deployments, publish test inventories and update the player's checkout.
+#[path = "../shared/inventories.rs"]
+pub mod inventories;
+
 use serde_json::{Value, json};
-use std::{env, path::Path, process::Command};
+use std::{env, fs, path::Path, process::Command};
 
 pub fn commit(dir: &Path, name: &str) -> String {
     let out = Command::new("git").current_dir(dir).args(["rev-parse", "--verify", name]).output().expect("git runs");
     String::from_utf8(out.stdout).expect("a commit id").trim().to_owned()
+}
+
+/// Whether `dir` has `head` checked out without edits to tracked files.
+pub fn clean_at(dir: &Path, head: &str) -> bool {
+    commit(dir, "HEAD") == head && run(Command::new("git").current_dir(dir).args(["diff", "--quiet", "HEAD", "--"]))
+}
+
+/// Publish a passing run's receipt in `trees` under the tree it checked. `wc-dev verify` writes
+/// none when nothing changed, and a checkout that a check dirtied does not speak for its tree.
+pub fn publish(dir: &Path, head: &str, receipt: &Path, trees: &Path) {
+    if !receipt.is_file() { return }
+    let published = if clean_at(dir, head) {
+        fs::rename(receipt, trees.join(commit(dir, "HEAD^{tree}")))
+    } else {
+        Err(std::io::Error::other(format!("the checks left the checkout different from {head}")))
+    };
+    if let Err(err) = published {
+        eprintln!("Test inventory not published: {err}");
+        let _ = fs::remove_file(receipt);
+    }
 }
 
 /// Run a comparison in orch's disposable checkout, even if a check dirtied tracked files.

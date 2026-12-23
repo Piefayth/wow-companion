@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::{Command, ExitCode};
 
 use serde_json::{Value, json};
-use steps::{commit, own, run};
+use steps::{commit, inventories, own, run};
 
 /// What a worker checks its change for, and a reviewer rejects it for.
 const BAR: &str = "bugs, out-of-scope additions (features, refactors, or test suites outside the \
@@ -34,7 +34,7 @@ has to be fixed is: ";
 
 /// The exit status that says the base fails too.
 const BASE_BROKEN: u8 = 3;
-/// Where `wc-dev verify` writes which tests failed, if this variable says so.
+/// Where `wc-dev verify` writes its test inventory and which tests failed, if this variable says so.
 const RECEIPT: &str = "WC_ORCH_VERIFY";
 
 fn main() -> ExitCode {
@@ -68,9 +68,8 @@ fn status(ok: bool) -> ExitCode {
 }
 
 fn player(step: fn(&Path, &Path) -> bool) -> ExitCode {
-    let checkout = env::var_os("WOW_COMPANION_CHECKOUT").map(std::path::PathBuf::from);
-    let Some(root) = checkout.filter(|dir| dir.is_absolute() && dir.join(".git").exists()) else {
-        eprintln!("Set WOW_COMPANION_CHECKOUT to the absolute path of the player's Git checkout");
+    let Some(root) = inventories::player() else {
+        eprintln!("Set {} to the absolute path of the player's Git checkout", inventories::PLAYER);
         return ExitCode::FAILURE;
     };
     status(step(&env::current_dir().expect("the landed checkout"), &root))
@@ -78,8 +77,7 @@ fn player(step: fn(&Path, &Path) -> bool) -> ExitCode {
 
 fn install(landed: &Path, root: &Path) -> bool {
     let target = commit(landed, "HEAD");
-    if target.is_empty() || commit(root, "HEAD") != target
-        || !run(Command::new("git").current_dir(root).args(["diff", "--quiet", "HEAD", "--"])) {
+    if target.is_empty() || !steps::clean_at(root, &target) {
         eprintln!("The player's checkout must be clean at {target} before installing addons");
         return false;
     }
@@ -105,8 +103,6 @@ fn check(step: &str) -> ExitCode {
     let dir = Path::new(".");
     let head = commit(dir, "HEAD");
     let base = commit(dir, "HEAD^");
-    let receipt = env::temp_dir().join(format!("verify-{}.json", std::process::id()));
-    let read = || std::fs::read(&receipt).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or(Value::Null);
     let lint = || wc_dev(&["lint"], None);
     let broken = if !tools() {
         steps::on_base(dir, &head, &base, || !tools())
@@ -116,8 +112,13 @@ fn check(step: &str) -> ExitCode {
     } else if !build() {
         steps::on_base(dir, &head, &base, || tools() && !build())
     } else {
+        let trees = inventories::directory(dir);
+        std::fs::create_dir_all(&trees).expect("a folder for test inventories");
+        // Beside the inventories, so publishing it is one rename.
+        let receipt = trees.join(format!("verify-{}.json", std::process::id()));
+        let read = || std::fs::read(&receipt).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or(Value::Null);
         if wc_dev(&["verify", "--changed", "--base", &base, "--head", &head], Some(&receipt)) {
-            let _ = std::fs::remove_file(&receipt);
+            steps::publish(dir, &head, &receipt, &trees);
             return ExitCode::SUCCESS;
         }
         let report = read();
