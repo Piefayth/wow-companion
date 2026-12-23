@@ -6,8 +6,7 @@
 //! - `hold <min> <max> <priority> <gate> <log>`: take a lease, keep it until the file `gate` exists.
 //! - `jobserver <log>` (as a compiler under `wc-tickets`): count the jobserver tokens it can take.
 //! - `touch <path>`: create `<path>` and exit immediately.
-//! - `detach-strict <program> <args...>`: call `wc_tickets::start_detached` and print its outcome.
-//! - `detach-fallback <program> <args...>`: call `wc_tickets::start_detached_or_in_job` and print its outcome.
+//! - `detach <program> <args...>`: call `wc_tickets::start_detached` and print its outcome.
 //! - `<program> <args...>` (as the next wrapper under `wc-tickets`): log the run into $WC_PROBE_LOGS.
 use std::{
     ffi::c_void,
@@ -122,19 +121,12 @@ fn main() {
             fs::write(&a[1], taken.to_string()).unwrap();
         }
         "touch" => fs::write(&a[1], "ok").unwrap(),
-        "detach-strict" => {
+        "detach" => {
             let rest: Vec<&str> = a[2..].iter().map(String::as_str).collect();
             match wc_tickets::start_detached(Path::new(&a[1]), &rest, &[]) {
                 Ok(()) => println!("ok"),
                 Err(wc_tickets::DetachError::CannotBreakAway) => println!("cannot-break-away"),
                 Err(wc_tickets::DetachError::Io(e)) => println!("io:{e}"),
-            }
-        }
-        "detach-fallback" => {
-            let rest: Vec<&str> = a[2..].iter().map(String::as_str).collect();
-            match wc_tickets::start_detached_or_in_job(Path::new(&a[1]), &rest, &[]) {
-                Ok(()) => println!("ok"),
-                Err(e) => println!("io:{e}"),
             }
         }
         // As the next wrapper: `<program> <args...>`, logged into $WC_PROBE_LOGS.

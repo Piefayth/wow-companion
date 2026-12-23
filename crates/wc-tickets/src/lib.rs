@@ -135,13 +135,6 @@ pub fn start_detached(program: &Path, args: &[&str], envs: &[(&str, &std::ffi::O
     win::spawn_detached(program, args, envs)
 }
 
-/// Start `program args` detached and holding none of the caller's handles, leaving the caller's
-/// job when allowed and falling back to running inside it otherwise. Only for a restartable helper
-/// (sccache) that is fine dying if a non-breakaway caller job ends.
-pub fn start_detached_or_in_job(program: &Path, args: &[&str], envs: &[(&str, &std::ffi::OsStr)]) -> io::Result<()> {
-    win::spawn_detached_or_in_job(program, args, envs)
-}
-
 /// The tickets a process holds, offered to its children as a jobserver.
 pub struct Exported {
     pub name: String,

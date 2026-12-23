@@ -414,7 +414,7 @@ const JOB_OBJECT_LIMIT_BREAKAWAY_OK: u32 = 0x0800;
 const JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK: u32 = 0x1000;
 const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x2000;
 
-/// Why starting a strictly detached child failed.
+/// Why starting a detached child failed.
 #[derive(Debug)]
 pub enum DetachError {
     /// A Windows job object containing the caller forbids breakaway, so the child was not run.
@@ -535,10 +535,14 @@ fn abort_suspended(process: &Owned) {
     let _ = wait(process.0, 5_000);
 }
 
-fn spawn_outside_job(cmd: &[u16], block: &[u16]) -> Result<(), DetachError> {
+/// Start `program args` with this environment plus `envs`, inheriting no handle at all (std's
+/// spawn hands the child every inheritable handle we hold, keeping a caller's output pipe open)
+/// and outside every Windows job object containing the caller.
+pub fn spawn_detached(program: &std::path::Path, args: &[&str], envs: &[(&str, &std::ffi::OsStr)]) -> Result<(), DetachError> {
+    let (cmd, block) = prepare_command(program, args, envs);
     // Start suspended with CREATE_BREAKAWAY_FROM_JOB so we can verify via IsProcessInJob that
     // the child did not stay trapped inside an outer nested job that forbids breakaway.
-    match create_process(cmd, block, DETACHED_BASE | CREATE_BREAKAWAY_FROM_JOB | CREATE_SUSPENDED) {
+    match create_process(&cmd, &block, DETACHED_BASE | CREATE_BREAKAWAY_FROM_JOB | CREATE_SUSPENDED) {
         Ok((process, thread)) => {
             let in_job = match process_in_job(process.0) {
                 Ok(v) => v,
@@ -569,28 +573,6 @@ fn spawn_outside_job(cmd: &[u16], block: &[u16]) -> Result<(), DetachError> {
     }
 }
 
-/// Start `program args` with this environment plus `envs`, inheriting no handle at all (std's
-/// spawn hands the child every inheritable handle we hold, keeping a caller's output pipe open)
-/// and outside every Windows job object containing the caller.
-pub fn spawn_detached(program: &std::path::Path, args: &[&str], envs: &[(&str, &std::ffi::OsStr)]) -> Result<(), DetachError> {
-    let (cmd, block) = prepare_command(program, args, envs);
-    spawn_outside_job(&cmd, &block)
-}
-
-/// Start `program args` detached and inheriting no handle, falling back to running inside the
-/// caller's job if breakaway is forbidden.
-pub fn spawn_detached_or_in_job(program: &std::path::Path, args: &[&str], envs: &[(&str, &std::ffi::OsStr)]) -> io::Result<()> {
-    let (cmd, block) = prepare_command(program, args, envs);
-    match spawn_outside_job(&cmd, &block) {
-        Ok(()) => Ok(()),
-        Err(DetachError::Io(e)) => Err(e),
-        Err(DetachError::CannotBreakAway) => {
-            create_process(&cmd, &block, DETACHED_BASE)?;
-            Ok(())
-        }
-    }
-}
-
 /// Wait up to `ms` for `handle` (a process) to be signalled; false if the time ran out.
 pub fn wait(handle: Handle, ms: u32) -> bool {
     // SAFETY: the handle is live for the call.
@@ -605,7 +587,7 @@ pub fn job() -> io::Result<Owned> {
 }
 
 /// A job object that kills every member if the runner dies, while still allowing intentional
-/// breakaway (shared daemons, breakaway tests).
+/// breakaway (`spawn_detached`).
 pub fn job_kill_on_close() -> io::Result<Owned> {
     let owned = job()?;
     let mut limits = ExtendedLimitInformation::default();

@@ -36,9 +36,6 @@ const PRIORITY_CLASS: u32 = 0x20;
 const PROCESS_MEMORY: u32 = 0x100;
 const JOB_MEMORY: u32 = 0x200;
 const KILL_ON_CLOSE: u32 = 0x2000;
-/// Lets a child started with CREATE_BREAKAWAY_FROM_JOB leave: only the shared
-/// compiler cache server does, so it outlives the build that started it.
-const BREAKAWAY_OK: u32 = 0x0800;
 pub const EXTENDED_LIMITS: u32 = 9;
 
 #[link(name = "kernel32")]
@@ -56,7 +53,7 @@ pub fn check(ok: i32) -> io::Result<()> {
 pub fn create(each: usize, total: Option<usize>) -> io::Result<OwnedHandle> {
     let limits = Extended {
         basic: Basic {
-            flags: PROCESS_MEMORY | PRIORITY_CLASS | KILL_ON_CLOSE | BREAKAWAY_OK | if total.is_some() { JOB_MEMORY } else { 0 },
+            flags: PROCESS_MEMORY | PRIORITY_CLASS | KILL_ON_CLOSE | if total.is_some() { JOB_MEMORY } else { 0 },
             priority: BELOW_NORMAL,
             ..Basic::default()
         },

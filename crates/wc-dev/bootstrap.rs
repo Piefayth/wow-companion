@@ -18,7 +18,7 @@ fn main() -> io::Result<()> {
     let installed_dev = live.join("wc-dev.exe");
     let installed_tickets = live.join("wc-tickets.exe");
     // Reuse the installed wc-dev when present so rebuilds get wc-tickets parallelism and the
-    // shared sccache across pool slots; fall back to bare `cargo -j 2` only on a cold checkout.
+    // shared compiler cache across pool slots; fall back to bare `cargo -j 2` only on a cold checkout.
     let status = if installed_dev.is_file() && installed_tickets.is_file() {
         std::process::Command::new(&installed_dev)
             .args([

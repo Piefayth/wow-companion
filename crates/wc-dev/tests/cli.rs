@@ -939,15 +939,16 @@ fn compiles_reach_the_shared_cache_behind_the_tickets() {
     let log = t.dir.join("sccache.log");
     fs::write(
         t.dir.join("sccache.cmd"),
-        format!("@echo off\r\nif \"%~1\"==\"--show-stats\" exit /b 0\r\necho %SCCACHE_DIR%^|%SCCACHE_BASEDIRS%>>\"{}\"\r\n%*\r\n", log.display()),
+        format!(
+            "@echo off\r\nif \"%~1\"==\"--start-server\" echo sccache: Listening on address 127.0.0.1:4321& exit /b 0\r\n\
+             echo %SCCACHE_DIR%^|%SCCACHE_BASEDIRS%^|%SCCACHE_SERVER_PORT%>>\"{}\"\r\n%*\r\n",
+            log.display()
+        ),
     )
     .unwrap();
     let mut path = std::ffi::OsString::from(t.dir.as_os_str());
     path.push(";");
     path.push(std::env::var_os("PATH").unwrap_or_default());
-    // The test owns the server port, so wc-dev finds "its" server already up.
-    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = server.local_addr().unwrap().port().to_string();
     for args in [&["cargo", "check", "--offline"][..], &["cargo", "check", "--offline", "-j", "2"], &["cargo", "bx", "--offline"], &["cargo", "b8", "--offline"]] {
         let _ = fs::remove_dir_all(dir.join("target"));
         let out = t
@@ -955,7 +956,6 @@ fn compiles_reach_the_shared_cache_behind_the_tickets() {
             .current_dir(&dir)
             .env("PATH", &path)
             .env("SYSTEMDRIVE", "Z:")
-            .env("SCCACHE_SERVER_PORT", &port)
             .env_remove("SCCACHE_DIR")
             .env_remove("CARGO_TARGET_DIR")
             .args(args)
@@ -966,4 +966,59 @@ fn compiles_reach_the_shared_cache_behind_the_tickets() {
     }
     let logged = fs::read_to_string(&log).expect("compiles reached sccache");
     assert!(logged.lines().all(|l| l.split('|').next().unwrap().ends_with(r":\wc-sccache")), "{logged}");
+    assert!(logged.lines().all(|l| l.ends_with("|4321")), "every compile uses the port the server was given: {logged}");
+}
+
+/// Two builds share the cache folder, each in a job that forbids breakaway and kills its members
+/// when it ends, as orch runs them: ending the first while rustc compiles for the second must not
+/// disturb the second.
+#[test]
+fn a_build_survives_the_end_of_the_one_before_it() {
+    let t = tickets("cache-owner", 4);
+    let package = |dir: &Path, manifest: &str, lib: &str| {
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("Cargo.toml"), format!("[package]\nname = \"{}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n{manifest}", dir.file_name().unwrap().to_str().unwrap())).unwrap();
+        fs::write(dir.join("src/lib.rs"), lib).unwrap();
+    };
+    let wait = "while !std::path::Path::new(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/gate\")).exists() { std::thread::sleep(std::time::Duration::from_millis(5)); }";
+    let up = "std::fs::write(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/up\"), \"\").unwrap();";
+    let (first, second) = (t.dir.join("first"), t.dir.join("second"));
+    package(&first, "[workspace]\n", "");
+    fs::write(first.join("build.rs"), format!("fn main() {{ {up} {wait} }}")).unwrap();
+    // The macro runs inside the second build's rustc and holds it there until its gate opens.
+    let hold = second.join("hold");
+    package(&hold, "[lib]\nproc-macro = true\n", &format!("#[proc_macro] pub fn hold(_: proc_macro::TokenStream) -> proc_macro::TokenStream {{ {up} {wait} Default::default() }}"));
+    package(&second, "[dependencies]\nhold = { path = \"hold\" }\n[workspace]\n", "hold::hold!();\n");
+    let start = |dir: &Path| {
+        let job = wc_tickets::Job::new(false, true).unwrap();
+        let mut cmd = t.cmd();
+        cmd.args(["cargo", "build", "--offline"])
+            .current_dir(dir)
+            .env("SCCACHE_DIR", t.dir.join("cache"))
+            // sccache compiles incremental crates in the client, not in its server.
+            .env("CARGO_INCREMENTAL", "0")
+            // Nor may they use the server of the build that runs this test.
+            .env_remove("SCCACHE_SERVER_PORT")
+            .env_remove("CARGO_TARGET_DIR")
+            .stdout(std::process::Stdio::null())
+            .stderr(fs::File::create(dir.join("log")).unwrap());
+        let child = wc_tickets::Job::spawn(&mut cmd, &[&job]).unwrap();
+        (job, child)
+    };
+    let until_up = |dir: &Path, build: &Path| {
+        let deadline = std::time::Instant::now() + PATIENCE;
+        while !dir.join("up").exists() {
+            assert!(std::time::Instant::now() < deadline, "{}", fs::read_to_string(build.join("log")).unwrap());
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    let (first_job, mut first_build) = start(&first);
+    until_up(&first, &first);
+    let (_second_job, mut second_build) = start(&second);
+    until_up(&hold, &second);
+    drop(first_job);
+    first_build.wait().unwrap();
+    fs::write(hold.join("gate"), "").unwrap();
+    let status = second_build.wait().unwrap();
+    assert!(status.success(), "{}", fs::read_to_string(second.join("log")).unwrap());
 }
