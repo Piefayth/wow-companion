@@ -8,10 +8,11 @@ use inputs::{Inputs, Repo};
 #[cfg(test)]
 mod tests;
 use crate::{
+    cargo_inputs,
     contain::{self, Stats},
     fresh,
     graph::Set,
-    rust, source,
+    source,
     suites::{
         self, AGENT, BINARY, CLIENT, COMPENDIUM_INT, DEV_PREFIX, LINT, MARKET, MCP_INT, NAV_CORE,
         NAV_PREFIX, NAV_TRAVEL, STREAM,
@@ -505,19 +506,10 @@ fn cargo_suite_digest(name: &str, inputs: &Inputs, env: &Environment, hasher: &F
 }
 
 fn companion_fresh() -> bool {
-    let Ok(roots) = rust::crate_roots(Path::new("Cargo.toml")) else {
+    let Ok(mut extra) = cargo_inputs::unlisted(Path::new(".")) else {
         return false;
     };
-    let mut extra = vec![PathBuf::from("Cargo.lock")];
-    for root in roots {
-        let base = Path::new(&root);
-        for top in ["Cargo.toml", "build.rs"] {
-            let f = base.join(top);
-            if f.is_file() {
-                extra.push(f);
-            }
-        }
-    }
+    extra.retain(|f| f.is_file());
     fresh::binary_fresh(Path::new(suites::COMPANION_PATH), Path::new("."), &extra)
 }
 

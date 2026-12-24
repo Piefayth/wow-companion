@@ -1,4 +1,5 @@
 use crate::{
+    cargo_inputs::normalize,
     graph::{Graph, Set, cycles},
     source,
 };
@@ -267,84 +268,6 @@ pub fn scan() -> Result<(Graph, Set)> {
     })
 }
 
-fn normalize_rel(path: &Path) -> String {
-    let mut prefix = String::new();
-    let mut rooted = false;
-    let mut parts = Vec::<String>::new();
-    for comp in path.components() {
-        match comp {
-            std::path::Component::Prefix(p) => {
-                prefix = p.as_os_str().to_string_lossy().replace('\\', "/");
-            }
-            std::path::Component::RootDir => rooted = true,
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                parts.pop();
-            }
-            std::path::Component::Normal(s) => parts.push(s.to_string_lossy().into_owned()),
-        }
-    }
-    let body = parts.join("/");
-    if !prefix.is_empty() {
-        if rooted {
-            format!("{prefix}/{body}")
-        } else {
-            format!("{prefix}{body}")
-        }
-    } else if rooted {
-        format!("/{body}")
-    } else {
-        body
-    }
-}
-
-/// Resolve the transitive Cargo `path` dependency roots for `manifest` (e.g. `Cargo.toml`
-/// returns the repo root plus `crates/pad`, `crates/voice`, and `crates/settings`). Skips `[dev-dependencies]`.
-pub fn crate_roots(manifest: &Path) -> Result<Set> {
-    crate_roots_with_dev(manifest, false)
-}
-
-/// Like `crate_roots`, optionally following `[dev-dependencies]` path deps (for test binaries).
-pub fn crate_roots_with_dev(manifest: &Path, include_dev: bool) -> Result<Set> {
-    let mut out = Set::new();
-    let mut queue = vec![manifest.to_path_buf()];
-    while let Some(toml) = queue.pop() {
-        let dir = toml.parent().unwrap_or_else(|| Path::new(""));
-        let rel = normalize_rel(dir);
-        if !out.insert(rel) {
-            continue;
-        }
-        let Ok(text) = source::read(&toml) else {
-            continue;
-        };
-        let mut active = false;
-        for raw in text.lines() {
-            let line = raw.split('#').next().unwrap().trim();
-            if line.is_empty() {
-                continue;
-            }
-            if let Some(sec) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-                let sec = sec.trim();
-                active = sec == "dependencies"
-                    || sec == "build-dependencies"
-                    || sec.ends_with(".dependencies")
-                    || sec.ends_with(".build-dependencies")
-                    || (include_dev
-                        && (sec == "dev-dependencies" || sec.ends_with(".dev-dependencies")));
-                continue;
-            }
-            if !active {
-                continue;
-            }
-            if let Some(m) = re!(r#"\bpath\s*=\s*"([^"]+)""#).captures(line) {
-                let dep = dir.join(&m[1]).join("Cargo.toml");
-                queue.push(dep);
-            }
-        }
-    }
-    Ok(out)
-}
-
 /// Follow out-of-line modules for ticket checks and targets with no recorded build yet.
 pub fn visit_target(repo: &Path, root: &str, test: bool, mut visit: impl FnMut(&Path, &str)) -> Result<()> {
     let module = re!(r#"((?:#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;"#);
@@ -367,7 +290,7 @@ pub fn visit_target(repo: &Path, root: &str, test: bool, mut visit: impl FnMut(&
                 continue;
             }
             if let Some(p) = path_attr.captures(&m[1]) {
-                queue.push(normalize_rel(&dir.join(&p[1])));
+                queue.push(normalize(&dir.join(&p[1])));
             } else {
                 queue.push(source::slash(&base.join(format!("{}.rs", &m[2]))));
                 queue.push(source::slash(&base.join(&m[2]).join("mod.rs")));
@@ -380,7 +303,7 @@ pub fn visit_target(repo: &Path, root: &str, test: bool, mut visit: impl FnMut(&
 pub fn includes(path: &Path, text: &str) -> impl Iterator<Item = String> {
     re!(r#"\binclude(?:_str|_bytes)?!\s*\(\s*"([^"]+)"\s*,?\s*\)"#)
         .captures_iter(text)
-        .map(move |cap| normalize_rel(&path.parent().unwrap().join(&cap[1])))
+        .map(move |cap| normalize(&path.parent().unwrap().join(&cap[1])))
 }
 
 /// Map every `include_str!` / `include_bytes!` target referenced under `src` (including tests)
@@ -408,10 +331,9 @@ pub fn included_files(src: &Path) -> Result<BTreeMap<String, Set>> {
 
 #[test]
 fn cargo_crate_roots_match_workspace_manifests() -> Result<()> {
+    use crate::cargo_inputs::crate_roots;
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let prev = std::env::current_dir()?;
-    // Parse directly from repo-relative manifests via a temporary path check.
-    let companion = crate_roots(&repo.join("Cargo.toml"))?;
+    let companion = crate_roots(&repo.join("Cargo.toml"), false)?;
     let has = |roots: &Set, suffix: &str| {
         roots
             .iter()
@@ -421,7 +343,7 @@ fn cargo_crate_roots_match_workspace_manifests() -> Result<()> {
     assert!(has(&companion, "crates/voice"));
     assert!(has(&companion, "crates/settings"));
     assert!(!has(&companion, "crates/setup"));
-    let setup = crate_roots(&repo.join("crates/setup/Cargo.toml"))?;
+    let setup = crate_roots(&repo.join("crates/setup/Cargo.toml"), false)?;
     assert!(has(&setup, "crates/setup"));
     assert!(has(&setup, "crates/pad"));
     assert!(has(&setup, "crates/settings"));
@@ -436,7 +358,6 @@ fn cargo_crate_roots_match_workspace_manifests() -> Result<()> {
     assert!(has_inc(".codex/config.toml", "mcp"));
     assert!(has_inc(".agents/plugins/wc/mcp_config.json", "mcp"));
     assert!(has_inc("tools/panel_contract.txt", "agent"));
-    let _ = prev;
     Ok(())
 }
 

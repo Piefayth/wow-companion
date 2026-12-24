@@ -78,7 +78,7 @@ fn player(step: fn(&Path, &Path) -> bool) -> ExitCode {
 fn install(landed: &Path, root: &Path) -> bool {
     let target = commit(landed, "HEAD");
     if target.is_empty() || !steps::clean_at(root, &target) {
-        eprintln!("The player's checkout must be clean at {target} before installing addons");
+        eprintln!("The player's checkout must be clean at {target} before installing");
         return false;
     }
     run(steps::wc_dev(root).arg("install"))
@@ -95,7 +95,7 @@ fn answer(question: &Value) -> Value {
         }
         Some("review") => json!({"prompt": format!("{REVIEW}{BAR}.\n{asked}")}),
         Some("check") => json!({"command": [own(), "check", question["step"]], "base_broken": BASE_BROKEN}),
-        _ => steps::plan(question),
+        _ => steps::plan(question, inventories::player().as_deref()),
     }
 }
 

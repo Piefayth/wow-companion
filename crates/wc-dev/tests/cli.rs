@@ -149,29 +149,67 @@ fn a_passing_check_publishes_its_inventory_where_verify_reads_it() -> anyhow::Re
     Ok(())
 }
 
+/// A player's checkout whose companion was built from two crates and a file of the driver's.
+fn built_checkout() -> tempfile::TempDir {
+    let temp = tempfile::tempdir().unwrap();
+    let player = temp.path().join("player checkout");
+    for (file, text) in [
+        ("Cargo.toml", "[dependencies]\nserde = \"1\"\n[target.'cfg(windows)'.dependencies]\npad = { path = \"crates/pad\" }\n[dev-dependencies]\nprobe = { path = \"crates/probe\" }\n"),
+        ("crates/pad/Cargo.toml", "[dependencies.inner]\npath = \"../inner\"\n"),
+        ("crates/inner/Cargo.toml", ""),
+    ] {
+        fs::create_dir_all(player.join(file).parent().unwrap()).unwrap();
+        fs::write(player.join(file), text).unwrap();
+    }
+    let built = player.join("target/companion");
+    fs::create_dir_all(&built).unwrap();
+    let escaped = |file: &str| player.join(file).display().to_string().replace(' ', "\\ ");
+    let inputs = ["src/main.rs", "src/mcp/bags.lua", r"crates\pad\src\lib.rs", "crates/inner/src/../../../.orch/shared/config.rs"];
+    fs::write(built.join("wow-companion.d"),
+        format!("{}: {}\n", escaped("target/companion/wow-companion.exe"), inputs.map(escaped).join(" "))).unwrap();
+    temp
+}
+
+const INSTALLED: [&str; 11] = ["addon/A/file.lua", "src/main.rs", "src/mcp/bags.lua", "crates/pad/src/lib.rs",
+    ".orch/shared/config.rs", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "crates/pad/Cargo.toml",
+    "crates/inner/Cargo.toml", "crates/inner/build.rs"];
+const NOT_INSTALLED: [&str; 9] = ["docs/a.md", "addons/a", "docs/addon/b", "docs/src/main.rs", "tests/a.rs",
+    ".orch/Cargo.toml", "crates/pad/Cargo.lock", "crates/probe/Cargo.toml", "crates/setup/src/main.rs"];
+
 #[test]
-fn landed_steps_follow_all_changed_paths() {
+fn landed_steps_install_what_the_addons_or_companion_are_built_from() {
     use serde_json::json;
-    let plan = |changed: &[&str]| steps::plan(&json!({"request": "landed", "changed": changed}));
+    let temp = built_checkout();
+    let player = temp.path().join("player checkout");
+    let plan = |changed: &[&str], player| steps::plan(&json!({"request": "landed", "changed": changed}), player);
     let checkout = json!({"name": "checkout", "needs": ["windows"]});
     let addons = json!({"name": "addons", "needs": ["windows"]});
-    assert_eq!(plan(&[]), json!({"steps": [checkout]}));
-    assert_eq!(plan(&["addons/a", "docs/addon/b"]), json!({"steps": [checkout]}));
-    assert_eq!(plan(&["src/main.rs", "addon/A/file.lua", "addon/B/b"]), json!({"steps": [checkout, addons]}));
+    assert_eq!(plan(&[], Some(&player)), json!({"steps": [checkout]}));
+    assert_eq!(plan(&NOT_INSTALLED, Some(&player)), json!({"steps": [checkout]}));
+    for path in INSTALLED {
+        assert_eq!(plan(&["docs/a.md", path], Some(&player)), json!({"steps": [checkout, addons]}), "{path}");
+    }
+    // With no build to compare with, the install makes one.
+    assert_eq!(plan(&["docs/a.md"], Some(temp.path())), json!({"steps": [checkout, addons]}));
 }
 
 #[test]
 fn addon_deployment_always_updates_the_checkout_and_selects_installs() {
     use serde_json::json;
     let driver = std::env::current_exe().unwrap();
-    assert_eq!(steps::plan(&json!({"request":"deployments"})),
+    let temp = built_checkout();
+    let player = temp.path().join("player checkout");
+    let plan = |question| steps::plan(&question, Some(&player));
+    assert_eq!(plan(json!({"request":"deployments"})),
         json!({"deployments":[{"name":"addon","needs":["windows"],"deployable":true}]}));
-    assert_eq!(steps::plan(&json!({"request":"status","name":"addon"})),
+    assert_eq!(plan(json!({"request":"status","name":"addon"})),
         json!({"command":[driver, "status"]}));
-    let deploy = |changed: &[&str]| steps::plan(&json!({"request":"deploy","name":"addon","changed":changed}));
+    let deploy = |changed: &[&str]| plan(json!({"request":"deploy","name":"addon","changed":changed}));
     assert_eq!(deploy(&[]), json!({"command":[driver, "deploy"]}));
-    assert_eq!(deploy(&["addons/a", "docs/addon/b"]), json!({"command":[driver, "check", "checkout"]}));
-    assert_eq!(deploy(&["src/main.rs", "addon/A/file.lua"]), json!({"command":[driver, "deploy"]}));
+    assert_eq!(deploy(&NOT_INSTALLED), json!({"command":[driver, "check", "checkout"]}));
+    for path in INSTALLED {
+        assert_eq!(deploy(&["docs/a.md", path]), json!({"command":[driver, "deploy"]}), "{path}");
+    }
 }
 
 #[test]

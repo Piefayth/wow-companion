@@ -1,28 +1,8 @@
 //! Cargo dep-info paths are relative to the producing workspace.
 //! A stale wc-dev must never select checks or issue verdicts.
-use anyhow::{Context, Result, bail};
+use crate::cargo_inputs::parse_dep_info;
+use anyhow::{Result, bail};
 use std::{fs, path::{Path, PathBuf}, time::SystemTime};
-
-/// A Makefile rule as Cargo writes dep-info: `targets: inputs`, spaces in paths escaped.
-pub fn parse_dep_info(text: &str) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
-    let line = text.lines().next().unwrap_or_default();
-    let split = line.find(": ").context("malformed dep-info")?;
-    let words = |s: &str| -> Vec<PathBuf> {
-        let mut out = Vec::new();
-        let mut word = String::new();
-        let mut chars = s.chars().peekable();
-        while let Some(c) = chars.next() {
-            match c {
-                '\\' if chars.peek() == Some(&' ') => word.push(chars.next().unwrap()),
-                ' ' => out.extend((!word.is_empty()).then(|| PathBuf::from(std::mem::take(&mut word)))),
-                _ => word.push(c),
-            }
-        }
-        out.extend((!word.is_empty()).then(|| PathBuf::from(word)));
-        out
-    };
-    Ok((words(&line[..split]), words(&line[split + 2..])))
-}
 
 pub fn inputs(dir: &Path, info: &str) -> Result<Vec<PathBuf>> {
     let (_, paths) = parse_dep_info(info)?;

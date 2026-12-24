@@ -14,6 +14,8 @@ macro_rules! re {
 mod addons;
 mod api;
 mod bindings;
+#[path = "../../../.orch/shared/cargo_inputs.rs"]
+mod cargo_inputs;
 mod clock;
 mod contain;
 mod coverage;

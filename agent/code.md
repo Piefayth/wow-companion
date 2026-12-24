@@ -8,8 +8,8 @@ Save dev rules in player/dev-profile.md. See CONTRIBUTING.md.
 
 Build only in a developer checkout. Install only authorized, committed changes
 from the main checkout. After landing, orch fast-forwards the player's
-checkout and rebuilds its tools. If anything under `addon/` changed, orch runs
-`wc-dev install` there, even with the game open. Reload the UI or restart the game
+checkout and rebuilds its tools. If anything under `addon/` or anything the companion
+is built from changed, orch runs `wc-dev install` there, even with the game open. Reload the UI or restart the game
 for new folders. The install asks the running companion to move to the new build
 once idle, keeping the conversation.
 

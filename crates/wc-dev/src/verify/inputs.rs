@@ -1,7 +1,7 @@
 //! Repository inputs for selection and pass records. Resolve targets without invoking Cargo.
 //! Only a successful build can supply compiler dependencies for a reusable pass.
 use super::{FileHasher, Scratch, hash_suite_inputs};
-use crate::{fresh, graph::Set, rust, source, suites::{
+use crate::{cargo_inputs, fresh, graph::Set, rust, source, suites::{
     self, CLI, COMPENDIUM_INT, DEV_UNIT, LINT, NAV_CORE, NAV_TRAVEL, NAVIGATION,
     SHIPPING, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_HARVEST,
     WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET,
@@ -162,7 +162,7 @@ impl Repo {
         let base = workspace(cmd);
         let mut files = Set::from([source::slash(&base.join("Cargo.lock"))]);
         if self.files.contains("rust-toolchain.toml") { files.insert("rust-toolchain.toml".into()); }
-        let dirs = rust::crate_roots_with_dev(&self.root.join(base).join("Cargo.toml"), cmd.starts_with("cargo test"))?
+        let dirs = cargo_inputs::crate_roots(&self.root.join(base).join("Cargo.toml"), cmd.starts_with("cargo test"))?
             .into_iter().map(|p| Path::new(&p).strip_prefix(&self.root).map(source::slash).unwrap_or(p)).collect::<Set>();
         for dir in &dirs {
             let dir = Path::new(&dir);

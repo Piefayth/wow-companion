@@ -1,9 +1,11 @@
 //! Plan Windows checks and deployments, publish test inventories and update the player's checkout.
+#[path = "../shared/cargo_inputs.rs"]
+mod cargo_inputs;
 #[path = "../shared/inventories.rs"]
 pub mod inventories;
 
 use serde_json::{Value, json};
-use std::{env, fs, path::Path, process::Command};
+use std::{collections::BTreeSet, env, fs, io, path::Path, process::Command};
 
 pub fn commit(dir: &Path, name: &str) -> String {
     let out = Command::new("git").current_dir(dir).args(["rev-parse", "--verify", name]).output().expect("git runs");
@@ -102,24 +104,45 @@ pub fn own() -> std::path::PathBuf {
     env::current_exe().expect("its own path")
 }
 
-pub fn plan(question: &Value) -> Value {
+/// The paths in the checkout `player` that its companion was last built from.
+fn companion(player: &Path) -> io::Result<BTreeSet<String>> {
+    const EXE: &str = "target/companion/wow-companion.exe";
+    let info = fs::read_to_string(player.join(EXE).with_extension("d"))?;
+    let (targets, inputs) = cargo_inputs::parse_dep_info(&info)?;
+    // Cargo's own spelling of the checkout, which its inputs share.
+    let root = targets.first().and_then(|exe| exe.ancestors().nth(Path::new(EXE).components().count()))
+        .ok_or_else(|| io::Error::other("dep-info names no companion"))?;
+    let below = |root: &Path, files: Vec<std::path::PathBuf>| {
+        let root = cargo_inputs::normalize(root) + "/";
+        files.into_iter().filter_map(move |file| cargo_inputs::normalize(&file).strip_prefix(&root).map(String::from))
+    };
+    Ok(below(root, inputs).chain(below(player, cargo_inputs::unlisted(player)?)).collect())
+}
+
+/// `player` is the player's checkout, whose last companion build says what the companion is built from.
+pub fn plan(question: &Value, player: Option<&Path>) -> Value {
     const NEEDS: [&str; 1] = ["windows"];
     const ADDON: &str = "addon";
     let step = |name: &str| json!({"name": name, "needs": NEEDS});
     let changed = || question["changed"].as_array().expect("changed paths");
-    let addons = || changed().iter().any(|p| p.as_str().is_some_and(|p| p.starts_with("addon/")));
+    // Without a readable build to compare with, the install makes one.
+    let install = || {
+        let paths = || changed().iter().map(|p| p.as_str().expect("a changed path"));
+        paths().any(|p| p.starts_with("addon/")) || !changed().is_empty()
+            && player.and_then(|dir| companion(dir).ok()).is_none_or(|inputs| paths().any(|p| inputs.contains(p)))
+    };
     match question["request"].as_str() {
         Some("plan") => json!({"steps": [step("lint"), step("tests")]}),
         Some("landed") => {
             let mut steps = vec![step("checkout")];
-            if addons() {
+            if install() {
                 steps.push(step("addons"));
             }
             json!({"steps": steps})
         }
         Some("deployments") => json!({"deployments": [{"name": ADDON, "needs": NEEDS, "deployable": true}]}),
         Some("deploy") if question["name"] == ADDON => {
-            if changed().is_empty() || addons() {
+            if changed().is_empty() || install() {
                 json!({"command": [own(), "deploy"]})
             } else {
                 json!({"command": [own(), "check", "checkout"]})

@@ -47,7 +47,7 @@
 //! The checkout's snapshot and the repository's refs, config and worktree list are compared
 //! after the run. A change there is reported, never taken for the plant's: the plant writes
 //! neither, and another process may have.
-use crate::{contain, fresh::parse_dep_info, source, suites};
+use crate::{cargo_inputs::parse_dep_info, contain, source, suites};
 use anyhow::{Context, Result, ensure};
 use rayon::prelude::*;
 use std::{
