@@ -157,7 +157,8 @@ fn mailbox() {
     g.fixture("letters");
     g.result("open", "o");
     g.fixture("mailbox");
-    g.fixture("agreement")
+    g.fixture("agreement");
+    g.fixture("waiting")
 }
 #[test]
 fn caller_permissions() {

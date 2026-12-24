@@ -23,8 +23,21 @@ function MK.chartHouse()
 	return Mk and (Mk.Open and Mk.Open() or Mk.Home())
 end
 function MK.invalidate() MK.home = nil end
+-- who the purchases made from a recipe's page are (WC.Trade's `by`)
+MK.BUYER = "recipe"
+-- a quote held for a recipe's page and not yet bought at, let go
+local function letGo()
+	local T = Src.Trade()
+	local b = T.Pending()
+	if b and b.by == MK.BUYER then T.CancelPurchase("left") end
+end
+local function setVisit(q)
+	local old = MK.visit
+	MK.visit = q
+	if old and old.amounts then letGo() end
+end
 function MK.clearVisit(keepPlace)
-	if not keepPlace or (MK.visit and MK.visit.place ~= keepPlace) then MK.visit = nil end
+	if not keepPlace or (MK.visit and MK.visit.place ~= keepPlace) then setVisit(nil) end
 end
 function MK.currentVisit() return MK.visit end
 function MK.isVisit(q) return q ~= nil and q == MK.visit end
@@ -34,20 +47,57 @@ function MK.visitStatus()
 end
 function MK.visitFor(place, item)
 	local q = MK.visit
-	if q and q.place == place and (not item or q.id == item) then
+	if q and q.id and q.place == place and (not item or q.id == item) then
 		return q, q.house, q.look
 	end
 end
--- Only the current visit can publish its dated observation.
-function MK.priceVisit(p, refresh)
+-- A recipe's page at the house: the listings of each material missing, asked for once (`asked`) and
+-- again only when a press changed them or the player asks. What came is Trade's to say. `amounts`:
+-- the units the player set to buy of a material, in place of what is missing.
+local function readMaterials(p, house, missing, refresh)
+	local T, q = Src.Trade(), MK.visit
+	if not (q and q.place == p and q.house == house) then
+		q = { place = p, house = house, asked = {}, amounts = {} }
+		setVisit(q)
+	elseif refresh then q.asked = {} end
+	for _, id in ipairs(missing) do
+		if not q.asked[id] then
+			q.asked[id] = true
+			local function again() if MK.visit == q then Store.dirty("list") end end
+			-- drawn again as the listings grow too old to buy from
+			local function expire()
+				local l = T.FreshItem(id)
+				if l then C_Timer.After(l.at + WC.ReadModel.FRESH + 1 - time(), again) end
+			end
+			if T.FreshItem(id) then expire() else T.LookItem(id, function() again() expire() end) end
+		end
+	end
+end
+function MK.readAgain()
+	local q = MK.visit
+	if q and q.asked then
+		q.asked = {}
+		Store.dirty("list")
+	end
+end
+-- the units of material id the next press buys (nil: what is missing); a quote for the units before is let go
+function MK.setAmount(id, units)
+	MK.visit.amounts[id] = units
+	letGo()
+	Store.dirty("list")
+end
+-- Only the current visit can publish its dated observation. missing: the items a recipe's page has
+-- to buy (nil for any other place).
+function MK.priceVisit(p, refresh, missing)
 	local t, Mk = Src.Trade(), Src.Market()
 	local id = p.kind == "thing" and tonumber(p.key:match("^item:(%d+)$")) or p.kind == "chart" and p.item
-	local house = id and t and t.LookItem and Mk and Mk.Open and Mk.Open()
+	local house = (id or missing) and t and t.LookItem and Mk and Mk.Open and Mk.Open()
 	local q = MK.visit
-	if not house or (p.house and p.house ~= house) then MK.visit = nil; return end
+	if not house or (p.house and p.house ~= house) then return setVisit(nil) end
+	if missing then return readMaterials(p, house, missing, refresh) end
 	if q and q.place == p and q.house == house and q.id == id and (not refresh or q.wait) then return end
 	q = { place = p, house = house, id = id, wait = true }
-	MK.visit = q
+	setVisit(q)
 	Store.dirty("list")
 	t.LookItem(id, function(l, why)
 		local M = Src.Market()
@@ -81,9 +131,9 @@ function MK.depth(house, id, version)
 	local open = Mk and Mk.Open and Mk.Open()
 	local look = open == house and trade and trade.FreshItem and trade.FreshItem(id)
 	local rows, units = {}, 0
-	local function add(each, n, variant)
+	local function add(each, n, variant, auction)
 		if each > 0 and n > 0 and (not version or version == variant) then
-			rows[#rows+1] = { each = each, units = n, variant = variant }
+			rows[#rows+1] = { each = each, units = n, variant = variant, auction = auction }
 			units = units + n
 		end
 	end
@@ -92,7 +142,7 @@ function MK.depth(house, id, version)
 	if current then
 		for _, r in ipairs(look.rows) do
 			if not r.mine and (look.commodity or r.auctionID) then
-				add(r.each, r.units, r.link and Mk.Version(r.link) or "")
+				add(r.each, r.units, r.link and Mk.Version(r.link) or "", r.auctionID)
 			end
 		end
 	elseif scan then
@@ -102,6 +152,7 @@ function MK.depth(house, id, version)
 	end
 	table.sort(rows, function(a,b) return a.each < b.each end)
 	return { rows = rows, units = units, house = house, current = current ~= nil and current ~= false,
+		commodity = current and look.commodity,
 		at = current or scan and scan.taken }
 end
 
@@ -317,6 +368,13 @@ MK.bus:On("ITEM_ARRIVED", function(ids)
 		if ok then MK.onItemArrived(id) end
 	end
 end)
+-- A press drops the listings it was made from. A material bought is asked for at what is missing now.
+MK.bus:On("AH_BOUGHT", function(id)
+	local q = MK.visit
+	if q and q.amounts then q.amounts[id] = nil end
+	MK.readAgain()
+end)
+MK.bus:On("AH_PRESS_FAILED", function(by) if by == MK.BUYER then MK.readAgain() end end)
 function MK.bankState()
 	if R.BankOpen() then return { open = true } end
 	local at = Store.book.banked and C.Checkpoint.Fetch(Store.book.banked, me())

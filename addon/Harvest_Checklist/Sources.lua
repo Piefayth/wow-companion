@@ -146,6 +146,7 @@ function S.ListedItems(pace)
 	return ids
 end
 function S.Trade() return WC and WC.Trade or nil end
+function S.Mail() return WC and WC.Mail or nil end
 function S.Loot() return WC and WC.LootData or nil end
 function S.Pages() return WC and WC.Pages or nil end
 

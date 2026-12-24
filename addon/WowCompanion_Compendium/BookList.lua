@@ -9,7 +9,7 @@ local Rows = WC.Kept("WowCompanionCompendium/BookList")
 Compendium.BookList = Rows
 local host = Rows.host
 local st = Rows._ or {
-	rowPool = {}, headPool = {}, boxes = {}, painted = {},
+	rowPool = {}, headPool = {}, boxes = {}, painted = {}, charges = {},
 	items = {}, stops = {}, slots = {}, slotOf = {}, lines = {}, runs = {},
 	sel = 1, vscroll = 0, total = 0,
 }
@@ -67,7 +67,20 @@ function Rows.ident(stop)
 	local i = st.stops[stop]
 	return i and S.Ident(st.items, i)
 end
+-- the hold on a row, its answer awaited (Style.Charge; the page's one hold). The charges are kept by
+-- row in the list's state: every painted row asks for its own, and the frame budget counts a field read
+-- on a frame as a game call
+local function setHold(b, hold, wait)
+	local charge = st.charges[b]
+	if not (hold or wait or charge) then return end
+	if not charge then
+		charge = S.Charge(b)
+		st.charges[b] = charge
+	end
+	charge:Set(hold, wait)
+end
 local function bindRow(b)
+	b.SetHold = setHold
 	b:SetScript("OnMouseDown",function(self,button)
 		if button=="RightButton" then
 			local r=self.entry
@@ -107,7 +120,7 @@ local function bindRow(b)
 	b:SetScript("OnDoubleClick", function(self, button)
 		if button ~= "LeftButton" or not WC.Mouse() or not self.stop then return end
 		local it, ent = self.entry, top()
-		if self.stop == st.sel and it and ent and Rows.ident(self.stop) == ent.cursor and it.kind == "thing" and it.dest and host then host.onOpen(it) end
+		if self.stop == st.sel and it and ent and Rows.ident(self.stop) == ent.cursor and it.kind == "thing" and it.dest and host then host.onOpenThing(it) end
 	end)
 end
 local function makeRow(i)
@@ -197,7 +210,8 @@ local function paintRow(b, it, s, lit)
 	end
 	-- an unseen thing (other players' claims alone): its name a little greyer, its icon fainter
 	local unseen = (it.unseen or (it.e and it.e.unseen)) and true or false
-	local fightOff = Row.Cant(it)
+	-- a thing keeps its words: only its verb says why it cannot act
+	local fightOff = it.kind ~= "thing" and Row.Cant(it)
 	local at = st.wordsAt
 	b.words = at and Rows.words(it, at.map, at.x, at.y)
 	local wordsRight
@@ -773,6 +787,8 @@ local function paintItem(it, s, nh, nr)
 	-- run; passive facts, multi-line rows, tiles and fields never (Style.Band, Style.FACT)
 	b.band:SetShown(not it.tile and it.kind ~= "field" and it.kind ~= "fact" and not b.under and s.h <= ROW_H and s.nth ~= nil and s.nth % 2 == 0)
 	paintRow(b, it, s, s.stop and s.stop == Rows.shownStop())
+	local hold = host and host.getHold()
+	setHold(b, hold and hold.ident == it.ident and hold or nil, it.action and it.action.wait)
 	b:Show()
 	local press = WC.Mouse() and s.stop and it.kind == "command" and Row.Action(it)
 	if host then host.pressSurface(b, press and WC.RowAction(it, press, it.ident) or nil, st.scroll, it.ident) end

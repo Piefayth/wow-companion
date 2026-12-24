@@ -700,7 +700,7 @@ function List.sectionsOf(key, links, variant)
 	if side == "instance" then return Zone.instanceSections(id) end
 	if side == "encounter" then return Zone.encounterSections(id) end
 	if side == "faction" then return Zone.factionSections(id) end
-	if side == "recipe" then return Recipe.recipeSections(id) end
+	if side == "recipe" then return Recipe.recipeSections(id, links and links.quote) end
 	if side == "credits" then return Loot.creditSections() end
 	if side == "questknown" then return Zone.questHowSections(id) end
 	if P.LEVEL_SIDE[side] then

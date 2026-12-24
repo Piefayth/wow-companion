@@ -317,26 +317,37 @@ local function purchase(x, house)
 		x.lots[#x.lots+1] = shop
 		filled = math.max(0, filled - shop.stack)
 	end
-	x.auction = filled
+	x.auction, x.auctionCost = filled, costs[filled]
 	x.estimate = x.lots ~= nil or filled > 0 and not depth.current
 end
 
-local function materialsCost(spell)
-	local recipes = prof().Recipes
-	local r, by = recipes and recipes[spell], {}
-	local out = { missing = 0, n = 0, each = {}, house = MK.chartHouse() }
+-- a recipe's materials, each once: the units it takes (count), in the bags (owned), in the mail
+-- (mailed) and still missing (need)
+local function materials(spell)
+	local recipes, mail = prof().Recipes, Src.Mail()
+	local r, by, each = recipes and recipes[spell], {}, {}
 	for i = 1, r and #r[3] or 0, 2 do
 		local id = r[3][i]
 		if not by[id] then
 			local held = WC.LiveValue.Held(id)
-			by[id] = { id = id, count = 0, owned = held and held.bags }
-			out.n = out.n + 1
-			out.each[out.n] = by[id]
+			by[id] = { id = id, count = 0, owned = held and held.bags, mailed = mail and mail.Waiting(id) or 0 }
+			each[#each+1] = by[id]
 		end
 		by[id].count = by[id].count + r[3][i+1]
 	end
-	for _, x in ipairs(out.each) do
-		x.need = x.owned and math.max(0, x.count - x.owned) or x.count
+	for _, x in ipairs(each) do x.need = math.max(0, x.count - (x.owned or 0) - x.mailed) end
+	return each
+end
+-- the items recipe spell still wants
+function Recipe.missing(spell)
+	local out = {}
+	for _, x in ipairs(materials(spell)) do if x.need > 0 then out[#out+1] = x.id end end
+	return out
+end
+local function materialsCost(spell)
+	local each = materials(spell)
+	local out = { missing = 0, n = #each, each = each, house = MK.chartHouse() }
+	for _, x in ipairs(each) do
 		purchase(x, out.house)
 		if x.cost and x.need > 0 then out.total = (out.total or 0) + x.cost end
 		out.missing = out.missing + x.short
@@ -459,7 +470,59 @@ function Recipe.learnItSection(spell)
 	if said then rows[#rows + 1] = { key = "learn:notice", note = said } end
 	return sec
 end
-function Recipe.makeItSection(spell)
+-- what n units cost at the house, nil when it has not so many or a vendor sells any of them for less
+local function houseCost(id, n, house)
+	local x = { id = id, need = n }
+	purchase(x, house)
+	return n > 0 and x.auction == n and x.auctionCost or nil
+end
+-- the longest a purchase's terms come to: a row and its button keep that room as listings arrive
+Recipe.TERMS_SAMPLE = "200 for " .. money(9999999)
+-- Buying a missing material (x, priced by purchase) on its row while visit has the house open: the
+-- row's words, its press, and how left and right change the units.
+local function buying(x, visit)
+	local T, id, d = Src.Trade(), x.id, x.depth
+	local function press(p)
+		p.hold, p.secure = WC.HOLD, true
+		return p
+	end
+	if T.LookingItem(id) or not C.Ready() then return "Reading listings", press { words = "Buy", cant = "Reading" } end
+	if not d.current then
+		return T.FailedItem(id) and "No answer" or "Not read", { words = "Check price", fn = MK.readAgain }
+	end
+	local shop = x.lots and "Vendor " .. money(x.cost - x.auctionCost) or nil
+	if x.auction == 0 then return shop or "None listed" end
+	-- a listing of an item sold one by one is bought alone, the cheapest first
+	local n, cost, auction = x.auction, x.auctionCost, nil
+	if not d.commodity then n, cost, auction = 1, d.rows[1].each, d.rows[1].auction
+	elseif visit.amounts[id] then
+		local set = houseCost(id, visit.amounts[id], visit.house)
+		if set then n, cost = visit.amounts[id], set end
+	end
+	local total = T.Quote(id, n, MK.BUYER) or cost
+	-- a purchase out: this row's keeps its terms until the answer, any other's is waited for
+	local out = T.Pending()
+	out = out and out.state ~= "priced" and out
+	local ours = out and out.by == MK.BUYER and out.id == id
+	if ours then n, total = out.n, out.total or out.expect end
+	local ok, why = T.CanBuy(id, n, total, nil, auction)
+	-- the house's throttle is the hold's to wait on (ready)
+	local cant = out and "Busy" or auction and not T.Listed(auction) and "Not listed" or not ok and why ~= "Busy" and why or nil
+	local words = ("%d for %s"):format(n, money(total))
+	return join(" · ", words, shop, x.short > 0 and ("%d short"):format(x.short) or nil), press {
+		words = "Buy " .. words, wait = ours or nil, cant = not ours and cant or nil, ready = T.Ready, reserve = T.Hold,
+		expect = table.concat({ visit.house, id, n, total, auction or "" }, ":"),
+		fn = function()
+			if auction then T.BuyListing(auction, total, id, MK.BUYER)
+			else T.Buy(id, n, nil, nil, true, total, MK.BUYER) end
+		end,
+	}, d.commodity and not out and function(dir)
+		if houseCost(id, n + dir, visit.house) then MK.setAmount(id, n + dir) end
+	end or nil
+end
+-- visit: the page's visit to the open house (MK.priceVisit), nil away from it: only there is a
+-- missing material bought from its row
+function Recipe.makeItSection(spell, visit)
 	local m = materialsCost(spell)
 	if m.n == 0 then return nil end
 	local rows = {}
@@ -473,10 +536,17 @@ function Recipe.makeItSection(spell)
 		for _, lot in ipairs(x.lots or {}) do
 			why[#why+1] = ("%s · %d for %s"):format(npcName(lot.npc), lot.stack, money(lot.lot))
 		end
-		local priceWords = x.need == 0 and "Ready" or x.cost and money(x.cost) or (x.unread and Fmt.PENDING or "Unpriced")
-		local right = ("%s/%d   %s"):format(x.owned or "?", x.count, priceWords)
-		if x.short > 0 then right = right .. (" · %d short"):format(x.short) end
-		rows[#rows+1] = itemRow(x.id, right, { whyLines = why })
+		local words, action, step
+		if x.need == 0 then words = x.mailed == 0 and "Ready" or nil
+		elseif visit then words, action, step = buying(x, visit)
+		else
+			words = join(" · ", x.cost and money(x.cost) or (x.unread and Fmt.PENDING or "Unpriced"),
+				x.short > 0 and ("%d short"):format(x.short) or nil)
+		end
+		local right = ("%s/%d   %s"):format(x.owned or "?", x.count,
+			join(" · ", x.mailed > 0 and ("%d in mail"):format(x.mailed) or nil, words))
+		rows[#rows+1] = itemRow(x.id, right, { whyLines = why, action = action, step = step, stepWords = step and "Amount",
+			rightSample = visit and x.need + x.mailed > 0 and ("%d/%d   %s"):format(x.count, x.count, Recipe.TERMS_SAMPLE) or nil })
 	end
 	rows[#rows+1] = { key = "make:total", note = materialsLine(m) }
 	local r = prof().Recipes and prof().Recipes[spell]
@@ -527,9 +597,9 @@ function Recipe.recipeHead(spell)
 	if C.Ready() and not FX.witnessOf(spell) then rows[2] = { key = "head:nobody", note = Recipe.NOBODY } end
 	return { label = group[1], right = "skill " .. Recipe.skillWords(spell), head = true, rows = rows }
 end
-function Recipe.recipeSections(spell)
+function Recipe.recipeSections(spell, visit)
 	local out = { Recipe.recipeHead(spell), Recipe.learnItSection(spell) }
-	out[#out + 1] = Recipe.makeItSection(spell)
+	out[#out + 1] = Recipe.makeItSection(spell, visit)
 	out[#out + 1] = Recipe.makesSection(spell)
 	out[#out + 1] = { part = "how-we-know", label = "How we know", right = "", how = true, rows = { { key = "how", kind = "door", name = "Who was seen making, knowing or teaching it",
 		right = "", icon = NOTE_ICON, dest = WC.Row.Place(P.thing("learnhow:" .. spell)) } } }

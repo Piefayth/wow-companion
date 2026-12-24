@@ -1,6 +1,7 @@
 use super::*;
 mod design;
 mod mail;
+mod materials;
 mod transactions;
 mod workbench;
 mod world;

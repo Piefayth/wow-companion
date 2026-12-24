@@ -22,7 +22,7 @@ addon code was answered). `C_Mail` is refused.
 
 **Live listings** (what the house lists now; a scan or Blizzard's hourly snapshot is a past
 moment). Our pages read the house as the player uses them (Sell's row under the cursor,
-a Buy page, Buy's shelves and Find), one query at a time, and what they read is kept:
+a Buy page, Buy's shelves and Find, a recipe page's missing materials), one query at a time, and what they read is kept:
 - `game_read` in `lua` mode with `WC.Trade.LiveText(itemID)` asks the house
   nothing: the newest look of that item at that house (default the house open, else the
   player's faction's), when it was read and how long ago, every unit the house listed, and its

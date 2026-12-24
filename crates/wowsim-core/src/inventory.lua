@@ -615,7 +615,7 @@ end
 function GetInboxItem(i,slot)
     local a=inbox[i] and inbox[i].items[slot]
     if a then
-        local it=items[a.id]
+        local it=items[a.id] or {} -- the item's data can still be unloaded
         return it.name,a.id,it.icon,a.count,it.quality,true
     end
 end

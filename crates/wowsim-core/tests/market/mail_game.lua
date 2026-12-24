@@ -21,11 +21,11 @@ end
 -- a part of the game or of ours this test does not exercise: any name on it is a function doing nothing
 local function quiet() return setmetatable({}, { __index = function() return function() end end }) end
 WowCompanionMarketDB = {}
-SAID, SENT = {}, {}
+SAID, SENT, BUS = {}, {}, {}
 WC = {
 	Say = function(s) SAID[#SAID + 1] = s end, Send = function(m) SENT[#SENT + 1] = m end, Problem = function() end,
 	Saved = function() end, Safely = function(_, f, ...) return f(...) end,
-	Module = function() return { On = function() end } end,
+	Module = function() return { On = function(_, event, fn) BUS[event] = fn end } end,
 	Style = quiet(), Use = function() end,
 	Market = { Open = function() return MARKET_OPEN end, Version = function(link) return link end },
 	House = { Here = function() return "Horde" end, Cut = function() return 0.05 end,
@@ -85,7 +85,7 @@ function GetInboxNumItems() return #INBOX, #INBOX end
 function GetInboxHeaderInfo(i)
 	local m = INBOX[i]
 	if not m then return end
-	return "pkg", "note", m.sender, m.subject, m.money, m.cod or 0, 3, itemCount(m), m.read == true, false, false, not m.system, m.gm == true
+	return "pkg", "note", m.sender, m.subject, m.money, m.cod or 0, m.days or 3, itemCount(m), m.read == true, false, false, not m.system, m.gm == true
 end
 -- unloaded: the game has not given the invoice yet (Blizzard's window guards an empty invoiceType)
 function GetInboxText(i)

@@ -74,8 +74,8 @@ pub(super) fn instrument(file: &str, code: &str) -> Result<String> {
                 "__wc.click(self, button) if WC.Mouse() and self.entry.kind == \"thing\" then return Rows.choose",
             ),
             (
-                "and it.dest and host then host.onOpen(it)",
-                "and it.dest and host then __wc.click(self, button, true) host.onOpen(it)",
+                "and it.dest and host then host.onOpenThing(it)",
+                "and it.dest and host then __wc.click(self, button, true) host.onOpenThing(it)",
             ),
         ],
         "WowCompanion/PageChrome.lua" => &[

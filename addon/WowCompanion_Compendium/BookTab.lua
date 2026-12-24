@@ -3,12 +3,12 @@
 -- One place fills the page at a time, and the places are a stack (Nav.lua): Home at the bottom;
 -- cross on a row pushes the place it names, circle pops one; nothing else changes depth.
 -- The page holds one Blizzard cursor stop. Up and down walk its rows. Left and right
--- walk tiles, change a filter or switch the preview. Cross acts or enters, circle goes
+-- walk tiles, change a row's amount or a filter, or switch the preview. Cross acts or enters, circle goes
 -- back, square guides and triangle opens More.
 -- With the mouse a door, a tile or a command is lit while the pointer is on it, the preview
 -- showing it, and one click goes in or acts; it is never selected. A record selects on one
--- click, stays lit and opens on two. Its preview offers Open, Guide me and Show on map where
--- available. Right-click opens More. A record under the pointer shows its tooltip and leaves the
+-- click, stays lit and opens on two. Its preview offers Open, its own press, Guide me and Show
+-- on map where available. Right-click opens More. A record under the pointer shows its tooltip and leaves the
 -- selection in place.
 -- Keep the visible order while coverage grows. Distances tick in place.
 local Compendium = WowCompanionCompendium
@@ -18,7 +18,7 @@ if not (WC.Window and WC.Window.AddTab) then return end
 local B, R, Src, Layers = C.Book, C.Game, C.Sources, C.BookLayers
 local S = WC.Style
 local Fmt, Store, FX, MK = C.BookFormat, C.BookStore, C.BookIndex, C.BookMarket
-local P, Item, List = C.BookPlaces, C.BookItemModel, C.BookListModel
+local P, Item, List, Recipe = C.BookPlaces, C.BookItemModel, C.BookListModel, C.BookRecipeModel
 local Map, GD = Compendium.BookMap, Compendium.BookGuide
 local Rows, Preview, Row = Compendium.BookList, Compendium.BookPreview, WC.Row
 local nav = Compendium.BookNav or WC.Nav.New(P.home())
@@ -177,15 +177,29 @@ local function header(ent)
 		nil, true, verbs, back)
 end
 
+local function open(it) UI.push(it.dest.place) end
+-- what a thing's row offers the mouse: its page, its amount one either way (before the press, whose
+-- words change width with it), and its press, greyed with why when it cannot act
+local function rowVerbs(it)
+	local verbs = {}
+	if it.dest then verbs[1] = { label = "Open", token = it.dest.place.id, run = function() open(it) end } end
+	if it.step then
+		verbs[#verbs + 1] = { label = "Fewer", token = it.ident, run = function() it.step(-1) end }
+		verbs[#verbs + 1] = { label = "More", token = it.ident, run = function() it.step(1) end }
+	end
+	if it.action then
+		local act = WC.RowAction(it, it.action)
+		if act.disabled and not it.action.wait then act.label = act.disabled end
+		verbs[#verbs + 1] = act
+	end
+	return verbs
+end
 -- The preview's Guide stays in the dock, whether its subject is a page or a row.
 local function dock(ent)
 	local over = Rows.overStop()
 	local it = not over and Rows.selectedItem() or nil
 	local ident = it and it.ident or ent.place.id
-	local verbs = {}
-	if it and it.kind == "thing" and it.dest then
-		verbs[1] = { label = "Open", token = it.dest.place.id, run = function() UI.cross.Plain(it) end }
-	end
+	local verbs = it and it.kind == "thing" and rowVerbs(it) or {}
 	local words, key, held = GD.label()
 	if words and not over then
 		verbs[#verbs + 1] = { label = words, token = key, run = function()
@@ -278,6 +292,9 @@ function UI.patch(keys)
 	return true
 end
 
+local function recipeOf(place)
+	return place.kind == "thing" and tonumber(place.key:match("^recipe:(%d+)$")) or nil
+end
 -- A refresh retires the previous quote, including when the house never answers.
 function UI.priceVisit(place, refresh)
 	if WC.InCombat() then
@@ -286,7 +303,8 @@ function UI.priceVisit(place, refresh)
 		return
 	end
 	UI.deferredQuote = nil
-	MK.priceVisit(place, refresh)
+	local spell = recipeOf(place)
+	MK.priceVisit(place, refresh, spell and Recipe.missing(spell))
 end
 WC.KeptEvents("WowCompanionCompendium/Price", "PLAYER_REGEN_ENABLED", function()
 	if UI.page and UI.page:IsVisible() and UI.deferredQuote == nav:Top().place then UI.priceVisit(UI.deferredQuote, true) end
@@ -327,7 +345,7 @@ local function modelFor(ent, pace)
 		local Pages = Src.Pages()
 		local canOpen = Pages and Pages.CanOpen
 		links = { quote = MK.currentVisit(), buy = canOpen and canOpen("buy", id), sell = canOpen and canOpen("selling", id) }
-	end
+	elseif recipeOf(ent.place) then links = { quote = MK.currentVisit() } end
 	return List.prepare(ent,links,UI.reader,pace)
 end
 
@@ -588,8 +606,8 @@ function host.rowOf(ident)
 	return Rows.paintedByIdent(ident)
 end
 UI.cross = UI.cross or WC.RowCross(UI, host)
--- the d-pad: up and down along the stops (Home's tiles by line), left and right sideways: a tile on
--- the same line, else the List's filter
+-- the d-pad: up and down along the stops (Home's tiles by line), left and right the row's amount,
+-- else a tile on the same line, else the List's filter
 function UI.move(dx, dy)
 	if nav:Top().place.kind == "map" then return Map.mapMove(dx, dy) end
 	if nav:Top().place.kind == "chart" then
@@ -604,6 +622,8 @@ function UI.move(dx, dy)
 		end
 		return UI.drawShown()
 	end
+	local it = dx ~= 0 and Rows.padItem()
+	if it and it.step then return it.step(dx) end
 	if Rows.move(dx, dy) or dy ~= 0 then return end
 	if UI.model and UI.model.chips then return UI.turnChip(dx) end
 	if Preview.isChartable() then
@@ -656,6 +676,13 @@ function UI.more(it, current)
 			if sub and Store.anchored(sub.placed) then
 				add("Guide me", function() GD.start(sub) end)
 			end
+		end
+		-- cross is the row's own press, held: its page is entered from here
+		if it and it.dest and it.action and it.action.hold then
+			add("Open", function()
+				local r = current()
+				if r then open(r) end
+			end)
 		end
 		local action = Item.tryOn(ent.place)
 		if action and not Row.Fight(action) then add(action.label, action.run) end
@@ -869,11 +896,16 @@ local function dockRows(width)
 		if open or it.kind == "thing" then
 			local map = it.map or it.zone
 			local canGuide = guide or it.e and it.map
-			local k = (open and 1 or 0) + (map and 2 or 0) + (canGuide and 4 or 0)
+			local buys = it.action and it.action.hold
+			local k = (open and 1 or 0) + (map and 2 or 0) + (canGuide and 4 or 0) + (buys and 8 or 0)
 			if not seen[k] then
 				seen[k] = true
 				local verbs = {}
 				if open then verbs[1] = { label = "Open" } end
+				-- the most a purchase's words come to, so the dock holds still as listings arrive
+				if buys then
+					for _, label in ipairs({ "Fewer", "More", "Buy " .. Recipe.TERMS_SAMPLE }) do verbs[#verbs + 1] = { label = label } end
+				end
 				if canGuide then verbs[#verbs + 1] = { label = "Stop guiding" } end
 				if map then verbs[#verbs + 1] = { label = "Show on map" } end
 				n = math.max(n, UI.dock:Rows(verbs, width))
@@ -1099,7 +1131,9 @@ function UI.bindPage(p)
 			local backWord = (clears and "Clear") or nav:BackName(P.name) or (FX.asked() and "Clear")
 			if backWord then out[#out + 1] = { "PAD2", backWord }
 			elseif not WC.InCombat() then out[#out + 1] = { "PAD2", "Close" } end
-			if UI.model and UI.model.chips then out[#out + 1] = { "DIRPADHORIZONTAL", "Kind" }
+			local it = Rows.padItem()
+			if it and it.step then out[#out + 1] = { "DIRPADHORIZONTAL", it.stepWords }
+			elseif UI.model and UI.model.chips then out[#out + 1] = { "DIRPADHORIZONTAL", "Kind" }
 			elseif Preview.isChartable() then out[#out + 1] = { "DIRPADHORIZONTAL", Preview.isMapView() and "Prices" or "Map" } end
 			return out
 		end,
@@ -1187,8 +1221,8 @@ function UI.bindPage(p)
 		setCircle()
 	end)
 	-- what the Market's reads, the trades and the bags say changes while the page is open (a scan, a
-	-- purchase, a post, an auction up or gone, what is carried): a Market list's rows and an item's
-	-- page say it, so the page again at the next tick
+	-- purchase and its steps, a post, an auction up or gone, what is carried, in the purse or in the mail): a Market
+	-- list's rows, an item's page and a recipe's say it, so the page again at the next tick
 	local function again() dirty() end
 	UI.bus = UI.bus or WC.Module("Compendium")
 	local bus = UI.bus
@@ -1202,12 +1236,15 @@ function UI.bindPage(p)
 		again()
 	end)
 	bus:On("AH_BOUGHT", again)
+	bus:On("AH_BUY", again)
+	bus:On("MAIL_CHANGED", again)
 	bus:On("AUCTION_POSTED", again)
 	UI.changes = UI.changes or CreateFrame("Frame")
 	local changes = UI.changes
 	changes:RegisterEvent("AUCTION_HOUSE_SHOW")
 	changes:RegisterEvent("AUCTION_HOUSE_CLOSED")
 	changes:RegisterEvent("BAG_UPDATE_DELAYED")
+	changes:RegisterEvent("PLAYER_MONEY")
 	changes:RegisterEvent("PLAYER_TARGET_CHANGED")
 	changes:RegisterEvent("OWNED_AUCTIONS_UPDATED")
 	changes:SetScript("OnEvent", function(_, event)
@@ -1240,6 +1277,8 @@ local function bindSubmodules()
 		onAttachSearch = function() UI.attachSearch() end,
 		onVerbMenu = function(entry, row) UI:VerbMenu(entry, row) end,
 		onOpen = function(entry) UI.cross.Plain(entry) end,
+		onOpenThing = open,
+		getHold = function() return UI.hold end,
 		pressSurface = function(b, action, viewport, ident) WC.RowPressSurface(UI, b, action, viewport, ident) end,
 	})
 	Preview.bind({

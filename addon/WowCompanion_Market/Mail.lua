@@ -664,11 +664,80 @@ function M.Letters()
 	return seen.letters, seen.more, seen.at, new and "new" or "snapshot"
 end
 
+-- Units bought at the house by item, whose letter no reading has shown yet. Only that letter ends the
+-- wait: the client opens a mailbox on the inbox it last held, and shows only part of a full one.
+local function coming()
+	local all = WowCompanionMarketDB.mailComing or {}
+	WowCompanionMarketDB.mailComing = all
+	all[me()] = all[me()] or {}
+	return all[me()]
+end
+local function await(id, units)
+	local wait = coming()
+	local n = (wait[id] or 0) + units
+	wait[id] = n > 0 and n or nil
+end
+WC.Module("Market/Mail"):On("AH_BOUGHT", function(id, units) await(id, units) end)
+-- a letter's units by item; nil while the game has not given every attachment
+local function attachments(m)
+	local units, left = {}, m.attached or 0
+	for slot = 1, left > 0 and ATTACHMENTS_MAX_RECEIVE or 0 do
+		local _, id, _, n = GetInboxItem(m.index, slot)
+		if id and n then units[id], left = (units[id] or 0) + n, left - 1 end
+	end
+	return left == 0 and units or nil
+end
+-- whether letter a, read before, can be letter b now: a letter's days and units only fall
+local function sameLetter(a, b)
+	if a.subject ~= b.subject or a.days < b.days then return false end
+	for id, n in pairs(b.units) do if (a.units and a.units[id] or 0) < n then return false end end
+	return true
+end
+-- the purchases' letters among those read (the house's, carrying items)
+local function purchases(letters)
+	local out = {}
+	for _, m in ipairs(letters) do
+		if m.houseKind == "invoice" and m.units and next(m.units) then out[#out + 1] = m end
+	end
+	table.sort(out, function(a, b) return a.days > b.days end)
+	return out
+end
+-- a reading's purchases against the last one's: a letter not there before is one awaited; one that
+-- newer mail pushed out of the part shown is awaited again
+local function settleLetters(seen, letters, more)
+	local before = purchases(seen and seen.letters or {})
+	for _, m in ipairs(purchases(letters)) do
+		local known
+		for i, old in ipairs(before) do
+			if sameLetter(old, m) then known = table.remove(before, i) break end
+		end
+		if not known then for id, n in pairs(m.units) do await(id, -n) end end
+	end
+	if seen and more > 0 and #letters + more > #seen.letters + seen.more then
+		for _, old in ipairs(before) do for id, n in pairs(old.units) do await(id, n) end end
+	end
+end
 local function keepReading()
 	local letters, more = envelopes()
 	if not letters or #letters ~= GetInboxNumItems() then return end
-	WowCompanionMarketDB.mailSeen = WowCompanionMarketDB.mailSeen or {}
-	WowCompanionMarketDB.mailSeen[me()] = { at = time(), letters = letters, more = more }
+	for _, m in ipairs(letters) do
+		m.units = attachments(m)
+		if not m.units then return end
+	end
+	local all = WowCompanionMarketDB.mailSeen or {}
+	WowCompanionMarketDB.mailSeen = all
+	settleLetters(all[me()], letters, more)
+	all[me()] = { at = time(), letters = letters, more = more }
+end
+-- Units of item id the mail holds for the player: in the letters last read (a COD's are not the
+-- player's until paid), and bought since with their letter not seen.
+function M.Waiting(id)
+	local seen = (WowCompanionMarketDB.mailSeen or {})[me()]
+	local n = coming()[id] or 0
+	for _, m in ipairs(seen and seen.letters or {}) do
+		if m.cod == 0 and m.units then n = n + (m.units[id] or 0) end
+	end
+	return n
 end
 
 WC.KeptEvents("Market/Mail", {
