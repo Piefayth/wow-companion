@@ -17,7 +17,7 @@ impl<'a> Session<'a> {
     }
 
     pub(super) fn command(&self) -> io::Result<Command> {
-        let copy = crate::restart::copy_aside(self.source, &format!("companion-{}", std::process::id()))?;
+        let copy = crate::restart::companion_copy(self.source)?;
         let mut command = Command::new(copy);
         platform::hide_window(&mut command)
             .env(SOURCE_EXE, self.source)

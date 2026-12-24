@@ -2,28 +2,22 @@
 //! idle, starts a fresh copy and exits once that copy is ready.
 
 mod build;
-pub(crate) use build::copy_aside;
+pub(crate) use build::{companion_copy, copy_aside};
+use build::restart_request;
 
 use std::{env, fs, io, path::{Path, PathBuf}, sync::atomic::Ordering, thread, time::{Duration, Instant}};
 use crate::lifecycle;
 use wow_companion_voice as voice;
 
-pub(crate) fn restart_request() -> io::Result<PathBuf> {
-    Ok(wow_companion_settings::made_dir()?.join("restart.request"))
-}
-
-/// A request an older release left (takeover, after migrating v0.6.4's records):
-/// it names no build of this one, so it would only spend a handover attempt.
-pub(crate) fn forget_request() -> io::Result<()> {
-    match fs::remove_file(restart_request()?) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-        result => result,
-    }
-}
-
+/// Written even with no companion serving: one still starting claims it, and a
+/// later start drops it (`companion_copy`).
 pub(crate) fn request_restart() -> io::Result<()> {
     fs::write(restart_request()?, "")?;
-    println!("asked the companion to restart onto the newest build once it is idle");
+    println!("{}", if lifecycle::serves_here() {
+        "asked the companion to restart onto the newest build once it is idle"
+    } else {
+        "no companion is running; the next one starts on the newest build"
+    });
     Ok(())
 }
 
@@ -63,7 +57,7 @@ pub(crate) fn run_from_copy() -> io::Result<Option<io::Result<()>>> {
     let source = env::current_exe()?;
     // earlier copies: whichever are not running can go
     clear_bin(None)?;
-    let copy = copy_aside(&source, &format!("companion-{}", std::process::id()))?;
+    let copy = companion_copy(&source)?;
     // Not waited on: a launcher that waited would itself be the running build,
     // holding the lock this exists to free. The copy inherits the console, so its
     // output still lands where the companion was started.
@@ -120,7 +114,7 @@ fn incompatible_candidate_leaves_the_incumbent_running() {
         let incumbent = lifecycle::Lifetime::from_identity(None).unwrap();
         let request = local.join("restart.request");
         fs::write(&request, "").unwrap();
-        let error = requests.claim(&request, || ready(&mut candidate, &flag, Duration::from_secs(5), &incumbent)).unwrap_err();
+        let error = requests.claim(&request, || ready(&mut candidate, &flag, Duration::from_secs(5), &incumbent, || true)).unwrap_err();
         assert!(error.to_string().contains("replacement exited"), "{error}");
         assert!(requests.claim(&request, || -> io::Result<()> { panic!("repeated a refused handover") }).unwrap().is_none());
         let output = candidate.wait_with_output().unwrap();
@@ -141,24 +135,35 @@ fn candidate() {
     assert!(!root.join("ready").exists());
 }
 
+/// Wait up to `timeout` for the candidate's flag, then take no new press and wait
+/// until `idle`: a held press ends when the player lets go. The candidate has to
+/// outlast that wait; if it does not, this companion listens again.
 /// A failed candidate must be gone before a later handover can release the mutex.
-fn ready(child: &mut std::process::Child, flag: &Path, timeout: Duration, lifetime: &lifecycle::Lifetime) -> io::Result<()> {
+fn ready(child: &mut std::process::Child, flag: &Path, timeout: Duration, lifetime: &lifecycle::Lifetime, idle: impl Fn() -> bool) -> io::Result<()> {
     let deadline = Instant::now() + timeout;
+    let mut deaf = false;
     let result = (|| loop {
         if let Some(status) = child.try_wait()? {
             return Err(io::Error::other(format!("replacement exited with {status}")));
         }
         if let Some(why) = lifetime.exit() { return Err(io::Error::other(why)); }
-        if Instant::now() >= deadline {
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "replacement did not become ready"));
+        if !deaf {
+            if Instant::now() >= deadline {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "replacement did not become ready"));
+            }
+            if flag.try_exists()? {
+                deaf = true;
+                voice::DEAF.store(true, Ordering::SeqCst);
+            }
         }
-        if flag.try_exists()? && !voice::HOLDING.load(Ordering::SeqCst) {
+        if deaf && idle() {
             fs::remove_file(flag)?;
             return Ok(());
         }
         thread::sleep(Duration::from_millis(100));
     })();
     if result.is_err() {
+        if deaf { voice::DEAF.store(false, Ordering::SeqCst); }
         if child.try_wait()?.is_none() {
             child.kill()?;
             child.wait()?;
@@ -176,9 +181,38 @@ fn late_replacement_cannot_inherit_a_later_handover() {
     let mut cmd = std::process::Command::new("python");
     cmd.args(["-I", "-c", "import time; time.sleep(10)"]);
     let mut child = wow_companion_settings::platform::hide_window(&mut cmd).spawn().unwrap();
-    assert_eq!(ready(&mut child, &flag, Duration::ZERO, &lifecycle::Lifetime::from_identity(None).unwrap()).unwrap_err().kind(), io::ErrorKind::TimedOut);
+    assert_eq!(ready(&mut child, &flag, Duration::ZERO, &lifecycle::Lifetime::from_identity(None).unwrap(), || true).unwrap_err().kind(), io::ErrorKind::TimedOut);
     assert!(child.try_wait().unwrap().is_some());
     assert!(!flag.exists());
+}
+
+#[cfg(test)]
+#[test]
+fn a_held_press_outlasts_the_deadline_and_a_lost_replacement() {
+    let flag = env::temp_dir().join(format!("wc-held-press-{}", std::process::id()));
+    let lifetime = lifecycle::Lifetime::from_identity(None).unwrap();
+    let timeout = Duration::from_millis(500);
+    let candidate = |seconds: u32| {
+        fs::write(&flag, "").unwrap();
+        let mut cmd = std::process::Command::new("python");
+        cmd.args(["-I", "-c", &format!("import time; time.sleep({seconds})")]);
+        wow_companion_settings::platform::hide_window(&mut cmd).spawn().unwrap()
+    };
+    let deaf = || voice::DEAF.load(Ordering::SeqCst);
+
+    let mut child = candidate(60);
+    let held = Instant::now();
+    let released = || { assert!(deaf(), "no new press while the old one ends"); held.elapsed() > timeout * 2 };
+    let result = ready(&mut child, &flag, timeout, &lifetime, released);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    result.unwrap();
+    assert!(held.elapsed() > timeout * 2 && deaf() && !flag.exists());
+
+    let mut child = candidate(1);
+    let error = ready(&mut child, &flag, timeout, &lifetime, || false).unwrap_err();
+    assert!(error.to_string().contains("replacement exited"), "{error}");
+    assert!(!deaf() && !flag.exists(), "the incumbent listens again");
 }
 
 #[derive(Default)]
@@ -188,9 +222,9 @@ pub(crate) struct Requests {
 
 impl Requests {
     /// The copy this one handed over to, ready to take the lock as this one exits.
-    pub(crate) fn replace(&mut self, lifetime: &lifecycle::Lifetime) -> Option<lifecycle::Instance> {
+    pub(crate) fn replace(&mut self, lifetime: &lifecycle::Lifetime, idle: fn() -> bool) -> Option<lifecycle::Instance> {
         let (Ok(request), Some(source)) = (restart_request(), env::var_os(wow_companion_settings::SOURCE_EXE)) else { return None };
-        self.claim(&request, || handover(Path::new(&source), lifetime)).unwrap_or_else(|err| {
+        self.claim(&request, || handover(Path::new(&source), lifetime, idle)).unwrap_or_else(|err| {
             eprintln!("restart failed, still running this build: {err}");
             None
         })
@@ -214,7 +248,7 @@ impl Requests {
     }
 }
 
-fn handover(source: &Path, lifetime: &lifecycle::Lifetime) -> io::Result<lifecycle::Instance> {
+fn handover(source: &Path, lifetime: &lifecycle::Lifetime, idle: fn() -> bool) -> io::Result<lifecycle::Instance> {
     let next = copy_aside(source, &format!("companion-next-{}", std::process::id()))?;
     println!("restarting onto the new build");
     // The candidate validates recovery before signalling from the mutex callback.
@@ -235,6 +269,6 @@ fn handover(source: &Path, lifetime: &lifecycle::Lifetime) -> io::Result<lifecyc
         child.wait()?;
         return Err(io::Error::other("the replacement's process could not be named"));
     };
-    ready(&mut child, &flag, Duration::from_secs(120), lifetime)?;
+    ready(&mut child, &flag, Duration::from_secs(120), lifetime, idle)?;
     Ok(next)
 }

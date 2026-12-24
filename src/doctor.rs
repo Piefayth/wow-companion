@@ -98,7 +98,8 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
             .unwrap_or_default();
         line(true, what, &format!("last: {last} ({})", log.display()));
     }
-    let pending = wow_companion_settings::made_dir().map(|dir| dir.join("restart.request").exists()).unwrap_or(false);
+    // with none running, a request is only what the next start drops
+    let pending = companion && wow_companion_settings::made_dir().map(|dir| dir.join("restart.request").exists()).unwrap_or(false);
     line(!pending, "restart", if pending { "a restart is waiting for the companion to go idle" } else { "none pending" });
     // every conversation line until the game has saved it, and every request's
     // state (src/ledger.rs); dictation only has no conversation, so no ledger

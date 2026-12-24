@@ -58,8 +58,8 @@ const PULSE: u8 = 160;
 // the closing pulse: softer than the opening one, so the two are told apart
 const PULSE_SOFT: u8 = 90;
 
-/// True while the talk button is held: a restart waits for the release, so no
-/// clip is cut off halfway.
+/// True while a press is recorded: every clean exit waits for the release, so
+/// no clip is cut off halfway.
 pub static HOLDING: AtomicBool = AtomicBool::new(false);
 /// The speech engine's mic is gone (unplugged, or a headset taken by a phone)
 /// until it is back; never with speech off, which opens no mic. The game shows
@@ -109,9 +109,9 @@ pub static ALERT: AtomicBool = AtomicBool::new(false);
 /// The companion has taken over and can read keys and serve typed requests.
 /// The configured speech engine may still be loading.
 pub static READY: AtomicBool = AtomicBool::new(false);
-/// Set by a companion handing over to a newer copy once that copy is listening:
-/// this one stops reading the keys, so a press is never handled twice, while its
-/// requests in flight finish.
+/// Set by a companion about to exit, or to hand over to a newer copy once that
+/// copy is listening: this one takes no new press (`admit`), so a press is never
+/// handled twice, while the one being held and its requests in flight finish.
 pub static DEAF: AtomicBool = AtomicBool::new(false);
 /// Paused by the player (the tray's "Pause listening"): the talk button does
 /// nothing until resumed. Its own flag, so a resume can never undo a hand-over's
@@ -267,6 +267,16 @@ fn begin_press(chord: Option<&str>, at: Instant, heard: &mut impl FnMut(Event) -
     heard(Event::Press(Some((picker.slot, at))))?;
     record();
     Ok(picker)
+}
+
+/// Take a new press, unless this companion is `DEAF`. The press is marked before
+/// `DEAF` is read, and whoever sets `DEAF` reads `HOLDING` after it: one always
+/// sees the other, so no press starts unseen by an exit.
+fn admit() -> bool {
+    HOLDING.store(true, Ordering::SeqCst);
+    let admitted = !DEAF.load(Ordering::SeqCst);
+    if !admitted { HOLDING.store(false, Ordering::SeqCst); }
+    admitted
 }
 
 fn end_press(heard: &mut impl FnMut(Event) -> io::Result<()>) {
@@ -739,7 +749,7 @@ pub fn listen(
             }
         }
         let held = |button: &pad::Button| down.contains(button);
-        if DEAF.load(Ordering::SeqCst) || PAUSED.load(Ordering::SeqCst) {
+        if PAUSED.load(Ordering::SeqCst) {
             if std::mem::take(&mut holding) {
                 if let Some(mic) = &microphone {
                     mic.end();
@@ -770,8 +780,11 @@ pub fn listen(
 
         match (held, holding) {
             (true, false) => {
+                if !admit() {
+                    blocked = true;
+                    return Ok(Some(changed));
+                }
                 pressed_at = Instant::now();
-                HOLDING.store(true, Ordering::SeqCst);
                 picker = begin_press(pick, pressed_at, &mut heard, || {
                     mic.start();
                     failed = !engine.start(mic.rate);
@@ -891,6 +904,20 @@ mod slot_tests {
         assert_eq!(select("none"), Some(("none".into(), true)));
         assert!(super::speech_change("streaming".into(), None, Some("streaming")).is_none());
         assert!(super::speech_change("streaming".into(), None, None).is_some());
+    }
+
+    #[test]
+    fn a_deaf_companion_keeps_the_held_press_and_takes_no_new_one() {
+        use super::{admit, end_press, Ordering, DEAF, HOLDING};
+        assert!(admit());
+        DEAF.store(true, Ordering::SeqCst);
+        assert!(HOLDING.load(Ordering::SeqCst), "the held press goes on");
+        end_press(&mut |_| Ok(()));
+        assert!(!admit());
+        assert!(!HOLDING.load(Ordering::SeqCst), "a refused press holds up no exit");
+        DEAF.store(false, Ordering::SeqCst);
+        assert!(admit(), "a hand-over that failed listens again");
+        end_press(&mut |_| Ok(()));
     }
 
     #[test]

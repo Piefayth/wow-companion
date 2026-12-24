@@ -77,7 +77,7 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 ## Install, update, uninstall
 
 - **Install** (SHIPS). Writes ~10 addons, 512 slot addons and bell sound files into the game's AddOns folder; a new install needs a full game restart.
-- **Update in place** (SHIPS). `wow-companion restart` moves to a new build without dropping a request.
+- **Update in place** (SHIPS). `wow-companion restart` moves the running companion to a new build without dropping a request: it waits until speech is finished and the talk button is released, and the old one stays if the new one does not come up. After an update from a checkout, `wc-dev install` asks for this itself, so only `/reload` is left to do; with no companion running, the next start uses the new build.
 - **Uninstall** (SHIPS). Removes our addon folders, their saved data in WTF, `%LOCALAPPDATA%\wow-companion`, and the autostart entry; agent-installed addons only if you ask. The release folder stays (`crates/settings/src/changes.rs`).
 
 ## Background behaviour

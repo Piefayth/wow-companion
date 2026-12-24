@@ -130,7 +130,8 @@ pub(crate) fn run(args: &[String]) -> io::Result<()> {
     Ok(())
 }
 
-/// Only speech that has not yet reached the ledger blocks a restart.
+/// Only speech that has not yet reached the ledger, and what is queued for the
+/// game, block an exit.
 fn idle() -> bool {
     !voice::HOLDING.load(Ordering::SeqCst)
         && voice::PENDING.load(Ordering::SeqCst) == 0
@@ -138,9 +139,9 @@ fn idle() -> bool {
         && channel::queued() == 0
 }
 
-/// How every clean exit ends: deaf to the pad, then everything already said
-/// handed to an agent, the agents still working left to the next companion,
-/// what is queued for the game sent, and nothing sent after.
+/// How every clean exit ends: deaf to new presses, then everything said, the
+/// press still held included, handed to an agent, the agents still working left
+/// to the next companion, what is queued for the game sent, and nothing sent after.
 fn wind_down() {
     voice::DEAF.store(true, Ordering::SeqCst);
     while !idle() {
@@ -180,7 +181,7 @@ fn watch(addons: &Path, lifetime: lifecycle::Lifetime) -> io::Result<()> {
                 println!("{}", if paused { "paused: the talk button does nothing until resumed" } else { "listening again" });
             }
             if let Some(reason) = lifetime.exit() { leave(reason); }
-            if idle() && let Some(next) = requests.replace(&lifetime) { leave(&lifecycle::handover(next)); }
+            if idle() && let Some(next) = requests.replace(&lifetime, idle) { leave(&lifecycle::handover(next)); }
             if last_clients_check.elapsed() < Duration::from_secs(5) {
                 continue;
             }

@@ -33,7 +33,8 @@ Loaded automatically when working on `src/`. See root `CLAUDE.md` for global rul
   `%LOCALAPPDATA%\wow-companion\companion.log`, `crash.log` (panics), `failures.log` (what
   fails without crashing; an agent run that failed, why, its files kept in `runs\failed\<job>\`, the newest 20).
 - **Never kill it.** For compatible builds, `wow-companion restart` waits for speech
-  to finish and buttons to be released. Each request starts one handover attempt.
+  to finish and buttons to be released. `wc-dev install` asks for it after each install.
+  Each request starts one handover attempt. A start drops the requests made before it.
   A refusal leaves the incumbent running. Resolve the logged error before asking again.
   On success the old copy leaves its agents running and exits. **A request outlives the copy that started it**
   (`src/runs.rs`). Killing it has wedged a Bluetooth headset's voice link.
@@ -128,7 +129,7 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
   to replay publications, clears, rings, reads and decisions through Link.
   Keep the companion and addons on the same protocol. Takeover rejects nonempty
   Mail without the publication header or ahead of the journal; v0.6.4's records
-  (unversioned) are migrated at takeover, its Mail, bells and restart request
+  (unversioned) are migrated at takeover, its Mail and bells
   cleared (`inbox::open`). To upgrade follow **Update** in README.md.
 - **SavedVariables** supply character, bars, chords, macros, spellbook, reach, steps
   run, addon errors and channel counts. A pending `look` resumes after the requested reload.

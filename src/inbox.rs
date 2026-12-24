@@ -328,8 +328,7 @@ fn open(disk: &mut Disk<'_>, agents: bool, runs: &[(u64, String, u32)], outlet: 
     let empty = Default::default();
     let issued = old.as_ref().map_or(&empty, |w| &w.actions);
     let (lines, queued) = ledger.open(agents, runs, issued, outlet)?;
-    let upgraded = backup.is_some();
-    if upgraded {
+    if backup.is_some() {
         // v0.6.4's inbox leaves with what only it explains: its rung bells (a
         // leftover sound spends a slot of the first load) and its Mail. The
         // inbox goes last, so a crash before it leaves the old inbox to migrate
@@ -342,17 +341,15 @@ fn open(disk: &mut Disk<'_>, agents: bool, runs: &[(u64, String, u32)], outlet: 
     if let Completion::Repair(err) = writer.step(disk, &[], |_| true)? {
         ledger::mailbox_problem(Some(err.to_string()));
     }
-    Ok(Opened { lines, queued, writer, upgraded })
+    Ok(Opened { lines, queued, writer })
 }
 
-/// What recovery hands takeover: the recovered lines and queued slots, the
-/// writer, and whether it migrated v0.6.4's records (takeover then clears what
-/// else of v0.6.4's only it can, its restart request).
+/// What recovery hands takeover: the recovered lines and queued slots, and the
+/// writer.
 pub(crate) struct Opened {
     pub(crate) lines: Vec<crate::message::Line>,
     pub(crate) queued: Vec<String>,
     pub(crate) writer: Writer,
-    pub(crate) upgraded: bool,
 }
 
 fn keep(writes: &Writes) -> io::Result<()> {
@@ -816,7 +813,6 @@ mod tests {
         // the first start after the upgrade: Link has saved no owner yet
         let opened = start().unwrap();
         assert!(opened.lines.is_empty() && opened.queued.is_empty());
-        assert!(opened.upgraded, "takeover is told, to clear v0.6.4's restart request");
         assert!(!bells::rung(&signals.join(bells::bell_name(0, 1))).unwrap(), "v0.6.4's rung bell is emptied");
         for (file, text) in [(&ledger, LEDGER), (&inbox, INBOX)] {
             assert_eq!(fs::read(file.with_extension("json.bak")).unwrap(), text.as_bytes());
@@ -836,7 +832,7 @@ mod tests {
         assert_eq!(json(&ledger)["account"]["id"], "Player-A");
         assert_eq!(json(&ledger)["next"][""], 6);
         let after = json(&ledger);
-        assert!(!start().unwrap().upgraded, "migrated once");
+        start().unwrap();
         let mut writes = kept(&inbox).unwrap().unwrap();
         let flat = Msg::new("panel").text("slot", "").int("rev", 1).int("page", 1)
             .int("job", 0).int("writer", 0).text("to", "item:1");

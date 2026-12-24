@@ -1,4 +1,4 @@
-//! Compile the watcher's game-exit path independently of the companion's wire and stream modules.
+//! Compile the watcher's launch and game-exit path independently of the companion's wire and stream modules.
 #![cfg(windows)]
 
 #[macro_use]
@@ -52,6 +52,30 @@ fn game_exit_uses_the_build_installed_during_play() -> io::Result<()> {
     assert_eq!(state["generation"], 1);
     assert!(link.join("Stream/00000001/Bank/00001.ttf").is_file());
     assert_eq!(fs::metadata(link.join("Signals/s-01.wav"))?.len(), 0);
+    Ok(())
+}
+
+#[test]
+fn a_start_answers_the_requests_made_before_it() -> io::Result<()> {
+    let data = tempfile::tempdir()?;
+    let request = data.path().join("restart.request");
+    let asked = Command::new(COMPANION).env(DATA_DIR, data.path()).arg("restart").output()?;
+    assert!(asked.status.success(), "{asked:?}");
+    assert!(String::from_utf8_lossy(&asked.stdout).contains("no companion is running"), "{asked:?}");
+    assert!(request.is_file(), "a companion still starting claims it");
+    let output = Command::new(env::current_exe()?).env(DATA_DIR, data.path()).current_dir(data.path())
+        .args(["--exact", "launch", "--ignored", "--nocapture"]).output()?;
+    assert!(output.status.success(), "{output:?}");
+    assert!(!request.try_exists()?, "the copy is the newest build already");
+    Ok(())
+}
+
+#[test]
+#[ignore = "spawned with an isolated data home by a_start_answers_the_requests_made_before_it"]
+fn launch() -> io::Result<()> {
+    assert_eq!(wow_companion_settings::resolve_dir()?.canonicalize()?, env::current_dir()?.canonicalize()?);
+    let command = session::Session::new(Path::new(COMPANION)).command()?;
+    assert!(Path::new(command.get_program()).is_file());
     Ok(())
 }
 

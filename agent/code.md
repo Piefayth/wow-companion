@@ -10,8 +10,8 @@ Build only in a developer checkout. Install only authorized, committed changes
 from the main checkout. After landing, orch fast-forwards the player's
 checkout and rebuilds its tools. If anything under `addon/` changed, orch runs
 `wc-dev install` there, even with the game open. Reload the UI or restart the game
-for new folders. Run `target/companion/wow-companion.exe restart` to switch the
-running companion while keeping the conversation.
+for new folders. The install asks the running companion to move to the new build
+once idle, keeping the conversation.
 
 A player's own PC-side program goes in `player/extensions/<name>/main.py`. The watcher
 starts each with `pythonw` beside the companion and restarts it if it exits. It must exit
