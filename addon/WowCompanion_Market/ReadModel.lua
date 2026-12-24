@@ -25,8 +25,9 @@
 -- for this visit.
 --
 -- look = { id, house, at, commodity, total (units listed), full (every row the house has was read),
---   rows = { { each, units, mine, owner (a seller's name, when the house gives one), owners (how many
---   sellers), and an item's auctionID, link, left, bid, minBid } ... } cheapest first, bids (an item's
+--   rows = { { each, units, mine (no other seller's among them: a commodity's units are split by
+--   seller, an item's row is ownRow's), owner (a seller's name, when the house gives one), owners (how
+--   many sellers), and an item's auctionID, link, left, bid, minBid } ... } cheapest first, bids (an item's
 --   auctions with no buyout: { auctionID, link, left, units, bid (the high bid, nil with none), minBid
 --   (the least the next bid may be), bidder, mine, owner } ... }, least next bid first }
 --
@@ -65,6 +66,14 @@ end
 -- the maximum age of a book used to review a trade.
 R.ANSWER, R.WAIT, R.FRESH = 5, 10, 60
 local LOOK_ROWS = 15
+
+-- Whether an item's row is the player's (or their account's) alone, as Blizzard's window decides it
+-- (AuctionHouseUtil.IsOwnedAuction). Like auctions are one row whoever sells them, and the house does
+-- not say how many of a mixed row are the player's: it is a competitor's row, all its units counted.
+local function ownRow(r)
+	return #r.owners == 1 and (r.containsOwnerItem or r.containsAccountItem)
+		or #r.owners == 2 and r.containsOwnerItem and r.containsAccountItem
+end
 
 -- what a look of an item key is kept as: the item ID, or "id:suffix" for a random suffix's version
 -- (Forever's only versions, Market.lua's scans). A key's level is the item's own, in the game's key by
@@ -598,24 +607,25 @@ function R.New(g)
 				total = g.ah.GetItemSearchResultsQuantity(a), incomplete = not n or nil }
 			for i = 1, n or 0 do
 				local r = g.ah.GetItemSearchResultInfo(a, i)
+				local mine = r and ownRow(r)
 				if r and r.auctionID then
 					listed[r.auctionID] = { id = id, as = listAs, link = r.itemLink, buyout = (r.buyoutAmount or 0) > 0 and r.buyoutAmount or nil,
-						minBid = r.minBid, mine = r.containsOwnerItem, bidder = r.bidder }
+						minBid = r.minBid, mine = mine, bidder = r.bidder }
 				end
 				-- an auction with no buyout: a bid is the only way to it (Blizzard's bid frame)
 				if not (r and r.auctionID and r.quantity and r.quantity > 0 and ((r.buyoutAmount or 0) > 0 or r.minBid)) then
 					l.incomplete = true
 				elseif (r.buyoutAmount or 0) == 0 then
 					l.bids[#l.bids + 1] = { auctionID = r.auctionID, link = r.itemLink, left = r.timeLeft, units = r.quantity,
-						bid = r.bidAmount, minBid = r.minBid, bidder = r.bidder, mine = r.containsOwnerItem or false,
-						owner = r.owners and r.owners[1] }
+						bid = r.bidAmount, minBid = r.minBid, bidder = r.bidder, mine = mine,
+						owner = r.owners[1] }
 				else
 					-- one row is a group of like auctions: buyoutAmount is one auction's price and
 					-- quantity how many there are (measured 12-02: 3 at 2g19s18c read 21918 / 3)
 					l.rows[#l.rows + 1] = { each = r.buyoutAmount, units = r.quantity,
-						mine = r.containsOwnerItem or false, auctionID = r.auctionID, link = r.itemLink,
+						mine = mine, auctionID = r.auctionID, link = r.itemLink,
 						left = r.timeLeft, bid = r.bidAmount, minBid = r.minBid, bidder = r.bidder,
-						owner = r.owners and r.owners[1], owners = r.totalNumberOfOwners }
+						owner = r.owners[1], owners = r.totalNumberOfOwners }
 				end
 			end
 			table.sort(l.rows, function(x, y) return x.each < y.each end)

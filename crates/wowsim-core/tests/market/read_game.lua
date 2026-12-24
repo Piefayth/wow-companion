@@ -46,6 +46,7 @@ function ah.GetNumItemSearchResults(key) return #answered(key) end
 function ah.GetItemSearchResultInfo(key, i)
 	local r = answered(key)[i]
 	return { buyoutAmount = r[1] ~= 0 and r[1] or nil, quantity = 1, auctionID = i, minBid = r[3], bidAmount = r[4],
+		owners = r.owners or { "Trader" }, containsOwnerItem = r.own or false, containsAccountItem = r.account or false,
 		itemLink = r[2] and ("item:%d:suffix%d"):format(key.itemID, r[2]) or ("item:%d"):format(key.itemID) }
 end
 function ah.HasFullItemSearchResults(key)

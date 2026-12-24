@@ -194,6 +194,26 @@ mixed = {{units=2, each=8}, {units=4, each=12}}
 assert(same({order(mixed, 5, 10)},{4, 40, 2}))
 assert(same({order(mixed, 1, 10)},{4, 8, 1}))
 assert(mine(rows) == 6)
+-- An item's row is the player's only with no other seller in it, for a buyout and a bid alike
+S = reader()
+S.look(20)
+S.listings(20, {
+	{100, owners={"Me", "Grukk"}, own=true},
+	{110, owners={"Me"}, own=true},
+	{120, owners={"Alt"}, account=true},
+	{130, owners={"Me", "Alt"}, own=true, account=true},
+	{140, owners={"Me", "Alt", "Grukk"}, own=true, account=true},
+	{150, owners={"Grukk"}},
+	{0, nil, 50, owners={"Me", "Grukk"}, own=true},
+	{0, nil, 60, owners={"Me"}, own=true},
+}, true)
+S.answer("ITEM_SEARCH_RESULTS_UPDATED", {itemID=20})
+read = S.m.FreshItem(20)
+assert(same(column(read.rows,"mine"),{false,true,true,true,false,false}))
+assert(same(column(read.bids,"mine"),{false,true}))
+for _, list in ipairs({read.rows, read.bids}) do
+	for _, r in ipairs(list) do assert(S.m.Listed(r.auctionID).mine == r.mine) end
+end
 for _, old_answer in ipairs({"late", "timeout"}) do
 	S = reader()
 	first = S.look(2589)

@@ -26,9 +26,10 @@ a Buy page, Buy's shelves and Find), one query at a time, and what they read is 
 - `game_read` in `lua` mode with `WC.Trade.LiveText(itemID)` asks the house
   nothing: the newest look of that item at that house (default the house open, else the
   player's faction's), when it was read and how long ago, every unit the house listed, and its
-  15 cheapest price levels as read (`3s10c x20`: each, in coins, and units; the player's own marked
-  `(ours)`; a deep ladder is read a few batches deep, `full` false in the table); then what this visit's
-  browses saw of it (units up, the cheapest each); "never read by our pages" when neither.
+  15 cheapest price levels as read (`3s10c x20`: each, in coins, and units; what only the player or
+  their account sells marked `(ours)`, never an item's row with other sellers in it; a deep ladder is read a few
+  batches deep, `full` false in the table); then what this visit's browses saw of it (units up,
+  the cheapest each); "never read by our pages" when neither.
   A look is dropped once a purchase, post or cancel of ours changed that item's listings.
 - `game_read` with `mode:"look"` and `items` (1-12 IDs) has Market read those
   items at the house now and prints the same text for each when its read has ended, with why

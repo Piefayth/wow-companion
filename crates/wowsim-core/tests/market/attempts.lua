@@ -87,7 +87,7 @@ if WAY == "control" then
 	-- A search in this visit fixes the bid's item and price. Only the house's answer records it.
 	do
 		local t, ah = WC.Trade, C_AuctionHouse
-		local row = { auctionID = 77, itemLink = "item:25", quantity = 1, minBid = 80, buyoutAmount = 120 }
+		local row = { auctionID = 77, itemLink = "item:25", quantity = 1, minBid = 80, buyoutAmount = 120, owners = { "Grukk" } }
 		ah.GetNumItemSearchResults = function() return 1 end
 		ah.GetItemSearchResultsQuantity = ah.GetNumItemSearchResults
 		ah.GetItemSearchResultInfo = function() return row end
@@ -169,6 +169,18 @@ if WAY == "control" then
 			if r.ev == "bought" and (r.auction == 78 or r.auction == 79) then n, spent = n + r.units, spent + r.total end
 		end
 		assert(n == 3 and spent == 360)
+		-- A row of the player's auction and another seller's is bought and bid on; one only the player's is not
+		row = { auctionID = 80, itemLink = "item:25", quantity = 2, minBid = 80, buyoutAmount = 120,
+			owners = { UnitName("player"), "Grukk" }, totalNumberOfOwners = 2, containsOwnerItem = true, containsAccountItem = false }
+		read()
+		price, buys, why = t.BidQuote(80, 100, 25)
+		assert(price == 100 and not buys and not why)
+		one(80)
+		row.quantity, row.owners, row.totalNumberOfOwners = 1, { (UnitName("player")) }, 1
+		read()
+		assert(select(3, t.BidQuote(80, 100, 25)) == "Yours" and select(3, t.BidQuote(80, 120, 25)) == "Yours")
+		WC.Press("Buy", t.BuyListing, 80, 120, 25, 42)
+		assert(not t.Pending(), "the player's own auction bought")
 		fresh()
 	end
 	do
