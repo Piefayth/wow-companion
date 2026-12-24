@@ -2428,6 +2428,28 @@ fn pack() -> io::Result<()> {
     Ok(())
 }
 
+/// The names and required levels an installed pack gives, by item; empty without one.
+pub(crate) fn packed(addons: &Path) -> io::Result<HashMap<u32, (String, Option<i64>)>> {
+    let text = match fs::read_to_string(addons.join("WowCompanion_Items").join("Data.lua")) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(HashMap::new()),
+        text => text?,
+    };
+    let bad = |line: &str| io::Error::new(io::ErrorKind::InvalidData, format!("invalid item pack line: {line:?}"));
+    let (_, body) = text.split_once("[==[").ok_or_else(|| bad("no data"))?;
+    let (body, _) = body.split_once("]==]").ok_or_else(|| bad("no end"))?;
+    body.lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            let mut fields = line.split('\t');
+            let id = fields.next().and_then(|id| id.parse().ok());
+            match (id, fields.next(), fields.next(), fields.next()) {
+                (Some(id), Some(name), Some(_), Some(level)) => Ok((id, (name.to_owned(), level.parse().ok()))),
+                _ => Err(bad(line)),
+            }
+        })
+        .collect()
+}
+
 // --- CLI (`wow-companion items ...`) ---------------------------------------------------------
 
 pub(crate) fn command(args: &[String]) -> io::Result<()> {

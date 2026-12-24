@@ -354,6 +354,7 @@ local function finish(scan)
 	end
 	record(scan, prev, function()
 		table.insert(db.scans, scan)
+		if db.catalogues then db.catalogues[scan.house] = nil end
 		local mine = 0
 		for i = #db.scans, 1, -1 do
 			if db.scans[i].house == scan.house then
@@ -704,9 +705,7 @@ local function auctionRule()
 	return db.auction
 end
 
--- Sales.lua uses the same catalogue row. Trade adds the live search
--- methods once at login, so the namespace stays put across file reloads.
-local CATALOGUE_ROW = "^(%d+)\t(%d+)\t(%d*)$"
+-- Trade adds the live search methods once at login, so the namespace stays put across file reloads.
 WC.Market = WC.Market or {}
 local M = WC.Market
 M.MIN_DAYS = 1
@@ -754,23 +753,46 @@ function M.Latest(h, own)
 	return best
 end
 M.CatalogueView = historyOf
--- A local scan never inherits a snapshot's stock.
-function M.CatalogueSeed(h, scan)
-	local a = api(h)
-	if a and a.scan == scan and a.catalogue and a.catalogue.format == CATALOGUE_ROW then return a.catalogue end
-end
-function M.CatalogueBlock(h, bytes, stop)
-	local rows = {}
+-- A scan's prepared catalogue, one a house and gone with the house's next scan:
+-- { scan (the ID of the scan it was made from), format, own, blocks, orders }.
+-- blocks: the encoded rows of what it has up, by ID: id, up, low, normal, perDay, and the level and name
+-- the orders were made by (empty: none).
+-- orders: the IDs of each of the Counter's sorted orders.
+-- own: the game's own newest read when the measures were worked out (0: none): they hold for that
+-- history alone. Sales.lua brings a snapshot's beside it (src/auctions.rs); KeepCatalogue saves an own
+-- scan's, apart from the scan (the PC archives scans whole).
+local CATALOGUE_ROW = "(%d+)\t(%d+)\t(%d*)\t(%d*)\t([^\t]*)\t(%d*)\t([^\n]*)"
+local function ownNewest(h)
 	local view = historyOf(h)
-	for line in inflate(bytes):gmatch("[^\n]+") do
-		local id, up, low = line:match(CATALOGUE_ROW)
-		id = assert(tonumber(id))
-		if stop and debugprofilestop() >= stop then stop = coroutine.yield() end
-		local ev = view and evidence(view, id)
-		rows[#rows+1] = {id=id, up=tonumber(up), low=tonumber(low), verified=true,
-			normal=ev and ev.normal, perDay=ev and ev.perDay}
+	return view and view.last or 0
+end
+function M.Catalogue(h, scan)
+	local c = scan.api and api(h).catalogue or (WowCompanionMarketDB.catalogues or {})[h]
+	if c and c.scan == scan.id and c.format == CATALOGUE_ROW and c.own == ownNewest(h) then return c end
+end
+-- a block's rows: an iterator of their fields, each as text
+function M.CatalogueRows(block) return inflate(block):gmatch(CATALOGUE_ROW) end
+-- row(id) -> up, low, normal, perDay, level, name. pace() is asked at each row (it may yield).
+-- Blizzard's snapshots are never saved here, so theirs is Sales.lua's alone to bring.
+function M.KeepCatalogue(h, scan, ids, row, orders, pace)
+	if scan.api then return end
+	local blocks, lines, size = {}, {}, 0
+	local function flush()
+		blocks[#blocks + 1] = encode(table.concat(lines, "\n"))
+		lines, size = {}, 0
 	end
-	return rows
+	for _, id in ipairs(ids) do
+		local up, low, normal, perDay, level, name = row(id)
+		local line = ("%d\t%.0f\t%s\t%s\t%s\t%s\t%s"):format(id, up, low and ("%.0f"):format(low) or "",
+			normal and ("%.0f"):format(normal) or "", perDay and ("%.17g"):format(perDay) or "", level or "", name or "")
+		if size + #line > 48000 then flush() end
+		lines[#lines + 1], size = line, size + #line + 1
+		pace()
+	end
+	if size > 0 then flush() end
+	local db = WowCompanionMarketDB
+	db.catalogues = db.catalogues or {}
+	db.catalogues[h] = { scan = scan.id, format = CATALOGUE_ROW, own = ownNewest(h), blocks = blocks, orders = orders }
 end
 function M.Evidence(h, id)
 	local hist = historyOf(h)

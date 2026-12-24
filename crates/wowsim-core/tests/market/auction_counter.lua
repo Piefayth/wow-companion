@@ -2473,10 +2473,10 @@ do
 		end
 		if ended and #tool.items > 0 and not WC.AuctionBuying.Building() then break end
 	end
-	-- the stages in order from the items entered (no seed here); the rows' own a fourth only when
+	-- the stages in order from the items entered; the rows' own a third only when
 	-- their making outlasts the draw that begins it
 	out.first_wait = ("%d back, %d again, %d blank, stages %s, rows %s"):format(back, again, blank,
-		(stages == "23" or stages == "234") and "in order" or stages, tostring(#tool.items > 0))
+		(stages == "12" or stages == "123") and "in order" or stages, tostring(#tool.items > 0))
 	OPEN = was
 	tool:Later()
 	for _ = 1, 3000 do

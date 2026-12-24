@@ -13,7 +13,7 @@
 -- is found by halving the string's bytes, no index built.
 WowCompanionItems = WowCompanionItems or { data = "" }
 
-local find, sub, floor = string.find, string.sub, math.floor
+local find, sub, floor, min = string.find, string.sub, math.floor, math.min
 
 local named, namedData = {}, nil
 function WowCompanionItems.Named(name)
@@ -35,11 +35,16 @@ function WowCompanionItems.Named(name)
 	return out
 end
 
+-- the line the last lookup read: its data, ID and where the next begins
+local readData, readID, readTo
 local function lookup(s, id)
 	-- the item's line, if any, starts within [lo, hi]
 	local lo, hi = 1, #s
+	local mid = floor((lo + hi) / 2)
+	-- IDs asked in rising order (an auction house's whole read) are a few lines apart: the first cut
+	-- falls a few lines past the last one read
+	if s == readData and id > readID then lo, mid = readTo, min(readTo + 256, hi) end
 	while lo <= hi do
-		local mid = floor((lo + hi) / 2)
 		-- the first line starting at or after mid: the newline before it is at or after mid - 1
 		local nl = find(s, "\n", mid - 1, true)
 		local start = nl and nl + 1
@@ -50,6 +55,7 @@ local function lookup(s, id)
 			local key = tonumber(sub(s, start, tab - 1))
 			if key == id then
 				local stop = find(s, "\n", tab, true) or #s + 1
+				readData, readID, readTo = s, id, stop + 1
 				return sub(s, tab + 1, stop - 1)
 			elseif key < id then
 				lo = start + 1
@@ -57,6 +63,7 @@ local function lookup(s, id)
 				hi = mid - 1
 			end
 		end
+		mid = floor((lo + hi) / 2)
 	end
 	return nil
 end

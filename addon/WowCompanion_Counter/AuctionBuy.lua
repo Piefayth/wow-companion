@@ -58,7 +58,6 @@ B.Orders = {
 		return byName(a, b)
 	end, under },
 }
-B.Under = under
 
 -- A version's buyout rungs and bid-only units share the same listing filter.
 function B.FromScan(raw, mineAt, version)

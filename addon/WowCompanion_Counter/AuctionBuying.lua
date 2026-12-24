@@ -32,10 +32,14 @@ function X.VersionName(id, bonus) return itemName(B.VersionLink(id, bonus)) end
 -- once; an item it lacks is asked of the game as the catalogue is built and filled in as it arrives
 -- (ITEM_ARRIVED), and on a client in another language each packed name gives way to the game's as it
 -- comes. Each name change advances named so Find can include newly named matches.
--- Built, its orders are sorted a slice a frame (WC.Sorting), and again whenever names or the house's
--- answers have come since: orders.name (by name), .sold (most sold first, then by name: Find's order
--- within a match), .under (furthest under usual first, of those under it). A list is then a walk down
--- an order, never a sort of its own.
+-- What a scan had prepared (Market.Catalogue) is entered as it stands; a scan with none has its listings
+-- counted and its measures worked out here once, and kept for it (Market.KeepCatalogue).
+-- Built, its orders are sorted a slice a frame, each from the order it last had, and again whenever
+-- names or the house's answers have come since: orders.name (by name), .sold (most sold first, then by
+-- name: Find's order within a match), .under (furthest under usual first, of those under it). A list is
+-- then a walk down an order, never a sort of its own. orders.named, .live and .size are the names, the
+-- answers and the items they were made with: an item past them (its namedAt, liveAt or place in order)
+-- stands misplaced.
 -- `cat` (X.cat) is the catalogue shown, done once it has its orders; cat.version counts the catalogues
 -- shown and cat.ordered the sets of orders made, what a list's rows are kept by. A newer read of the
 -- same house (or its history's view changed) is built and sorted behind it (`K.nxt`) and takes its
@@ -43,7 +47,7 @@ function X.VersionName(id, bonus) return itemName(B.VersionLink(id, bonus)) end
 -- until the new one was built, 2026-12-09). Only a house with no catalogue shown (the first, or
 -- another house) waits on the bar: cat emptied, not done.
 local function blank()
-	return { items = {}, order = {}, shelves = {}, unnamed = {}, waiting = 0, unloadable = 0, named = 0, live = 0, under = 0 }
+	return { items = {}, order = {}, shelves = {}, unnamed = {}, waiting = 0, unloadable = 0, named = 0, live = 0 }
 end
 if not X.cat then
 	X.cat = blank()
@@ -54,13 +58,16 @@ local cat = X.cat
 function X.Building() return K.nxt end
 K.run = K.run or function(stop) return K.build(stop) end
 local function queueCatalogue() WC.Background(K.run, "Catalogue") end
--- named: its words, and what is known of it with the name (the level it needs, its quality); the words
--- are the shown catalogue's for the same name (each read made a read's thousands again)
-local function named(c, it, name, quality, level)
+-- named: its words, and the level it needs; the words are the shown catalogue's for the same name
+-- (each read made a read's thousands again)
+local function named(c, it, name, level)
 	if not it.name and it.unloadable then c.unloadable, it.unloadable = c.unloadable - 1, nil end
 	local was = cat.items[it.id]
 	local words = was and was ~= it and was.name == name and was.words or B.Words(name)
-	it.name, it.words, it.level, it.quality = name, words, level, quality
+	it.name, it.words, it.level = name, words, level
+end
+-- its place in every order is no longer the one it had
+local function renamed(c, it)
 	c.named = c.named + 1
 	it.namedAt = c.named
 end
@@ -85,17 +92,20 @@ local function takeArrived(stop)
 	local changed, n = false, 0
 	for id, ok in pairs(K.arrived) do
 		K.arrived[id] = nil
-		local name, quality, level = item(id)
+		local name, _, level = item(id)
 		for _, c in ipairs({ cat, K.nxt }) do
 			local it = c.items[id]
 			if it and c.unnamed[id] then
 				changed = true
-				if name then named(c, it, name, quality, level)
+				if name then
+					named(c, it, name, level)
+					renamed(c, it)
 				else c.unloadable, it.unloadable = c.unloadable + 1, true end
 				c.unnamed[id], c.waiting = nil, c.waiting - 1
 			elseif it and ok and name and name ~= it.name then
 				changed = true
-				named(c, it, name, quality, level)
+				named(c, it, name, level)
+				renamed(c, it)
 			end
 		end
 		n = n + 1
@@ -113,13 +123,12 @@ local function arrived(ids)
 	queueCatalogue()
 end
 local function shelfKey(it)
-	return ("%s:%s:%s"):format(tostring(it.class), tostring(it.sub), tostring(it.slot))
+	return (it.class or "") .. ":" .. (it.sub or "") .. ":" .. (it.slot or "")
 end
-function enter(c, id, up, low, h, row)
+-- asLevel, as: the level and name ("": none) the scan's prepared orders place it by; nil without them
+function enter(c, id, up, low, normal, perDay, asLevel, as)
 	local _, _, _, slot, _, class, sub = C_Item.GetItemInfoInstant(id)
-	local ev = row and row.verified and row or Mk().Evidence(h, id)
-	local it = { id = id, up = up, low = low, class = class, sub = sub, slot = slot,
-		normal = ev and ev.normal, perDay = ev and ev.perDay }
+	local it = { id = id, up = up, low = low, class = class, sub = sub, slot = slot, normal = normal, perDay = perDay }
 	c.items[id] = it
 	c.order[#c.order + 1] = id
 	local kind = shelfKey(it)
@@ -129,33 +138,38 @@ function enter(c, id, up, low, h, row)
 		c.shelves[kind] = shelf
 	end
 	shelf.n = shelf.n + 1
-	local name, quality, level = item(id)
-	if name then named(c, it, name, quality, level)
+	local name, _, level = item(id)
+	if name then named(c, it, name, level)
 	elseif WC.ItemAsk(id) then c.unnamed[id], c.waiting = true, c.waiting + 1
 	else c.unloadable, it.unloadable = c.unloadable + 1, true end
-	return it
+	if (name or "") ~= as or level ~= asLevel then renamed(c, it) end
+end
+local function measures(h, id)
+	local ev = Mk().Evidence(h, id)
+	if ev then return ev.normal, ev.perDay end
 end
 -- Only the published catalogue takes visit prices. Keep the snapshot's stock and
 -- sorted orders so closing can restore them without decoding the scan again.
 local function joinBrowsed()
 	if not cat.done then return end
 	local changed
+	local live = cat.live + 1
 	for id, b in pairs(T().Browsed()) do
 		local it = cat.items[id]
 		if not it or it.up ~= b.up or it.low ~= b.low then
-			cat.visit = cat.visit or { stock = {}, size = #cat.order, orders = cat.orders, under = cat.under }
+			cat.visit = cat.visit or { stock = {}, size = #cat.order, orders = cat.orders }
 			local v = cat.visit
 			if not it then
-				enter(cat, id, b.up, b.low, cat.house or house())
+				enter(cat, id, b.up, b.low, measures(cat.house or house(), id))
 			else
 				v.stock[id] = v.stock[id] or { up = it.up, low = it.low }
-				it.up, it.low = b.up, b.low
+				it.up, it.low, it.liveAt = b.up, b.low, live
 			end
 			changed = true
 		end
 	end
 	if changed then
-		cat.live, cat.seed = cat.live + 1, nil
+		cat.live = live
 		if K.sorting and K.sorting.c == cat then K.sorting = nil end
 		sortOrders()
 		X.Lists()
@@ -167,7 +181,7 @@ local function clearBrowse()
 	if K.sorting and K.sorting.c == cat then K.sorting = nil end
 	for id, s in pairs(v.stock) do
 		local it = cat.items[id]
-		it.up, it.low = s.up, s.low
+		it.up, it.low, it.liveAt = s.up, s.low, nil
 	end
 	for i = #cat.order, v.size + 1, -1 do
 		local id = cat.order[i]
@@ -180,7 +194,7 @@ local function clearBrowse()
 		if it.unloadable then cat.unloadable = cat.unloadable - 1 end
 		cat.items[id], cat.unnamed[id], cat.order[i] = nil, nil, nil
 	end
-	cat.visit, cat.orders, cat.under, cat.live = nil, v.orders, v.under, v.orders.live
+	cat.visit, cat.orders, cat.live = nil, v.orders, v.orders.live
 	cat.ordered = cat.ordered + 1
 	sortOrders()
 	X.Lists()
@@ -209,7 +223,7 @@ local function startCatalogue()
 		if K.sorting and K.sorting.c ~= cat then K.sorting = nil end
 		if cat.scan or not cat.done then
 			local c = blank()
-			c.orders = { named = 0, live = 0 }
+			c.orders = { named = 0, live = 0, size = 0 }
 			publish(c)
 		end
 		return
@@ -235,19 +249,21 @@ local function startCatalogue()
 	if K.sorting and K.sorting.c ~= cat then K.sorting = nil end
 	K.nxt = blank()
 	K.nxt.scan, K.nxt.house, K.nxt.view, K.nxt.at = scan, h, view, scan.taken
-	-- Only the sliced view sorts determine display order. Don't sort the entire
-	-- house by ID inside the frame that starts the refresh.
-	local ids = scan.items.ids
-	if not ids then
-		ids = {}
-		for id in pairs(scan.items) do ids[#ids + 1] = id end
+	local made = Mk().Catalogue(h, scan)
+	if made then
+		K.nxt.orders = { named = 0, live = 0 }
+		for key, order in pairs(made.orders) do K.nxt.orders[key] = order end
+		K.pending = { blocks = made.blocks, of = #made.orders.name }
+	else
+		-- Only the sliced sorts determine display order: no sort of the IDs in this frame.
+		local ids = scan.items.ids
+		if not ids then
+			ids = {}
+			for id in pairs(scan.items) do ids[#ids + 1] = id end
+		end
+		K.pending = { ids = ids, of = #ids }
 	end
-	local seed = Mk().CatalogueSeed and Mk().CatalogueSeed(h, scan)
-	if seed then
-		K.nxt.seed = {}
-		for key, order in pairs(seed.orders) do K.nxt.seed[key] = order end
-	end
-	K.pending = { ids = ids, i = 1, h = h, blocks = seed and seed.blocks, block = 1, rows = seed and {} }
+	K.pending.i = 0
 	queueCatalogue()
 end
 -- the orders sorted: a catalogue built behind first (it is shown once they are), else the one shown,
@@ -260,127 +276,135 @@ function sortOrders()
 		if cat.orders and cat.orders.named == cat.named and cat.orders.live == cat.live then return end
 		c = cat
 	end
-	local jobs = {}
-	for i, o in ipairs(B.Orders) do jobs[i] = { key = o[1], o = o } end
-	K.sorting = { c = c, jobs = jobs, orders = { named = c.named, live = c.live } }
+	K.sorting = { c = c, done = 0, share = 0, orders = { named = c.named, live = c.live, size = #c.order } }
 	queueCatalogue()
 end
--- each order's items gathered, sorted, then read off as IDs, a step at a time within stop
+-- An order is made from the last one: what stands misplaced in it is taken out, sorted, and put back
+-- each in its place. With no last, every item is.
+local function sortOne(c, o, moved, isMoved, spare, job, pace)
+	local key, cmp, keep = o[1], o[2], o[3]
+	local last = c.orders and c.orders[key]
+	if last and #moved == 0 then return last, spare end
+	local items, strays, kept = c.items, {}, {}
+	for i, id in ipairs(last or {}) do
+		if i % 64 == 0 then pace() end
+		if not isMoved[id] then kept[#kept + 1] = id end
+	end
+	for i, id in ipairs(last and moved or c.order) do
+		if i % 64 == 0 then pace() end
+		local it = items[id]
+		if not keep or keep(it) then strays[#strays + 1] = it end
+	end
+	local sort = WC.Sorting(strays, cmp, spare)
+	while not WC.SortSome(sort, 400) do
+		job.share = sort.share
+		pace()
+	end
+	local out, from = {}, 1
+	local function through(to)
+		for k = from, to do
+			if k % 64 == 0 then pace() end
+			out[#out + 1] = kept[k]
+		end
+		from = to + 1
+	end
+	for i, it in ipairs(sort.out) do
+		if i % 64 == 0 then pace() end
+		local lo, hi = from, #kept + 1
+		while lo < hi do
+			local mid = math.floor((lo + hi) / 2)
+			if cmp(items[kept[mid]], it) then lo = mid + 1 else hi = mid end
+		end
+		through(lo - 1)
+		out[#out + 1] = it.id
+	end
+	through(#kept)
+	return out, sort.b
+end
+-- the IDs that stand misplaced in c's orders, a list and a set
+local function misplaced(c, pace)
+	local last, moved, isMoved = c.orders, {}, {}
+	for i, id in ipairs(last and c.order or {}) do
+		if i % 64 == 0 then pace() end
+		local it = c.items[id]
+		if i > last.size or (it.namedAt or 0) > last.named or (it.liveAt or 0) > last.live then
+			moved[#moved + 1], isMoved[id] = id, true
+		end
+	end
+	return moved, isMoved
+end
+-- a slice's end, given back by each yield: the job's coroutine asks it as it goes
+local function pacer(stop)
+	return function()
+		if debugprofilestop() >= stop then stop = coroutine.yield() end
+	end
+end
+local function sorting(s, stop)
+	local c, spare = s.c, nil
+	local pace = pacer(stop)
+	local moved, isMoved = misplaced(c, pace)
+	for i, o in ipairs(B.Orders) do
+		s.done, s.share = i - 1, 0
+		s.orders[o[1]], spare = sortOne(c, o, moved, isMoved, spare, s, pace)
+	end
+	if c == K.nxt and not Mk().Catalogue(c.house, c.scan) then
+		local whole = {}
+		for _, o in ipairs(B.Orders) do whole[o[1]] = s.orders[o[1]] end
+		Mk().KeepCatalogue(c.house, c.scan, c.order, function(id)
+			local it = c.items[id]
+			return it.up, it.low, it.normal, it.perDay, it.level, it.name
+		end, whole, pace)
+	end
+	return true
+end
 local function sortSome(stop)
 	local s = K.sorting
+	s.run = s.run or coroutine.wrap(function(first) return sorting(s, first) end)
+	if not s.run(stop) then return end
 	local c = s.c
-	-- first how many are under usual, counted a slice at a time too (all at once, 7,000 items ran the
-	-- slice over as each sort began)
-	if not s.counted then
-		local k, n = s.ci or 1, s.under or 0
-		while k <= #c.order do
-			if k % 256 == 0 and debugprofilestop() >= stop then s.ci, s.under = k, n; return end
-			if B.Under(c.items[c.order[k]]) then n = n + 1 end
-			k = k + 1
-		end
-		c.under, s.counted = n, true
-	end
-	for _, j in ipairs(s.jobs) do
-		if not s.orders[j.key] then
-			local cmp, keep = j.o[2], j.o[3]
-			local ids = c.seed and c.seed[j.key]
-			if not j.job and ids and not j.miss then
-				-- A strict total order (numeric ID breaks ties), the right members and
-				-- the exact cardinality prove this permutation for today's live fields.
-				local needed = keep and c.under or #c.order
-				if #ids == needed then
-					for k = j.at or 1, #ids do
-						if k % 64 == 0 and debugprofilestop() >= stop then j.at = k; return end
-						local it = c.items[ids[k]]
-						if not it or keep and not keep(it) or k > 1 and not cmp(c.items[ids[k-1]],it) then j.miss = true; break end
-					end
-					if not j.miss then s.orders[j.key] = ids
-					elseif c.seed then c.seed[j.key] = nil end
-				else
-					j.miss = true
-					if c.seed then c.seed[j.key] = nil end
-				end
-			end
-			if not s.orders[j.key] then
-				if not j.job then
-					-- the order's items gathered a slice at a time too (whole, 7,000 items made a frame of
-					-- 8.6 ms on the release's machine)
-					local list = j.list or {}
-					j.list = list
-					for k = j.gathered or 1, #c.order do
-						if k % 64 == 0 and debugprofilestop() >= stop then j.gathered = k; return end
-						local it = c.items[c.order[k]]
-						if not keep or keep(it) then list[#list + 1] = it end
-					end
-					j.list, j.gathered = nil, nil
-					-- merged through the last order's spare: the orders make one between them
-					j.job = WC.Sorting(list, cmp, s.spare)
-				end
-				while not j.job.out do
-					if debugprofilestop() >= stop then return end
-					WC.SortSome(j.job, 400)
-				end
-				-- read off as IDs in place, a slice at a time too (whole, 3.3 ms of a frame)
-				local out = j.job.out
-				for i = j.read or 1, #out do
-					if i % 256 == 0 and debugprofilestop() >= stop then j.read = i; return end
-					out[i] = out[i].id
-				end
-				s.orders[j.key], s.spare, j.job, j.read = out, j.job.b, nil, nil
-			end
-		end
-	end
 	K.sorting = nil
+	c.orders = s.orders
 	if c == K.nxt then
-		K.nxt, c.orders = nil, s.orders
+		K.nxt = nil
 		publish(c)
 		startCatalogue() -- a newer read kept while it was built
-	elseif c == cat then
-		cat.orders, cat.ordered = s.orders, cat.ordered + 1
+	else
+		cat.ordered = cat.ordered + 1
 		catalogueMark()
 		X.Lists()
 	end
 	sortOrders()
 end
-local function enterItems(p,c,stop)
-	local function pace()
-		if debugprofilestop() >= stop then stop = coroutine.yield() end
+local function enterItems(p, c, stop)
+	local pace = pacer(stop)
+	if p.blocks then
+		for _, block in ipairs(p.blocks) do
+			for id, up, low, normal, perDay, level, name in Mk().CatalogueRows(block) do
+				pace()
+				enter(c, tonumber(id), tonumber(up), tonumber(low), tonumber(normal), tonumber(perDay), tonumber(level), name)
+				p.i = p.i + 1
+			end
+		end
+		c.orders.size = #c.order
+	else
+		for _, id in ipairs(p.ids) do
+			pace()
+			local up, low = B.Stock(c.scan.items[id], pace)
+			if up > 0 then enter(c, id, up, low, measures(c.house, id)) end
+			p.i = p.i + 1
+		end
 	end
-	while p.i <= #p.ids do
-		pace()
-		local id = p.ids[p.i]
-		local row = p.rows and p.rows[id]
-		local up, low
-		if row then up, low = row.up, row.low else up, low = B.Stock(c.scan.items[id],pace) end
-		if up > 0 then enter(c, id, up, low, p.h, row) end
-		p.i = p.i + 1
-	end
-	pace()
 	return true
 end
 function K.build(stop)
-	if next(K.arrived) and not takeArrived(stop) then return false end
+	-- a name changed under a running sort would leave other items out of place too: it waits for the sort's end
+	if not K.sorting and next(K.arrived) and not takeArrived(stop) then return false end
 	local p = K.pending
 	if not p then
 		if K.sorting then sortSome(stop) end
 		return K.sorting == nil and K.pending == nil and next(K.arrived) == nil
 	end
-	local c = K.nxt
-	while p.blocks and p.block <= #p.blocks do
-		if debugprofilestop() >= stop then return false end
-		if not p.decode then
-			p.decode = coroutine.create(function(untilTime)
-				return Mk().CatalogueBlock(p.h, p.blocks[p.block], untilTime)
-			end)
-		end
-		local ok, rows = coroutine.resume(p.decode, stop)
-		if ok and coroutine.status(p.decode) ~= "dead" then return false end
-		p.decode = nil
-		if not ok then p.rows, p.blocks, c.seed = nil, nil, nil; break end
-		for _, row in ipairs(rows) do p.rows[row.id] = row end
-		p.block = p.block + 1
-	end
-	p.enter = p.enter or coroutine.wrap(function(deadline) return enterItems(p,c,deadline) end)
+	p.enter = p.enter or coroutine.wrap(function(first) return enterItems(p, K.nxt, first) end)
 	if p.enter(stop) then
 		K.pending = nil
 		sortOrders()
@@ -405,21 +429,15 @@ K.events:SetScript("OnEvent", function(self, event)
 	end
 end)
 -- How far the catalogue a page waits on is (none shown for this house yet), in its stages: done, total,
--- stage, 3 (1 the seed's blocks read, 2 the items entered, 3 the orders sorted; a stage with no work
--- is passed at once); nil while one is shown (a newer one is built behind it, never waited on)
+-- stage, 2 (1 the items entered, 2 the orders sorted); nil while one is shown (a newer one is built
+-- behind it, never waited on)
 function X.Reading()
 	startCatalogue()
 	if cat.done or not K.nxt then return nil end
 	local p = K.pending
-	if p and p.blocks and p.block <= #p.blocks then return p.block - 1, #p.blocks, 1, 3 end
-	if p then return p.i - 1, #p.ids, 2, 3 end
-	local share, s = 0, K.sorting
-	if s and s.c == K.nxt then
-		for _, j in ipairs(s.jobs) do
-			share = share + (s.orders[j.key] and 1 or j.job and j.job.share or 0) / #s.jobs
-		end
-	end
-	return share, 1, 3, 3
+	if p then return p.i, p.of, 1, 2 end
+	local s = K.sorting
+	return s and s.c == K.nxt and s.done + s.share or 0, #B.Orders, 2, 2
 end
 
 -- what was bought this visit (the trade record's, since the house last opened), newest first
@@ -498,7 +516,7 @@ local function upRow(it)
 	return it.row
 end
 -- the catalogue a page waits on, built and sorted (X.Reading's stages), as the band's bar; a list's own
--- rows made after it are a fourth stage of the same bar (listPlace)
+-- rows made after it are a third stage of the same bar (listPlace)
 local function progress()
 	local done, total, stage, stages = X.Reading()
 	if done then return done, total, nil, stage, stages end
@@ -658,12 +676,12 @@ local function listPlace(id, title, set, viewed)
 		if not (m and m.rows and m.items) then return nil end
 		return X.Views(view, function(key) view = key end, m.counts, reversed)
 	end,
-	-- one bar: the catalogue's three stages, then these rows made, the fourth
+	-- one bar: the catalogue's two stages, then these rows made, the third
 	progress = function()
 		local done, total, stage = X.Reading()
-		if done then return done, total, nil, stage, 4 end
+		if done then return done, total, nil, stage, 3 end
 		local m = current()
-		if m and not m.rows then return m.done or 0, m.total or 1, nil, 4, 4 end
+		if m and not m.rows then return m.done or 0, m.total or 1, nil, 3, 3 end
 	end,
 	verbs = function()
 		local m = current()
@@ -784,7 +802,7 @@ local function matches()
 		job = { query = X.query, words = q, version = cat.version, ordered = cat.ordered, n = n,
 			list = cat.orders and cat.orders.sold or {}, i = 1, ids = {}, rows = { field }, kinds = { false, {}, {} }, m = 2, at = 1,
 			only = narrows and shown.ids or nil, since = narrows and shown.n or 0 }
-		WC.Background(find, "Auction search")
+		WC.Background(find, "Auction search", true)
 	end
 	return shown.rows, true, shown.query
 end

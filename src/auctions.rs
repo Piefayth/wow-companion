@@ -724,7 +724,7 @@ fn api_lua_with_payload(
 
 // --- Pure-Rust Market.lua + AuctionBuy.lua catalogue generator ----------------------------------
 
-const CATALOGUE_ROW_FMT: &str = "^(%d+)\t(%d+)\t(%d*)$";
+const CATALOGUE_ROW_FMT: &str = "(%d+)\t(%d+)\t(%d*)\t(%d*)\t([^\t]*)\t(%d*)\t([^\n]*)";
 
 fn stats_middle(at: &BTreeMap<u64, u64>, total: u64) -> Option<u64> {
     if total == 0 {
@@ -816,19 +816,16 @@ fn build_catalogue_lua(
     if !required.iter().all(|r| addon_dir.join(r).is_file()) {
         return Ok(String::new());
     }
-    let census = if addon_dir.join("WowCompanion_Items/Data.lua").is_file() {
-        crate::items::load().ok()
-    } else {
-        None
-    };
+    // The game shows the pack's names, so the orders are made with those.
+    let names = crate::items::packed(addon_dir)?;
 
-    struct CatItem {
+    struct CatItem<'a> {
         id: u32,
         up: u64,
         low: Option<u64>,
         normal: Option<u64>,
         per_day: Option<f64>,
-        name: Option<String>,
+        name: Option<&'a str>,
         level: Option<i64>,
     }
 
@@ -838,25 +835,23 @@ fn build_catalogue_lua(
         let mut times: Vec<i64> = own.map(|o| o.times.clone()).unwrap_or_default();
         times.extend_from_slice(&p.hist_times);
 
-        let escaped_fmt = CATALOGUE_ROW_FMT.replace('\t', "\\t");
+        let escaped_fmt = CATALOGUE_ROW_FMT.replace('\t', "\\t").replace('\n', "\\n");
+        let own_newest = own.and_then(|o| o.times.last()).copied().unwrap_or(0);
         out.push(format!(
-            "do local a=WowCompanionMarketAPI.houses.{} a.catalogue={{format=\"{escaped_fmt}\",blocks={{",
+            "do local a=WowCompanionMarketAPI.houses.{} a.catalogue={{scan=a.scan.id,own={own_newest},format=\"{escaped_fmt}\",blocks={{",
             p.faction
         ));
 
         let mut lines: Vec<String> = Vec::new();
         let mut byte_len = 0usize;
         let mut stocked: Vec<CatItem> = Vec::new();
-        for (&id, &ScanItem { up, low, .. }) in &p.scan_items {
+        for (&id, &ScanItem { up, low, .. }) in p.scan_items.iter().filter(|(_, item)| item.up > 0) {
             let mine = own.and_then(|o| o.items.get(&id));
             let (normal, per_day) = market_evidence(&times, mine.into_iter().chain(p.hist_items.get(&id)))?;
-            let (name, level) = census
-                .as_ref()
-                .and_then(|c| c.get(id))
-                .filter(|it| it.name.is_some())
-                .map(|it| (it.name.clone(), it.required_level))
-                .unwrap_or((None, None));
-            let line = format!("{id}\t{up}\t{}", low.map(|l| l.to_string()).unwrap_or_default());
+            let (name, level) = names.get(&id).map_or((None, None), |(name, level)| (Some(name.as_str()), *level));
+            let text = |n: Option<u64>| n.map(|n| n.to_string()).unwrap_or_default();
+            let rate = per_day.map(|n| n.to_string()).unwrap_or_default();
+            let line = format!("{id}\t{up}\t{}\t{}\t{rate}\t{}\t{}", text(low), text(normal), text(level.and_then(|n| n.try_into().ok())), name.unwrap_or_default());
             if byte_len + line.len() + 1 > 48000 && !lines.is_empty() {
                 out.push(format!("\"{}\",", encode_market_page(&lines.join("\n"))?));
                 lines.clear();
@@ -864,17 +859,15 @@ fn build_catalogue_lua(
             }
             byte_len += line.len() + 1;
             lines.push(line);
-            if up > 0 {
-                stocked.push(CatItem { id, up, low, normal, per_day, name, level });
-            }
+            stocked.push(CatItem { id, up, low, normal, per_day, name, level });
         }
         if !lines.is_empty() {
             out.push(format!("\"{}\",", encode_market_page(&lines.join("\n"))?));
         }
         out.push("},orders={".into());
         let cmp_name = |a: &CatItem, b: &CatItem| {
-            let an = a.name.as_deref().unwrap_or("~");
-            let bn = b.name.as_deref().unwrap_or("~");
+            let an = a.name.unwrap_or("~");
+            let bn = b.name.unwrap_or("~");
             an.cmp(bn).then_with(|| a.id.cmp(&b.id))
         };
         let emit_order = |out: &mut Vec<String>, label: &str, items: &[&CatItem]| {
@@ -1683,6 +1676,11 @@ mod tests {
         "#).exec()
     }
 
+    fn saved_history(times: &[i64], items: &[(u32, &str)]) -> HashMap<String, SavedHouseHistory> {
+        let items = items.iter().map(|&(id, raw)| (id, raw.to_owned())).collect();
+        HashMap::from([("Horde".into(), SavedHouseHistory { times: times.to_vec(), items })])
+    }
+
     #[test]
     fn catalogue_round_trips_through_the_market_reader() -> mlua::Result<()> {
         let addon = std::env::temp_dir().join(format!("wc-catalogue-{}", std::process::id()));
@@ -1703,29 +1701,46 @@ mod tests {
         lua.load(r#"
             WowCompanionMarketDB={history={Horde={times={100,200},items={
                 [2318]="100,701,,0,0,0;200,702,701:2,3,4,100"}}}}
-            a={at=300,scan={taken=300,items={[2318]="5,600,0",[4234]="12,4200,0"}}}
+            a={at=300,scan={id="api:114@300",api=true,taken=300,items={[2318]="5,600,0",[4234]="12,4200,0"}}}
             WowCompanionMarketAPI={houses={Horde=a}}
         "#).exec()?;
-        lua.load(build(&payload, &addon)).exec()?;
+        fs::create_dir_all(addon.join("WowCompanion_Items")).unwrap();
+        fs::write(
+            addon.join("WowCompanion_Items/Data.lua"),
+            "-- names\nWowCompanionItems.data = [==[\n\n2318\tZebra Hide\t1\t7\t0\n4234\tApe Hide\t1\t\t0\n]==]\n",
+        )
+        .unwrap();
+        let own = saved_history(&[100, 200], &[(2318, "100,701,,0,0,0;200,702,701:2,3,4,100")]);
+        lua.load(build_catalogue_lua(std::slice::from_ref(&payload), &own, &addon).unwrap()).exec()?;
         for file in ["Stats.lua", "Market.lua"] {
             lua.load(addon.join("WowCompanion_Market").join(file)).exec()?;
         }
         lua.load(r#"
             local M=WC.Market
-            local seed=assert(M.CatalogueSeed("Horde", a.scan))
-            assert(not M.CatalogueSeed("Horde", {taken=300,items=a.scan.items}))
+            local seed=assert(M.Catalogue("Horde", a.scan))
+            assert(not M.Catalogue("Horde", {id="Horde@300",taken=300,items=a.scan.items}))
             local n=0 for _ in pairs(seed.orders) do n=n+1 end
-            assert(n==6 and #seed.blocks==1 and seed.orders.cheap[1]==2318)
-            assert(decode(seed.blocks[1])=="2318\t5\t120\n4234\t12\t350")
-            local rows=M.CatalogueBlock("Horde",seed.blocks[1])
-            local view=M.CatalogueView("Horde")
-            local warm=view.evidence[2318]
-            assert(rows[1].verified and rows[1].normal==701 and M.Evidence("Horde",2318)==warm)
-            view.evidence[2318]=nil
-            local fresh=M.Evidence("Horde",2318)
-            for _,k in ipairs({"days","normal","sold","gone","perDay"}) do assert(warm[k]==fresh[k]) end
+            assert(n==6 and #seed.blocks==1)
+            -- the pack's names, not the IDs, order them
+            assert(seed.orders.name[1]==4234 and seed.orders.name[2]==2318 and seed.orders.cheap[1]==2318)
+            local rows={}
+            for id,up,low,normal,perDay,level,name in M.CatalogueRows(seed.blocks[1]) do
+                rows[tonumber(id)]={up=up,low=low,normal=normal,perDay=perDay,level=level,name=name}
+            end
+            local r,ev=rows[2318],M.Evidence("Horde",2318)
+            assert(r.up=="5" and r.low=="120" and r.level=="7" and r.name=="Zebra Hide")
+            assert(tonumber(r.normal)==701 and ev.normal==701 and ev.perDay and tonumber(r.perDay)==ev.perDay)
+            r=rows[4234]
+            assert(r.up=="12" and r.low=="350" and r.normal=="" and r.perDay=="" and r.level=="" and r.name=="Ape Hide")
+            assert(not M.Evidence("Horde",4234))
+            -- the game's own later read is history the published measures never saw
+            local own=WowCompanionMarketDB.history.Horde
+            own.times[3]=250
+            assert(not M.Catalogue("Horde",a.scan))
+            own.times[3]=nil
+            assert(M.Catalogue("Horde",a.scan))
             seed.format="stale"
-            assert(not M.CatalogueSeed("Horde",a.scan))
+            assert(not M.Catalogue("Horde",a.scan))
         "#).exec()?;
         payload.scan_items = on_sale(&(10000..14500).map(|i| (i, (1, u64::from(i), 3))).collect::<Vec<_>>());
         lua.load(build(&payload, &addon)).exec()?;

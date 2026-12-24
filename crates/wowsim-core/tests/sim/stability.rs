@@ -93,11 +93,10 @@ fn forced_yields() {
         ("WowCompanion_Errands/Route.lua", &["not more()"]),
         (
             "WowCompanion_Counter/AuctionBuying.lua",
-            &["debugprofilestop() > deadline then"],
-        ),
-        (
-            "WowCompanion_Market/Market.lua",
-            &["debugprofilestop() >= stop then stop = coroutine.yield()"],
+            &[
+                "debugprofilestop() > deadline then",
+                "debugprofilestop() >= stop then stop = coroutine.yield()",
+            ],
         ),
         ("WowCompanion/MapView.lua", &["debugprofilestop() >= mv.layStop"]),
     ];
