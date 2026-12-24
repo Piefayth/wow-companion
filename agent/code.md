@@ -10,13 +10,13 @@ Build only in a developer checkout. Install only authorized, committed changes
 from the main checkout. After landing, orch fast-forwards the player's
 checkout and rebuilds its tools. If anything under `addon/` or anything the companion
 is built from changed, orch runs `wc-dev install` there, even with the game open. Reload the UI or restart the game
-for new folders. The install asks the running companion to move to the new build
+for new folders. The install asks the running companion and watcher to move to the new build
 once idle, keeping the conversation.
 
 A player's own PC-side program goes in `player/extensions/<name>/main.py`. The watcher
 starts each with `pythonw` beside the companion and restarts it if it exits. It must exit
-when the process `WOW_COMPANION_PARENT` names is gone (src/extensions.rs). New ones start
-at the watcher's next start. When you build something other agents should call, add it to
+when the process `WOW_COMPANION_PARENT` names is gone (src/extensions.rs): the watcher moves to
+each new build, which starts it again only once it has exited. New ones start within seconds. When you build something other agents should call, add it to
 `agent/rules.md` (or the topic file it belongs in) so every conversation learns it.
 
 ## Lua in this client

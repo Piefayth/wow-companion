@@ -59,6 +59,7 @@ fn game_exit_uses_the_build_installed_during_play() -> io::Result<()> {
 fn a_start_answers_the_requests_made_before_it() -> io::Result<()> {
     let data = tempfile::tempdir()?;
     let request = data.path().join("restart.request");
+    let bin = data.path().join("bin");
     let asked = Command::new(COMPANION).env(DATA_DIR, data.path()).arg("restart").output()?;
     assert!(asked.status.success(), "{asked:?}");
     assert!(String::from_utf8_lossy(&asked.stdout).contains("no companion is running"), "{asked:?}");
@@ -66,7 +67,8 @@ fn a_start_answers_the_requests_made_before_it() -> io::Result<()> {
     let output = Command::new(env::current_exe()?).env(DATA_DIR, data.path()).current_dir(data.path())
         .args(["--exact", "launch", "--ignored", "--nocapture"]).output()?;
     assert!(output.status.success(), "{output:?}");
-    assert!(!request.try_exists()?, "the copy is the newest build already");
+    let copy = fs::read_dir(bin)?.next().unwrap()?.path();
+    assert_eq!(fs::read_to_string(copy.join("answered.request"))?, fs::read_to_string(&request)?, "the copy is the newest build already");
     Ok(())
 }
 
@@ -74,8 +76,8 @@ fn a_start_answers_the_requests_made_before_it() -> io::Result<()> {
 #[ignore = "spawned with an isolated data home by a_start_answers_the_requests_made_before_it"]
 fn launch() -> io::Result<()> {
     assert_eq!(wow_companion_settings::resolve_dir()?.canonicalize()?, env::current_dir()?.canonicalize()?);
-    let command = session::Session::new(Path::new(COMPANION)).command()?;
-    assert!(Path::new(command.get_program()).is_file());
+    let status = session::Session::new(Path::new(COMPANION)).start(|command| command.arg(session::GAME_EXIT))?.wait()?;
+    assert!(status.success(), "{status}");
     Ok(())
 }
 
@@ -86,9 +88,11 @@ fn play() -> io::Result<()> {
     let source = tempfile::Builder::new().suffix(".exe")
         .tempfile_in(Path::new(COMPANION).parent().unwrap())?.into_temp_path();
     let mut watcher = session::Session::new(&source);
-    watcher.playing();
     fs::copy(COMPANION, &source)?;
     watcher.stopped()?;
     fs::remove_file(&source)?;
-    watcher.stopped()
+    watcher.stopped()?;
+    watcher.playing();
+    assert!(watcher.stopped().is_err(), "another session needs the build again");
+    Ok(())
 }

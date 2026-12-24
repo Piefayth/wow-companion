@@ -3,12 +3,21 @@
 //! released). Each folder with a `main.py` is started through the Python job launcher from that
 //! folder, hidden and below normal priority, with `WOW_COMPANION_PARENT` set to the
 //! watcher's pid: an extension exits by itself when that process is gone (a Quit, a
-//! watcher restart). One that exits is started again, at most once a minute.
-//! Empty or missing folder: nothing runs.
+//! watcher moving to a new build). One that exits is started again, at most once a minute.
+//! `extensions.txt` names the process each one runs in, so the next watcher starts it only
+//! once the last watcher's is gone. Empty or missing folder: nothing runs.
 
-use std::{fs, path::{Path, PathBuf}, thread, time::{Duration, Instant}};
+use std::{fs, io, path::{Path, PathBuf}, time::{Duration, Instant}};
+use wow_companion_settings::platform::Process;
+use crate::lifecycle::Instance;
 
 pub(crate) const PARENT: &str = "WOW_COMPANION_PARENT";
+
+struct Extension {
+    dir: PathBuf,
+    process: Option<Instance>,
+    started: Option<Instant>,
+}
 
 fn found(last_err: &mut String) -> Vec<PathBuf> {
     let folder = match crate::data::dir() {
@@ -35,45 +44,95 @@ fn found(last_err: &mut String) -> Vec<PathBuf> {
     out
 }
 
-fn spawn(dir: &Path) -> Option<std::process::Child> {
+fn spawn(dir: &Path) -> io::Result<Instance> {
     let mut command = std::process::Command::new("pythonw");
     command.arg(wow_companion_settings::home().join("tools/guard.py")).arg(dir.join("main.py")).current_dir(dir).env(PARENT, std::process::id().to_string());
     wow_companion_settings::platform::background(&mut command);
-    match command.spawn() {
-        Ok(child) => Some(child),
-        Err(err) => {
-            crate::logfile::failed(&format!("extension {}: could not start ({err})", dir.display()));
-            None
+    let mut child = command.spawn()?;
+    match Process::open(child.id()) {
+        Some(process) => Ok(Instance::of(&process)),
+        None => {
+            child.kill()?;
+            Err(io::Error::other("its process could not be named"))
         }
     }
 }
 
-/// Starts every extension found and keeps them running, on a thread of its own.
-pub(crate) fn start() {
-    thread::spawn(|| {
-        let mut running: Vec<(PathBuf, Option<std::process::Child>, Option<Instant>)> = Vec::new();
-        let mut last_err = String::new();
-        loop {
-            for dir in found(&mut last_err) {
-                if !running.iter().any(|(known, _, _)| *known == dir) {
-                    running.push((dir, None, None));
-                }
-            }
-            for (dir, child, started) in running.iter_mut() {
-                let alive = match child {
-                    Some(c) => matches!(c.try_wait(), Ok(None)),
-                    None => false,
-                };
-                if alive || !dir.join("main.py").is_file() {
-                    continue;
-                }
-                if started.is_some_and(|at| at.elapsed() < Duration::from_secs(60)) {
-                    continue;
-                }
-                *child = spawn(dir);
-                *started = Some(Instant::now());
-            }
-            thread::sleep(Duration::from_secs(5));
+fn recorded(record: &Path) -> io::Result<Vec<Extension>> {
+    let text = match fs::read_to_string(record) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => String::new(),
+        result => result?,
+    };
+    Ok(text.lines().filter_map(|line| {
+        let (process, dir) = line.split_once(' ')?;
+        Some(Extension { dir: dir.into(), process: Some(Instance::parse(process)?), started: None })
+    }).collect())
+}
+
+fn write(record: &Path, extensions: &[Extension]) -> io::Result<()> {
+    let text: String = extensions.iter()
+        .filter_map(|each| Some(format!("{} {}\n", each.process?, each.dir.display())))
+        .collect();
+    wow_companion_settings::replace_file(record, text)
+}
+
+/// Start each extension that is not running, and record it.
+fn tend(found: Vec<PathBuf>, extensions: &mut Vec<Extension>, record: &Path, spawn: impl Fn(&Path) -> io::Result<Instance>) {
+    for dir in found {
+        if !extensions.iter().any(|known| known.dir == dir) {
+            extensions.push(Extension { dir, process: None, started: None });
         }
-    });
+    }
+    let mut changed = false;
+    for each in extensions.iter_mut() {
+        if each.process.and_then(Instance::open).is_some()
+            || !each.dir.join("main.py").is_file()
+            || each.started.is_some_and(|at| at.elapsed() < Duration::from_secs(60))
+        {
+            continue;
+        }
+        each.started = Some(Instant::now());
+        each.process = match spawn(&each.dir) {
+            Ok(process) => Some(process),
+            Err(err) => {
+                crate::logfile::failed(&format!("extension {}: could not start ({err})", each.dir.display()));
+                None
+            }
+        };
+        changed = true;
+    }
+    if changed && let Err(err) = write(record, extensions) {
+        crate::logfile::failed(&format!("extensions: {} could not be written ({err})", record.display()));
+    }
+}
+
+/// Starts every extension found and keeps them running.
+pub(crate) fn start() -> io::Result<()> {
+    let record = wow_companion_settings::made_dir()?.join("extensions.txt");
+    let mut extensions = recorded(&record)?;
+    let mut last_err = String::new();
+    crate::background::every(Duration::from_secs(5), move || tend(found(&mut last_err), &mut extensions, &record, spawn));
+    Ok(())
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn the_next_watcher_waits_for_the_last_ones_extension_to_exit() {
+    let root = tempfile::tempdir().unwrap();
+    let record = root.path().join("extensions.txt");
+    let dir = root.path().join("an extension");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("main.py"), "").unwrap();
+    let me = crate::lifecycle::this().unwrap();
+
+    tend(vec![dir.clone()], &mut Vec::new(), &record, |_| Ok(me));
+    let mut next = recorded(&record).unwrap();
+    tend(vec![dir.clone()], &mut next, &record, |_| panic!("started beside the one still running"));
+
+    let gone = Instance { started: me.started + 1, ..me };
+    write(&record, &[Extension { dir: dir.clone(), process: Some(gone), started: None }]).unwrap();
+    let mut next = recorded(&record).unwrap();
+    tend(vec![dir], &mut next, &record, |_| Ok(me));
+    assert_eq!(next.len(), 1);
+    assert_eq!(recorded(&record).unwrap()[0].process, Some(me));
 }

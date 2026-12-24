@@ -57,6 +57,7 @@ mod market;
 mod harvest;
 mod harvest_report;
 mod auctions;
+mod background;
 mod market_report;
 mod crafts;
 mod recipes;
@@ -96,6 +97,7 @@ fn main() {
             crate::logfile::exit(status.ok().and_then(|status| status.code()).unwrap_or(1));
         }
     }
+    lifecycle::replacing();
     if let Err(err) = wow_companion_settings::find_home() {
         eprintln!("error: {err}");
         crate::logfile::exit(1);

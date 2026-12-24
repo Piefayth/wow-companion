@@ -47,6 +47,7 @@ const COMMANDS: &[Command] = &[
     }),
     command("run", "[AddOns] [options]", "the whole thing: options given win over the settings file's", |a| Some(crate::run::run(a))),
     command("start", "", "the watcher: wake with WoW, hidden, with a tray icon", |a| a.is_empty().then(watcher::start)),
+    command(watcher::WATCH, "", "the watcher itself, which `start` runs from a copy", |a| a.is_empty().then(watcher::serve)),
     command(watcher::GAME_EXIT, "", "prepare the stream for the next game after WoW closes", |a| {
         a.is_empty().then(|| {
             let settings = Settings::read()?;
@@ -60,7 +61,7 @@ const COMMANDS: &[Command] = &[
         })
     }),
     command("stop", "", "end the companion and the watcher cleanly", |a| a.is_empty().then(lifecycle::stop)),
-    command("restart", "", "ask the running companion to move onto the newest build once idle", |a| {
+    command("restart", "", "ask the running companion and watcher to move onto the newest build once idle", |a| {
         a.is_empty().then(restart::request_restart)
     }),
     command("doctor", "[AddOns]", "every link of the chain, checked", |a| match a {

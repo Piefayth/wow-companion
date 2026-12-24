@@ -84,6 +84,13 @@ prints, then launch WoW again (a `/reload` will not load it).
   reply's page opens.
 - A reply page the game cannot show leaves the panel as it was. The problem is recorded.
 
+## Updates
+
+- The tray watcher moves to a new build by itself, as the companion does, so auction
+  data, the combat log, player data commits and extensions never stay on an old one.
+  A watcher started before this release does not know how: choose **Quit** in its tray
+  menu once, then **Start now** in Setup or run `wow-companion start`.
+
 ## Crashes
 
 - "The companion stopped unexpectedly" now appears only when the companion before

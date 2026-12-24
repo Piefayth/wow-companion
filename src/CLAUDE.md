@@ -28,13 +28,16 @@ Loaded automatically when working on `src/`. See root `CLAUDE.md` for global rul
   watcher copies the current build from its original path and runs `game-exit`
   from that copy, leaving the target free to rebuild. That build and
   the installer own closed-game stream maintenance (`stream.json` and Link's Stream
-  and Signals files). Wire version changes need no watcher restart.
+  and Signals files). The watcher also hosts what runs with the game
+  closed too (`src/background.rs`: auctions, combat log, player data commits, extensions).
   `stop` ends companion and watcher cleanly. A second `run` refuses. Logs:
   `%LOCALAPPDATA%\wow-companion\companion.log`, `crash.log` (panics), `failures.log` (what
   fails without crashing; an agent run that failed, why, its files kept in `runs\failed\<job>\`, the newest 20).
 - **Never kill it.** For compatible builds, `wow-companion restart` waits for speech
-  to finish and buttons to be released. `wc-dev install` asks for it after each install.
-  Each request starts one handover attempt. A start drops the requests made before it.
+  to finish and buttons to be released. The watcher answers the same request between passes
+  of its background work. `wc-dev install` asks for it after each install.
+  Each request starts one handover attempt in each of the two. A start has answered the
+  requests made before it (`answered.request` beside each copy's exe).
   A refusal leaves the incumbent running. Resolve the logged error before asking again.
   On success the old copy leaves its agents running and exits. **A request outlives the copy that started it**
   (`src/runs.rs`). Killing it has wedged a Bluetooth headset's voice link.

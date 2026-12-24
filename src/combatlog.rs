@@ -7,7 +7,6 @@ use std::{
     fs,
     io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
     path::Path,
-    thread,
     time::Duration,
 };
 use wow_companion_settings::{platform, replace_file};
@@ -456,26 +455,25 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
 const TICK: Duration = Duration::from_secs(300);
 
 pub fn start() {
-    thread::spawn(|| {
-        let mut was = false;
-        let mut said = String::new();
-        loop {
-            let game = platform::process_count("Wow.exe") > 0;
-            if game || was {
-                let failed = command(&["read".into()])
-                    .err()
-                    .map(|e| e.to_string())
-                    .unwrap_or_default();
-                if failed != said {
-                    for line in failed.lines() {
-                        crate::logfile::failed(&format!("combat log: {line}"));
-                    }
-                    said = failed;
+    // the game may have closed while one watcher handed over to the next, so a
+    // configured client's logs are read once even with no game running
+    let mut was = wow_companion_settings::configured_client_dir().is_some();
+    let mut said = String::new();
+    crate::background::every(TICK, move || {
+        let game = platform::process_count("Wow.exe") > 0;
+        if game || was {
+            let failed = command(&["read".into()])
+                .err()
+                .map(|e| e.to_string())
+                .unwrap_or_default();
+            if failed != said {
+                for line in failed.lines() {
+                    crate::logfile::failed(&format!("combat log: {line}"));
                 }
+                said = failed;
             }
-            was = game;
-            thread::sleep(TICK);
         }
+        was = game;
     });
 }
 

@@ -171,19 +171,17 @@ pub fn tool(script: &str, args: &[&str]) -> std::process::Command {
 /// to start with this variable. The standalone wc-dev test runner uses its own launcher.
 pub const TOOL: &str = "WOW_COMPANION_TOOL";
 
-/// Set on the copy `run` executes from (`%LOCALAPPDATA%\wow-companionin`), naming the
-/// exe it came from.
+/// Set on the copy the companion or the watcher executes from (`bin` in the data home),
+/// naming the exe it came from.
 pub const SOURCE_EXE: &str = "WOW_COMPANION_SOURCE_EXE";
 /// Set by the companion on every agent process. Present and empty means Main.
 pub const AGENT_SLOT: &str = "WOW_COMPANION_SLOT";
-/// Set on the watcher process, naming the exe it came from.
-pub const WATCH_SOURCE: &str = "WOW_COMPANION_WATCH_SOURCE";
 
 /// Where the companion's shipped program files are (`addon/`, `agent/`, `integrations/`):
 /// the nearest folder holding the exe that has them, the exe's own in a release, or the
 /// checkout whose `target/` holds it in development (build.rs: a checkout's `target/` holds
 /// only its own builds). `run` and the watcher execute from copies, which name the exe they
-/// came from (`SOURCE_EXE`, `WATCH_SOURCE`), so that one counts. Found once; never a path
+/// came from (`SOURCE_EXE`), so that one counts. Found once; never a path
 /// written in at build time (one named a deleted worktree, and every request failed,
 /// 2026-12-05). Player data lives outside this folder under `dir()` / `player_dir()`.
 /// A command asks `find_home` first and ends when there is none.
@@ -199,7 +197,6 @@ pub fn find_home() -> &'static Result<PathBuf, String> {
     static HOME: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
     HOME.get_or_init(|| {
         let exe = env::var_os(SOURCE_EXE)
-            .or_else(|| env::var_os(WATCH_SOURCE))
             .map(PathBuf::from)
             .or_else(|| env::current_exe().ok())
             .ok_or("the companion cannot tell where its exe is")?;

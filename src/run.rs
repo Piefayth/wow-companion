@@ -170,8 +170,8 @@ fn leave(reason: &str) -> ! {
 /// nothing else ends the companion.
 fn watch(addons: &Path, lifetime: lifecycle::Lifetime) -> io::Result<()> {
     let addons = addons.to_path_buf();
+    let mut requests = crate::restart::Requests::new()?;
     crash::essential("lifecycle", Box::new(move || {
-        let mut requests = crate::restart::Requests::default();
         let mut told_clients = false;
         let mut last_clients_check = Instant::now() - Duration::from_secs(60);
         loop {
@@ -181,7 +181,13 @@ fn watch(addons: &Path, lifetime: lifecycle::Lifetime) -> io::Result<()> {
                 println!("{}", if paused { "paused: the talk button does nothing until resumed" } else { "listening again" });
             }
             if let Some(reason) = lifetime.exit() { leave(reason); }
-            if idle() && let Some(next) = requests.replace(&lifetime, idle) { leave(&lifecycle::handover(next)); }
+            if idle() {
+                match requests.replace(&lifetime, idle) {
+                    Ok(Some(next)) => leave(&lifecycle::handover(next)),
+                    Ok(None) => {}
+                    Err(err) => eprintln!("restart failed, still running this build: {err}"),
+                }
+            }
             if last_clients_check.elapsed() < Duration::from_secs(5) {
                 continue;
             }

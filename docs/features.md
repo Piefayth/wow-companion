@@ -77,12 +77,12 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 ## Install, update, uninstall
 
 - **Install** (SHIPS). Writes ~10 addons, 512 slot addons and bell sound files into the game's AddOns folder; a new install needs a full game restart.
-- **Update in place** (SHIPS). `wow-companion restart` moves the running companion to a new build without dropping a request: it waits until speech is finished and the talk button is released, and the old one stays if the new one does not come up. After an update from a checkout, `wc-dev install` asks for this itself, so only `/reload` is left to do; with no companion running, the next start uses the new build.
+- **Update in place** (SHIPS). `wow-companion restart` moves the running companion and the tray watcher to a new build. The companion drops no request: it waits until speech is finished and the talk button is released. The watcher finishes the work it is in the middle of (an auction fetch, a combat log read, a commit) and the new one begins only once the old one has gone, game open or closed; its icon goes and comes back. For both, the old one stays if the new one does not come up. After an update from a checkout, `wc-dev install` asks for this itself, so only `/reload` is left to do; with no companion running, the next start uses the new build.
 - **Uninstall** (SHIPS). Removes our addon folders, their saved data in WTF, `%LOCALAPPDATA%\wow-companion`, and the autostart entry; agent-installed addons only if you ask. The release folder stays (`crates/settings/src/changes.rs`).
 
 ## Background behaviour
 
-- **Watcher and tray** (SHIPS). With Start with Windows (HKCU Run key) a tray process waits for Wow.exe, starts the companion hidden, stops it when the game closes, and restarts it after a crash (at most 3 times in 10 minutes).
+- **Watcher and tray** (SHIPS). With Start with Windows (HKCU Run key) a tray process waits for Wow.exe, starts the companion hidden, stops it when the game closes, and restarts it after a crash (at most 3 times in 10 minutes). It also fetches auctions, reads the combat log, commits player data and runs the player's extensions, always on the installed build (**Update in place**).
 - **While running**: a heartbeat file swapped every 4 s, the inbox rewritten at each send, screen-corner capture plus a 2x2 always-on-top window (`src/composited.rs`), Blizzard fetches if set, idle compactions.
 - **Save backups** (SHIPS). Every save of our addons copied (last 10 per file); `restore-save` puts one back.
 - **Logs**: `companion.log` (rotated), `audit.log` (every request, words heard and message sent; 8 MB cap), `crash.log`.

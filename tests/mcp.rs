@@ -320,7 +320,7 @@ fn game_tools_read_offline_fixtures_and_share_one_stdio_stream() {
     }
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
     cmd.env("LOCALAPPDATA", &root).env_remove("WOW_COMPANION_DATA").env_remove("WC_MARKET_AS_OF").env_remove("WOW_COMPANION_LAUNCH")
-        .env_remove("WOW_COMPANION_SLOT").env_remove("WOW_COMPANION_SOURCE_EXE").env_remove("WOW_COMPANION_WATCH_SOURCE");
+        .env_remove("WOW_COMPANION_SLOT").env_remove("WOW_COMPANION_SOURCE_EXE");
     cmd.env_remove("PATH");
     let (mut child, mut call) = start(cmd);
     for (name, args, expected) in [
@@ -481,8 +481,7 @@ fn named_journal_predictions_item_only_recipes_snapshot_refusal_and_locale_guard
         .env_remove("WC_MARKET_AS_OF")
         .env_remove("WOW_COMPANION_LAUNCH")
         .env_remove("WOW_COMPANION_SLOT")
-        .env_remove("WOW_COMPANION_SOURCE_EXE")
-        .env_remove("WOW_COMPANION_WATCH_SOURCE");
+        .env_remove("WOW_COMPANION_SOURCE_EXE");
     let (mut child, mut call) = start(main_cmd);
     let rec = call("recipe_lookup", json!({"mode":"item","query":6948}));
     assert_eq!(rec["isError"], false, "recipe item lookup failed without SpellReagents.csv: {rec}");
@@ -619,8 +618,7 @@ fn corrupt_hotfix_and_malformed_casc_reject_cli_and_mcp() {
             .env_remove("WC_MARKET_AS_OF")
             .env_remove("WOW_COMPANION_LAUNCH")
             .env_remove("WOW_COMPANION_SLOT")
-            .env_remove("WOW_COMPANION_SOURCE_EXE")
-            .env_remove("WOW_COMPANION_WATCH_SOURCE");
+            .env_remove("WOW_COMPANION_SOURCE_EXE");
         cmd
     };
     let reject = |source: &str| {
@@ -719,8 +717,7 @@ fn harvest_compare_respawns_and_build_switch() {
             .env_remove("WC_MARKET_AS_OF")
             .env_remove("WOW_COMPANION_LAUNCH")
             .env_remove("WOW_COMPANION_SLOT")
-            .env_remove("WOW_COMPANION_SOURCE_EXE")
-            .env_remove("WOW_COMPANION_WATCH_SOURCE");
+            .env_remove("WOW_COMPANION_SOURCE_EXE");
         cmd
     };
     let snapshot = command().args(["harvest", "snapshot"]).output().unwrap();
@@ -790,7 +787,7 @@ fn harvest_compare_respawns_and_build_switch() {
 #[test]
 fn bundled_records_need_no_launch() {
     let mut command = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
-    for key in ["WOW_COMPANION_SLOT", "WOW_COMPANION_LAUNCH", "WOW_COMPANION_SOURCE_EXE", "WOW_COMPANION_WATCH_SOURCE"] {
+    for key in ["WOW_COMPANION_SLOT", "WOW_COMPANION_LAUNCH", "WOW_COMPANION_SOURCE_EXE"] {
         command.env_remove(key);
     }
     let (mut child, mut call) = start(command);
@@ -930,7 +927,7 @@ fn drafts_share_claims_and_recheck_the_leader_on_every_call() {
     let command = || {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
         cmd.env("LOCALAPPDATA", &root).env_remove("WOW_COMPANION_DATA").env("WOW_COMPANION_SLOT","").env("WOW_COMPANION_LAUNCH",":42:1")
-            .env_remove("WOW_COMPANION_SOURCE_EXE").env_remove("WOW_COMPANION_WATCH_SOURCE");
+            .env_remove("WOW_COMPANION_SOURCE_EXE");
         cmd
     };
     let (mut child, mut call) = start(command());

@@ -22,7 +22,6 @@ fn start_mcp() -> (std::process::Child, impl FnMut(&str, Value) -> Value) {
         "WOW_COMPANION_SLOT",
         "WOW_COMPANION_LAUNCH",
         "WOW_COMPANION_SOURCE_EXE",
-        "WOW_COMPANION_WATCH_SOURCE",
     ] {
         cmd.env_remove(key);
     }

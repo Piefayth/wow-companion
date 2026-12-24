@@ -1,4 +1,5 @@
-//! The companion's OS lock, PID, lifetime, pause file and exit record.
+//! The companion's OS lock, PID, lifetime, pause file and exit record. The
+//! watcher's lock is taken the same way (`take`).
 //!
 //! - One companion: `run` holds a lock (crates/settings/src/platform.rs) that
 //!   dies with its process. A second `run` refuses to start. The copy `restart`
@@ -19,6 +20,22 @@
 //!   button does nothing (voice::PAUSED).
 use std::{env, fmt, fs, io, path::{Path, PathBuf}, sync::{atomic::{AtomicUsize, Ordering}, OnceLock}, thread, time::{Duration, Instant}};
 use wow_companion_settings::platform;
+
+/// Set by a copy handing over on the one replacing it: the file that says it is ready.
+pub(crate) const READY_FILE: &str = "WOW_COMPANION_READY_FILE";
+
+/// This process's ready file, when it replaces another. The first call, at the start
+/// of `main`, takes it out of the environment: it belongs to this one handover, never
+/// to a program started from here.
+pub(crate) fn replacing() -> Option<&'static Path> {
+    static READY: OnceLock<Option<PathBuf>> = OnceLock::new();
+    READY.get_or_init(|| {
+        let flag = env::var_os(READY_FILE).map(PathBuf::from);
+        // SAFETY: `main` calls this before it starts a thread.
+        unsafe { env::remove_var(READY_FILE) };
+        flag
+    }).as_deref()
+}
 
 /// Set by the watcher on the `run` it starts.
 pub(crate) const WATCHED: &str = "WOW_COMPANION_WATCHED";
@@ -52,7 +69,7 @@ impl Instance {
         Instance { pid: process.pid, started: process.started() }
     }
 
-    fn parse(text: &str) -> Option<Instance> {
+    pub(crate) fn parse(text: &str) -> Option<Instance> {
         let (pid, started) = text.trim().split_once(':')?;
         Some(Instance { pid: pid.parse().ok()?, started: started.parse().ok()? })
     }
@@ -171,7 +188,7 @@ pub(crate) fn serves_here() -> bool {
 /// Before `run` does anything: refuse when a companion already runs.
 pub(crate) fn refuse_second() -> io::Result<()> {
     // the copy restart starts is meant to overlap the one it replaces
-    if env::var_os("WOW_COMPANION_READY_FILE").is_some() || !running() {
+    if replacing().is_some() || !running() {
         return Ok(());
     }
     let pid = holder().map(|holder| holder.pid.to_string()).unwrap_or_default();
@@ -180,17 +197,23 @@ pub(crate) fn refuse_second() -> io::Result<()> {
     )))
 }
 
-/// The replacement signals readiness with its mic open and the mutex handle
-/// already held. It may serve only after the previous owner releases the mutex.
-pub(crate) fn hold() -> io::Result<platform::Lock> {
-    let flag = env::var_os("WOW_COMPANION_READY_FILE");
+/// Take `name`, the companion's lock or the watcher's. A replacement signals
+/// readiness with the mutex handle already held. It may serve only after the
+/// previous owner releases the mutex.
+pub(crate) fn take(name: &str) -> io::Result<platform::Lock> {
+    let flag = replacing();
     let wait = if flag.is_some() { Duration::from_secs(180) } else { Duration::ZERO };
-    let lock = platform::take_lock(platform::COMPANION_LOCK, wait, || {
-        if let Some(path) = &flag {
+    platform::take_lock(name, wait, || {
+        if let Some(path) = flag {
             fs::File::create_new(path)?;
         }
         Ok(())
-    })?;
+    })
+}
+
+/// Own the companion's lock, named as its holder. A replacement has its mic open.
+pub(crate) fn hold() -> io::Result<platform::Lock> {
+    let lock = take(platform::COMPANION_LOCK)?;
     succeed_in(&wow_companion_settings::made_dir()?, this()?)?;
     Ok(lock)
 }

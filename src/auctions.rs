@@ -16,7 +16,6 @@ use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -1376,7 +1375,7 @@ fn test_connection(base: &Path) -> io::Result<(bool, String)> {
 // --- Watcher & Doctor --------------------------------------------------------------------------
 
 pub fn start() {
-    thread::spawn(|| loop {
+    crate::background::every(TICK, || {
         if wow_companion_settings::blizzard::is_set() {
             match wow_companion_settings::resolve_dir().and_then(|base| tick_at(&base)) {
                 Ok((true, _)) => {}
@@ -1388,7 +1387,6 @@ pub fn start() {
                 Err(err) => crate::logfile::failed(&format!("auctions: {err}")),
             }
         }
-        thread::sleep(TICK);
     });
 }
 

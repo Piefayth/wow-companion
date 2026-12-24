@@ -521,7 +521,6 @@ fn environment() -> Environment {
         .map(|(k, v)| (k.to_uppercase(), v))
         .collect();
     env.remove("WOW_COMPANION_SOURCE_EXE");
-    env.remove("WOW_COMPANION_WATCH_SOURCE");
     env.remove(evidence::DIRECTORY);
     env.remove(evidence::REFUSALS);
     env.remove(receipt::OUTPUT);

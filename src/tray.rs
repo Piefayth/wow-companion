@@ -9,7 +9,6 @@
 //! and the watcher works without an icon.
 
 use std::{io, sync::{atomic::Ordering, Mutex}};
-use std::sync::mpsc::Sender;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Look {
@@ -40,10 +39,10 @@ pub(crate) enum Choice {
     Quit,
 }
 
-/// Show the icon and run its messages on this thread until `close`. Choices
-/// from the menu go to `choices`.
-pub(crate) fn run(choices: Sender<Choice>) -> io::Result<()> {
-    imp::run(choices)
+/// Show the icon and run its messages on this thread until `close`. `choose`
+/// acts on each choice from the menu, on this thread too.
+pub(crate) fn run(choose: fn(Choice)) -> io::Result<()> {
+    imp::run(choose)
 }
 
 /// Change the icon and its tooltip (any thread).
@@ -51,7 +50,7 @@ pub(crate) fn show(look: Look, tip: &str) {
     imp::show(look, tip)
 }
 
-/// Take the icon away and end `run` (any thread).
+/// Take the icon away and end `run` (any thread), even one that has yet to begin.
 pub(crate) fn close() {
     imp::close()
 }
@@ -186,10 +185,11 @@ mod imp {
         look: Look,
         tip: String,
         icons: Vec<(Look, isize)>,
-        choices: Option<Sender<Choice>>,
+        choose: Option<fn(Choice)>,
+        closed: bool,
     }
 
-    static STATE: Mutex<State> = Mutex::new(State { look: Look::Waiting, tip: String::new(), icons: Vec::new(), choices: None });
+    static STATE: Mutex<State> = Mutex::new(State { look: Look::Waiting, tip: String::new(), icons: Vec::new(), choose: None, closed: false });
 
     fn state() -> std::sync::MutexGuard<'static, State> {
         STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -296,8 +296,9 @@ mod imp {
             4 => Choice::Quit,
             _ => return,
         };
-        if let Some(choices) = &state().choices {
-            let _ = choices.send(choice);
+        let choose = state().choose;
+        if let Some(choose) = choose {
+            choose(choice);
         }
     }
 
@@ -333,7 +334,7 @@ mod imp {
         }
     }
 
-    pub(super) fn run(choices: Sender<Choice>) -> io::Result<()> {
+    pub(super) fn run(choose: fn(Choice)) -> io::Result<()> {
         let class = wide("WowCompanionTray");
         // SAFETY: registers a class and makes a hidden window for the icon's
         // messages; the strings outlive the calls that read them
@@ -341,7 +342,7 @@ mod imp {
             let instance = GetModuleHandleW(std::ptr::null());
             {
                 let mut state = state();
-                state.choices = Some(choices);
+                state.choose = Some(choose);
                 state.icons = [Look::Waiting, Look::Starting, Look::Listening, Look::Paused, Look::GaveUp]
                     .into_iter()
                     .map(|look| (look, dot(instance, colour(look))))
@@ -373,6 +374,9 @@ mod imp {
         };
         WINDOW.store(window, Ordering::SeqCst);
         notify(NIM_ADD);
+        if state().closed {
+            close();
+        }
         // SAFETY: the standard message loop for this thread's window
         unsafe {
             let mut msg: Msg = std::mem::zeroed();
@@ -399,6 +403,7 @@ mod imp {
     }
 
     pub(super) fn close() {
+        state().closed = true;
         let window = WINDOW.load(Ordering::SeqCst);
         if window != 0 {
             // SAFETY: posting to our own window; handled on its thread
@@ -416,7 +421,7 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     use super::*;
-    pub(super) fn run(_choices: Sender<Choice>) -> io::Result<()> {
+    pub(super) fn run(_choose: fn(Choice)) -> io::Result<()> {
         Err(io::Error::new(io::ErrorKind::Unsupported, "a tray icon is not supported on this platform yet"))
     }
     pub(super) fn show(_look: Look, _tip: &str) {}

@@ -1,6 +1,6 @@
 //! Player bundle installer: builds `target/companion/wow-companion.exe` via `wc-dev companion`,
 //! then installs addons and slots via `wow-companion install` (live-reload safe per `src/install.rs`)
-//! and asks the running companion to move to that build via `wow-companion restart`.
+//! and asks the running companion and watcher to move to that build via `wow-companion restart`.
 use crate::contain;
 use anyhow::{Context, Result, bail};
 use std::{path::Path, process::Command};

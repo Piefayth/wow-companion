@@ -114,10 +114,7 @@ pub(crate) fn after_run(job: u64, slot: &str, thinking: bool) {
 
 /// The watcher's commits, for what tools run by hand wrote: one now, then every `TICK`.
 pub(crate) fn start() {
-    thread::spawn(|| loop {
-        noted(dir().and_then(|dir| commit(&dir, "watcher")));
-        thread::sleep(TICK);
-    });
+    crate::background::every(TICK, || noted(dir().and_then(|dir| commit(&dir, "watcher"))));
 }
 
 fn split_brain_error(dest: &Path, legacy: &Path) -> io::Error {
