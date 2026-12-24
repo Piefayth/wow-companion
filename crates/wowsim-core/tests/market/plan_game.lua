@@ -52,6 +52,7 @@ WC = {
 	Use = function() return {
 		kind = function(link) return link end,
 		auction = function(link) return PRICE[link] end,
+		lowest = function(look) return look.rows[1] and look.rows[1].each end,
 		vendor = function(id) return VENDOR[id] end,
 	} end,
 	Trade = { Post = POST, Listings = function() return LISTINGS, {complete = not PENDING} end, Lengths = function() return { "2 Hours", "8 Hours", "24 Hours" } end,

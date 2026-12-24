@@ -115,7 +115,10 @@ local function postButton()
 	local first = tool.verbs and tool.verbs[1]
 	return first and verb(first.label)
 end
+NOLOOKS, ANSWERED, ASKED_LOOKS = true, {}, {}
+tool:Draw()
 out.sell_clicks = clickEvery()
+assert(#ASKED_LOOKS == 0, "a click asked before the pointer rested")
 click("sell:2318")
 local stock = tool.list:RowOf("sell:2318")
 assert(stock.chosen and not stock.chevron:IsShown(), "a selected kind is not lit, or shows a door's chevron")
@@ -125,7 +128,7 @@ local function postOK()
 	local b = postButton()
 	return b and not b.action.disabled and b.action.expect ~= nil
 end
-assert(not postOK(), "queued row allowed the prior price")
+assert(not postOK(), "unread row allowed the last price")
 for _ = 1, 3 do
 	RUN_SELECTION()
 	if not LOOK_ANSWER then break end
@@ -232,6 +235,21 @@ tool:Draw()
 out.rehover = tostring(read)
 HOVER = nil
 tool:Top().panel = panel
+-- the pointer is the mouse's cursor: resting on a row asks for that row, the selection as it was;
+-- passing over it asks nothing
+do
+	local resting, asked = tool.list:RowOf("sell:3820"), #ASKED_LOOKS
+	HOVER_ROW(tool, resting, true); HOVER_ROW(tool, resting, false)
+	RUN_SELECTION()
+	assert(#ASKED_LOOKS == asked, "a row passed over was asked for")
+	HOVER_ROW(tool, resting, true)
+	assert(#ASKED_LOOKS == asked)
+	RUN_SELECTION()
+	assert(#ASKED_LOOKS == asked + 1 and ASKED_LOOKS[asked + 1] == 3820 and tool.chosen == "sell:2318")
+	LOOK_ANSWER(); tool:Draw()
+	assert(tool.list:RowOf("sell:3820").entry.detail == "Live")
+	HOVER_ROW(tool, resting, false)
+end
 -- Holding back is a named verb of the kind's, and in its right click's menu
 click("sell:4234")
 assert(not postOK(), "a new selection requires its own price")
@@ -247,6 +265,7 @@ act(verb("Hold back"))
 out.held_back_up = MARKS["4234"]
 act(verb("Put back")); assert(MARKS["4234"] == "post", "Put back didn't restore the order")
 MARKS["4234"] = nil
+NOLOOKS, ANSWERED = nil, nil
 -- shift held, a click puts the row's link in the chat box the player has open (Engine's WC.ChatLink,
 -- loaded here) and chooses nothing; with no box open, or no shift, nothing goes in
 local linkWas = WC.ChatLink

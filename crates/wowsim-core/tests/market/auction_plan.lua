@@ -19,10 +19,15 @@ assert(#POSTS==0 and contains(plan(),"Leather q25 max25 no price"))
 LOOK=nil FAIL=1 WCAuctionPost("Leather")
 assert(#POSTS==0 and contains(plan(),"Leather q25 max25 no answer"))
 FAIL=nil UNCHECKED={[1]=true} POSTS={}
-assert(starts(plan(),"Leather q25 max25 checking"))
-local p=WC.AuctionPlan(); for _,e in ipairs(p) do if e.key=="Leather" then assert(e.checking and not e.unpriced and not e.failed and not e.blocked) end end
+assert(starts(plan(),"Leather q25 max25 not checked"))
+local p=WC.AuctionPlan(); for _,e in ipairs(p) do if e.key=="Leather" then assert(e.unchecked and not e.checking and not e.unpriced and not e.failed and not e.blocked) end end
 WCAuctionPost("Leather")
 assert(#POSTS==0)
+WC.AuctionMark("Leather","hold")
+local e=WC.AuctionPlan()[1]
+assert(e.held and not e.unchecked and not e.post)
+WC.AuctionMark("Leather")
+assert(WC.AuctionPlan()[1].unchecked)
 UNCHECKED=nil LOOK={id=1, full=false, rows={{each=73}}}
 assert(contains(plan(),"Leather q25 max25 no answer"))
 local p=WC.AuctionPlan(); for _,e in ipairs(p) do if e.key=="Leather" then assert(e.failed and not e.unpriced and not e.checking) end end
@@ -30,9 +35,20 @@ LOOK=nil PENDING=999
 local p=WC.AuctionPlan(); for _,e in ipairs(p) do if e.key=="Ring" then assert(e.checking and e.why=="reading listings" and not e.blocked) end end
 PENDING=nil
 assert(WC.AuctionPlan()[1].post and WC.AuctionPlan()[1].p == 100)
-UNCHECKED={[1]=true} PENDING=1
-local p=WC.AuctionPlan(); for _,e in ipairs(p) do if e.key=="Leather" then assert(e.post and e.p==100 and not e.checking) end end
-UNCHECKED=nil PENDING=nil SAID={}
+-- a typed price is kept and posted at only once the row has its live one, in each state without it
+UNCHECKED={[1]=true} WC.AuctionAsking("Leather",250) WC.AuctionMark("Leather","post")
+for state, plant in pairs({unchecked=function() end, checking=function() PENDING=1 end, failed=function() PENDING=nil FAIL=1 end}) do
+	PENDING=nil FAIL=nil plant()
+	e=WC.AuctionPlan()[1]
+	assert(e[state] and not e.post and not e.p and WC.AuctionAsking("Leather")==250, state)
+	assert(not WC.AuctionCanPost(e), state)
+	WCAuctionPost("Leather") WCAuctionPost("Leather")
+	assert(#POSTS==0, state)
+end
+PENDING=nil FAIL=nil UNCHECKED=nil
+WCAuctionPost("Leather")
+want("the live price in: the post, at the typed price", POSTS, {"Leather x25 at 250 for 2 quiet"})
+HOUSE(true) POSTS={} SAID={}
 WC.AuctionUnits("Leather", 8) WC.AuctionUnits("Ring", 9) WC.AuctionLasts("Leather", 3) WC.AuctionAsking("Oddity", 250)
 want("the player's units (never past the house's count), length and price", plan(), "Leather q8 max25 post len3 | Ring q1 max1 post len2 | Oddity q1 max1 post len2")
 WCAuctionPost("Leather") WCAuctionPost("Oddity")

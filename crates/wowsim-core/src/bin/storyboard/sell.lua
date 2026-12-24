@@ -33,7 +33,7 @@ function Trace()
     while b do
         local e=b.entry and b.entry.e
         if e and b:IsVisible() and tostring(b.entry.key):sub(1,5)=="sell:" then
-            rows[tostring(e.id)]={right=b.right:GetText() or "",asking=b.entry.asking}
+            rows[tostring(e.id)]={right=b.entry.right,detail=b.entry.detail}
         end
         b=EnumerateFrames(b)
     end

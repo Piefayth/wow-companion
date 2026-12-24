@@ -3,6 +3,37 @@ C_AuctionHouse.GetItemKeyInfo=function() return nil end
 WC.Market.Latest=function() return {taken=1,items={[77]="1,500,2,5;1,300,2"}} end
 local version,plain=link(77,{5}),link(77,{})
 assert(p.auction(version)==500 and p.kind(version)=="77:5" and p.auction(plain)==300 and p.kind(plain)=="77")
+-- the last price known: of that exact version, the newer of its kept look and the scans that list
+-- it; only a commodity, which has one version, goes on to the history
+do
+	local kept, reads = {}, 0
+	local scans = { { taken = 100, items = { [77] = "2,900,2;1,300,2;1,500,2,5" } }, { taken = 200, items = { [77] = "1,310,2", [78] = "1,0,2" } } }
+	WC.Market.Latest = function() return scans[#scans] end
+	WC.Market.Scans = function() reads = reads + 1 return scans end
+	WC.Market.LastLow = function(_, id) if id == 78 then return 42, 50 end end
+	WC.Trade.Kept = function(as) return kept[as] end
+	local function last(l, as, commodity)
+		local each, at = p.last(l, as, commodity)
+		return tostring(each) .. "@" .. tostring(at)
+	end
+	want("last, plain", last(plain, 77), "310@200")
+	want("last, a version the newest scan lacks", last(version, "77:5"), "500@100")
+	want("last, another version", last(link(77, { 6 }), "77:6"), "nil@nil")
+	want("last, a commodity from the history", last(link(78, {}), 78, true), "42@50")
+	want("last, not a commodity", last(link(78, {}), 78), "nil@nil")
+	local before = reads
+	last(plain, 77)
+	want("last, the scans read once", reads, before)
+	kept[77] = { at = 150, rows = { { each = 280 } } }
+	want("last, a look older than the scan", last(plain, 77), "310@200")
+	kept[77] = { at = 250, rows = { { each = 290 }, { each = 280 }, { each = 0 }, { each = 5, link = version } } }
+	want("last, a newer look", last(plain, 77), "280@250")
+	want("lowest, a version", p.lowest(kept[77], version), 5)
+	kept[77].rows = {}
+	want("last, a newer look with none up", last(plain, 77), "310@200")
+	scans[3] = { taken = 300, items = { [77] = "1,320,2" } }
+	want("last, a new scan", last(plain, 77), "320@300")
+end
 STACK={[5]=20,[6]=1,[7]=20,[8]=20,[9]=20}
 local book={[5]="1,713,2;111,156066,2;1,713,2;7,9835,2;30,0,2",[6]="1,400,2;1,50,2",[7]="1,50,2;2,201,2",[8]="2,0,2",[10]="1,500,2"}
 local many={}

@@ -654,6 +654,15 @@ local function lows(hist, id, from)
 	end
 	return out
 end
+-- the newest record that listed the item: its lowest price each and when; read off the text, as lows
+local function lastLow(hist, id)
+	local each, at
+	for taken, low in (rawOf(hist, id) or ""):gmatch("(%d+),([^,;]*)[^;]*") do
+		low = tonumber(low)
+		if low and low > 0 then each, at = low, tonumber(taken) end
+	end
+	return each, at
+end
 -- an item's evidence, from the window's records alone (what evidenceOf reads)
 local function evidence(hist, id)
 	if hist.evidence[id] == nil then
@@ -684,6 +693,8 @@ end
 --   write them: the item asked last is kept).
 -- Lows(house, id, from): the lowest price each of every record taken at or after from (none
 --   listed left out), oldest first: a month of an item's reads without their records made.
+-- LastLow(house, id): the lowest price each (of any version) in the newest record that listed the
+--   item, and when that was; nil with none.
 -- Times(house): when that house was scanned, oldest first.
 -- Archived(house): the last positive listing times, independent of price history.
 -- Items(house, pace): every item in either history directory, without decoding price pages.
@@ -905,6 +916,10 @@ end
 function M.Lows(h, id, from)
 	local hist = historyOf(h)
 	return hist and lows(hist, id, from) or {}
+end
+function M.LastLow(h, id)
+	local hist = historyOf(h)
+	if hist then return lastLow(hist, id) end
 end
 
 local scan = session.Scan

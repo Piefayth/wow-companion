@@ -220,6 +220,7 @@ fn reads() {
 fn market_price() {
     let mut g = Game::new();
     g.fixture("prices");
+    g.run("WC.Trade={}");
     g.files("_Market", "Market Price");
     g.run("function link(item,bonus) return '|cff1eff00|Hitem:'..item..string.rep(':',12)..#bonus..(#bonus>0 and ':'..table.concat(bonus,':') or '')..'|h[x]|h|r' end
  function check(id,bonus,price,kind,suffix)

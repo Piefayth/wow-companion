@@ -96,23 +96,15 @@ fn sell_items_async() {
     let traces = frames.iter().map(|f| &f["state_trace"]).collect::<Vec<_>>();
     let ids = ["13468", "15417", "12363"];
     assert_eq!(traces[0]["plan_ready"], 0, "{traces:?}");
-    assert_eq!(traces[3]["plan_ready"], 3, "{traces:?}");
+    assert_eq!(traces[3]["plan_ready"], 1, "{traces:?}");
     for (i, wave) in [vec![], vec![13468], vec![13468, 15417, 12363]].into_iter().enumerate() {
         assert_eq!(traces[i]["cached_ids"], json!(wave));
     }
     let rows = |i: usize| &traces[i]["rows"];
     for i in 0..4 {
         assert_eq!(rows(i).as_object().unwrap().len(), 3);
-        for (id, price) in ids.into_iter().zip([885000, 85000, 485000]) {
-            assert!(rows(i)[id].is_object());
-            assert_eq!(
-                rows(i)[id]["asking"],
-                if i == 3 { json!(price) } else { V::Null },
-                "{traces:?}"
-            );
-        }
     }
-    for (i, changed) in [&ids[..1], &ids[1..], &ids[..]].into_iter().enumerate() {
+    for (i, changed) in [&ids[..1], &ids[1..], &ids[..1]].into_iter().enumerate() {
         assert_eq!(
             ids.into_iter()
                 .filter(|&k| rows(i)[k] != rows(i + 1)[k])
@@ -121,9 +113,11 @@ fn sell_items_async() {
             "{traces:?}"
         );
     }
-    assert_eq!(rows(1)["13468"]["right"], "Reading");
+    // The first row is the one under the cursor: it alone is asked for.
+    assert_eq!(rows(1)["13468"]["detail"], "Reading");
+    assert_eq!(rows(3)["13468"]["detail"], "Live");
     for id in &ids[1..] {
-        assert_eq!(rows(2)[id]["right"], "Waiting");
+        assert_eq!(rows(3)[id], json!({"right":"No price","detail":"Not checked"}));
     }
 }
 

@@ -340,6 +340,8 @@ reads = WC.ReadModel.New({
 -- T.Live(itemID, house) -> the newest look (any age), this visit's browse of it; T.LiveText(itemID, house)
 -- the same as text, each with its age.
 T.Look, T.Browse, T.Browsed, T.Fresh, T.Looking = reads.Look, reads.Browse, reads.Browsed, reads.Fresh, reads.Looking
+-- T.Kept(as): one version's newest look of any age, nil with none.
+T.Kept = reads.Kept
 T.As = WC.ReadModel.As
 -- T.LookKey(itemID, loc) -> key, as: the look of a bag item, its exact item key (GetItemKeyFromItem: its
 -- version's) and what that look is kept as; the bare one with no location or key. Sell's rows and the

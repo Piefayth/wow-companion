@@ -2,8 +2,9 @@
 -- The Counter tab, the place of every service (player/research/window-information-design-2026-12-04.md,
 -- section 3). Scan is a command. Sell and Buy open at the house, Send at the mailbox.
 -- Posts, Bids and Inbox can also show the last read away. Refresh asks for posts and bids.
--- Sell keeps the stock list beside the selected item's form. Cross holds to post, left and
--- right step the asking price, and More offers Set up, Hold back and Refresh. The form
+-- Sell keeps the stock list beside the selected item's form. A row shows the last price known of
+-- its version, with its age, until the cursor rests on it and the house answers. Cross holds to
+-- post, left and right step the asking price, and More offers Set up, Hold back and Refresh. The form
 -- edits the price, quantity, starting bid and length. Returning to the list keeps the item.
 -- The live ladder, deposit and proceeds are shown beside the stock. A warning from the
 -- house requires another press with its own terms.
@@ -102,31 +103,9 @@ local function lookOf(e)
 	if not (open() and e.bag and e.slot) then return nil, e.id end
 	return T().LookKey(e.id, ItemLocation:CreateFromBagAndSlot(e.bag, e.slot))
 end
-local stockAnswered -- Sell's reads resume when one is answered (below)
 local function retrySell(row)
 	local key, as = lookOf(row.e)
-	X.Inspect(row.ident, row.e.id, key, as, true, stockAnswered)
-end
--- Sell shows normal post progress on the row. A post still awaiting a reply
--- at close and its unknown outcome on reopening are announced independently.
-local function postState(row, chosen)
-	local e, asking = row.e, row.asking
-	local p = row.posting
-	if p and p.state ~= "warned" then return nil, row.right, true end
-	local _, as = lookOf(e)
-	local fresh = T().Fresh(as)
-	if fresh and fresh.full == false and not T().Looking(as) then return nil, "No answer" end
-	local unread = open() and (row.check == "reading" or T().Looking(as) or not fresh)
-	if unread and not p then
-		if row.check ~= "reading" and T().LookFailed(as) and not T().Looking(as) then return nil, "No answer" end
-		if chosen or T().Looking(as) then return nil, "Reading", true end
-		return nil
-	end
-	local can, why = WC.AuctionCanPost(e)
-	if not can then return nil, nil, nil, why end
-	local sum = money(asking * e.q)
-	if p then return ("Post %d anyway for %s"):format(e.q, sum), "House warns" end
-	return ("Post %d for %s"):format(e.q, sum)
+	X.Ask(row.ident, row.e.id, key, as)
 end
 local RETRY_LOOK = { words = "Retry listings", fn = retrySell }
 local function postTerms(e, each)
@@ -171,9 +150,12 @@ local versionName = X.VersionName
 -- panel with text")
 local function sellPanel(t, row)
 	local e = row.e
-	local asking = WC.AuctionAsking(e.key) or row.look and e.p
-	local lines = reason(t, e.id, (e.post or e.unpriced) and asking or nil, {}, versionOf(e.link), select(2, lookOf(e)), row.look, row.check, e.key)
+	local asking = WC.AuctionAsking(e.key) or e.p
+	local _, as = lookOf(e)
+	local look, status = X.Read(e.id, as)
+	local lines = reason(t, e.id, (e.post or e.unpriced) and asking or nil, {}, versionOf(e.link), as, look, status, e.key)
 	postNews(e, lines)
+	if row.known then lines[#lines + 1] = { text = "Last price, " .. t.Ago(row.knownAt), value = money(row.known) } end
 	for _, l in ipairs(e.whyLines or {}) do lines[#lines + 1] = l end
 	if e.up then lines[#lines + 1] = { text = "One up already", kind = "dim" } end
 	if e.deposit then lines[#lines + 1] = { text = "Deposit", value = money(e.deposit) } end
@@ -207,7 +189,7 @@ end
 local function saleFields(t, row)
 	local e, key = row.e, row.e.key
 	local sale = draft(key)
-	local asking = WC.AuctionAsking(key) or row.look and e.p or 0
+	local asking = WC.AuctionAsking(key) or e.p or row.known or 0
 	local function amount(id, name, have, set, options)
 		options.validate = function(i, n, total)
 			local ok = n and n == math.floor(n) and n >= 0 and (i == 1 or n < 100)
@@ -260,22 +242,30 @@ local PUT_BACK = { words = "Put back", fn = function(it) WC.AuctionMark(it.e.key
 local SET_UP = { words = "Set up", fn = setUp }
 local SELL_MENU = { { "Set up", setUp, form = true }, { "Hold back", holdBack } }
 local function postRow(it) WC.AuctionPost(it.e.key) end
-local function standing(row, chosen)
-	local e, asking = row.e, row.asking
-	local words, state, wait, cant = postState(row, chosen)
-	local sale = sales[e.key]
-	local invalid
+-- What cross does on a kind that can be sold, by its state in the plan; worked out for the rows in view.
+local function standing(row)
+	local e, posting = row.e, row.posting
+	local out = posting and posting.state ~= "warned"
+	if not out and e.failed then
+		row.action = RETRY_LOOK
+		return
+	end
+	local sale, invalid = sales[e.key], nil
 	if sale then
 		local max = e.max or e.q
 		invalid = sale.units and (not tonumber(sale.units) or tonumber(sale.units) > max) and "Check quantity" or select(2, next(sale.errors))
 	end
-	cant = invalid or cant or (words and not e.deposit and "Deposit") or (words and not e.link and "Reading")
-	row.right = state or money(asking)
-	if state == "No answer" then
-		row.action = RETRY_LOOK
+	if out or e.checking then
+		row.action = { words = "Post", wait = true, cant = invalid }
+	elseif e.unchecked then
+		row.action = { words = "Post", cant = invalid or "Not checked" }
 	else
-		cant = cant or (not words and not wait and "Reading")
-		row.action = { words = words or "Post", wait = wait, cant = cant, expect = postTerms(e, asking) .. tostring(row.posting and row.posting.n or ""), secure = true, hold = WC.HOLD, ready = T().Ready, reserve = T().Hold, fn = postRow }
+		local asking = WC.AuctionAsking(e.key) or e.p
+		local can, why = WC.AuctionCanPost(e)
+		local words = ("Post %d%s for %s"):format(e.q, posting and " anyway" or "", money(asking * e.q))
+		row.action = { words = can and words or "Post", secure = true, hold = WC.HOLD,
+			cant = invalid or not can and why or not e.deposit and "Deposit" or not e.link and "Reading" or nil,
+			expect = postTerms(e, asking) .. tostring(posting and posting.n or ""), ready = T().Ready, reserve = T().Hold, fn = postRow }
 	end
 end
 
@@ -284,85 +274,84 @@ local AWAY = "At the auction house"
 local selling = K.selling or { id = "selling", title = "Sell", empty = "Nothing to sell",
 	icon = function() return SELLING_ICON end, closed = function() return not open() end,
 	hidden = X.StopInspecting }
--- Stock reads run off input: Sell's draw, with no read out, schedules one in the background,
--- and each answer asks the next. The selection's own read goes first; its answer resumes them.
--- Neither the runner nor an answer is agent code: the read model's refusal is the only check.
-local sellPlan, stockPending = {}, false
-local checkStock
-function stockAnswered()
-	local t = X.Tool()
-	if t then t:Later() end
-	checkStock()
+local sellPlan = {}
+-- the plan the page is drawn from: drawn anew once the first of its live prices is no longer fresh
+local function stock()
+	local plan = WC.AuctionPlan()
+	for _, e in ipairs(plan) do
+		if e.look then X.Expires(e.look) end
+	end
+	return plan
 end
-function checkStock()
-	local t = X.Tool()
-	if not (t and open() and t:Top() == selling and t.page.scroll:IsVisible()) or T().Looking() or X.Selecting() then
-		return true
+local SAID = { post = "%d to post", checking = "%d checking", unchecked = "%d to check", failed = "%d no answer",
+	unpriced = "%d no price", rest = "%d held back" }
+-- a plan's kinds counted by what is known of each: the count to post, their asking total, and
+-- said(state, ...) -> the words of those states that hold any
+local function tally(plan)
+	local n, total = {}, 0
+	for _, e in ipairs(plan) do
+		if e.post then total = total + (WC.AuctionAsking(e.key) or e.p) * e.q end
+		local state = e.post and "post" or e.checking and "checking" or e.unchecked and "unchecked" or e.failed and "failed" or e.unpriced and "unpriced" or "rest"
+		n[state] = (n[state] or 0) + 1
 	end
-	for _, e in ipairs(sellPlan) do
-		if e.checking then
-			local key, as = lookOf(e)
-			if not T().Fresh(as) and not T().LookFailed(as) then
-				T().Look(e.id, stockAnswered, key)
-				return true
-			end
+	return n.post or 0, total, function(...)
+		local words = {}
+		for _, state in ipairs({ ... }) do
+			if n[state] then words[#words + 1] = SAID[state]:format(n[state]) end
 		end
+		return words
 	end
-	return true
 end
 function selling.head()
-	local n, total, checking, failed = 0, 0, 0, 0
-	for _, e in ipairs(sellPlan) do
-		if e.post then n, total = n + 1, total + (WC.AuctionAsking(e.key) or e.p) * e.q
-		elseif e.checking then checking = checking + 1
-		elseif e.failed then failed = failed + 1 end
-	end
-	if n > 0 and checking > 0 then
-		return gold(), ("%d to post   %s   %d checking"):format(n, money(total), checking)
-	elseif n > 0 then
-		return gold(), ("%d to post   %s"):format(n, money(total))
-	elseif checking > 0 then
-		return gold(), ("Checking %d"):format(checking)
-	elseif failed > 0 then
-		return gold(), ("%d no answer"):format(failed)
-	end
-	return gold(), "None to post"
+	local post, total, said = tally(sellPlan)
+	local words = said("post", "checking", "unchecked", "failed")
+	if post > 0 then words[1] = words[1] .. "   " .. money(total) end
+	return gold(), #words > 0 and table.concat(words, "   ") or "None to post"
 end
 -- Reserve the full range accepted by the price field, even before the first quote.
 local PRICE_SAMPLE = money(2 ^ 53 - 1)
-local resolveStock
+-- the line under a kind's name: what keeps it from a post, and whose the price beside it is: the
+-- player's, a remembered one's age, or "Live"
+local function underName(t, e, knownAt)
+	local typed = WC.AuctionAsking(e.key)
+	local why = e.failed and "No answer" or e.checking and (e.why == "reading" and "Reading" or "Reading listings")
+		or e.unchecked and (typed or not knownAt) and "Not checked"
+		or not (e.post or e.unchecked or e.unpriced) and e.why or nil
+	local price = typed and "Your price" or knownAt and t.Ago(knownAt) or e.priceState == "ready" and not why and "Live" or nil
+	return why and price and why .. " · " .. price or why or price
+end
 function selling.items(t)
-	sellPlan, stockPending = WC.AuctionPlan(), false
+	sellPlan = stock()
 	local posting = T().Posting()
 	local out = {}
 	for i, e in ipairs(sellPlan) do
 		local asking = WC.AuctionAsking(e.key) or e.p
+		-- with no live price, the last one known of that version is shown; nothing is posted at it
+		local known, knownAt
+		if e.priceState ~= "ready" then
+			known, knownAt = WC.Use("price").last(e.link, select(2, lookOf(e)), e.status == Enum.ItemCommodityStatus.Commodity)
+		end
+		local price = asking or known
 		local row = WC.Row.Thing { verbRows = 2, key = "sell:" .. e.key, name = (e.q > 1 and "%s x%d" or "%s"):format(e.name or itemName(e.id), e.q),
-			label = i == 1 and "IN BAGS" or nil, rightSample = PRICE_SAMPLE, resolve = resolveStock,
-			icon = { file = C_Item.GetItemIconByID(e.id) }, tip = e.link or "item:" .. e.id, e = e }
-		if e.post then
-			row.asking, row.right = asking, money(asking)
+			detail = underName(t, e, knownAt), right = price and money(price) or e.unpriced and otherVersions(e) and "none up" or "No price",
+			label = i == 1 and "IN BAGS" or nil, rightSample = PRICE_SAMPLE,
+			icon = { file = C_Item.GetItemIconByID(e.id) }, tip = e.link or "item:" .. e.id,
+			e = e, known = known, knownAt = knownAt }
+		if e.priceState == "ready" and (e.post or e.unpriced) then
+			row.step = function(dir) WC.AuctionAsking(e.key, stepPrice(t, e, asking or 0, dir)) end
+			row.stepWords = "Price"
+		end
+		if e.post or e.checking or e.unchecked or e.failed then
 			row.posting = posting and posting.link == e.link and posting or nil
 			if row.posting and posting.state ~= "warned" then
-				local total = posting.total
-				row.right = total and ("Posting %d of %d"):format(posting.made or 0, total) or "Posting"
+				row.right = posting.total and ("Posting %d of %d"):format(posting.made or 0, posting.total) or "Posting"
+			elseif row.posting then
+				row.right = "House warns"
 			end
-			row.step = function(dir) WC.AuctionAsking(e.key, stepPrice(t, e, asking, dir)) end
-			row.stepWords, row.menu = "Price", SELL_MENU
-		elseif e.checking then
-			local _, as = lookOf(e)
-			stockPending = true
-			row.right = (e.why == "reading listings" or T().Looking(as)) and "Reading" or "Waiting"
-			row.action = { words = "Post", wait = true }
-		elseif e.failed then
-			row.right = "No answer"
-			row.action = RETRY_LOOK
+			row.menu, row.resolve = SELL_MENU, standing
 		elseif e.unpriced then
-			row.right = otherVersions(e) and "none up" or "No price"
 			row.action = SET_UP
-			row.step = function(dir) WC.AuctionAsking(e.key, stepPrice(t, e, asking or 0, dir)) end
 		else
-			row.right = e.held and "held" or e.why
 			row.action = e.blocked and { cant = select(2, WC.AuctionCanPost(e)) } or PUT_BACK
 		end
 		out[i] = row
@@ -377,42 +366,13 @@ function selling.items(t)
 	end
 	return out
 end
-function resolveStock(row, chosen)
-	-- Drop the previous selection's overrides to expose the stock terms again.
-	row.look, row.check, row.step, row.right, row.action = nil, nil, nil, nil, nil
-	if chosen then
-		local key, as = lookOf(row.e)
-		if row.e.failed and not X.Inspecting(row.ident, as) then
-			X.StopInspecting()
-			row.look, row.check = nil, "no answer"
-			row.step = false
-			row.right, row.action = "No answer", RETRY_LOOK
-		else
-			row.look, row.check = X.Inspect(row.ident, row.e.id, key, as, nil, stockAnswered)
-			if row.e.checking then
-				row.step = false
-				row.right = (row.check == "reading" or row.e.why == "reading listings" or T().Looking(as)) and "Reading" or "Waiting"
-			elseif row.e.failed then
-				row.step = false
-				row.right, row.action = "Reading", { words = "Retry listings", wait = true }
-			elseif not row.look then
-				row.step = false
-				if row.e.unpriced then row.right = row.check == "reading" and "Reading" or "No answer" end
-			end
-		end
-	elseif row.e.checking then
-		local _, as = lookOf(row.e)
-		row.right = (row.e.why == "reading listings" or T().Looking(as)) and "Reading" or "Waiting"
-	end
-	if row.asking then standing(row, chosen) end
+function selling.under(_, item)
+	if not (item and item.e) then return X.StopInspecting() end
+	X.Rest(item.ident, item.e.id, lookOf(item.e))
 end
 function selling.panel(t, item)
-	if stockPending and not T().Looking() then WC.Background(checkStock, "Stock") end
-	if not (item and item.e) then
-		X.StopInspecting()
-		return t:Lines({})
-	end
-	if item.e.post or item.e.unpriced then
+	if not (item and item.e) then return t:Lines({}) end
+	if item.resolve or item.e.unpriced then
 		t:Form(item.ident, item.e.name or itemName(item.e.id), saleFields(t, item))
 	end
 	sellPanel(t, item)
@@ -456,7 +416,7 @@ function yours.verbs(t)
 			local it = t:Chosen()
 			if it and it.a and it.a.status == "active" then
 				local key, as = auctionLook(it.a)
-				X.Inspect(it.key, it.a.id, key, as, true)
+				X.Ask(it.key, it.a.id, key, as)
 			end
 		end } }
 end
@@ -625,22 +585,9 @@ function counter.progress()
 	if done then return done, total, nil, stage, stages end
 end
 function counter.items(t)
-	-- Count all stock, including items still waiting for a price.
-	frontPlan = WC.AuctionPlan()
-	local post, about, checking, failed, unpriced, held = 0, 0, 0, 0, 0, 0
-	for _, e in ipairs(frontPlan) do
-		if e.post then post, about = post + 1, about + (WC.AuctionAsking(e.key) or e.p) * e.q
-		elseif e.checking then checking = checking + 1
-		elseif e.failed then failed = failed + 1
-		elseif e.unpriced then unpriced = unpriced + 1
-		else held = held + 1 end
-	end
-	local sells = {}
-	if post > 0 then sells[#sells + 1] = ("%d to post"):format(post) end
-	if checking > 0 then sells[#sells + 1] = ("%d to check"):format(checking) end
-	if failed > 0 then sells[#sells + 1] = ("%d no answer"):format(failed) end
-	if unpriced > 0 then sells[#sells + 1] = ("%d no price"):format(unpriced) end
-	if held > 0 then sells[#sells + 1] = ("%d held back"):format(held) end
+	frontPlan = stock()
+	local post, about, said = tally(frontPlan)
+	local sells = said("post", "checking", "unchecked", "failed", "unpriced", "rest")
 	local posts, active = B.PostSummary(house(), t.Ago)
 	-- the player's records (Posts, Bids, Inbox) open to read anywhere; Sell and Buy only at the house and
 	-- Send only at a mailbox (the player, 2026-12-08: away "a bunch of labels just change to 'not here'";
@@ -818,7 +765,7 @@ function behind.selling(lines)
 		if e.post then
 			posts[#posts + 1] = e
 			total = total + (WC.AuctionAsking(e.key) or e.p) * e.q
-		elseif e.checking then
+		elseif e.checking or e.unchecked then
 			checking[#checking + 1] = e
 		else
 			rest[#rest + 1] = e
@@ -829,7 +776,7 @@ function behind.selling(lines)
 		total = #posts > 1 and { text = "Total", value = money(total), kind = "title" } or nil } }
 	if #checking > 0 then
 		runs[#runs + 1] = { label = "TO CHECK", items = checking, pictured = true, line = function(e)
-			return { text = e.name or itemName(e.id), icon = C_Item.GetItemIconByID(e.id), value = e.why == "reading listings" and "reading" or "open Sell" }
+			return { text = e.name or itemName(e.id), icon = C_Item.GetItemIconByID(e.id), value = e.checking and "reading" or "open Sell" }
 		end }
 	end
 	if #rest > 0 then

@@ -216,6 +216,7 @@ fn post_middle_row() {
         s.lua("assert(row().e.id==13468)");
         s.tap("Down");
         s.lua("assert(row().e.id==8170)");
+        s.wait_until(1. / 60., 120, "return row().e.post").unwrap();
         s.settle();
         s.lua("top=rowTop(t:FieldRow(row().ident))");
         s.repeat_cross(true);
@@ -249,9 +250,10 @@ return {cursor()}"#,
                 for key in ["Triangle", "Down", "Down", "Cross"] {
                     s.tap(key);
                 }
-                s.lua("assert(row().action.wait and not row().e.checking)");
+                s.tick(1. / 60., 3).unwrap();
+                s.lua("assert(row().action.wait and row().known==280000, row().detail)");
             }
-            s.lua("assert(row().right=='Reading')");
+            s.lua("assert(row().detail:find('^Reading'), row().detail)");
             s.tap("Cross");
             s.disabled("Waiting", "Post");
             s.calls(&[]);
@@ -262,7 +264,9 @@ return {cursor()}"#,
             }
             assert_eq!(s.lua("return Deliver()"), "8170");
             s.settle();
-            assert_eq!(s.lua("return row().asking"), price);
+            s.lua(&format!(
+                "assert(row().e.p=={price} and row().right==WC.Style.Money({price}) and row().detail=='Live')"
+            ));
             s.calls(&[]);
             assert_eq!(s.lua("return {cursor()}"), position);
         }
@@ -277,6 +281,93 @@ return {cursor()}"#,
         s.calls(&["post:8170:1:250000"]);
         s.lua("assert(t.items[1].key=='posted:1')");
     })
+}
+// Sell with 24 kinds in the bags, each in the last scan. Pending() is every search the house got.
+fn stocked(s: &mut Session, mouse: bool) {
+    s.lua(
+        r#"local scan = {}
+SetBag(1, 16)
+for id = 990001, 990024 do
+    CacheItem(id, {name="Kind "..id, link="item:"..id, quality=1, stack=20, icon=134400, vendor=10, cls="Trade Goods", sub="Other", classID=7, subclassID=0})
+    AddBagItem(id)
+    scan[id] = "1,"..(id - 989000)..",3"
+end
+Listings({1,990001,1,900,2000},{21,990021,1,900,2500})
+DeferSearches()
+OpenHouse()
+WowCompanionMarketDB.scans = {{house=WC.Market.Open(), taken=time()-600, bands=4, items=scan}}
+WC.Pages.ShowTab("Counter")"#,
+    );
+    s.input(mouse);
+    s.lua(
+        r#"WC.Companion.Open("counter", {kind="sell"})
+t = WC.AuctionBuying.Tool()
+function head() return (select(2, t:Top().head(t))) end"#,
+    );
+    s.tick(0.05, 4).unwrap();
+    s.lua(
+        r#"assert(Pending() == "" and #t.items == 24 and head() == "24 to check", head())
+for _, it in ipairs(t.items) do
+    assert(it.right == WC.Style.Money(it.e.id - 989000) and it.detail == t.Ago(time() - 600), it.detail)
+end"#,
+    );
+}
+#[test]
+fn sell_asks_only_where_the_cursor_rests() {
+    transaction(|s| {
+        stocked(s, false);
+        for _ in 0..20 {
+            s.tap("Down");
+            s.tick(0.1, 1).unwrap();
+        }
+        s.lua(
+            r#"assert(Pending() == "" and t.chosenAt == 21, Pending())
+function place() local b = t:FieldRow(t.chosen) return rowTop(b), b:GetHeight(), t.page.scroll:GetVerticalScroll() end
+before = {place()}"#,
+        );
+        s.tick(0.1, 10).unwrap();
+        s.lua(r#"assert(Pending() == "990021" and head() == "1 checking   23 to check", head())"#);
+        assert_eq!(s.lua("return Deliver()"), "990021");
+        s.tick(0.1, 5).unwrap();
+        s.lua(
+            r#"local it = t:Chosen()
+assert(it.right == WC.Style.Money(2500) and it.detail == "Live", it.detail)
+assert(head():find("^1 to post") and head():find("23 to check$"), head())
+for i, at in ipairs({place()}) do assert(at == before[i]) end"#,
+        );
+        // Fresh: coming back asks nothing. Past that, resting asks again.
+        s.tap("Up");
+        s.tap("Down");
+        s.tick(0.1, 10).unwrap();
+        s.lua(r#"assert(Pending() == "", Pending())"#);
+        s.advance(62.).unwrap();
+        s.tick(0.1, 10).unwrap();
+        s.lua(r#"assert(Pending() == "990021", Pending())"#);
+    });
+    // The row the tab opens on follows the same rule, and a price typed there does not count as read.
+    transaction(|s| {
+        stocked(s, false);
+        s.lua(
+            r#"local it = t:Chosen()
+WC.AuctionAsking(it.e.key, 5000) t:Draw() it = t:Chosen()
+assert(it.right == WC.Style.Money(5000) and it.action.cant == "Not checked" and head() == "24 to check", head())"#,
+        );
+        s.tick(0.1, 10).unwrap();
+        s.lua(r#"assert(Pending() == tostring(t.items[1].e.id), Pending())"#);
+    });
+    transaction(|s| {
+        stocked(s, true);
+        s.lua("shown = {} for _, b in pairs(t.list.painted) do if b:IsVisible() and b.entry then shown[#shown+1] = b end end assert(#shown > 3)");
+        for i in 0..20 {
+            s.lua(&format!("over = shown[{i} % #shown + 1] TRIGGER(over, 'OnEnter')"));
+            s.tick(0.1, 1).unwrap();
+            s.lua("TRIGGER(over, 'OnLeave')");
+        }
+        s.tick(0.1, 10).unwrap();
+        s.lua(r#"assert(Pending() == "", Pending()) over = shown[2] TRIGGER(over, 'OnEnter')"#);
+        s.tick(0.1, 10).unwrap();
+        s.lua("assert(Pending() == tostring(over.entry.e.id), Pending())");
+    });
 }
 #[test]
 fn mailbox() {

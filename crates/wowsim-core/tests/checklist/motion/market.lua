@@ -236,7 +236,15 @@ WC = {
 	AimCursor = function(frame, button) frame.cursor = button end,
 	MarkIgnored = function(f) if f then f.ignored = true end end, RereadCursor = function() end,
 	HoldCursor = function(f) HELD = f end, SetCursorAnchor = function(f, x, to) CURSOR_ANCHOR = { f, x, to } end,
-	AfterCombat = function(f) f() end, Use = function() end, Has = function() end,
+	AfterCombat = function(f) f() end, Has = function() end,
+	-- the last price known of a kind: its planned one, as the scan has it
+	Use = function(what)
+		if what == "price" then
+			return { last = function(link)
+				for _, e in ipairs(PLAN) do if e.link == link and e.p then return e.p, SCAN.taken end end
+			end }
+		end
+	end,
 	Window = { AddTab = function(name, fill) TAB = fill end, Get = function() return WINDOW end, Built = function() return WINDOW end },
 	Pages = { Opens = function(kind, fn) OPENS = OPENS or {} OPENS[kind] = fn end, CanOpen = function() return true end,
 		Open = function() end, ShowTab = function(name) SHOWN_TAB = name end, CanShowTab = function() return true end },
@@ -269,9 +277,21 @@ WC.AuctionPlan = function()
 		for k, v in pairs(e) do c[k] = v end
 		c.max = c.max or c.q
 		c.q, c.length = UNITS[c.key] or c.q, LASTS[c.key] or c.length or 1
+		c.priceState = "ready"
+		-- as the real plan: with no live look a kind is not posted, a price of the player's or not
+		if OPEN and (c.post or c.unpriced) then
+			local as = c.id
+			if c.bag then as = select(2, WC.Trade.LookKey(c.id, ItemLocation:CreateFromBagAndSlot(c.bag, c.slot))) end
+			c.priceState = WC.Trade.Looking(as) and "reading" or WC.Trade.LookFailed(as) and "failed" or WC.Trade.Fresh(as) and "ready" or "unchecked"
+			if c.priceState ~= "ready" then
+				c.p, c.post, c.unpriced = nil, nil, nil
+				c.why = ({ reading = "reading", failed = "no answer", unchecked = "not checked" })[c.priceState]
+				c.checking, c.failed, c.unchecked = c.priceState == "reading", c.priceState == "failed", c.priceState == "unchecked"
+			end
+		end
 		if c.unpriced and ASK[c.key] then c.unpriced, c.post, c.why = nil, true, nil end
 		if MARKS[c.key] == "hold" and c.post then c.post, c.why, c.held = false, "held by you", true end
-		if MARKS[c.key] == "post" and not c.post then c.post, c.why = true, nil end
+		if MARKS[c.key] == "post" and not c.post and not (c.checking or c.failed or c.unchecked) then c.post, c.why = true, nil end
 		out[#out + 1] = c
 	end
 	return out
@@ -308,16 +328,22 @@ WC.MailPlaces = { inbox = { id = "inbox", title = "Inbox", summary = function() 
 	end } }
 WC.Trade = {
 	Fresh = function(id, seconds)
-		if LOOK and LOOK.id == id then return LOOK end
+		if LOOK and LOOK.id == id then
+			if not LOOK.total then
+				LOOK.total = 0
+				for _, r in ipairs(LOOK.rows) do LOOK.total = LOOK.total + (r.units or 1) end
+			end
+			return LOOK
+		end
 		if NOLOOKS and ANSWERED and ANSWERED[id] then return ANSWERED[id] end
-		if not NOLOOKS and not seconds then return { id = id, rows = {} } end
+		if not NOLOOKS and not seconds then return { id = id, full = true, total = 0, rows = {} } end
 	end,
 	Look = function(id, done, key)
 		LOOKING = key and WC.Trade.As(key) or id
 		ASKED_LOOKS[#ASKED_LOOKS + 1] = LOOKING
 		-- an answered look is fresh, as the read model keeps it (ANSWERED: reset with NOLOOKS)
 		LOOK_ANSWER = function()
-			if NOLOOKS and ANSWERED then ANSWERED[LOOKING] = { id = LOOKING, rows = {} } end
+			if NOLOOKS and ANSWERED then ANSWERED[LOOKING] = { id = LOOKING, full = true, total = 0, rows = {} } end
 			LOOKING, LOOK_ANSWER = nil, nil
 			done()
 		end

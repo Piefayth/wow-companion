@@ -525,16 +525,13 @@ local function catalogueHead(t)
 	local scan = Mk().Latest(house())
 	return money(GetMoney()), scan and t.Ago(scan.taken) or "never read"
 end
--- Only the selection still visible on the next frame asks for a new book.
--- AH_LOOK redraws the page when another request finishes.
-local inspected, expires
+-- The one row the cursor is on, for every page that asks the house as its rows are read. It is asked
+-- for once the cursor has rested there for REST seconds; a row passed over asks nothing.
+local REST = 0.4
+local inspected -- { row, as, house, asked }: the row under the cursor, nil once it is fresh
+local expires
 local agentCode = WC.AgentCode
 function X.StopInspecting() inspected = nil end
--- the selection still wants its own read: background reads wait for it
-function X.Selecting() return inspected ~= nil and inspected.state ~= "asked" end
-function X.Inspecting(row, as)
-	return T().Looking(as) or inspected and inspected.row == row and inspected.as == as and inspected.state == "queued"
-end
 function X.Expires(l)
 	if l.at then expires = math.min(expires or math.huge, l.at + WC.ReadModel.FRESH) end
 end
@@ -545,40 +542,53 @@ end
 local function redraw()
 	if K.tool then K.tool:Later() end
 end
--- One background job for every selection: a later selection replaces what it sends.
-local function sendInspected()
-	local s, t = inspected, T()
-	if not (s and s.state == "queued") then return true end
-	s.state = nil
-	if s.house ~= Mk().Open() or t.Looking() then return true end
-	s.state = "asked"
-	if s.as then t.Look(s.id, s.done, s.key) else t.LookItem(s.id, s.done) end
-	return true
-end
--- done: called with the answer (default: the page drawn again)
-function X.Inspect(row, id, key, as, force, done)
-	if not id or not open() then return X.StopInspecting() end
+-- What the house has said of an item (as: one version's look, nil every version's), asking nothing:
+-- the live look, and "live", "incomplete", "reading", "no answer" or "not checked".
+function X.Read(id, as)
 	local t = T()
-	if not inspected or inspected.row ~= row or inspected.as ~= as or inspected.house ~= house() then
-		inspected = { row = row, as = as, house = house() }
-	end
-	if as and t.Looking(as) or not as and t.LookingItem(id) then
-		inspected.state = "asked"
-		return nil, "reading"
-	end
-	if inspected.state == "queued" then return nil, "reading" end
-	if not force and inspected.state == "asked" then
-		if as and t.LookFailed(as) or not as and t.FailedItem(id) then return nil, "no answer" end
-		local l
-		if as then l = t.Fresh(as) else l = t.FreshItem(id, WC.ReadModel.FRESH) end
-		if l then X.Expires(l); return l, l.full and "live" or "incomplete" end
-	end
-	inspected.state = nil
-	if not t.Looking() and not agentCode() then
-		inspected.state, inspected.id, inspected.key, inspected.done = "queued", id, key, done or redraw
-		WC.Background(sendInspected, "Inspect")
-	end
-	return nil, "reading"
+	if as and t.Looking(as) or not as and t.LookingItem(id) then return nil, "reading" end
+	if as and t.LookFailed(as) or not as and t.FailedItem(id) then return nil, "no answer" end
+	local l
+	if as then l = t.Fresh(as) else l = t.FreshItem(id, WC.ReadModel.FRESH) end
+	if not l then return nil, "not checked" end
+	X.Expires(l)
+	return l, l.full and "live" or "incomplete"
+end
+local function here(row, as)
+	return { row = row, as = as, house = Mk().Open() }
+end
+-- s, a row under the cursor, is asked for: outside the press or draw that led here
+local function askFor(s, id, key)
+	inspected, s.asked = s, true
+	if s.as then T().Look(id, redraw, key) else T().LookItem(id, redraw) end
+	redraw()
+end
+-- The cursor is on this row. A fresh answer is kept; a row that got none is asked again only as the
+-- cursor comes back to it, or by X.Ask.
+function X.Rest(row, id, key, as)
+	if not id or not open() then return X.StopInspecting() end
+	local _, status = X.Read(id, as)
+	if status == "live" or status == "incomplete" then return X.StopInspecting() end
+	local s = inspected
+	local same = s and s.row == row and s.as == as and s.house == Mk().Open()
+	if same and (not s.asked or status ~= "not checked") or agentCode() then return end
+	s = here(row, as)
+	inspected = s
+	C_Timer.After(REST, function()
+		if inspected == s and s.house == Mk().Open() then askFor(s, id, key) end
+	end)
+end
+-- The player asked for this row (Refresh, Retry): no pause, and nothing drawn since calls it off.
+function X.Ask(row, id, key, as)
+	if not id or not open() then return end
+	local s = here(row, as)
+	C_Timer.After(0, function()
+		if s.house == Mk().Open() then askFor(s, id, key) end
+	end)
+end
+function X.Inspect(row, id, key, as)
+	X.Rest(row, id, key, as)
+	if id and open() then return X.Read(id, as) end
 end
 
 -- The selected catalogue row and its preview quote the same search. Source rows
@@ -587,7 +597,7 @@ function resolvePrice(row, chosen)
 	row.right, row.detail = nil, nil
 	if not chosen and not (WC.Mouse() and K.tool:Pointed() == row.ident) then return end
 	local l, status = X.Inspect(row.id, row.id)
-	if not status then return end
+	if not status or status == "not checked" then return end
 	if not l then
 		-- Keep the detail line in the measured row while its count is unavailable.
 		row.right, row.detail = status, "Listings"

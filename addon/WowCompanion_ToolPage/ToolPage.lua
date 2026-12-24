@@ -8,6 +8,8 @@
 -- OnShow reuses the drawing while the place, size, input mode, selection, hover and
 -- tracked ages are unchanged. Optional place.stale(t) can update rows in place or
 -- return true to redraw. A place.hidden(t) hook always forces a redraw on return.
+-- Optional place.under(t, item) hears which row the cursor is on (t:Under) whenever that may have
+-- changed: after a draw, a move, a scroll, and as the pointer comes onto a row or leaves it.
 -- t:Later() invalidates even while hidden and coalesces visible draws until next frame.
 -- All pages handle INPUT_MODE automatically. Only list place-specific messages.
 -- Style.List paints visible rows and ToolMouse lays out mouse controls. Controller
@@ -270,11 +272,24 @@ function WC.ToolPage(p, home, name, messages, events)
 		local it = pointed()
 		return it and list:RowOf(it.ident) == self.hover and it.ident or nil
 	end
+	-- the item of the list the cursor is on: with the mouse the row under the pointer, whether or not
+	-- it is selected; else, and for the controller, the selection
+	function tool:Under()
+		local row = WC.Mouse() and self.hover
+		local it = row and row.entry
+		if it and R.IsStop(it) and row:IsVisible() and list:RowOf(it.ident) == row then return it end
+		return self:Chosen()
+	end
+	local function under()
+		local place = tool:Top()
+		if place.under then place.under(tool, tool:Under()) end
+	end
 	-- the pointer come onto a row or gone from it: a door or command it lights or leaves drawn anew
 	function tool:Hover(row, on)
 		local was = pointed()
 		if on then self.hover = row elseif self.hover == row then self.hover = nil end
 		if pointed() ~= was then self:Later() end
+		under()
 	end
 	local resolved
 	local function resolve(it, chosen)
@@ -464,6 +479,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		-- the scroll moved another row under a still pointer: the pane shows that one's
 		if tool:Pointed() ~= tool.hovered then tool:Later() end
 		aim()
+		under()
 	end
 	local overflow
 	scroll:HookScript("OnVerticalScroll", viewed)
@@ -633,6 +649,7 @@ function WC.ToolPage(p, home, name, messages, events)
 			inView(at)
 		end
 		aim()
+		under()
 	end
 	function tool:Move(dy)
 		local items = self.formFocus and self.fields or self.items

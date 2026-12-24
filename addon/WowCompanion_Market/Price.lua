@@ -10,6 +10,10 @@
 -- auction(itemID): the cheapest of any version. When the newest read lists none, the item's usual
 -- price there (WC.Market.Evidence's normal, which every version shares: so only for an item ID or
 -- an item with one version; a gear version unlisted has no price).
+-- lowest(look, link): the cheapest of that exact version in a look (ReadModel.lua), nil with none.
+-- last(link, as, commodity): the last price known of that exact version at the open house (else
+-- home) and when it was read: the newest of its kept look (as: Trade's LookKey) and the kept scans;
+-- for a commodity, which has one version, the history's records after those. nil with none.
 -- kind(link): the version, as the reads key it: "<id>" or, for an item with bonus IDs (on Forever a
 -- random suffix), "<id>:<bonus>:<bonus>".
 -- The market capability: item(item, house) -> { house, taken (its newest read), floor, ladder,
@@ -30,23 +34,59 @@ end
 
 -- each read's cheapest per item and version, worked out once per read (the auction plan asks every
 -- bag item at every draw: 0.3 ms each, parsing the item's listings, 2026-12-04)
-local lows = {}
-local function cheapest(latest, id, want)
-	if lows.scan ~= latest then lows = { scan = latest } end
+local lows = setmetatable({}, { __mode = "k" })
+local function cheapest(scan, id, want)
+	local known = lows[scan]
+	if not known then
+		known = {}
+		lows[scan] = known
+	end
 	local key = want and (id .. ":" .. want) or id
-	local low = lows[key]
+	local low = known[key]
 	if low == nil then
 		low = false
-		for count, buyout, bonuses in ((latest and latest.items[id]) or ""):gmatch(ROW) do
+		for count, buyout, bonuses in (scan.items[id] or ""):gmatch(ROW) do
 			count, buyout = tonumber(count), tonumber(buyout)
 			if count and buyout and count > 0 and buyout > 0 and (want == nil or bonuses == want) then
 				local each = math.floor(buyout / count)
 				if not low or each < low then low = each end
 			end
 		end
-		lows[key] = low
+		known[key] = low
 	end
 	return low or nil
+end
+
+local function lowest(look, link)
+	local want, low = Mk.Version(link), nil
+	for _, r in ipairs(look.rows) do
+		if r.each and r.each > 0 and (r.link and Mk.Version(r.link) or "") == want and (not low or r.each < low) then low = r.each end
+	end
+	return low
+end
+
+-- The last price the scans and the history hold of a version, { each, at }, false for none: worked
+-- out once until the house's newest read changes.
+local lastRead = {}
+local function readLast(h, id, want, commodity)
+	local newest = Mk.Latest(h)
+	if lastRead.scan ~= newest then lastRead = { scan = newest } end
+	local key = id .. ":" .. want .. (commodity and ":commodity" or "")
+	local got = lastRead[key]
+	if got == nil then
+		got = false
+		local scans = Mk.Scans(h)
+		for i = #scans, 1, -1 do
+			local each = cheapest(scans[i], id, want)
+			if each then got = { each = each, at = scans[i].taken } break end
+		end
+		if not got and commodity then
+			local each, at = Mk.LastLow(h, id)
+			got = each and { each = each, at = at } or false
+		end
+		lastRead[key] = got
+	end
+	return got
 end
 
 local function resolveHouse(name)
@@ -272,6 +312,16 @@ WC.Provide("price", "Market", {
 		if want and want ~= "" then return nil end
 		local ev = h and Mk.Evidence(h, id)
 		return ev and ev.normal or nil
+	end,
+	lowest = lowest,
+	last = function(link, as, commodity)
+		local id = idOf(link)
+		if not id then return nil end
+		local look = T.Kept(as)
+		local each = look and lowest(look, link)
+		local read = readLast(Mk.Open() or Mk.Home(), id, Mk.Version(link), commodity)
+		if read and not (each and look.at >= read.at) then return read.each, read.at end
+		if each then return each, look.at end
 	end,
 	kind = function(link)
 		local id = idOf(link)

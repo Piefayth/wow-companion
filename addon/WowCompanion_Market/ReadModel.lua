@@ -544,6 +544,9 @@ function R.New(g)
 		if l and l.house == g.house() and l.at <= g.now() and g.now() - l.at <= (seconds or R.FRESH) then return l end
 	end
 
+	-- the newest look kept of one version (as: R.As), whatever its age; nil with none
+	function m.Kept(as) return g.looks(g.house() or g.home())[as] end
+
 	-- what our reads hold of an item at a house (default the one open, else the player's faction's),
 	-- asking the house nothing: each version's newest look of any age, read together (one version's,
 	-- a commodity's, is that look alone), and what a browse this visit said of it
