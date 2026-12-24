@@ -1033,7 +1033,6 @@ function X.ListingOrder(id, auctionID)
 		end
 		local book = T().FreshItem(id, WC.ReadModel.FRESH)
 		if not book or not book.full or book.partial then return nil, "Incomplete" end
-		if r.units ~= 1 then return nil, "Check quantity" end
 		local least = r.minBid or 0
 		local cost, buys, why
 		if not T().Listed(auctionID) then return nil, T().FailedItem(id) and "No answer" or "Reading" end
@@ -1116,21 +1115,14 @@ local function buyPlace(id)
 		if not l then return gold, "no answer" end
 		return gold, l.full == false and "incomplete" or "live"
 	end
-	-- what was just bought here, for a moment: the purchase's answer, on the row it was pressed on;
-	-- and every auction bought since the page opened (auctionID -> true): gone from any look shown
+	-- what was just bought here, for a moment: the purchase's answer
 	local function bought()
 		local record = T().Record()
-		local got, newest, gone = nil, true, {}
 		for i = #record, 1, -1 do
 			local t = record[i]
-			if t.at < since then break end
-			if t.ev == "bought" and t.id == id then
-				if newest and time() - t.at <= 4 then got = t end
-				newest = false
-				if t.auction then gone[t.auction] = true end
-			end
+			if t.at < since or time() - t.at > 4 then return end
+			if t.ev == "bought" and t.id == id then return t end
 		end
-		return got, gone
 	end
 	-- Refresh goes through the same search as entry.
 	function place.verbs()
@@ -1181,9 +1173,9 @@ local function buyPlace(id)
 		return words[1] and table.concat(words, "  ") or nil
 	end
 	-- An item sold a listing at a time: its listings, each its own row (version: a gear version's bonuses,
-	-- its listings alone; nil every one; gone: the auctions bought since the page opened, in no row):
-	-- those with a buyout, then those with bids alone.
-	local function listingRows(l, version, mine, gone)
+	-- its listings alone; nil every one): those with a buyout, then those with bids alone. A purchase
+	-- drops the look, so what is left of a row of like auctions, and its auction ID, is the next look's.
+	local function listingRows(l, version, mine)
 		local function ours(link) return version == nil or (link and Mk().Version(link) or "") == version end
 		local function ordered(rows)
 			local i, step = reversed and #rows + 1 or 0, reversed and -1 or 1
@@ -1194,7 +1186,7 @@ local function buyPlace(id)
 		end
 		local rows = {}
 		for i, r in ordered(l and l.rows or {}) do
-			if ours(r.link) and not gone[r.auctionID] then
+			if ours(r.link) then
 				local band = r.left and _G["AUCTION_TIME_LEFT" .. (r.left + 1)]
 				local row = WC.Row.Thing { key = "listing:" .. (r.auctionID or i), name = money(r.each), detail = differs(r), inline = true,
 					tip = r.link or "item:" .. id, right = r.mine and "yours" or band, listing = r }
@@ -1227,7 +1219,7 @@ local function buyPlace(id)
 	end
 	-- An item's versions now (gear: each its bonuses): from a live look, every listing's and bid's by its
 	-- link. { { bonus, count, cheapest } }, cheapest first (bid only last)
-	local function versionsOf(l, gone)
+	local function versionsOf(l)
 		if not l then return {} end
 		local by, out = {}, {}
 		local function add(link, units, each)
@@ -1240,7 +1232,7 @@ local function buyPlace(id)
 			v.count = v.count + (units or 1)
 			if each and (not v.cheapest or each < v.cheapest) then v.cheapest = each end
 		end
-		for _, r in ipairs(l.rows) do if not gone[r.auctionID] then add(r.link, r.units, r.each) end end
+		for _, r in ipairs(l.rows) do add(r.link, r.units, r.each) end
 		for _, b in ipairs(l.bids or {}) do add(b.link, b.units) end
 		table.sort(out, function(a, b) return (a.cheapest or math.huge) < (b.cheapest or math.huge) end)
 		return out
@@ -1250,15 +1242,15 @@ local function buyPlace(id)
 		place.title = itemName(id)
 		local pend = T().Pending()
 		local mine = pend and not pend.by and pend.id == id and pend or nil
-		local got, gone = bought()
+		local got = bought()
 		-- Without an answer, only a known commodity shows a quantity field.
 		local commodity
 		if l then commodity = l.commodity else commodity = T().Commodity(id) end
 		if not commodity then
 			place.rungs = nil
 			place.empty = T().LookingItem(id) and "Reading listings" or not l and "No answer" or l.full == false and "Incomplete" or "None up"
-			local versions = versionsOf(l, gone)
-			local rows = listingRows(l, variant, mine, gone)
+			local versions = versionsOf(l)
+			local rows = listingRows(l, variant, mine)
 			-- Give each listing its variant without turning every suffix into a destination.
 			for _, row in ipairs(rows) do
 				local a = row.listing or row.bidding

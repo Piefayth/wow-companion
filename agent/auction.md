@@ -51,7 +51,8 @@ Buying, posting and cancelling are errands (errands.md). The `bought`, `posted` 
 or cancel macro); a panel shows one by its address, `errand:<id>`. A buy's `limit` (copper each, the
 mean of what one press buys) is checked against the house's quote at the press, else nothing and
 why. A commodity (leather, cloth, herbs) takes any quantity; any other item (gear, revealed writs)
-is one listing at a time, its cheapest buyout of every version, quoted by its own link. A post
+is one listing at a time, its cheapest buyout of every version, quoted by its own link; of like
+auctions the house gives as one row, a press buys one at the price of one. A post
 (length 1..3, 2 h/8 h/24 h) makes Blizzard's sell-frame checks first; its deposit and its price
 against the cheapest other listing are shown. Sent trades can still be answered
 while closed. Reopening ends unanswered trades as unknown. Check listings,

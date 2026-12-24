@@ -144,6 +144,32 @@ if WAY == "control" then
 		house("AUCTION_HOUSE_PURCHASE_COMPLETED", 77)
 		assert(receipt("bought", 120))
 		fresh()
+		-- Several alike from one seller are one row: each press buys one at the price of one, and the look
+		-- after it has the next, under the same auction ID or another
+		row = { auctionID = 78, itemLink = "item:25", quantity = 3, buyoutAmount = 120, owners = { "Grukk" }, totalNumberOfOwners = 1 }
+		ah.GetItemSearchResultsQuantity = function() return row.quantity end
+		local function one(auction)
+			read()
+			assert(t.Listed(auction) and t.FreshItem(25).rows[1].units == row.quantity)
+			WC.Press("Buy", t.BuyListing, auction, 120, 25, 42)
+			local b = t.Pending()
+			assert(b and b.state == "sent" and b.auctionID == auction and b.n == 1 and b.total == 120)
+			house("AUCTION_HOUSE_PURCHASE_COMPLETED", auction)
+			local got = t.Record()[#t.Record()]
+			assert(got.ev == "buy" and got.step == "bought" and not t.Pending())
+			assert(not t.Listed(auction) and not t.FreshItem(25), "the row before the purchase was kept")
+		end
+		one(78)
+		row.quantity = 2
+		one(78)
+		row.quantity, row.auctionID = 1, 79
+		one(79)
+		local n, spent = 0, 0
+		for _, r in ipairs(t.Record()) do
+			if r.ev == "bought" and (r.auction == 78 or r.auction == 79) then n, spent = n + r.units, spent + r.total end
+		end
+		assert(n == 3 and spent == 360)
+		fresh()
 	end
 	do
 		local t = WC.Trade

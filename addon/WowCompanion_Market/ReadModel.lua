@@ -503,7 +503,7 @@ function R.New(g)
 	-- whether this visit's item search read that auction (its buyout known as the house holds it now)
 	function m.Listed(auctionID)
 		local r = listed[auctionID]
-		if not r or r.units ~= 1 or not r.link or m.LookingItem(r.id) or not m.Fresh(r.as) then return end
+		if not r or not r.link or m.LookingItem(r.id) or not m.Fresh(r.as) then return end
 		local l = m.FreshItem(r.id)
 		if l and l.full then return r end
 	end
@@ -599,7 +599,7 @@ function R.New(g)
 			for i = 1, n or 0 do
 				local r = g.ah.GetItemSearchResultInfo(a, i)
 				if r and r.auctionID then
-					listed[r.auctionID] = { id = id, as = listAs, units = r.quantity, link = r.itemLink, buyout = (r.buyoutAmount or 0) > 0 and r.buyoutAmount or nil,
+					listed[r.auctionID] = { id = id, as = listAs, link = r.itemLink, buyout = (r.buyoutAmount or 0) > 0 and r.buyoutAmount or nil,
 						minBid = r.minBid, mine = r.containsOwnerItem, bidder = r.bidder }
 				end
 				-- an auction with no buyout: a bid is the only way to it (Blizzard's bid frame)

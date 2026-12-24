@@ -101,6 +101,10 @@ do
 	p = now(); assert(p and p.expect:find(":20$"), "the wrong listing")
 	LOOK.rows[2].auctionID = 21; p.fn(); assert(#PRESSED == old, "a retargeted listing bought")
 	ANSWER_ITEM(4234)
+	-- several alike are one row: the errand buys one of them at the price of one
+	LOOK.rows[2].units = 3
+	p, terms = now(); assert(p and terms == "1 for " .. WC.Style.Money(99), "one of several alike not offered")
+	WC.Press("Buy", p.fn); assert(#PRESSED == old + 1 and PRESSED[#PRESSED] == "listing 21 99", "one of several alike not bought")
 	e.done.bought.limit = nil
 end
 -- The errand reads the named auction and rechecks its bid or buyout on release.

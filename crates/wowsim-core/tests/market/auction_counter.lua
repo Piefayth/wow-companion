@@ -756,9 +756,6 @@ assert(#tool.items==0, "cached auctions leaked on entry")
 ANSWER_ITEM(9999); tool:Draw()
 out.gear_rows = rows()
 out.gear_tip = ITEM()
-assert(WC.AuctionBuying.ListingOrder(9999,501).buy(LOOK.rows[1]).cant == "Check quantity")
-LOOK.rows[1].units = 1
-tool:Draw()
 -- one name: the panel's item block names the item, no line of the panel names it again (a shelf's
 -- row, a listing, a Bid page)
 function NAMED_AGAIN()
@@ -835,10 +832,31 @@ do
 	out.bag_bought = ("%s, %s then %s, the same place %s, then %s %s"):format(before, held, tostring(PRESSED[#PRESSED]),
 		tostring(tool:Top() == place), rows(), tostring(select(2, place.head())))
 	RECORD = nil
-	-- the new look in: its listings again, the one bought gone
+	-- the new look in: its listings again
 	LOOK = { id = 8888, commodity = false, full = true, rows = { { each = 75, units = 1, auctionID = 802, link = "knapsack", left = 2 } }, bids = {} }
 	ANSWER_ITEM(8888); tool:Draw()
 	out.bag_read_again = rows()
+	-- A seller with several alike up, one row of the house's: a press buys one at the price of one, and the
+	-- next look's row is bought again, whether the house kept the row's auction ID or gave it another
+	LOOK = nil
+	tool:Draw()
+	for _, left in ipairs({ { 811, 3 }, { 811, 2 }, { 812, 1 } }) do
+		local auction, units = left[1], left[2]
+		LOOK = { id = 8888, commodity = false, full = true, rows = { { each = 70, units = units, auctionID = auction, link = "knapsack", left = 2, owner = "Gretatty" } }, bids = {} }
+		ANSWER_ITEM(8888); tool:Draw()
+		tool.chosen = "listing:" .. auction
+		tool:Draw()
+		assert(tostring(rowOf(tool.chosen).detail) == (units > 1 and "x" .. units .. "  Gretatty" or "Gretatty"))
+		local presses = #PRESSED
+		HOLD_CROSS(1)
+		assert(#PRESSED == presses + 1 and PRESSED[#PRESSED] == ("listing %d 70"):format(auction), "one of several alike not bought")
+		LOOK = nil
+		RECORD = { { ev = "bought", id = 8888, units = 1, total = 70, at = NOW, auction = auction } }
+		tool:Draw()
+	end
+	RECORD = nil
+	LOOK = { id = 8888, commodity = false, full = true, rows = { { each = 75, units = 1, auctionID = 802, link = "knapsack", left = 2 } }, bids = {} }
+	ANSWER_ITEM(8888); tool:Draw()
 	-- Expiry under a hold removes listings and disarms the press.
 	tool.chosen = "listing:802"
 	tool:Draw()
