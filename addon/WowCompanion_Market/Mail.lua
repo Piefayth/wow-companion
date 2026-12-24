@@ -664,8 +664,13 @@ function M.Letters()
 	return seen.letters, seen.more, seen.at, new and "new" or "snapshot"
 end
 
--- Units bought at the house by item, whose letter no reading has shown yet. Only that letter ends the
--- wait: the client opens a mailbox on the inbox it last held, and shows only part of a full one.
+-- Units bought at the house by item, whose letter no reading has shown yet. That letter ends the wait, or
+-- its absence from an inbox the server gave after the purchase, all of it shown and no new mail pending:
+-- it was emptied unseen. The client opens a mailbox on the inbox it last held, and shows only part of a
+-- full one, so any other reading without the letter says nothing. That a letter still on its way has the
+-- new-mail mark lit is assumed, not measured. No longest delay is known: of 156 purchases in a trade
+-- record half were taken from the mail within 37 s, the soonest after 8 s (2026-12-24), but a player
+-- reports one they could not collect, the mark lit (Blizzard's US forum, topic 2402732).
 local function coming()
 	local all = WowCompanionMarketDB.mailComing or {}
 	WowCompanionMarketDB.mailComing = all
@@ -677,7 +682,21 @@ local function await(id, units)
 	local n = (wait[id] or 0) + units
 	wait[id] = n > 0 and n or nil
 end
-WC.Module("Market/Mail"):On("AH_BOUGHT", function(id, units) await(id, units) end)
+-- The server's inbox asked for since the last purchase: "asked", then "answered" at the update after;
+-- "outdated" while an ask from before the purchase is still out. The game does not say which update is
+-- the answer: the first is taken for it. Blizzard's window asks at each opening, as soon as the game
+-- allows; its flag is up once it has.
+local check
+hooksecurefunc(MailFrame, "RefreshInbox", function()
+	if MailFrame.inboxBeingChecked and not check then check = "asked" end
+end)
+local function checkAnswered()
+	if check == "asked" then check = "answered" elseif check == "outdated" then check = nil end
+end
+WC.Module("Market/Mail"):On("AH_BOUGHT", function(id, units)
+	check = MailFrame.inboxBeingChecked and "outdated" or nil
+	await(id, units)
+end)
 -- a letter's units by item; nil while the game has not given every attachment
 local function attachments(m)
 	local units, left = {}, m.attached or 0
@@ -703,7 +722,7 @@ local function purchases(letters)
 	return out
 end
 -- a reading's purchases against the last one's: a letter not there before is one awaited; one that
--- newer mail pushed out of the part shown is awaited again
+-- newer mail pushed out of the part shown is awaited again; what a fresh, whole inbox lacks is not
 local function settleLetters(seen, letters, more)
 	local before = purchases(seen and seen.letters or {})
 	for _, m in ipairs(purchases(letters)) do
@@ -716,6 +735,7 @@ local function settleLetters(seen, letters, more)
 	if seen and more > 0 and #letters + more > #seen.letters + seen.more then
 		for _, old in ipairs(before) do for id, n in pairs(old.units) do await(id, n) end end
 	end
+	if check == "answered" and more == 0 and not newMail() then wipe(coming()) end
 end
 local function keepReading()
 	local letters, more = envelopes()
@@ -746,10 +766,13 @@ WC.KeptEvents("Market/Mail", {
 	"CLOSE_INBOX_ITEM", "UPDATE_PENDING_MAIL", "PLAYER_ENTERING_WORLD",
 }, function(_, event, a)
 	if event == "UPDATE_PENDING_MAIL" or event == "PLAYER_ENTERING_WORLD" then
+		-- the new-mail mark gone out can end a wait
+		if open then keepReading() end
 		changed()
 		return
 	elseif event == "MAIL_INBOX_UPDATE" then
 		inboxUpdated, readFailed = true, nil
+		checkAnswered()
 		if job and (job.checked or (job.land and job.land.closed)) then job.next = 0 end
 		-- the letters kept are this reading's: a mail come in moves every place
 		wipe(texts)

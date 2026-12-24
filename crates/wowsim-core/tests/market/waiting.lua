@@ -94,3 +94,86 @@ waiting(7, 4, "no name yet")
 GetInboxItem = realItem
 shut()
 empty()
+
+-- A letter emptied unseen is in no later reading. The server's inbox, asked for since the purchase, whole
+-- and with no new mail pending, ends the wait by lacking it.
+local pending, allowed = false, C_Mail.CanCheckInbox
+HasNewMail = function() return pending end
+local function visit() open() MailFrame:RefreshInbox() end
+bought(4)
+visit()
+waiting(7, 4, "asked, not answered")
+update({ letter(0, 6) })
+waiting(7, 6, "emptied unseen")
+shut()
+empty()
+
+-- the last letter of the mailbox
+bought(4)
+visit() update({})
+waiting(7, 0, "an empty mailbox")
+shut()
+
+-- the inbox held from before the purchase: neither an update of it nor the last visit's answer is one
+INBOX = { letter(0, 1) }
+visit() update()
+shut()
+bought(4)
+C_Mail.CanCheckInbox = function() return false, 15 end
+visit()
+waiting(7, 5, "stale inbox, the check not allowed yet")
+update()
+waiting(7, 5, "stale inbox updated")
+C_Mail.CanCheckInbox = allowed
+MailFrame:RefreshInbox()
+waiting(7, 5, "the check sent")
+update({ won(4, 30), letter(0, 1) })
+waiting(7, 5, "its letter come")
+shut()
+empty()
+
+-- an ask still out at the purchase is answered with an inbox from before it
+visit()
+bought(4)
+MailFrame:RefreshInbox()
+update({ letter(0, 1) })
+waiting(7, 5, "asked before the purchase")
+MailFrame:RefreshInbox()
+update()
+waiting(7, 1, "asked again")
+shut()
+empty()
+
+-- new mail pending may be the letter on its way; the mark gone out, the letter is taken for emptied
+bought(4)
+pending = true
+visit() update({ letter(0, 1) })
+waiting(7, 5, "new mail pending")
+pending = false
+FIRE("UPDATE_PENDING_MAIL")
+waiting(7, 1, "none pending")
+shut()
+empty()
+
+-- part of a full mailbox, fresh as it is, may hide the letter; the whole of it may not
+bought(4)
+GetInboxNumItems = function() return #INBOX, #INBOX + HIDDEN end
+HIDDEN = 1
+visit() update({ letter(0, 1) })
+waiting(7, 5, "fresh, its letter not shown")
+HIDDEN = 0
+update()
+waiting(7, 1, "all shown")
+-- its letter read, pushed out by newer mail, and emptied before it is shown again
+bought(4)
+update({ won(4, 30) })
+HIDDEN = 1
+update({ letter(0, 1) })
+waiting(7, 5, "pushed out")
+HIDDEN = 0
+MailFrame:RefreshInbox()
+update()
+waiting(7, 1, "emptied while pushed out")
+shut()
+HIDDEN, GetInboxNumItems, HasNewMail = nil, realCount, nil
+empty()

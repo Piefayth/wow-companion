@@ -134,6 +134,17 @@ end
 function ReturnInboxItem(i) call("return " .. INBOX[i].subject) end
 function DeleteInboxItem(i) call("delete " .. INBOX[i].subject) end
 function CheckInbox() call("check") end
+-- Blizzard's window asks the server for the inbox, once until an update comes (MailMixin:RefreshInbox)
+MailFrame = {}
+function MailFrame:RefreshInbox()
+	if self.inboxBeingChecked or not C_Mail.CanCheckInbox() then return end
+	CheckInbox()
+	self.inboxBeingChecked = true
+end
+function hooksecurefunc(t, k, fn)
+	local real = t[k]
+	t[k] = function(...) real(...) fn(...) end
+end
 C_Item.GetItemCount = function(id) return BAGS[id] or 0 end
 C_Container = { CalculateTotalNumberOfFreeBagSlots = function() return FREE end }
 C_Mail = { IsCommandPending = function() return PENDING ~= nil end, CanCheckInbox = function() return true end }
@@ -170,7 +181,11 @@ function EVENTS()
 		if f.events.PLAYER_INTERACTION_MANAGER_FRAME_SHOW and f.scripts.OnEvent then return f end
 	end
 end
-function FIRE(event, a) local f = EVENTS() f.scripts.OnEvent(f, event, a) end
+function FIRE(event, a)
+	if event == "MAIL_INBOX_UPDATE" then MailFrame.inboxBeingChecked = false end
+	local f = EVENTS()
+	f.scripts.OnEvent(f, event, a)
+end
 function COLLECTED()
 	local out = {}
 	for _, t in ipairs(WC.Trade.Record()) do

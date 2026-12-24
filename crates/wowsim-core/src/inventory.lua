@@ -591,6 +591,10 @@ end
 
 MailFrame=CreateFrame("Frame","MailFrame",UIParent)
 MailFrame:Hide()
+function MailFrame:RefreshInbox()
+    CheckInbox()
+    self.inboxBeingChecked=true
+end
 local inbox,pending={},nil
 local sent,returned={},{}
 function ReceiveMail(sender,subject,money,attachments,cod)

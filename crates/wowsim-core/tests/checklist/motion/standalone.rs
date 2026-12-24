@@ -110,7 +110,7 @@ fn compendium_and_counter_without_agent_or_link() {
 #[test]
 fn counter_without_agent_link_or_bags() {
     let mut g = client();
-    g.exec("CreateFrame('Frame','MailFrame',UIParent) MailFrame:SetSize(384,512) MailFrame:Hide()");
+    g.exec("MailFrame:SetSize(384,512)");
     let mut g = boot(g, &[WINDOW, MARKET, COUNTER], &[AGENT, LINK, BAGS]);
     g.exec(
         r#"Populate()
