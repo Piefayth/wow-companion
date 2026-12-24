@@ -64,7 +64,7 @@ local function buildPosts()
 				detail = S.Money(a.total) .. " gross"
 				if a.each then detail = detail .. " · " .. S.Money(a.each) .. " each" end
 			else
-				local depth, note = WC.AuctionBuying.PostDepth(a, S.Ago, true)
+				local depth, note = WC.AuctionBuying.PostDepth(a, S.Ago)
 				detail = S.Money(a.each) .. " each · Cheaper: " .. depth .. (note and (" · " .. note) or "")
 			end
 			items[#items + 1] = { kind = "door", key = a.status .. ":" .. a.auction .. ":" .. i,

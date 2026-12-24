@@ -391,11 +391,9 @@ local yours = K.yours or { hidden = X.StopInspecting, leave = X.StopInspecting, 
 	icon = function() return [[Interface\Icons\INV_Scroll_03]] end }
 -- a listing's look: its auction's own item key, the exact version up -> key, as
 local function auctionLook(a) return a.key, a.key and T().As(a.key) or a.id end
-function X.PostDepth(a, formatAge, request)
-	local key, as = auctionLook(a)
-	if request and open() and not T().Looking() and not T().Fresh(as) and not T().LookFailed(as) then
-		T().Look(a.id, function() X.Tool():Later() end, key)
-	end
+-- how much is up under a post's price, from what is known: asks the house nothing
+function X.PostDepth(a, formatAge)
+	local _, as = auctionLook(a)
 	local rungs, age, _, source = ladder(formatAge, a.id, versionOf(a.link), as)
 	if source == "unavailable" then
 		if T().Looking(as) then return "Checking" end
@@ -822,7 +820,7 @@ function behind.yours(lines, t)
 			local out = { { text = itemName(of.link or of.id), icon = C_Item.GetItemIconByID(of.id),
 				value = #of > 1 and money(of.sum) or nil, rule = k > 1, band = false } }
 			for i, p in ipairs(of) do
-				local before = X.PostDepth(p.auction, t.Ago, true)
+				local before = X.PostDepth(p.auction, t.Ago)
 				out[#out + 1] = { text = "", band = i % 2 == 1,
 					cells = { WC.Style.Count(p.units), before, money(p.each), money(p.each * p.units) } }
 			end

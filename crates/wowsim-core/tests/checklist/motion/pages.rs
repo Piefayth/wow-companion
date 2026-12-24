@@ -189,6 +189,13 @@ fn chrome() {
     page("errands").case("errands_map_without_a_position");
 }
 #[test]
+fn posts_query_only_the_rested_post() {
+    let mut g = page("counter");
+    g.files(CORE, "Pages");
+    g.files(COUNTER, "CounterPages");
+    g.case("posts_query_only_the_rested_post");
+}
+#[test]
 fn panel() {
     let mut g = market();
     g.methods("ChildFrame");
