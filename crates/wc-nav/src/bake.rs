@@ -367,6 +367,9 @@ pub struct BakeInputs {
     pub y0: f64,
 }
 
+/// Every source the bake is compiled from (build.rs): what is baked with others is another bake.
+pub const SOURCES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/bake_sources"));
+
 pub fn compute_settings_hash(input_key: &[u8; 32]) -> String {
     let mut h = Sha256::new();
     let params = format!(
@@ -376,7 +379,7 @@ pub fn compute_settings_hash(input_key: &[u8; 32]) -> String {
     );
     h.update(params.as_bytes());
     h.update(input_key);
-    h.update(include_bytes!("../cpp/rcbake_lib.cpp"));
+    h.update(SOURCES);
     let digest = h.finalize();
     let mut hex = String::with_capacity(64);
     for b in digest {

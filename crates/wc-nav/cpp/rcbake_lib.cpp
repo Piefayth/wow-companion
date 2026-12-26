@@ -1,5 +1,5 @@
 // rcbake_lib: in-process C-ABI library for baking one map tile's (ADT's) walking mesh with upstream Recast
-// (crates/wc-nav/recast: recastnavigation's Recast library at commit 9f4ce644, unmodified; zlib licence,
+// (crates/wc-nav/recast: recastnavigation's Recast library at commit 9f4ce644, altered where its files say so; zlib licence,
 // Copyright (c) 2009 Mikko Mononen, its notice in crates/wc-nav/recast/License.txt).
 //
 // Coordinates are Recast's: X = world y, Y = world z (up), Z = world x (a rotation of the world frame, so a
@@ -26,24 +26,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <mutex>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
 namespace {
-
-// Upstream Recast's mergeRegionHoles (RecastContour.cpp:771) indexes diags[i].vert
-// with the hole index `i`, which can read past `ndiags` into uninitialized rcAlloc memory.
-// Zero-initializing via rcAllocSetCustom makes in-process calls deterministic and matches
-// a fresh OS process heap without modifying vendored Recast sources.
-static void* rc_zero_alloc(size_t size, rcAllocHint) {
-    return calloc(1, size > 0 ? size : 1);
-}
-static void rc_zero_free(void* ptr) {
-    free(ptr);
-}
-static std::once_flag g_alloc_once;
 
 // Where two tops fall in one voxel Recast keeps the greater area, so ground is the greatest. A steep face is rasterized
 // as A_STEEP + the axis (one of AXES over the half turn) its fall line runs along, until the step-over has read it.
@@ -153,99 +140,207 @@ static bool over(const float* v, float px, float pz, float reach, const Plane& g
     return found;
 }
 
-static void set(rcContour& c, const std::vector<int>& verts) {
-    if ((int)verts.size() == c.nverts * 4) return;
-    int* v = (int*)rcAlloc(sizeof(int) * verts.size(), RC_ALLOC_PERM);
-    memcpy(v, verts.data(), sizeof(int) * verts.size());
-    rcFree(c.verts);
-    c.verts = v;
-    c.nverts = (int)verts.size() / 4;
-}
+// Whether two vertices are one place seen from above.
+static bool samePlace(const int* a, const int* b) { return a[0] == b[0] && a[2] == b[2]; }
+
+// A simplified contour as a pick of its raw vertices, in their order: the indices of its corners.
+struct Loop {
+    rcContour* c;
+    std::vector<int> corners;
+
+    const int* at(int raw) const { return &c->rverts[raw * 4]; }
+    const int* start(size_t edge) const { return at(corners[edge]); }
+    const int* end(size_t edge) const { return at(corners[(edge + 1) % corners.size()]); }
+
+    // Recast's flags of an edge: the region across, which the raw vertex after its start holds. Recast's mark on a corner
+    // of two regions on the tile's border is left out: rcBuildPolyMesh takes such corners out of the finished polygons
+    // and closes the gap over both regions, now and then only in part. The join (mesh.rs) needs no corner across a
+    // border to match.
+    int flags(size_t edge) const { return at((corners[edge] + 1) % c->nrverts)[3] & (RC_CONTOUR_REG_MASK | RC_AREA_BORDER); }
+
+    // Calls take(raw vertex, its index) for those strictly between an edge's ends.
+    template <class F> void between(size_t edge, const F& take) const {
+        for (int k = corners[edge], last = corners[(edge + 1) % corners.size()]; (k = (k + 1) % c->nrverts) != last;) take(at(k), k);
+    }
+
+    // Gives each edge the raw vertices pick(edge, vertex) takes from between its ends, but no place twice in a row.
+    // -> whether it took any.
+    template <class F> bool add(const F& pick) {
+        std::vector<int> out;
+        for (size_t j = 0; j < corners.size(); ++j) {
+            out.push_back(corners[j]);
+            between(j, [&](const int* r, int k) {
+                if (!samePlace(r, at(out.back())) && !samePlace(r, end(j)) && pick(j, r)) out.push_back(k);
+            });
+        }
+        const bool any = out.size() > corners.size();
+        corners = std::move(out);
+        return any;
+    }
+};
+
+static uint64_t place(int reg, const int* v) { return (uint64_t)reg << 40 | (uint64_t)(v[0] & 0xfffff) << 20 | (uint64_t)(v[2] & 0xfffff); }
 
 // Recast draws the border two regions share as one straight edge between the corners where the region across changes,
 // however far it bends in between, and each region finds those corners alone. Where a third cell touches the border at a
 // point, only the region round it has a corner there, and the floor between the bent edge and the straight one was in no
 // polygon. Each such edge gets the corners the region across has on it, at its own raw vertices' heights.
-static void portals(rcContourSet& cset) {
-    const auto at = [](int reg, const int* v) { return (uint64_t)reg << 40 | (uint64_t)(v[0] & 0xfffff) << 20 | (uint64_t)(v[2] & 0xfffff); };
+static void portals(std::vector<Loop>& loops) {
     std::unordered_set<uint64_t> corners;
-    std::unordered_multimap<uint64_t, std::pair<const rcContour*, int>> raws;  // (a hole merged into its outline keeps its own)
-    for (int ci = 0; ci < cset.nconts; ++ci) {
-        const rcContour& c = cset.conts[ci];
-        for (int k = 0; k < c.nverts; ++k) corners.insert(at(c.reg, &c.verts[k * 4]));
-        for (int k = 0; k < c.nrverts; ++k) raws.insert({at(c.reg, &c.rverts[k * 4]), {&c, k}});
-    }
-    std::vector<int> out, more;
-    for (int ci = 0; ci < cset.nconts; ++ci) {
-        rcContour& c = cset.conts[ci];
-        out.clear();
-        for (int j = 0; j < c.nverts; ++j) {
-            const int *a = &c.verts[j * 4], *b = &c.verts[((j + 1) % c.nverts) * 4];
-            out.insert(out.end(), a, a + 4);
-            const int across = a[3] & RC_CONTOUR_REG_MASK;
-            if (across == 0 || (across & RC_BORDER_REG)) continue;
-            const auto range = raws.equal_range(at(c.reg, a));
-            for (auto it = range.first; it != range.second; ++it) {
-                const auto [loop, from] = it->second;
-                more.clear();
-                bool met = false;
-                for (int n = 1; n < loop->nrverts && !met; ++n) {
-                    const int* r = &loop->rverts[((from + n) % loop->nrverts) * 4];
-                    if ((r[3] & RC_CONTOUR_REG_MASK) != across) break;
-                    met = r[0] == b[0] && r[2] == b[2];
-                    if (!met && corners.count(at(across, r))) more.insert(more.end(), {r[0], r[1], r[2], a[3] & ~RC_BORDER_VERTEX});
-                }
-                if (!met) continue;
-                out.insert(out.end(), more.begin(), more.end());
-                break;
-            }
-        }
-        set(c, out);
-    }
+    for (const Loop& l : loops)
+        for (const int raw : l.corners) corners.insert(place(l.c->reg, l.at(raw)));
+    for (Loop& l : loops)
+        l.add([&](size_t edge, const int* r) {
+            const int across = l.flags(edge) & RC_CONTOUR_REG_MASK;
+            return across != 0 && !(across & RC_BORDER_REG) && corners.count(place(across, r));
+        });
 }
 
 // Recast leaves an edge along the tile's border untessellated (its maxEdgeLen applies to walls and area edges
 // only): one edge the tile long, with heights at its ends alone. Each simplified contour edge lying on a border line
 // gets back the raw vertices (their own heights) at every column a multiple of `stride` cells: the largest power of
 // two under maxEdgeLen, so it divides the tile and the tiles on both sides of a border cut it at the same columns.
-static void seams(rcContourSet& cset, int cells, int maxEdge) {
+static void seams(std::vector<Loop>& loops, int cells, int maxEdge) {
     int stride = 1;
     while (stride * 2 <= maxEdge) stride *= 2;
-    for (int ci = 0; ci < cset.nconts; ++ci) {
-        rcContour& c = cset.conts[ci];
-        if (c.nverts < 2 || c.nrverts < 2) continue;
-        std::vector<int> out;
-        int ri = 0;  // raw vertices are walked once, in the contour's order
-        auto rawAt = [&](const int* v) {
-            for (int k = 0; k < c.nrverts; ++k) {
-                const int* r = &c.rverts[((ri + k) % c.nrverts) * 4];
-                if (r[0] == v[0] && r[2] == v[2]) return (ri + k) % c.nrverts;
-            }
-            return -1;
-        };
-        for (int j = 0; j < c.nverts; ++j) {
-            const int* a = &c.verts[j * 4];
-            const int* b = &c.verts[((j + 1) % c.nverts) * 4];
-            out.insert(out.end(), a, a + 4);
-            const bool alongZ = a[0] == b[0] && (a[0] == 0 || a[0] == cells);
-            const bool alongX = a[2] == b[2] && (a[2] == 0 || a[2] == cells);
-            if (!alongZ && !alongX) continue;
-            const int ia = rawAt(a);
-            if (ia < 0) continue;
-            ri = ia;
-            const int ib = rawAt(b);
-            if (ib < 0) continue;
-            for (int k = (ia + 1) % c.nrverts; k != ib; k = (k + 1) % c.nrverts) {
-                const int* r = &c.rverts[k * 4];
-                const int col = alongZ ? r[2] : r[0];
-                const bool on = alongZ ? r[0] == a[0] : r[2] == a[2];
-                if (on && col % stride == 0 && col != (alongZ ? a[2] : a[0]) && col != (alongZ ? b[2] : b[0]))
-                    out.insert(out.end(), {r[0], r[1], r[2], a[3] & ~RC_BORDER_VERTEX});
-            }
-            ri = ib;
-        }
-        set(c, out);
+    for (Loop& l : loops)
+        l.add([&](size_t edge, const int* r) {
+            const int *a = l.start(edge), *b = l.end(edge);
+            for (const int side : {0, 2})
+                if (a[side] == b[side] && r[side] == a[side] && (a[side] == 0 || a[side] == cells) && r[2 - side] % stride == 0) return true;
+            return false;
+        });
+}
+
+static int64_t turn(const int* a, const int* b, const int* c) {
+    return (int64_t)(b[0] - a[0]) * (c[2] - a[2]) - (int64_t)(c[0] - a[0]) * (b[2] - a[2]);
+}
+
+// Twice a closed line's area: positive for an outline, negative for a hole.
+template <class F> static int64_t area(size_t n, const F& at) {
+    int64_t sum = 0;
+    for (size_t i = 0, j = n - 1; i < n; j = i++) sum += (int64_t)at(i)[0] * at(j)[2] - (int64_t)at(j)[0] * at(i)[2];
+    return sum;
+}
+
+// Whether c lies on the line from a to b, its ends aside.
+static bool within(const int* a, const int* b, const int* c) {
+    const int64_t along = (int64_t)(c[0] - a[0]) * (b[0] - a[0]) + (int64_t)(c[2] - a[2]) * (b[2] - a[2]);
+    const int64_t len = (int64_t)(b[0] - a[0]) * (b[0] - a[0]) + (int64_t)(b[2] - a[2]) * (b[2] - a[2]);
+    return turn(a, b, c) == 0 && along > 0 && along < len;
+}
+
+// Whether q lies strictly between the edges that meet in corner b, from a and to c, on the side of the floor.
+static bool inside(const int* a, const int* b, const int* c, const int* q) {
+    if (samePlace(a, c)) return turn(a, b, q) != 0 || within(a, q, b);  // (a crack's tip: floor all round)
+    if (turn(a, b, c) <= 0) return turn(b, q, a) < 0 && turn(q, b, c) < 0;
+    return turn(b, q, c) > 0 || turn(q, b, a) > 0;
+}
+
+// Recast moves each line of a contour up to its maxErr off the cells and never looks whether it still goes round them:
+// one could cross itself or a hole of its region, run into its own other side, or turn over. No polygons fill such an
+// outline, or only a part of it. Its edges at fault get back the raw vertex furthest off them, or the one another touches
+// them at, until none is. The raw contour follows the cells' sides, so there it ends. A contour runs along a ledge
+// between cells side by side, but more than a climb apart, and straight back: that crack stays, the wall it is.
+// -> whether an edge got any.
+static bool untangle(std::vector<Loop>& loops) {
+    // an edge, what is wrong with it, with the corner it starts at, and where another touches it
+    struct Edge { const Loop* loop; size_t at, before; const int *a, *b; bool bad, corner; const int* touch; };
+    std::unordered_map<int, std::vector<Edge>> regions;
+    for (const Loop& l : loops) {
+        const size_t n = l.corners.size();
+        const int64_t raw = area(l.c->nrverts, [&](size_t k) { return l.at((int)k); }), now = area(n, [&](size_t j) { return l.start(j); });
+        const bool turned = (raw > 0) != (now > 0) || (raw < 0) != (now < 0);
+        for (size_t j = 0; j < n; ++j) regions[l.c->reg].push_back({&l, j, (j + n - 1) % n, l.start(j), l.end(j), turned, false, nullptr});
     }
+    std::unordered_map<const Loop*, std::unordered_set<const int*>> back;
+    const auto give = [&](const Loop& l, size_t edge, const int* touch) {
+        const int *a = l.start(edge), *b = l.end(edge), *far = nullptr;
+        const double x = b[0] - a[0], z = b[2] - a[2], len = x * x + z * z;
+        double most = 0;
+        l.between(edge, [&](const int* r, int) {
+            const double t = std::clamp(((r[0] - a[0]) * x + (r[2] - a[2]) * z) / len, 0.0, 1.0);
+            const double off = hypot(r[0] - a[0] - t * x, r[2] - a[2] - t * z);
+            if (off > most || (!far && touch && samePlace(r, touch))) { most = off; far = r; }
+        });
+        if (far) back[&l].insert(far);
+    };
+    const auto left = [](const Edge& e) { return std::min(e.a[0], e.b[0]); };
+    const auto holds = [](const Edge& e, const Edge& f) {
+        const int* before = e.loop->start(e.before);
+        return inside(before, e.a, e.b, f.loop->start(f.before)) || inside(before, e.a, e.b, f.b);
+    };
+    const auto crack = [](const Edge& e, const Edge& f) {
+        if (!samePlace(e.a, f.b) || !samePlace(e.b, f.a)) return false;
+        std::vector<const int*> out, back;
+        e.loop->between(e.at, [&](const int* r, int) { out.push_back(r); });
+        f.loop->between(f.at, [&](const int* r, int) { back.push_back(r); });
+        return std::equal(out.begin(), out.end(), back.rbegin(), back.rend(), samePlace);
+    };
+    for (auto& [reg, edges] : regions) {
+        std::sort(edges.begin(), edges.end(), [&](const Edge& e, const Edge& f) { return left(e) < left(f); });
+        for (size_t i = 0; i < edges.size(); ++i)
+            for (size_t j = i + 1; j < edges.size() && left(edges[j]) <= std::max(edges[i].a[0], edges[i].b[0]); ++j) {
+                Edge &e = edges[i], &f = edges[j];
+                if (std::max(e.a[2], e.b[2]) < std::min(f.a[2], f.b[2]) || std::max(f.a[2], f.b[2]) < std::min(e.a[2], e.b[2])) continue;
+                const int64_t fa = turn(e.a, e.b, f.a), fb = turn(e.a, e.b, f.b), ea = turn(f.a, f.b, e.a), eb = turn(f.a, f.b, e.b);
+                const bool cross = ((fa < 0 && fb > 0) || (fa > 0 && fb < 0)) && ((ea < 0 && eb > 0) || (ea > 0 && eb < 0));
+                if (cross || (samePlace(e.a, f.b) && samePlace(e.b, f.a) && !crack(e, f))) e.bad = f.bad = true;
+                for (const int* v : {f.a, f.b}) if (within(e.a, e.b, v)) e.touch = v;
+                for (const int* v : {e.a, e.b}) if (within(f.a, f.b, v)) f.touch = v;
+                if (samePlace(e.a, f.a) && (holds(e, f) || holds(f, e))) e.corner = f.corner = true;
+            }
+        for (const Edge& e : edges) {
+            if (e.bad || e.corner || e.touch) give(*e.loop, e.at, e.touch);
+            if (e.corner) give(*e.loop, e.before, nullptr);
+        }
+    }
+    for (Loop& l : loops) {
+        const auto it = back.find(&l);
+        if (it != back.end()) l.add([&](size_t, const int* r) { return it->second.count(r) != 0; });
+    }
+    return !back.empty();
+}
+
+// Works Recast's simplified contours into outlines polygons can fill, their regions' holes merged into them.
+static bool outlines(Ctx& ctx, rcContourSet& cset, int maxRegions, int cells, int maxEdge) {
+    std::vector<Loop> loops;
+    for (int i = 0; i < cset.nconts; ++i) {
+        rcContour& c = cset.conts[i];
+        loops.push_back({&c, {}});
+        for (int j = 0; j < c.nverts; ++j) loops.back().corners.push_back(c.verts[j * 4 + 3]);
+    }
+    do {
+        portals(loops);
+        seams(loops, cells, maxEdge);
+    } while (untangle(loops));
+    for (Loop& l : loops) {
+        rcContour& c = *l.c;
+        rcFree(c.verts);
+        c.nverts = (int)l.corners.size();
+        c.verts = (int*)rcAlloc(sizeof(int) * 4 * c.nverts, RC_ALLOC_PERM);
+        for (int j = 0; j < c.nverts; ++j) {
+            memcpy(&c.verts[j * 4], l.start(j), sizeof(int) * 3);
+            c.verts[j * 4 + 3] = l.flags(j);
+        }
+    }
+    return rcMergeContourHoles(&ctx, maxRegions, cset);
+}
+
+// Whether the polygons cover the outlines, no more and no less.
+static bool filled(const rcContourSet& cset, const rcPolyMesh& pm) {
+    int64_t want = 0, got = 0;
+    for (int i = 0; i < cset.nconts; ++i) {
+        const rcContour& c = cset.conts[i];
+        if (c.nverts >= 3) want += area(c.nverts, [&](size_t k) { return &c.verts[k * 4]; });
+    }
+    for (int i = 0; i < pm.npolys; ++i) {
+        const unsigned short* p = &pm.polys[i * 2 * pm.nvp];
+        size_t n = 0;
+        while (n < (size_t)pm.nvp && p[n] != RC_MESH_NULL_IDX) ++n;
+        got += std::abs(area(n, [&](size_t k) { return &pm.verts[p[k] * 3]; }));
+    }
+    return want == got;
 }
 
 // Recast's watershed can grow a region over itself (a ramp turning over its own foot). rcBuildRegions finds such
@@ -316,7 +411,6 @@ int rcbake_run(
     *out_data = nullptr;
     *out_len = 0;
     if (err_buf && err_cap > 0) err_buf[0] = '\0';
-    std::call_once(g_alloc_once, []() { rcAllocSetCustom(rc_zero_alloc, rc_zero_free); });
 
     Reader f{in_data, in_len, 0};
     char magic[4];
@@ -561,11 +655,15 @@ int rcbake_run(
                 if (!rcBuildContours(&ctx, *chf, p.maxErr, (int)(p.maxEdge / p.cs), *cset, RC_CONTOUR_TESS_WALL_EDGES | RC_CONTOUR_TESS_AREA_EDGES)) {
                     rcFreeContourSet(cset); rcFreeCompactHeightfield(chf); rcFreeHeightField(hf); return 6;
                 }
-                portals(*cset);
-                seams(*cset, p.tileCells, (int)(p.maxEdge / p.cs));
+                const bool whole = outlines(ctx, *cset, chf->maxRegions, p.tileCells, (int)(p.maxEdge / p.cs));
                 rcPolyMesh* pm = rcAllocPolyMesh();
                 if (!rcBuildPolyMesh(&ctx, *cset, p.nvp, *pm)) {
                     rcFreePolyMesh(pm); rcFreeContourSet(cset); rcFreeCompactHeightfield(chf); rcFreeHeightField(hf); return 7;
+                }
+                if (!whole || !filled(*cset, *pm)) {
+                    if (err_buf && err_cap > 0) snprintf(err_buf, err_cap, "rcbake: an outline of band %d is not filled with polygons", bi);
+                    rcFreePolyMesh(pm); rcFreeContourSet(cset); rcFreeCompactHeightfield(chf); rcFreeHeightField(hf);
+                    return 13;
                 }
 
                 // drops

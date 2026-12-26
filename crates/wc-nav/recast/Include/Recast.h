@@ -15,6 +15,8 @@
 //    misrepresented as being the original software.
 // 3. This notice may not be removed or altered from any source distribution.
 //
+// Altered for the WoW Companion: rcMergeContourHoles (Source/RecastContour.cpp).
+//
  
 #ifndef RECAST_H
 #define RECAST_H
@@ -419,7 +421,7 @@ private:
 /// Represents a simple, non-overlapping contour in field space.
 struct rcContour
 {
-	int* verts;			///< Simplified contour vertex and connection data. [Size: 4 * #nverts]
+	int* verts;			///< Simplified contour vertex and, from rcBuildContours, the index of its raw vertex; rcBuildPolyMesh takes connection data there. [Size: 4 * #nverts]
 	int nverts;			///< The number of vertices in the simplified contour. 
 	int* rverts;		///< Raw contour vertex and connection data. [Size: 4 * #nrverts]
 	int nrverts;		///< The number of vertices in the raw contour. 
@@ -1309,6 +1311,14 @@ bool rcBuildHeightfieldLayers(rcContext* ctx, const rcCompactHeightfield& chf,
 bool rcBuildContours(rcContext* ctx, const rcCompactHeightfield& chf,
 					 float maxError, int maxEdgeLen,
 					 rcContourSet& cset, int buildFlags = RC_CONTOUR_TESS_WALL_EDGES);
+
+/// Merges each region's holes into its outline, once #rcBuildContours and any work on its contours are done.
+/// @ingroup recast
+/// @param[in,out]	ctx			The build context to use during the operation.
+/// @param[in]		maxRegions	The greatest region id. (See: rcCompactHeightfield::maxRegions)
+/// @param[in,out]	cset		The contour set.
+/// @returns True if every hole was merged.
+bool rcMergeContourHoles(rcContext* ctx, int maxRegions, rcContourSet& cset);
 
 /// Builds a polygon mesh from the provided contours.
 /// @ingroup recast

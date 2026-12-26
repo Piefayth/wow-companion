@@ -142,7 +142,7 @@ pub fn baked_cached(
     };
     let payload = bake::pack_in(&inp);
     let mut hasher = Sha256::new();
-    hasher.update(include_bytes!("../cpp/rcbake_lib.cpp"));
+    hasher.update(crate::bake::SOURCES);
     hasher.update(&payload);
     let digest = hasher.finalize();
     let mut hex = String::with_capacity(64);

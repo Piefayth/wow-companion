@@ -7,9 +7,10 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
 
 ## The bake (`crates/wc-nav`)
 
-- `crates/wc-nav/recast/`: upstream recastnavigation's Recast library at commit 9f4ce644 (2026-02-27), unmodified, under its zlib
+- `crates/wc-nav/recast/`: upstream recastnavigation's Recast library at commit 9f4ce644 (2026-02-27), under its zlib
   licence (`crates/wc-nav/recast/License.txt`). Vendored, not fetched: the bake needs no network and the exact source is in our
-  history; only `Recast/` is kept (Detour's search and corridor are ours in Lua, `Walk.lua`).
+  history; only `Recast/` is kept (Detour's search and corridor are ours in Lua, `Walk.lua`). Altered in how holes are told from
+  outlines and merged, and in how an outline is cut into triangles (each altered file says it at its top).
 - `crates/wc-nav/cpp/rcbake_lib.cpp`, compiled into `wc-nav` in-process via `build.rs` (`cc` crate): one ADT a Recast tile (1024 cells
   of 0.52 yd), with a border holding the longest fall one of its edges starts. Around Recast's calls, ours:
   - **sunk**: a span deeper in the lowest liquid over it than SWIM (water), or under magma or slime at all, is no ground;
@@ -21,6 +22,12 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
     within a climb of each other (along the grid's axes the side of a tall face passed for a step);
   - **portals**: the border two regions share is one straight edge between the corners each finds for itself; where only
     one of them has a corner, the other gets it, or the floor between is in no polygon;
+  - **outlines**: Recast's simplified lines, up to 1.3 cells off, could cross each other or turn over. On the Eastern
+    Kingdoms 119 outlines were not filled: 19 of them lost 586 square yards of floor, 9 folded over themselves, 91 were
+    holes a few cells large taken for the outline, whose region's other holes were then floored over. Edges at fault get
+    their raw corners back until none is, and a bake whose polygons do not cover its outlines exactly fails. Where an
+    outline runs in along a ledge inside its region and straight back, that crack stays in the polygons: it is the
+    ledge. An outline that simplifies to a line (a strip about a cell wide, or a speck) is still none;
   - **seams**: each contour edge on the tile's border gets back its raw vertices every 32 cells (the largest power of
     two under maxEdgeLen), so both sides of a border cut it at the same columns, with their own heights;
   - **bands**: a heightfield per band of walkable heights more than a fall and a body apart (a span holds 2,048 yd;
@@ -122,7 +129,7 @@ the map's own file is loaded in one go too, and they outgrow it.
 `wc-nav pack <map>` prints the addons, `--measure` the parts and bytes without writing;
 `wc-nav held <map>` what a pack's addons hold, `wc-nav floors <map> x y` the polygons over a point, `wc-nav cost` what
 walks load and how long their steps run; `wc-dev addon-scan` times the file side of the client's start over an AddOns
-folder (its folders listed, each .toc read and parsed), and over a tree made from it to any number of folders. Packed 2026-12-26: Eastern Kingdoms 798 addons (274.3 MB), Kalimdor 1,169
+folder (its folders listed, each .toc read and parsed), and over a tree made from it to any number of folders. Packed 2026-12-26: Eastern Kingdoms 800 addons (275.3 MB), Kalimdor 1,169
 (402.3 MB), Zephras Isle 35 (11.8 MB), against the Python era's 171, 208 and 8.
 
 ## In game (`addon/WowCompanion_Travel/Walk.lua`)

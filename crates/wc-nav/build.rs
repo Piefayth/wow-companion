@@ -21,10 +21,19 @@ fn main() {
     for f in &cpp_files {
         println!("cargo:rerun-if-changed={}", f.display());
     }
-    for entry in std::fs::read_dir(&recast_inc).expect("read recast/Include") {
-        let p = entry.unwrap().path();
+    let mut headers: Vec<_> = std::fs::read_dir(&recast_inc)
+        .expect("read recast/Include")
+        .map(|e| e.unwrap().path())
+        .collect();
+    headers.sort();
+    for p in &headers {
         println!("cargo:rerun-if-changed={}", p.display());
     }
+
+    // bake.rs's SOURCES
+    let sources: Vec<u8> = cpp_files.iter().chain(&headers).flat_map(|p| std::fs::read(p).expect("read a bake source")).collect();
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    std::fs::write(out.join("bake_sources"), sources).expect("write bake_sources");
 
     let mut build = cc::Build::new();
     build

@@ -15,6 +15,12 @@
 //    misrepresented as being the original software.
 // 3. This notice may not be removed or altered from any source distribution.
 //
+// Altered for the WoW Companion: a simplified vertex leaves rcBuildContours with the index of the raw one it stands on
+// instead of that one's flags. rcMergeContourHoles is a call of its own, so that the simplified contours can be worked
+// on before it. It tells holes by their raw vertices, a crack among them, fails where a hole is not merged, tries each
+// diagonal against the outline's edges at that diagonal's own vertex, and has it inside the region at the hole's end too,
+// where the tip of a crack has floor all round it.
+//
 
 #include <math.h>
 #include <string.h>
@@ -439,17 +445,9 @@ static void simplifyContour(rcTempVector<int>& points, rcTempVector<int>& simpli
 		}
 	}
 	
-	for (int i = 0; i < simplified.size()/4; ++i)
-	{
-		// The edge vertex flag is take from the current raw point,
-		// and the neighbour region is take from the next raw point.
-		const int ai = (simplified[i*4+3]+1) % pn;
-		const int bi = simplified[i*4+3];
-		simplified[i*4+3] = (points[ai*4+3] & (RC_CONTOUR_REG_MASK|RC_AREA_BORDER)) | (points[bi*4+3] & RC_BORDER_VERTEX);
-	}
-	
 }
 
+// Twice the area, negative for a contour wound backwards.
 static int calcAreaOfPolygon2D(const int* verts, const int nverts)
 {
 	int area = 0;
@@ -459,7 +457,7 @@ static int calcAreaOfPolygon2D(const int* verts, const int nverts)
 		const int* vj = &verts[j*4];
 		area += vi[0] * vj[2] - vj[0] * vi[2];
 	}
-	return (area+1) / 2;
+	return area;
 }
 
 // TODO: these are the same as in RecastMesh.cpp, consider using the same.
@@ -557,7 +555,10 @@ static bool	inCone(int i, int n, const int* verts, const int* pj)
 	const int* pi = &verts[i * 4];
 	const int* pi1 = &verts[next(i, n) * 4];
 	const int* pin1 = &verts[prev(i, n) * 4];
-	
+
+	// The tip of a crack has floor all round it.
+	if (vequal(pin1, pi1))
+		return !collinear(pin1, pi, pj) || (between(pin1, pj, pi) && !vequal(pi, pj));
 	// If P[i] is a convex vertex [ i+1 left or on (i-1,i) ].
 	if (leftOn(pin1, pi, pi1))
 		return left(pi, pj, pin1) && left(pj, pi, pi1);
@@ -709,7 +710,7 @@ static int compareDiagDist(const void* va, const void* vb)
 }
 
 
-static void mergeRegionHoles(rcContext* ctx, rcContourRegion& region)
+static bool mergeRegionHoles(rcContext* ctx, rcContourRegion& region)
 {
 	// Sort holes from left to right.
 	for (int i = 0; i < region.nholes; i++)
@@ -725,7 +726,7 @@ static void mergeRegionHoles(rcContext* ctx, rcContourRegion& region)
 	if (!diags)
 	{
 		ctx->log(RC_LOG_WARNING, "mergeRegionHoles: Failed to allocated diags %d.", maxVerts);
-		return;
+		return false;
 	}
 	
 	rcContour* outline = region.outline;
@@ -751,7 +752,8 @@ static void mergeRegionHoles(rcContext* ctx, rcContourRegion& region)
 			const int* corner = &hole->verts[bestVertex*4];
 			for (int j = 0; j < outline->nverts; j++)
 			{
-				if (inCone(j, outline->nverts, outline->verts, corner))
+				if (inCone(j, outline->nverts, outline->verts, corner) &&
+					inCone(bestVertex, hole->nverts, hole->verts, &outline->verts[j*4]))
 				{
 					int dx = outline->verts[j*4+0] - corner[0];
 					int dz = outline->verts[j*4+2] - corner[2];
@@ -768,7 +770,7 @@ static void mergeRegionHoles(rcContext* ctx, rcContourRegion& region)
 			for (int j = 0; j < ndiags; j++)
 			{
 				const int* pt = &outline->verts[diags[j].vert*4];
-				bool intersect = intersectSegContour(pt, corner, diags[i].vert, outline->nverts, outline->verts);
+				bool intersect = intersectSegContour(pt, corner, diags[j].vert, outline->nverts, outline->verts);
 				for (int k = i; k < region.nholes && !intersect; k++)
 					intersect |= intersectSegContour(pt, corner, -1, region.holes[k].contour->nverts, region.holes[k].contour->verts);
 				if (!intersect)
@@ -787,14 +789,15 @@ static void mergeRegionHoles(rcContext* ctx, rcContourRegion& region)
 		if (index == -1)
 		{
 			ctx->log(RC_LOG_WARNING, "mergeHoles: Failed to find merge points for %p and %p.", region.outline, hole);
-			continue;
+			return false;
 		}
 		if (!mergeContours(*region.outline, *hole, index, bestVertex))
 		{
 			ctx->log(RC_LOG_WARNING, "mergeHoles: Failed to merge contours %p and %p.", region.outline, hole);
-			continue;
+			return false;
 		}
 	}
+	return true;
 }
 
 
@@ -995,22 +998,26 @@ bool rcBuildContours(rcContext* ctx, const rcCompactHeightfield& chf,
 		}
 	}
 	
-	// Merge holes if needed.
+	return true;
+}
+
+bool rcMergeContourHoles(rcContext* ctx, const int maxRegions, rcContourSet& cset)
+{
 	if (cset.nconts > 0)
 	{
 		// Calculate winding of all polygons.
 		rcScopedDelete<signed char> winding((signed char*)rcAlloc(sizeof(signed char)*cset.nconts, RC_ALLOC_TEMP));
 		if (!winding)
 		{
-			ctx->log(RC_LOG_ERROR, "rcBuildContours: Out of memory 'hole' (%d).", cset.nconts);
+			ctx->log(RC_LOG_ERROR, "rcMergeContourHoles: Out of memory 'hole' (%d).", cset.nconts);
 			return false;
 		}
 		int nholes = 0;
 		for (int i = 0; i < cset.nconts; ++i)
 		{
 			rcContour& cont = cset.conts[i];
-			// If the contour is wound backwards, it is a hole.
-			winding[i] = calcAreaOfPolygon2D(cont.verts, cont.nverts) < 0 ? -1 : 1;
+			// If the raw contour is wound backwards, or a crack, it is a hole.
+			winding[i] = calcAreaOfPolygon2D(cont.rverts, cont.nrverts) > 0 ? 1 : -1;
 			if (winding[i] < 0)
 				nholes++;
 		}
@@ -1019,11 +1026,11 @@ bool rcBuildContours(rcContext* ctx, const rcCompactHeightfield& chf,
 		{
 			// Collect outline contour and holes contours per region.
 			// We assume that there is one outline and multiple holes.
-			const int nregions = chf.maxRegions+1;
+			const int nregions = maxRegions+1;
 			rcScopedDelete<rcContourRegion> regions((rcContourRegion*)rcAlloc(sizeof(rcContourRegion)*nregions, RC_ALLOC_TEMP));
 			if (!regions)
 			{
-				ctx->log(RC_LOG_ERROR, "rcBuildContours: Out of memory 'regions' (%d).", nregions);
+				ctx->log(RC_LOG_ERROR, "rcMergeContourHoles: Out of memory 'regions' (%d).", nregions);
 				return false;
 			}
 			memset(regions, 0, sizeof(rcContourRegion)*nregions);
@@ -1031,7 +1038,7 @@ bool rcBuildContours(rcContext* ctx, const rcCompactHeightfield& chf,
 			rcScopedDelete<rcContourHole> holes((rcContourHole*)rcAlloc(sizeof(rcContourHole)*cset.nconts, RC_ALLOC_TEMP));
 			if (!holes)
 			{
-				ctx->log(RC_LOG_ERROR, "rcBuildContours: Out of memory 'holes' (%d).", cset.nconts);
+				ctx->log(RC_LOG_ERROR, "rcMergeContourHoles: Out of memory 'holes' (%d).", cset.nconts);
 				return false;
 			}
 			memset(holes, 0, sizeof(rcContourHole)*cset.nconts);
@@ -1043,7 +1050,10 @@ bool rcBuildContours(rcContext* ctx, const rcCompactHeightfield& chf,
 				if (winding[i] > 0)
 				{
 					if (regions[cont.reg].outline)
-						ctx->log(RC_LOG_ERROR, "rcBuildContours: Multiple outlines for region %d.", cont.reg);
+					{
+						ctx->log(RC_LOG_ERROR, "rcMergeContourHoles: Multiple outlines for region %d.", cont.reg);
+						return false;
+					}
 					regions[cont.reg].outline = &cont;
 				}
 				else
@@ -1075,17 +1085,13 @@ bool rcBuildContours(rcContext* ctx, const rcCompactHeightfield& chf,
 				rcContourRegion& reg = regions[i];
 				if (!reg.nholes) continue;
 				
-				if (reg.outline)
+				if (!reg.outline)
 				{
-					mergeRegionHoles(ctx, reg);
+					ctx->log(RC_LOG_ERROR, "rcMergeContourHoles: No outline for region %d.", i);
+					return false;
 				}
-				else
-				{
-					// The region does not have an outline.
-					// This can happen if the contour becaomes selfoverlapping because of
-					// too aggressive simplification settings.
-					ctx->log(RC_LOG_ERROR, "rcBuildContours: Bad outline for region %d, contour simplification is likely too aggressive.", i);
-				}
+				if (!mergeRegionHoles(ctx, reg))
+					return false;
 			}
 		}
 		

@@ -258,6 +258,105 @@ fn walkmaps_ground_is_whole_between_regions() {
 }
 
 #[test]
+fn walkmaps_ground_fills_every_outline() {
+    // islands, necks and holes a few cells wide, a cell of floor where noise over 5 x 5 cells sums above `level`: in the
+    // first an outline crosses itself, in the second a hole is so small that its simplified line turns over
+    const N: usize = 260;
+    for (mut seed, level) in [(3u64, 10.5), (1, 13.5)] {
+        let noise: Vec<f64> = (0..N * N)
+            .map(|_| {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                (seed >> 33) as f64 / (1u64 << 31) as f64
+            })
+            .collect();
+        let cells: Vec<(usize, usize)> = (0..N * N).map(|k| (k / N, k % N)).collect();
+        let inner = |&(i, j): &(usize, usize)| (2..N - 2).contains(&i) && (2..N - 2).contains(&j);
+        let around = |(i, j): (usize, usize)| (i - 2..=i + 2).flat_map(move |a| (j - 2..=j + 2).map(move |b| a * N + b));
+        let floor: Vec<bool> = cells.iter().map(|c| inner(c) && around(*c).map(|k| noise[k]).sum::<f64>() > level).collect();
+        let mut tris = Vec::new();
+        for &(i, j) in cells.iter().filter(|&&(i, j)| floor[i * N + j]) {
+            let side = |k: usize, part: f64| (300.0 + k as f64 + part) * CS;
+            let (x0, x1, y0, y1) = (side(i, 0.1), side(i, 0.9), side(j, 0.1), side(j, 0.9));
+            tris.extend(harness::quad([x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]));
+        }
+        let m = harness::one_scene(&checkout(), tris, vec![], &[]).unwrap();
+        // the outlines run at most MAX_ERR, under two cells, off the cells: further in, all is as it was laid
+        for (i, j) in cells.into_iter().filter(inner) {
+            let laid = floor[i * N + j];
+            if around((i, j)).all(|k| floor[k] == laid) {
+                let held = !at(&m, (300.5 + i as f64) * CS, (300.5 + j as f64) * CS, None).is_empty();
+                assert_eq!(held, laid, "floor at cell {i} {j}");
+            }
+        }
+    }
+}
+
+#[test]
+fn walkmaps_ground_keeps_the_ledge_beside_a_ramp() {
+    // a ramp up to a deck runs along the deck's side: one region holds both, and its outline runs in between them and back
+    for turn in [0.0f64, 90.0, 180.0, 270.0] {
+        let (c, s) = (turn.to_radians().cos(), turn.to_radians().sin());
+        let place = |x: f64, y: f64| (200.0 + x * c - y * s, 200.0 + x * s + y * c);
+        let mut tris = harness::ramp(0.0, 8.0, 0.0, 3.0, 0.0, 6.0);
+        tris.extend(harness::quad([-6.0, 3.0, 6.0], [12.0, 3.0, 6.0], [12.0, 12.0, 6.0], [-6.0, 12.0, 6.0]));
+        tris.extend(harness::quad([8.0, 0.0, 6.0], [12.0, 0.0, 6.0], [12.0, 3.0, 6.0], [8.0, 3.0, 6.0]));
+        for v in tris.iter_mut().flatten() {
+            (v[0], v[1]) = place(v[0], v[1]);
+        }
+        let m = harness::one_scene(&checkout(), tris, vec![], &[]).unwrap();
+        for i in 2..11 {
+            let along = 0.5 * i as f64;
+            for (off, floor) in [(1.8, 0.75 * along), (4.2, 6.0)] {
+                let (x, y) = place(along, off);
+                let held = height(&m, x, y);
+                assert!(held.len() == 1 && (held[0] - floor).abs() < 1.0, "turned {turn}: {held:?} at {along} {off}, not {floor}");
+            }
+        }
+        let on = |(x, y): (f64, f64)| comp(&m, x, y, None);
+        assert_eq!(on(place(1.0, 1.5)), on(place(1.0, 8.0)), "turned {turn}");
+    }
+}
+
+#[test]
+fn walkmaps_ground_corners_keep_their_side_of_a_ledge() {
+    // a notch in the floor's edge, and from its end a ledge two cells on round a pit's corner: the outline runs along the
+    // ledge and back, past its bend once on each side, and its straightened line keeps the bend as its one corner there
+    for way in 0..8 {
+        let place = |x: f64, y: f64| {
+            let (x, y) = if way & 1 == 0 { (x, y) } else { (y, x) };
+            (if way & 2 == 0 { x } else { -x }, if way & 4 == 0 { y } else { -y })
+        };
+        let mut tris = Vec::new();
+        for i in -12..14i32 {
+            for j in 0..12i32 {
+                let z = match (i, j) {
+                    (-1 | 0, 0) => continue,
+                    (-1, 1) => 0.0,
+                    (-2, 0 | 1) => 1.25,
+                    _ => 2.5,
+                };
+                let ((xa, ya), (xb, yb)) = (place(i as f64 + 0.1, j as f64 + 0.1), place(i as f64 + 0.9, j as f64 + 0.9));
+                let at = |k: f64| (300.0 + k) * CS;
+                let (x0, x1, y0, y1) = (at(xa.min(xb)), at(xa.max(xb)), at(ya.min(yb)), at(ya.max(yb)));
+                tris.extend(harness::quad([x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]));
+            }
+        }
+        let m = harness::one_scene(&checkout(), tris, vec![], &[]).unwrap();
+        let a = &m.adts[0];
+        let corner = |x: f64, y: f64| -> Vec<f64> {
+            let (x, y) = place(x, y);
+            let cell = |k: f64, from: f64| (300.0 + k - from / CS).round() as i32;
+            let on = |v: &&[i32; 3]| (v[2], v[0]) == (cell(x, a.x0), cell(y, a.y0));
+            a.verts.iter().filter(on).map(|v| (a.base + v[1] as i64) as f64 * CH).collect()
+        };
+        assert_eq!((corner(-1.0, 0.0), corner(1.0, 0.0)), (vec![1.5], vec![2.75]), "way {way}: the notch's sides");
+        // Recast looks for the point furthest off a line from the line's lower end: it comes to the bend on that side
+        let bend = if place(-1.0, 0.0) < place(1.0, 0.0) { 0.25 } else { 2.75 };
+        assert_eq!(corner(0.0, 2.0), [bend], "way {way}: the ledge's bend");
+    }
+}
+
+#[test]
 fn walkmaps_scenes_reach_and_bytes() {
     let root = checkout();
 
