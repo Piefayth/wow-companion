@@ -13,7 +13,14 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
 - `crates/wc-nav/cpp/rcbake_lib.cpp`, compiled into `wc-nav` in-process via `build.rs` (`cc` crate): one ADT a Recast tile (1024 cells
   of 0.52 yd), with a border holding the longest fall one of its edges starts. Around Recast's calls, ours:
   - **sunk**: a span deeper in the lowest liquid over it than SWIM (water), or under magma or slime at all, is no ground;
-  - **step-over**: a steep strip between walkable spans within a climb of each other is walkable (below);
+  - **body**: a cell is ground where no face steeper than SLOPE rises from the ground under the body's circle at the
+    cell's middle, nor lies alone under that middle. Recast's rasterizer calls a cell ground that ground so much as
+    touches, so ground meeting at a point between two cliffs was a way up them (Silverpine). A face falling away from
+    the ground, or under it as the steps under Stormwind's ramps, bars nothing;
+  - **step-over**: a steep strip is walkable where its face, followed along its own fall line, joins walkable spans
+    within a climb of each other (along the grid's axes the side of a tall face passed for a step);
+  - **portals**: the border two regions share is one straight edge between the corners each finds for itself; where only
+    one of them has a corner, the other gets it, or the floor between is in no polygon;
   - **seams**: each contour edge on the tile's border gets back its raw vertices every 32 cells (the largest power of
     two under maxEdgeLen), so both sides of a border cut it at the same columns, with their own heights;
   - **bands**: a heightfield per band of walkable heights more than a fall and a body apart (a span holds 2,048 yd;
@@ -66,14 +73,13 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
 
 | constant | value | where | why |
 |---|---|---|---|
-| STEP_OVER | 2 cells | `rcbake_lib.cpp` | steep strips stepped over: the old maps' 1.04 yd sample a step was checked across |
 | drop takeoffs | an open edge cut into pieces of at most SPACING / 2 = 2.5 yd, each tried at the normal and ANGLES = 2 steps of ANGLE = 30 degrees either side | `rcbake_lib.cpp`, `bake.rs` SPACING 5 | a fall slides down steep ground, seldom along the normal (Thousand Needles' detours). Every direction, swept exactly, was measured (2026-12-10): Kalimdor 56.4 MB against 45.0, walks 35 and 38 about 1 s faster; the weld below was what they lacked |
 | WALK_OUT | 8 cells | `rcbake_lib.cpp` | a takeoff walks out over walkable spans first: an open edge can lie inside the ledge |
 | CROSS | 8 yd | Walk.lua | crossing points on a portal (the prototype's STEP8: midpoints alone went round the wrong side) |
 | MOVED, ROUNDS | 1e-4 yd, 4 | Walk.lua | the shore slide stops when nothing moves, or after 4 rounds |
 | golden section | 40 steps | Walk.lua | the shore crossing's minimum, to 4e-9 of the portal |
 | MARKS (K) | 8 two-direction landmarks (16 `uint16`/node: 8 backward + 8 forward) | pack.py, bound.py | measured on the 41 walks (2026-12-10): Goldberg & Harrelson's `avoid` (SODA 2005 §4.3) 8x2 matches 16x1's byte budget while cutting walk 15 from 497,791 expanded to 282,501 (`10.4 s` CPU vs `17.9 s` with 16x1 on the fast loop, `38.4 s` in round 5) and total 41-walk CPU to `31.5 s` fresh / `30.3 s` one-state (vs `77.9 s` round 5, `63.1 s` today's grid). Bytes: Kalimdor `53.3 MB` (58 addons), Eastern Kingdoms `43.0 MB` (47 addons), under today's `58.5` and `45.6 MB` |
-| REACH, RISE | CS - RADIUS + MAX_ERR x CS = 0.89 yd across; REACH x tan(SLOPE) + 2 x CH = 1.56 yd up and down | Walk.lua T.Locate, `mesh::REACH` | the bake's own bound: a wall's face makes the cell it crosses unwalkable, so the walkable cells may end a cell short of it (no erosion), the body's centre stands its radius from the face, and the simplified contour lies within MAX_ERR cells of the cells' outline; up and down, walkable ground rises at most at SLOPE over it, and a polygon's height is its spans' tops (rounded up a voxel) within the detail mesh's error (a voxel). A body within it stands on the mesh at its point nearest; further out it is off the mesh, at the map's walkable point nearest it at any distance (Walk.lua's nearestAny: the locate buckets in rings until a ring lies further than the nearest found), nowhere only on a map with no polygon. Either way a walk from the body runs the straight line to that point first, its yards priced as the goal's are. The edge rule itself is exact (Shewchuk's orient2d): a path corner keeps its vertex's cells, a ray to it ends in the first polygon that has the vertex, and a line through a vertex leaves by either edge at it (2026-12-16, replacing a 1e-6-cell allowance) |
+| REACH, RISE | RADIUS + CS / 2 + MAX_ERR x CS = 1.24 yd across; REACH x tan(SLOPE) + 2 x CH = 1.98 yd up and down | Walk.lua T.Locate, `mesh::REACH` | the bake's own bound: the body's centre may stand at the foot of a steep face, a cell is walkable where its middle is the body's radius from one, and the simplified contour lies within MAX_ERR cells of the cells' outline; up and down, walkable ground rises at most at SLOPE over it, and a polygon's height is its spans' tops (rounded up a voxel) within the detail mesh's error (a voxel). A body within it stands on the mesh at its point nearest; further out it is off the mesh, at the map's walkable point nearest it at any distance (Walk.lua's nearestAny: the locate buckets in rings until a ring lies further than the nearest found), nowhere only on a map with no polygon. Either way a walk from the body runs the straight line to that point first, its yards priced as the goal's are. The edge rule itself is exact (Shewchuk's orient2d): a path corner keeps its vertex's cells, a ray to it ends in the first polygon that has the vertex, and a line through a vertex leaves by either edge at it (2026-12-16, replacing a 1e-6-cell allowance) |
 | EDGE | 2 yd (4 and 8 off the mesh) | Arrow.lua | the bearing takes over this near the mapped edge (the old maps' 2, 4 and 8 samples) |
 
 Detour's own, taken with its corridor (Walk.lua's `T.Steer`), no choice of ours in them: `RANGE` = 30 x the body's
@@ -88,7 +94,7 @@ Derived, no choice in them: UNREACHED 65535 (a label past any map's yards: the l
 (bake.py's MAX_ERR, the furthest a landing lies from its polygon); the labels' whole yards (rounded down arc by arc, so
 a lower bound whatever the rounding); the fall's reach (DROP / tan(SLOPE)), the drop ray's start (ceil(maxErr) behind the edge),
 the landing's polygon (nearest within maxErr cells, where contour simplification may move an edge), the seams' 32-cell
-cuts, the bands' gap (DROP + HEIGHT).
+cuts, the step-over's cells (a climb at SLOPE and the body's radius either side), the bands' gap (DROP + HEIGHT).
 
 **Drop links are not thinned.** A link is redundant exactly when another way from its takeoff to its landing takes no
 longer; a walk or another link takes at least the straight line at run speed, which is what a drop takes, so only
@@ -111,11 +117,13 @@ as Recast's own limits are, then the meshes), in pieces the map's `details` dire
 old maps; a part at most 384 KiB (`pack.rs`'s FILE: its load cannot be cut, so it begins only in a slice of
 Background's (`WC.Slice`) Travel has not yet worked in, Walk.lua's `fresh`; the longest, 2.7 ms on this PC (mlua, 2026-12-16), is inside `WC.SLICE`, 3 ms). The map's `parts` directory is a uint16 an ADT key (its tile's part, 0 for none) and `details`
 each ADT's uint16 key, uint16 piece count and a uint16 part a piece; piece i of ADT key is `detail[i * 4096 + key]`
-(`pack.rs`'s `piece_id`). `wc-nav pack <map>` prints the addons, `--measure` the parts and bytes without writing;
+(`pack.rs`'s `piece_id`). The drops between components lie in the last parts, piece i in the part `dropsIn[i]` names:
+the map's own file is loaded in one go too, and they outgrow it.
+`wc-nav pack <map>` prints the addons, `--measure` the parts and bytes without writing;
 `wc-nav held <map>` what a pack's addons hold, `wc-nav floors <map> x y` the polygons over a point, `wc-nav cost` what
 walks load and how long their steps run; `wc-dev addon-scan` times the file side of the client's start over an AddOns
-folder (its folders listed, each .toc read and parsed), and over a tree made from it to any number of folders. Packed 2026-12-16: Eastern Kingdoms 921 addons (316.5 MB), Kalimdor 1,167
-(402.0 MB), Zephras Isle 35 (11.8 MB), against the Python era's 171, 208 and 8.
+folder (its folders listed, each .toc read and parsed), and over a tree made from it to any number of folders. Packed 2026-12-26: Eastern Kingdoms 798 addons (274.3 MB), Kalimdor 1,169
+(402.3 MB), Zephras Isle 35 (11.8 MB), against the Python era's 171, 208 and 8.
 
 ## In game (`addon/WowCompanion_Travel/Walk.lua`)
 

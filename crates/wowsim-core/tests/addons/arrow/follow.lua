@@ -130,7 +130,7 @@ function follow(r, speed, turn, seconds, busy, fight, cut, track, stand)
 		local raw = tx and math.atan2(ty - p.west, tx - p.north) or nil
 		local w = a.way
 		local row = { i * dt, p.north, p.west, p.facing, tx or false, ty or false, dist or false, raw or false,
-			shownWorld or false, mode, kind or false, socket:IsShown() and 1 or 0, a.at and a.at.p or false, a.why or false,
+			shownWorld or false, mode, kind or false, socket:IsShown() and 1 or 0, a.stand.at and a.stand.at.p or false, a.stand.why or false,
 			w and w.left or false, w == first and 1 or 0, planned, w and w.k or false, a.replan and 1 or 0, blocked,
 			false, false, Fight and 1 or 0, false, false, 0, 0, challenged, swaps, arrowMs, jobsMs }
 		if a.way ~= shown then
@@ -139,8 +139,8 @@ function follow(r, speed, turn, seconds, busy, fight, cut, track, stand)
 		end
 		-- whether the polygon the player stands on is one of the way's corridor's cells (on), or not (beside it or off)
 		local C = w and w.walk and w.walk.corridor
-		if C and a.at then
-			local key = a.at.a * 65536 + a.at.p
+		if C and a.stand.at then
+			local key = a.stand.at.a * 65536 + a.stand.at.p
 			for _, cell in ipairs(C.cells) do if cell[1] == key then row[27] = 1 break end end
 		end
 		-- the route drawn (the pins capability's last route): its walk line as the minimap draws it, from the player when
@@ -222,7 +222,7 @@ function follow(r, speed, turn, seconds, busy, fight, cut, track, stand)
 		local go = (track and not ride[ri]) and 0 or speed -- (standing where the track ends)
 		local nn, nw = p.north + math.cos(p.facing) * go * dt, p.west + math.sin(p.facing) * go * dt
 		-- (ground the arrow has not read is no wall: the game walks the player onto it all the same)
-		if not a.at or T.Sight(p.cont, a.at, p.north, p.west, nn, nw) or select(2, T.Locate(p.cont, nn, nw)) == "unread" then
+		if not a.stand.at or T.Sight(p.cont, a.stand.at, p.north, p.west, nn, nw) or select(2, T.Locate(p.cont, nn, nw)) == "unread" then
 			p.north, p.west = nn, nw
 		else
 			local landing
@@ -241,7 +241,7 @@ function follow(r, speed, turn, seconds, busy, fight, cut, track, stand)
 								-- (a landing lies on its polygon or within a cell and a third of it: stood on the mesh there)
 								local was = { c = p.cont, a = math.floor(cell[1] / 65536), p = cell[1] % 65536, x = p.north, y = p.west }
 								local place = T.Locate(p.cont, p.north, p.west, landing.z, was)
-								a.at = place or was
+								a.stand.at = place or was
 								if place then p.north, p.west = place.x, place.y end
 							end
 						end
@@ -256,7 +256,7 @@ function follow(r, speed, turn, seconds, busy, fight, cut, track, stand)
 						local r = p.facing + sgn * math.rad(deg)
 						local len = speed * dt * math.cos(math.rad(deg))
 						local sn, sw = p.north + math.cos(r) * len, p.west + math.sin(r) * len
-						if not moved and T.Sight(p.cont, a.at, p.north, p.west, sn, sw) then moved = { sn, sw } end
+						if not moved and T.Sight(p.cont, a.stand.at, p.north, p.west, sn, sw) then moved = { sn, sw } end
 					end
 					if moved then break end
 				end

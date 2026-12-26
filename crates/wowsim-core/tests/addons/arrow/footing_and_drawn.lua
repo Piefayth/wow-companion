@@ -40,7 +40,7 @@ local function tick()
     ARROW_FRAME:OnUpdate(1/60)
     if words:GetText() == "Finding direction..." then
         assert(a.footing or a.search or a.continue or a.pending or a.floorQuery,
-            "Finding direction... with nothing queued (why " .. tostring(a.why) .. ")")
+            "Finding direction... with nothing queued (why " .. tostring(a.stand.why) .. ")")
         assert(not WC.Arrow.At() and not ROUTES[#ROUTES].lines)
     end
     RunJobs()

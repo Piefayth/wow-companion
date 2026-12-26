@@ -37,12 +37,12 @@ assert(aim.way.legs.destination.point.npc==3331 and aim.way.legs.surface.ze==.01
 height=6
 Harvest.HeightSample={c=1,x=x,y=y,z=height,ze=.01}
 frame()
-assert(aim.at.p==LOW and WC.Aim.Arrived("test",3331))
+assert(aim.stand.at.p==LOW and WC.Aim.Arrived("test",3331))
 height=46.22
 Harvest.HeightSample={c=1,x=x,y=y,z=height,ze=.01}
 assert(not WC.Aim.Arrived("test",3331))
 frame()
-assert(aim.at.p==ROOF and not WC.Aim.Arrived("test",3331))
+assert(aim.stand.at.p==ROOF and not WC.Aim.Arrived("test",3331))
 local GD = WowCompanionCompendium.BookGuide
 local function stand(n,w,z)
     Player.north, Player.west, height = n,w,z
@@ -68,7 +68,7 @@ for _, s in ipairs(starts) do
             GD.step()
             local a,m = WC.Arrow.Display()
             assert(not GD.cur and SAID=="Kareth: you're there" and not WC.Aim.Holds("compendium"),
-                table.concat({s[3],z,SAID or "-",m or "-",a and a.at and a.at.p or "-"}, " "))
+                table.concat({s[3],z,SAID or "-",m or "-",a and a.stand.at and a.stand.at.p or "-"}, " "))
         else
             GD.stop()
         end

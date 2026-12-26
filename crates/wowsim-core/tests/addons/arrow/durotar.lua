@@ -33,7 +33,7 @@ end
 assert(z, "leg 11 off its own corridor")
 p.north, p.west, p.speed, p.z = x, y, 7, z
 -- (put there, not walked: no polygon kept from where it stood, whose height a walk would carry)
-a.way.k, a.at = 11, nil
+a.way.k, a.stand.at = 11, nil
 local function frame()
     if runner:IsShown() then runner:OnUpdate(1/60) end
     ARROW_FRAME:OnUpdate(1/60)
@@ -41,8 +41,8 @@ end
 local function read(limit)
     for i = 1, limit do
         frame()
-        if a.at and a.why ~= "unread" then return i end
-        assert(a.footing or a.search or a.continue, "no place on the way and nothing queued: " .. tostring(a.why))
+        if a.stand.at and a.stand.why ~= "unread" then return i end
+        assert(a.footing or a.search or a.continue, "no place on the way and nothing queued: " .. tostring(a.stand.why))
     end
 end
 assert(read(600), "the arrow never read the ground at leg 11")
@@ -76,7 +76,7 @@ for i = 1, 1200 do
     frame()
 end
 assert(a.way and a.way.hx and not a.replan, ("never followed from leg 11: %s, %s, at p%s off %s"):format(
-    tostring(a.none), tostring(a.why), tostring(a.at and a.at.p), tostring(a.at and a.at.gap)))
+    tostring(a.none), tostring(a.stand.why), tostring(a.stand.at and a.stand.at.p), tostring(a.stand.at and a.stand.at.gap)))
 collectgarbage()
 local mem0 = collectgarbage("count")
 local blank = 0

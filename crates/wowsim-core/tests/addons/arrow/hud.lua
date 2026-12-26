@@ -75,6 +75,7 @@ for _,hz in ipairs({30,60,144}) do
 end
 
 do
+Player.north=Player.north+1 -- (where the last case stood its floor is known)
 trip()
 local a=state()
 a.want=nil;a.run=7;a.swim=4.72
@@ -86,15 +87,16 @@ Harvest={Height=function(cb)
  assert(not finish,'second height probe started');finish=cb;return true
 end}
 waitForHeight(function() return finish end)
-assert(tries==2 and finish and a.why=='floors')
+assert(tries==2 and finish and a.stand.why=='floors')
 finish(30)
 ARROW_FRAME:OnUpdate(1/60)
-assert(a.at and a.at.p==0 and not a.why and tries==2)
+assert(a.stand.at and a.stand.at.p==0 and not a.stand.why and tries==2)
 WC.Travel=nil;Harvest=nil;PROVIDED.release()
 end
 
 do
 -- 1. Interrupted height probe (cb(nil)) clears floorQuery and recovers after short backoff
+Player.north=Player.north+1 -- (where the last case stood its floor is known)
 trip()
 local a=state()
 a.want=nil;a.run=7;a.swim=4.72
@@ -102,16 +104,17 @@ local calls,cb=0,nil
 WC.Travel={Footing=LAB_TRAVEL.Footing,Data={nodes={}},Locate=function(c,x,y,z) if z then return {c=c,a=0,p=0} end return nil,'floors' end,Steer=function(_,_,x,y) return x+10,y,10,false,1,1 end}
 Harvest={Height=function(fn) calls=calls+1; cb=fn; return true end}
 ARROW_FRAME:OnUpdate(1/60)
-assert(calls==1 and cb and a.why=='floors')
+assert(calls==1 and cb and a.stand.why=='floors')
 cb(nil) -- interrupted by combat / tracking change
 waitForHeight(function() return calls >= 2 and cb end)
 assert(calls==2 and cb,'cb(nil) wedged resolveFloor permanently')
 cb(25)
 ARROW_FRAME:OnUpdate(1/60)
-assert(a.at and a.at.p==0 and not a.why)
+assert(a.stand.at and a.stand.at.p==0 and not a.stand.why)
 PROVIDED.release()
 
 -- 2. Transient non-busy rejection ("tracked.Corpse") does not wedge resolveFloor permanently
+Player.north=Player.north+1
 trip()
 a=state()
 a.want=nil;a.run=7;a.swim=4.72
@@ -122,13 +125,13 @@ Harvest={Height=function(fn)
  cb=fn; return true
 end}
 ARROW_FRAME:OnUpdate(1/60)
-assert(calls==1 and a.why=='floors')
+assert(calls==1 and a.stand.why=='floors')
 corpse=false
 waitForHeight(function() return calls >= 2 and cb end)
 assert(calls==2 and cb,'tracked.Corpse wedged resolveFloor permanently')
 cb(25)
 ARROW_FRAME:OnUpdate(1/60)
-assert(a.at and a.at.p==0 and not a.why)
+assert(a.stand.at and a.stand.at.p==0 and not a.stand.why)
 PROVIDED.release()
 
 -- 3. Initial plan() retries instead of calling go(nil) when Harvest.Height is busy on ambiguous sample

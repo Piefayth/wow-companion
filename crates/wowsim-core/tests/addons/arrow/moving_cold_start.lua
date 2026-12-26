@@ -78,6 +78,6 @@ for _ = 1, 15 do
     RunJobs(3)
 end
 local a, m, h = WC.Arrow.Display()
-assert(a.why == "floors" and not a.height and m ~= "route" and not h,
+assert(a.stand.why == "floors" and not a.height and m ~= "route" and not h,
     "stacked multi-floor start routed blindly during combat: " .. tostring(m))
 PROVIDED.release()

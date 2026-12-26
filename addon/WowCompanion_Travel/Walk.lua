@@ -1,8 +1,8 @@
 -- Our walking mesh's reader and the walk on it (WowCompanion_Walk<instance map>, load on demand, baked by crates/wc-nav
 -- with Recast from the game client's own terrain, buildings and models and written by `wc-nav pack`, which
 -- says the bytes; docs/proposals/navmesh.md is the design). Each map is one addon, WowCompanion_Walk<inst> (its
--- components' reach, the drops between them, which part holds each ADT), and its ADTs a few more,
--- WowCompanion_Walk<inst>_<part>. The first read loads the map and each ADT's first read loads its part,
+-- components' reach, which part holds each ADT), and its ADTs, then the drops between its components, a few more,
+-- WowCompanion_Walk<inst>_<part>. The first read loads the map with its drops and each ADT's first read its part,
 -- in a fight too. Checking availability loads neither. The bytes are this file's alone: the Compendium (Harvest_Checklist's
 -- Sources.lua) asks the ground through T.TileAt, T.Reach and T.GroundRead.
 --
@@ -15,9 +15,9 @@
 -- leads one way from a ground polygon's open edge to the polygon it lands on. Polygons joined by edges and seams
 -- are a component; the map's part says which components a walk from a fixed place (the client's flight and
 -- transport nodes) gets to, and which a drop leads to from which.
---   T.Maps                 { [inst] = { reach, drops, parts, marks (the bound's landmarks), places (packed
---                          standing components per fixed travel place id: { x, y, z or false, comp, ... }), tiles } }:
---                          what the maps' addons fill
+--   T.Maps                 { [inst] = { reach, drops (pieces filled by the parts dropsIn names), parts,
+--                          marks (the bound's landmarks), places (packed standing components per
+--                          fixed travel place id: { x, y, z or false, comp, ... }), tiles } }: what the maps' addons fill
 --   T.Game                 the game as the reader asks it: CanLoad(name), LoadAddOn(name), Inflate(s)
 --                          (the bytes a string of zlib in base64 holds, nil when it does not);
 --                          crates/wc-nav/tests/nav/walkmaps.rs stands in for it
@@ -25,8 +25,8 @@
 --   T.WalkMaps(inst)       the map's table, its map-wide part unpacked (fixed: a byte a component, 2 walked to
 --                          from a fixed place, 1 by a drop only, 0 not; dropBytes, dropCount; detailOf: each ADT's
 --                          detail pieces' parts; partOf: a uint16 an ADT, its tile's part, partAt reads it); true
---                          while it is being loaded (ask again: its load, then each piece of its four blobs
---                          inflated, a call each); nil where none is installed or it would not load
+--                          while it is being loaded (ask again: its load, its drops' parts' loads and each piece of
+--                          its four blobs inflated, a call each); nil where none is installed or it would not load
 --   T.TileAt(x, y)         the key of the ADT holding world point x, y (x north, y west) and its least corner x0,
 --                          y0 (yards); nil off the maps. For the Compendium an ADT is T.CELLS cells of T.CELL a side:
 --                          cell (I, J) is I cells along x from x0 and J along y from y0, I * T.CELLS + J + 1 in what
@@ -245,6 +245,9 @@ function T.WalkMaps(inst)
 			got = inflateStep(d, d.reach)
 			if got and got ~= false then d.fixed = got end
 		elseif not d.dropBytes then
+			for i, part in ipairs(d.dropsIn) do
+				if not d.drops[i] then return load(inst, part, function(m) return m.drops[i] end) end
+			end
 			got = inflateStep(d, d.drops)
 			if got and #got % 8 ~= 0 then got = nil end
 			if got then d.dropBytes, d.dropCount = got, #got / 8 end
@@ -306,15 +309,14 @@ local RADIUS = 0.3056 -- yards: the body's (crates/wc-nav/src/bake.rs's RADIUS, 
 local MAX_ERR = 1.3 -- cells: Recast's maxSimplificationError (bake.rs's MAX_ERR)
 local SLOPE = 50 -- degrees: the steepest ground walked (bake.rs's SLOPE)
 -- yards: the furthest a body standing on walkable ground is from the mesh, by the bake's construction (crates/wc-nav's
--- mesh::REACH, the same): a wall's face makes the cell it crosses unwalkable, so the walkable cells may end up to a
--- cell (CS) short of the face (no erosion: Recast's walkableRadius rounds the body's radius to 0 cells); the body's
--- centre stands its radius from the face; and the simplified contour lies within MAX_ERR cells of the cells' outline
--- (a ledge, with no face, is within MAX_ERR alone). Up and down: the walkable ground between rises at most at SLOPE
+-- mesh::REACH, the same): the body's centre may stand at the foot of a steep face, and a cell is walkable where its
+-- middle is the body's radius from one, so the walkable cells may begin RADIUS and half a cell from the foot; and the
+-- simplified contour lies within MAX_ERR cells of the cells' outline. Up and down: the walkable ground between rises at most at SLOPE
 -- over that, and a polygon's height is its spans' tops (rounded up to a voxel) within its detail mesh's error (a
 -- voxel). A body within it stands on the mesh, at its point nearest (and within RISE of its height, given one);
 -- further out it is off the mesh, at the map's walkable point nearest it (nearestAny). Either way the place's gap is
 -- the yards between, and a walk from the body runs them first.
-local REACH = CS - RADIUS + MAX_ERR * CS
+local REACH = RADIUS + CS / 2 + MAX_ERR * CS
 local RISE = REACH * math.tan(math.rad(SLOPE)) + 2 * CH
 local MOVED, ROUNDS = 1e-4, 4
 local DECODE = 256 -- items an ADT's decoding takes between two askings of more()
@@ -1060,14 +1062,6 @@ local function standing(get, point, out, allowEdge, cand, fl, pace)
 		local A = get(a)
 		if not A or A == "fail" then return nil, failedTile(A) end
 		local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
-		if point.floors then
-			for i, q in ipairs(point.floors) do
-				if not A.pn[q] or not holds(A, q, px, pz) then return nil, "invalid surface" end
-				local j = (i - 1) * 4
-				out[j + 1], out[j + 2], out[j + 3], out[j + 4] = q, a, x, y
-			end
-			return #point.floors
-		end
 		if not A.pn[p] then return nil, "invalid surface" end
 		if point.contacts then
 			local n = floorOf(A, px, pz, z, cand, fl, pace)
@@ -3605,23 +3599,23 @@ function T.Approach(places, flights, memo, policy)
 				target, d, issue = surface(pin)
 			end
 		end
-		-- An anonymous XY pin has no required deck: over several floors it is any of them. Any other place does: travel
-		-- time cannot tell the shop from its roof, so the decks it may be on are a set, never priced apart (T.Plan's
-		-- decks): from all its visits (its claim's reported positions) where its own point does not settle it, each
-		-- visit's floor where one floor holds it and every reachable floor under it where several do; where no visit
-		-- gives one, its own point's floors. A deck is a storey (pinFloors), and its places are every point naming it,
-		-- each kept: T.Plan's way to a deck is the fastest to any of them.
+		-- A place stands on one deck, and travel time cannot tell the shop from its roof, nor a crypt from the ground
+		-- over it: the decks it may be on are a set, never priced apart (T.Plan's decks): from all its visits (its
+		-- claim's reported positions) where its own point does not settle it, each visit's floor where one floor holds
+		-- it and every reachable floor under it where several do; where no visit gives one, its own point's floors. A
+		-- deck is a storey (pinFloors), and its places are every point naming it, each kept: T.Plan's way to a deck is
+		-- the fastest to any of them.
 		local mapPin = (pin.visits or pin.locationKind) and not (pin.z or pin.a or pin.interaction or pin.window)
 		local stacked
 		if issue == "floors" and not (pin.z or pin.interaction or pin.a) then
 			local floors, n = pinFloors(places, src, surface, d, tile, pin, J.pace)
 			if not floors[1] then
 				if mapPin then issue = "nowhere" end
-			elseif n == 1 or pin.locationKind == "pin" and not pin.visits then
+			elseif n == 1 then
 				for _, p in ipairs(floors) do target[tile.pc[p]] = true end
 				issue = nil
 				pin = {c=pin.c,x=pin.x,y=pin.y,visit=pin.visit,visits=pin.visits,radius=pin.radius,
-					a=tile.key,p=floors[1],floors=n > 1 and floors,dataset=T.Dataset(pin.c),
+					a=tile.key,p=floors[1],dataset=T.Dataset(pin.c),
 					key=pin.key .. "/" .. tile.key .. "/" .. table.concat(floors,",")}
 			else
 				stacked = true

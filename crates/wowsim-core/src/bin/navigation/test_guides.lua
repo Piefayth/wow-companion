@@ -1,6 +1,6 @@
 local T=WC.Travel
         local controls={[2996]=22,[5099]=6,[8669]=27,[6740]=2,[254089]=0}
-        local terminal={[2996]="split",[5099]="bearing",[8669]="bearing",[6740]="walk",[254089]="split"}
+        local terminal={[2996]="split",[5099]="walk",[8669]="bearing",[6740]="split",[254089]="split"}
         local check=endpoint
         local function route(start,p,want)
             local j=T.Plan(start,p,nil,{run=7,swim=4.72},{},"Alliance")

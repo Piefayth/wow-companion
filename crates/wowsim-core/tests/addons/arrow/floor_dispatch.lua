@@ -33,16 +33,16 @@ local function finish()
 end
 PROVIDED.aim(3000,0,0,"test")
 local a=tick()
-assert(a.why=="floors" and not a.floorQuery and not WC.Arrow.At())
+assert(a.stand.why=="floors" and not a.floorQuery and not WC.Arrow.At())
 p.north=x+.01
 tick()
 assert(done and a.floorQuery and plans==0)
 finish()
-assert(a.z==z, "busy retry used previous position")
+assert(a.stand.z==z, "busy retry used previous position")
 tick()
 assert(plans==1 and a.none==T.UNKNOWN_FLOOR)
 -- Lose the surface before a speed-only change.
-a.at,a.z,a.ze=nil,nil,nil
+a.stand.at,a.stand.z,a.stand.ze=nil,nil,nil
 p.run=14
 tick()
 local owner=a.floorQuery
@@ -51,7 +51,7 @@ p.north=x+.02
 tick()
 assert(a.floorQuery==owner and plans==1)
 finish()
-assert(not a.z and not a.floorQuery)
+assert(not a.stand.z and not a.floorQuery)
 for _ = 1, 60 do
     tick()
     if done then break end
@@ -60,9 +60,25 @@ assert(done and plans==1)
 finish()
 tick()
 assert(plans==2 and a.planWhy=="speed")
+-- The next aim stands where the last one did, and asks the height again for itself.
 PROVIDED.aim(3000,0,0,"next")
+a=tick()
+assert(a.stand.at.p==floor and done and plans==2)
+finish()
 tick()
-assert(done)
+assert(plans==3 and a.height=="measured")
+-- So does one after a release: the player has not moved since.
+PROVIDED.release()
+PROVIDED.aim(3000,0,0,"again")
+a=tick()
+assert(a.stand.at.p==floor and done and plans==3)
+-- An answer after the release is nobody's.
 PROVIDED.release()
 finish()
-assert(not WC.Arrow.Display() and plans==2)
+assert(not WC.Arrow.Display() and plans==3)
+-- Moved with nobody following, the floor is not known any more.
+p.north=x+.03
+PROVIDED.aim(3000,0,0,"moved")
+a=tick()
+assert(not a.stand.at and a.stand.why=="floors")
+PROVIDED.release()

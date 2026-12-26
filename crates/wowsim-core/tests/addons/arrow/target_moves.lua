@@ -35,7 +35,7 @@ repeat
     assert(shown(), "the needle blank on frame " .. frames .. " of the plan to where the thing moved")
 until a.way ~= first or frames > 600
 assert(a.way ~= first and plans > before, ("never replaced: %d plans, search %s, continue %s, want %s, none %s, regoal %s, height %s, why %s"):format(
-    plans - before, tostring(a.search), tostring(a.continue), tostring(a.want), tostring(a.none), tostring(a.regoal), tostring(a.height), tostring(a.why)))
+    plans - before, tostring(a.search), tostring(a.continue), tostring(a.want), tostring(a.none), tostring(a.regoal), tostring(a.height), tostring(a.stand.why)))
 local last = a.way.legs[#a.way.legs]
 local e = last.walk and last.walk.endpoint
 assert(e and math.abs(e.x - a.goal.x) < 1e-6 and math.abs(e.y - a.goal.y) < 1e-6, "the new way's end is not the new place")

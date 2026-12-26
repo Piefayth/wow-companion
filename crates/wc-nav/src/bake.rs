@@ -46,8 +46,9 @@ pub fn spacing_cells() -> i32 {
     (SPACING / CS).round_ties_even() as i32
 }
 
-pub const A_WATER: u8 = 1;
-pub const A_GROUND: u8 = 2;
+// (rcbake_lib.cpp's, where two tops merge the greater area is kept)
+pub const A_WATER: u8 = 62;
+pub const A_GROUND: u8 = 63;
 
 unsafe extern "C" {
     fn rcbake_run(

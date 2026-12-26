@@ -32,10 +32,10 @@ local function runCrossing(label, sx, sy, sz, ex, ey, destX, destY, destZ, wantA
         ARROW_FRAME:OnUpdate(1 / 60)
         RunJobs(3)
         local a, m, h = WC.Arrow.Display()
-        if m == "route" and h and a.at and a.at.a == 1832 then break end
+        if m == "route" and h and a.stand.at and a.stand.at.a == 1832 then break end
     end
     local a0, m0, h0 = WC.Arrow.Display()
-    assert(m0 == "route" and h0 and a0.at and a0.at.a == 1832, label .. ": initial route not ready")
+    assert(m0 == "route" and h0 and a0.stand.at and a0.stand.at.a == 1832, label .. ": initial route not ready")
     local preAt, preWhy = T.Locate(1, ex, ey)
     assert(not preAt and preWhy == "unread", label .. ": target ADT was already loaded (" .. tostring(preWhy) .. ")")
 
@@ -48,22 +48,22 @@ local function runCrossing(label, sx, sy, sz, ex, ey, destX, destY, destZ, wantA
         local a = WC.Arrow.Display()
         local txt = words:GetText()
         assert(txt ~= "Need your floor", label .. ": unexpected Need your floor on frame " .. f)
-        assert(a.why ~= "floors", label .. ": unexpected floors why on frame " .. f)
-        if a.why == "unread" then
+        assert(a.stand.why ~= "floors", label .. ": unexpected floors why on frame " .. f)
+        if a.stand.why == "unread" then
             sawUnread = true
-            if a.at and a.at.a == 1832 then sawPrior = true end
+            if a.stand.at and a.stand.at.a == 1832 then sawPrior = true end
         end
         stepJobs(4)
-        if a.at and a.at.a == wantA and not a.footing then
-            assert(a.at.p == wantP, label .. ": expected poly " .. wantP .. ", got " .. tostring(a.at.p))
-            assert(not a.why, label .. ": stale why after crossing")
+        if a.stand.at and a.stand.at.a == wantA and not a.footing then
+            assert(a.stand.at.p == wantP, label .. ": expected poly " .. wantP .. ", got " .. tostring(a.stand.at.p))
+            assert(not a.stand.why, label .. ": stale why after crossing")
             assert(a.held and a.held[1 * 4096 + wantA], label .. ": footing did not hold new ADT")
             resolved = true
             break
         end
     end
     if expectUnread then
-        assert(sawUnread and sawPrior, label .. ": expected unread crossing with preserved a.at")
+        assert(sawUnread and sawPrior, label .. ": expected unread crossing with preserved a.stand.at")
     else
         assert(not sawUnread, label .. ": mesh-ready ADT should not drop to unread")
     end
@@ -73,8 +73,46 @@ end
 
 -- 1. Orgrimmar ADT border crossings (y = -4800 mesh-ready seam, x = 1600 completely unread ADT):
 --    neither loses the player's floor or reports "Need your floor".
-runCrossing("Kaja y=-4800", 1983.3, -4799.1, 55.75, 1984.2, -4801.6, 1956.7, -4727.6, 45.52, 1833, 2680, false)
+runCrossing("Kaja y=-4800", 1983.3, -4798.6, 55.75, 1984.2, -4801.6, 1956.7, -4727.6, 45.52, 1833, 2680, false)
 runCrossing("Talo x=1600", 1601.5, -4386.0, 9.92, 1581.1, -4399.9, 1650.7, -4402.3, 19.02, 1896, 6995, true)
+
+-- A new aim starts from the floor the last one tracked the player to where the height cannot be read again, whatever
+-- refuses it; also after a release. Several floors lie under the point.
+do
+    local x, y, z = 1650.7, -4402.3, 19.02
+    local blocked
+    Harvest = { Height = function(cb)
+        if blocked then return false, blocked end
+        cb(z, 0.05, { c = 1, x = p.north, y = p.west, z = z, ze = 0.05 })
+        return true
+    end }
+    Maps[4204] = { name = "Org", cont = 1, north0 = 1690.6, west0 = -4409.4 }
+    p.cont, p.north, p.west, p.facing, p.speed, p.run, p.swim, p.falling, p.taxi, p.time =
+        1, x, y, 0, 0, 11.2, 4.72, false, false, 1000
+    local function walked(label)
+        for _ = 1, 120 do
+            Clock = Clock + 16.667
+            ARROW_FRAME:OnUpdate(1 / 60)
+            RunJobs(3)
+            assert(words:GetText() ~= "Need your floor", label .. ": forgot the player's floor")
+            local a, m, h = WC.Arrow.Display()
+            if m == "route" and h then return a.stand.at.p end
+        end
+        error(label .. ": no way")
+    end
+    PROVIDED.aim(4204, 0, 0, "first", { z = 21.91 })
+    local floor = walked("first")
+    assert(select(2, T.Locate(1, x, y)) == "floors")
+    for i, why in ipairs({ "tooltip", "dungeonnav", "restore", "unplaced", "fight", "tracked.Corpse" }) do
+        blocked = why
+        PROVIDED.aim(4204, i % 2, 0, why, { z = 21.91 })
+        assert(walked(why) == floor)
+    end
+    PROVIDED.release()
+    PROVIDED.aim(4204, 0, 1, "released", { z = 21.91 })
+    assert(walked("released") == floor)
+    PROVIDED.release()
+end
 
 -- 2. Active Harvest.Height probe (4 frames) on cold start does not flash "Need your floor"
 do
@@ -83,7 +121,7 @@ do
         pending = { cb = cb, n = 0 }
         return true
     end }
-    local sx, sy, sz = 1650.7, -4402.3, 19.02
+    local sx, sy, sz = 1650.6, -4402.3, 19.02 -- (beside the last case's place, whose floor is known)
     Maps[4201] = { name = "Org", cont = 1, north0 = 1690.6, west0 = -4409.4 }
     p.cont, p.north, p.west, p.facing, p.speed, p.run, p.swim, p.falling, p.taxi, p.time =
         1, sx, sy, 0, 0, 11.2, 4.72, false, false, 1000
@@ -101,7 +139,7 @@ do
         end
         ARROW_FRAME:OnUpdate(1 / 60)
         local a, m, h = WC.Arrow.Display()
-        if a.why == "floors" and a.floorQuery then
+        if a.stand.why == "floors" and a.floorQuery then
             sawQuery = true
             assert(words:GetText() == "Planning route...", "cold probe flashed: " .. tostring(words:GetText()))
         end
@@ -223,13 +261,13 @@ do
         frame()
         local a = WC.Arrow.Display()
         assert(not a.replan and a.planWhy ~= "lost route", "floor probe lost the route")
-        if a.why == "floors" and a.floorQuery then
+        if a.stand.why == "floors" and a.floorQuery then
             sawProbing = true
             assert(select(5, WC.Arrow.Observation())[10] == "floors")
             assert(words:GetText() == "Finding direction...", "active probe flashed: " .. tostring(words:GetText()))
         end
         RunJobs(3)
-        if a.at and a.at.p == 1347 then recovered = true break end
+        if a.stand.at and a.stand.at.p == 1347 then recovered = true break end
     end
     assert(sawProbing and recovered, "active route probe recovery failed")
     for _, e in ipairs(WowCompanionNavDrops) do
@@ -241,13 +279,13 @@ do
     fall()
     frame()
     local a = WC.Arrow.Display()
-    assert(a.why == "floors" and not a.floorQuery and words:GetText() == "Need your floor",
+    assert(a.stand.why == "floors" and not a.floorQuery and words:GetText() == "Need your floor",
         "blocked height did not report Need your floor: " .. tostring(words:GetText()))
     blocked = "busy"
     fall()
     assert(not WC.Arrow.At(), "a second jump revived the previous floor's direction")
     frame()
-    assert(a.why == "floors" and not a.replan and words:GetText() == "Finding direction...")
+    assert(a.stand.why == "floors" and not a.replan and words:GetText() == "Finding direction...")
     blocked = nil
     frame()
     assert(pending and a.floorQuery)

@@ -7,7 +7,7 @@
 //
 // Input buffer format: "RCB2", 12 floats (cs ch height climb radius maxErr maxEdge swim drop slope adtMinX adtMinZ),
 // 6 ints (tileCells border nvp mergeArea tilesPerSide spacingCells),
-// int nTris, float[nTris*9], u8 area[nTris] (0 none, 1 water swum, 2 ground),
+// int nTris, float[nTris*9], u8 area[nTris] (A_NONE steep, A_WATER swum, A_GROUND),
 // int nLiq,  float[nLiq*9],  u8 kind[nLiq], float floor[nLiq] (liquid surfaces, for "sunk").
 //
 // Output buffer format: per Recast tile (tilesPerSide^2, ix fastest): int ix, iz, nbands; then per height band:
@@ -27,6 +27,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -44,15 +45,16 @@ static void rc_zero_free(void* ptr) {
 }
 static std::once_flag g_alloc_once;
 
-enum { A_NONE = 0, A_WATER = 1, A_GROUND = 2 };
+// Where two tops fall in one voxel Recast keeps the greater area, so ground is the greatest. A steep face is rasterized
+// as A_STEEP + the axis (one of AXES over the half turn) its fall line runs along, until the step-over has read it.
+enum { A_NONE = 0, A_STEEP = 1, AXES = 8, A_WATER = 62, A_GROUND = 63 };
 enum { K_WATER = 1, K_DEEP = 2, K_MAGMA = 3, K_SLIME = 4 };
 
-// Steep strips stepped over: up to 2 cells, the old walking maps' sample (1.04 yd = 2 cells of 0.52).
-static const int STEP_OVER = 2;
+static const double PI = 3.14159265358979323846;
 // Takeoffs: each open edge of a ground polygon is cut into pieces of at most spacingCells / 2,
 // tried along the edge's outward normal and ANGLES either side.
 static const int ANGLES = 2;
-static const double ANGLE = 3.14159265358979323846 / 6;  // 30 degrees between the directions tried
+static const double ANGLE = PI / 6;  // 30 degrees between the directions tried
 // A takeoff is walked out over walkable spans up to WALK_OUT cells (with the body's radius in cells) before falling.
 static const int WALK_OUT = 8;
 
@@ -92,6 +94,115 @@ struct Writer {
 };
 
 struct Link { int poly, edge, slot, slots, take, lx, lz, ly; };
+
+// The area a triangle too steep to walk (Recast's axes) is rasterized with: its fall line's axis. A_NONE for an
+// underside: a floor's own lies as close under the feet as the floor is thin.
+static unsigned char steep(const float* v) {
+    const double ux = v[3] - v[0], uy = v[4] - v[1], uz = v[5] - v[2], wx = v[6] - v[0], wy = v[7] - v[1], wz = v[8] - v[2];
+    const double nx = uy * wz - uz * wy, nz = ux * wy - uy * wx;
+    if (uz * wx - ux * wz < 0) return A_NONE;
+    const int axis = (int)lround(atan2(nz, nx) * AXES / PI);
+    return (unsigned char)(A_STEEP + (axis + AXES) % AXES);
+}
+
+// A triangle's plane about (px, pz) seen from above: its height there and the height it gains a yard along x and z.
+struct Plane { double y, dx, dz; };
+
+// The plane of a triangle that holds (px, pz) seen from above; false where it does not, or stands upright.
+static bool under(const float* v, float px, float pz, Plane* out) {
+    const double ax = v[0] - px, az = v[2] - pz, bx = v[3] - px, bz = v[5] - pz, cx = v[6] - px, cz = v[8] - pz;
+    const double area = (bx - ax) * (cz - az) - (cx - ax) * (bz - az);
+    if (area == 0) return false;
+    const double wa = (bx * cz - cx * bz) / area, wb = (cx * az - ax * cz) / area, wc = 1 - wa - wb;
+    if (wa < 0 || wb < 0 || wc < 0) return false;
+    out->y = wa * v[1] + wb * v[4] + wc * v[7];
+    out->dx = ((v[4] - v[1]) * (cz - az) - (v[7] - v[1]) * (bz - az)) / area;
+    out->dz = ((v[7] - v[1]) * (bx - ax) - (v[4] - v[1]) * (cx - ax)) / area;
+    return true;
+}
+
+// How far a triangle lies over a plane, at its lowest and highest, within `reach` of (px, pz) seen from above; false
+// where it comes no nearer. Over a disc and a triangle that is at a point of an edge where the disc cuts it off, or at
+// the disc's own lowest and highest point.
+static bool over(const float* v, float px, float pz, float reach, const Plane& g, double* lo, double* hi) {
+    bool found = false;
+    const auto take = [&](double x, double y, double z) {
+        const double h = y - (g.y + g.dx * x + g.dz * z);
+        *lo = found ? std::min(*lo, h) : h;
+        *hi = found ? std::max(*hi, h) : h;
+        found = true;
+    };
+    for (int i = 0; i < 3; ++i) {
+        const float *a = v + 3 * i, *b = v + 3 * ((i + 1) % 3);
+        const double ax = a[0] - px, az = a[2] - pz, ex = b[0] - a[0], ez = b[2] - a[2];
+        const double len = ex * ex + ez * ez, along = ax * ex + az * ez, cut = along * along - len * (ax * ax + az * az - (double)reach * reach);
+        if (len == 0 || cut < 0) continue;
+        const double from = std::max(0.0, (-along - sqrt(cut)) / len), to = std::min(1.0, (-along + sqrt(cut)) / len);
+        if (from > to) continue;
+        for (const double t : {from, to}) take(ax + t * ex, a[1] + t * (b[1] - a[1]), az + t * ez);
+    }
+    Plane f;
+    if (under(v, px, pz, &f)) take(0, f.y, 0);
+    const double ux = v[3] - v[0], uz = v[5] - v[2], wx = v[6] - v[0], wz = v[8] - v[2], area = ux * wz - wx * uz;
+    if (area == 0) return found;
+    const double dx = ((v[4] - v[1]) * wz - (v[7] - v[1]) * uz) / area - g.dx, dz = ((v[7] - v[1]) * ux - (v[4] - v[1]) * wx) / area - g.dz;
+    const double steepest = sqrt(dx * dx + dz * dz);
+    if (steepest == 0) return found;
+    for (const double side : {-reach / steepest, reach / steepest})
+        if (under(v, (float)(px + side * dx), (float)(pz + side * dz), &f)) take(side * dx, f.y, side * dz);
+    return found;
+}
+
+static void set(rcContour& c, const std::vector<int>& verts) {
+    if ((int)verts.size() == c.nverts * 4) return;
+    int* v = (int*)rcAlloc(sizeof(int) * verts.size(), RC_ALLOC_PERM);
+    memcpy(v, verts.data(), sizeof(int) * verts.size());
+    rcFree(c.verts);
+    c.verts = v;
+    c.nverts = (int)verts.size() / 4;
+}
+
+// Recast draws the border two regions share as one straight edge between the corners where the region across changes,
+// however far it bends in between, and each region finds those corners alone. Where a third cell touches the border at a
+// point, only the region round it has a corner there, and the floor between the bent edge and the straight one was in no
+// polygon. Each such edge gets the corners the region across has on it, at its own raw vertices' heights.
+static void portals(rcContourSet& cset) {
+    const auto at = [](int reg, const int* v) { return (uint64_t)reg << 40 | (uint64_t)(v[0] & 0xfffff) << 20 | (uint64_t)(v[2] & 0xfffff); };
+    std::unordered_set<uint64_t> corners;
+    std::unordered_multimap<uint64_t, std::pair<const rcContour*, int>> raws;  // (a hole merged into its outline keeps its own)
+    for (int ci = 0; ci < cset.nconts; ++ci) {
+        const rcContour& c = cset.conts[ci];
+        for (int k = 0; k < c.nverts; ++k) corners.insert(at(c.reg, &c.verts[k * 4]));
+        for (int k = 0; k < c.nrverts; ++k) raws.insert({at(c.reg, &c.rverts[k * 4]), {&c, k}});
+    }
+    std::vector<int> out, more;
+    for (int ci = 0; ci < cset.nconts; ++ci) {
+        rcContour& c = cset.conts[ci];
+        out.clear();
+        for (int j = 0; j < c.nverts; ++j) {
+            const int *a = &c.verts[j * 4], *b = &c.verts[((j + 1) % c.nverts) * 4];
+            out.insert(out.end(), a, a + 4);
+            const int across = a[3] & RC_CONTOUR_REG_MASK;
+            if (across == 0 || (across & RC_BORDER_REG)) continue;
+            const auto range = raws.equal_range(at(c.reg, a));
+            for (auto it = range.first; it != range.second; ++it) {
+                const auto [loop, from] = it->second;
+                more.clear();
+                bool met = false;
+                for (int n = 1; n < loop->nrverts && !met; ++n) {
+                    const int* r = &loop->rverts[((from + n) % loop->nrverts) * 4];
+                    if ((r[3] & RC_CONTOUR_REG_MASK) != across) break;
+                    met = r[0] == b[0] && r[2] == b[2];
+                    if (!met && corners.count(at(across, r))) more.insert(more.end(), {r[0], r[1], r[2], a[3] & ~RC_BORDER_VERTEX});
+                }
+                if (!met) continue;
+                out.insert(out.end(), more.begin(), more.end());
+                break;
+            }
+        }
+        set(c, out);
+    }
+}
 
 // Recast leaves an edge along the tile's border untessellated (its maxEdgeLen applies to walls and area edges
 // only): one edge the tile long, with heights at its ends alone. Each simplified contour edge lying on a border line
@@ -133,12 +244,7 @@ static void seams(rcContourSet& cset, int cells, int maxEdge) {
             }
             ri = ib;
         }
-        if ((int)out.size() == c.nverts * 4) continue;
-        int* v = (int*)rcAlloc(sizeof(int) * out.size(), RC_ALLOC_PERM);
-        memcpy(v, out.data(), sizeof(int) * out.size());
-        rcFree(c.verts);
-        c.verts = v;
-        c.nverts = (int)out.size() / 4;
+        set(c, out);
     }
 }
 
@@ -235,6 +341,7 @@ int rcbake_run(
     const int heightV = (int)ceilf(p.height / p.ch);
     const int climbV = (int)floorf(p.climb / p.ch);
     const int radiusV = (int)lroundf(p.radius / p.cs - 0.5f);
+    const int stepOver = (int)ceil((climbV * p.ch / tan(p.slope * PI / 180) + 2 * p.radius) / p.cs);
     const int dropV = (int)floorf(p.drop / p.ch);
     const float tileW = p.tileCells * p.cs;
     const int W = p.tileCells + 2 * p.border;
@@ -296,9 +403,60 @@ int rcbake_run(
                 std::vector<unsigned char> sa(pick.size());
                 for (size_t k = 0; k < pick.size(); ++k) {
                     memcpy(&sv[k * 9], &tv[(size_t)pick[k] * 9], 36);
-                    sa[k] = ta[pick[k]];
+                    sa[k] = ta[pick[k]] == A_NONE ? steep(&sv[k * 9]) : ta[pick[k]];
                 }
                 if (!rcRasterizeTriangles(&ctx, sv.data(), sa.data(), (int)pick.size(), *hf, 1)) { rcFreeHeightField(hf); return 6; }
+
+                // The rasterizer calls a cell ground that ground so much as touches: ground meeting at a point between
+                // steep faces was joined through it, and ground's edge ran up to a cell out over a cliff. A cell is ground
+                // where a body stands on it: its middle is not over a steep face alone, and within the body's circle there no
+                // steep face rises from the ground it stands on. A face under that ground, as the steps under a ramp, or
+                // falling away from it is in nobody's way.
+                {
+                    struct Stand { Plane ground; double rise; unsigned char face; };
+                    std::unordered_map<rcSpan*, Stand> stands;
+                    const double up = p.radius * tan(p.slope * PI / 180);  // the most ground itself gains over the radius
+                    const auto each = [&](bool ground, float reach, const auto& take) {
+                        for (size_t k = 0; k < pick.size(); ++k) {
+                            if (sa[k] == A_NONE || sa[k] == A_WATER || (sa[k] == A_GROUND) != ground) continue;
+                            const float* v = &sv[k * 9];
+                            const auto cell = [&](float at, float from) { return (at - from) / p.cs - 0.5f; };
+                            const int cx0 = std::max(0, (int)ceilf(cell(std::min({v[0], v[3], v[6]}) - reach, bmin[0])));
+                            const int cx1 = std::min(W - 1, (int)floorf(cell(std::max({v[0], v[3], v[6]}) + reach, bmin[0])));
+                            const int cz0 = std::max(0, (int)ceilf(cell(std::min({v[2], v[5], v[8]}) - reach, bmin[2])));
+                            const int cz1 = std::min(W - 1, (int)floorf(cell(std::max({v[2], v[5], v[8]}) + reach, bmin[2])));
+                            for (int z = cz0; z <= cz1; ++z)
+                                for (int x = cx0; x <= cx1; ++x)
+                                    take(v, sa[k], hf->spans[x + z * W], bmin[0] + (x + 0.5f) * p.cs, bmin[2] + (z + 0.5f) * p.cs);
+                        }
+                    };
+                    // the ground span whose top (voxels) the height y is
+                    const auto spanAt = [&](rcSpan* s, double y) -> rcSpan* {
+                        const double h = (y - bmin[1]) / p.ch;
+                        while (s && s->smax < h - 0.5) s = s->next;
+                        return s && s->smin <= h + 0.5 && s->area == A_GROUND ? s : nullptr;
+                    };
+                    Plane f;
+                    each(true, 0, [&](const float* v, unsigned char, rcSpan* s, float x, float z) {
+                        if (!under(v, x, z, &f) || !(s = spanAt(s, f.y))) return;
+                        Stand& at = stands.try_emplace(s, Stand{f, 0, A_NONE}).first->second;
+                        if (f.y > at.ground.y) at.ground = f;
+                    });
+                    each(false, p.radius, [&](const float* v, unsigned char face, rcSpan* s, float x, float z) {
+                        rcSpan* alone = under(v, x, z, &f) ? spanAt(s, f.y) : nullptr;
+                        if (alone && !stands.count(alone)) alone->area = face;
+                        for (; s; s = s->next) {
+                            const auto at = stands.find(s);
+                            if (at == stands.end()) continue;
+                            double lo, hi;
+                            if (!over(v, x, z, p.radius, at->second.ground, &lo, &hi) || lo > up || hi <= at->second.rise + 1e-3) continue;
+                            at->second.rise = hi;
+                            at->second.face = face;
+                        }
+                    });
+                    for (const auto& [s, at] : stands)
+                        if (at.face != A_NONE) s->area = at.face;
+                }
 
                 // liquids over each column: (surface, floor, kind)
                 std::vector<std::vector<Liq>> cols((size_t)W * W);
@@ -336,34 +494,39 @@ int rcbake_run(
                         if (best->top - top > deep) { s->area = RC_NULL_AREA; sunk.insert(s); }
                     }
                 }
-                // step-over
+                // step-over: a steep span is walked over where its face, followed up and down its fall line, is a step:
+                // walkable ground at both ends, a climb apart at most. Across the fall line it proves nothing: the side of
+                // a tall face is as level as its foot. stepOver cells hold a face `slope` steep and a climb high, with the
+                // body's radius either side.
                 {
                     auto topNear = [&](int x, int z, int y) -> int {
                         if (x < 0 || z < 0 || x >= W || z >= W) return -1000000;
                         int best = -1000000;
                         for (const rcSpan* t = hf->spans[x + z * W]; t; t = t->next)
-                            if (t->area != RC_NULL_AREA && std::abs((int)t->smax - y) < std::abs(best - y)) best = (int)t->smax;
+                            if (t->area >= A_WATER && std::abs((int)t->smax - y) < std::abs(best - y)) best = (int)t->smax;
                         return best;
                     };
                     std::vector<rcSpan*> mark;
                     for (int z = 0; z < W; ++z)
                         for (int x = 0; x < W; ++x)
                             for (rcSpan* sp = hf->spans[x + z * W]; sp; sp = sp->next) {
-                                if (sp->area != RC_NULL_AREA || sunk.count(sp)) continue;
+                                if (sp->area == A_NONE || sp->area >= A_WATER) continue;
+                                const double turn = (sp->area - A_STEEP) * PI / AXES, dx = cos(turn), dz = sin(turn);
                                 const int y = (int)sp->smax;
                                 bool step = false;
-                                for (int ax = 0; ax < 2 && !step; ++ax) {
-                                    const int dx = ax == 0 ? 1 : 0, dz = ax == 0 ? 0 : 1;
-                                    for (int a = 1; a <= STEP_OVER && !step; ++a)
-                                        for (int b = 1; b + a <= STEP_OVER + 1 && !step; ++b) {
-                                            const int ya = topNear(x - dx * a, z - dz * a, y), yb = topNear(x + dx * b, z + dz * b, y);
-                                            if (ya < -100000 || yb < -100000) continue;
-                                            if (std::abs(ya - yb) <= climbV && y <= std::max(ya, yb) + 1 && y >= std::min(ya, yb) - climbV) step = true;
-                                        }
-                                }
+                                for (int a = 1; a <= stepOver && !step; ++a)
+                                    for (int b = 1; b + a <= stepOver + 1 && !step; ++b) {
+                                        const int ya = topNear(x - (int)lround(dx * a), z - (int)lround(dz * a), y);
+                                        const int yb = topNear(x + (int)lround(dx * b), z + (int)lround(dz * b), y);
+                                        if (ya < -100000 || yb < -100000) continue;
+                                        step = std::abs(ya - yb) <= climbV && y <= std::max(ya, yb) + 1 && y >= std::min(ya, yb) - climbV;
+                                    }
                                 if (step) mark.push_back(sp);
                             }
                     for (rcSpan* sp : mark) sp->area = A_GROUND;
+                    for (int c = 0; c < W * W; ++c)
+                        for (rcSpan* sp = hf->spans[c]; sp; sp = sp->next)
+                            if (sp->area < A_WATER) sp->area = A_NONE;
                 }
                 rcFilterWalkableLowHeightSpans(&ctx, heightV, *hf);
 
@@ -398,6 +561,7 @@ int rcbake_run(
                 if (!rcBuildContours(&ctx, *chf, p.maxErr, (int)(p.maxEdge / p.cs), *cset, RC_CONTOUR_TESS_WALL_EDGES | RC_CONTOUR_TESS_AREA_EDGES)) {
                     rcFreeContourSet(cset); rcFreeCompactHeightfield(chf); rcFreeHeightField(hf); return 6;
                 }
+                portals(*cset);
                 seams(*cset, p.tileCells, (int)(p.maxEdge / p.cs));
                 rcPolyMesh* pm = rcAllocPolyMesh();
                 if (!rcBuildPolyMesh(&ctx, *cset, p.nvp, *pm)) {

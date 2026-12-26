@@ -24,7 +24,7 @@ local function doneStep() return true end
 function T.Arrived(legs, at)
 	if legs and legs.surface and legs.surface.window then return false end
 	local last = legs and legs[#legs]
-	if last and last.to and (last.to.visit or last.to.visits or last.to.floors) then return false end
+	if last and last.to and (last.to.visit or last.to.visits) then return false end
 	local e = last and last.kind == "walk" and last.walk and last.walk.endpoint
 	return not not (e and at and e.c == at.c and e.dataset == T.Dataset(e.c) and at.dataset == e.dataset
 		and at.a == e.a and at.p == e.p and (at.x-e.x)^2 + (at.y-e.y)^2 <= (last.to.radius or 0)^2)

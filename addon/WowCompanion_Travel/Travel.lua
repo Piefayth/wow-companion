@@ -164,7 +164,7 @@ threshold(349, -1422.71004, 2936.17339, 135.23324) -- WMO 109381, portal 0
 
 -- Each pair identifies two surveyed contacts on one convex polygon.
 D.surveys = {
-	{stops={dock(0,-5424.91,-2928.01,347.44), D.nodes[8]}},
+	{stops={dock(0,-5420.91,-2930.01,346.95), D.nodes[8]}},
 	{stops={dock(0,-8363.61,-2738.35,185.36), D.nodes[71]}},
 	{stops={dock(0,-6551.59,-1169.27,309.26), D.nodes[74]}},
 	{stops={dock(0,3000.71,-3052.1,116.47), D.nodes[84]}},

@@ -29,7 +29,7 @@ local function check(idx, rev, speed)
     Maps[3000] = { cont = a.c, north0 = gx, west0 = gy, name = "passage-" .. idx }
     Player.cont, Player.north, Player.west, Player.speed, Player.run = a.c, a.x, a.y, speed, speed
     Harvest = { Height = function(done) done(a.z, .01) return true end }
-    PROVIDED.aim(3000, 0, 0, "p" .. idx)
+    PROVIDED.aim(3000, 0, 0, "p" .. idx, { z = b.z })
     local aim
     -- (until the plan is drawn, or none can be, or it waits for exact footing: the maps it reads load a part a frame)
     repeat tick() aim = WC.Arrow.Display() until aim and (aim.way and aim.way.legs or aim.none or aim.gapSince)

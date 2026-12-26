@@ -36,10 +36,13 @@ for _,s in ipairs(starts) do
     -- The XY alone gives no floor: all three decks planned, none chosen.
     -- The way ends where their ways part, or there are only the words.
     local words = T.UNKNOWN_FLOOR..": lowest or middle or highest"
-    local legs,reason = route(start,{})
-    local split = legs and legs[#legs]
-    assert(split and split.kind=="split" and split.name==words and not T.Arrived(legs,split.to)
-        or not legs and reason==words,tostring(reason))
+    -- A guide's point, of no creature or thing, tells no more.
+    for _,goal in ipairs({{},{point={}}}) do
+        local legs,reason = route(start,goal)
+        local split = legs and legs[#legs]
+        assert(split and split.kind=="split" and split.name==words and not T.Arrived(legs,split.to)
+            or not legs and reason==words,tostring(reason))
+    end
     local a = check(start,{z=6},LOW)
     local b = check(start,{z=16.35},MID)
     check(start,{surfaces={explicit}},LOW)

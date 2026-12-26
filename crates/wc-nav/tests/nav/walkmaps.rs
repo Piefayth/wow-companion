@@ -6,7 +6,7 @@ use mlua::{Function, Lua, Table, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 use wc_nav::bake::{A_GROUND, A_WATER, CH, CS, NVP};
-use wc_nav::geometry::{MAGMA, TILE, WATER};
+use wc_nav::geometry::{MAGMA, TILE, Tri64, WATER};
 use wc_nav::mesh::{self, DROP, Mesh, WALK};
 use wc_nav::pack::{self, Blob, PackHead};
 use wc_nav::{harness, places};
@@ -154,10 +154,107 @@ fn walkmaps_shard_limits() {
     let mut tiles = BTreeMap::new();
     tiles.insert((0, 0), Blob::Single("A".repeat(pack::FILE)));
     let err = pack::sources(1, &tiles, &make_head(None)).unwrap_err();
-    assert!(err.to_string().contains("tile"), "{err}");
+    assert!(err.to_string().contains("T[0]"), "{err}");
 
     let err = pack::sources(1, &BTreeMap::new(), &make_head(Some(" ".repeat(pack::FILE)))).unwrap_err();
     assert!(err.to_string().contains("header"), "{err}");
+}
+
+/// A cliff `d` yards deep and wide, 60 degrees, rising from both level edges it shares with the corner (x, y).
+fn cliff(x: f64, y: f64, dx: f64, dy: f64) -> Vec<Tri64> {
+    let (v, a, b) = ([x, y, 0.0], [x + dx, y, 0.0], [x, y + dy, 0.0]);
+    let top = [x + dx, y + dy, dx.abs() * 60.0f64.to_radians().tan()];
+    if dx * dy > 0.0 { vec![[v, a, top], [v, top, b]] } else { vec![[v, top, a], [v, b, top]] }
+}
+
+#[test]
+fn walkmaps_ground_narrower_than_the_body_is_no_way() {
+    // two levels sharing `gap` yards of an edge between the feet of two cliffs, inside one cell and across two
+    for (gap, through) in [(0.4, false), (3.0, true)] {
+        for x in [200.05, 200.3, 200.5] {
+            let y = x;
+            let mut tris = harness::quad([x - 20.0, y - 20.0, 0.0], [x, y - 20.0, 0.0], [x, y + gap, 0.0], [x - 20.0, y + gap, 0.0]);
+            tris.extend(harness::quad([x, y, 0.0], [x + 20.0, y, 0.0], [x + 20.0, y + 20.0, 0.0], [x, y + 20.0, 0.0]));
+            tris.extend(cliff(x, y + gap, -20.0, 20.0));
+            tris.extend(cliff(x, y, 20.0, -20.0));
+            let m = harness::one_scene(&checkout(), tris, vec![], &[]).unwrap();
+            let (a, b) = (comp(&m, x - 10.0, y - 10.0, None), comp(&m, x + 10.0, y + 10.0, None));
+            assert!(!a.is_empty() && !b.is_empty());
+            assert_eq!(a == b, through, "{gap} yards at {x}");
+        }
+    }
+}
+
+#[test]
+fn walkmaps_ground_face_is_a_step_along_its_fall_line_alone() {
+    // a chute two cells wide and 60 degrees steep between two ledges, level with them halfway up
+    let (y0, y1, rise) = (200.0, 200.0 + 2.0 * CS, 10.0 * 60.0f64.to_radians().tan());
+    let mut tris = harness::ramp(200.0, 220.0, y0, y1, -rise, rise);
+    tris.extend(harness::quad([200.0, 180.0, 0.0], [220.0, 180.0, 0.0], [220.0, y0, 0.0], [200.0, y0, 0.0]));
+    tris.extend(harness::quad([200.0, y1, 0.0], [220.0, y1, 0.0], [220.0, 220.0, 0.0], [200.0, 220.0, 0.0]));
+    let m = harness::one_scene(&checkout(), tris, vec![], &[]).unwrap();
+    let (a, b) = (comp(&m, 210.0, 190.0, None), comp(&m, 210.0, 210.0, None));
+    assert!(!a.is_empty() && !b.is_empty() && a.is_disjoint(&b));
+
+    // a riser a step high, at every turn to the grid, is walked over; so are stairs as thin as a board
+    for turn in [0.0f64, 30.0, 45.0, 75.0] {
+        let (c, s) = (turn.to_radians().cos(), turn.to_radians().sin());
+        let mut tris = harness::quad([-20.0, -20.0, 0.0], [0.0, -20.0, 0.0], [0.0, 20.0, 0.0], [-20.0, 20.0, 0.0]);
+        tris.extend(harness::ramp(0.0, 0.3, -20.0, 20.0, 0.0, 1.2));
+        tris.extend(harness::quad([0.3, -20.0, 1.2], [10.0, -20.0, 1.2], [10.0, 20.0, 1.2], [0.3, 20.0, 1.2]));
+        tris.extend(harness::ramp(10.0, 20.0, -20.0, 20.0, 1.2, 8.2));
+        tris.extend(harness::quad([10.0, -20.0, 1.0], [10.0, 20.0, 1.0], [20.0, 20.0, 8.0], [20.0, -20.0, 8.0]));
+        for v in tris.iter_mut().flatten() {
+            (v[0], v[1]) = (200.0 + v[0] * c - v[1] * s, 200.0 + v[0] * s + v[1] * c);
+        }
+        let m = harness::one_scene(&checkout(), tris, vec![], &[]).unwrap();
+        let (a, b) = (comp(&m, 200.0 - 10.0 * c, 200.0 - 10.0 * s, None), comp(&m, 200.0 + 18.0 * c, 200.0 + 18.0 * s, None));
+        assert!(!a.is_empty() && a == b, "riser turned {turn}");
+    }
+}
+
+#[test]
+fn walkmaps_ground_over_or_beside_a_falling_face_is_ground() {
+    // a ramp two yards wide laid over a flight of steps, its sides falling steeply, between two levels
+    let mut tris = harness::quad([180.0, 180.0, 0.0], [200.0, 180.0, 0.0], [200.0, 220.0, 0.0], [180.0, 220.0, 0.0]);
+    tris.extend(harness::quad([212.0, 180.0, 6.0], [230.0, 180.0, 6.0], [230.0, 220.0, 6.0], [212.0, 220.0, 6.0]));
+    tris.extend(harness::ramp(200.0, 212.0, 200.0, 202.0, 0.0, 6.0));
+    for i in 0..40 {
+        let (x, z) = (200.0 + 0.3 * i as f64, 0.15 * i as f64 - 0.05);
+        tris.extend(harness::ramp(x + 0.28, x + 0.3, 200.0, 202.0, z, z + 0.15));
+        tris.extend(harness::ramp(x, x + 0.28, 200.0, 202.0, z, z));
+    }
+    for (y, out) in [(200.0, 199.8), (202.0, 202.2)] {
+        let side = [[200.0, y, 0.0], [212.0, y, 6.0], [212.0, out, 4.0], [200.0, out, -2.0]];
+        let [a, b, c, d] = if out < y { side } else { [side[1], side[0], side[3], side[2]] };
+        tris.extend(harness::quad(a, b, c, d));
+    }
+    let m = harness::one_scene(&checkout(), tris, vec![], &[]).unwrap();
+    let (a, b) = (comp(&m, 190.0, 200.0, None), comp(&m, 220.0, 200.0, None));
+    assert!(!a.is_empty() && a == b);
+}
+
+#[test]
+fn walkmaps_ground_is_whole_between_regions() {
+    let (x0, y0, side) = (100.0, 100.0, 120.0);
+    let mut tris = harness::ground(0.0, x0, x0 + side, y0, y0 + side, 8.0, 0.0, 0.0, None);
+    let mut seed = 1u64;
+    let mut random = || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 33) as f64 / (1u64 << 31) as f64
+    };
+    let posts: Vec<(f64, f64)> = (0..400).map(|_| (x0 + side * random(), y0 + side * random())).collect();
+    for &(x, y) in &posts {
+        tris.extend(harness::slab(x, x + 0.4, y, y + 0.4, 4.0, 0.0, false));
+    }
+    let m = harness::one_scene(&checkout(), tris, vec![], &[]).unwrap();
+    for i in 2..(side as usize - 2) {
+        for j in 2..(side as usize - 2) {
+            let (x, y) = (x0 + i as f64, y0 + j as f64);
+            let clear = posts.iter().all(|p| (p.0 - x).hypot(p.1 - y) > 2.0);
+            assert!(!clear || height(&m, x, y).iter().any(|h| h.abs() < 1.0), "no floor at {x} {y}");
+        }
+    }
 }
 
 #[test]
@@ -735,6 +832,7 @@ fn walkmaps_shipped_repack_and_read() {
             .eval()
             .unwrap();
         assert_eq!(d_tbl.get::<mlua::String>("partOf").unwrap().as_bytes().len(), 8192);
+        assert_eq!(d_tbl.get::<mlua::String>("dropBytes").unwrap().as_bytes(), head.drops.decode().unwrap());
 
         keys.sort_unstable();
         let step = (keys.len() / 4).max(1);

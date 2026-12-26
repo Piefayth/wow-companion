@@ -806,23 +806,34 @@ local function wayOf(legs, cont, now, pace, first)
 end
 
 local target, show, adopt
-local function liveAt(a) return a.why ~= "unread" and a.at or nil end
+-- Where the player stands, as last followed (locate, fix, and a fall in the arrow's update). It is the player's, so a new
+-- aim goes on from it: indoors a height may not be read for as long as they stay, and only the way in tells the floor.
+-- c, x, y: the player's own place then; at, why: T.Locate's answer there; z, ze: the height read at zc, zx, zy; sample:
+-- the last of Harvest's heights looked at; fall: T.Fall's follower while they fall. An aim and a trip each carry the
+-- stand they start from (a.stand); whether a height was asked for them is their own (a.height).
+local stand = {}
+local function forget()
+	for k in pairs(stand) do stand[k] = nil end
+	stand.sample = Harvest and Harvest.HeightSample
+end
+local function liveAt(a) return a.stand.why ~= "unread" and a.stand.at or nil end
 local function locate(a, c, x, y)
-	if a.why == "falling" then return end
+	if a.stand.why == "falling" then return end
 	local T = WC.Travel
-	if not (T and T.Locate) then a.at, a.why = nil, nil return end
-	local z = c == a.zc and x == a.zx and y == a.zy and a.z or nil
-	local was = a.at
+	if not (T and T.Locate) then a.stand.at, a.stand.why = nil, nil return end
+	a.stand.c, a.stand.x, a.stand.y = c, x, y
+	local z = c == a.stand.zc and x == a.stand.zx and y == a.stand.zy and a.stand.z or nil
+	local was = a.stand.at
 	if was and was.c ~= c then was = nil end
 	local at, why = T.Locate(c, x, y, z, was)
-	a.at, a.why = why == "unread" and was or at, why
+	a.stand.at, a.stand.why = why == "unread" and was or at, why
 	local w = a.way
 	if w and w.passage then
 		local b = w.passage.to
 		local link = T.Data.passages[b.passage]
 		local s = link.stops[3 - b.stop]
 		local wasInside = w.inside
-		local inside = c == b.c and T.InPassage(at, x, y, link, z, a.ze, wasInside)
+		local inside = c == b.c and T.InPassage(at, x, y, link, z, a.stand.ze, wasInside)
 		local pastExit = c == b.c and (x - b.x) * (b.x - s.x) + (y - b.y) * (b.y - s.y) >= 0
 		w.inside = inside
 		if pastExit and (inside or wasInside or at) then
@@ -837,7 +848,7 @@ local function locate(a, c, x, y)
 				end
 				if exit and ((nextWay.walks == 0 and (inside or wasInside))
 					or (nextWay.walks > 0 and target(nextWay, x, y, exit))) then
-					at, a.at, a.why = exit, exit, nil
+					at, a.stand.at, a.stand.why = exit, exit, nil
 					nextWay.moved = w.moved
 					a.replan = nil
 					show(a, nextWay)
@@ -848,17 +859,18 @@ local function locate(a, c, x, y)
 	return at
 end
 
-local function fix(a, c, x, y, z, ze, sample)
+-- p: the player's stand or a hearth's landing
+local function fix(p, c, x, y, z, ze, sample)
 	local n,w,_,inst = UnitPosition("player")
 	if not known(z,n,w,inst) or not readable(ze) or inst ~= c or n ~= x or w ~= y then return end
 	if sample and (sample.c ~= c or sample.x ~= x or sample.y ~= y) then return end
-	a.z,a.ze,a.zc,a.zx,a.zy,a.sample = z,ze,c,x,y,sample
+	p.z,p.ze,p.zc,p.zx,p.zy,p.sample = z,ze,c,x,y,sample
 	return z
 end
 
 -- A busy height reader is retried on the next update.
 local function footWords(a)
-	local why = a.why
+	local why = a.stand.why
 	if why == "nowhere" then return WC.Travel.NO_FOOTING, false end
 	if why == "floors" and not a.floorQuery and a.heightWhy ~= "busy" then return "Need your floor", false end
 	if why == "unreadable" then return "walking map unreadable here", false end
@@ -870,7 +882,7 @@ local function offGroundLongEnough(a)
 end
 -- Keep the player's tile, prior tile across unread crossings, and current corridor alive across competing reads.
 local function footing(a)
-	local hold, way, prior = {}, a.way, a.why == "unread" and a.at or nil
+	local hold, way, prior = {}, a.way, a.stand.why == "unread" and a.stand.at or nil
 	local walk = way and way.walks > 0 and way.walk
 	local read = WC.Travel.Footing(hold,walk,function()
 		local x,y,_,c = UnitPosition("player")
@@ -894,21 +906,21 @@ local function measure(a,c,x,y)
 		local sc = sample and sample.c or c
 		local sx = sample and sample.x or x
 		local sy = sample and sample.y or y
-		if fix(a,sc,sx,sy,z,ze,sample) then
+		if fix(a.stand,sc,sx,sy,z,ze,sample) then
 			a.height = "measured"
 			locate(a,sc,sx,sy)
 		elseif not z and not (sample and sample.reason) then
 			local n,w,_,inst = UnitPosition("player")
 			if known(n,w,inst) and n==sx and w==sy and sc==inst then a.height="unavailable" end
 		end
-		if not a.height or a.why=="floors" then a.floorWait=0.25 end
+		if not a.height or a.stand.why=="floors" then a.floorWait=0.25 end
 	end)
 	a.heightWhy = why
 	if not ok then
 		a.floorQuery = nil
 		if why == "anchorless" then a.height="unavailable"
-		elseif (why == "fight" or why == "tooltip" or (type(why) == "string" and why:sub(1, 8) == "tracked."))
-			and a.why ~= "floors" and liveAt(a) then
+		elseif why ~= "busy" and a.stand.why ~= "floors" and liveAt(a) then
+			-- (whatever refuses it may last: the floor followed so far does until the player moves)
 			a.height = "deferred"
 			a.floorWait = 0.5
 		elseif why ~= "busy" then a.floorWait = 0.25 end
@@ -997,10 +1009,10 @@ local function restoreCharts(nodes)
 	if not read() then WC.Background(read, "Arrow read") end
 end
 local function observation(a,c,x,y)
-	local at = a.at
+	local at = a.stand.at
 	-- (the body itself on its place's polygon: beside or off the mesh, the walk's first leg is the straight line to the
 	-- polygon's point nearest, its yards run)
-	return {c=c,x=x,y=y,z=a.z,ze=a.ze,height=a.height or "continuous",
+	return {c=c,x=x,y=y,z=a.stand.z,ze=a.stand.ze,height=a.height or "continuous",
 		a=at and at.a or nil,p=at and at.p or nil,contacts=at and at.contacts or nil,
 		dataset=WC.Travel.Dataset and WC.Travel.Dataset(c),castOnly=not at}
 end
@@ -1021,7 +1033,7 @@ local function plan(a, reason, c, x, y, run, swim, ghost)
 		t.starts[t.attempts]={reason=reason}
 		t.workAtStart = t.wall.search or 0
 	end
-	local T, at, z = WC.Travel, a.at, a.z
+	local T, at, z = WC.Travel, a.stand.at, a.stand.z
 	local start=observation(a,c,x,y)
 	local exact,o=not start.castOnly,start.p
 	local now = GetServerTime()
@@ -1034,7 +1046,7 @@ local function plan(a, reason, c, x, y, run, swim, ghost)
 	if entry then
 		entry.x,entry.y,entry.c,entry.a,entry.o,entry.z,entry.run,entry.swim=x,y,c,at and at.a,o,z,run,swim
 		-- what replays it (wowsim plan-replay): the aim, the time, the side, the masters known, the jumps (below)
-		entry.to, entry.now, entry.side, entry.ze = a.goal, now, faction, a.ze
+		entry.to, entry.now, entry.side, entry.ze = a.goal, now, faction, a.stand.ze
 		entry.height,entry.dataset,entry.castOnly,entry.contacts = start.height,start.dataset,start.castOnly,start.contacts
 		local ids = {}
 		for n in pairs(nodes) do ids[#ids+1]=n end
@@ -1042,7 +1054,7 @@ local function plan(a, reason, c, x, y, run, swim, ghost)
 		entry.known,entry.plan,entry.jumps=ids,{},jumps
 	end
 	a.x, a.y, a.c, a.run, a.swim, a.ghost = x, y, c, run, swim, ghost
-	if a.why=="unreadable" or not exact and not jumps then
+	if a.stand.why=="unreadable" or not exact and not jumps then
 		a.none = at and T.NO_FOOTING or footWords(a)
 		return
 	end
@@ -1225,7 +1237,7 @@ local function finishBearing(a,n,w)
 	local dEdge = distance(n, w, edge)
 	local past = (n - edge.x) * (pin.x - edge.x) + (w - edge.y) * (pin.y - edge.y) >= 0
 	local near = dEdge <= EDGE and (past or target(way, n, w, liveAt(a)))
-	local steppedOff = a.why == "nowhere" and (dEdge <= 2 * EDGE or (past and dEdge <= 4 * EDGE))
+	local steppedOff = a.stand.why == "nowhere" and (dEdge <= 2 * EDGE or (past and dEdge <= 4 * EDGE))
 	if near or steppedOff then
 		reset(a)
 		a.bearing = pin
@@ -1274,8 +1286,9 @@ was = {}
 -- Neither loading nor movement identifies a vessel. Keep the conditional landing
 -- instruction until the next plan answers; never infer boarding from a clock.
 local function carriedAway()
-	aim.fall,aim.why,aim.heightWhy = nil,nil,nil
-	aim.at,aim.z,aim.ze,aim.floorQuery,aim.floorWait,aim.gapSince,aim.height=nil,nil,nil,nil,nil,nil,nil
+	forget()
+	if not aim then return end
+	aim.heightWhy,aim.floorQuery,aim.floorWait,aim.gapSince,aim.height=nil,nil,nil,nil,nil
 	discarded(aim, loading and "loading" or "carried or position lost")
 	if aim.way then aim.crossing = aim.way.crossing end
 	if aim.way or aim.bearing or aim.search or aim.pending then reset(aim) end
@@ -1389,7 +1402,7 @@ end
 local syncCorpse, restoreSavedAim, controlLost
 local function suspend()
 	if aim then
-		aim.fall = nil
+		stand.fall = nil
 		aim.suspended,aim.paint = true,nil
 		if aim.way then aim.way.line = nil end
 		clearMap()
@@ -1456,24 +1469,24 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 		t.lastFrame = tick
 	end
 	local falling = IsFalling()
-	if moved and not (cont == aim.zc and north == aim.zx and west == aim.zy) then
-		aim.z, aim.ze = nil, nil
+	if moved and not (cont == stand.zc and north == stand.zx and west == stand.zy) then
+		stand.z, stand.ze = nil, nil
 		aim.height = (aim.height == "measured" or aim.height == "continuous") and liveAt(aim) and "continuous" or nil
 	end
 	if not known(falling) then return suspend() end
-	if falling or aim.why == "falling" then
+	if falling or stand.why == "falling" then
 		-- Only the last grounded pose can establish the start of a fall.
-		if aim.why ~= "falling" then
+		if stand.why ~= "falling" then
 			local at = liveAt(aim)
 			if at and at.c == cont and at.x and at.y then
-				aim.fall = WC.Travel.Fall(at, was.north, was.west)
+				stand.fall = WC.Travel.Fall(at, was.north, was.west)
 			end
-			aim.z,aim.ze,aim.floorQuery,aim.floorWait,aim.height,aim.heightWhy = nil,nil,nil,nil,nil,nil
+			stand.z,stand.ze,aim.floorQuery,aim.floorWait,aim.height,aim.heightWhy = nil,nil,nil,nil,nil,nil
 			if not aim.way then aim.search,aim.want = nil,true end
 		end
-		aim.at = here and not now and aim.fall and aim.fall(north,west,falling) or nil
-		aim.why = falling and "falling" or nil
-		if falling then aim.sample = Harvest and Harvest.HeightSample else aim.fall = nil end
+		stand.at = here and not now and stand.fall and stand.fall(north,west,falling) or nil
+		stand.why = falling and "falling" or nil
+		if falling then stand.sample = Harvest and Harvest.HeightSample else stand.fall = nil end
 	end
 	if carried and not now then aim.want = true end
 	carried = now
@@ -1529,9 +1542,9 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 	if not now and not falling then
 		local sample = Harvest and Harvest.HeightSample
 		local prior, fresh = liveAt(aim)
-		if sample and aim.sample ~= sample then
-			aim.sample = sample
-			fresh = fix(aim,sample.c,sample.x,sample.y,sample.z,sample.ze,sample)
+		if sample and stand.sample ~= sample then
+			stand.sample = sample
+			fresh = fix(stand,sample.c,sample.x,sample.y,sample.z,sample.ze,sample)
 			if fresh then aim.height,aim.floorQuery = "measured",nil end
 		end
 		local at = locate(aim,cont,north,west)
@@ -1542,10 +1555,10 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 			reset(aim)
 			aim.want = true
 		end
-		if canRoute and (aim.why == "unread" or aim.way and (aim.heldWay ~= aim.way
+		if canRoute and (stand.why == "unread" or aim.way and (aim.heldWay ~= aim.way
 			or at and not (aim.held and aim.held[at.c * 4096 + at.a]))) and not aim.footing then footing(aim) end
 		if canRoute and not (aim.bearing or aim.floorQuery or aim.floorWait) and
-			(aim.why=="floors" or (aim.want or aim.way and aim.way.walks > 0 and aim.why ~= "unread"
+			(stand.why=="floors" or (aim.want or aim.way and aim.way.walks > 0 and stand.why ~= "unread"
 				and not target(aim.way,north,west,at)) and not aim.height) then
 			measure(aim,cont,north,west)
 		end
@@ -1554,13 +1567,13 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 	-- Off the mesh (beyond Travel's reach of it) while moving: this clock only controls the text; footing always
 	-- resumes immediately.
 	local between = canRoute and not aim.bearing and speedKnown and speed > 0
-		and aim.why == "nowhere"
+		and stand.why == "nowhere"
 	aim.gapSince = between and (aim.gapSince or navClock) or nil
 	local offGround = offGroundLongEnough(aim)
 	if canRoute and not aim.bearing then
 		local a,way = aim,aim.way
 		-- Missing floor evidence says nothing about whether the route is lost.
-		if way and way.walks > 0 and liveAt(a) and not (a.floorQuery or a.replan) and not target(way,north,west,a.at) then
+		if way and way.walks > 0 and liveAt(a) and not (a.floorQuery or a.replan) and not target(way,north,west,a.stand.at) then
 			a.search,a.continue,a.challenge,a.pending=nil,nil,nil,nil
 			a.replan=way
 		end
@@ -1570,7 +1583,7 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 			a.challenge = true
 		end
 		if a.pending then
-			if way and not (a.want or a.replan) and a.why ~= "unread" and a.run == run and a.swim == swim and cont == a.pending.c then
+			if way and not (a.want or a.replan) and a.stand.why ~= "unread" and a.run == run and a.swim == swim and cont == a.pending.c then
 				adopt(a,a.pending,north,west,liveAt(a),run,swim)
 			end
 			a.pending = nil
@@ -1581,14 +1594,14 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 		end
 		-- Moving across a gap, no exact start exists for a replacement yet.
 		-- Leave the request pending; still report failed footing at rest.
-		if not (a.search or a.continue or a.floorQuery or a.why=="floors" or a.why=="unread"
+		if not (a.search or a.continue or a.floorQuery or a.stand.why=="floors" or a.stand.why=="unread"
 			or a.want and not a.height or between) then
 			local reason
 			if a.want then reason="request"
 			elseif a.replan then reason="lost route"
 			elseif a.challenge then reason="compare trips"
 			elseif waiting then
-				if a.at then reason="mapped footing" end
+				if a.stand.at then reason="mapped footing" end
 			elseif a.run~=run or a.swim~=swim then reason="speed"
 			elseif not way and a.none and a.none ~= WC.Travel.UNKNOWN_FLOOR and a.x and (north~=a.x or west~=a.y) and (stopped or not a.retryWait) then
 				reason="position"
@@ -1599,7 +1612,7 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 					if aim.thrashT and navClock - aim.thrashT <= 5.0 then
 						aim.thrashN = (aim.thrashN or 0) + 1
 						if aim.thrashN >= 3 then
-							logDrop("route thrash", cont, north, west, aim.z, aim.label, falling, run)
+							logDrop("route thrash", cont, north, west, stand.z, aim.label, falling, run)
 							aim.thrashN, aim.thrashT = 0, navClock
 						end
 					else
@@ -1626,7 +1639,7 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 		timed(none)
 		return
 	end
-	if not aim.way and not aim.bearing and aim.why == "floors" then
+	if not aim.way and not aim.bearing and stand.why == "floors" then
 		local text, pending = footWords(aim)
 		if not pending then
 			needle.Rest(true)
@@ -1679,7 +1692,7 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 			local why, pending = footWords(aim)
 			if offGround then why, pending = "Off mapped ground", false end
 			if here and aim.steering then missing(aim.steering,to,north,west,cont,why,aim.steering.frames) end
-			if here and not falling then logDrop(why, cont, north, west, aim.z, aim.label, falling, run) end
+			if here and not falling then logDrop(why, cont, north, west, stand.z, aim.label, falling, run) end
 			to.line,to.hx,to.hy,aim.paint = nil,nil,nil,nil
 			clearMap()
 			crown:SetAlpha(0)
@@ -1726,7 +1739,7 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 	sayYards(yards,words)
 	timed("first direction")
 	local stepMs = (GetTimePreciseSec() - stepT0) * 1000
-	if stepMs > 16 then logDrop("frame spike", cont, north, west, aim.z, aim.label, falling, run, stepMs) end
+	if stepMs > 16 then logDrop("frame spike", cont, north, west, stand.z, aim.label, falling, run, stepMs) end
 end)
 function WC.Arrow.At()
 	if not aim or carried or aim.suspended or not needle.shown then return end
@@ -1763,10 +1776,8 @@ WC.KeptEvents("Nav/Arrow", { "TAXIMAP_OPENED", "PLAYER_CONTROL_LOST", "PLAYER_CO
 	end
 	if event == "LOADING_SCREEN_ENABLED" or event == "PLAYER_LEAVING_WORLD" then
 		loading, entered = true, false
-		if aim then
-			carried = true
-			carriedAway()
-		end
+		if aim then carried = true end
+		carriedAway()
 		return
 	end
 	if event == "LOADING_SCREEN_DISABLED" then
@@ -1804,7 +1815,8 @@ WC.KeptEvents("Nav/Arrow", { "TAXIMAP_OPENED", "PLAYER_CONTROL_LOST", "PLAYER_CO
 	if event=="PLAYER_CONTROL_GAINED" then controlLost=false return end
 	if event == "PLAYER_CONTROL_LOST" then
 		controlLost,carried=true,true
-		if aim then carriedAway() suspend() end
+		carriedAway()
+		if aim then suspend() end
 		local taxiing = UnitOnTaxi("player")
 		if known(taxiing) and taxiing then
 			taxi = taxi or {}
@@ -1876,8 +1888,8 @@ function WC.Arrow.Observation()
 	end
 	return id,label:GetText(),issue,g and g.blank or 0,
 		{GetTimePreciseSec(),mode,hand,known(facing) and facing or nil,was.cont,
-		was.cont and was.north,was.cont and was.west,was.speed,valid and at.p,a.why,
-		a.z,a.planWhy,a.c,a.x,a.y,a.planZ,a.planFloor,w and w.k,w and w.hx,w and w.hy,issue,
+		was.cont and was.north,was.cont and was.west,was.speed,valid and at.p,a.stand.why,
+		a.stand.z,a.planWhy,a.c,a.x,a.y,a.planZ,a.planFloor,w and w.k,w and w.hx,w and w.hy,issue,
 		nil,needle.toX,needle.toY,needle.atDist,needle.kind} -- 22: the recorder's trigger
 end
 
@@ -1915,11 +1927,11 @@ function WC.Arrow.Trip(more,owns)
 	local generation,held,kept = revision,{},{}
 	local _,knows,jumps = services(ghost)
 	local speeds = {run=run,swim=swim,ghost=ghost}
-	local datasets,a = {},{}
+	local datasets,a = {},{stand={}}
 	local function valid()
 		local sample=Harvest and Harvest.HeightSample
-		if sample and a.height and sample~=a.sample and sample.c==c and sample.x==x and sample.y==y
-			and (sample.z~=a.z or sample.ze~=a.ze) then return false end
+		if sample and a.height and sample~=a.stand.sample and sample.c==c and sample.x==x and sample.y==y
+			and (sample.z~=a.stand.z or sample.ze~=a.stand.ze) then return false end
 		local n,w,_,inst = UnitPosition("player")
 		local _,r,_,s = GetUnitSpeed("player")
 		local faction,taxi,falling = UnitFactionGroup("player"),UnitOnTaxi("player"),IsFalling()
@@ -1928,7 +1940,7 @@ function WC.Arrow.Trip(more,owns)
 		for id,d in pairs(datasets) do if T.Dataset(id)~=d then return false end end
 		return ghost or sameJumps(jumps,WC.Arrow.Jumps())
 	end
-	a.valid,a.sample=valid,Harvest and Harvest.HeightSample
+	a.valid,a.stand.sample=valid,Harvest and Harvest.HeightSample
 	local read = T.Footing(held,nil,function() return x,y,nil,c end)
 	while not read(more) do coroutine.yield() end
 	while not a.height do
@@ -1939,8 +1951,8 @@ function WC.Arrow.Trip(more,owns)
 	locate(a,c,x,y)
 	local start = observation(a,c,x,y)
 	datasets[c] = start.dataset
-	if a.why=="unreadable" or a.why=="floors" or start.castOnly and not jumps then
-		return nil,a.at and T.NO_FOOTING or (footWords(a))
+	if a.stand.why=="unreadable" or a.stand.why=="floors" or start.castOnly and not jumps then
+		return nil,a.stand.at and T.NO_FOOTING or (footWords(a))
 	end
 	local function quote(from,p)
 		local id,n,w = position(p.map,p.x,p.y,p)
@@ -1960,13 +1972,17 @@ end
 local function activateTarget(cont, north, west, where, text, isCorpse, point)
 	local start = GetTimePreciseSec()
 	needle.Rest(false)
-	aim = { trace = { when=GetServerTime(), started=start, since=start, phase="awaiting plan", wall={}, slices={}, discards={}, starts={}, discardedWork=0, attempts=0, frames=0, maxGap=0,
+	if not aim then
+		-- nobody followed the player since the last aim went
+		local x, y, _, c = UnitPosition("player")
+		if not known(x, y, c) or c ~= stand.c or x ~= stand.x or y ~= stand.y then forget() end
+	end
+	aim = { stand = stand, trace = { when=GetServerTime(), started=start, since=start, phase="awaiting plan", wall={}, slices={}, discards={}, starts={}, discardedWork=0, attempts=0, frames=0, maxGap=0,
 		share={ frames=0, ms=0, slice=0, before=0, over=0, worst=0 } }, cont = cont, north = north, west = west, where = where or "", want = true, walked = {}, moved = 0, corpse = isCorpse or nil }
 	aim.goal = goal(cont,north,west,point)
 	if WC.StartupMark then WC.StartupMark("Route requested") end
 	ring(nil)
 	clearMap()
-	aim.sample = Harvest and Harvest.HeightSample
 	aim.label = text or ""
 	label:SetText(aim.label)
 	shown, yardsShown = nil, nil
@@ -2002,9 +2018,11 @@ syncCorpse = function()
 			label:SetText(aim.label)
 			return
 		end
+		forget() -- (a released spirit stands at a graveyard, a revived body at its corpse)
 		activateTarget(cont, north, west, where, text, true)
 	elseif corpse.active then
 		corpse.active = false
+		forget()
 		restoreSavedAim()
 	end
 end
@@ -2076,10 +2094,10 @@ WC.Provide("nav", "WowCompanion_Nav", {
 	arrived = function()
 		local kind = aim and aim.goal and aim.goal.point and aim.goal.point.locationKind
 		if kind and kind ~= "spot" then return false end
-		if not (aim and aim.way and not aim.suspended and aim.why ~= "falling" and not carried and not corpse.active) then return false end
+		if not (aim and aim.way and not aim.suspended and stand.why ~= "falling" and not carried and not corpse.active) then return false end
 		-- Another frame can ask before the next steering update processes a landing or a new fix.
 		local falling = IsFalling()
-		if not known(falling) or falling or Harvest and Harvest.HeightSample and Harvest.HeightSample ~= aim.sample then return false end
+		if not known(falling) or falling or Harvest and Harvest.HeightSample and Harvest.HeightSample ~= stand.sample then return false end
 		local x,y,_,c = UnitPosition("player")
 		return known(x,y,c) and WC.Travel.Arrived(aim.way.legs, locate(aim,c,x,y))
 	end,

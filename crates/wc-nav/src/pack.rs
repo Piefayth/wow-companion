@@ -923,7 +923,8 @@ pub fn fill_memory_map(
 
     let map_tbl = lua.create_table()?;
     map_tbl.set("reach", blob_to_lua(&head.reach)?)?;
-    map_tbl.set("drops", blob_to_lua(&head.drops)?)?;
+    map_tbl.set("drops", head.drops.pieces())?;
+    map_tbl.set("dropsIn", vec![1u16; head.drops.pieces().len()])?;
     map_tbl.set("marks", head.marks)?;
     map_tbl.set("parts", parts_dir_blob(&directory))?;
     map_tbl.set("tiles", rows)?;
@@ -1348,13 +1349,23 @@ pub fn dataset_fingerprint(
     Ok(hex)
 }
 
-/// The map's lines dealt into parts of at most FILE bytes: each ADT's tile, then its detail pieces.
+/// What a line of a part holds: an ADT's tile, a piece of its detail, or a piece of the map's component drops.
+enum Row {
+    Tile(i32, i32),
+    Detail(i32, i32),
+    Drops,
+}
+
+/// The map's lines dealt into parts of at most FILE bytes: each ADT's tile, then its detail pieces; the component
+/// drops' pieces last.
 pub struct Layout {
     pub preamble: String,
     pub parts: Vec<Vec<String>>,
     /// the part holding each ADT's tile (by key), and each ADT's detail pieces' parts
     pub which: Vec<u16>,
     pub holds: BTreeMap<(i32, i32), Vec<u16>>,
+    /// the part holding each piece of the component drops
+    pub drops: Vec<u16>,
     pub tile_bytes: usize,
     pub detail_bytes: usize,
 }
@@ -1365,20 +1376,24 @@ pub fn layout(map_id: u32, tiles: &BTreeMap<(i32, i32), Blob>, head: &PackHead) 
     let mut ordered: Vec<((i32, i32), &Blob)> = tiles.iter().map(|(&k, v)| (k, v)).collect();
     ordered.sort_by_key(|&((tx, ty), _)| ty * 64 + tx);
 
-    let mut lines: Vec<((i32, i32), usize, String)> = Vec::new();
+    let mut lines: Vec<(Row, String)> = Vec::new();
     for ((tx, ty), blob) in ordered {
         let key = ty * 64 + tx;
-        lines.push(((tx, ty), 0, format!("T[{key}]={}
+        lines.push((Row::Tile(tx, ty), format!("T[{key}]={}
 ", blob.to_lua_literal())));
         if let Some(d_blob) = head.detail.get(&(tx, ty)) {
             for (i, piece) in d_blob.pieces().into_iter().enumerate() {
-                lines.push(((tx, ty), i + 1, format!("D[{}]=\"{piece}\"
+                lines.push((Row::Detail(tx, ty), format!("D[{}]=\"{piece}\"
 ", piece_id(key, i + 1))));
             }
         }
     }
+    for (i, piece) in head.drops.pieces().into_iter().enumerate() {
+        lines.push((Row::Drops, format!("M.drops[{}]=\"{piece}\"\n", i + 1)));
+    }
 
     let mut which = vec![0u16; 4096];
+    let mut drops = Vec::new();
     let mut holds: BTreeMap<(i32, i32), Vec<u16>> = BTreeMap::new();
     let mut parts: Vec<Vec<String>> = Vec::new();
     let mut part: Vec<String> = Vec::new();
@@ -1386,14 +1401,9 @@ pub fn layout(map_id: u32, tiles: &BTreeMap<(i32, i32), Blob>, head: &PackHead) 
     let mut tile_bytes = 0usize;
     let mut detail_bytes = 0usize;
 
-    for ((tx, ty), idx, line) in lines {
+    for (row, line) in lines {
         let len = line.len();
-        if idx > 0 {
-            detail_bytes += len;
-        } else {
-            tile_bytes += len;
-        }
-        ensure!(preamble.len() + len <= FILE, "tile {tx},{ty} exceeds 384 KiB");
+        ensure!(preamble.len() + len <= FILE, "a line exceeds 384 KiB: {}", &line[..line.len().min(24)]);
         if size + len > FILE {
             parts.push(part);
             part = Vec::new();
@@ -1401,17 +1411,23 @@ pub fn layout(map_id: u32, tiles: &BTreeMap<(i32, i32), Blob>, head: &PackHead) 
         }
         let part_num = u16::try_from(parts.len() + 1).context("more parts than the part index's two bytes count")?;
         part.push(line);
-        if idx > 0 {
-            holds.entry((tx, ty)).or_default().push(part_num);
-        } else {
-            which[(ty * 64 + tx) as usize] = part_num;
+        match row {
+            Row::Tile(tx, ty) => {
+                tile_bytes += len;
+                which[(ty * 64 + tx) as usize] = part_num;
+            }
+            Row::Detail(tx, ty) => {
+                detail_bytes += len;
+                holds.entry((tx, ty)).or_default().push(part_num);
+            }
+            Row::Drops => drops.push(part_num),
         }
         size += len;
     }
     if !part.is_empty() {
         parts.push(part);
     }
-    Ok(Layout { preamble, parts, which, holds, tile_bytes, detail_bytes })
+    Ok(Layout { preamble, parts, which, holds, drops, tile_bytes, detail_bytes })
 }
 
 pub fn sources(
@@ -1419,7 +1435,7 @@ pub fn sources(
     tiles: &BTreeMap<(i32, i32), Blob>,
     head: &PackHead,
 ) -> Result<BTreeMap<String, Vec<(String, String)>>> {
-    let Layout { preamble, parts, which, holds, .. } = layout(map_id, tiles, head)?;
+    let Layout { preamble, parts, which, holds, drops, .. } = layout(map_id, tiles, head)?;
 
     let fingerprint = dataset_fingerprint(tiles, &head.detail)?;
     let places_str = if head.places.is_some() {
@@ -1432,9 +1448,9 @@ pub fn sources(
     let main = addon_name(map_id, None);
     let registry = format!("WC.Travel.Maps[{map_id}]");
     let map_lua = format!(
-        "{registry}={registry} or {{reach={},drops={},parts=\"{}\",details=\"{}\",marks={},dataset=\"{fingerprint}\",tiles={{}},detail={{}}}}\n{places_str}",
+        "{registry}={registry} or {{reach={},drops={{}},dropsIn={{{}}},parts=\"{}\",details=\"{}\",marks={},dataset=\"{fingerprint}\",tiles={{}},detail={{}}}}\n{places_str}",
         head.reach.to_lua_literal(),
-        head.drops.to_lua_literal(),
+        drops.iter().map(u16::to_string).collect::<Vec<_>>().join(","),
         parts_dir_blob(&which),
         details_dir_blob(&holds)?,
         head.marks

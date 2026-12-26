@@ -10,7 +10,7 @@ assert(off1.p == onRamp.p and (off1.x ~= 1674.1 or off1.y ~= -4287.5),
 local off2 = assert(T.Locate(1, 1674.12, -4287.45, nil, off1))
 assert(off2.p == onRamp.p, "frame 2 parapet brush lost vertical floor lock!")
 
--- 2. Short normal jump (< 1.35s) on Stormwind canals keeps aim.at and 100% uptime on landing
+-- 2. Short normal jump (< 1.35s) on Stormwind canals keeps aim.stand.at and 100% uptime on landing
 local sx, sy, sz = -9065.0, 434.0, 93.0
 local gx, gy, gz = -8562.0, 830.0, 106.5
 while not T.Load(0, sx, sy, hold) do end

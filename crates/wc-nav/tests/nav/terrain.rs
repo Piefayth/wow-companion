@@ -53,6 +53,39 @@ fn terrain_measured_places() {
     .unwrap();
 }
 
+/// Silverpine's cliffs, 51 to 62 degrees: no floor on them, and a way round each. The ramps over steps before Stormwind's
+/// cathedral and auction house and before the smith of Brill: walked.
+#[test]
+fn terrain_cliffs_and_ramps() {
+    let lua = harness::shipped_mesh(&checkout()).unwrap();
+    lua.load(
+        r#"
+        local T, keep = WC.Travel, {}
+        for _, s in ipairs({{666.87, 1215.01, 69.8}, {568.42, 1494.94, 118.7}, {566.9, 1501.94, 125.7}}) do
+            while not T.Load(0, s[1], s[2], keep) do end
+            local at = T.Locate(0, unpack(s))
+            assert(not at or at.gap, "a floor on the cliff at " .. s[1])
+        end
+        for _, w in ipairs({
+            {669.9, 1215.7, 67.7, 522, 1653.7, 126},
+            {578.2, 1479.7, 117, 553.1, 1597.4, 130},
+            {-8535, 842, 105.5, -8513.6, 860.5, 111},
+            {-8800, 625, 95, -8780.6, 642.2, 97.2},
+            {2145, 664, 33.5, 2159.5, 658.7, 34.7},
+        }) do
+            while not T.Load(0, w[1], w[2], keep) do end
+            local at = assert(T.Locate(0, w[1], w[2], w[3]))
+            local j = T.WalkFrom({c = 0, x = w[1], y = w[2], z = w[3], a = at.a, p = at.p, dataset = at.dataset},
+                {run = 7, swim = 4.72}).To({c = 0, x = w[4], y = w[5], z = w[6]})
+            while not j.Step(function() return true end) do end
+            assert(j.seconds, tostring(j.reason))
+        end
+        "#,
+    )
+    .exec()
+    .unwrap();
+}
+
 #[test]
 fn terrain_closures() {
     let lua = harness::shipped_mesh(&checkout()).unwrap();

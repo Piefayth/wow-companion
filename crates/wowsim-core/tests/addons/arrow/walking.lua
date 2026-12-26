@@ -45,7 +45,7 @@ function measure(id)
         local landing
         for _, q in ipairs(a.way and a.way.path or {}) do if q.drop and q.x == hit.x and q.y == hit.y then landing = q end end
         if landing and not airborne then
-            local drop = WC.Travel.Fall(a.at, p.north, p.west)
+            local drop = WC.Travel.Fall(a.stand.at, p.north, p.west)
             assert(drop(hit.x, hit.y, false), "published drop did not reach its mapped landing")
         end
         if d > 0 then p.north, p.west = p.north + step*dx/d, p.west + step*dy/d end
