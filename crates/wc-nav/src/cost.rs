@@ -9,12 +9,18 @@ use std::time::Instant;
 
 use crate::places;
 
-/// The game's slice of a frame for background work, the ms the walk's steps are cut to: `WC.SLICE`, read from the
-/// `Background.lua` of `addon` (its owner).
+/// The game's slice of a frame for background work, the ms the walk's steps are cut to: the `WC.SLICE` that `addon`'s
+/// `Background.lua` (its owner) has set once it has run, over a frame that does nothing.
 pub fn slice_ms(addon: &Path) -> Result<f64> {
-    let src = std::fs::read_to_string(addon.join("WowCompanion/Background.lua"))?;
-    let line = src.lines().find_map(|l| l.strip_prefix("WC.SLICE = ")).ok_or_else(|| anyhow::anyhow!("Background.lua sets no WC.SLICE"))?;
-    Ok(line.trim().parse()?)
+    let lua = Lua::new();
+    lua.load(
+        "WC = { Kept = function() return {} end }
+         function CreateFrame() return { Hide = function() end, SetScript = function() end } end",
+    )
+    .exec()?;
+    let background = std::fs::read(addon.join("WowCompanion/Background.lua"))?;
+    lua.load(&background).set_name("Background.lua").exec()?;
+    Ok(lua.globals().get::<Table>("WC")?.get("SLICE")?)
 }
 
 #[derive(Default, Debug, Clone)]

@@ -871,6 +871,15 @@ fn walk_fixed_contacts_all_continents() {
     assert!(total >= 111);
 }
 
+/// The slice a measured walk is cut to is the one the shipped runner works with.
+#[test]
+fn cost_slice_is_backgrounds() {
+    let root = checkout();
+    let game = harness::plan_replay_runtime(&root, 60.0).unwrap();
+    let shipped: f64 = game.load("return WC.SLICE").eval().unwrap();
+    assert_eq!(cost::slice_ms(&root.join("addon")).unwrap(), shipped);
+}
+
 #[test]
 fn walk_41_kalimdor_benchmark() {
     let root = checkout();
